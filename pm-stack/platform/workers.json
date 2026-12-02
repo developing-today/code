@@ -35,11 +35,12 @@
       "group": "platform",
       "path": "pm-stack/dispatch-hosted",
       "does": "The hosted pm-dispatch control plane (#16886, slice 1 of #16850): health and version endpoints, a read-only jobs API over the D1 fleet-dispatch-jobs store (reached through the d1-gateway service binding), and a 15-minute heartbeat-only cron. No scheduling or launches: the laptop pm-dispatch remains the only scheduler in this slice.",
-      "state": "not deployed",
-      "deploy": "none",
-      "workflow": null,
-      "address": null,
-      "next": "Stood up in the repository 2026-11-30 (#16886); its CF-1 versions release row (cf-worker-versions-release.yml) is in place but it is not deployed yet \u2014 its workers.dev health address answered Cloudflare error 1042 on 2026-11-30 (#17455). Caller provisioning is installed at deploy time by the #16850 coordinator."
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "cf-worker-versions-release.yml",
+      "address": "https://pm-dispatch-hosted.developing-today.workers.dev",
+      "next": "Deployed 2026-12-01 (#16886): a bootstrap wrangler deploy created the Worker, then the versions release ran from main 64a24442 (run 46697375650); serving version 30bd388f, first caller record provisioned by versions secret put. /health answers, D1 store reachable; a jobs row reads back via the hosted API with the laptop down. Remainder on #16850: the scheduling/wake slice plus the fallback drill.",
+      "lastDeployedCommit": "64a24442d8e3303ee336cae0cbb594ed711f65eb"
     },
     {
       "name": "message-bridge",
@@ -72,13 +73,13 @@
       "title": "pm-notify relay",
       "group": "fleet",
       "path": "pm-stack/notify-relay",
-      "does": "The edge half of the pm-stack dead-man's switch: sends one Web Push when the laptop aggregator goes silent, and one when it recovers.",
+      "does": "The edge half of the pm-stack dead-man's switch: sends one Web Push when the laptop aggregator goes silent, and one when it recovers. Since 2026-12-01 also the hosted producer door (POST /notify, #14950): any fleet producer raises a needs-user event and the Durable Object delivers it to the mirrored subscription set; undeliverable events wait in a pending buffer and flush on later contacts.",
       "state": "in service",
       "deploy": "by hand",
       "workflow": null,
       "address": "https://pm-notify.developing-today.workers.dev",
-      "next": "Deployed 2026-11-26 (CF-10, #14950) by hand; Worker version 45db0876-46f9-4a80-85ef-9bf3836a6ca5; RELAY_SHARED_SECRET and VAPID_PRIVATE_KEY came from Bitwarden by name. GET /status is live. Remaining: laptop PM_AGG_NOTIFY_RELAY_URL wiring and real-device dead-man's-switch drill (#14950). Adopts CF-1 versions pipeline when it lands.",
-      "lastDeployedCommit": "59a48f5e17718904f72b3ceabd0231e904bf31e0"
+      "next": "Redeployed 2026-12-01 (CF-10, #14950) by hand with the POST /notify producer door (PR #18234), version 7b0f3c26; secrets from Bitwarden by name. Aggregator heartbeat/mirror wiring is live (GET /status up, snapshotSeq advancing). Remaining: a real push subscription (0 registered at 2026-12-01 — a device-side act) and the real-device dead-man's-switch drill once one exists (#14950).",
+      "lastDeployedCommit": "5b2f712f28f14a39ab01bedb63a7e41358d0358f"
     },
     {
       "name": "mcpx",
@@ -156,7 +157,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Deployed by #14870 (2026-11-25) via Cloudflare versions with the queue door on the fleet-queue D1 database. The other doors' production wiring (RP issuer, tenancy DB, GitHub App material) is still owned elsewhere; until it lands they fail closed. Its queue door is how the edge will file, cancel and unblock tasks with no machine.",
-      "lastDeployedCommit": "b0337f29570df633495c21e6c415afc49aff4416"
+      "lastDeployedCommit": "5b2f712f28f14a39ab01bedb63a7e41358d0358f"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -168,7 +169,8 @@
       "deploy": "none",
       "workflow": null,
       "address": null,
-      "next": "Stood up in the repository 2026-11-30 (#16851, PR #17635); its CF-1 versions release row (cf-worker-versions-release.yml) is in place but it is not deployed yet. Caller provisioning (the CALLER_TOKEN_SHA256 table) is installed at deploy time by the #14866 coordinator; until then the authenticated door answers 503 by design. Added to this registry by #17664."
+      "next": "Stood up in the repository 2026-11-30 (#16851, PR #17635); its CF-1 versions release row (cf-worker-versions-release.yml) is in place but it is not deployed yet. Caller provisioning (the CALLER_TOKEN_SHA256 table) is installed at deploy time by the #14866 coordinator; until then the authenticated door answers 503 by design. Added to this registry by #17664.",
+      "lastDeployedCommit": "5b2f712f28f14a39ab01bedb63a7e41358d0358f"
     },
     {
       "name": "atlas-search",

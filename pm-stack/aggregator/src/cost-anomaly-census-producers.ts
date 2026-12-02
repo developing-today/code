@@ -62,9 +62,7 @@ function effectiveCoverage(source: CensusSource, tainted: boolean): SourceCovera
 }
 
 function validTokens(t: SpendTokens): boolean {
-  return [t.input, t.output, t.reasoning, t.cacheRead, t.cacheWrite].every(
-    (v) => Number.isFinite(v) && v >= 0,
-  );
+  return [t.input, t.output, t.reasoning, t.cacheRead, t.cacheWrite].every((v) => Number.isFinite(v) && v >= 0);
 }
 
 /** The ingestion scalar convention (spend-ingestion.ts). */
@@ -212,7 +210,5 @@ export function closureCensus(
   if (tainted) {
     for (const e of entries) e.coverage = [{ from: window.windowStart, to: window.windowEnd, status: "unknown" }];
   }
-  return entries.sort(
-    (a, b) => a.scopeKind.localeCompare(b.scopeKind) || a.scopeId.localeCompare(b.scopeId),
-  );
+  return entries.sort((a, b) => a.scopeKind.localeCompare(b.scopeKind) || a.scopeId.localeCompare(b.scopeId));
 }

@@ -330,12 +330,7 @@ describe("sessions across machines (#13491)", () => {
       tools: 0,
       messages: 1,
     });
-    const report = async (
-      pair: typeof first,
-      name: string,
-      hash: string,
-      data: unknown,
-    ) => {
+    const report = async (pair: typeof first, name: string, hash: string, data: unknown) => {
       s.now.t += 1000;
       const res = (
         await syncAs(s, pair, name, s.now.t, {

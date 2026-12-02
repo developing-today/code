@@ -53,11 +53,19 @@ STATUS_PRECEDENCE: tuple[str, ...] = (
     "status/needs-triage",
     "status/idea-tracked",
 )
-_PRECEDENCE_RANK: dict[str, int] = {lbl: idx for idx, lbl in enumerate(STATUS_PRECEDENCE)}
+_PRECEDENCE_RANK: dict[str, int] = {
+    lbl: idx for idx, lbl in enumerate(STATUS_PRECEDENCE)
+}
 
 # Queue labels that conflict with specific status/* labels
 _QUEUE_BLOCKED_CONFLICTS = frozenset(
-    {"status/ready", "status/queued", "status/triaged", "status/in-progress", "status/claimed"}
+    {
+        "status/ready",
+        "status/queued",
+        "status/triaged",
+        "status/in-progress",
+        "status/claimed",
+    }
 )
 _QUEUE_ACTIVE_LABELS = frozenset({"queue/queued", "queue/claimed", "queue/in-progress"})
 _QUEUE_ACTIVE_CONFLICTS = frozenset(
@@ -75,7 +83,9 @@ def _select_canonical_winner(issue: IssueNode, canonical_statuses: list[str]) ->
             return "status/blocked"
         if "status/waiting-dependency" in canonical_statuses:
             return "status/waiting-dependency"
-    return min(canonical_statuses, key=lambda lbl: (_PRECEDENCE_RANK.get(lbl, 999), lbl))
+    return min(
+        canonical_statuses, key=lambda lbl: (_PRECEDENCE_RANK.get(lbl, 999), lbl)
+    )
 
 
 def plan_p3_1_1184_cap(
@@ -166,7 +176,9 @@ def plan_p3_1_closed_parents(
         closed_parent_num = issue.parent.number
         target_parent_num = reparent_targets.get(closed_parent_num)
         target_parent = (
-            snapshot.get_issue(target_parent_num) if target_parent_num is not None else None
+            snapshot.get_issue(target_parent_num)
+            if target_parent_num is not None
+            else None
         )
 
         if target_parent is not None and target_parent.is_open:
@@ -243,7 +255,9 @@ def plan_p3_1_design_mill(
         return []
 
     actions: list[PlannedAction] = []
-    for child_num in (int(n) for n in (dm.get("children_to_reparent") or [10390, 10392, 10393])):
+    for child_num in (
+        int(n) for n in (dm.get("children_to_reparent") or [10390, 10392, 10393])
+    ):
         child = snapshot.get_issue(child_num)
         if child is None or not child.is_open:
             continue
@@ -264,7 +278,9 @@ def plan_p3_1_design_mill(
                 cooldown_minutes=cooldown_minutes,
             ),
         ]
-        old_parent = snapshot.get_issue(prev_parent) if prev_parent is not None else None
+        old_parent = (
+            snapshot.get_issue(prev_parent) if prev_parent is not None else None
+        )
         if old_parent is not None and old_parent.is_open:
             safety_decisions.append(
                 evaluate_issue_safety(
@@ -377,7 +393,9 @@ def plan_p3_2_multi_status_collisions(
     actions: list[PlannedAction] = []
 
     for issue in snapshot.open_issues():
-        canonical = sorted(lbl for lbl in issue.status_labels if lbl != "status/in_progress")
+        canonical = sorted(
+            lbl for lbl in issue.status_labels if lbl != "status/in_progress"
+        )
         if len(canonical) < 2:
             continue
         winner = _select_canonical_winner(issue, canonical)
@@ -430,14 +448,18 @@ def plan_p3_2_queue_contradictions(
 
         contradiction: str | None = None
         if "queue/blocked" in q_labels and (s_labels & _QUEUE_BLOCKED_CONFLICTS):
-            contradiction = f"queue/blocked vs {sorted(s_labels & _QUEUE_BLOCKED_CONFLICTS)}"
+            contradiction = (
+                f"queue/blocked vs {sorted(s_labels & _QUEUE_BLOCKED_CONFLICTS)}"
+            )
         elif (q_labels & _QUEUE_ACTIVE_LABELS) and (s_labels & _QUEUE_ACTIVE_CONFLICTS):
             contradiction = (
                 f"{sorted(q_labels & _QUEUE_ACTIVE_LABELS)} vs "
                 f"{sorted(s_labels & _QUEUE_ACTIVE_CONFLICTS)}"
             )
         elif "queue/parked" in q_labels and (s_labels & _QUEUE_PARKED_CONFLICTS):
-            contradiction = f"queue/parked vs {sorted(s_labels & _QUEUE_PARKED_CONFLICTS)}"
+            contradiction = (
+                f"queue/parked vs {sorted(s_labels & _QUEUE_PARKED_CONFLICTS)}"
+            )
 
         if contradiction is None:
             continue
@@ -521,7 +543,11 @@ def plan_p3_2_stale_draft_prs(
     for entry in p3_2.get("stale_draft_prs") or []:
         pr_num = int(entry["pr"])
         pr_obj = snapshot.pull_requests.get(pr_num)
-        state = pr_obj.get("state", "NOT_IN_OPEN_SNAPSHOT") if pr_obj else "NOT_IN_OPEN_SNAPSHOT"
+        state = (
+            pr_obj.get("state", "NOT_IN_OPEN_SNAPSHOT")
+            if pr_obj
+            else "NOT_IN_OPEN_SNAPSHOT"
+        )
         actions.append(
             PlannedAction(
                 playbook_id="P3.2",
@@ -562,17 +588,27 @@ def plan_p3_hierarchy(
     """Run all selected P3.1 hierarchy and P3.2 label taxonomy planners."""
     actions: list[PlannedAction] = []
     if include_1184:
-        actions.extend(plan_p3_1_1184_cap(snapshot, manifest, now_utc, cooldown_minutes))
+        actions.extend(
+            plan_p3_1_1184_cap(snapshot, manifest, now_utc, cooldown_minutes)
+        )
     if include_closed_parents:
-        actions.extend(plan_p3_1_closed_parents(snapshot, manifest, now_utc, cooldown_minutes))
+        actions.extend(
+            plan_p3_1_closed_parents(snapshot, manifest, now_utc, cooldown_minutes)
+        )
     if include_design_mill:
-        actions.extend(plan_p3_1_design_mill(snapshot, manifest, now_utc, cooldown_minutes))
+        actions.extend(
+            plan_p3_1_design_mill(snapshot, manifest, now_utc, cooldown_minutes)
+        )
     if include_legacy_labels:
         actions.extend(plan_p3_2_legacy_labels(snapshot, now_utc, cooldown_minutes))
     if include_multi_status:
-        actions.extend(plan_p3_2_multi_status_collisions(snapshot, now_utc, cooldown_minutes))
+        actions.extend(
+            plan_p3_2_multi_status_collisions(snapshot, now_utc, cooldown_minutes)
+        )
     if include_queue_contradictions:
-        actions.extend(plan_p3_2_queue_contradictions(snapshot, now_utc, cooldown_minutes))
+        actions.extend(
+            plan_p3_2_queue_contradictions(snapshot, now_utc, cooldown_minutes)
+        )
     if include_draft_prs:
         actions.extend(plan_p3_2_stale_draft_prs(snapshot, manifest))
     return actions

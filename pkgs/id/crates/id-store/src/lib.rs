@@ -52,6 +52,7 @@ pub mod identity;
 pub mod issuer_rotation;
 pub mod location_index;
 pub mod location_policy;
+pub mod login_authorizer;
 pub mod login_binding;
 pub mod media;
 pub mod name_candidates;
@@ -83,5 +84,7 @@ pub mod talk_page;
 pub mod thread_resolution;
 pub mod thread_text;
 pub mod turso;
+pub mod vector_envelope;
+pub mod vector_job;
 
 pub use store::STORE_PATH;

@@ -411,7 +411,7 @@ pub(super) const HOSTED_QUEUE_TOKEN_SECRET: &str = "fleet.hosted-queue-token";
 /// broker serves (the /claim-flow composite, the sweep and
 /// merge-intent stacks) has no hosted counterpart and is refused
 /// here by name rather than sent to a door 404.
-pub(super) const HOSTED_QUEUE_VERBS: [&str; 25] = [
+pub(super) const HOSTED_QUEUE_VERBS: [&str; 45] = [
     "validate",
     "enqueue",
     "claim",
@@ -437,6 +437,45 @@ pub(super) const HOSTED_QUEUE_VERBS: [&str; 25] = [
     "events-seen",
     "events-count",
     "events-prune",
+    // #18245: the broker path for the events read; the door serves
+    // it as an alias of its "timeline" verb.
+    "events-list",
+    // #18257: the outbox read-only pair; the door serves both over
+    // the creation_outbox rows its store models. The outbox write
+    // verbs stay native-only.
+    "outbox-list",
+    "outbox-metrics",
+    // #18255: the read-only query bundle. The door's meta serves
+    // only its read ops (get, keys) and refuses set/unset by name,
+    // so a meta write routed door-first fails cleanly instead of
+    // landing anywhere.
+    "meta",
+    "staleness",
+    "needs-user",
+    "signal-count",
+    "lane-share-rows",
+    // #18256: the annotation family; the door serves notes + links
+    // over its task_notes / queue_links store extension.
+    "note-add",
+    "note-edit",
+    "note-remove",
+    "note-list",
+    "link-add",
+    "link-remove",
+    "link-list",
+    // #18272: repair; the door serves the native repair verb over
+    // the same store (slice of #18230's update/recheck family).
+    "repair",
+    // #18282: manual-only-update; the door serves the native
+    // manual_only_update verb (slice of #18230's family).
+    "manual-only-update",
+    // #18274: reprioritize + quarantine-recheck + time-recheck;
+    // the door serves the native update/recheck verbs (slice of
+    // #18230's family). resume-update and resolution-backfill
+    // stay native-only pending their store column extensions.
+    "reprioritize",
+    "quarantine-recheck",
+    "time-recheck",
 ];
 
 /// Hosted-door selection, pure over the two configured values so
@@ -564,13 +603,55 @@ pub(super) fn finish_hosted_response(status: u64, text: &str, base: &str) -> Res
     Ok(parsed)
 }
 
+/// Route order for one verb (#18230): which leg `broker_roundtrip`
+/// consults first. Pure over its three inputs so the selection is
+/// testable without touching env, files, or the network.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RouteOrder {
+    DoorFirst,
+    NativeFirst,
+}
+
+pub(super) fn route_order(
+    hosted_configured: bool,
+    has_direct_route: bool,
+    verb: &str,
+) -> RouteOrder {
+    // #18230: a seat with a hosted door configured and NO direct
+    // broker route reaches its broker only through the session
+    // proxy to the laptop — when the laptop is down every native
+    // attempt burns the proxy timeout (measured 25–60 s per call)
+    // before the door answers. Such a seat consults the door
+    // first for door-served verbs. Seats WITH a direct route
+    // (laptop / direct-route seats) keep native-first, unchanged,
+    // and native-only verbs never go to the door first (the door
+    // refuses them by name).
+    if hosted_configured && !has_direct_route && HOSTED_QUEUE_VERBS.contains(&verb) {
+        RouteOrder::DoorFirst
+    } else {
+        RouteOrder::NativeFirst
+    }
+}
+
 pub(super) fn broker_roundtrip(path: &str, body: &Value) -> Result<Value, String> {
+    let verb = path.trim_start_matches('/');
+    let hosted = hosted_queue_url();
+    if route_order(hosted.is_some(), direct_route().is_some(), verb) == RouteOrder::DoorFirst {
+        let base = hosted.expect("door-first implies a configured door");
+        // Door first; a door transport failure still falls back
+        // to the native legs, so a door outage never strands a
+        // call the laptop route could have served.
+        return match hosted_roundtrip(&base, path, body) {
+            Ok(v) => Ok(v),
+            Err(_) => broker_roundtrip_native(path, body),
+        };
+    }
     match broker_roundtrip_native(path, body) {
         Ok(v) => Ok(v),
-        Err(e) => match hosted_queue_url() {
-            // #17074: the hosted door is the last leg — consulted
-            // only when the native routes did not answer and a
-            // door is configured.
+        Err(e) => match hosted {
+            // #17074: with a direct route (or a native-only verb)
+            // the hosted door remains the last leg — consulted
+            // only when the native routes did not answer.
             Some(base) => hosted_roundtrip(&base, path, body),
             None => Err(e),
         },
@@ -1169,6 +1250,47 @@ mod bounded_tests {
         );
         assert_eq!(hosted_queue_url_from(Some("  "), Some("")), None);
         assert_eq!(hosted_queue_url_from(None, None), None);
+    }
+
+    #[test]
+    fn route_order_is_door_first_only_for_doorless_direct_seats() {
+        // Oracle (#18230): door-first requires all three — a
+        // configured door, no direct broker route, and a
+        // door-served verb. A direct-route (laptop) seat stays
+        // native-first; an unconfigured seat has no door to prefer;
+        // a native-only verb never goes to the door first.
+        assert_eq!(route_order(true, false, "health"), RouteOrder::DoorFirst);
+        assert_eq!(route_order(true, false, "claim"), RouteOrder::DoorFirst);
+        assert_eq!(route_order(true, true, "health"), RouteOrder::NativeFirst);
+        assert_eq!(route_order(false, false, "health"), RouteOrder::NativeFirst);
+        assert_eq!(
+            route_order(true, false, "claim-flow"),
+            RouteOrder::NativeFirst
+        );
+    }
+
+    #[test]
+    fn hosted_response_plumbing_refusals_are_errs() {
+        // Oracle (#18230, salvaged from superseded PR #18251):
+        // a 401 and a >= 400 plumbing refusal from the hosted door
+        // come back as Err carrying the same text the pre-#18230
+        // code died with, so the last-leg surface is unchanged
+        // while a door-first caller can fall back to the native
+        // legs instead of dying on a door-side refusal.
+        let out = finish_hosted_response(401, "{}", "https://door.example");
+        assert!(
+            matches!(&out, Err(e) if e.contains("rejected the service token")),
+            "{out:?}"
+        );
+        let out = finish_hosted_response(
+            503,
+            "{\"error\":\"queue_store_not_configured\"}",
+            "https://door.example",
+        );
+        assert!(
+            matches!(&out, Err(e) if e.contains("HTTP 503") && e.contains("queue_store_not_configured")),
+            "{out:?}"
+        );
     }
 
     #[test]

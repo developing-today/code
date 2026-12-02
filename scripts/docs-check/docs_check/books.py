@@ -36,9 +36,7 @@ BOOKS: tuple[BookSpec, ...] = (
 BOOKS_BY_SLUG: dict[str, BookSpec] = {spec.slug: spec for spec in BOOKS}
 
 # Extra standalone Markdown graphs checked alongside books on full repo runs.
-EXTRA_REPO_MARKDOWN_FILES: tuple[str, ...] = (
-    "pkgs/bedside-and-away/WORK-GRAPH.md",
-)
+EXTRA_REPO_MARKDOWN_FILES: tuple[str, ...] = ("pkgs/bedside-and-away/WORK-GRAPH.md",)
 
 # Fenced code block opener/closer regex (CommonMark up to 3 leading spaces).
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
@@ -369,15 +367,29 @@ def load_book(repo_root: Path, spec: BookSpec) -> LoadedBook:
         parsed_toml = tomllib.loads(book_toml_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         loaded.errors.append(
-            ("book-toml", toml_rel, None, f"Invalid or unreadable TOML in {toml_rel}: {exc}")
+            (
+                "book-toml",
+                toml_rel,
+                None,
+                f"Invalid or unreadable TOML in {toml_rel}: {exc}",
+            )
         )
         return loaded
 
     book_cfg = parsed_toml.get("book", {})
-    src_val = book_cfg.get("src", spec.default_src) if isinstance(book_cfg, dict) else spec.default_src
+    src_val = (
+        book_cfg.get("src", spec.default_src)
+        if isinstance(book_cfg, dict)
+        else spec.default_src
+    )
     if not isinstance(src_val, str) or not src_val.strip():
         loaded.errors.append(
-            ("book-toml", toml_rel, None, f"Invalid [book].src in {toml_rel}: {src_val!r}")
+            (
+                "book-toml",
+                toml_rel,
+                None,
+                f"Invalid [book].src in {toml_rel}: {src_val!r}",
+            )
         )
         src_val = spec.default_src
 
@@ -454,7 +466,9 @@ def build_pages_url_index(
             # mdBook maps README.md / index.md to both `<dir>/index.html` and `<dir>/`.
             p_rel = Path(rel)
             if p_rel.name.lower() in ("readme.md", "index.md"):
-                parent_str = "" if str(p_rel.parent) == "." else f"{p_rel.parent.as_posix()}/"
+                parent_str = (
+                    "" if str(p_rel.parent) == "." else f"{p_rel.parent.as_posix()}/"
+                )
                 dir_index = base + parent_str + "index.html"
                 dir_slash = base + parent_str
                 dir_noslash = dir_slash.rstrip("/")
@@ -466,7 +480,11 @@ def build_pages_url_index(
                 # mcpx docs-twins emits `<page>.html.md` for every HTML chapter.
                 valid_paths.add(html_url + ".md")
                 if p_rel.name.lower() in ("readme.md", "index.md"):
-                    parent_str = "" if str(p_rel.parent) == "." else f"{p_rel.parent.as_posix()}/"
+                    parent_str = (
+                        ""
+                        if str(p_rel.parent) == "."
+                        else f"{p_rel.parent.as_posix()}/"
+                    )
                     valid_paths.add(base + parent_str + "index.html.md")
 
         if first_entry_md is not None:

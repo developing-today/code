@@ -585,6 +585,7 @@ export interface ForecastAccuracyLedger {
   };
   pools: PoolBaseline[];
   resetDuration?: { baselines: ResetDurationBaseline[]; facts: ScoredResetDuration[] };
+  downtime?: { baseline: DowntimeWindowBaseline; facts: ScoredDowntimeWindow[] };
 }
 
 function baselineFromScoring(window: string, pointsCount: number, scoring: WindowScoring): WindowBaseline {
@@ -787,6 +788,8 @@ export function buildForecastAccuracyLedger(
     resetDurationPredictions?: readonly ResetDurationPredictionInput[];
     resetDurationOutcomes?: readonly ResetDurationOutcomeInput[];
     resetDurationObservations?: ReadonlyMap<string, readonly ResetDurationObservationInput[]>;
+    downtimePredictions?: readonly DowntimePredictionInput[];
+    downtimeRealized?: readonly DowntimeRealizedWindow[];
   } = {},
 ): { ledger: ForecastAccuracyLedger; facts: ScoredForecast[] } {
   const pct = records.filter((r) => typeof r.value === "number" && r.unit === "pct");
@@ -826,6 +829,21 @@ export function buildForecastAccuracyLedger(
       deriveResetDurationOutcomes(opts.resetDurationObservations ?? resetDurationObservationsFromSnapshots(records)),
     asOfMs,
   });
+  // Downtime section (C4.6, #13262): present only when the caller
+  // supplies downtime_window predictions — the scorer is never fed
+  // implicitly, so a published ledger's coverage is always the run's
+  // own doing (the reset-duration discipline above). Realized windows
+  // default to the snapshot-store assembly below.
+  const downtime =
+    opts.downtimePredictions === undefined
+      ? undefined
+      : (() => {
+          const scoring = scoreDowntimeWindows({
+            predictions: opts.downtimePredictions,
+            realized: opts.downtimeRealized ?? downtimeRealizedFromSnapshots(records),
+          });
+          return { baseline: summarizeDowntimeScoring(scoring), facts: scoring.facts };
+        })();
   return {
     ledger: {
       version: 1,
@@ -840,6 +858,7 @@ export function buildForecastAccuracyLedger(
       },
       pools,
       resetDuration: { baselines: resetDuration.baselines, facts: resetDuration.facts },
+      ...(downtime ? { downtime } : {}),
     },
     facts,
   };
@@ -922,6 +941,21 @@ export function renderBacktestReport(ledger: ForecastAccuracyLedger): string {
   }
   if (!(ledger.resetDuration?.baselines.length ?? 0))
     lines.push("No reset-duration prediction/outcome pairs supplied; unmeasured.");
+  lines.push("");
+  lines.push("## Downtime-window accuracy (C4.6 demonstration, #13262)");
+  lines.push("");
+  if (ledger.downtime) {
+    const b = ledger.downtime.baseline;
+    lines.push(
+      `- Predictions: scored ${b.predictionsScored}, honesty-unscored ${b.predictionsUnscored}; hits ${b.hits}, false windows ${b.falseWindows}, misses ${b.misses}; precision ${b.precision ?? "—"}, recall ${b.recall ?? "—"}.`,
+    );
+    lines.push(
+      `- Start error (predicted earliest − realized start): ${fmtErr(b.startErrorMin)}; end error (predicted latest − realized end): ${fmtErr(b.endErrorMin)}; mean overlap (intersection ÷ union) across hits: ${b.meanOverlapIoU ?? "—"}.`,
+    );
+    for (const reason of b.unscoreableReasons) lines.push(`- note: ${reason}`);
+  } else {
+    lines.push("No downtime-window predictions supplied; unmeasured.");
+  }
   lines.push("");
   lines.push("## What this data cannot support");
   lines.push("");
@@ -1257,6 +1291,58 @@ export function deriveRealizedDowntimeWindows(
     }
   }
   return overlaps.filter((o) => Number.isFinite(o.end) && o.end > o.start);
+}
+
+/**
+ * Assemble realized complete-downtime windows from snapshot records
+ * (C4.6, #13262): the caller-side assembly the downtime scorer's
+ * header names. Per provider (FORECAST_POOLS grouped by canonical
+ * provider id), each pool window's walled span is [first reading at
+ * or over 100% in a reset period, that period's reset) — the S2
+ * realized-wall definition — and the provider's down-set is the
+ * union of its pools' spans (quota-downtime.ts §7: any binding
+ * limit blocks the provider). deriveRealizedDowntimeWindows then
+ * intersects the providers' down-sets. Providers with no percent
+ * series in the store are not in the register at all — the same
+ * coverage discipline as the rest of this ledger (a pool absent
+ * from the store is unmeasured, never "never down"). A period
+ * with no reported reset bounds no span: its end is unknowable,
+ * so it contributes nothing.
+ */
+export function downtimeRealizedFromSnapshots(records: readonly SnapshotRecord[]): DowntimeRealizedWindow[] {
+  const { index } = indexPercentRecords(records);
+  const poolsByProvider = new Map<string, ForecastPoolDef[]>();
+  for (const pool of FORECAST_POOLS) {
+    if (pool.providerId === null) continue;
+    const list = poolsByProvider.get(pool.providerId) ?? [];
+    list.push(pool);
+    poolsByProvider.set(pool.providerId, list);
+  }
+  const perProvider: { start: number; end: number }[][] = [];
+  for (const pools of poolsByProvider.values()) {
+    const spans: { start: number; end: number }[] = [];
+    const seen = new Set<string>();
+    for (const pool of pools) {
+      for (const window of FORECAST_WINDOWS) {
+        const points = pointsForWindow(index, pool.serviceId, window);
+        if (!points.length) continue;
+        for (const period of segmentPeriods(points)) {
+          if (period.resetMs === null) continue;
+          const walled = period.points.find((p) => p.pct >= 100 && p.ts < (period.resetMs as number));
+          if (!walled) continue;
+          const key = `${walled.ts}|${period.resetMs}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          spans.push({ start: walled.ts, end: period.resetMs });
+        }
+      }
+    }
+    if (spans.length) perProvider.push(spans);
+  }
+  return deriveRealizedDowntimeWindows(perProvider).map((w) => ({
+    start: new Date(w.start).toISOString(),
+    end: new Date(w.end).toISOString(),
+  }));
 }
 
 /** The human downtime-accuracy report: the §3 numbers with the method stated. */

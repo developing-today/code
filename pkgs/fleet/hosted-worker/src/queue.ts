@@ -25,7 +25,9 @@
 // claim+lane+bind, all present here), the sweep and
 // quarantine-recheck background verbs (dep-recheck IS ported,
 // including wake's forced recheck), merge-intent stack verbs,
-// creation-outbox verbs, signal-count, coverage. The sweep's
+// the creation-outbox WRITE verbs (the read-only pair
+// outbox-list/outbox-metrics IS ported, #18257), signal-count,
+// coverage. The sweep's
 // absence does not extend to claim eligibility: #13091's
 // parked-term exclusion IS ported in eligibleDefault (#16424) —
 // broker-owned-condition and person_answer parks are withheld
@@ -48,6 +50,9 @@ import {
   type DepObs,
   type EventRow,
   type LedgerRow,
+  type OutboxRow,
+  type LinkRow,
+  type NoteRow,
   type QueueDepProbe,
   type QueueStore,
   type TaskRow,
@@ -3879,12 +3884,1345 @@ async function verbEventsList(store: QueueStore, env: QueueEnv, req: Req): Promi
   return ok({ row: { rows, task_id: taskId } });
 }
 
+function outboxRowJson(r: OutboxRow): JsonObject {
+  return {
+    id: r.id,
+    repo: r.repo,
+    kind: r.kind,
+    payload: r.payload,
+    dedup_key: r.dedup_key,
+    payload_hash: r.payload_hash,
+    producer: r.producer,
+    state: r.state,
+    created_at: r.created_at,
+    available_at: r.available_at,
+    attempt_count: r.attempt_count,
+    max_attempts: r.max_attempts,
+    last_error_class: r.last_error_class,
+    lease_owner: r.lease_owner,
+    lease_until: r.lease_until,
+    github_number: r.github_number,
+    github_url: r.github_url,
+    completed_at: r.completed_at,
+  };
+}
+
+// The outbox read-only pair (#18257): the door serves the native
+// broker's list/metrics shapes over the creation_outbox rows its
+// store now models. Read-only by design — no outbox write verb
+// (enqueue/claim/resolve) is door-served; the sync writer stays
+// the native drainer.
+async function verbOutboxList(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const repo = str(req["repo"]);
+  const state = str(req["state"]);
+  const rows = (await store.listOutbox({ repo, state }, 200)).map(outboxRowJson);
+  return ok({ rows });
+}
+
+async function verbOutboxMetrics(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void req;
+  const snap = await store.outboxSnapshot();
+  const count = (state: string): number => snap.stateCounts.find((c) => c.state === state)?.count ?? 0;
+  const now = env.nowEpoch();
+  const oldestEpoch = snap.oldestPendingAt !== null ? parseRfc3339Epoch(snap.oldestPendingAt) : null;
+  const oldestAge = oldestEpoch !== null ? Math.max(0, now - oldestEpoch) : null;
+  const circuitEpoch = snap.circuitOpenUntil !== null ? parseRfc3339Epoch(snap.circuitOpenUntil) : null;
+  const circuitOpen = circuitEpoch !== null && circuitEpoch > now;
+  return ok({
+    row: {
+      pending: count("pending"),
+      leased: count("leased"),
+      uncertain: count("uncertain"),
+      done: count("done"),
+      blocked: count("blocked"),
+      oldest_pending_age_seconds: oldestAge,
+      total_attempts: snap.totalAttempts,
+      last_error_class: snap.lastErrorClass ?? snap.circuitLastErrorClass,
+      circuit_open_until: circuitOpen ? snap.circuitOpenUntil : null,
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Read-only query bundle (#18255, slice of #18230): the stewardship /
+// measurement reads the native broker serves and the door refused
+// by name. Read-only by construction — the one verb with a write
+// family, meta, serves only its read ops here (get, keys) and
+// refuses set/unset by name; no write path is added.
+// ---------------------------------------------------------------------------
+
+/** Mirror of METADATA_REGISTRY in the native validate.rs: the
+ *  `meta keys` read. Keep the two lists in step. */
+const METADATA_REGISTRY_ROWS: Array<{ name: string; type: string; meaning: string }> = [
+  { name: "programme", type: "string", meaning: "Owning programme" },
+  { name: "tracking_issue", type: "owner/repo#n string", meaning: "Programme tracking issue" },
+  { name: "source_issue", type: "owner/repo#n string", meaning: "Issue that spawned this task" },
+  { name: "held", type: "{by,reason,since} object", meaning: "Advisory hold mark" },
+  { name: "verification_class", type: "string", meaning: "Verification risk/class" },
+  { name: "external_ids", type: "object", meaning: "Foreign identifiers" },
+  { name: "coverage_exception", type: "string", meaning: "Estate-coverage exception" },
+  { name: "question", type: "{ledger_id,state} object", meaning: "Needs-user question" },
+  { name: "lane_hint", type: "{host?,lane?,session?} object", meaning: "Non-binding routing hint" },
+  { name: "estimate", type: "{minutes?,points?} object", meaning: "Producer estimate" },
+];
+
+async function verbMeta(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const op = str(req["op"]) ?? "";
+  if (op === "keys") {
+    return ok({ row: METADATA_REGISTRY_ROWS });
+  }
+  if (op === "set" || op === "unset") {
+    fail(
+      2,
+      `meta: op ${op} is a write; the hosted door serves only the read ops (get, keys) — use the native broker for meta writes (#18255)`,
+    );
+  }
+  if (op !== "get") {
+    fail(2, `meta: unknown operation ${JSON.stringify(op)}`);
+  }
+  const taskId = intOrNull(req["task_id"]);
+  if (taskId === null) fail(2, "meta: task_id is required");
+  const row = await store.getTask(taskId);
+  if (row === null) fail(2, `meta: task ${taskId} not found`);
+  const metadata = isObj(row.metadata) ? row.metadata : {};
+  const key = str(req["key"]);
+  return ok({ row: key !== undefined ? (metadata[key] ?? null) : metadata });
+}
+
+async function verbStaleness(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const olderThan = Math.max(0, intOr(req["older_than_seconds"], 86400));
+  const leaseCap = Math.max(0, intOr(req["lease_cap_seconds"], 900));
+  const limit = clampRange(intOr(req["limit"], 200), 1, 50000);
+  const queue = str(req["queue"]) ?? null;
+  const now = env.nowEpoch();
+  const page = await store.stalenessPage({
+    queue,
+    staleCutoffIso: iso(now - olderThan),
+    leaseCutoffIso: iso(now + leaseCap),
+    limit,
+  });
+  return ok({
+    rows: page.rows,
+    claims_near_lease_cap: page.claims,
+    older_than_seconds: olderThan,
+    lease_cap_seconds: leaseCap,
+    queue,
+    now: iso(now),
+  });
+}
+
+async function verbNeedsUser(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const limit = clampRange(intOr(req["limit"], 200), 1, 50000);
+  const queue = str(req["queue"]) ?? null;
+  const rows = await store.needsUserPage({ queue, state: str(req["state"]) ?? null, limit });
+  return ok({ rows, queue });
+}
+
+async function verbSignalCount(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const queue = str(req["queue"]) ?? "";
+  const count = await store.signalCount(queue);
+  return ok({ queued_count: count.queued_count, oldest_queued_at: count.oldest_queued_at });
+}
+
+/** Gregorian date validity, ported from the native lane_share
+ *  valid_day (the /lane-share-rows oracle). */
+function validDay(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return daysInMonth !== undefined && day >= 1 && day <= daysInMonth;
+}
+
+async function verbLaneShareRows(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const from = str(req["from"]) ?? "";
+  const through = str(req["through"]) ?? "";
+  if (!validDay(from) || !validDay(through) || from > through) {
+    fail(2, "lane-share-rows: from and through must be ordered YYYY-MM-DD dates");
+  }
+  const rows = await store.laneShareRows(from, through);
+  return ok({ rows, from, through });
+}
+
 async function verbEventsPrune(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
   const keepDays = clampRange(intOr(req["keep_days"], 30), 1, 3650);
   const cutoff = iso(env.nowEpoch() - keepDays * 86400);
   const deleted = await store.deleteEventsBefore(cutoff);
   await store.appendEvent("prune_events", null, "events_pruned", { deleted, cutoff, keep_days: keepDays }, nowIso(env));
   return ok({ row: { deleted, cutoff } });
+}
+
+// ---------------------------------------------------------------------------
+// Notes + links (#18256): the native turso_queue::notes / ::links
+// verbs ported to the door over the store's task_notes / queue_links
+// tables. Same request fields, same envelopes, same refusal texts as
+// the native broker; the door's events carry binding_id provenance
+// via emit/emitMarked like every other door verb. task_history has
+// no door counterpart (the door's audit stream is events), so the
+// note/link events are the history here, exactly as the timeline
+// verb already reads them.
+// ---------------------------------------------------------------------------
+
+const NOTE_BODY_MAX_CHARS = 4096;
+const NOTE_AUTHOR_KINDS = ["agent", "human", "system"];
+const LINK_KINDS = ["implements", "pr_for", "parent", "child", "split_from", "supersedes", "duplicate_of", "related"];
+
+function noteAuthor(req: Req): string {
+  const w = str(req["worker"]);
+  if (w === undefined || w.trim() === "") fail(2, "note: worker is required (the note's author)");
+  return (w as string).trim();
+}
+
+function validateNoteBody(req: Req): string {
+  const body = str(req["body"]) ?? "";
+  if (body.trim() === "") fail(2, "note: body is required and must not be empty");
+  const n = [...body].length;
+  if (n > NOTE_BODY_MAX_CHARS) {
+    fail(2, `note: body is ${n} characters, over the ${NOTE_BODY_MAX_CHARS}-character limit`);
+  }
+  return body;
+}
+
+function optText(req: Req, key: string): string | null {
+  const v = str(req[key]);
+  if (v === undefined || v.trim() === "") return null;
+  return v.trim();
+}
+
+function noteRowJson(n: NoteRow): JsonObject {
+  return {
+    id: n.id,
+    task_id: n.task_id,
+    author: n.author,
+    author_kind: n.author_kind,
+    session_id: n.session_id,
+    model_provider: n.model_provider,
+    model_id: n.model_id,
+    model_variant: n.model_variant,
+    body: n.body,
+    created_at: n.created_at,
+    edited_at: n.edited_at,
+    deleted_at: n.deleted_at,
+  };
+}
+
+function linkRowJson(l: LinkRow): JsonObject {
+  return {
+    id: l.id,
+    task_id: l.task_id,
+    other_kind: l.other_kind,
+    other_repo: l.other_repo,
+    other_number: l.other_number,
+    other_task_id: l.other_task_id,
+    link_kind: l.link_kind,
+    link_key: l.link_key,
+    created_by: l.created_by,
+    created_at: l.created_at,
+    removed_at: l.removed_at,
+    removed_by: l.removed_by,
+  };
+}
+
+async function verbNoteAdd(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]);
+  if (taskId === null) fail(2, "note-add: task_id is required");
+  const author = noteAuthor(req);
+  const body = validateNoteBody(req);
+  const authorKind = optText(req, "author_kind") ?? "agent";
+  if (!NOTE_AUTHOR_KINDS.includes(authorKind)) {
+    fail(2, `note-add: author_kind ${JSON.stringify(authorKind)} is not one of ${NOTE_AUTHOR_KINDS.join(", ")}`);
+  }
+  const task = await store.getTask(taskId as number);
+  if (!task) fail(1, `note-add: task ${taskId} does not exist`);
+  // Marks: the request's own, else the claim's when the author is
+  // the claim holder, copied now (never re-read later).
+  const holdsClaim = task.worker_id === author;
+  const progress = isObj(task.progress) ? task.progress : {};
+  const claimMark = (key: string): string | null => {
+    if (!holdsClaim) return null;
+    const v =
+      key === "session_id"
+        ? (task.claim_session_id ?? (typeof progress["session_id"] === "string" ? progress["session_id"] : null))
+        : key === "model_provider"
+          ? task.claim_provider
+          : key === "model_id"
+            ? task.claim_model
+            : task.claim_variant;
+    return v !== null && v !== undefined && v !== "" ? (v as string) : null;
+  };
+  const sessionId = optText(req, "session_id") ?? claimMark("session_id");
+  const provider = optText(req, "model_provider") ?? claimMark("model_provider");
+  const model = optText(req, "model_id") ?? claimMark("model_id");
+  const variant = optText(req, "model_variant") ?? claimMark("model_variant");
+  const note = await store.insertNote({
+    task_id: taskId as number,
+    author,
+    author_kind: authorKind,
+    session_id: sessionId,
+    model_provider: provider,
+    model_id: model,
+    model_variant: variant,
+    body,
+    created_at: nowIso(env),
+    edited_at: null,
+    deleted_at: null,
+  });
+  await emit(store, env, author, taskId as number, "note_added", {
+    actor: author,
+    author_kind: authorKind,
+    session_id: sessionId,
+    model_provider: provider,
+    model_id: model,
+    model_variant: variant,
+    chars: [...body].length,
+    note_id: note.id,
+  });
+  return ok({ row: noteRowJson(note) });
+}
+
+async function verbNoteList(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const taskId = intOrNull(req["task_id"]);
+  if (taskId === null) fail(2, "note-list: task_id is required");
+  const includeRemoved = req["include_removed"] === true;
+  const latest = intOrNull(req["latest"]) ?? intOrNull(req["limit"]) ?? 1000;
+  const limit = Math.min(1000, Math.max(1, latest));
+  const all = await store.listNotes(taskId as number, includeRemoved);
+  const rows = all.slice(-limit).map(noteRowJson);
+  const live = includeRemoved ? await store.listNotes(taskId as number, false) : all;
+  return ok({ row: { task_id: taskId, rows, count: live.length } });
+}
+
+async function verbNoteEdit(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const noteId = intOrNull(req["note_id"]);
+  if (noteId === null) fail(2, "note-edit: note_id is required");
+  const author = noteAuthor(req);
+  const body = validateNoteBody(req);
+  return noteWrite(store, env, "note-edit", noteId as number, author, body);
+}
+
+async function verbNoteRemove(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const noteId = intOrNull(req["note_id"]);
+  if (noteId === null) fail(2, "note-remove: note_id is required");
+  const author = noteAuthor(req);
+  return noteWrite(store, env, "note-remove", noteId as number, author, null);
+}
+
+async function noteWrite(
+  store: QueueStore,
+  env: QueueEnv,
+  verb: string,
+  noteId: number,
+  author: string,
+  newBody: string | null,
+): Promise<Resp> {
+  const before = await store.getNote(noteId);
+  const changed =
+    newBody !== null
+      ? await store.editNote(noteId, author, newBody, nowIso(env))
+      : await store.removeNote(noteId, author, nowIso(env));
+  if (!changed) {
+    if (!before) fail(1, `${verb}: note ${noteId} does not exist`);
+    if (before.deleted_at !== null) fail(1, `${verb}: note ${noteId} was removed`);
+    if (before.author !== author) {
+      fail(1, `${verb}: note ${noteId} belongs to ${before.author}; only its author may change it`);
+    }
+    fail(1, `${verb}: note ${noteId} changed concurrently; retry`);
+  }
+  const note = await store.getNote(noteId);
+  if (!note) fail(1, `${verb}: note ${noteId} is not readable after its write`);
+  await emit(store, env, author, note.task_id, newBody !== null ? "note_edited" : "note_removed", {
+    actor: author,
+    note_id: noteId,
+    previous_body: before?.body ?? null,
+    session_id: note.session_id,
+    model_provider: note.model_provider,
+    model_id: note.model_id,
+    model_variant: note.model_variant,
+  });
+  return ok({ row: noteRowJson(note) });
+}
+
+interface LinkRefParsed {
+  other_kind: string;
+  repo: string | null;
+  number: number | null;
+  other_task_id: number | null;
+  link_kind: string;
+  link_key: string;
+}
+
+function validRepo(repo: string): boolean {
+  const parts = repo.split("/");
+  return parts.length === 2 && parts[0] !== "" && parts[1] !== "";
+}
+
+function requestLink(req: Req): LinkRefParsed {
+  const kind = str(req["link_kind"]) ?? "";
+  if (!LINK_KINDS.includes(kind)) {
+    fail(2, `link: kind ${JSON.stringify(kind)} is not one of ${LINK_KINDS.join(", ")}`);
+  }
+  const targets = ["other_issue", "other_pr", "other_task_id"].filter((k) => req[k] !== undefined && req[k] !== null);
+  if (targets.length !== 1) {
+    fail(2, "link: exactly one of other_issue, other_pr, or other_task_id is required");
+  }
+  if (req["other_issue"] !== undefined && req["other_issue"] !== null) {
+    const t = isObj(req["other_issue"]) ? (req["other_issue"] as JsonObject) : {};
+    const repo = (str(t["repo"]) ?? "").trim();
+    const number = intOrNull(t["number"]) ?? 0;
+    if (!validRepo(repo) || number <= 0) fail(2, "link: issue target requires owner/repo and a positive number");
+    if (kind === "pr_for") fail(2, "link: pr_for requires a pull-request target");
+    return {
+      other_kind: "issue",
+      repo,
+      number,
+      other_task_id: null,
+      link_kind: kind,
+      link_key: `issue:${repo}#${number}`,
+    };
+  }
+  if (req["other_pr"] !== undefined && req["other_pr"] !== null) {
+    const t = isObj(req["other_pr"]) ? (req["other_pr"] as JsonObject) : {};
+    const repo = (str(t["repo"]) ?? "").trim();
+    const number = intOrNull(t["number"]) ?? 0;
+    if (!validRepo(repo) || number <= 0) {
+      fail(2, "link: pull-request target requires owner/repo and a positive number");
+    }
+    if (kind === "implements") fail(2, "link: implements requires an issue target");
+    return {
+      other_kind: "pr",
+      repo,
+      number,
+      other_task_id: null,
+      link_kind: kind,
+      link_key: `pr:${repo}#${number}`,
+    };
+  }
+  const taskId = intOrNull(req["other_task_id"]) ?? 0;
+  if (taskId <= 0) fail(2, "link: task target requires a positive task id");
+  return {
+    other_kind: "task",
+    repo: null,
+    number: null,
+    other_task_id: taskId,
+    link_kind: kind,
+    link_key: `task:${taskId}`,
+  };
+}
+
+async function verbLinkAdd(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  return verbLinkChange(store, env, req, true);
+}
+
+async function verbLinkRemove(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  return verbLinkChange(store, env, req, false);
+}
+
+async function verbLinkChange(store: QueueStore, env: QueueEnv, req: Req, add: boolean): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]) ?? 0;
+  if (taskId <= 0) fail(2, "link: task_id must be positive");
+  const link = requestLink(req);
+  const worker = optText(req, "worker") ?? "fleet queue link";
+  const task = await store.getTask(taskId);
+  if (!task) fail(5, `link: task ${taskId} does not exist`);
+  const existing = await store.getLink(taskId, link.link_kind, link.link_key, false);
+  if (add && existing) {
+    return ok({ row: linkRowJson(existing), changed: false });
+  }
+  if (!add && !existing) {
+    fail(5, `link: task ${taskId} has no active ${link.link_kind} link ${link.link_key}`);
+  }
+  let row: LinkRow;
+  let changed: boolean;
+  if (add) {
+    row = await store.insertLink({
+      task_id: taskId,
+      other_kind: link.other_kind,
+      other_repo: link.repo,
+      other_number: link.number,
+      other_task_id: link.other_task_id,
+      link_kind: link.link_kind,
+      link_key: link.link_key,
+      created_by: worker,
+      created_at: nowIso(env),
+      removed_at: null,
+      removed_by: null,
+    });
+    changed = row.removed_at === null && row.created_by === worker;
+    // A re-add after a remove inserts a fresh row; an idempotent
+    // duplicate was already returned above, so a stored row here is
+    // the write this call made unless it is the removed predecessor.
+    if (row.removed_at !== null) fail(5, "link: linked was not recorded");
+  } else {
+    changed = await store.removeLink((existing as LinkRow).id, nowIso(env), worker);
+    const after = await store.getLink(taskId, link.link_kind, link.link_key, true);
+    if (!after) fail(5, "link: unlinked was not recorded");
+    row = after;
+  }
+  await emitMarked(store, env, worker, task, add ? "linked" : "unlinked", {
+    link_kind: link.link_kind,
+    other_kind: link.other_kind,
+    other_repo: link.repo,
+    other_number: link.number,
+    other_task_id: link.other_task_id,
+    link_key: link.link_key,
+    actor: worker,
+  });
+  return ok({ row: linkRowJson(row), changed });
+}
+
+async function verbLinkList(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  void env;
+  const taskId = intOrNull(req["task_id"]);
+  if (taskId === null || taskId <= 0) fail(2, "link list: task_id must be positive");
+  const task = await store.getTask(taskId as number);
+  if (!task) fail(5, `link list: task ${taskId} does not exist`);
+  const includeRemoved = req["include_removed"] === true;
+  const rows = (await store.listLinks(taskId as number, includeRemoved)).map(linkRowJson);
+  return ok({ task_id: taskId, links: rows });
+}
+
+// ---------------------------------------------------------------------------
+// Repair (#18272, slice of #18230): the door port of the native
+// repair verb (turso_queue/repair.rs, #13191) — in-place repair
+// of quarantined / malformed task packets. The update/recheck
+// family's first slice: repair is self-contained (one task, no
+// sweep machinery, no GitHub-sync side effect).
+//
+// The contract is the native one, unchanged: run the packet
+// validators (the same validatePacket oracle the claim guard
+// runs) and fix only defect classes whose correct value can be
+// re-derived by performing the check the field attests to —
+// today the dedupe stamp (payload.dedupe checked_at/basis),
+// repaired by re-performing the dedupe check live. Anything else
+// is unrepairable: the verb fails, lists the defects, and mutates
+// nothing. Repairs are computed and re-validated in memory first;
+// the write lands only when the repaired packet passes validation
+// clean, as one status-guarded conditional update plus the
+// `repaired` timeline event.
+//
+// State rules (native parity): repair loads a task in a
+// non-terminal state (blocked, queued, parked, handed_off); a
+// claimed task is never mutated under its worker; cancelled and
+// failed tasks stay revive's job. On success a blocked task
+// returns to queued, or stays blocked with its recorded deps and
+// holds intact when it carries them; the quarantine error is
+// discarded.
+//
+// One transport divergence, by construction: the native verb
+// wraps the repair in one libsql transaction and reconciles a
+// lost COMMIT response by operation id (#13579). The door's
+// store seam has no multi-statement transaction; the
+// status-guarded conditionalUpdateTask is the atomic unit here
+// (the same seam every other door verb writes through), so a
+// state change mid-repair refuses the write instead of landing
+// it, and there is no commit outcome to reconcile.
+// ---------------------------------------------------------------------------
+
+/** The basis a repair stamp records: the repair verb performed
+ * the dedupe check itself, at repair time (#13191). Mirror of
+ * REPAIR_DEDUPE_BASIS in turso_queue/repair.rs. */
+const REPAIR_DEDUPE_BASIS =
+  "fleet queue repair: dedupe re-checked live at repair time; no other live task holds this work identity or dedupe key";
+
+/** Mirror of DEDUPE_STAMP_ERROR in the native validate.rs: the
+ * one defect class repair can fix. The string is the validator's
+ * own (queue-validate.ts pushes it literally). */
+const DEDUPE_STAMP_ERROR = "payload.dedupe: must have checked_at and basis as non-empty strings";
+
+const QUARANTINE_PREFIX = "quarantined by claim path";
+
+/** #13579: an independent hold on a blocked row. A lane or manual
+ * block records its blocker and reason in progress, and a
+ * dependency block keeps a live dep record; any of these must
+ * survive a payload repair. */
+function repairHoldActive(row: TaskRow): boolean {
+  const progress = progressOf(row);
+  return (
+    depBlockActive(row) ||
+    progress["blocked_via"] !== undefined ||
+    progress["blocker"] !== undefined ||
+    progress["reason_class"] !== undefined
+  );
+}
+
+/** Another live, valid task holding this row's dedupe key in the
+ * same queue, if any. The key half of the dedupe re-check: a
+ * quarantined (invalid) row never counts as a holder — it
+ * carries no servable work, the same rule the enqueue identity
+ * check applies (#10627) — and the candidate never counts
+ * itself. */
+async function liveDedupeKeyHolder(store: QueueStore, env: QueueEnv, row: TaskRow): Promise<TaskRow | null> {
+  const key = row.dedupe_key ?? "";
+  if (key === "") return null;
+  const rows = await store.tasksByDedupe(row.queue, key);
+  for (const r of rows) {
+    if (r.id === row.id) continue;
+    if (!LIVE_STATUSES.includes(r.status)) continue;
+    if (claimGuardReason(env, r) === null) return r;
+  }
+  return null;
+}
+
+async function verbRepair(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]) ?? 0;
+  const worker = str(req["worker"]) ?? "";
+  const reason = str(req["reason"]) ?? "";
+  const dryRun = req["dry_run"] === true;
+  const opId = `repair:${taskId}:${nowIso(env)}:${worker}`;
+  const row = await store.getTask(taskId);
+  if (row === null) fail(5, `repair_task: task ${taskId} does not exist`);
+  const status = row.status;
+  if (status === "claimed") {
+    const holder = row.worker_id !== null && row.worker_id !== "" ? row.worker_id : "a worker";
+    fail(5, `repair_task: task ${taskId} is claimed by ${holder}; repair never mutates a task a worker holds`);
+  }
+  if (status === "cancelled" || status === "failed") {
+    fail(
+      5,
+      `repair_task: task ${taskId} is ${status}; repair does not restore a ${status} task — revive it first (\`fleet queue revive ${taskId}\`), then repair`,
+    );
+  }
+  if (status === "done") {
+    fail(5, `repair_task: task ${taskId} is done (terminal); there is nothing to repair`);
+  }
+  if (!["blocked", "queued", "parked", "handed_off"].includes(status)) {
+    fail(5, `repair_task: task ${taskId} is ${status}; repair does not handle that state`);
+  }
+  // The defect list is the claim guard's own oracle, itemized:
+  // claim and repair can never disagree about what is broken.
+  const [defects] = validatePacket(row as unknown as Json, env.nowEpoch());
+  if (defects.length === 0) {
+    return ok({
+      row: { task_id: taskId, outcome: "no_defects", defects, repairs: [], dry_run: dryRun, status, row },
+    });
+  }
+  const unrepairable = defects.filter((d) => d !== DEDUPE_STAMP_ERROR);
+  if (unrepairable.length > 0) {
+    fail(
+      5,
+      `repair_task: task ${taskId} has defects repair cannot fix: ${unrepairable.join("; ")}; repairs never invent content, and nothing was changed`,
+    );
+  }
+  // The one repairable class today: the dedupe stamp.
+  // Re-perform the dedupe check live before stamping.
+  const checks: string[] = [];
+  const identity = workIdentity(row);
+  if (identity !== null) {
+    const holder = await liveIdentityHolder(store, env, identity);
+    if (holder !== null) {
+      fail(
+        5,
+        `repair_task: task ${taskId}: dedupe re-check found a live duplicate — task ${holder.id} already holds work identity ${identity.key} (status ${holder.status}, queue ${holder.queue}); stamping checked_at/basis would be a false attestation, and nothing was changed`,
+      );
+    }
+    checks.push(`work identity ${identity.key}`);
+  }
+  const keyHolder = await liveDedupeKeyHolder(store, env, row);
+  if (keyHolder !== null) {
+    fail(
+      5,
+      `repair_task: task ${taskId}: dedupe re-check found a live duplicate — task ${keyHolder.id} already holds dedupe key ${row.dedupe_key ?? ""} in this queue (status ${keyHolder.status}); stamping checked_at/basis would be a false attestation, and nothing was changed`,
+    );
+  }
+  if ((row.dedupe_key ?? "") !== "") {
+    checks.push(`dedupe key ${row.dedupe_key ?? ""}`);
+  }
+  if (checks.length === 0) {
+    fail(
+      5,
+      `repair_task: task ${taskId} carries neither a work identity nor a dedupe key; the dedupe stamp cannot be honestly re-derived, and nothing was changed`,
+    );
+  }
+  // Stamp in memory, then re-validate the whole packet: the
+  // write below happens only for a packet that passes clean, so
+  // a repair can never leave a half-fixed row.
+  const stamp = nowIso(env);
+  const payload = taskPayload(row);
+  if (!isObj(row.payload)) {
+    fail(5, `repair_task: task ${taskId}: payload is not an object; nothing was changed`);
+  }
+  const repairedPayload = clone(payload);
+  const dedupeRaw = repairedPayload["dedupe"];
+  const dedupe: JsonObject = isObj(dedupeRaw) ? dedupeRaw : {};
+  dedupe["checked_at"] = stamp;
+  dedupe["basis"] = REPAIR_DEDUPE_BASIS;
+  repairedPayload["dedupe"] = dedupe;
+  const repairedRow: TaskRow = { ...row, payload: repairedPayload };
+  const [errors] = validatePacket(repairedRow as unknown as Json, env.nowEpoch());
+  if (errors.length > 0) {
+    fail(
+      5,
+      `repair_task: task ${taskId}: repaired packet still fails validation: ${errors.join("; ")}; nothing was changed`,
+    );
+  }
+  const guard = claimGuardReason(env, repairedRow);
+  if (guard !== null) {
+    fail(5, `repair_task: task ${taskId}: repaired packet still fails the claim guard: ${guard}; nothing was changed`);
+  }
+  const repairs = [
+    {
+      field: "payload.dedupe",
+      defect: DEDUPE_STAMP_ERROR,
+      action: "stamped checked_at/basis by re-performing the dedupe check live",
+      checked_at: stamp,
+      basis: REPAIR_DEDUPE_BASIS,
+      checks,
+    },
+  ];
+  // Restore: a blocked task with a dep record stays blocked on
+  // its deps (the dep rechecker owns its release); any other
+  // blocked task returns to queued. The quarantine error is
+  // discarded — the packet it named is fixed. A non-blocked task
+  // keeps its state and any unrelated recorded error.
+  // #13579: a blocked row is released only on positive
+  // claim-quarantine provenance with no independent hold
+  // (lane/manual block metadata, or a live dep block). Any other
+  // blocked row keeps its status, error and metadata.
+  const recordedError = row.last_error ?? "";
+  const quarantined = recordedError.startsWith(QUARANTINE_PREFIX);
+  const restoreStatus = status === "blocked" ? (quarantined && !repairHoldActive(row) ? "queued" : "blocked") : status;
+  const newError: string | null =
+    restoreStatus === "blocked"
+      ? recordedError !== ""
+        ? recordedError
+        : null
+      : quarantined || recordedError === ""
+        ? null
+        : recordedError;
+  if (dryRun) {
+    return ok({
+      row: {
+        task_id: taskId,
+        outcome: "dry_run",
+        defects,
+        repairs,
+        dry_run: true,
+        status,
+        status_after: restoreStatus,
+        row,
+      },
+    });
+  }
+  const updated = await store.conditionalUpdateTask(
+    taskId,
+    { status },
+    {
+      payload: repairedPayload,
+      status: restoreStatus,
+      last_error: newError,
+      updated_at: nowIso(env),
+    },
+  );
+  if (!updated) {
+    fail(5, `repair_task: task ${taskId} changed state while repair ran; nothing was changed`);
+  }
+  await emitMarked(store, env, worker, row, "repaired", {
+    via: "repair_task_turso",
+    operator: worker,
+    reason,
+    defects,
+    repairs,
+    status_before: status,
+    status_after: restoreStatus,
+    discarded_error: recordedError,
+    operation_id: opId,
+  });
+  const after = (await store.getTask(taskId)) as TaskRow;
+  return ok({
+    row: {
+      task_id: taskId,
+      outcome: "repaired",
+      defects,
+      repairs,
+      dry_run: false,
+      status_before: status,
+      status_after: restoreStatus,
+      row: after,
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Manual-only update (#18282, slice of #18230): the door port of
+// the native manual_only_update verb (turso_queue/lifecycle.rs,
+// #9178 §4 criterion 1 update half, #16666) — set or clear a live
+// task's manual_only flag after enqueue. The update/recheck
+// family's second slice, after repair (#18272).
+//
+// Authorization mirrors the native §1 path, checked in the
+// native order so the audit record names the path that
+// authorized: the task creator (the actor recorded on the task's
+// `enqueued` event, when that actor is a real caller rather than
+// the broker's `enqueue_repo_task` system stamp), the currently
+// bound worker (the claim holder on the row), the live-bound
+// session (the lane ledger's session, presented as `session_id`
+// in the request), or an explicit operator action
+// (`operator: true`) carrying a reason. Every change is
+// audit-logged as a `manual_only_updated` event carrying actor,
+// prior value, new value, and reason; a refusal is logged as
+// `manual_only_update_refused`. Terminal tasks are refused (the
+// native status list is queued / claimed / parked / blocked —
+// anything else, handed_off included, is refused with the
+// native "terminal" wording). The requested value:
+// `manual_only` must be a JSON boolean; `clear: true` is sugar
+// for `manual_only: false`. Oracle: the task row's manual_only
+// plus the `manual_only_updated` event detail.
+//
+// The write is the door's seam equivalent of the native
+// updated_at + prior-value guarded UPDATE: one
+// conditionalUpdateTask guarded on both, the event emitted only
+// when the update landed.
+// ---------------------------------------------------------------------------
+
+/** The §1 authorization shared by the native update verbs
+ * (resume_update, manual_only_update), checked in the native
+ * order. Returns the authorizing path's name, or null. */
+async function updateAuthorizedVia(
+  store: QueueStore,
+  row: TaskRow,
+  actor: string,
+  req: Req,
+  operator: boolean,
+  hasReason: boolean,
+): Promise<string | null> {
+  const events = await store.eventsForTask(row.id);
+  const enqueued = events.find((e) => e.kind === "enqueued");
+  const creator =
+    enqueued !== undefined &&
+    typeof enqueued.worker_id === "string" &&
+    enqueued.worker_id !== "" &&
+    enqueued.worker_id !== "enqueue_repo_task"
+      ? enqueued.worker_id
+      : null;
+  if (creator !== null && creator === actor) return "creator";
+  if (row.status === "claimed" && row.worker_id === actor) return "bound_worker";
+  const ledger = await store.getLedger(row.id);
+  if (ledger !== null) {
+    const bound = boundSession(ledger.session_id, clearedSessionId(row));
+    const presented = str(req["session_id"]);
+    if (bound !== null && presented !== undefined && presented === bound) return "bound_session";
+  }
+  if (operator && hasReason) return "operator";
+  return null;
+}
+
+async function verbManualOnlyUpdate(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]) ?? intOrNull(req["id"]) ?? 0;
+  // Authenticated caller identity (#14100), exactly like the
+  // native lifecycle verbs: the worker id presented over the
+  // authenticated channel; a legacy `actor` string is honored
+  // only when no worker is present.
+  const workerRaw = str(req["worker"]);
+  const actor =
+    (workerRaw !== undefined && workerRaw.trim() !== "" ? workerRaw : str(req["actor"])) ?? "fleet-queue-cli";
+  const reasonRaw = str(req["reason"]);
+  const reason = reasonRaw !== undefined && reasonRaw.trim() !== "" ? reasonRaw.trim() : null;
+  const operator = req["operator"] === true;
+  // The requested value: a present `manual_only` key must be a
+  // boolean; `clear: true` clears; neither is a usage error —
+  // there is nothing to update.
+  let requested: boolean;
+  if (req["manual_only"] !== undefined) {
+    if (typeof req["manual_only"] !== "boolean") {
+      fail(2, "manual_only_update: manual_only must be a boolean");
+    }
+    requested = req["manual_only"] as boolean;
+  } else if (req["clear"] === true) {
+    requested = false;
+  } else {
+    fail(2, "manual_only_update: nothing to do — pass manual_only (true to set, false to clear) or clear");
+  }
+  const row = await store.getTask(taskId);
+  if (row === null) fail(2, `manual_only_update: task ${taskId} does not exist`);
+  const status = row.status;
+  if (!["queued", "claimed", "parked", "blocked"].includes(status)) {
+    fail(2, `manual_only_update: task ${taskId} is terminal (${status})`);
+  }
+  const prior = row.manual_only === true;
+  const authorizedVia = await updateAuthorizedVia(store, row, actor, req, operator, reason !== null);
+  if (authorizedVia === null) {
+    await emitMarked(store, env, actor, row, "manual_only_update_refused", {
+      actor,
+      prior,
+      requested,
+      reason,
+      operator,
+      via: "manual_only_update",
+    });
+    fail(
+      2,
+      `manual_only_update: task ${taskId} manual_only may only be changed by its creator, its bound worker/session, or an operator action with a reason (actor ${actor})`,
+    );
+  }
+  if (prior === requested) {
+    return ok({ row, changed: false });
+  }
+  const updated = await store.conditionalUpdateTask(
+    taskId,
+    { updated_at: row.updated_at, manual_only: prior },
+    { manual_only: requested, updated_at: nowIso(env) },
+  );
+  if (!updated) {
+    fail(2, `manual_only_update: task ${taskId} changed concurrently; retry the update`);
+  }
+  await emitMarked(store, env, actor, row, "manual_only_updated", {
+    actor,
+    prior,
+    new: requested,
+    reason,
+    operator,
+    authorized_via: authorizedVia,
+    via: "manual_only_update",
+  });
+  const fresh = (await store.getTask(taskId)) as TaskRow;
+  return ok({ row: fresh, changed: true });
+}
+
+// ---------------------------------------------------------------------------
+// Reprioritize + the recheck pair (#18274, slice of #18230): the
+// update/recheck family's remaining door slices, after repair
+// (#18272) and manual-only-update (#18282). resume-update and
+// resolution-backfill stay native-only: the door's task row does
+// not model resume_session_id or the resolution columns yet, so
+// those two need a store column extension first (the #18257
+// pattern), not just routes.
+//
+// Reprioritize is the door port of the native verb_reprioritize
+// (turso_queue/lifecycle.rs, #14100/#16857): resolve the target
+// against the fleet.queue v1 profile, refuse terminal tasks,
+// CAS on the stored priority, mirror the target into
+// payload.priority when the packet states one, stamp
+// progress.reprioritize_sync_pending and record the
+// reprioritize_sync_outbox intent when the task is issue-linked
+// (the broker's sync worker fulfills it — the door never writes
+// GitHub), and audit `reprioritized` with marks. One transport
+// divergence, by construction: the native verb couples the task
+// mutation, the event and the outbox insert in one libsql
+// transaction; the door's seam is the conditional update, so the
+// event and the outbox row follow the landed update (the same
+// seam every other door verb writes through).
+// ---------------------------------------------------------------------------
+
+/** The fleet.queue v1 profile (validate.rs PRIORITY_PROFILE):
+ *  the design scale plus Drew's ratified 15/25 bands. */
+const PRIORITY_PROFILE = [10, 15, 20, 25, 30, 40, 50, 70, 90];
+
+/** Mirror of validate.rs resolve_priority: an integer on the
+ *  profile (numeric strings accepted and parsed); anything else
+ *  fails with the native profile errors. */
+function resolvePriorityOrFail(raw: Json | undefined): number {
+  let n: number | null = null;
+  if (typeof raw === "number" && Number.isInteger(raw)) {
+    n = raw;
+  } else if (typeof raw === "string" && /^[+-]?[0-9]+$/.test(raw.trim())) {
+    n = Number.parseInt(raw.trim(), 10);
+  }
+  if (n !== null) {
+    if (PRIORITY_PROFILE.includes(n)) return n;
+    fail(2, `priority: ${n} is not on the fleet.queue v1 profile [10, 15, 20, 25, 30, 40, 50, 70, 90]`);
+  }
+  fail(
+    2,
+    "priority: must be an integer on the fleet.queue v1 profile [10, 15, 20, 25, 30, 40, 50, 70, 90] (10, 15, 20, 25, 30, 40, 50, 70, 90)",
+  );
+}
+
+/** Mirror of validate.rs category_for_priority: ≤10 critical ·
+ *  11–30 high · 31–50 normal · ≥51 low. */
+function categoryForPriority(n: number): string {
+  if (n <= 10) return "critical";
+  if (n <= 30) return "high";
+  if (n <= 50) return "normal";
+  return "low";
+}
+
+/** Mirror of validate.rs band_label_for_priority: the ratified
+ *  bands project to their own labels (15 → expedite, 25 →
+ *  next-up); every other step projects by category. */
+function bandLabelForPriority(n: number): string {
+  if (n === 15) return "expedite";
+  if (n === 25) return "next-up";
+  return `priority/${categoryForPriority(n)}`;
+}
+
+async function verbReprioritize(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]) ?? intOrNull(req["id"]) ?? 0;
+  // Authenticated caller identity (#14100), exactly like the
+  // native lifecycle verbs.
+  const workerRaw = str(req["worker"]);
+  const actor =
+    (workerRaw !== undefined && workerRaw.trim() !== "" ? workerRaw : str(req["actor"])) ?? "fleet-queue-cli";
+  const reasonRaw = str(req["reason"]);
+  const reason = reasonRaw !== undefined && reasonRaw.trim() !== "" ? reasonRaw.trim() : null;
+  const to = resolvePriorityOrFail(req["priority"]);
+  const row = await store.getTask(taskId);
+  if (row === null) fail(2, `reprioritize_task: task ${taskId} does not exist`);
+  const status = row.status;
+  if (!["queued", "claimed", "parked", "blocked"].includes(status)) {
+    fail(2, `reprioritize_task: task ${taskId} is terminal (${status})`);
+  }
+  const from = row.priority ?? 90;
+  if (from === to) {
+    return ok({ row });
+  }
+  const payload = taskPayload(row);
+  const issue: Json = payload["issue"] ?? null;
+  const repoRaw = payload["repo"];
+  const repo = typeof repoRaw === "string" && repoRaw !== "" ? repoRaw : null;
+  const issueNumber = isObj(issue) ? intOrNull((issue as JsonObject)["number"]) : null;
+  const linked = repo !== null && issueNumber !== null && issueNumber > 0;
+  const category = categoryForPriority(to);
+  const set: Partial<TaskRow> = { priority: to, updated_at: nowIso(env) };
+  if (isObj(row.payload) && "priority" in (row.payload as JsonObject)) {
+    set.payload = { ...payload, priority: to };
+  }
+  if (linked) {
+    set.progress = { ...progressOf(row), reprioritize_sync_pending: true };
+  }
+  const updated = await store.conditionalUpdateTask(taskId, { priority: from, status }, set);
+  if (!updated) {
+    fail(2, `reprioritize_task: task ${taskId} priority changed concurrently; retry`);
+  }
+  if (linked) {
+    const now = nowIso(env);
+    await store.insertReprioritizeSync({
+      task_id: taskId,
+      repo: repo as string,
+      issue: issueNumber as number,
+      category,
+      label: bandLabelForPriority(to),
+      state: "pending",
+      attempts: 0,
+      available_at: now,
+      last_error_class: null,
+      created_at: now,
+      updated_at: now,
+    });
+  }
+  await emitMarked(store, env, actor, row, "reprioritized", {
+    from,
+    to,
+    category,
+    issue,
+    actor,
+    reason,
+    sync: linked ? "github-pending" : "no issue linked",
+  });
+  const fresh = (await store.getTask(taskId)) as TaskRow;
+  return ok({ row: fresh });
+}
+
+// ---------------------------------------------------------------------------
+// Quarantine recheck (#18274, slice of #18230): the door port of
+// the native verb_quarantine_recheck (turso_queue/admin.rs,
+// #10648) — every blocked, dep-free row whose recorded error is
+// a claim-path quarantine is re-run through the claim guard (the
+// same claimGuardReason oracle the door's claim path runs); a
+// row whose error no longer reproduces is requeued. Lane-blocked
+// rows are excluded (#10714): a lane block owns the row.
+//
+// The native transition is one snapshot-guarded SQL statement
+// (quarantine_transition.sql: the exact selected row + latest
+// event, lease-free, the latest event a quarantine `blocked`
+// event). The door's seam equivalent is one
+// conditionalUpdateTask guarded on the row's status, recorded
+// error, updated_at and lease-free fields, preceded by the same
+// latest-event check over eventsForTask; a guard failure rotates
+// the row like the native no-write outcomes (a bare updated_at
+// touch, #9609) and reports release_raced.
+// ---------------------------------------------------------------------------
+
+/** Mirror of admin.rs lane_blocked: a lane block recorded in
+ *  progress or result (blocked_via "lane", or a non-empty
+ *  blocker / reason_class). */
+function laneBlocked(row: TaskRow): boolean {
+  const marksLane = (v: Json): boolean => {
+    if (!isObj(v)) return false;
+    const o = v as JsonObject;
+    return (
+      o["blocked_via"] === "lane" ||
+      (typeof o["blocker"] === "string" && o["blocker"] !== "") ||
+      (typeof o["reason_class"] === "string" && o["reason_class"] !== "")
+    );
+  };
+  return marksLane(row.progress) || marksLane(row.result);
+}
+
+type QuarantineVerdict = { kind: "not_applicable" } | { kind: "release" } | { kind: "still"; reason: string };
+
+/** Mirror of admin.rs quarantine_recheck_verdict. */
+function quarantineRecheckVerdict(env: QueueEnv, row: TaskRow): QuarantineVerdict {
+  if (row.status !== "blocked") return { kind: "not_applicable" };
+  if (depBlockActive(row)) return { kind: "not_applicable" };
+  if (laneBlocked(row)) return { kind: "not_applicable" };
+  const recorded = row.last_error ?? "";
+  if (!recorded.startsWith("quarantined by claim path")) return { kind: "not_applicable" };
+  const reason = claimGuardReason(env, row);
+  return reason === null ? { kind: "release" } : { kind: "still", reason };
+}
+
+/** The native transition's latest-event guard: the task's
+ *  newest event is a `blocked` event stamped by the claim-path
+ *  quarantine or by an earlier recheck. */
+async function quarantineProvenanceCurrent(store: QueueStore, taskId: number): Promise<boolean> {
+  const events = await store.eventsForTask(taskId);
+  const last = events[events.length - 1];
+  if (!last || last.kind !== "blocked" || !isObj(last.detail)) return false;
+  const via = (last.detail as JsonObject)["via"];
+  return via === "claim_payload_quarantine" || via === "quarantine_recheck";
+}
+
+/** Rotation touch (#9609): a row the rechecker evaluated and
+ *  left blocked without any other write gets updated_at bumped
+ *  — deliberately no event — so the pass's updated_at window
+ *  advances past it. */
+async function touchRecheckCursor(store: QueueStore, env: QueueEnv, id: number): Promise<void> {
+  const row = await store.getTask(id);
+  if (row !== null && row.status === "blocked") {
+    await store.updateTask(id, { updated_at: nowIso(env) });
+  }
+}
+
+/** Mirror of admin.rs quarantine_recheck_one. Returns the
+ *  outcome name ("released" / "still_quarantined" /
+ *  "not_applicable" / "release_raced"). */
+async function quarantineRecheckOne(store: QueueStore, env: QueueEnv, row: TaskRow): Promise<string> {
+  const recorded = row.last_error ?? "";
+  const verdict = quarantineRecheckVerdict(env, row);
+  if (verdict.kind === "not_applicable") {
+    await touchRecheckCursor(store, env, row.id);
+    return "not_applicable";
+  }
+  if (verdict.kind === "release") {
+    const provenance = await quarantineProvenanceCurrent(store, row.id);
+    const updated =
+      provenance &&
+      (await store.conditionalUpdateTask(
+        row.id,
+        {
+          status: "blocked",
+          last_error: row.last_error,
+          updated_at: row.updated_at,
+          worker_id: null,
+          lease_until: null,
+        },
+        { status: "queued", last_error: null, updated_at: nowIso(env) },
+      ));
+    if (!updated) {
+      await touchRecheckCursor(store, env, row.id);
+      return "release_raced";
+    }
+    await emit(store, env, "quarantine-rechecker", row.id, "unblocked", {
+      reason: "recorded claim-path quarantine no longer reproduces; packet passes the claim guard (#10648 recheck)",
+      via: "quarantine_recheck",
+      discarded_error: recorded,
+    });
+    return "released";
+  }
+  if (verdict.reason !== recorded) {
+    const provenance = await quarantineProvenanceCurrent(store, row.id);
+    const updated =
+      provenance &&
+      (await store.conditionalUpdateTask(
+        row.id,
+        {
+          status: "blocked",
+          last_error: row.last_error,
+          updated_at: row.updated_at,
+          worker_id: null,
+          lease_until: null,
+        },
+        { last_error: verdict.reason, updated_at: nowIso(env) },
+      ));
+    if (!updated) {
+      await touchRecheckCursor(store, env, row.id);
+      return "release_raced";
+    }
+    await emit(store, env, "quarantine-rechecker", row.id, "blocked", {
+      reason: verdict.reason,
+      via: "quarantine_recheck",
+    });
+  } else {
+    await touchRecheckCursor(store, env, row.id);
+  }
+  return "still_quarantined";
+}
+
+/** Mirror of admin.rs run_quarantine_rechecks: the blocked,
+ *  claim-path-quarantined rows, oldest-updated first. */
+async function runQuarantineRechecks(store: QueueStore, env: QueueEnv, limit: number): Promise<JsonObject> {
+  const all = await store.allTasks();
+  const rows = all
+    .filter((r) => r.status === "blocked" && (r.last_error ?? "").startsWith("quarantined by claim path"))
+    .sort((a, b) => (a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : 0))
+    .slice(0, Math.max(0, limit));
+  let checked = 0;
+  let released = 0;
+  let stillQuarantined = 0;
+  let raced = 0;
+  for (const row of rows) {
+    const outcome = await quarantineRecheckOne(store, env, row);
+    if (outcome === "released") {
+      checked += 1;
+      released += 1;
+    } else if (outcome === "still_quarantined") {
+      checked += 1;
+      stillQuarantined += 1;
+    } else if (outcome === "release_raced") {
+      raced += 1;
+    }
+  }
+  return { checked, released, still_quarantined: stillQuarantined, raced };
+}
+
+async function verbQuarantineRecheck(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]);
+  if (taskId !== null) {
+    const row = await store.getTask(taskId);
+    if (row === null) return ok({ row: { task_id: taskId, outcome: "no_such_task" } });
+    if (row.status !== "blocked") return ok({ row: { task_id: taskId, outcome: "not_blocked" } });
+    const outcome = await quarantineRecheckOne(store, env, row);
+    const after = await store.getTask(taskId);
+    return ok({ row: { task_id: taskId, outcome, row: after } });
+  }
+  return ok({ row: await runQuarantineRechecks(store, env, intOrNull(req["limit"]) ?? 200) });
+}
+
+// ---------------------------------------------------------------------------
+// Time recheck (#18274, slice of #18230): the door port of the
+// native verb_time_recheck (turso_queue/admin_time.rs, #14212)
+// — a blocked row whose ready_condition is {"kind": "time",
+// "until": …} and whose time has passed is requeued, clearing
+// every wait field the condition owned. Two owners outrank the
+// timer, exactly as they outrank the quarantine rechecker: a
+// dep record (the dep rechecker owns the row) and a lane block.
+// An unparseable `until` is never due, so a malformed condition
+// surfaces instead of releasing early.
+// ---------------------------------------------------------------------------
+
+/** Mirror of admin_time.rs time_until_unix: parse a stored
+ *  ready_condition `until` to unix seconds. Stored values
+ *  arrive as `2026-11-16T00:14:04Z` or with a numeric ±HH:MM
+ *  offset and an optional fractional-seconds part; the head
+ *  must be a full YYYY-MM-DDTHH:MM:SS. Returns null for
+ *  anything else. */
+function timeUntilUnix(raw: string): number | null {
+  let head = raw;
+  let offsetSecs = 0;
+  if (raw.endsWith("Z")) {
+    head = raw.slice(0, -1);
+  } else if (raw.length > 6) {
+    const h = raw.slice(0, raw.length - 6);
+    const off = raw.slice(raw.length - 6);
+    if ((off[0] === "+" || off[0] === "-") && off[3] === ":") {
+      const oh = Number.parseInt(off.slice(1, 3), 10);
+      const om = Number.parseInt(off.slice(4, 6), 10);
+      if (Number.isNaN(oh) || Number.isNaN(om)) return null;
+      offsetSecs = (off[0] === "-" ? -1 : 1) * (oh * 3600 + om * 60);
+      head = h;
+    }
+  }
+  const dot = head.indexOf(".");
+  if (dot >= 0) {
+    const frac = head.slice(dot + 1);
+    if (frac === "" || !/^[0-9]+$/.test(frac)) return null;
+    head = head.slice(0, dot);
+  }
+  if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$/.test(head)) return null;
+  const u = parseRfc3339Epoch(`${head}Z`);
+  return u === null ? null : u - offsetSecs;
+}
+
+type TimeVerdict = "not_applicable" | "release" | "not_due";
+
+/** Mirror of admin_time.rs time_recheck_verdict. */
+function timeRecheckVerdict(row: TaskRow, nowUnix: number): TimeVerdict {
+  if (row.status !== "blocked") return "not_applicable";
+  if (depBlockActive(row) || laneBlocked(row)) return "not_applicable";
+  const condition = isObj(row.ready_condition) ? (row.ready_condition as JsonObject) : null;
+  if (condition === null || condition["kind"] !== "time") return "not_applicable";
+  const untilRaw = condition["until"];
+  const until = typeof untilRaw === "string" ? timeUntilUnix(untilRaw) : null;
+  return until !== null && until <= nowUnix ? "release" : "not_due";
+}
+
+/** Mirror of admin_time.rs time_recheck_one. Returns the
+ *  outcome name ("released" / "not_due" / "not_applicable" /
+ *  "release_raced"). */
+async function timeRecheckOne(store: QueueStore, env: QueueEnv, row: TaskRow): Promise<string> {
+  const verdict = timeRecheckVerdict(row, env.nowEpoch());
+  if (verdict === "not_applicable") return "not_applicable";
+  if (verdict === "not_due") return "not_due";
+  const condition: Json = isObj(row.ready_condition) ? (row.ready_condition as Json) : null;
+  const updated = await store.conditionalUpdateTask(
+    row.id,
+    { status: "blocked" },
+    {
+      status: "queued",
+      not_before: null,
+      park_kind: null,
+      wait_kind: null,
+      ready_condition: null,
+      updated_at: nowIso(env),
+    },
+  );
+  if (!updated) return "release_raced";
+  await emit(store, env, "time-rechecker", row.id, "unblocked", {
+    reason: "blocked until a time that has passed; the wait lapsed (#14212)",
+    via: "time_recheck",
+    discarded_condition: condition,
+  });
+  return "released";
+}
+
+/** Mirror of admin_time.rs run_time_rechecks: every blocked
+ *  row carrying a time ready_condition, oldest-updated first. */
+async function runTimeRechecks(store: QueueStore, env: QueueEnv, limit: number): Promise<JsonObject> {
+  const all = await store.allTasks();
+  const rows = all
+    .filter(
+      (r) => r.status === "blocked" && isObj(r.ready_condition) && (r.ready_condition as JsonObject)["kind"] === "time",
+    )
+    .sort((a, b) => (a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : 0))
+    .slice(0, Math.max(0, limit));
+  let checked = 0;
+  let released = 0;
+  let notDue = 0;
+  let raced = 0;
+  for (const row of rows) {
+    const outcome = await timeRecheckOne(store, env, row);
+    if (outcome === "released") {
+      checked += 1;
+      released += 1;
+    } else if (outcome === "not_due") {
+      checked += 1;
+      notDue += 1;
+    } else if (outcome === "release_raced") {
+      raced += 1;
+    }
+  }
+  return { checked, released, not_due: notDue, raced };
+}
+
+async function verbTimeRecheck(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]);
+  if (taskId !== null) {
+    const row = await store.getTask(taskId);
+    if (row === null) return ok({ row: { task_id: taskId, outcome: "no_such_task" } });
+    if (row.status !== "blocked") return ok({ row: { task_id: taskId, outcome: "not_blocked" } });
+    const outcome = await timeRecheckOne(store, env, row);
+    const after = await store.getTask(taskId);
+    return ok({ row: { task_id: taskId, outcome, row: after } });
+  }
+  return ok({ row: await runTimeRechecks(store, env, intOrNull(req["limit"]) ?? 200) });
 }
 
 // ---------------------------------------------------------------------------
@@ -3942,6 +5280,46 @@ export const QUEUE_VERBS = [
   "events-seen",
   "events-count",
   "events-prune",
+  // The broker's own name for the events read (#18245): the native
+  // client calls /events-list for show/timeline/history, while the
+  // door's original verb for the same handler is "timeline". Serving
+  // both names keeps the client's broker path working at the door.
+  "events-list",
+  // The outbox read-only pair (#18257): list + metrics over the
+  // creation_outbox rows the door's store models. The write verbs
+  // (outbox-enqueue/claim/resolve) stay native-only — the door
+  // never becomes a second sync writer.
+  "outbox-list",
+  "outbox-metrics",
+  // The read-only query bundle (#18255): the stewardship and
+  // measurement reads. meta serves only its read ops at the door.
+  "meta",
+  "staleness",
+  "needs-user",
+  "signal-count",
+  "lane-share-rows",
+  // #18256: the annotation family — notes + links over the door's
+  // task_notes / queue_links store extension.
+  "note-add",
+  "note-edit",
+  "note-remove",
+  "note-list",
+  "link-add",
+  "link-remove",
+  "link-list",
+  // #18272: repair — the update/recheck family's first slice
+  // (slice of #18230); the rest of the family stays native-only.
+  "repair",
+  // #18282: manual-only-update — the update/recheck family's
+  // second slice (slice of #18230).
+  "manual-only-update",
+  // #18274: reprioritize + the recheck pair — the update/recheck
+  // family's remaining door slices (slice of #18230);
+  // resume-update and resolution-backfill stay native-only
+  // pending their store column extensions.
+  "reprioritize",
+  "quarantine-recheck",
+  "time-recheck",
 ] as const;
 
 export type QueueVerb = (typeof QUEUE_VERBS)[number];
@@ -4007,6 +5385,46 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         return await verbEventsCount(store, env, req);
       case "events-prune":
         return await verbEventsPrune(store, env, req);
+      case "events-list":
+        return await verbEventsList(store, env, req);
+      case "outbox-list":
+        return await verbOutboxList(store, env, req);
+      case "outbox-metrics":
+        return await verbOutboxMetrics(store, env, req);
+      case "meta":
+        return await verbMeta(store, env, req);
+      case "staleness":
+        return await verbStaleness(store, env, req);
+      case "needs-user":
+        return await verbNeedsUser(store, env, req);
+      case "signal-count":
+        return await verbSignalCount(store, env, req);
+      case "lane-share-rows":
+        return await verbLaneShareRows(store, env, req);
+      case "note-add":
+        return await verbNoteAdd(store, env, req);
+      case "note-edit":
+        return await verbNoteEdit(store, env, req);
+      case "note-remove":
+        return await verbNoteRemove(store, env, req);
+      case "note-list":
+        return await verbNoteList(store, env, req);
+      case "link-add":
+        return await verbLinkAdd(store, env, req);
+      case "link-remove":
+        return await verbLinkRemove(store, env, req);
+      case "link-list":
+        return await verbLinkList(store, env, req);
+      case "repair":
+        return await verbRepair(store, env, req);
+      case "manual-only-update":
+        return await verbManualOnlyUpdate(store, env, req);
+      case "reprioritize":
+        return await verbReprioritize(store, env, req);
+      case "quarantine-recheck":
+        return await verbQuarantineRecheck(store, env, req);
+      case "time-recheck":
+        return await verbTimeRecheck(store, env, req);
       default:
         return { ok: false, exit: 2, error: `unknown command /${verb}` };
     }

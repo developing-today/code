@@ -157,6 +157,97 @@ test("the queue-scoped service token runs the full lifecycle through the HTTP do
   const claimedEvent = rows.find((r) => r["kind"] === "claimed");
   assert.equal((claimedEvent?.["detail"] as JsonObject)?.["binding_id"], BINDING_A);
 
+  // #18245: the broker's own verb name for the same read —
+  // /v1/queue/events-list — serves the identical rows, so the native
+  // client's show/timeline/history path works at the door.
+  const eventsList = await call(deps, "/v1/queue/events-list", QUEUE_SERVICE_TOKEN, { task_id: id });
+  assert.equal(eventsList.status, 200);
+  assert.equal(eventsList.body["ok"], true);
+  const eventsRows = (eventsList.body["row"] as JsonObject)["rows"] as JsonObject[];
+  assert.deepEqual(
+    eventsRows.map((r) => r["kind"]),
+    kinds,
+  );
+
+  // #18256: notes + links through the door — add/list/edit/remove a
+  // note (author-only) and add/list/remove a link, read back
+  // identically via the door, entirely off the native broker.
+  const noteAdd = await call(deps, "/v1/queue/note-add", QUEUE_SERVICE_TOKEN, {
+    task_id: id,
+    worker: WORKER,
+    body: "round-trip note",
+  });
+  assert.equal(noteAdd.status, 200);
+  assert.equal(noteAdd.body["ok"], true);
+  const noteRow = noteAdd.body["row"] as JsonObject;
+  assert.equal(noteRow["body"], "round-trip note");
+  assert.equal(noteRow["author"], WORKER);
+  const noteId = noteRow["id"] as number;
+
+  const noteList = await call(deps, "/v1/queue/note-list", QUEUE_SERVICE_TOKEN, { task_id: id });
+  assert.equal(noteList.body["ok"], true);
+  const noteListRow = noteList.body["row"] as JsonObject;
+  assert.equal(noteListRow["count"], 1);
+  assert.equal((noteListRow["rows"] as JsonObject[])[0]?.["body"], "round-trip note");
+
+  const noteEditRefused = await call(deps, "/v1/queue/note-edit", QUEUE_SERVICE_TOKEN, {
+    note_id: noteId,
+    worker: "another-worker",
+    body: "hijack attempt",
+  });
+  assert.equal(noteEditRefused.body["ok"], false);
+
+  const noteEdit = await call(deps, "/v1/queue/note-edit", QUEUE_SERVICE_TOKEN, {
+    note_id: noteId,
+    worker: WORKER,
+    body: "round-trip note, edited",
+  });
+  assert.equal(noteEdit.body["ok"], true);
+  assert.equal((noteEdit.body["row"] as JsonObject)["body"], "round-trip note, edited");
+
+  const linkAdd = await call(deps, "/v1/queue/link-add", QUEUE_SERVICE_TOKEN, {
+    task_id: id,
+    worker: WORKER,
+    link_kind: "related",
+    other_issue: { repo: "developing-today/code", number: 18256 },
+  });
+  assert.equal(linkAdd.body["ok"], true);
+  assert.equal(linkAdd.body["changed"], true);
+  assert.equal((linkAdd.body["row"] as JsonObject)["link_key"], "issue:developing-today/code#18256");
+
+  const linkAddDup = await call(deps, "/v1/queue/link-add", QUEUE_SERVICE_TOKEN, {
+    task_id: id,
+    worker: WORKER,
+    link_kind: "related",
+    other_issue: { repo: "developing-today/code", number: 18256 },
+  });
+  assert.equal(linkAddDup.body["ok"], true);
+  assert.equal(linkAddDup.body["changed"], false);
+
+  const linkList = await call(deps, "/v1/queue/link-list", QUEUE_SERVICE_TOKEN, { task_id: id });
+  assert.equal(linkList.body["ok"], true);
+  assert.equal((linkList.body["links"] as JsonObject[]).length, 1);
+
+  const linkRemove = await call(deps, "/v1/queue/link-remove", QUEUE_SERVICE_TOKEN, {
+    task_id: id,
+    worker: WORKER,
+    link_kind: "related",
+    other_issue: { repo: "developing-today/code", number: 18256 },
+  });
+  assert.equal(linkRemove.body["ok"], true);
+  assert.equal(linkRemove.body["changed"], true);
+
+  const linkListAfter = await call(deps, "/v1/queue/link-list", QUEUE_SERVICE_TOKEN, { task_id: id });
+  assert.equal((linkListAfter.body["links"] as JsonObject[]).length, 0);
+
+  const noteRemove = await call(deps, "/v1/queue/note-remove", QUEUE_SERVICE_TOKEN, {
+    note_id: noteId,
+    worker: WORKER,
+  });
+  assert.equal(noteRemove.body["ok"], true);
+  const noteListAfter = await call(deps, "/v1/queue/note-list", QUEUE_SERVICE_TOKEN, { task_id: id });
+  assert.equal((noteListAfter.body["row"] as JsonObject)["count"], 0);
+
   const health = await call(deps, "/v1/queue/health", QUEUE_SERVICE_TOKEN, {});
   assert.equal(health.status, 200);
   assert.equal(health.body["ok"], true);

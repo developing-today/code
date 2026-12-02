@@ -29,11 +29,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      [
-        pkgs/laptop-agent/**,
-        .github/workflows/laptop-agent-tests.yml,
-      ]
+    paths: [pkgs/laptop-agent/**, .github/workflows/laptop-agent-tests.yml]
 permissions:
   contents: read
 

@@ -63,8 +63,10 @@ updates:
     # mirror exists. command-code has a stripped package.json mirror so
     # its lock-only security job can read the dependency file; it is not
     # a scheduled version-update target because the Nix hash must move
-    # with its lock. Other lock-only directories still need a matching
-    # package.json before security updates can read them.
+    # with its lock. Every lock-only directory in the class now carries
+    # the matching package.json mirror (pkgs/wrangler was the last,
+    # #18265); a future lock-only directory needs one before security
+    # updates can read it.
     # Tarball-built paths: pkgs/wrangler, pkgs/command-code,
     # pkgs/desktop-commander (same tarball + vendored-lock shape). Keep the
     # explicitly enumerated npm directories below limited to tracked manifests;

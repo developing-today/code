@@ -39,7 +39,9 @@ class TestP1AndP3Modules(unittest.TestCase):
 
     def test_p1_1_requires_confirm_and_orders_removes_before_adds(self) -> None:
         # Without --confirm-inversion-flip -> audit_only
-        acts_unconfirmed, rems, adds = plan_p1_1(self.snapshot, self.manifest, now_utc=self.now)
+        acts_unconfirmed, rems, adds = plan_p1_1(
+            self.snapshot, self.manifest, now_utc=self.now
+        )
         self.assertEqual(len(acts_unconfirmed), 1)
         self.assertFalse(acts_unconfirmed[0].mutates)
         self.assertEqual(rems, set())
@@ -67,7 +69,9 @@ class TestP1AndP3Modules(unittest.TestCase):
         a6284 = next(a for a in acts if a.issue_number == 6284)
         self.assertTrue(a6284.safety.allowed)  # type: ignore[union-attr]
 
-    def test_p1_3_wires_book_gates_holds_inversions_and_aborts_on_forced_inversion(self) -> None:
+    def test_p1_3_wires_book_gates_holds_inversions_and_aborts_on_forced_inversion(
+        self,
+    ) -> None:
         acts = plan_p1_3(self.snapshot, self.manifest, now_utc=self.now)
         added_pairs = {
             (a.params["blocked_issue"], a.params["blocking_issue"])
@@ -89,7 +93,9 @@ class TestP1AndP3Modules(unittest.TestCase):
 
         # Forcing include_inversions=True while inverted edges remain MUST hard-abort!
         with self.assertRaises(InversionGuardError):
-            plan_p1_3(self.snapshot, self.manifest, now_utc=self.now, include_inversions=True)
+            plan_p1_3(
+                self.snapshot, self.manifest, now_utc=self.now, include_inversions=True
+            )
 
     def test_p1_4_labels_9366_and_skips_1400_and_in_progress(self) -> None:
         acts = plan_p1_4(self.snapshot, self.manifest, now_utc=self.now)
@@ -100,21 +106,27 @@ class TestP1AndP3Modules(unittest.TestCase):
 
     def test_p3_1_1184_detaches_only_closed_sub_issues(self) -> None:
         acts = plan_p3_1_1184_cap(self.snapshot, self.manifest, now_utc=self.now)
-        detached = {a.params["sub_issue"] for a in acts if a.action_type == "remove_sub_issue"}
+        detached = {
+            a.params["sub_issue"] for a in acts if a.action_type == "remove_sub_issue"
+        }
         self.assertEqual(detached, {2001, 2002})
         # NEVER detaches OPEN sub-issues!
         self.assertNotIn(1182, detached)
         self.assertNotIn(1224, detached)
 
     def test_p3_1_closed_parents_and_design_mill_replace_parent(self) -> None:
-        cp_acts = plan_p3_1_closed_parents(self.snapshot, self.manifest, now_utc=self.now)
+        cp_acts = plan_p3_1_closed_parents(
+            self.snapshot, self.manifest, now_utc=self.now
+        )
         a10155 = next(a for a in cp_acts if a.issue_number == 10155)
         self.assertFalse(a10155.mutates)
         self.assertEqual(a10155.params["closed_parent"], 9136)
 
         # When reparent_targets is configured, plans atomic replaceParent=True
         custom_manifest = {"p3_1": {"reparent_targets": {"9136": 10389}}}
-        reparent_acts = plan_p3_1_closed_parents(self.snapshot, custom_manifest, now_utc=self.now)
+        reparent_acts = plan_p3_1_closed_parents(
+            self.snapshot, custom_manifest, now_utc=self.now
+        )
         r10155 = next(a for a in reparent_acts if a.issue_number == 10155)
         self.assertEqual(r10155.action_type, "add_sub_issue")
         self.assertTrue(r10155.params["replace_parent"])
@@ -127,7 +139,9 @@ class TestP1AndP3Modules(unittest.TestCase):
         self.assertEqual(dm_acts[0].params["sub_issue"], 10390)
         self.assertTrue(dm_acts[0].params["replace_parent"])
 
-    def test_p3_2_legacy_labels_collisions_queue_contradictions_and_draft_prs(self) -> None:
+    def test_p3_2_legacy_labels_collisions_queue_contradictions_and_draft_prs(
+        self,
+    ) -> None:
         leg_acts = plan_p3_2_legacy_labels(self.snapshot, now_utc=self.now)
         by_num = {a.issue_number: a for a in leg_acts}
 
@@ -151,9 +165,14 @@ class TestP1AndP3Modules(unittest.TestCase):
         # Queue vs status contradiction on #20002 -> NEVER mutates queue/blocked
         q_acts = plan_p3_2_queue_contradictions(self.snapshot, now_utc=self.now)
         q20002 = [a for a in q_acts if a.issue_number == 20002]
-        self.assertTrue(any(a.action_type == "monitor_reconcile_needed" for a in q20002))
+        self.assertTrue(
+            any(a.action_type == "monitor_reconcile_needed" for a in q20002)
+        )
         for a in q_acts:
-            for lbl in (*(a.params.get("add_labels") or ()), *(a.params.get("remove_labels") or ())):
+            for lbl in (
+                *(a.params.get("add_labels") or ()),
+                *(a.params.get("remove_labels") or ()),
+            ):
                 self.assertFalse(lbl.startswith("queue/"))
 
         # Stale draft PRs #14826 & #13371
@@ -204,7 +223,9 @@ class TestP1AndP3Modules(unittest.TestCase):
         snap1 = GraphSnapshot.load_fixture(FIXTURE_PATH)
         snap1.issues[6073].labels.append("held")
         with self.assertRaises(InversionGuardError):
-            plan_p1_1(snap1, self.manifest, now_utc=self.now, confirm_inversion_flip=True)
+            plan_p1_1(
+                snap1, self.manifest, now_utc=self.now, confirm_inversion_flip=True
+            )
 
         # 2. Putting `held` on #6068 blocks STEP 2 add(6073, 6068) via r_issue safety check
         snap2 = GraphSnapshot.load_fixture(FIXTURE_PATH)

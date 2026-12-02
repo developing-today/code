@@ -97,7 +97,9 @@ class DocsWorkflowTests(unittest.TestCase):
                 doc = _load_workflow_via_yq(wf_path)
                 # YAML 1.1 parsers decode unquoted `on:` as `"true"`; YAML 1.2 keeps `"on"`.
                 triggers = doc.get("on") if "on" in doc else doc.get("true")
-                self.assertIsInstance(triggers, dict, msg=f"Missing `on:` in {filename}")
+                self.assertIsInstance(
+                    triggers, dict, msg=f"Missing `on:` in {filename}"
+                )
                 assert isinstance(triggers, dict)
 
                 # Triggers: push (main), schedule (cron), workflow_dispatch.
@@ -173,7 +175,9 @@ class DocsWorkflowTests(unittest.TestCase):
             )
 
     def test_ci_policy_agreement_script_passes(self) -> None:
-        policy_script = _REPO_ROOT / ".github" / "scripts" / "check-ci-policy-agreement.sh"
+        policy_script = (
+            _REPO_ROOT / ".github" / "scripts" / "check-ci-policy-agreement.sh"
+        )
         if not policy_script.is_file():
             return
         proc = subprocess.run(
@@ -196,14 +200,20 @@ class DocsWorkflowTests(unittest.TestCase):
     def test_load_workflow_via_yq_mikefarah_v4_fallback(self) -> None:
         fake_path = Path("/tmp/fake-docs.yml")
         yaml_stdout = "name: Docs\non:\n  push:\n    branches: [main]\n"
-        json_stdout = json.dumps({"name": "Docs", "on": {"push": {"branches": ["main"]}}})
+        json_stdout = json.dumps(
+            {"name": "Docs", "on": {"push": {"branches": ["main"]}}}
+        )
 
         calls: list[list[str]] = []
 
-        def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_run(
+            cmd: list[str], **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
             calls.append(list(cmd))
             if "-o=json" in cmd:
-                return subprocess.CompletedProcess(cmd, 0, stdout=json_stdout, stderr="")
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout=json_stdout, stderr=""
+                )
             return subprocess.CompletedProcess(cmd, 0, stdout=yaml_stdout, stderr="")
 
         with (

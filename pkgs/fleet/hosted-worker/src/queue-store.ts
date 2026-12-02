@@ -95,6 +95,57 @@ export interface EventRow {
   created_at: string;
 }
 
+/** One task_notes row (#18256): the native NOTE_COLS shape. */
+export interface NoteRow {
+  id: number;
+  task_id: number;
+  author: string;
+  author_kind: string;
+  session_id: string | null;
+  model_provider: string | null;
+  model_id: string | null;
+  model_variant: string | null;
+  body: string;
+  created_at: string;
+  edited_at: string | null;
+  deleted_at: string | null;
+}
+
+/** One queue_links row (#18256): the native queue_links shape. */
+export interface LinkRow {
+  id: number;
+  task_id: number;
+  other_kind: string;
+  other_repo: string | null;
+  other_number: number | null;
+  other_task_id: number | null;
+  link_kind: string;
+  link_key: string;
+  created_by: string;
+  created_at: string;
+  removed_at: string | null;
+  removed_by: string | null;
+}
+
+/** One reprioritize_sync_outbox row (#18274): the native
+ *  reprioritize_sync_outbox shape (core.rs SCHEMA) — the GitHub
+ *  label-sync intent a reprioritize records for the broker's sync
+ *  worker to fulfill. */
+export interface ReprioritizeSyncRow {
+  id: number;
+  task_id: number;
+  repo: string;
+  issue: number;
+  category: string;
+  label: string;
+  state: string;
+  attempts: number;
+  available_at: string;
+  last_error_class: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface LaneRow {
   lane_id: string;
   worker_id: string | null;
@@ -153,6 +204,87 @@ export interface HealthSnapshot {
   terminal24: Array<{ queue: string; count: number }>;
 }
 
+/** One staleness row (#18255): the native /staleness row shape.
+ *  The native broker reads task_history; the door has no history
+ *  table — its transition log is the events table, so the last
+ *  event for the task stands in for the last history row
+ *  (last_history_id = last event id, last_actor = its worker_id)
+ *  and last_to_status, which only history records, is null. */
+export interface StalenessRow {
+  id: number;
+  queue: string;
+  status: string;
+  title: string | null;
+  worker_id: string | null;
+  priority: number | null;
+  last_history_id: number | null;
+  last_kind: string | null;
+  last_to_status: string | null;
+  last_actor: string | null;
+  last_transition_at: string;
+}
+
+/** One lease-pressure row (#18255): the native /staleness
+ *  claims_near_lease_cap row shape — plain task fields. */
+export interface LeasePressureRow {
+  id: number;
+  queue: string;
+  status: string;
+  title: string | null;
+  worker_id: string | null;
+  priority: number | null;
+  claimed_at: string | null;
+  lease_until: string | null;
+}
+
+/** One needs-user row (#18255): the native /needs-user row shape,
+ *  with the question object lifted out of the task metadata and
+ *  last_transition_at from the task's latest event (the door's
+ *  transition log; null when the task has no events). */
+export interface NeedsUserRow {
+  id: number;
+  queue: string;
+  status: string;
+  title: string | null;
+  worker_id: string | null;
+  priority: number | null;
+  question: Json;
+  last_transition_at: string | null;
+  blocked_by_count_cache: number;
+}
+
+/** One lane-share row (#18255): the native /lane-share-rows row
+ *  shape. The door's tasks table carries no resolved_at, so
+ *  completed_on falls back completed_at -> updated_at (the native
+ *  chain is completed_at -> resolved_at -> updated_at). */
+export interface LaneShareRow {
+  task_id: number;
+  queue: string;
+  status: string;
+  completed_on: string;
+  executed_lane: string | null;
+  exclusion_reason: string | null;
+  fallback_reason: string | null;
+}
+
+/** Filters for the bounded staleness page (#18255): the stale set
+ *  (last transition strictly before staleCutoffIso) and the lease
+ *  set (claimed, lease_until at or before leaseCutoffIso) computed
+ *  in the store, never an allTasks() load. */
+export interface StalenessFilter {
+  queue: string | null;
+  staleCutoffIso: string;
+  leaseCutoffIso: string;
+  limit: number;
+}
+
+/** Filters for the bounded needs-user page (#18255). */
+export interface NeedsUserFilter {
+  queue: string | null;
+  state: string | null;
+  limit: number;
+}
+
 /** Filters for the bounded task page (#17168). Every present field
  *  is an exact-match predicate ANDed with the rest, except
  *  notBeforeLte (the list verb's due predicate: not_before IS NULL
@@ -191,6 +323,68 @@ export interface EventListFilter {
   taskId?: number;
   kind?: string;
   since?: string;
+}
+
+/** One creation-outbox row (#18257): the native creation_outbox
+ *  columns (turso_queue OUTBOX_COLS) verbatim — the broker's
+ *  GitHub-sync backlog the door now models so its read-only pair
+ *  (outbox-list / outbox-metrics) can serve the same shapes the
+ *  native verbs serve. payload travels parsed, like every other
+ *  JSON column here; timestamps stay ISO text, as stored. */
+export interface OutboxRow {
+  id: string;
+  repo: string;
+  kind: string;
+  payload: Json;
+  dedup_key: string;
+  payload_hash: string;
+  producer: string | null;
+  state: string;
+  created_at: string;
+  available_at: string;
+  attempt_count: number;
+  max_attempts: number;
+  last_error_class: string | null;
+  lease_owner: string | null;
+  lease_until: string | null;
+  github_number: number | null;
+  github_url: string | null;
+  completed_at: string | null;
+}
+
+/** The persisted outbox circuit-breaker row (native
+ *  creation_outbox_circuit, id = 1): every drainer — and now the
+ *  door's metrics read — sees the same circuit. */
+export interface OutboxCircuitRow {
+  consecutive_rate_limits: number;
+  open_until: string | null;
+  last_error_class: string | null;
+  updated_at: string;
+}
+
+/** Filters for the outbox page (#18257): repo and state exact,
+ *  the native verb_outbox_list predicates. */
+export interface OutboxListFilter {
+  repo?: string;
+  state?: string;
+}
+
+/** Aggregates for the outbox-metrics verb (#18257), computed in
+ *  the store like HealthSnapshot — never a full outbox load in
+ *  the verb. lastErrorClass is the newest-created row's non-null
+ *  class (the native metrics_of takes the last non-null class in
+ *  table order; rows arrive in created order in practice), and
+ *  the circuit fields ride along so the verb can apply the
+ *  native fallback (row class, else circuit class) and the
+ *  circuit-open check against its own clock. */
+export interface OutboxSnapshot {
+  stateCounts: Array<{ state: string; count: number }>;
+  /** Oldest created_at among pending/uncertain rows (null when none). */
+  oldestPendingAt: string | null;
+  totalAttempts: number;
+  lastErrorClass: string | null;
+  circuitOpenUntil: string | null;
+  circuitLastErrorClass: string | null;
 }
 
 export interface QueueStore {
@@ -236,6 +430,21 @@ export interface QueueStore {
    *  since) with id ASC order and the verb's limit applied in the
    *  store, never an allEvents() load. */
   listEvents(filter: EventListFilter, limit: number): Promise<EventRow[]>;
+  /** Bounded signal count (#18255): queued rows in one queue plus
+   *  the oldest queued created_at — the native /signal-count read,
+   *  computed in the store. */
+  signalCount(queue: string): Promise<{ queued_count: number; oldest_queued_at: string | null }>;
+  /** Bounded staleness read (#18255): the native /staleness pair
+   *  (stale actionable rows + claims near their lease cap). */
+  stalenessPage(filter: StalenessFilter): Promise<{ rows: StalenessRow[]; claims: LeasePressureRow[] }>;
+  /** Bounded needs-user read (#18255): blocked/parked rows whose
+   *  metadata carries a question entry, oldest transition first. */
+  needsUserPage(filter: NeedsUserFilter): Promise<NeedsUserRow[]>;
+  /** Bounded lane-share read (#18255): terminal rows in the
+   *  inclusive YYYY-MM-DD range with their lane-ledger join,
+   *  ordered completed_on, queue, id — the native
+   *  /lane-share-rows read. */
+  laneShareRows(from: string, through: string): Promise<LaneShareRow[]>;
   /**
    * THE conditional update: apply `set` to task `id` only if every
    * `guard` field still equals its expected value; returns whether
@@ -280,6 +489,46 @@ export interface QueueStore {
    */
   mirrorLabels(repo: string, issueNumber: number): Promise<string[] | null>;
 
+  /** Bounded outbox page (#18257): repo/state exact predicates
+   *  with created_at ASC order and the limit applied in the
+   *  store, the native verb_outbox_list shape. */
+  listOutbox(filter: OutboxListFilter, limit: number): Promise<OutboxRow[]>;
+  /** Outbox aggregates for the metrics verb (#18257), computed
+   *  in the store — see OutboxSnapshot. */
+  outboxSnapshot(): Promise<OutboxSnapshot>;
+  /** Insert one outbox row (#18257): the store seam the outbox
+   *  writer (broker drainer today, a future door replication leg)
+   *  populates through. NOT a door verb — no outbox write verb is
+   *  door-served by this slice; the door stays a reader. */
+  insertOutbox(row: OutboxRow): Promise<void>;
+  /** Upsert the singleton circuit row (#18257), same seam as
+   *  insertOutbox: writer-side only, never a door verb. */
+  upsertOutboxCircuit(row: OutboxCircuitRow): Promise<void>;
+  // --- notes + links (#18256, the native task_notes / queue_links
+  // tables ported to the door; same rows, same shapes) ---
+
+  insertNote(row: Omit<NoteRow, "id">): Promise<NoteRow>;
+  getNote(id: number): Promise<NoteRow | null>;
+  /** A task's notes, id ASC; removed rows only when asked. */
+  listNotes(taskId: number, includeRemoved: boolean): Promise<NoteRow[]>;
+  /** Author-only conditional body replace; false when the row is
+   *  missing, removed, or another author's. */
+  editNote(id: number, author: string, body: string, editedAt: string): Promise<boolean>;
+  /** Author-only conditional soft delete; same false contract. */
+  removeNote(id: number, author: string, deletedAt: string): Promise<boolean>;
+
+  insertLink(row: Omit<LinkRow, "id">): Promise<LinkRow>;
+  /** The newest row for (task, kind, key); removed rows only when asked. */
+  getLink(taskId: number, linkKind: string, linkKey: string, includeRemoved: boolean): Promise<LinkRow | null>;
+  /** A task's links, id ASC; removed rows only when asked. */
+  listLinks(taskId: number, includeRemoved: boolean): Promise<LinkRow[]>;
+  /** Conditional soft remove by row id; false when already removed. */
+  removeLink(id: number, removedAt: string, removedBy: string): Promise<boolean>;
+
+  /** Record one reprioritize label-sync intent (#18274); the
+   *  broker's sync worker fulfills it, the door never writes GitHub. */
+  insertReprioritizeSync(row: Omit<ReprioritizeSyncRow, "id">): Promise<ReprioritizeSyncRow>;
+
   /** What the health verb reports about this backend. */
   describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }>;
 }
@@ -296,6 +545,14 @@ export class FixtureQueueStore implements QueueStore {
   private workers = new Map<string, JsonObject>();
   private checkpoints = new Map<string, Json>();
   private events: EventRow[] = [];
+  private outbox: OutboxRow[] = [];
+  private outboxCircuit: OutboxCircuitRow | null = null;
+  private notes = new Map<number, NoteRow>();
+  private links = new Map<number, LinkRow>();
+  private nextNoteId = 1;
+  private nextLinkId = 1;
+  private reprioritizeSync: ReprioritizeSyncRow[] = [];
+  private nextReprioritizeSyncId = 1;
   private mirror = new Map<string, string[]>();
   private nextTaskId = 1;
   private nextLedgerId = 1;
@@ -324,6 +581,10 @@ export class FixtureQueueStore implements QueueStore {
   leaseRow(taskId: number): LeaseRow | null {
     const l = this.leases.get(taskId);
     return l ? clone(l) : null;
+  }
+
+  reprioritizeSyncRows(): ReprioritizeSyncRow[] {
+    return this.reprioritizeSync.map((r) => clone(r));
   }
 
   // --- QueueStore ---
@@ -489,6 +750,137 @@ export class FixtureQueueStore implements QueueStore {
       .map((e) => clone(e));
   }
 
+  async signalCount(queue: string): Promise<{ queued_count: number; oldest_queued_at: string | null }> {
+    const queued = [...this.tasks.values()].filter((t) => t.queue === queue && t.status === "queued");
+    let oldest: string | null = null;
+    for (const t of queued) if (oldest === null || t.created_at < oldest) oldest = t.created_at;
+    return { queued_count: queued.length, oldest_queued_at: oldest };
+  }
+
+  async stalenessPage(filter: StalenessFilter): Promise<{ rows: StalenessRow[]; claims: LeasePressureRow[] }> {
+    const lastEvent = new Map<number, EventRow>();
+    for (const e of this.events) {
+      if (e.task_id === null) continue;
+      const prev = lastEvent.get(e.task_id);
+      if (!prev || e.id > prev.id) lastEvent.set(e.task_id, e);
+    }
+    const actionable = new Set(["queued", "claimed", "parked", "blocked", "handed_off"]);
+    const rows: StalenessRow[] = [];
+    const claims: LeasePressureRow[] = [];
+    for (const t of this.tasks.values()) {
+      if (filter.queue !== null && t.queue !== filter.queue) continue;
+      const last = lastEvent.get(t.id);
+      const lastTransitionAt = last?.created_at ?? t.updated_at;
+      if (actionable.has(t.status) && lastTransitionAt < filter.staleCutoffIso) {
+        rows.push({
+          id: t.id,
+          queue: t.queue,
+          status: t.status,
+          title: t.title,
+          worker_id: t.worker_id,
+          priority: t.priority,
+          last_history_id: last?.id ?? null,
+          last_kind: last?.kind ?? null,
+          last_to_status: null,
+          last_actor: last?.worker_id ?? null,
+          last_transition_at: lastTransitionAt,
+        });
+      }
+      if (t.status === "claimed" && t.lease_until !== null && t.lease_until <= filter.leaseCutoffIso) {
+        claims.push({
+          id: t.id,
+          queue: t.queue,
+          status: t.status,
+          title: t.title,
+          worker_id: t.worker_id,
+          priority: t.priority,
+          claimed_at: t.claimed_at,
+          lease_until: t.lease_until,
+        });
+      }
+    }
+    rows.sort((a, b) =>
+      a.last_transition_at < b.last_transition_at ? -1 : a.last_transition_at > b.last_transition_at ? 1 : 0,
+    );
+    claims.sort((a, b) =>
+      (a.lease_until ?? "") < (b.lease_until ?? "") ? -1 : (a.lease_until ?? "") > (b.lease_until ?? "") ? 1 : 0,
+    );
+    return { rows: rows.slice(0, filter.limit), claims: claims.slice(0, filter.limit) };
+  }
+
+  async needsUserPage(filter: NeedsUserFilter): Promise<NeedsUserRow[]> {
+    const lastEventAt = new Map<number, string>();
+    for (const e of this.events) {
+      if (e.task_id === null) continue;
+      const prev = lastEventAt.get(e.task_id);
+      if (prev === undefined || e.created_at > prev) lastEventAt.set(e.task_id, e.created_at);
+    }
+    const rows: NeedsUserRow[] = [];
+    for (const t of this.tasks.values()) {
+      if (filter.queue !== null && t.queue !== filter.queue) continue;
+      if (t.status !== "blocked" && t.status !== "parked") continue;
+      if (!isObj(t.metadata)) continue;
+      const question = (t.metadata as JsonObject)["question"];
+      if (question === undefined || question === null) continue;
+      if (filter.state !== null && (!isObj(question) || (question as JsonObject)["state"] !== filter.state)) continue;
+      rows.push({
+        id: t.id,
+        queue: t.queue,
+        status: t.status,
+        title: t.title,
+        worker_id: t.worker_id,
+        priority: t.priority,
+        question: clone(question) as Json,
+        last_transition_at: lastEventAt.get(t.id) ?? null,
+        blocked_by_count_cache: Array.isArray(t.blocked_deps) ? t.blocked_deps.length : 0,
+      });
+    }
+    const sortKey = new Map(rows.map((r) => [r.id, r.last_transition_at ?? this.tasks.get(r.id)?.updated_at ?? ""]));
+    rows.sort((a, b) => {
+      const ka = sortKey.get(a.id) ?? "";
+      const kb = sortKey.get(b.id) ?? "";
+      return (ka < kb ? -1 : ka > kb ? 1 : 0) || a.id - b.id;
+    });
+    return rows.slice(0, filter.limit);
+  }
+
+  async laneShareRows(from: string, through: string): Promise<LaneShareRow[]> {
+    const rows: LaneShareRow[] = [];
+    for (const t of this.tasks.values()) {
+      if (t.status !== "done" && t.status !== "cancelled" && t.status !== "failed") continue;
+      const completedOn = (t.completed_at !== null && t.completed_at !== "" ? t.completed_at : t.updated_at).slice(
+        0,
+        10,
+      );
+      if (completedOn < from || completedOn > through) continue;
+      const l = this.ledgers.get(t.id) ?? null;
+      let exclusion: string | null;
+      if (t.status === "cancelled" || t.status === "failed") exclusion = `terminal-${t.status}`;
+      else if (l === null) exclusion = "unrecorded";
+      else if (l.exclusion_reason !== null) exclusion = l.exclusion_reason;
+      else if (l.executed_lane === null) exclusion = "unrecorded";
+      else if (l.executed_lane !== "opencode" && l.executed_lane !== "direct")
+        exclusion = `unknown-lane:${l.executed_lane}`;
+      else exclusion = null;
+      rows.push({
+        task_id: t.id,
+        queue: t.queue,
+        status: t.status,
+        completed_on: completedOn,
+        executed_lane: t.status === "done" ? (l?.executed_lane ?? null) : null,
+        exclusion_reason: exclusion,
+        fallback_reason: l?.fallback_reason ?? null,
+      });
+    }
+    rows.sort(
+      (a, b) =>
+        (a.completed_on < b.completed_on ? -1 : a.completed_on > b.completed_on ? 1 : 0) ||
+        (a.queue < b.queue ? -1 : a.queue > b.queue ? 1 : 0) ||
+        a.task_id - b.task_id,
+    );
+    return rows;
+  }
+
   async conditionalUpdateTask(id: number, guard: Partial<TaskRow>, set: Partial<TaskRow>): Promise<boolean> {
     const t = this.tasks.get(id);
     if (!t) return false;
@@ -600,9 +992,129 @@ export class FixtureQueueStore implements QueueStore {
     return before - this.events.length;
   }
 
+  async listOutbox(filter: OutboxListFilter, limit: number): Promise<OutboxRow[]> {
+    return this.outbox
+      .filter(
+        (r) =>
+          (filter.repo === undefined || r.repo === filter.repo) &&
+          (filter.state === undefined || r.state === filter.state),
+      )
+      .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0))
+      .slice(0, limit)
+      .map((r) => clone(r));
+  }
+
+  async outboxSnapshot(): Promise<OutboxSnapshot> {
+    const counts = new Map<string, number>();
+    let oldestPendingAt: string | null = null;
+    let totalAttempts = 0;
+    let lastErrorClass: string | null = null;
+    let lastErrorAt = "";
+    for (const r of this.outbox) {
+      counts.set(r.state, (counts.get(r.state) ?? 0) + 1);
+      if (r.state === "pending" || r.state === "uncertain") {
+        if (oldestPendingAt === null || r.created_at < oldestPendingAt) oldestPendingAt = r.created_at;
+      }
+      totalAttempts += r.attempt_count;
+      if (r.last_error_class !== null && r.created_at >= lastErrorAt) {
+        lastErrorClass = r.last_error_class;
+        lastErrorAt = r.created_at;
+      }
+    }
+    return {
+      stateCounts: [...counts.entries()].map(([state, count]) => ({ state, count })),
+      oldestPendingAt,
+      totalAttempts,
+      lastErrorClass,
+      circuitOpenUntil: this.outboxCircuit?.open_until ?? null,
+      circuitLastErrorClass: this.outboxCircuit?.last_error_class ?? null,
+    };
+  }
+
+  async insertOutbox(row: OutboxRow): Promise<void> {
+    this.outbox.push(clone(row));
+  }
+
+  async upsertOutboxCircuit(row: OutboxCircuitRow): Promise<void> {
+    this.outboxCircuit = clone(row);
+  }
+
   async mirrorLabels(repo: string, issueNumber: number): Promise<string[] | null> {
     const labels = this.mirror.get(`${repo}#${issueNumber}`);
     return labels ? [...labels] : null;
+  }
+
+  async insertNote(row: Omit<NoteRow, "id">): Promise<NoteRow> {
+    const stored: NoteRow = { ...clone(row), id: this.nextNoteId++ };
+    this.notes.set(stored.id, stored);
+    return clone(stored);
+  }
+
+  async getNote(id: number): Promise<NoteRow | null> {
+    const n = this.notes.get(id);
+    return n ? clone(n) : null;
+  }
+
+  async listNotes(taskId: number, includeRemoved: boolean): Promise<NoteRow[]> {
+    return [...this.notes.values()]
+      .filter((n) => n.task_id === taskId && (includeRemoved || n.deleted_at === null))
+      .sort((a, b) => a.id - b.id)
+      .map((n) => clone(n));
+  }
+
+  async editNote(id: number, author: string, body: string, editedAt: string): Promise<boolean> {
+    const n = this.notes.get(id);
+    if (!n || n.author !== author || n.deleted_at !== null) return false;
+    n.body = body;
+    n.edited_at = editedAt;
+    return true;
+  }
+
+  async removeNote(id: number, author: string, deletedAt: string): Promise<boolean> {
+    const n = this.notes.get(id);
+    if (!n || n.author !== author || n.deleted_at !== null) return false;
+    n.deleted_at = deletedAt;
+    return true;
+  }
+
+  async insertLink(row: Omit<LinkRow, "id">): Promise<LinkRow> {
+    const stored: LinkRow = { ...clone(row), id: this.nextLinkId++ };
+    this.links.set(stored.id, stored);
+    return clone(stored);
+  }
+
+  async getLink(taskId: number, linkKind: string, linkKey: string, includeRemoved: boolean): Promise<LinkRow | null> {
+    const rows = [...this.links.values()]
+      .filter(
+        (l) =>
+          l.task_id === taskId &&
+          l.link_kind === linkKind &&
+          l.link_key === linkKey &&
+          (includeRemoved || l.removed_at === null),
+      )
+      .sort((a, b) => b.id - a.id);
+    return rows.length > 0 ? clone(rows[0] as LinkRow) : null;
+  }
+
+  async listLinks(taskId: number, includeRemoved: boolean): Promise<LinkRow[]> {
+    return [...this.links.values()]
+      .filter((l) => l.task_id === taskId && (includeRemoved || l.removed_at === null))
+      .sort((a, b) => a.id - b.id)
+      .map((l) => clone(l));
+  }
+
+  async removeLink(id: number, removedAt: string, removedBy: string): Promise<boolean> {
+    const l = this.links.get(id);
+    if (!l || l.removed_at !== null) return false;
+    l.removed_at = removedAt;
+    l.removed_by = removedBy;
+    return true;
+  }
+
+  async insertReprioritizeSync(row: Omit<ReprioritizeSyncRow, "id">): Promise<ReprioritizeSyncRow> {
+    const stored: ReprioritizeSyncRow = { ...clone(row), id: this.nextReprioritizeSyncId++ };
+    this.reprioritizeSync.push(stored);
+    return clone(stored);
   }
 
   async describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }> {

@@ -49,6 +49,7 @@
 import type { AuthDeps, CallerContext } from "./auth.ts";
 import { readJsonBody } from "./body.ts";
 import { FailClosed } from "./errors.ts";
+import type { DecisionEventsPublisher, DecisionEventsPushNotifier } from "./decision-events-publish.ts";
 
 /** This door's id in service-token route scopes (src/tenancy.ts). */
 export const DECISIONS_DOOR_ID = "decisions";
@@ -748,7 +749,15 @@ export function resolutionRecords(sets: StoredDecisionSet[]): DecisionResolution
  * batch. Records never carry the set's page token. */
 export interface DecisionsDoorEvent {
   setId: string;
-  kind: "set.created" | "set.refreshed" | "set.retired" | "resolutions.recorded";
+  kind:
+    | "set.created"
+    | "set.refreshed"
+    | "set.retired"
+    | "resolutions.recorded"
+    | "definitions.published"
+    | "definitions.publish_failed"
+    | "push.published"
+    | "push.publish_failed";
   at: string;
   record: Record<string, unknown>;
 }
@@ -809,7 +818,11 @@ function json(body: unknown, status = 200): Response {
 
 function requireStore(deps: AuthDeps): DecisionsStore {
   if (!deps.decisionsStore) {
-    throw new FailClosed(503, "decisions_store_not_configured", "this deployment has no decisions store wired; failing closed");
+    throw new FailClosed(
+      503,
+      "decisions_store_not_configured",
+      "this deployment has no decisions store wired; failing closed",
+    );
   }
   return deps.decisionsStore;
 }
@@ -845,6 +858,81 @@ function checkedPathSetId(pathname: string, prefix: string, suffix = ""): string
   return setId;
 }
 
+/** Publish a stored set's definitions to the decision-events
+ * pipeline (#18231 item 2), the aggregator sync's outbound leg
+ * (src/decision-events-publish.ts): without it a door-raised set
+ * never reaches the D1 definitions store the console edge renders
+ * the Questions surface from. Fail-soft by design: the set is
+ * already durably stored at this door when this runs, so a
+ * definitions outage must not fail the caller's submit or answer —
+ * the outcome is recorded as a door event instead (published, with
+ * the Worker's unchanged/questions answer, or publish_failed), and
+ * a later refresh or resolution re-publishes. Unconfigured (no
+ * publisher wired) is the local/dev posture: no event, no call. */
+async function publishDefinitions(
+  publisher: DecisionEventsPublisher | undefined,
+  store: DecisionsStore,
+  set: StoredDecisionSet,
+  at: string,
+): Promise<void> {
+  if (!publisher) return;
+  try {
+    const r = await publisher.publishDefinitions(set);
+    await store.appendEvent({
+      setId: set.setId,
+      kind: "definitions.published",
+      at,
+      record: { route: DECISIONS_ROUTE_NAME, unchanged: r.unchanged, questions: r.questions },
+    });
+  } catch {
+    await store.appendEvent({
+      setId: set.setId,
+      kind: "definitions.publish_failed",
+      at,
+      record: { route: DECISIONS_ROUTE_NAME },
+    });
+  }
+}
+
+/** Publish a fresh door set's set.created event to the
+ * decision-events pipeline (#18231 item 3), the push leg: the
+ * aggregator's alert tick candidates a phone push from a set's
+ * raise, but a door-raised set's set.created lived only in this
+ * door's own store, where no push path could see it. Shipping the
+ * event onto the shared pipeline is what makes a door-raised batch
+ * notify like an aggregator-raised one. Called ONLY on the fresh
+ * create path — the one place set.created is recorded — so the
+ * push fires exactly once per fresh set; an idempotent re-submit
+ * and a refresh record no set.created and ship no push. Fail-soft
+ * by design, like definitions publishing: the outcome is recorded
+ * as a door event (push.published with the Worker's inserted
+ * count, or push.publish_failed). Unconfigured (no notifier
+ * wired) is the local/dev posture: no event, no call. */
+async function publishSetCreated(
+  notifier: DecisionEventsPushNotifier | undefined,
+  store: DecisionsStore,
+  set: StoredDecisionSet,
+  at: string,
+): Promise<void> {
+  if (!notifier) return;
+  try {
+    const r = await notifier.notifySetCreated(set);
+    await store.appendEvent({
+      setId: set.setId,
+      kind: "push.published",
+      at,
+      record: { route: DECISIONS_ROUTE_NAME, inserted: r.inserted },
+    });
+  } catch {
+    await store.appendEvent({
+      setId: set.setId,
+      kind: "push.publish_failed",
+      at,
+      record: { route: DECISIONS_ROUTE_NAME },
+    });
+  }
+}
+
 /** POST /v1/decisions/sets — the submit. Accepts the aggregator's
  * envelope ({decisionSet, source?, refresh?}) or the bare set
  * shape. Create is idempotent: an existing setId returns its set
@@ -874,9 +962,22 @@ export async function handleDecisionsSubmit(req: Request, _ctx: CallerContext, d
   if (existing && refresh) {
     const refreshed = refreshDecisionSetRecord(existing, v.value, now);
     await store.putSet(refreshed);
-    await store.appendEvent({ setId: refreshed.setId, kind: "set.refreshed", at: now, record: { route: DECISIONS_ROUTE_NAME } });
+    await store.appendEvent({
+      setId: refreshed.setId,
+      kind: "set.refreshed",
+      at: now,
+      record: { route: DECISIONS_ROUTE_NAME },
+    });
+    await publishDefinitions(deps.decisionEvents, store, refreshed, now);
     const pageUrl = decisionsPageUrl(req, refreshed);
-    return json({ setId: refreshed.setId, pageUrl, url: pageUrl, created: false, refreshed: true, route: DECISIONS_ROUTE_NAME });
+    return json({
+      setId: refreshed.setId,
+      pageUrl,
+      url: pageUrl,
+      created: false,
+      refreshed: true,
+      route: DECISIONS_ROUTE_NAME,
+    });
   }
   const created = raiseDecisionSetRecord(v.value, source, now);
   await store.putSet(created);
@@ -886,6 +987,8 @@ export async function handleDecisionsSubmit(req: Request, _ctx: CallerContext, d
     at: now,
     record: { route: DECISIONS_ROUTE_NAME, source: created.source, title: created.title },
   });
+  await publishDefinitions(deps.decisionEvents, store, created, now);
+  await publishSetCreated(deps.decisionEventsPush, store, created, now);
   const pageUrl = decisionsPageUrl(req, created);
   return json({ setId: created.setId, pageUrl, url: pageUrl, created: true, route: DECISIONS_ROUTE_NAME }, 201);
 }
@@ -948,7 +1051,10 @@ export async function handleDecisionsRetire(req: Request, _ctx: CallerContext, d
 // or an unknown set — shows nothing about the set.
 
 function esc(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+  return s.replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string,
+  );
 }
 
 function tokenMatches(given: string | null, expected: string): boolean {
@@ -1113,7 +1219,9 @@ export async function handleDecisionsPageAnswers(req: Request, deps: AuthDeps): 
   }
   const body = await readJsonBody(req);
   const raw =
-    body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>).submissions : undefined;
+    body && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>).submissions
+      : undefined;
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 64) {
     throw new FailClosed(400, "submissions_malformed", "body must carry a submissions array of 1-64 entries");
   }
@@ -1143,6 +1251,7 @@ export async function handleDecisionsPageAnswers(req: Request, deps: AuthDeps): 
       at: now,
       record: { route: DECISIONS_ROUTE_NAME, qids: applied.map((o) => o.qid) },
     });
+    await publishDefinitions(deps.decisionEvents, store, set, now);
   }
   return json({ route: DECISIONS_ROUTE_NAME, setId: set.setId, outcomes });
 }

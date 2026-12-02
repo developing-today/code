@@ -41,13 +41,13 @@ Service configuration lives in **`~/.local/state/atlas-search/service.json`**, m
 
 The clamp is the security property: the server computes `effective = min(requested, token ceiling cap)`, records the effective ceiling on the job, and reports it in the result envelope. Raising a cap is a local edit by the user in that file — never something a request can do. The v1 client set and caps, as designed and configured:
 
-| Client                                                             | Ceiling cap      |
-| ------------------------------------------------------------------ | ---------------- |
+| Client                                                              | Ceiling cap      |
+| ------------------------------------------------------------------- | ---------------- |
 | The user's CLI on the laptop (`owner-cli`; legacy alias `drew-cli`) | `secret-bearing` |
-| OpenChamber sessions                                               | `personal`       |
-| Fork / OpenCode agents                                             | `personal`       |
-| Sandbox scripts and Muse lanes via the tailnet (`sandbox-scripts`) | `personal`       |
-| The Worker (`cf-worker`)                                           | `personal`       |
+| OpenChamber sessions                                                | `personal`       |
+| Fork / OpenCode agents                                              | `personal`       |
+| Sandbox scripts and Muse lanes via the tailnet (`sandbox-scripts`)  | `personal`       |
+| The Worker (`cf-worker`)                                            | `personal`       |
 
 Aster is explicitly not a v1 client. The sensitivity ladder and the context intersection that further narrows a request are in [Sensitivity tiers and client ceilings](../concepts/sensitivity.md); the full variable and file inventory is in [Configuration and environment](../reference/configuration.md).
 

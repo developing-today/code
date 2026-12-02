@@ -213,7 +213,8 @@ async function tryAggregator(set: DecisionSetInput, refresh: boolean): Promise<L
   if (res.status === 404 || res.status === 501 || res.status === 503) {
     return { skip: `aggregator answered HTTP ${res.status}` };
   }
-  if (!res.ok) fail(`aggregator: submit API returned HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+  if (!res.ok)
+    fail(`aggregator: submit API returned HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
   return { served: checkAnswer(await res.json().catch(() => null), "aggregator") };
 }
 
@@ -315,7 +316,11 @@ async function main(): Promise<void> {
   const candidate = envelope.decisionSet !== undefined ? envelope.decisionSet : prepared;
   const v = validateDecisionSet(candidate);
   if (!v.ok) fail(`payload invalid: ${v.error}`);
-  const payloadJson = JSON.stringify({ decisionSet: v.value, source: "decisions-ledger", ...(args.refresh ? { refresh: true } : {}) });
+  const payloadJson = JSON.stringify({
+    decisionSet: v.value,
+    source: "decisions-ledger",
+    ...(args.refresh ? { refresh: true } : {}),
+  });
 
   const order: Leg[] = args.route ? [args.route] : [...LEGS];
   const attempts: string[] = [];

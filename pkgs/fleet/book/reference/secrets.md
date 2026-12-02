@@ -27,13 +27,13 @@ The three broker service tokens are published in Bitwarden Secrets Manager under
 fleet secrets get [--store <store>] [--vault <vault>] [--upstream | --no-cache] <name>
 ```
 
-| Flag                  | Argument    | Default  | Meaning                                                                                                                                                          |
-| --------------------- | ----------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<name>` (positional) | secret name | required | Exactly one name, not starting with `-`. Help flags are answered before arity checks, so `--help` is never mistaken for a secret name. |
-| `--store` | `bitwarden` \| `1password` | `[secrets] store`, else `$FLEET_SECRETS_STORE` | Select the store for this call, over the environment, over fleet.toml. |
-| `--vault` | project / vault id | `[secrets] vault`, else `$FLEET_SECRETS_VAULT` | Select the vault or project within the store for this call. A vault with no store, or an unknown store, is a usage error (exit 2). |
-| `--upstream` | — | off | Bypass the local broker cache: drop the local direct leg and resolve through the broker network path and the stores (#13948 S5 §5.4). |
-| `--no-cache` | — | off | Bypass every broker leg (the Cloudflare door leg included) and resolve straight from the stores. Mutually exclusive with `--upstream`; both together are a usage error (exit 2). Under a 1Password selection either bypass is a no-op — that chain holds no broker legs. |
+| Flag                  | Argument                   | Default                                        | Meaning                                                                                                                                                                                                                                                                  |
+| --------------------- | -------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<name>` (positional) | secret name                | required                                       | Exactly one name, not starting with `-`. Help flags are answered before arity checks, so `--help` is never mistaken for a secret name.                                                                                                                                   |
+| `--store`             | `bitwarden` \| `1password` | `[secrets] store`, else `$FLEET_SECRETS_STORE` | Select the store for this call, over the environment, over fleet.toml.                                                                                                                                                                                                   |
+| `--vault`             | project / vault id         | `[secrets] vault`, else `$FLEET_SECRETS_VAULT` | Select the vault or project within the store for this call. A vault with no store, or an unknown store, is a usage error (exit 2).                                                                                                                                       |
+| `--upstream`          | —                          | off                                            | Bypass the local broker cache: drop the local direct leg and resolve through the broker network path and the stores (#13948 S5 §5.4).                                                                                                                                    |
+| `--no-cache`          | —                          | off                                            | Bypass every broker leg (the Cloudflare door leg included) and resolve straight from the stores. Mutually exclusive with `--upstream`; both together are a usage error (exit 2). Under a 1Password selection either bypass is a no-op — that chain holds no broker legs. |
 
 ### Behaviour
 
@@ -62,10 +62,10 @@ resolved
 fleet secrets list [--store <store>] [--vault <vault>]
 ```
 
-| Flag | Argument | Default | Meaning                          |
-| ---- | -------- | ------- | -------------------------------- |
-| `--store` | `bitwarden` \| `1password` | `[secrets] store`, else `$FLEET_SECRETS_STORE` | Select the store for this call. |
-| `--vault` | project / vault id | `[secrets] vault`, else `$FLEET_SECRETS_VAULT` | Select the vault or project within the store. A vault with no store, or an unknown store, is a usage error (exit 2). |
+| Flag      | Argument                   | Default                                        | Meaning                                                                                                              |
+| --------- | -------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `--store` | `bitwarden` \| `1password` | `[secrets] store`, else `$FLEET_SECRETS_STORE` | Select the store for this call.                                                                                      |
+| `--vault` | project / vault id         | `[secrets] vault`, else `$FLEET_SECRETS_VAULT` | Select the vault or project within the store. A vault with no store, or an unknown store, is a usage error (exit 2). |
 
 ### Behaviour
 

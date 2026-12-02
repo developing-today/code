@@ -22,7 +22,7 @@ A row here records intent. It does not settle a product question and it is not a
 The order, the evidence behind it and the progress log are in the [results-first plan](planning/plans/2026-11-21_results-first.md) (proposed 2026-11-21).
 
 1. Test `id` before it merges, and give the queue a way to build a slice of a feature instead of re-triaging it (#1233, #1187).
-3. `id`: one end-to-end slice of the signed-record substrate, two nodes and a CLI (#9106, #9112).
+2. `id`: one end-to-end slice of the signed-record substrate, two nodes and a CLI (#9106, #9112).
 
 ## Next
 

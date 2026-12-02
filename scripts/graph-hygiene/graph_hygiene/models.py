@@ -34,7 +34,9 @@ def _require_int_field(data: dict[str, Any], field_name: str, context: str) -> i
         raise ValueError(f"{context} missing required integer field {field_name!r}")
     raw = data[field_name]
     if isinstance(raw, bool) or not isinstance(raw, int):
-        raise ValueError(f"{context} field {field_name!r} must be an integer, got {raw!r}")  # noqa: TRY004
+        raise ValueError(  # noqa: TRY004
+            f"{context} field {field_name!r} must be an integer, got {raw!r}"
+        )
     return raw
 
 
@@ -44,7 +46,6 @@ def _require_list(value: Any, context: str) -> list[Any]:
     if not isinstance(value, list):
         raise ValueError(f"{context} must be a list, got {type(value).__name__}")  # noqa: TRY004
     return value
-
 
 
 def utc_now_iso(now: datetime | None = None) -> str:
@@ -75,7 +76,9 @@ class LabelRef:
         obj = _require_dict(data, "Label entry")
         name = obj.get("name")
         if not isinstance(name, str) or not name:
-            raise ValueError(f"Label entry missing non-empty string field 'name': {obj!r}")
+            raise ValueError(
+                f"Label entry missing non-empty string field 'name': {obj!r}"
+            )
         return cls(
             id=str(obj.get("id") or ""),
             name=name,
@@ -261,13 +264,16 @@ class IssueNode:
         obj = _require_dict(data, "Issue entry")
         number = _require_int_field(obj, "number", "Issue entry")
         blocked_by = [
-            IssueRef.from_dict(x) for x in _require_list(obj.get("blocked_by"), "Issue.blocked_by")
+            IssueRef.from_dict(x)
+            for x in _require_list(obj.get("blocked_by"), "Issue.blocked_by")
         ]
         blocking = [
-            IssueRef.from_dict(x) for x in _require_list(obj.get("blocking"), "Issue.blocking")
+            IssueRef.from_dict(x)
+            for x in _require_list(obj.get("blocking"), "Issue.blocking")
         ]
         sub_issues = [
-            IssueRef.from_dict(x) for x in _require_list(obj.get("sub_issues"), "Issue.sub_issues")
+            IssueRef.from_dict(x)
+            for x in _require_list(obj.get("sub_issues"), "Issue.sub_issues")
         ]
         parent_raw = obj.get("parent")
         if parent_raw is None:
@@ -279,10 +285,13 @@ class IssueNode:
                 f"Issue.parent must be a JSON object or null, got {type(parent_raw).__name__}"
             )
         comments = [
-            CommentRef.from_dict(c) for c in _require_list(obj.get("comments"), "Issue.comments")
+            CommentRef.from_dict(c)
+            for c in _require_list(obj.get("comments"), "Issue.comments")
         ]
         labels = [str(x) for x in _require_list(obj.get("labels"), "Issue.labels")]
-        assignees = [str(x) for x in _require_list(obj.get("assignees"), "Issue.assignees")]
+        assignees = [
+            str(x) for x in _require_list(obj.get("assignees"), "Issue.assignees")
+        ]
 
         raw_updated_at = obj.get("updated_at")
         if raw_updated_at is None:
@@ -306,7 +315,9 @@ class IssueNode:
             sub_issues=sub_issues,
             sub_issues_total=int(obj.get("sub_issues_total", len(sub_issues))),
             sub_issues_completed=int(
-                obj.get("sub_issues_completed", sum(1 for s in sub_issues if s.is_closed))
+                obj.get(
+                    "sub_issues_completed", sum(1 for s in sub_issues if s.is_closed)
+                )
             ),
             deps_open_blocked_by=int(
                 obj.get("deps_open_blocked_by", sum(1 for b in blocked_by if b.is_open))
@@ -314,7 +325,9 @@ class IssueNode:
             deps_open_blocking=int(
                 obj.get("deps_open_blocking", sum(1 for b in blocking if b.is_open))
             ),
-            deps_total_blocked_by=int(obj.get("deps_total_blocked_by", len(blocked_by))),
+            deps_total_blocked_by=int(
+                obj.get("deps_total_blocked_by", len(blocked_by))
+            ),
             deps_total_blocking=int(obj.get("deps_total_blocking", len(blocking))),
             comments=comments,
         )
@@ -377,8 +390,12 @@ class GraphSnapshot:
             "repo": self.repo,
             "captured_at_utc": self.captured_at_utc,
             "issues": [self.issues[n].to_dict() for n in sorted(self.issues)],
-            "labels": [self.labels_by_name[k].to_dict() for k in sorted(self.labels_by_name)],
-            "pull_requests": [self.pull_requests[n] for n in sorted(self.pull_requests)],
+            "labels": [
+                self.labels_by_name[k].to_dict() for k in sorted(self.labels_by_name)
+            ],
+            "pull_requests": [
+                self.pull_requests[n] for n in sorted(self.pull_requests)
+            ],
         }
 
     @classmethod
@@ -430,7 +447,9 @@ class GraphSnapshot:
                 try:
                     pr_num = int(k)
                 except (TypeError, ValueError) as exc:
-                    raise ValueError(f"Pull request map key must be an integer, got {k!r}") from exc
+                    raise ValueError(
+                        f"Pull request map key must be an integer, got {k!r}"
+                    ) from exc
                 pull_requests[pr_num] = dict(pr_obj)
         elif isinstance(raw_prs, list):
             for pr in raw_prs:

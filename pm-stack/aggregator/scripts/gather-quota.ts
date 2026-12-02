@@ -202,11 +202,7 @@ import {
   poolExhaustionSubjectKey,
   type PoolExhaustionCalibration,
 } from "../src/quota-pool-exhaustion.ts";
-import {
-  arrivalSubjectKey,
-  buildArrivalLedgerRows,
-  deriveArrivalRecords,
-} from "../src/quota-arrival.ts";
+import { arrivalSubjectKey, buildArrivalLedgerRows, deriveArrivalRecords } from "../src/quota-arrival.ts";
 import type { AnomalyFinding } from "../src/quota-anomaly.ts";
 import { buildDayTypeShadowRecords, dayTypeShadowSubjectKey } from "../src/quota-daytype-adjustment.ts";
 import { buildShadowPlacement } from "../src/quota-shadow-placement.ts";

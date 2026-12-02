@@ -216,8 +216,15 @@ mod tests {
 
     #[test]
     fn query_parameters_control_rrf_and_signal_weights() {
-        let (fused, _) =
-            fuse_with_parameters(&[hit(1, None)], &[hit(1, Some(0.1))], 20, 2.0, 1.0, 1.0, 1.0);
+        let (fused, _) = fuse_with_parameters(
+            &[hit(1, None)],
+            &[hit(1, Some(0.1))],
+            20,
+            2.0,
+            1.0,
+            1.0,
+            1.0,
+        );
         assert_eq!(round6(fused[0].score), 0.142857);
         let (fts_only, _) = fuse_with_parameters(&[hit(1, None)], &[], 20, 0.0, 1.0, 1.0, 1.0);
         assert_eq!(round6(fts_only[0].score), 0.0);
@@ -229,19 +236,40 @@ mod tests {
         // computed by hand. Weights 1/1, multipliers 3/1, k=10,
         // chunk 1 at rank 1 in both branches:
         // 3/11 + 1/11 = 0.363636.
-        let (fused, _) =
-            fuse_with_parameters(&[hit(1, None)], &[hit(1, Some(0.1))], 10, 1.0, 1.0, 3.0, 1.0);
+        let (fused, _) = fuse_with_parameters(
+            &[hit(1, None)],
+            &[hit(1, Some(0.1))],
+            10,
+            1.0,
+            1.0,
+            3.0,
+            1.0,
+        );
         assert_eq!(round6(fused[0].score), 0.363636);
         // The same total via weights alone (3/1, multipliers 1/1)
         // agrees numerically — the knobs are distinct surface
         // controls, swept and recorded separately.
-        let (fused, _) =
-            fuse_with_parameters(&[hit(1, None)], &[hit(1, Some(0.1))], 10, 3.0, 1.0, 1.0, 1.0);
+        let (fused, _) = fuse_with_parameters(
+            &[hit(1, None)],
+            &[hit(1, Some(0.1))],
+            10,
+            3.0,
+            1.0,
+            1.0,
+            1.0,
+        );
         assert_eq!(round6(fused[0].score), 0.363636);
         // Multiplier 0 silences the signal's score but keeps its
         // rank provenance: 0 * 1/11 + 1/11 = 0.090909, fts_rank set.
-        let (fused, _) =
-            fuse_with_parameters(&[hit(1, None)], &[hit(1, Some(0.1))], 10, 1.0, 1.0, 0.0, 1.0);
+        let (fused, _) = fuse_with_parameters(
+            &[hit(1, None)],
+            &[hit(1, Some(0.1))],
+            10,
+            1.0,
+            1.0,
+            0.0,
+            1.0,
+        );
         assert_eq!(round6(fused[0].score), 0.090909);
         assert_eq!(fused[0].fts_rank, Some(1));
         assert_eq!(fused[0].vector_rank, Some(1));
