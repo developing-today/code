@@ -84,6 +84,7 @@ describe("retention dry-run report", () => {
     expect(section(result, "recommendation").candidates.count).toBe(0);
     expect(result.rule_set.map((rule) => rule.class)).toEqual([
       "hot-short",
+      "query-archive",
       "recommendation",
       "search-history",
       "snapshot-audit",
