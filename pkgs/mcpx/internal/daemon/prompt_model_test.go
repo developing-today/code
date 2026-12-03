@@ -34,6 +34,9 @@ func TestPromptModelOverridesModelDefaultForIntentGeneration(t *testing.T) {
 	if !modelLayerConfigured(ConsumerPolicy{PromptModel: "openai/prompt-model"}) {
 		t.Fatal("prompt.model alone should configure the model layer, as model.default alone does")
 	}
+	if modelLayerConfigured(ConsumerPolicy{RepairModel: "repair-chain"}) {
+		t.Fatal("repair.model alone must not opt an unmatched prompt into generation")
+	}
 }
 
 type repairModelCapture struct {
