@@ -5,20 +5,21 @@
 //! observed set. This is an experimental API, not a production wallet or
 //! payment processor: the current fold is not yet conformant with the spec
 //! rules for causal funding, causal cap checks, or unresolved-fork treatment.
-//! Outcomes may change as events arrive; retries are not idempotent across
-//! restarts; callers must not use balances, supply, snapshots, or `Applied`
+//! Outcomes may change as events arrive; only payment acceptance is idempotent
+//! across restarts (through its receipts); callers must not use balances, supply, snapshots, or `Applied`
 //! verdicts for authorization or external effects. Gateway submission and
 //! ledger-bound currencies intentionally live elsewhere.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use p2panda_core::{Hash, SeqNum, SigningKey};
 
 use crate::chain::Event;
 use crate::currency::fold::{CurrencyFold, FoldOutcome, fold_events};
 use crate::currency::graph::{
-    CurrencyBinding, CurrencyDefinition, CurrencyId, SupplyCap, TokenBurn, TokenError, TokenIssue,
-    TokenTransfer, sign_burn, sign_definition, sign_issue, sign_transfer,
+    CurrencyBinding, CurrencyDefinition, CurrencyId, RECEIPT_KIND, SupplyCap, TokenBurn,
+    TokenError, TokenIssue, TokenReceipt, TokenTransfer, sign_burn, sign_definition, sign_issue,
+    sign_receipt, sign_transfer,
 };
 use crate::currency::snapshot::{self, SnapshotError, TokenSnapshot, sign_snapshot};
 use crate::currency::{IssuerId, issuer_id};
@@ -62,6 +63,17 @@ pub struct MutationResult {
     pub event_id: Hash,
     /// Current local fold verdict for that event.
     pub outcome: FoldOutcome,
+}
+
+/// A payment this client acknowledged with a signed `token.receipt`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptedPayment {
+    /// Event ID of the acknowledged transfer.
+    pub payment: Hash,
+    /// Event ID of the receipt this client signed for it.
+    pub receipt: Hash,
+    /// The effect the receipt records.
+    pub effect: String,
 }
 
 /// An in-memory graph-native view over a caller-provided signing key.
@@ -319,6 +331,85 @@ impl GraphCurrencyClient {
             })
             .map(|event| event.id)
             .collect())
+    }
+
+    /// Acknowledge applied payments to this client's key (spec §4, graph binding).
+    ///
+    /// Each applied `token.transfer` in `currency` addressed to this client,
+    /// of at least `min_amount` and whose memo contains `memo_contains` when
+    /// given, is offered once to `effect`. When `effect` returns the effect it
+    /// took, the client signs a `token.receipt` naming that payment; when it
+    /// returns `None`, nothing is signed and a later call offers the payment
+    /// again. A payment that already has a receipt from this key in the
+    /// observed set is skipped, so re-observing the chain after a restart does
+    /// not fire an effect twice. Receipts move no funds: the fold ignores them.
+    ///
+    /// Only payments the local fold applies are offered; asserted-but-unfolded
+    /// payments and value-threshold risk tiers are not handled here, and the
+    /// module's caveat on fold conformance applies to what counts as applied.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::UnknownCurrency`] or [`ClientError::NotGraphBound`] for a
+    /// currency this client cannot accept, an empty effect as
+    /// [`TokenError::EmptyEffect`], and the authoring errors of [`Self::pay`].
+    pub fn accept_payment<F>(
+        &mut self,
+        currency: &CurrencyId,
+        min_amount: u128,
+        memo_contains: Option<&str>,
+        mut effect: F,
+    ) -> Result<Vec<AcceptedPayment>, ClientError>
+    where
+        F: FnMut(Hash, &TokenTransfer) -> Option<String>,
+    {
+        let me = issuer_id(&self.key);
+        let receipted = self.receipted_payments();
+        let candidates: Vec<(Hash, TokenTransfer)> = self
+            .matching_payments(currency, min_amount, memo_contains)?
+            .into_iter()
+            .filter(|payment| !receipted.contains(payment))
+            .filter_map(|payment| {
+                let transfer = TokenTransfer::from_body(self.bodies.get(&payment)?).ok()?;
+                (transfer.to == me).then_some((payment, transfer))
+            })
+            .collect();
+        let mut accepted = Vec::new();
+        for (payment, transfer) in candidates {
+            let Some(taken) = effect(payment, &transfer) else {
+                continue;
+            };
+            let receipt = TokenReceipt {
+                payment,
+                effect: taken,
+                memo: None,
+            };
+            let body = receipt.body()?;
+            let seq = self.next_seq()?;
+            let event = sign_receipt(&self.key, seq, self.backlink(), &receipt, self.frontier()?)?;
+            let receipt_id = event.id;
+            self.record(event, body);
+            accepted.push(AcceptedPayment {
+                payment,
+                receipt: receipt_id,
+                effect: receipt.effect,
+            });
+        }
+        Ok(accepted)
+    }
+
+    /// Payments this client's key has already signed a receipt for.
+    fn receipted_payments(&self) -> BTreeSet<Hash> {
+        let me = issuer_id(&self.key);
+        self.events
+            .iter()
+            .filter(|event| {
+                event.header.extensions.kind == RECEIPT_KIND
+                    && event.header.verifying_key.as_bytes() == &me
+            })
+            .filter_map(|event| TokenReceipt::from_body(self.bodies.get(&event.id)?).ok())
+            .map(|receipt| receipt.payment)
+            .collect()
     }
 
     fn transfer(
@@ -840,5 +931,145 @@ mod tests {
             Err(ClientError::UnknownCurrency)
         ));
         assert_eq!(client.events().len(), 0);
+    }
+
+    fn shop_with_paying_customer() -> (GraphCurrencyClient, GraphCurrencyClient, CurrencyId) {
+        let mut shop = GraphCurrencyClient::new(key(7));
+        let customer_id = issuer_id(&key(9));
+        let currency = shop
+            .define_currency(
+                "shop-credits",
+                "SC",
+                0,
+                SupplyCap { capped: 1_000 },
+                CurrencyBinding::Graph,
+            )
+            .unwrap();
+        shop.issue(&currency, customer_id, 1_000, None).unwrap();
+        let mut customer = GraphCurrencyClient::new(key(9));
+        for event in shop.events().iter().cloned() {
+            let body = shop.bodies().get(&event.id).cloned();
+            customer.observe(event, body);
+        }
+        (shop, customer, currency)
+    }
+
+    fn copy_new_events(from: &GraphCurrencyClient, to: &mut GraphCurrencyClient) {
+        for event in from.events().iter().cloned() {
+            let body = from.bodies().get(&event.id).cloned();
+            to.observe(event, body);
+        }
+    }
+
+    #[test]
+    fn accept_payment_signs_one_receipt_per_payment_and_moves_no_funds() {
+        let (mut shop, mut customer, currency) = shop_with_paying_customer();
+        let shop_id = issuer_id(&key(7));
+        let customer_id = issuer_id(&key(9));
+        let order = customer
+            .pay(&currency, shop_id, 40, Some("order-7".to_owned()))
+            .unwrap();
+        customer
+            .pay(&currency, shop_id, 3, Some("order-8".to_owned()))
+            .unwrap();
+        customer
+            .pay(&currency, shop_id, 50, Some("tip".to_owned()))
+            .unwrap();
+        copy_new_events(&customer, &mut shop);
+
+        let mut offered = Vec::new();
+        let accepted = shop
+            .accept_payment(&currency, 10, Some("order"), |payment, transfer| {
+                offered.push(payment);
+                Some(format!("ship:{}", transfer.amount))
+            })
+            .unwrap();
+        assert_eq!(offered, vec![order.event_id]);
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(accepted[0].payment, order.event_id);
+        assert_eq!(accepted[0].effect, "ship:40");
+
+        let receipt_event = shop.events().last().unwrap();
+        assert_eq!(receipt_event.id, accepted[0].receipt);
+        assert_eq!(receipt_event.header.extensions.kind, RECEIPT_KIND);
+        assert_eq!(
+            shop.fold().outcome(&receipt_event.id),
+            Some(FoldOutcome::Ignored)
+        );
+        assert_eq!(shop.balance(&currency, &shop_id).unwrap(), 93);
+        assert_eq!(shop.balance(&currency, &customer_id).unwrap(), 907);
+        assert_eq!(shop.supply(&currency).unwrap(), (1_000, 0, 1_000));
+
+        let again = shop
+            .accept_payment(&currency, 10, Some("order"), |_, _| {
+                panic!("an acknowledged payment must not be offered again")
+            })
+            .unwrap();
+        assert!(again.is_empty());
+
+        let mut restarted = GraphCurrencyClient::new(key(7));
+        copy_new_events(&shop, &mut restarted);
+        let after_restart = restarted
+            .accept_payment(&currency, 10, Some("order"), |_, _| {
+                panic!("a receipt on the chain must survive a restart")
+            })
+            .unwrap();
+        assert!(after_restart.is_empty());
+    }
+
+    #[test]
+    fn accept_payment_skips_other_recipients_and_retries_declined_effects() {
+        let (mut shop, mut customer, currency) = shop_with_paying_customer();
+        let shop_id = issuer_id(&key(7));
+        let bystander = issuer_id(&key(11));
+        customer
+            .pay(&currency, bystander, 60, Some("order-1".to_owned()))
+            .unwrap();
+        let order = customer
+            .pay(&currency, shop_id, 60, Some("order-2".to_owned()))
+            .unwrap();
+        copy_new_events(&customer, &mut shop);
+
+        let declined = shop
+            .accept_payment(&currency, 1, None, |_, _| None)
+            .unwrap();
+        assert!(declined.is_empty());
+        assert!(
+            shop.events()
+                .iter()
+                .all(|event| event.header.extensions.kind != RECEIPT_KIND)
+        );
+
+        let accepted = shop
+            .accept_payment(&currency, 1, None, |_, _| Some("granted".to_owned()))
+            .unwrap();
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(accepted[0].payment, order.event_id);
+
+        assert!(matches!(
+            shop.accept_payment(&currency, 1, None, |_, _| Some(String::new())),
+            Ok(none) if none.is_empty()
+        ));
+    }
+
+    #[test]
+    fn accept_payment_refuses_an_empty_effect_and_unknown_currency() {
+        let (mut shop, mut customer, currency) = shop_with_paying_customer();
+        customer
+            .pay(&currency, issuer_id(&key(7)), 5, None)
+            .unwrap();
+        copy_new_events(&customer, &mut shop);
+        let before = shop.events().len();
+        assert!(matches!(
+            shop.accept_payment(&currency, 1, None, |_, _| Some(String::new())),
+            Err(ClientError::Token(TokenError::EmptyEffect))
+        ));
+        assert_eq!(shop.events().len(), before);
+
+        let mut stranger = GraphCurrencyClient::new(key(12));
+        assert!(matches!(
+            stranger.accept_payment(&currency, 1, None, |_, _| Some("x".to_owned())),
+            Err(ClientError::UnknownCurrency)
+        ));
     }
 }

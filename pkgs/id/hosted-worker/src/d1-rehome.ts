@@ -135,7 +135,17 @@ export async function rehomeEventLog(
   const seen = new Set(snapshot.map((e) => e.id));
   const delta = await verified(replayOrder(source, seen));
   await replay(target, delta, nowMs, batchSize);
+  const authors = await verifyRehomed(source, target);
+  return { snapshot: snapshot.length, delta: delta.length, authors };
+}
 
+/** Check that the D1 store holds exactly the source's event log: the
+ * same canonical shape (chains, applied ids, waiting set, fork
+ * proofs) and the same sync set. Returns the number of authors;
+ * throws `RehomeError("rehome_mismatch")` naming what differs. A
+ * rehome run again after it succeeded uses this to confirm the
+ * earlier copy instead of refusing the non-empty target. */
+export async function verifyRehomed(source: BridgeStore, target: D1BridgeStore): Promise<number> {
   const expected = source.canonical();
   const actual = await target.canonical();
   const differing = (Object.keys(expected) as (keyof typeof expected)[]).filter(
@@ -155,7 +165,7 @@ export async function rehomeEventLog(
   if (sourceIds.join() !== targetIds.join()) {
     throw new RehomeError("rehome_mismatch", "the D1 sync set does not match the source after replay");
   }
-  return { snapshot: snapshot.length, delta: delta.length, authors: Object.keys(expected.chains).length };
+  return Object.keys(expected.chains).length;
 }
 
 /** JSON with object keys sorted at every level: the comparison is

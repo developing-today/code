@@ -2018,6 +2018,17 @@ impl WorldActor {
             WorldCommand::HttpFetchSourcesInfo { reply } => {
                 let _ = reply.send(self.core.http_fetch_sources.clone());
             }
+            WorldCommand::SetInstallPolicy { policy, reply } => {
+                let audit_parameters = serde_json::json!({ "policy": format!("{policy:?}") });
+                let result = self.set_install_policy(policy);
+                self.audit_admin_result(
+                    "host",
+                    "SetInstallPolicy",
+                    audit_parameters,
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
             WorldCommand::ActiveInstallInfo { reply } => {
                 let _ = reply.send((
                     self.core.active_module_hash.clone(),

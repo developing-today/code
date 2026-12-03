@@ -263,6 +263,22 @@ export class D1BridgeStore {
     }));
   }
 
+  /** Bytes this store holds, for the tenant D1 plane of the budget
+   * ladder (#15538) — `BridgeStore.storedBytes`, measured the same
+   * way: the signed bytes of stored, waiting and proof-header events. */
+  async storedBytes(): Promise<number> {
+    const row = await this.db
+      .prepare(
+        `SELECT
+         (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_events) AS events,
+         (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_waiting) AS waiting,
+         (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_proof_headers) AS proofs`,
+      )
+      .bind()
+      .first<{ events: unknown; waiting: unknown; proofs: unknown }>();
+    return row === null ? 0 : Number(row.events) + Number(row.waiting) + Number(row.proofs);
+  }
+
   /** Every author this store holds a chain or an event for, sorted. */
   async knownAuthors(): Promise<string[]> {
     const { results } = await this.db
