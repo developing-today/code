@@ -305,6 +305,59 @@ class KillSignalValidationTests(unittest.TestCase):
             self.assertIn("killSignal", errors[0])
 
 
+class ProcessWrapperValidationTests(unittest.TestCase):
+    # Oracle: systemd ExecStartPre and ExecStart argv are directives,
+    # not shell snippets. The deploy registry must accept explicit argv
+    # only, preserve the optional-failure bit, and reject multiline input.
+
+    def errors(self, **overrides):
+        return deploy.validate({"svc": dict(DEFN, **overrides)})
+
+    def test_valid_prestart_and_wrapper_prefix_pass(self):
+        self.assertEqual(
+            self.errors(
+                execStartPre=[{"argv": ["/bin/refresh"], "ignoreFailure": True}],
+                execStartPrefix=["/bin/witness", "--log", "/var/log/witness.log"],
+            ),
+            [],
+        )
+
+    def test_prestart_and_prefix_reject_invalid_shapes(self):
+        cases = [
+            (
+                "execStartPre",
+                [{"argv": ["/bin/refresh\nExecStart=/bin/evil"], "ignoreFailure": True}],
+            ),
+            ("execStartPre", [{"argv": ["/bin/refresh"], "ignoreFailure": "yes"}]),
+            (
+                "execStartPre",
+                [{"argv": ["/bin/refresh"], "ignoreFailure": True, "shell": True}],
+            ),
+            ("execStartPrefix", ["/bin/witness\nExecStart=/bin/evil"]),
+        ]
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                errors = self.errors(**{field: value})
+                self.assertTrue(errors, f"{field}={value!r} must be rejected")
+                self.assertTrue(any(field in error for error in errors), errors)
+
+    def test_prestart_and_prefix_are_systemd_only(self):
+        errors = deploy.validate(
+            {
+                "svc": dict(
+                    DEFN,
+                    **{
+                        "class": "launchd",
+                        "execStartPre": [
+                            {"argv": ["/bin/refresh"], "ignoreFailure": True}
+                        ],
+                    },
+                )
+            }
+        )
+        self.assertTrue(any("require a systemd class" in error for error in errors), errors)
+
+
 class GenerationLogTests(unittest.TestCase):
     def test_round_trip_and_fold(self):
         with tempfile.TemporaryDirectory() as state:

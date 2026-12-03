@@ -28,6 +28,7 @@ class PmAggregatorTargetTests(unittest.TestCase):
         cls.pm_stack = read(
             os.path.join(HERE, "../../nixos/services/pm-stack/default.nix")
         )
+        cls.deploy_package = read(os.path.join(HERE, "default.nix"))
 
     def target(self):
         match = re.search(r"\n  pm-aggregator = \{(.*?)\n  \};", self.services, re.S)
@@ -61,6 +62,10 @@ class PmAggregatorTargetTests(unittest.TestCase):
         )
         self.assertIn('execStartPrefix = [ "${sigtermWitness}/bin/sigterm-witness"', block)
         self.assertIn('"/home/user/.local/state/pm-aggregator/sigterm-witness.log"', block)
+        self.assertIn(
+            "sigtermWitness = callPackage ../../pkgs/sigterm-witness/package.nix { };",
+            self.deploy_package,
+        )
 
     def test_deploy_environment_covers_the_active_aggregator_unit(self):
         # Oracle: every explicit Environment assignment in the active
