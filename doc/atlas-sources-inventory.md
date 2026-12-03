@@ -9,15 +9,15 @@ Acceptance item 1 of #9097: every source, its store, volume, update mechanism
 its group section; do not edit another slice's section. Append-only: a slice
 adds its section (or extends it) without rewording settled sections.
 
-| Group                                                                                        | #9097 item                                                               | Slice                       | State                        |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------- | ---------------------------- |
-| 1. Turso queue / PM-stack                                                                    | item 1: fleet-queue data, PM-stack aggregator state / boards / reconcile | S1 (this slice, task 22929) | LANDED here                  |
-| 2. GitHub — all orgs/repos                                                                   | item 2                                                                   | S2                          | LANDED here                  |
-| 3. Muse conversations + data                                                                 | item 3                                                                   | S3 (this slice, task 22931) | LANDED here                  |
-| 4. OpenCode sessions + data (incl. thinking-traces decision)                                 | item 4                                                                   | S4 (lane 7)                 | LANDED here                  |
-| 5. ID objects                                                                                | item 5                                                                   | S5 (lane 7)                 | LANDED here                  |
-| 6. Inventory-pass extras (notes/zettel, Reports Space, ask-ledger, quota/burn, laptop state) | item 6                                                                   | S6                          | PLACEHOLDER — not this slice |
-| 7. Continuous-update design + connector filings index                                        | acceptance items 2–3                                                     | S7                          | PLACEHOLDER — not this slice |
+| Group                                                                                        | #9097 item                                                               | Slice                       | State       |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------- | ----------- |
+| 1. Turso queue / PM-stack                                                                    | item 1: fleet-queue data, PM-stack aggregator state / boards / reconcile | S1 (this slice, task 22929) | LANDED here |
+| 2. GitHub — all orgs/repos                                                                   | item 2                                                                   | S2                          | LANDED here |
+| 3. Muse conversations + data                                                                 | item 3                                                                   | S3 (this slice, task 22931) | LANDED here |
+| 4. OpenCode sessions + data (incl. thinking-traces decision)                                 | item 4                                                                   | S4 (lane 7)                 | LANDED here |
+| 5. ID objects                                                                                | item 5                                                                   | S5 (lane 7)                 | LANDED here |
+| 6. Inventory-pass extras (notes/zettel, Reports Space, ask-ledger, quota/burn, laptop state) | item 6                                                                   | S6 (lane 7)                 | LANDED here |
+| 7. Continuous-update design + connector filings index                                        | acceptance items 2–3                                                     | S7 (lane 7)                 | LANDED here |
 
 Corpus anchor (last verified census, NOT a live count): **18,325 sessions /
 122,124 messages / 107,639 chunks** (2026-10-31 publish, recorded on #3125;
@@ -613,19 +613,86 @@ is not this connector.
 
 ### Group 6 — Inventory-pass extras (S6)
 
-Owner: S6. Scope per #9097 item 6: notes/zettel, Fleet Reports Space records,
-ask-ledger logs, quota/burn records, laptop state stores; related open
-connectors #8622 (memory-lancedb), #8626 (memory/notes/docs/research), #9576
-(reports & pages). "Anything missed gets its own connector issue" — S6 lists
-the disposition of each candidate from research §2.7 (Gmail paused 2026-11-22,
-Drive, Slack allowlist, CI runs, non-Atlas Turso DBs).
+Verified 2026-12-03 against `origin/main` in developing-today/code and
+the live issue states (S6 slice, lane 7). No slice edits outside this
+section. #9097 item 6 asks for a hunt for sources the first five groups
+missed. Each candidate gets one disposition: **covered** (a connector
+exists or another group owns it), **connector needed** (S7 files the
+issue), **decision needed** (Drew decides before any connector), or
+**not a source**.
+
+| Candidate                                               | Disposition      | Where it stands                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Notes / zettel vaults                                   | covered          | Zettelkasten connector `atlas-core/src/notes.rs`, PR #14594 (merged, #8626). Manual runs; the §3b sweep shape (file mtime as `updated_at`) applies unchanged.                                                                                                                                                          |
+| Research reports in the repo                            | covered          | `atlas-core/src/reports.rs`, PR #14872 (merged, #8626). Repo docs: `repo_docs.rs`, PR #14652 (merged).                                                                                                                                                                                                                 |
+| Fleet Reports Space records and PM-stack report pages   | connector needed | The reporting design names the Space's 17 streams (`recordReport` plus a fallback JSONL), and `pkgs/reports-index/` is a derived index over the report records, not a store. The ingest itself is C8, #9576 (OPEN, `status/blocked`). S7 links #9576 as this source's connector issue rather than filing a second one. |
+| Ask-ledger                                              | not a source     | `atlas-ask-ledger` is a Turso database of ask exports, queries and usage counters, with 20 rows at the 2026-11-23 migration audit. It records Atlas's own use, so ingesting it would feed Atlas its own queries. Workstream G (#9099) already owns query history as data.                                              |
+| Quota and burn records                                  | covered by §1b   | They live in the `fleet-platform` PM store (quota family, PM-stack data-stores chapter), which §1b inventories. They belong to the #6019 statistics class: stage period rollups, never raw counter rows.                                                                                                               |
+| Laptop state stores (lane and plan JSON files, ledgers) | not a source     | Small operational state files beside the agents' stores. Live state is read live, never from a corpus (#9101, item 1), and their decisions already reach Atlas through the sessions and issues that made them.                                                                                                         |
+| Gmail                                                   | decision needed  | No connector. The 2026-11-23 research records Drew's 2026-11-22 order pausing Gmail background reads. Any mail ingest needs that order lifted and a tier decision first.                                                                                                                                               |
+| Google Drive and Docs                                   | decision needed  | Not in #9097's list and no design on record. Drew's own documents are private by default, so whether they enter the corpus, and at which tier, is Drew's call before a connector.                                                                                                                                      |
+| Slack                                                   | connector needed | The #6019 chat-logs class already defines it: hourly sweep over the export delta, a channel allowlist approved per channel by a human, bot and heartbeat posts excluded. No connector issue exists.                                                                                                                    |
+| CI run history                                          | connector needed | Statistics class: per-day rollups by workflow, and failure summaries that link the run, which feed C8's error-driven boosts (#9576). Never raw logs.                                                                                                                                                                   |
+| Other Turso databases in the estate (50 on 2026-11-23)  | covered or none  | Queue and PM stores are §1; ID databases are §5; Atlas's own shards are the corpus itself. The PM-stack data-stores chapter names every other database and its role. This slice did not open those databases; a later pass that finds conversation or decision text in one gives it its own row.                       |
+
+**Also found: a Claude export adapter.** `atlas-core/src/claude_export.rs`
+(added 2026-11-29, #14162) stages a Claude data export's
+`conversations.json`. It postdates §3a's 2026-11-28 code check, which
+found no Claude-session reader. §3a's export-drop sweep can use this
+adapter, so the S7 connector issue for chats should cite it.
+
+- **Owner issue:** #9097. The three "connector needed" rows and the
+  OpenCode and ID connectors from §4 and §5 are S7's filings index.
+  The two "decision needed" rows go to Drew in #9091's open-questions
+  batch, not to a connector issue.
+
+---
 
 ### Group 7 — Continuous-update design + connector filings index (S7)
 
-Owner: S7. #9097 acceptance items 2–3: per-source connector issues filed (or
-existing ones linked: #6023, #8626, …) with acceptance criteria each; the
-continuous-update design (hooks + sweeps + watermark); the canonical corpus
-recount procedure's promotion from §3 of this file into the standing runbook.
+Verified 2026-12-03 against `origin/main` and the live issue states (S7
+slice, lane 7). No slice edits outside this section. It closes #9097's
+acceptance items 2 and 3.
+
+**The continuous-update design** is
+[`doc/2026-12-03T03-25-00Z_design_atlas_continuous_ingestion_9097/note.md`](2026-12-03T03-25-00Z_design_atlas_continuous_ingestion_9097/note.md).
+In short: each source's sweep is its only write path; hooks only write a
+nudge that starts the sweep early; and the corpus-change signal for caches is
+`corpus_watermark`, which only a promote moves (A4). Source cursors stay on
+the ingestion side.
+
+**The recount procedure is promoted** to the living
+[corpus recount runbook](living/atlas-corpus-recount-runbook.md), which keeps
+S1's steps 1–6 and adds the recount commands from §§2–5. The "Recount
+procedure" section above stays as S1 wrote it, as the record of where the
+runbook came from. The runbook is the copy to update.
+
+**Connector filings index.** Every "connector needed" note in §§1–6 maps to
+one issue. Each new issue has its own acceptance criteria and is a native
+sub-issue of #9097.
+
+| Source (section)                                 | Connector issue                   | State                       |
+| ------------------------------------------------ | --------------------------------- | --------------------------- |
+| Fleet-queue data (§1a)                           | #18759 (E1)                       | filed                       |
+| PM-stack data (§1b)                              | #18760 (E2)                       | filed                       |
+| GitHub comments (§2)                             | #6023                             | linked, closed (feed built) |
+| GitHub bodies, commits and files (§2)            | #18761 (E3)                       | filed                       |
+| Muse and Claude chats (§3a)                      | #18762 (E4), adapters from #14162 | filed                       |
+| Memory tree, notes, repo docs, reports (§3b, §6) | #8626, #8622                      | linked, closed (built)      |
+| Artifacts (§3c)                                  | none: ride §3b and §3a            | no separate store found     |
+| OpenCode sessions (§4a)                          | #18763 (E5), adapter from #14162  | filed                       |
+| OpenCode reasoning text (§4c)                    | none: a decision, not a connector | goes to #9091's batch       |
+| ID event log (§5a)                               | #18764 (E6), gated on #13583      | filed                       |
+| Turso ID databases and hosted stores (§5b, §5c)  | none until one holds data         | no source today             |
+| Fleet Reports Space and report pages (§6)        | #9576, #12304                     | linked, open                |
+| Slack (§6)                                       | #18765 (E7)                       | filed                       |
+| CI run history (§6)                              | #18766 (E8)                       | filed                       |
+| Gmail, Drive (§6)                                | none: a decision, not a connector | goes to #9091's batch       |
+| Hook nudges and census (design §2, §5)           | #18767 (E9), #18768 (E10)         | filed                       |
+
+- **Owner issue:** #9097. Turning any schedule on stays Drew's decision on
+  #7969; the design's §7 lists every gated decision for #9091's
+  open-questions batch.
 
 ---
 

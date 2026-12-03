@@ -30,6 +30,8 @@ pub mod bridge_http;
 pub mod chained_message;
 mod checked_json;
 pub mod dht;
+#[cfg(feature = "dht")]
+pub mod world_dht;
 pub mod discovery_client;
 pub mod discovery_join;
 pub mod discovery_resolver;
