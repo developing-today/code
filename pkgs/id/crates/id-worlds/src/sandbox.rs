@@ -160,6 +160,16 @@ fn sandbox_engine() -> Result<Engine> {
     config.max_wasm_stack(512 * 1024);
     config.wasm_multi_memory(false);
     config.wasm_memory64(false);
+    // Replay contract (#18745): a world is a deterministic fold over
+    // its journal, so guest execution must be bit-identical on every
+    // host, not just on the machine that ran it live. NaN
+    // canonicalization pins every float NaN result to the canonical
+    // NaN, and the relaxed-SIMD proposal is disabled: its lane-wise
+    // NaN and rounding behaviour is implementation-defined, so no
+    // guest may depend on it. (Wasmtime's deterministic-execution
+    // guide asks for exactly these two settings.)
+    config.cranelift_nan_canonicalization(true);
+    config.wasm_relaxed_simd(false);
     let engine =
         Engine::new(&config).map_err(|e| anyhow::anyhow!("create Wasmtime engine: {e}"))?;
     tick_quanta(&engine);
@@ -290,17 +300,20 @@ pub struct Sandbox {
 const MODULE_CACHE_ENV: &str = "ID_WORLDS_MODULE_CACHE_DIR";
 
 /// Salt in every cache file name. It stands for the `Config` built in
-/// [`Sandbox::compile_with_cache`] (fuel on, 512 KiB max stack, no
-/// multi-memory, no memory64): any change to that config must bump
-/// this value. The wasmtime version needs no representation here —
-/// [`Module::deserialize`] refuses bytes precompiled for an
-/// incompatible engine or wasmtime version, and such an entry is
-/// simply recompiled.
+/// [`sandbox_engine`] (fuel on, 512 KiB max stack, no multi-memory,
+/// no memory64, NaN canonicalization on, relaxed SIMD off): any
+/// change to that config must bump this value. The wasmtime version
+/// needs no representation here — [`Module::deserialize`] refuses
+/// bytes precompiled for an incompatible engine or wasmtime version,
+/// and such an entry is simply recompiled.
 ///
-/// `cfg2`: entries are bound to the module bytes they were built
-/// from (#15334 follow-up). `cfg1` entries could hold another
-/// module's code (see [`store_cached_module`]), so none is read.
-const MODULE_CACHE_SALT: &str = "cfg2";
+/// `cfg3`: the determinism settings of #18745 (NaN canonicalization
+/// on, relaxed SIMD off) — code compiled under `cfg2` was built
+/// without them, so no `cfg2` entry is read. `cfg2`: entries are
+/// bound to the module bytes they were built from (#15334 follow-up).
+/// `cfg1` entries could hold another module's code (see
+/// [`store_cached_module`]), so none is read.
+const MODULE_CACHE_SALT: &str = "cfg3";
 
 /// Total size bound for the cache directory. When a new entry would
 /// push the directory past the bound, oldest entries are evicted
@@ -1563,6 +1576,32 @@ mod tests {
             (loop $again (br $again)))
           (func (export "plaza_view") (param i32) (result i32) (i32.const 0))
           (func (export "plaza_out_len") (result i32) (i32.const 0)))
+    "#;
+
+    /// A guest whose state depends on a NaN bit pattern (#18745):
+    /// every update stores the bits of `sqrt(-1)` — a NaN whose
+    /// payload is implementation-defined without canonicalization —
+    /// beside a counter of the updates applied. View and snapshot
+    /// both expose the eight bytes at address 32.
+    const NAN_GUEST: &str = r#"
+        (module
+          (memory (export "memory") 1 1)
+          (func (export "plaza_alloc") (param i32) (result i32) (i32.const 0))
+          (func (export "plaza_free") (param i32 i32))
+          (func (export "plaza_init") (param i64) (result i32) (i32.const 0))
+          (func (export "plaza_update") (param i32 i32 i32 i32) (result i32)
+            (i32.store (i32.const 32)
+              (i32.reinterpret_f32 (f32.sqrt (f32.const -1))))
+            (i32.store (i32.const 36)
+              (i32.add (i32.load (i32.const 36)) (i32.const 1)))
+            (i32.const 0))
+          (func (export "plaza_view") (param i32) (result i32) (i32.const 32))
+          (func (export "plaza_snapshot") (param i32) (result i32) (i32.const 32))
+          (func (export "plaza_restore") (param i32 i32) (result i32)
+            (i32.store (i32.const 32) (i32.load (local.get 0)))
+            (i32.store (i32.const 36) (i32.load (i32.add (local.get 0) (i32.const 4))))
+            (i32.const 0))
+          (func (export "plaza_out_len") (result i32) (i32.const 8)))
     "#;
 
     fn compile(wat: &str, limits: SandboxLimits) -> Result<Sandbox> {
@@ -4082,6 +4121,59 @@ mod tests {
                     .unwrap();
             assert_eq!(world.view().unwrap(), view.as_bytes());
         }
+    }
+
+    #[test]
+    fn nan_guest_output_is_the_canonical_nan() {
+        // Oracle (#18745): a guest whose output depends on NaN bit
+        // patterns produces the canonical NaN (0x7fc00000) under
+        // `sandbox_engine`, on any host. Without NaN
+        // canonicalization the same `sqrt(-1)` yields a
+        // hardware-defined payload (e.g. 0xffc00000 on x86).
+        let runner = compile(NAN_GUEST, SandboxLimits::default()).unwrap();
+        let mut world = runner.instantiate(1).unwrap();
+        world.update(1, b"event").unwrap();
+        let view = world.view().unwrap();
+        assert_eq!(&view[..4], &0x7fc0_0000_u32.to_le_bytes());
+        assert_eq!(&view[4..], &1_u32.to_le_bytes());
+    }
+
+    #[test]
+    fn replaying_the_journal_reproduces_the_live_snapshot_bytes() {
+        // Oracle (#18745): replaying the recorded inputs into a
+        // fresh instance of the NaN guest yields exactly the live
+        // run's snapshot bytes — the replay contract the determinism
+        // settings exist to keep.
+        let runner = compile(NAN_GUEST, SandboxLimits::default()).unwrap();
+        let inputs: [&[u8]; 3] = [b"one", b"two", b"three"];
+        let mut live = runner.instantiate(7).unwrap();
+        for input in inputs {
+            live.update(1, input).unwrap();
+        }
+        let live_snapshot = live.snapshot().unwrap().unwrap();
+        let live_view = live.view().unwrap();
+
+        let mut replayed = runner.instantiate(7).unwrap();
+        for input in inputs {
+            replayed.update(1, input).unwrap();
+        }
+        assert_eq!(replayed.snapshot().unwrap().unwrap(), live_snapshot);
+        assert_eq!(replayed.view().unwrap(), live_view);
+
+        // And a restore of the live snapshot lands on the same bytes.
+        let mut restored = runner.instantiate(7).unwrap();
+        restored.restore(&live_snapshot).unwrap();
+        assert_eq!(restored.snapshot().unwrap().unwrap(), live_snapshot);
+    }
+
+    #[test]
+    fn module_cache_key_carries_the_determinism_salt() {
+        // Oracle (#18745): the compiled-module cache salt changed
+        // with the engine configuration, so no module compiled
+        // under the pre-determinism config is ever reused.
+        assert_eq!(MODULE_CACHE_SALT, "cfg3");
+        let wasm = wat::parse_str(ECHO).unwrap();
+        assert!(module_cache_key(&wasm).starts_with("cfg3-"));
     }
 
     #[test]
