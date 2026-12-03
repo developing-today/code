@@ -1142,11 +1142,58 @@ mod tests {
     // chains name) ride the export and the restored world serves the
     // same facts as the original, and the verified set is bound to the
     // exact journal bytes it was taken from.
+    // A world whose journal holds an account-bound capability: the
+    // directory facts exist only for accounts, and `busy_world`'s plain
+    // guest capability names no subject, so this fixture builds the
+    // world directory the way a writer host holds it — a directory
+    // with one verified account, and a journal whose `Issued` entry
+    // acts for that account — then opens it as a live service.
+    async fn account_world(dir: &Path) -> WorldService {
+        use crate::world::{CapabilityBounds, JournalEntry, WorldCore, journal_entry_line};
+        std::fs::create_dir_all(dir).unwrap();
+        let mut core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        *core.directory_mut() =
+            crate::directory::Directory::open(&dir.join("directory.jsonl")).unwrap();
+        let (credential, _) = core.directory_mut().sign_up("Ann").unwrap();
+        let ann = core.directory().account_for(&credential).unwrap();
+        core.directory_mut()
+            .verify_account(crate::directory::Actor::Server, &ann)
+            .unwrap();
+        let (owner, _) = core
+            .issue_for_account(
+                &credential,
+                WorldScopes::ALL,
+                CapabilityBounds::default(),
+                "Ann",
+            )
+            .unwrap();
+        let entries = vec![
+            JournalEntry::Created {
+                world_id: "w".to_owned(),
+                version: crate::world::MAX_JOURNAL_VERSION,
+            },
+            core.issued_entry(owner.id).unwrap(),
+        ];
+        let journal_bytes: Vec<u8> = entries.iter().flat_map(journal_entry_line).collect();
+        drop(core);
+        std::fs::write(dir.join("journal.jsonl"), journal_bytes).unwrap();
+        let (service, _) = open_world(
+            dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        service
+    }
+
     #[tokio::test]
     async fn an_offline_export_restores_the_directory_facts_with_the_journal() {
         let root = TempDir::new().unwrap();
         let world_dir = root.path().join("w");
-        let service = busy_world(&world_dir).await;
+        let service = account_world(&world_dir).await;
         let key = SigningKey::from_bytes(&[9; 32]);
         let file = root.path().join("w.export");
         let manifest = export_world_to_file(&service, &key, &file).await.unwrap();
