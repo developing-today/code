@@ -239,12 +239,27 @@ async fn index_handler(State(state): State<HtmlPlatformState>) -> Html<String> {
             kind: "page".to_owned(),
             attrs: BTreeMap::from([("title".to_owned(), "Native HTML Apps".to_owned())]),
             text: None,
-            children: vec![SemanticDocNode::Element {
-                kind: "list".to_owned(),
-                attrs: BTreeMap::from([("kind".to_owned(), "unordered".to_owned())]),
-                text: None,
-                children: items,
-            }],
+            children: vec![
+                // #18621 surface declaration, visible before a client
+                // opens any app: this platform is a separate, non-world
+                // surface.
+                SemanticDocNode::Element {
+                    kind: "text".to_owned(),
+                    attrs: BTreeMap::new(),
+                    text: Some(
+                        "Standalone app surface - not a world session: apps here run \
+                         outside any world, with no world authority, history, or journal."
+                            .to_owned(),
+                    ),
+                    children: Vec::new(),
+                },
+                SemanticDocNode::Element {
+                    kind: "list".to_owned(),
+                    attrs: BTreeMap::from([("kind".to_owned(), "unordered".to_owned())]),
+                    text: None,
+                    children: items,
+                },
+            ],
         },
         actions: Vec::new(),
     };
@@ -461,6 +476,8 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let handle = tokio::spawn(serve_html(listener, state));
 
+        // #18621: the index, visible before a client opens any app,
+        // declares this platform a separate, non-world surface.
         let index = http_exchange(
             addr,
             b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
@@ -469,6 +486,11 @@ mod tests {
         .unwrap();
         assert!(index.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(index.contains("/native/plain"));
+        assert!(
+            index.contains("not a world session"),
+            "index must declare the non-world surface: {index}"
+        );
+        assert!(index.contains("no world authority, history, or journal"));
         assert!(!index.contains("<script"));
         assert!(!index.contains("WebAssembly"));
 

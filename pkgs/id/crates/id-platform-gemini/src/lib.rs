@@ -186,6 +186,7 @@ impl GeminiRegistry {
             let mut body = String::from(concat!(
                 "# id Gemini Platform\n\n",
                 "## Overview\n\n",
+                "Standalone app surface - not a world session: apps here run outside any world, with no world authority, history, or journal.\n\n",
                 "* Native TLS 1.2/1.3 Gemini capsule (zero WebAssembly)\n",
                 "* Supports Gemini status classes 1x through 6x\n",
                 "> Served directly by id-platform-gemini with SHA-256 TOFU pinning.\n",
@@ -658,6 +659,22 @@ mod tests {
         let html = gemtext_to_compat_html("vault", &r20.body);
         assert!(html.contains("Capsule"));
         assert!(!html.contains("WebAssembly"));
+    }
+
+    #[test]
+    fn root_gemtext_declares_standalone_non_world_surface() {
+        // Oracle: #18621 acceptance — the Gemini root, visible before a
+        // client opens any app, declares this platform a separate,
+        // non-world surface.
+        let reg = GeminiRegistry::new();
+        let root = reg.dispatch_request("gemini://localhost/\r\n");
+        assert_eq!(root.status, 20);
+        assert!(
+            root.body.contains("not a world session"),
+            "root gemtext must declare the non-world surface: {}",
+            root.body
+        );
+        assert!(root.body.contains("no world authority, history, or journal"));
     }
 
     #[test]

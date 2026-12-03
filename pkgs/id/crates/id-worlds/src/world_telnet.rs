@@ -521,6 +521,112 @@ async fn handle_telnet_connection(
     let _ = stream.shutdown().await;
 }
 
+/// Line-delimited world-session transport over a Telnet connection
+/// (#18621): each NVT line is one session frame (the JSON one-object-per-
+/// frame protocol of [`crate::world_session`]), with IAC negotiation
+/// sequences stripped on receipt via [`parse_iac_stream`]. Unlike the
+/// standalone app driver above, this carrier runs the real world
+/// session: the peer joins with a capability and shares the world's
+/// authority and journal, exactly as on WebSocket, Iroh or SSH.
+pub struct TelnetSessionIo {
+    reader: tokio::io::BufReader<tokio::io::ReadHalf<TcpStream>>,
+    writer: tokio::io::WriteHalf<TcpStream>,
+    state: TelnetClientState,
+}
+
+impl TelnetSessionIo {
+    /// Wrap one accepted Telnet stream as a world-session transport.
+    #[must_use]
+    pub fn new(stream: TcpStream) -> Self {
+        let (read_half, write_half) = tokio::io::split(stream);
+        Self {
+            reader: tokio::io::BufReader::new(read_half),
+            writer: write_half,
+            state: TelnetClientState {
+                line_mode: true,
+                ..TelnetClientState::default()
+            },
+        }
+    }
+}
+
+impl crate::world_session::SessionIo for TelnetSessionIo {
+    fn recv(
+        &mut self,
+    ) -> impl std::future::Future<Output = crate::world_session::Inbound> + Send {
+        use tokio::io::AsyncBufReadExt as _;
+        async move {
+            let mut raw = Vec::new();
+            match self.reader.read_until(b'\n', &mut raw).await {
+                Ok(0) => crate::world_session::Inbound::Closed,
+                Ok(_) => {
+                    let payload = parse_iac_stream(&raw, &mut self.state);
+                    let text = String::from_utf8_lossy(&payload).into_owned();
+                    let text = text.trim_end_matches(['\r', '\n']).to_owned();
+                    if text.len() > crate::frames::MAX_FRAME_BYTES {
+                        crate::world_session::Inbound::Oversized
+                    } else if text.is_empty() {
+                        // A bare negotiation/keepalive line carries no
+                        // frame; read the next line instead.
+                        Box::pin(self.recv()).await
+                    } else {
+                        crate::world_session::Inbound::Text(text)
+                    }
+                }
+                Err(_) => crate::world_session::Inbound::Closed,
+            }
+        }
+    }
+
+    fn send(&mut self, frame: String) -> impl std::future::Future<Output = bool> + Send {
+        async move {
+            let mut bytes = frame.into_bytes();
+            bytes.extend_from_slice(b"\r\n");
+            self.writer.write_all(&bytes).await.is_ok()
+                && self.writer.flush().await.is_ok()
+        }
+    }
+}
+
+/// Serve world sessions on a Telnet `listener` (#18621): every accepted
+/// connection runs [`crate::world_session::run_session_with`] against
+/// `hub` with `carrier = Telnet`, so the world's declared
+/// [`crate::multi_transport::WorldJoinPolicy`] gates its joins — a world
+/// requiring a higher tier refuses Telnet joins with the policy's named
+/// reason, or admits them read-only when it allows that. The `#13929 Q4`
+/// plaintext gate (`policy`) is enforced on the bind address and every
+/// peer, exactly as for the standalone app listener.
+///
+/// # Errors
+///
+/// Returns an error when the Q4 gate rejects the bind address, or when
+/// the listener itself fails.
+pub async fn serve_telnet_world_sessions(
+    listener: TcpListener,
+    hub: crate::world_hub::WorldHub,
+    policy: TelnetSecurityPolicy,
+    join_policy: Option<crate::multi_transport::WorldJoinPolicy>,
+) -> Result<()> {
+    let local_addr = listener.local_addr()?;
+    policy.check_peer(local_addr.ip())?;
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        if policy.check_peer(peer.ip()).is_err() {
+            continue;
+        }
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            let mut io = TelnetSessionIo::new(stream);
+            let config = crate::world_session::SessionConfig {
+                carrier: Some(crate::multi_transport::CarrierKind::Telnet),
+                join_policy,
+                ..crate::world_session::SessionConfig::default()
+            };
+            crate::world_session::run_session_with(&hub, &mut io, config).await;
+        });
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -740,6 +846,74 @@ mod tests {
         assert_eq!(eof_read, 0, "expected clean EOF after /quit");
         assert!(!acc.contains(&0x1b));
 
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn telnet_listener_carries_a_world_session() {
+        // Oracle: #18621 acceptance — the Telnet listener carries the
+        // world session: a client joins with a capability over Telnet
+        // and receives the world snapshot, as on any session transport.
+        use crate::world::{WorldCore, WorldHandle, WorldLimits, WorldScopes};
+        use crate::world_hub::WorldHub;
+        use crate::world_session::WorldService;
+
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let hub = WorldHub::single(WorldService::new(world, None));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(serve_telnet_world_sessions(
+            listener,
+            hub,
+            TelnetSecurityPolicy::default(),
+            None,
+        ));
+
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let join = format!(
+            "{{\"type\":\"join\",\"capability\":\"{}\"}}\r\n",
+            capability.expose()
+        );
+        client.write_all(join.as_bytes()).await.unwrap();
+        let mut acc = Vec::new();
+        read_until_contains(&mut client, &mut acc, b"\"type\":\"snapshot\"").await;
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn telnet_join_refused_when_world_requires_a_higher_tier() {
+        // Oracle: #18621 acceptance — a world whose join policy requires
+        // HTTPS refuses a Telnet join with the named carrier-downgrade
+        // reason, delivered over the Telnet carrier itself.
+        use crate::multi_transport::{CarrierKind, WorldJoinPolicy};
+        use crate::world::{WorldCore, WorldHandle, WorldLimits, WorldScopes};
+        use crate::world_hub::WorldHub;
+        use crate::world_session::WorldService;
+
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let hub = WorldHub::single(WorldService::new(world, None));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(serve_telnet_world_sessions(
+            listener,
+            hub,
+            TelnetSecurityPolicy::default(),
+            Some(WorldJoinPolicy {
+                min_join_carrier: CarrierKind::Https,
+                allow_read_only_below_min: false,
+            }),
+        ));
+
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        let join = format!(
+            "{{\"type\":\"join\",\"capability\":\"{}\"}}\r\n",
+            capability.expose()
+        );
+        client.write_all(join.as_bytes()).await.unwrap();
+        let mut acc = Vec::new();
+        read_until_contains(&mut client, &mut acc, b"carrier downgrade refused").await;
         handle.abort();
     }
 }
