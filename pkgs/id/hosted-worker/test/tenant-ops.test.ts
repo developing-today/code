@@ -775,6 +775,8 @@ test("a d1 tenant records its D1 database id and is dropped by it (#15538)", asy
   assert.equal(res.body.error, "binding_is_credential");
   assert.deepEqual(issued, [], "no token is ever minted for a D1 tenant");
 
+  res = await post(ops, "/v1/tenant/export-only", OWNER);
+  assert.equal(res.body.state, "export_only");
   res = await post(ops, "/v1/tenant/delete", OWNER, { at: "2026-11-25T00:00:00.000Z" });
   assert.equal(res.body.state, "deleting");
   assert.deepEqual(provider.dropCalls, []);
