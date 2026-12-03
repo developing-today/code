@@ -1,5 +1,6 @@
-//! `id nav`: walk a graph with the native navigation API (#7612). The
-//! graph is a snapshot file (`--graph`) or, without one, the note graph
+//! `id nav`: walk a graph with the native navigation API (#7612).
+//!
+//! The graph is a snapshot file (`--graph`) or, without one, the note graph
 //! this node's event store projects ([`LocalEvents::note_navigation`]).
 //! The command hands the request to [`navigation_wire::execute`] and
 //! prints the answer. It holds no query code of its own: the record's
@@ -126,7 +127,7 @@ mod tests {
         full.extend_from_slice(argv);
         full.extend_from_slice(&["--graph", "fixture.json"]);
         match Cli::parse_from(full).command {
-            Some(Command::Nav(args)) => args,
+            Some(Command::Nav(nav)) => nav,
             other => panic!("expected nav, got {other:?}"),
         }
     }
@@ -173,7 +174,7 @@ mod tests {
         let mut full = vec!["id", "nav"];
         full.extend_from_slice(argv);
         match Cli::parse_from(full).command {
-            Some(Command::Nav(args)) => args,
+            Some(Command::Nav(nav)) => nav,
             other => panic!("expected nav, got {other:?}"),
         }
     }

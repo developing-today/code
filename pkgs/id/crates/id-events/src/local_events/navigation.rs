@@ -376,7 +376,7 @@ mod tests {
         assert!(foreign_pin.is_err(), "{foreign_pin:?}");
         let missing = events.link_note(source, source, Hash::from_bytes([9; 32]), "x", None);
         assert!(missing.is_err(), "{missing:?}");
-        assert!(events.note_links().unwrap().is_empty());
+        assert_eq!(events.note_links().unwrap(), Vec::<AppliedLink>::new());
     }
 
     #[test]
@@ -414,7 +414,7 @@ mod tests {
         assert!(readers.node(&note_node(granted)).is_some());
         assert!(readers.node(&note_node(private)).is_none());
         let page = backlinks(&readers, &request, &|_| true, &Bounds::default()).unwrap();
-        assert!(page.items.is_empty());
+        assert_eq!(page.items, Vec::new());
         let neighbors = Request::new(note_node(public), 50);
         let page = id_core::graph::navigation::neighbors(
             &readers,
@@ -442,7 +442,10 @@ mod tests {
         let link = author.note_links().unwrap()[0].clone();
         let notes = author.notes().unwrap();
         let held: Vec<NoteRecord> = notes.into_iter().filter(|n| n.id == source).collect();
-        assert!(navigable_links(&held, vec![link.clone()]).is_empty());
+        assert_eq!(
+            navigable_links(&held, vec![link.clone()]),
+            Vec::<AppliedLink>::new()
+        );
         assert_eq!(
             navigable_links(&author.notes().unwrap(), vec![link]).len(),
             1
