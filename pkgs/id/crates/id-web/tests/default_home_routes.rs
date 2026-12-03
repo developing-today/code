@@ -3040,3 +3040,25 @@ async fn static_roc_web_wasm_allowlist_and_archive_list_symmetry() {
 
 
 
+
+#[tokio::test]
+async fn d5_labels_drop_line_separators_and_bidi_controls() {
+    let (router, _dir) = make_router().await;
+    let hostile = "Root\u{2028}fake line\u{2029}\u{202e}rtl\u{1b}[31m\u{85}";
+    let (s, j, _) = post_json(
+        &router,
+        "/api/d5/graph/query",
+        json!({
+            "focus": "pub-focus",
+            "viewer": "outsider",
+            "nodes": [{ "id": "pub-focus", "ring": 0, "label": hostile }]
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let label = j["nodes"][0]["label"].as_str().unwrap();
+    for bad in ['\u{2028}', '\u{2029}', '\u{202e}', '\u{1b}', '\u{85}'] {
+        assert!(!label.contains(bad), "{bad:?} survived in {label:?}");
+    }
+    assert!(label.starts_with("Root\u{FFFD}fake line"), "{label:?}");
+}

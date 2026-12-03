@@ -1,7 +1,7 @@
 ---
 created: 2026-12-02
 last-modified: 2026-12-03
-revision: 4
+revision: 5
 ---
 
 # Atlas v1 design-set ledger (#9091)
@@ -49,27 +49,25 @@ States were read from the GitHub REST API on 2026-12-02.
 | F   | #9098 economics (open)           | Measurement records, not a design: [composition report](../2026-11-25T11-33-10Z_report_atlas_embed_storage_composition_9098/2026-11-25T11-33-10Z_report_atlas_embed_storage_composition_9098.md), [cost bound](../2026-11-26T23-53-00Z_report_atlas_storage_cost_bound_9098/2026-11-26T23-53-00Z_report_atlas_storage_cost_bound_9098.md), [hydration bench](../2026-11-27T04-30-00Z_bench_atlas_hydration_9098/2026-11-27T04-30-00Z_bench_atlas_hydration_9098.md).                          | #13107 D1 hot-cache measurement (open).                                                                                                                    | By the proto design, §F produces measurements for #9084 and never settles it. Remaining: #13107. |
 | G   | #9099 query-as-data (open)       | [Query-as-data design](../2026-12-02T22-57-34Z_design_atlas_query_as_data_9099/note.md) (#18605).                                                                                                                                                                                                                                                                                                                                                                                             | Native children #18607 to #18614 (G1 to G8), all open.                                                                                                     | Design done. Implementation not started; G7 measurement can go first.                            |
 | H   | #9100 VFS (closed)               | [Workstream H design](../2026-11-24_design_atlas_vfs_workstream_h_9100.md) with slices [H1](../2026-11-25T01-14-10Z_design_atlas_vfs_h1_location_profile_14177/note.md), [H2](../2026-11-25T01-16-52Z_design_atlas_vfs_h2_tables_manifest_14178/note.md), [H3](../2026-11-25T01-18-12Z_design_atlas_vfs_h3_harvester_seam_14179/note.md), [H4](../2026-11-24_design_atlas_vfs_h4_offline_tier_14180.md).                                                                                      | Native children #18487, #18488 closed; #18489, #18490 open.                                                                                                | Design done. Implementation under way.                                                           |
-| I   | #9101 worker instructions (open) | None.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | None filed.                                                                                                                                                | Missing: the §I design (or an amendment to the runbooks) and its rollout issues.                 |
+| I   | #9101 worker instructions (open) | [Worker search instructions design](../2026-12-03T08-10-00Z_design_atlas_worker_search_instructions_9101/note.md): one canonical search section (r1), copied verbatim to every worker surface.                                                                                                                                                                                                                                                                                                | Native children #18936, #18938 to #18942 (I1 to I6), all open, with dependency edges.                                                                      | Design done. I1 (`fleet search` flags) goes first; the rollout slices follow.                    |
 
 ## 3. What #9091 still needs
 
 By acceptance box:
 
-- **Box 2, versioned designs:** one workstream still has none: I
-  (#9101). A, B, C, D, E, G and H are done. F is measurement-only by
-  design.
-- **Box 3, implementation issues:** I has none filed. E's slices are
-  native children of #9097 (#18759 to #18768).
+- **Box 2, versioned designs:** every workstream has one. A, B, C, D, E,
+  G, H and I are done. F is measurement-only by design.
+- **Box 3, implementation issues:** every designed workstream has them.
+  I's slices are native children of #9101 (#18936, #18938 to #18942).
 - **Box 4, open questions:** proto §K's starred questions are not yet
-  batched to Drew in one place. That batch should come after the last
-  missing design (§I), so each question carries the design's
-  recommendation. §E's gated decisions (its design's §7) join the batch.
+  batched to Drew in one place. With the last design (§I) landed, the
+  batch can now carry each design's recommendation. §E's gated decisions
+  (its design's §7) join the batch.
 - **Box 5:** this ledger is the running checklist. Update it as each
   workstream lands.
 
-Suggested order: I is now unblocked on paper, because §A's flag surface is
-specified (A1, A2, A3). It should still be written after A1 to A3 merge, so
-it teaches flags that exist.
+Next: the box 4 batch of proto §K's starred questions, each with its
+design's recommendation, and the box 1 reviewer pass over the full set.
 
 ## Change log
 
@@ -82,3 +80,5 @@ it teaches flags that exist.
   §G's search-history correction noted on #18609.
 - r4 (2026-12-03): §E designed (continuous ingestion, #9097), slices filed
   as #18759 to #18768; only §I is still missing a design.
+- r5 (2026-12-03): §I designed (worker search instructions, #9101), slices
+  filed as #18936 and #18938 to #18942; every workstream now has a design.
