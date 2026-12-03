@@ -539,6 +539,7 @@ pub fn build_run_once_plan(
     at: &str,
     now_unix: u64,
     observed_date: &str,
+    measurements: Measurements,
 ) -> PmLegPlan {
     let mut candidates = Vec::new();
     let mut cursor_after: BTreeMap<String, PmPosition> = BTreeMap::new();
@@ -571,7 +572,7 @@ pub fn build_run_once_plan(
             now_unix,
             candidates,
             item_failures: Vec::new(),
-            measurements: Measurements::default(),
+            measurements,
             envelope: Vec::new(),
             embed_usd: 0.0,
             embedding_ledger_ref: None,
@@ -691,6 +692,17 @@ mod tests {
             mirror_only,
             text: format!("roadmap row {item}"),
             bytes: 48,
+        }
+    }
+
+    fn generous_measurements() -> Measurements {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        Measurements {
+            src_free_bytes: 500 * GIB,
+            src_volume_bytes: 1000 * GIB,
+            stg_free_bytes: 500 * GIB,
+            projected_batch_bytes: GIB,
+            ..Measurements::default()
         }
     }
 
@@ -856,6 +868,7 @@ mod tests {
             "2026-12-03T00:00:00Z",
             1_000,
             "2026-12-03",
+            generous_measurements(),
         );
         assert_eq!(plan.mirrors_excluded, 1);
         assert_eq!(plan.request.candidates.len(), 4);
@@ -884,6 +897,7 @@ mod tests {
             "2026-12-03T00:15:00Z",
             2_000,
             "2026-12-03",
+            generous_measurements(),
         );
         assert!(replay.request.candidates.is_empty());
         // The mirror row is still excluded on the replay —
@@ -912,6 +926,7 @@ mod tests {
             "2026-12-03T00:00:00Z",
             1_000,
             "2026-12-03",
+            generous_measurements(),
         );
         let outcome = run_once(&dir, &plan.request).expect("run");
         assert_eq!(outcome.status, RunStatus::PausedClass);
