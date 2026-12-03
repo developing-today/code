@@ -43,6 +43,10 @@ pub mod graph;
 /// Deterministic graph-native currency fold over the graph contracts.
 pub mod fold;
 
+/// Graph-native conversion offers and receipts, with the pre-execution
+/// checks of spec §5 steps 1–3 (#2803).
+pub mod offer;
+
 /// Issuer snapshots over the fold: balance roots, frontier, recomputation.
 pub mod snapshot;
 
