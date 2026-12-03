@@ -5,6 +5,8 @@ import {
   parseRoadmapAnnotationsBackfillFile,
   type RoadmapAnnotationsRemote,
 } from "../src/roadmap-annotations-backfill.ts";
+import { createTursoRoadmapAnnotationsRemote } from "../src/remote-stores.ts";
+import type { SqlClient } from "../src/sql-client.ts";
 
 function annotation(id: string, body = "Decision recorded"): RoadmapAnnotation {
   return {
@@ -88,5 +90,33 @@ describe("agg_roadmap_annotations backfill", () => {
       .toThrow(/duplicate annotation id/);
     expect(() => parseRoadmapAnnotationsBackfillFile({ version: 1, annotations: [], aliases: { "": "canonical:1" } }))
       .toThrow(/invalid alias/);
+  });
+
+  test("Turso adapter reads the row contract and uses immutable conflict handling", async () => {
+    const statements: string[] = [];
+    const client: SqlClient = {
+      ref: "fixture",
+      async query<T>(sql: string): Promise<T[]> {
+        statements.push(sql);
+        if (sql.startsWith("select id, stable_ref")) {
+          return [{
+            id: "row-1", stable_ref: "canonical:1", kind: "decision", annotation_date: "2026-11-30",
+            author: { kind: "agent", id: "fixture", label: "Fixture" }, body: "Decision recorded",
+            created_at: "2026-11-30T12:00:00.000Z",
+          }] as T[];
+        }
+        if (sql.startsWith("select alias_ref")) return [{ alias_ref: "old:1", stable_ref: "canonical:1" }] as T[];
+        return [];
+      },
+    };
+    const remote = createTursoRoadmapAnnotationsRemote(async () => client);
+    expect(await remote.loadAll()).toEqual([annotation("row-1")]);
+    expect(await remote.loadAliases()).toEqual({ "old:1": "canonical:1" });
+    await remote.insertAnnotations([{ ...annotation("row-2"), body: "Bob's decision" }]);
+    await remote.insertAliases([{ aliasRef: "old:2", stableRef: "canonical:2" }]);
+
+    expect(statements[2]).toContain("Bob''s decision");
+    expect(statements[2]).toContain("on conflict (id) do nothing");
+    expect(statements[3]).toContain("on conflict (alias_ref) do nothing");
   });
 });
