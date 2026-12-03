@@ -83,6 +83,7 @@ pub mod occurrences;
 pub mod opencode;
 pub mod owner_inventory;
 pub mod query_embed;
+pub mod query_embed_sweep;
 pub mod remediation;
 pub mod repo_docs;
 pub mod reports;
