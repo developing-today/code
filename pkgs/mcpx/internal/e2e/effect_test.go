@@ -5063,15 +5063,18 @@ func TestSamplingAnswerLocallyAnswersAnUpstreamFromTheEnvironment(t *testing.T) 
 // the opt-in setting is enabled.
 func TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment(t *testing.T) {
 	a := newFakeModelWithAnswer(t, `{"repo":"acme"}`)
-	e := askWith(t, `{"sharing":"shared","scope":"global","callTimeout":"10s"}`)
-	e.setenv(modelAt(a)...)
-	e.run("refresh")
-	if out, _ := e.try("call", "ask.need_repo", "{}"); strings.Contains(out, "using acme") || a.count() != 0 {
+	call := func(env ...string) string {
+		t.Helper()
+		e := askWith(t, `{"sharing":"shared","scope":"global","callTimeout":"10s"}`)
+		e.setenv(append(modelAt(a), env...)...)
+		e.run("refresh")
+		out, _ := e.try("call", "ask.need_repo", "{}")
+		return out
+	}
+	if out := call(); strings.Contains(out, "using acme") || a.count() != 0 {
 		t.Fatalf("oracle: the safe form is not answered by the model by default; got %s and %d model calls", out, a.count())
 	}
-	e.setenv(append(modelAt(a), "MCPX_ELICITATION_ANSWER_LOCALLY=true")...)
-	e.run("refresh")
-	if out, _ := e.try("call", "ask.need_repo", "{}"); !strings.Contains(out, "using acme") {
+	if out := call("MCPX_ELICITATION_ANSWER_LOCALLY=true"); !strings.Contains(out, "using acme") {
 		t.Fatalf("with elicitation.answerLocally=true the schema-valid model answer should reach the tool:\n%s", out)
 	}
 	if a.count() != 1 {
