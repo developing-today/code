@@ -29,6 +29,13 @@
 //! - **Opaque, filter-bound cursors** (invariant 5): a cursor is canonical
 //!   CBOR carrying a digest of the operation, target, direction and edge
 //!   filter it was minted for; any other request refuses it.
+//! - **Authority-fresh cursors** (#18972, cursor format v2): a cursor also
+//!   carries the authority generation it was minted under, taken from
+//!   [`Request::authority_generation`]. A request presents its current
+//!   generation on every page; a cursor whose generation no longer
+//!   matches is refused as [`NavError::CursorExpired`] instead of
+//!   silently serving a page under stale authority. Format-v1 bytes are
+//!   refused, never upgraded.
 //! - **Visibility** (invariant 6): every operation takes a visibility
 //!   predicate. A node the caller cannot see is never returned, never
 //!   steers a walk, and as a target is refused exactly as an unknown node
@@ -43,8 +50,10 @@ use crate::canonical_cbor::{Value, decode_canonical, encode_canonical};
 /// Domain separator for request digests bound into cursors.
 const REQUEST_DOMAIN: &[u8] = b"id.graph.navigation.request.v1";
 
-/// Cursor format version.
-pub const NAV_CURSOR_VERSION: u64 = 1;
+/// Cursor format version. Version 2 binds the authority generation
+/// (#18972); version-1 bytes are refused as
+/// [`NavError::InvalidCursor`].
+pub const NAV_CURSOR_VERSION: u64 = 2;
 
 /// The v1 node types (record Decision 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -436,10 +445,11 @@ pub struct Truncation {
 pub struct NavCursor(Vec<u8>);
 
 impl NavCursor {
-    fn mint(digest: [u8; 32], key: &OrderKey) -> Self {
+    fn mint(digest: [u8; 32], generation: u64, key: &OrderKey) -> Self {
         let value = Value::Array(vec![
             Value::UInt(NAV_CURSOR_VERSION),
             Value::Bytes(digest.to_vec()),
+            Value::UInt(generation),
             Value::UInt(key.0),
             Value::Text(key.1.clone()),
         ]);
@@ -459,14 +469,24 @@ impl NavCursor {
     }
 
     /// The order key this cursor resumes after, if it was minted for a
-    /// request with this digest.
-    fn resume(&self, digest: [u8; 32]) -> Result<OrderKey, NavError> {
+    /// request with this digest under this authority generation.
+    ///
+    /// A cursor carries the generation it was minted under — never
+    /// authority itself (#18972). Possession of a cursor never grants a
+    /// read: the caller presents its current generation in the resuming
+    /// [`Request`], that request is the authority of record for the
+    /// resumed page, and a cursor whose generation no longer matches is
+    /// refused as [`NavError::CursorExpired`]. Format-v1 bytes do not
+    /// match the v2 shape and are refused as
+    /// [`NavError::InvalidCursor`], never upgraded.
+    fn resume(&self, digest: [u8; 32], generation: u64) -> Result<OrderKey, NavError> {
         let Ok(Value::Array(items)) = decode_canonical(&self.0) else {
             return Err(NavError::InvalidCursor);
         };
         let [
             Value::UInt(NAV_CURSOR_VERSION),
             Value::Bytes(for_request),
+            Value::UInt(issued_under),
             Value::UInt(created_at),
             Value::Text(id),
         ] = items.as_slice()
@@ -475,6 +495,9 @@ impl NavCursor {
         };
         if for_request.as_slice() != digest.as_slice() {
             return Err(NavError::InvalidCursor);
+        }
+        if *issued_under != generation {
+            return Err(NavError::CursorExpired);
         }
         Ok((*created_at, id.clone()))
     }
@@ -495,6 +518,11 @@ pub struct Request {
     pub direction: Direction,
     /// Where the previous page ended.
     pub cursor: Option<NavCursor>,
+    /// The caller's current authority generation. Minted cursors are
+    /// bound to it and a resuming request must present the same
+    /// generation (#18972). Callers that track no authority generation
+    /// leave it at 0, which binds their cursors to generation 0 only.
+    pub authority_generation: u64,
     /// How many results this page may hold (clamped to
     /// `1..=`[`Bounds::max_page_size`]).
     pub page_size: usize,
@@ -510,6 +538,7 @@ impl Request {
             edge_kinds: None,
             direction: Direction::Both,
             cursor: None,
+            authority_generation: 0,
             page_size,
         }
     }
@@ -532,6 +561,15 @@ impl Request {
     #[must_use]
     pub fn after(mut self, cursor: NavCursor) -> Self {
         self.cursor = Some(cursor);
+        self
+    }
+
+    /// The same request presenting authority generation `generation`
+    /// (#18972): cursors it mints are bound to that generation, and a
+    /// cursor it resumes must have been minted under it.
+    #[must_use]
+    pub const fn with_authority_generation(mut self, generation: u64) -> Self {
+        self.authority_generation = generation;
         self
     }
 
@@ -595,6 +633,10 @@ pub enum NavError {
     /// The cursor is malformed or was minted for another request
     /// (invariant 5).
     InvalidCursor,
+    /// The cursor was minted under an authority generation that no
+    /// longer matches the request's (#18972): the walk must restart
+    /// under current authority rather than resume on stale authority.
+    CursorExpired,
 }
 
 /// One result: a typed edge and the node at its far end.
@@ -654,7 +696,7 @@ fn paginate<T>(
     let after = request
         .cursor
         .as_ref()
-        .map(|cursor| cursor.resume(digest))
+        .map(|cursor| cursor.resume(digest, request.authority_generation))
         .transpose()?;
     candidates.sort_by(|a, b| a.0.cmp(&b.0));
     candidates.dedup_by(|a, b| a.0 == b.0);
@@ -681,7 +723,7 @@ fn paginate<T>(
         items.push(item);
     }
     let next = match (rest.peek(), last) {
-        (Some(_), Some(last)) => Some(NavCursor::mint(digest, &last)),
+        (Some(_), Some(last)) => Some(NavCursor::mint(digest, request.authority_generation, &last)),
         _ => None,
     };
     Ok(Page {
@@ -1331,6 +1373,64 @@ mod tests {
         let garbage = Request::new(id("note"), 1).after(NavCursor::from_bytes(vec![1, 2, 3]));
         assert_eq!(
             neighbors(&graph, &garbage, &everyone, &bounds),
+            Err(NavError::InvalidCursor)
+        );
+    }
+
+    #[test]
+    fn cursors_are_bound_to_their_authority_generation() {
+        // Oracle: #18972 — a cursor minted under one authority
+        // generation resumes only under that same generation; under a
+        // newer generation it is refused as expired, never silently
+        // served on stale authority.
+        let graph = fixture();
+        let bounds = Bounds::default();
+        let page = neighbors(
+            &graph,
+            &Request::new(id("note"), 1).with_authority_generation(7),
+            &everyone,
+            &bounds,
+        )
+        .unwrap();
+        let cursor = page.next.unwrap();
+        let same = Request::new(id("note"), 1)
+            .with_authority_generation(7)
+            .after(cursor.clone());
+        assert!(neighbors(&graph, &same, &everyone, &bounds).is_ok());
+        let stale = Request::new(id("note"), 1)
+            .with_authority_generation(8)
+            .after(cursor.clone());
+        assert_eq!(
+            neighbors(&graph, &stale, &everyone, &bounds),
+            Err(NavError::CursorExpired)
+        );
+        let unbound = Request::new(id("note"), 1).after(cursor);
+        assert_eq!(
+            neighbors(&graph, &unbound, &everyone, &bounds),
+            Err(NavError::CursorExpired)
+        );
+    }
+
+    #[test]
+    fn version_one_cursor_bytes_are_refused() {
+        // Oracle: #18972 — format-v1 bytes ([1, digest, created_at, id])
+        // are refused as invalid, never upgraded to v2.
+        let graph = fixture();
+        let bounds = Bounds::default();
+        let probe = Request::new(id("note"), 1);
+        let digest = probe.digest(Operation::Neighbors);
+        let v1 = NavCursor::from_bytes(
+            encode_canonical(&Value::Array(vec![
+                Value::UInt(1),
+                Value::Bytes(digest.to_vec()),
+                Value::UInt(3),
+                Value::Text("alice".to_string()),
+            ]))
+            .unwrap(),
+        );
+        let request = Request::new(id("note"), 1).after(v1);
+        assert_eq!(
+            neighbors(&graph, &request, &everyone, &bounds),
             Err(NavError::InvalidCursor)
         );
     }

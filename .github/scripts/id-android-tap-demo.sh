@@ -56,7 +56,18 @@ build_apk() {
     echo "$want  $zip" | sha256sum -c - >/dev/null
     unzip -q -o "$zip" -d "$dir"
   fi
-  "$gradle" --no-daemon --console=plain -p "$idroot/android" :app:assembleDebug
+  # Maven Central answers runners with 429 Too Many Requests at busy
+  # times (runs 47069663661, 47071173525); what resolved stays in the
+  # Gradle cache, so a later attempt asks for less.
+  local attempt
+  for attempt in 1 2 3 4; do
+    if "$gradle" --no-daemon --console=plain -p "$idroot/android" :app:assembleDebug; then
+      break
+    fi
+    ((attempt < 4)) || exit 1
+    echo "id-android-tap-demo: Gradle attempt $attempt failed; retrying in $((attempt * 90)) s" >&2
+    sleep $((attempt * 90))
+  done
   [[ -s $apk ]] || {
     echo "id-android-tap-demo: Gradle produced no APK at $apk" >&2
     exit 1

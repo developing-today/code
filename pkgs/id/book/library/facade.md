@@ -2,11 +2,11 @@
 
 Source: primary sources are [pkgs/id/src/lib.rs](https://github.com/developing-today/code/blob/main/pkgs/id/src/lib.rs), [pkgs/id/Cargo.toml](https://github.com/developing-today/code/blob/main/pkgs/id/Cargo.toml), and [pkgs/id/src/main.rs](https://github.com/developing-today/code/blob/main/pkgs/id/src/main.rs). This chapter is complete without following those links; they record provenance only.
 
-The root package `id` (version 0.1.0, edition 2024, rust-version 1.96) is the facade for the workspace described in [The crates](crates.md). It is not a thin re-export shim. `pkgs/id/src/` owns 35 modules of first-party code, and `src/lib.rs` re-exports about 90 modules from ten sub-crates at `id::` paths, plus a curated set of individual types, functions, and constants. A Rust consumer depends on this one package and writes `id::` paths for the whole split family: files, tags, events, sync, directory, worlds, the command layer, and — under the `web` feature — the web server.
+The root package `id` (version 0.1.0, edition 2024, rust-version 1.96) is the facade for the workspace described in [The crates](crates.md). It is not a thin re-export shim. `pkgs/id/src/` owns 37 modules of first-party code, and `src/lib.rs` re-exports about 90 modules from ten sub-crates at `id::` paths, plus a curated set of individual types, functions, and constants. A Rust consumer depends on this one package and writes `id::` paths for the whole split family: files, tags, events, sync, directory, worlds, the command layer, and — under the `web` feature — the web server.
 
 One scope note belongs at the front. The crate's self-description once lagged the split: the root `Cargo.toml` description and the `src/lib.rs` title both read "A peer-to-peer file sharing CLI built with Iroh" while the compiled surface also includes a sandboxed world runtime, a home-server directory, group encryption, and a currency registry (disagreement LIB-13), and the `src/lib.rs` doc header presented the pre-split single-crate architecture (disagreement LIB-3). Both are resolved in the source: the description now reads "Peer-to-peer platform and Rust facade built with Iroh", the title is "ID — peer-to-peer platform and Rust facade", and the header's Facade modules section names the workspace crates the facade re-exports and states that the `cli`, `commands` and `repl` paths are provided by `id-cli`. This chapter documents the code as it stands. The header does carry one load-bearing piece of current documentation: the family-wide signing contract ("sign only what receipt would accept", design #6487, audit #6488) with its four decidability classes — (a) intrinsic, (b) signer-relative, (c) seam-extended, (d) receiver-state.
 
-## The facade's own 35 modules
+## The facade's own 37 modules
 
 These are `pub mod` declarations with code in `pkgs/id/src/`. Feature gates are noted; unmarked modules are unconditional.
 
@@ -44,7 +44,9 @@ These are `pub mod` declarations with code in `pkgs/id/src/`. Feature gates are 
 | `serve_proxy_leg`    | —       | Serve-proxy transport leg establishment (#14918)                                                                            |
 | `serve_proxy_mux`    | —       | Serve-proxy mux: per-leg credit accounting over the codec's `CreditWindow` primitive (#8970, #14918)                        |
 | `serve_proxy_route`  | —       | Live per-leg routing joining mux credit accounting to frame scheduling                                                      |
+| `serve_proxy_resume` | —       | Serve-proxy DATA replay state: opaque frames retained per stream until the peer reports its highest contiguous delivered sequence, bounded by the per-stream and per-connection credit windows (#14918, decision #5792 §5) |
 | `serve_proxy_scheduler` | —    | Priority and round-robin scheduling for serve-proxy DATA frames (#14918)                                                    |
+| `serve_proxy_session` | —      | Serve-proxy session tokens and signed RESUME validation: an all-or-nothing check binding the token, the leg's authenticated identity and an Ed25519 signature over the delivered-up-to vector (#14918, decision #5792 §5) |
 | `store_traits`       | —       | Store traits at their historical path, over `id-store`                                                                      |
 | `structured_logging` | —       | Structured logging configuration                                                                                            |
 

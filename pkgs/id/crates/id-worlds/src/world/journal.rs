@@ -262,6 +262,24 @@ pub enum JournalEntry {
         /// The seed the program was installed with.
         seed: u64,
     },
+    /// The state an upgraded program starts from (#8546). Written in the
+    /// same transaction as, and immediately after, the `Committed`
+    /// `ProgramInstalled` event at `sequence`. The install event stays the
+    /// ordinary one, so every reader that finds installs by it is
+    /// unchanged; this entry only tells restore to start that replacement
+    /// from `snapshot` instead of from `init(seed)`, because the upgrade
+    /// carried the running program's state across. The snapshot already
+    /// reflects every input and transfer the previous program applied, so
+    /// restore replays nothing from before it. Requires
+    /// [`JOURNAL_VERSION_PROGRAM_UPGRADE`].
+    ProgramStateCarried {
+        /// Sequence of the `ProgramInstalled` event this state belongs to.
+        sequence: u64,
+        /// Module hash of the program the state was carried from.
+        from_module_hash: String,
+        /// The replacement's starting state, as program snapshot text.
+        snapshot: String,
+    },
     /// The world was forked from another world (F12.2). Journal-only: the
     /// copied entries already reproduce the parent's state, and this entry
     /// records the origin so a fork can trace its provenance.
@@ -1029,9 +1047,15 @@ pub const JOURNAL_VERSION_MIRROR_RECEIPT: u32 = 20;
 /// a journal containing one must be refused at the header check instead.
 pub const JOURNAL_VERSION_HTTP_FETCH_SOURCES: u32 = 21;
 
+/// Journal version 22 (#8546): a [`JournalEntry::ProgramStateCarried`]
+/// entry. A version-21 binary cannot parse the entry kind, and if it
+/// skipped it the upgraded program would restart from `init(seed)` and
+/// silently lose the state the upgrade carried, so a journal containing
+/// one must be refused at the header check instead.
+pub const JOURNAL_VERSION_PROGRAM_UPGRADE: u32 = 22;
+
 /// Journal version 23 (#18853): a [`JournalEntry::ChatRefused`] entry.
-/// (Version 22 is taken by the `http.fetch` capture entry of #18993.)
-/// A version-21 binary cannot parse the entry kind and would fail
+/// A version-22 binary cannot parse the entry kind and would fail
 /// mid-replay, so a journal containing one must be refused at the
 /// header check instead.
 pub const JOURNAL_VERSION_CHAT_REFUSAL: u32 = 23;
@@ -1052,7 +1076,8 @@ pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_CHAT_REFUSAL;
 /// A presentation-policy entry requires version 17. A template-roles
 /// entry requires version 18. An append-stamp entry requires
 /// version 19. A mirror-position-receipt entry requires version 20. An
-/// `http.fetch` source-set entry requires version 21. A chat-refusal
+/// `http.fetch` source-set entry requires version 21. A
+/// carried-program-state entry requires version 22. A chat-refusal
 /// audit entry requires version 23.
 ///
 /// Any entry that records a program-bundle install additionally requires
@@ -1167,6 +1192,7 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         JournalEntry::AppendStamp { .. } => JOURNAL_VERSION_APPEND_STAMP,
         JournalEntry::MirrorPositionReceipt { .. } => JOURNAL_VERSION_MIRROR_RECEIPT,
         JournalEntry::HttpFetchSources { .. } => JOURNAL_VERSION_HTTP_FETCH_SOURCES,
+        JournalEntry::ProgramStateCarried { .. } => JOURNAL_VERSION_PROGRAM_UPGRADE,
         JournalEntry::ChatRefused { .. } => JOURNAL_VERSION_CHAT_REFUSAL,
         JournalEntry::Checkpoint {
             transfers,
