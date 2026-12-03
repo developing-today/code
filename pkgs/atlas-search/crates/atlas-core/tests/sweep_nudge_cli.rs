@@ -49,8 +49,15 @@ fn nudge_spools_once_and_report_lists_hook_silent_legs() {
     ];
     for _ in 0..2 {
         let out = sweep(&state, &nudge);
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "nudged session-logs@amd");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "nudged session-logs@amd"
+        );
     }
     let pending = json(&sweep(&state, &["nudges"]));
     assert_eq!(pending["nudges"].as_array().expect("nudges").len(), 1);
@@ -59,17 +66,27 @@ fn nudge_spools_once_and_report_lists_hook_silent_legs() {
 
     // The plain report keeps its array shape; --hooked wraps it.
     assert!(json(&sweep(&state, &["report"])).is_array());
-    let hooked = json(&sweep(&state, &["report", "--hooked", "session-logs@amd:900"]));
+    let hooked = json(&sweep(
+        &state,
+        &["report", "--hooked", "session-logs@amd:900"],
+    ));
     assert!(hooked["rows"].is_array());
     assert_eq!(hooked["hook_silent"], serde_json::json!([]));
 
     // Usage errors exit 2; a nudge that would carry content exits 1.
     assert_eq!(
-        sweep(&state, &["report", "--hooked", "session-logs@amd"]).status.code(),
+        sweep(&state, &["report", "--hooked", "session-logs@amd"])
+            .status
+            .code(),
         Some(2)
     );
     assert_eq!(
-        sweep(&state, &["nudge", "--class", "session-logs", "--host", "amd"]).status.code(),
+        sweep(
+            &state,
+            &["nudge", "--class", "session-logs", "--host", "amd"]
+        )
+        .status
+        .code(),
         Some(2)
     );
     let mut multiline = nudge;
