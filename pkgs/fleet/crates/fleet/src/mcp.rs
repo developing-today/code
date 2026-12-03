@@ -586,11 +586,12 @@ fn hostname() -> Option<String> {
 pub fn ensure_registered(mcpx: &Mcpx, host: Option<&str>, exe: &str) -> Result<String, String> {
     let entries = mcpx.servers()?;
     let registration = choose_registration(&entries, host, exe);
+    let namespace = registration.namespace();
     match &registration {
-        Registration::Present { namespace } => Ok(format!(
+        Registration::Present { .. } => Ok(format!(
             "fleet is registered in mcpx as `{namespace}` (unchanged)"
         )),
-        Registration::Add { namespace, replace } => {
+        Registration::Add { replace, .. } => {
             mcpx.add(namespace, exe, *replace)?;
             Ok(if *replace {
                 format!("re-pointed mcpx's `{namespace}` entry at {exe}")
