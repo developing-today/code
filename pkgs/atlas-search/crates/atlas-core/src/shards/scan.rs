@@ -16,6 +16,7 @@ use rusqlite::Connection;
 use super::content::ContentStores;
 use super::{ShardInfo, ShardSet, Tier, TierCeiling};
 use crate::backend::SearchBackend;
+use crate::embed::ModelQueryEmbedder;
 use crate::error::{Error, Result};
 use crate::filters::{Filters, turso_vector_scan_stmt};
 use crate::turso::qvec_json;
@@ -46,11 +47,27 @@ pub struct FanoutQuery<'a> {
     pub ceiling: TierCeiling,
 }
 
+/// One vector branch of a fan-out: the shards scanned in one
+/// embedding space and the hits that branch contributed before
+/// fusion (#18634). The query trace records each branch's model
+/// through the per-candidate provenance (`BranchPools::
+/// candidate_models`); this summary is the branch-level record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FanoutBranch {
+    pub model: String,
+    pub shards: Vec<String>,
+    pub hits: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct FanoutResult {
     pub hits: Vec<ShardHit>,
     /// Names of the shards that were scanned (selection order).
     pub scanned: Vec<String>,
+    /// The vector branches the hits came from, in the order their
+    /// models first appear in the scanned set. A single-model
+    /// fan-out has exactly one branch.
+    pub branches: Vec<FanoutBranch>,
 }
 
 /// Merge per-shard hits: ascending distance; ties by tier merge rank
@@ -169,9 +186,203 @@ pub fn fanout_scan(set: &ShardSet, q: &FanoutQuery<'_>) -> Result<FanoutResult> 
     for r in per_shard {
         all.extend(r?);
     }
+    let hits = merge_top_k(all, q.global_top_k);
+    let branches = match shards.first() {
+        Some(first) => vec![FanoutBranch {
+            model: first.embedding_model.clone(),
+            shards: shards.iter().map(|s| s.name.clone()).collect(),
+            hits: hits.len(),
+        }],
+        None => Vec::new(),
+    };
     Ok(FanoutResult {
-        hits: merge_top_k(all, q.global_top_k),
+        hits,
         scanned: shards.iter().map(|s| s.name.clone()).collect(),
+        branches,
+    })
+}
+
+pub struct MultiFanoutQuery<'a> {
+    /// One query vector per embedding model, embedded in that
+    /// model's own space. Every model present in the scanned set
+    /// must have an entry; a missing one is a fatal error, never a
+    /// substitution.
+    pub vectors: &'a [(String, Vec<f32>)],
+    pub shard_top_k: usize,
+    pub global_top_k: usize,
+    pub filters: &'a Filters,
+    /// Manifest topics to scope to (`None` = every topic).
+    pub topics: Option<&'a [String]>,
+    pub ceiling: TierCeiling,
+    /// The RRF constant for fusing the per-model branches by rank.
+    pub rrf_k: usize,
+}
+
+/// Fuse per-model branch rankings by reciprocal rank: each branch
+/// contributes `1 / (rrf_k + rank)` to a chunk's score, and the
+/// fused order is (-score, best rank, chunk_id) — the same sort
+/// key as the FTS/vector fusion in `crate::fusion`. Raw distances
+/// are never compared across branches: scores from different
+/// embedding spaces are not comparable (design #9092 section 6).
+/// A chunk appearing in two branches (a re-shard in flight) sums
+/// both contributions and keeps its best rank for the tie-break.
+pub fn fuse_model_branches(branches: &[Vec<ShardHit>], rrf_k: usize, k: usize) -> Vec<ShardHit> {
+    use std::collections::HashMap;
+    struct Acc {
+        hit: ShardHit,
+        score: f64,
+        best_rank: usize,
+    }
+    let mut by_id: HashMap<i64, Acc> = HashMap::new();
+    let mut order: Vec<i64> = Vec::new();
+    for branch in branches {
+        for (i, hit) in branch.iter().enumerate() {
+            let rank = i + 1;
+            match by_id.get_mut(&hit.chunk_id) {
+                Some(acc) => {
+                    acc.score += 1.0 / (rrf_k + rank) as f64;
+                    acc.best_rank = acc.best_rank.min(rank);
+                }
+                None => {
+                    order.push(hit.chunk_id);
+                    by_id.insert(
+                        hit.chunk_id,
+                        Acc {
+                            hit: hit.clone(),
+                            score: 1.0 / (rrf_k + rank) as f64,
+                            best_rank: rank,
+                        },
+                    );
+                }
+            }
+        }
+    }
+    let mut accs: Vec<Acc> = order
+        .into_iter()
+        .map(|id| by_id.remove(&id).unwrap())
+        .collect();
+    accs.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.best_rank.cmp(&b.best_rank))
+            .then(a.hit.chunk_id.cmp(&b.hit.chunk_id))
+    });
+    accs.truncate(k);
+    accs.into_iter().map(|a| a.hit).collect()
+}
+
+/// The mixed-model fan-out (#18634, design #9092 section 6): group
+/// the selected shards by their recorded `embedding_model`, scan
+/// each group with that model's own query vector, and fuse the
+/// per-model branches by rank. A set whose shards all share one
+/// model takes exactly the [`fanout_scan`] path, so single-model
+/// output is unchanged.
+pub fn fanout_scan_multi(set: &ShardSet, q: &MultiFanoutQuery<'_>) -> Result<FanoutResult> {
+    let (session_clauses, _) = q.filters.session_clauses("s2", "l2");
+    if !session_clauses.is_empty() {
+        return Err(Error::fatal(
+            "shard fan-out does not support classification/date filters \
+             (--kind/--topic/--project/--client/--since/--until): scan shards carry no \
+             sessions or labels; those queries stay on the monolith",
+        ));
+    }
+    let corpora = (!q.filters.corpora.is_empty()).then_some(q.filters.corpora.as_slice());
+    let shards = set.select_scoped(q.ceiling, q.topics, corpora)?;
+    // Group by model, preserving selection order within and across
+    // groups (first appearance).
+    let mut groups: Vec<(String, Vec<&ShardInfo>)> = Vec::new();
+    for s in &shards {
+        match groups.iter_mut().find(|(m, _)| *m == s.embedding_model) {
+            Some((_, members)) => members.push(s),
+            None => groups.push((s.embedding_model.clone(), vec![s])),
+        }
+    }
+    if groups.len() <= 1 {
+        // Single-model (or empty): the existing path, byte-identical.
+        let model = groups.first().map(|(m, _)| m.clone());
+        let qvec: &[f32] = match &model {
+            Some(m) => q
+                .vectors
+                .iter()
+                .find(|(vm, _)| vm == m)
+                .map(|(_, v)| v.as_slice())
+                .ok_or_else(|| {
+                    Error::fatal(format!(
+                        "shard fan-out: no query vector supplied for embedding model `{m}`"
+                    ))
+                })?,
+            None => &[],
+        };
+        if model.is_none() {
+            return Ok(FanoutResult {
+                hits: Vec::new(),
+                scanned: Vec::new(),
+                branches: Vec::new(),
+            });
+        }
+        return fanout_scan(
+            set,
+            &FanoutQuery {
+                qvec,
+                shard_top_k: q.shard_top_k,
+                global_top_k: q.global_top_k,
+                filters: q.filters,
+                topics: q.topics,
+                ceiling: q.ceiling,
+            },
+        );
+    }
+    let mut branch_hits: Vec<Vec<ShardHit>> = Vec::with_capacity(groups.len());
+    let mut branches: Vec<FanoutBranch> = Vec::with_capacity(groups.len());
+    let mut scanned: Vec<String> = Vec::new();
+    for (model, members) in &groups {
+        let qvec = q
+            .vectors
+            .iter()
+            .find(|(vm, _)| vm == model)
+            .map(|(_, v)| v.as_slice())
+            .ok_or_else(|| {
+                Error::fatal(format!(
+                    "shard fan-out: no query vector supplied for embedding model `{model}`; \
+                     refusing to scan its shards with another space's vector"
+                ))
+            })?;
+        if qvec.is_empty() {
+            return Err(Error::fatal("shard fan-out: empty query vector"));
+        }
+        let stmt =
+            turso_vector_scan_stmt(set.vec_table(), q.filters, &qvec_json(qvec), q.shard_top_k);
+        let per_shard: Vec<Result<Vec<ShardHit>>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = members
+                .iter()
+                .map(|s| scope.spawn(|| scan_one(set, s, q.ceiling, &stmt)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err(Error::backend("shard scan worker panicked")))
+                })
+                .collect()
+        });
+        let mut all = Vec::new();
+        for r in per_shard {
+            all.extend(r?);
+        }
+        let merged = merge_top_k(all, q.global_top_k);
+        branches.push(FanoutBranch {
+            model: model.clone(),
+            shards: members.iter().map(|s| s.name.clone()).collect(),
+            hits: merged.len(),
+        });
+        scanned.extend(members.iter().map(|s| s.name.clone()));
+        branch_hits.push(merged);
+    }
+    Ok(FanoutResult {
+        hits: fuse_model_branches(&branch_hits, q.rrf_k, q.global_top_k),
+        scanned,
+        branches,
     })
 }
 
@@ -215,6 +426,10 @@ pub struct ShardedBackend<B> {
     fallback_notes: Mutex<Vec<String>>,
     /// Tier content stores for hydration (#6664), when attached.
     content: Option<Arc<ContentStores>>,
+    /// Per-model query embedder for mixed-model sets (#18634),
+    /// when attached. Without it a mixed-model scanned set is
+    /// refused, exactly as before this slice.
+    model_embedder: Option<Arc<dyn ModelQueryEmbedder>>,
     /// Source registry for occurrence attribution (#3125 slice 6),
     /// when attached: `lookup_by_hash` resolves each occurrence's
     /// source locator to its registered root. Absent, occurrence
@@ -235,6 +450,7 @@ impl<B: SearchBackend> ShardedBackend<B> {
             refresh: None,
             topics: None,
             fallback_notes: Mutex::new(Vec::new()),
+            model_embedder: None,
             content: None,
             source_registry: Mutex::new(None),
             hydrate_from_content: false,
@@ -267,6 +483,19 @@ impl<B: SearchBackend> ShardedBackend<B> {
     /// Scope vector scans to these manifest topics.
     pub fn with_topics(mut self, topics: Vec<String>) -> ShardedBackend<B> {
         self.topics = Some(topics);
+        self
+    }
+
+    /// Attach the per-model query embedder for mixed-model shard
+    /// sets (#18634): when the scanned set carries more than one
+    /// `embedding_model`, the query is embedded once per model
+    /// through this embedder and the branches are fused by rank.
+    /// Without it, a mixed set is refused.
+    pub fn with_model_embedder(
+        mut self,
+        embedder: Arc<dyn ModelQueryEmbedder>,
+    ) -> ShardedBackend<B> {
+        self.model_embedder = Some(embedder);
         self
     }
 
@@ -388,16 +617,19 @@ fn vector_pool(
     topics: Option<&[String]>,
     q: &BranchQuery,
     filters: &Filters,
+    model_embedder: Option<&dyn ModelQueryEmbedder>,
 ) -> Result<(
     Vec<BranchHit>,
     std::collections::HashMap<i64, String>,
     std::collections::HashMap<i64, String>,
+    Option<String>,
 )> {
     let Some(qvec) = q.query_vector.as_deref() else {
         return Ok((
             Vec::new(),
             std::collections::HashMap::new(),
             std::collections::HashMap::new(),
+            None,
         ));
     };
     if q.vector_backend != VectorBackend::Scan {
@@ -406,17 +638,78 @@ fn vector_pool(
              (exact-cosine scan only)",
         ));
     }
-    let res = fanout_scan(
-        set,
-        &FanoutQuery {
-            qvec,
-            shard_top_k: q.shard_top_k,
-            global_top_k: q.global_top_k,
-            filters,
-            topics,
-            ceiling: TierCeiling::from_sensitivity(filters.max_sensitivity),
-        },
-    )?;
+    let ceiling = TierCeiling::from_sensitivity(filters.max_sensitivity);
+    // Mixed-model sets (#18634): when the selected shards record
+    // more than one embedding model, embed the query once per
+    // model and fuse the branches by rank. The selection mirrors
+    // the one fanout_scan performs, so the models seen here are
+    // the models scanned below.
+    let corpora_sel = (!filters.corpora.is_empty()).then_some(filters.corpora.as_slice());
+    let selected = set.select_scoped(ceiling, topics, corpora_sel)?;
+    let mut models_present: Vec<&str> = Vec::new();
+    for s in &selected {
+        if !models_present.contains(&s.embedding_model.as_str()) {
+            models_present.push(s.embedding_model.as_str());
+        }
+    }
+    let (res, branch_note) = if models_present.len() > 1 {
+        let embedder = model_embedder.ok_or_else(|| {
+            Error::fatal(format!(
+                "shard fan-out: scanned set mixes embedding models ({}); \
+                 no per-model embedder is attached to this backend, so the \
+                 query cannot be embedded per model \u{2014} refusing to merge \
+                 incomparable spaces",
+                models_present.join(", ")
+            ))
+        })?;
+        let text = q.query_text.as_deref().ok_or_else(|| {
+            Error::fatal(
+                "shard fan-out: mixed-model set needs the query text to embed \
+                 once per model, and this call carries none",
+            )
+        })?;
+        let mut vectors = Vec::with_capacity(models_present.len());
+        for m in &models_present {
+            vectors.push((m.to_string(), embedder.embed_query_for_model(m, text, 0)?));
+        }
+        let res = fanout_scan_multi(
+            set,
+            &MultiFanoutQuery {
+                vectors: &vectors,
+                shard_top_k: q.shard_top_k,
+                global_top_k: q.global_top_k,
+                filters,
+                topics,
+                ceiling,
+                rrf_k: atlas_proto::SearchParametersV1::default().rrf_k,
+            },
+        )?;
+        let note = format!(
+            "vector branch fused by rank (RRF) across {} embedding models: {}",
+            res.branches.len(),
+            res.branches
+                .iter()
+                .map(|b| format!("{} ({} shards, {} hits)", b.model, b.shards.len(), b.hits))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        (res, Some(note))
+    } else {
+        (
+            fanout_scan(
+                set,
+                &FanoutQuery {
+                    qvec,
+                    shard_top_k: q.shard_top_k,
+                    global_top_k: q.global_top_k,
+                    filters,
+                    topics,
+                    ceiling,
+                },
+            )?,
+            None,
+        )
+    };
     // M5 provenance (#7647): each hit's shard manifest
     // `embedding_model`, keyed by chunk id for the query trace.
     let model_by_shard: std::collections::HashMap<&str, &str> = set
@@ -444,7 +737,7 @@ fn vector_pool(
             }
         })
         .collect();
-    Ok((hits, candidate_models, candidate_corpora))
+    Ok((hits, candidate_models, candidate_corpora, branch_note))
 }
 
 impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
@@ -544,6 +837,7 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
         // FTS (if asked) on the wrapped backend, vector on the
         // shards, concurrently; fusion happens upstream over both.
         let fts_query = BranchQuery {
+            query_text: None,
             match_expr: q.match_expr.clone(),
             query_vector: None,
             pool: q.pool,
@@ -554,21 +848,26 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
         let set = self.current_set();
         let (set, topics) = (&*set, self.topics.as_deref());
         std::thread::scope(|scope| {
-            let vec_handle = q
-                .query_vector
-                .is_some()
-                .then(|| scope.spawn(|| vector_pool(set, topics, q, filters)));
+            let vec_handle = q.query_vector.is_some().then(|| {
+                scope.spawn(|| vector_pool(set, topics, q, filters, self.model_embedder.as_deref()))
+            });
             let mut pools = BranchPools::default();
             if q.match_expr.is_some() {
                 pools.fts = self.inner.branch_pools(&fts_query, filters)?.fts;
             }
             if let Some(h) = vec_handle {
-                let (hits, models, corpora) = h
+                let (hits, models, corpora, branch_note) = h
                     .join()
                     .map_err(|_| Error::backend("shard vector branch panicked"))??;
                 pools.vector = hits;
                 pools.candidate_models = models;
                 pools.candidate_corpora = corpora;
+                if let Some(note) = branch_note
+                    && let Ok(mut fallback) = self.fallback_notes.lock()
+                    && !fallback.contains(&note)
+                {
+                    fallback.push(note);
+                }
             }
             Ok(pools)
         })
