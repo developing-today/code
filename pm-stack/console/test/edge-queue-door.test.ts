@@ -353,10 +353,24 @@ async function setup() {
 }
 
 const JSON_FIELDS = new Set(["payload", "metadata", "progress", "result", "ready_condition", "blocked_deps"]);
+// The shared engine's TaskRow includes native lifecycle metadata the hosted
+// DO row intentionally does not store. Compare their shared projection.
+const NATIVE_ONLY_TASK_FIELDS = new Set([
+  "resume_session_id",
+  "labels",
+  "labels_synced_at",
+  "resolution",
+  "resolution_category",
+  "resolution_substatus",
+  "resolution_reason",
+  "resolution_ref",
+  "resolved_by",
+  "resolved_at",
+]);
 const normalize = (rows: Row[]) =>
   rows.map((row) =>
     Object.fromEntries(
-      Object.entries(row).map(([name, value]) => {
+      Object.entries(row).filter(([name]) => !NATIVE_ONLY_TASK_FIELDS.has(name)).map(([name, value]) => {
         if (name === "manual_only") return [name, value === 1 || value === true];
         if (JSON_FIELDS.has(name) && typeof value === "string") return [name, JSON.parse(value)];
         return [name, value];
