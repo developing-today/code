@@ -131,7 +131,7 @@ The registry's impurity reasons map onto the levels. Where a reason splits, the 
 
 The compile cache shows the pattern: a key that hashes every declared input, a determinism gate before sharing across authors, and re-verification on every hit. Each level can reuse it with its own key.
 
-- **Level 0**: artifact hash, interface hash and input hash give the output. Per-function calls are stateful ([`world_function_host.rs`][fnhost]: each call ends with a snapshot), so for them the prior snapshot's hash joins the key and the next snapshot joins the value. This is safe across worlds and hosts because nothing else is read.
+- **Level 0**: artifact hash, interface hash and input hash give the output. Per-function calls are stateful ([`world_function_host.rs`][fnhost]: each call ends with a snapshot), so for them the prior snapshot's hash joins the key and the next snapshot joins the value. Nothing else is read, so reuse is safe across worlds on one host. Reuse across hosts also needs the same execution result on both, which waits on pinned Wasm determinism (#18745); until then the key must include the engine configuration and hardware class.
 - **Level 1**: the declared inputs' content hashes give the output, as the compile cache does today.
 - **Level 2**: module hash, seed and journal head digest give a snapshot. Checkpoints already store snapshots, so the remaining step is to key them by the digest so another host can trust one without replaying.
 - **Level 4**: the request digest gives the captured response, with a freshness rule. #10405 §10 names the trap: once a fetched value is stored, it stands in for future calls until it is refreshed. A capture therefore needs a declared lifetime, after which the app is honestly impure again.
@@ -139,7 +139,7 @@ The compile cache shows the pattern: a key that hashes every declared input, a d
 
 ## Gatherer pipelines and the capture format
 
-A gatherer is an impure shell that collects inputs, then runs a pure core on them, and repeats. The journal already records this shape for one world, because each gathered value arrives as a `System` entry before the program sees it. What a multi-app pipeline lacks is a record that names the pure core. Inferred proposal: a phase record holding the phase number, the core's artifact and interface hashes, the content IDs of its inputs, the request digests and captured responses of its fetches, and the content IDs of its outputs. A run is then replayable if every phase record is present. Each pure core is cacheable on its own key, and the shell's impurity is confined to the gathering steps that the records show.
+A gatherer is an impure shell that collects inputs, then runs a pure core on them, and repeats. The journal already records this shape for one world, because each gathered value is journaled as a `System` entry once the program has accepted it. What a multi-app pipeline lacks is a record that names the pure core. Inferred proposal: a phase record holding the phase number, the core's artifact and interface hashes, the content IDs of its inputs, the request digests and captured responses of its fetches, and the content IDs of its outputs. A run is then replayable if every phase record is present. Each pure core is cacheable on its own key, and the shell's impurity is confined to the gathering steps that the records show.
 
 ## Embed, reuse, remix and transpose
 
@@ -161,7 +161,7 @@ Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0468 to IDEA-04
 | IDEA-0468 | Define an app's level as the set of input classes a fresh re-run needs, ranked for display; composition by integrate is the union.                 |
 | IDEA-0469 | Report an embedding host's level as a vector of its own level and one per slot, never folded into the host's contract.                             |
 | IDEA-0470 | Add a source attribute (world-local, client device, external, other app) to each capability's purity class, so a level follows from it.            |
-| IDEA-0471 | Declare the level in the world and bundle manifests, and refuse a declaration that the used-capability scan contradicts.                           |
+| IDEA-0471 | Declare the level in the world and bundle manifests, and refuse a declaration that omits any input class the used-capability scan derives.         |
 | IDEA-0472 | Pin Wasm determinism in the sandbox engine (NaN canonicalization, deterministic relaxed SIMD) and test replay equality across engines.             |
 | IDEA-0473 | An app-declared source set for `http.fetch`, intersected with the operator allowlist, with each capture's lifetime stated.                         |
 | IDEA-0474 | A memo cache for level-0 calls keyed by artifact, interface, prior-state and input hashes, reusing the compile cache's scopes and re-verification. |
