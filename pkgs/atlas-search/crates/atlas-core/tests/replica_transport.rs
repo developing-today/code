@@ -18,8 +18,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use atlas_core::filters::{Filters, turso_vector_scan_stmt};
 use atlas_core::shards::{LocalShardTransport, Manifest, ShardTransport, Tier, TierCredentials};
 use atlas_core::turso::{
-    PipelineTransport, REPLICA_SECRET_TIER_REFUSED, ReplicaConnector, ReplicaHandle,
-    ReplicaTarget, ReplicaTransport, qvec_json,
+    PipelineTransport, REPLICA_SECRET_TIER_REFUSED, ReplicaConnector, ReplicaHandle, ReplicaTarget,
+    ReplicaTransport, qvec_json,
 };
 use atlas_core::types::{DEFAULT_VEC_TABLE, Row, Stmt, Value};
 use atlas_core::{Error, Result};
@@ -54,7 +54,13 @@ fn write_shard(path: &Path, name: &str, chunks: &[(i64, &str, [f32; 4])]) {
     for (id, sens, vec) in chunks {
         con.execute(
             "INSERT INTO chunks VALUES (?, ?, 0, ?, ?, ?)",
-            rusqlite::params![id, format!("m{id}"), format!("text {id}"), format!("h{id}"), sens],
+            rusqlite::params![
+                id,
+                format!("m{id}"),
+                format!("text {id}"),
+                format!("h{id}"),
+                sens
+            ],
         )
         .expect("chunk");
         con.execute(
@@ -70,7 +76,10 @@ fn write_shard(path: &Path, name: &str, chunks: &[(i64, &str, [f32; 4])]) {
         ("part", part.to_string()),
         ("expected_chunks", chunks.len().to_string()),
         ("metric", "cosine".to_string()),
-        ("embedding_model", "snowflake-arctic-embed-m-v2.0".to_string()),
+        (
+            "embedding_model",
+            "snowflake-arctic-embed-m-v2.0".to_string(),
+        ),
         ("engine", "tursodb".to_string()),
     ] {
         con.execute(
@@ -273,16 +282,23 @@ fn replica_reads_match_the_static_oracle_for_internal_and_public_shards() {
         (Tier::Internal, INTERNAL, "personal"),
         (Tier::Public, PUBLIC, "shareable"),
     ] {
-        let replica =
-            ReplicaTransport::open(&fx.connector, target(&fx, tier, database), token_source(&fx.ops))
-                .expect("open replica");
-        let oracle = LocalShardTransport::open(&fx.connector.remote_dir.join(format!("{database}.db")))
-            .expect("oracle");
+        let replica = ReplicaTransport::open(
+            &fx.connector,
+            target(&fx, tier, database),
+            token_source(&fx.ops),
+        )
+        .expect("open replica");
+        let oracle =
+            LocalShardTransport::open(&fx.connector.remote_dir.join(format!("{database}.db")))
+                .expect("oracle");
         let stmts = workload(ceiling);
         let got = replica.pipeline(&stmts).expect("replica pipeline");
         let want = oracle.pipeline(&stmts).expect("oracle pipeline");
         assert_eq!(got.len(), stmts.len());
-        assert!(!got[1].is_empty() && !got[2].is_empty(), "{database}: empty fixture read");
+        assert!(
+            !got[1].is_empty() && !got[2].is_empty(),
+            "{database}: empty fixture read"
+        );
         assert_eq!(render(&got), render(&want), "{database}: replica != oracle");
 
         // It serves the fan-out as a shard transport: the manifest reads.
@@ -312,7 +328,11 @@ fn secret_tier_is_refused_before_token_open_or_network() {
             .unwrap_or_else(|| panic!("{t:?} opened"));
         assert_eq!(err.to_string(), REPLICA_SECRET_TIER_REFUSED, "{t:?}");
     }
-    assert_eq!(fx.ops.counts(), (0, 0, 0), "secret tier touched token, file or network");
+    assert_eq!(
+        fx.ops.counts(),
+        (0, 0, 0),
+        "secret tier touched token, file or network"
+    );
     assert!(!fx.dir.join(format!("{SECRET}.replica.db")).exists());
 
     // The credential source refuses it too, even holding a secret token.
@@ -323,7 +343,10 @@ fn secret_tier_is_refused_before_token_open_or_network() {
         creds.replica_token(Tier::Secret).unwrap_err().to_string(),
         REPLICA_SECRET_TIER_REFUSED
     );
-    assert_eq!(creds.replica_token(Tier::Internal).expect("internal"), "ro-token");
+    assert_eq!(
+        creds.replica_token(Tier::Internal).expect("internal"),
+        "ro-token"
+    );
     assert!(creds.replica_token(Tier::Public).is_err());
     let _ = std::fs::remove_dir_all(&fx.dir);
 }
