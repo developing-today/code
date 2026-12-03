@@ -245,6 +245,9 @@ impl CharacterClass {
 }
 
 /// Constraints for an API-only ASCII password request.
+///
+/// The default is 32 characters from visible non-space ASCII, with no
+/// required class or exclusions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PasswordPolicy {
     /// Requested output length, in ASCII bytes.
@@ -258,8 +261,6 @@ pub struct PasswordPolicy {
 }
 
 impl Default for PasswordPolicy {
-    /// The conservative default: 32 characters from visible non-space
-    /// ASCII, with no required class or exclusions.
     fn default() -> Self {
         PasswordPolicy {
             length: 32,
@@ -755,7 +756,7 @@ pub fn generate(
 ) -> Result<GeneratedArtifact, GenerateError> {
     check(request, signer)?;
 
-    let mut bytes = match request.algorithm {
+    let bytes = match request.algorithm {
         Algorithm::RandomBytes { len } => {
             let mut bytes = Zeroizing::new(vec![0u8; len]);
             entropy
@@ -1344,10 +1345,10 @@ mod tests {
             let mut entropy = ZeroEntropy { draws: 0 };
             let artifact = generate(&GenerateRequest::ascii_password(policy.clone()), &mut entropy, None).unwrap();
             let password = artifact.secret().unwrap().expose();
-            prop_assert_eq!(password.len(), length);
-            prop_assert!(password.iter().all(|byte| policy.alphabet.contains(byte)));
+            proptest::prop_assert_eq!(password.len(), length);
+            proptest::prop_assert!(password.iter().all(|byte| policy.alphabet.contains(byte)));
             for class in &policy.required_classes {
-                prop_assert!(password.iter().any(|byte| class.contains(*byte)));
+                proptest::prop_assert!(password.iter().any(|byte| class.contains(*byte)));
             }
         }
     }
