@@ -1117,15 +1117,10 @@ struct D5GraphQueryReq {
     edges: Option<Vec<D5EdgeIn>>,
 }
 
+/// Labels go through the D5 floor sanitiser, so C0/C1 controls, line and
+/// paragraph separators, and bidi controls never reach a renderer.
 fn sanitize_d5_label(raw: &str) -> String {
-    raw.chars()
-        .map(|c| {
-            let code = u32::from(c);
-            let is_cc = code <= 0x1F || (0x7F..=0x9F).contains(&code);
-            let is_bidi = (0x202A..=0x202E).contains(&code) || (0x2066..=0x2069).contains(&code);
-            if is_cc || is_bidi { '\u{FFFD}' } else { c }
-        })
-        .collect()
+    id_core::graph::link_display::sanitise(raw)
 }
 
 async fn api_d5_graph_query(
