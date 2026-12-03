@@ -38,11 +38,15 @@ import { promoteClass, RetentionReportError, runRetentionReport, runScheduledCyc
 import { recordSearch, validSession } from "./search_history";
 import { CEILING, CONTEXT } from "./space";
 import { versionAnswer } from "./version";
+import { WatermarkCoordinator } from "./watermark_do";
 
-export { QueryCache };
+export { QueryCache, WatermarkCoordinator };
 
 export interface Env {
   QUERY_CACHE: DurableObjectNamespace;
+  /** Corpus watermark coordinating DO (#18630, design §5.1): keeps
+   * the highest corpus_watermark the service has reported. */
+  WATERMARK: DurableObjectNamespace;
   /** D1 tenant hot cache binding (#9134 §5, #13100); optional so a
    * deploy without the database provisioned still typechecks and
    * runs the pre-cache path. */

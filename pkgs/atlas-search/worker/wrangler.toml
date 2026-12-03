@@ -37,11 +37,19 @@ VERSION = "unknown"
 crons = ["17 */6 * * *"]
 
 [durable_objects]
-bindings = [{ name = "QUERY_CACHE", class_name = "QueryCache" }]
+bindings = [
+  { name = "QUERY_CACHE", class_name = "QueryCache" },
+  { name = "WATERMARK", class_name = "WatermarkCoordinator" },
+]
 
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["QueryCache"]
+
+# Corpus watermark coordinating DO (#18630, design §5.1).
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["WatermarkCoordinator"]
 
 # D1 tenant hot cache (#9134 design §5; store in src/hot_cache.ts,
 # schema in migrations/). The database is created at deploy time;
