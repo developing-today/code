@@ -23,7 +23,7 @@
 //! the declared record mirrors the app manifest's stated
 //! capability/component requirements. The starter-library fixture
 //! acceptance (real apps against the platform declaration) is the
-//! `starter_apps_fixture` test below: it scans the in-tree starter
+//! `starter_apps_fixture_acceptance` test below: it scans the in-tree starter
 //! apps with #18744's scan and runs this checker over the three real
 //! sides.
 
@@ -435,11 +435,38 @@ mod tests {
         }
     }
 
-    // Exploratory fixture dump (lane 1811-B-HC): prints each starter
-    // app's scan + pre-flight outcome against the gemini platform
-    // declaration so the acceptance shape can be read off reality.
+    /// One starter app's expected fixture outcome against the gemini
+    /// platform declaration: the capability its scan derives (and its
+    /// manifest declares), or `None` for a capability-free app.
+    /// Measured firsthand on the real tree (lane 1811-B-HC, dispatch
+    /// run 47064784398, head `27355d2ca`): every app's scan is
+    /// certified, and every manifest's declared set equals its scanned
+    /// set exactly.
+    fn starter_expected(app: &str) -> Option<&'static str> {
+        match app {
+            "chess" | "checkers" => Some("players"),
+            "asteroids" | "space-invaders" | "pacifism" => Some("time.tick"),
+            _ => None,
+        }
+    }
+
+    // The starter-library fixture acceptance of #18877: the twelve
+    // in-tree starter apps, scanned for real and checked three ways
+    // against the one filed platform declaration (gemini, #18876).
+    //
+    // The oracle is the acceptance sketch read against what gemini
+    // *is*: a presentation platform for pure Roc apps, offering only
+    // the presentation family (`layout.self`, `embed.slot`,
+    // `layout.inspect.page`). So the capability-free apps pass, and
+    // the five apps that reach a subscription capability are blocked
+    // for exactly that one capability — `players` for the two-player
+    // games, `time.tick` for the real-time games — and nothing else:
+    // no manifest over- or under-declares, and no scan is uncertified.
+    // A "Roc platform declaration" under which all twelve pass is
+    // #18876's remaining artefact (the roc-world platform), not this
+    // fixture's to invent.
     #[test]
-    fn starter_apps_fixture_dump() {
+    fn starter_apps_fixture_acceptance() {
         use crate::declaration::ProviderIdentity;
         use crate::platform_declaration::gemini_platform_declaration;
         use crate::used_caps::{FsSources, derive_used_caps};
@@ -453,34 +480,46 @@ mod tests {
             1_700_000_000,
         );
         let offered = OfferedSide::from(&declaration);
-        let mut dump = String::new();
         for app in STARTER_APPS {
             let app_dir = apps_dir.join(app);
             let entry = app_dir.join("program/main.roc");
-            match derive_used_caps(&FsSources, &entry, None) {
-                Ok(scan) => {
-                    let declared = starter_declared(&app_dir);
-                    let scanned = ScannedSide::from_used_caps(&scan);
-                    let report = preflight(&declared, &scanned, &offered);
-                    dump.push_str(&format!(
-                        "\n{app}: used={:?} certified={} declared={:?} passes={} disagreements={:?}",
-                        scan.used(),
-                        scan.certified(),
-                        declared.capabilities,
-                        report.passes(),
-                        report
-                            .disagreements
-                            .iter()
-                            .map(|d| format!("{}:{:?}", d.subject, d.kind))
-                            .collect::<Vec<_>>(),
-                    ));
+            let scan = derive_used_caps(&FsSources, &entry, None)
+                .unwrap_or_else(|error| panic!("{app}: scan failed: {error:?}"));
+            assert!(scan.certified(), "{app}: scan not certified");
+            let declared = starter_declared(&app_dir);
+            let scanned = ScannedSide::from_used_caps(&scan);
+            assert_eq!(
+                declared.capabilities, scanned.capabilities,
+                "{app}: manifest declares exactly what the scan finds"
+            );
+            let report = preflight(&declared, &scanned, &offered);
+            match starter_expected(app) {
+                None => {
+                    assert!(
+                        report.passes() && report.disagreements.is_empty(),
+                        "{app}: expected a clean pass, got {:?}",
+                        report.disagreements
+                    );
                 }
-                Err(error) => {
-                    dump.push_str(&format!("\n{app}: SCAN ERROR {error:?}"));
+                Some(capability) => {
+                    assert!(!report.passes(), "{app}: expected a block");
+                    assert_eq!(
+                        report.disagreements.len(),
+                        1,
+                        "{app}: expected exactly the one not-offered disagreement, got {:?}",
+                        report.disagreements
+                    );
+                    let disagreement = &report.disagreements[0];
+                    assert_eq!(disagreement.subject, capability, "{app}");
+                    assert_eq!(
+                        disagreement.kind,
+                        DisagreementKind::NotOffered,
+                        "{app}"
+                    );
+                    assert_eq!(disagreement.present_on, Some(Side::Scanned), "{app}");
                 }
             }
         }
-        panic!("fixture dump:{dump}");
     }
 
     #[test]
