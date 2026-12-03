@@ -98,6 +98,16 @@ answers; without one, the renderer probes the terminal (slice 3d below), and a
 pipe always gets lines. Live hover overlays and focus transitions are later
 slices.
 
+With `--server` the terminal draws a real graph instead of the demo one: it
+asks a running id-web for `POST /api/d5/frame`, the same frame the
+`/apps/graph` page draws, and renders it on the same surfaces.
+
+    python3 -I apps/id-graph-poc/terminal.py --server http://127.0.0.1:3000 --focus note-1 --viewer ana
+
+Only http and https servers are asked, redirects are not followed, and a
+refusal is printed with the server's own code (for example
+`focus_unavailable`). Labels are sanitised again on this side.
+
 ## Slice 3c: the interactive web renderer
 
 `web_app.py out.html` writes one self-contained page. It walks the frames a
