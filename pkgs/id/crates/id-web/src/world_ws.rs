@@ -1733,10 +1733,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn signed_release_preflight_downloads_exact_bundle_then_joins_with_its_hash() {
+    async fn signed_release_preflight_binds_join_to_manifest_not_only_module_bytes() {
         use ed25519_dalek::SigningKey;
         use id_worlds::program_bundle::{
             CapabilityReleaseInputs, ProgramSpec, export_with_capability_release,
+            release_manifest_identity,
         };
         use iroh_blobs::store::mem::MemStore;
         use std::collections::BTreeSet;
@@ -1778,8 +1779,9 @@ mod tests {
             )
             .await
             .unwrap();
+        let hub = WorldHub::single(service);
         let router = world_routes().with_state(WorldWebState {
-            hub: Some(WorldHub::single(service)),
+            hub: Some(hub.clone()),
             cookie_secure: false,
             https_sessions: HeldHttpsSessions::default(),
         });
@@ -1823,15 +1825,82 @@ mod tests {
             .unwrap();
         assert_eq!(&module_bytes[..], wasm);
 
-        // The release hash read above is the exact value sent to the actor;
-        // its atomic join check binds this proof to the current module.
+        let first_release_identity = release_manifest_identity(
+            build["release_manifest"].as_str().unwrap(),
+        );
+        let changed_bundle = export_with_capability_release(
+            wasm.to_vec(),
+            ProgramSpec {
+                name: "counter",
+                version: 2,
+                licence: None,
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            CapabilityReleaseInputs {
+                requested: BTreeSet::from(["chat.history".to_owned()]),
+                optional: BTreeSet::new(),
+            },
+            &signer,
+        )
+        .unwrap();
+        assert_eq!(changed_bundle.manifest().content_hash, module_hash);
+        let changed_release_identity = release_manifest_identity(&changed_bundle.record().manifest);
+        assert_ne!(first_release_identity, changed_release_identity);
+        let update_result = hub
+            .lease(Some("lobby"), None)
+            .await
+            .unwrap()
+            .service()
+            .update_bundle(Some("admin"), &changed_bundle.to_bytes(), 8, true)
+            .await
+            .unwrap();
+        assert!(matches!(update_result, id_worlds::program_update::BundleUpdate::Applied { .. }));
+
+        // The payload hash did not change, but its signed capability
+        // declaration did. Admission must bind both release components.
         let address = serve(router).await;
+        let (participants_before, _) = world.host_view().await.unwrap();
+        let mut stale = connect(
+            address,
+            serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+                "expected_module_hash": module_hash,
+                "expected_release_identity": first_release_identity,
+            }),
+        )
+        .await;
+        let refused = next_frame(&mut stale).await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        stale.close(None).await;
+        let (participants_after, _) = world.host_view().await.unwrap();
+        assert_eq!(participants_after.participants, participants_before.participants);
+
+        let mut missing = connect(
+            address,
+            serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+                "expected_module_hash": module_hash,
+            }),
+        )
+        .await;
+        let refused = next_frame(&mut missing).await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        missing.close(None).await;
+
         let mut client = connect(
             address,
             serde_json::json!({
                 "type": "join",
                 "capability": capability.expose(),
                 "expected_module_hash": module_hash,
+                "expected_release_identity": changed_release_identity,
             }),
         )
         .await;

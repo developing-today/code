@@ -148,6 +148,7 @@ pub(crate) enum WorldCommand {
     ParticipantId {
         token: JoinCapability,
         expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
         require_expected_module: bool,
         reply: oneshot::Sender<Result<u64>>,
     },
@@ -250,6 +251,7 @@ pub(crate) enum WorldCommand {
     Snapshot {
         token: JoinCapability,
         expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
         require_expected_module: bool,
         reply: oneshot::Sender<Result<WorldSnapshot>>,
     },
