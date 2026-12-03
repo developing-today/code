@@ -23,6 +23,7 @@ class LabOpsHubAutoReleaseContract(unittest.TestCase):
         self.assertIn('"pkgs/lab-ops-hub/**"', wrapper)
         self.assertIn('"!pkgs/lab-ops-hub/container/**"', wrapper)
         self.assertIn('"!pkgs/lab-ops-hub/container-image.nix"', wrapper)
+        self.assertIn('"!pkgs/lab-ops-hub/wrangler.jsonc"', wrapper)
         self.assertIn("worker: lab-ops-hub", wrapper)
         self.assertIn("record_workflow: lab-ops-hub-deploy.yml", wrapper)
         self.assertIn("lab-ops-hub)", shared)
