@@ -48,7 +48,7 @@ Five binaries exist in the workspace: three by Cargo's implicit
 declared by explicit `[[bin]]` sections in their `Cargo.toml`
 (`id-bevy-presenter`, `id-import-atproto`).
 
-- **The CLI** (`id`, from the root package). 39 top-level commands and
+- **The CLI** (`id`, from the root package). 40 top-level commands and
   157 leaf commands with 213 distinct long flags (recounted 2026-12-03).
   `id serve` is the only command that hosts: blobs, optionally a world,
   and optionally the web UI. Every other command is a client or a local
