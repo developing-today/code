@@ -31,10 +31,11 @@
 //!   minter set), the registry records are rebuilt from the
 //!   register intents' recorded parameters, and currency key
 //!   bindings recorded through
-//!   [`GatewayService::record_definition`] are persisted too. The
-//!   F1 store still cannot read grants back (registry-crate gap),
-//!   so grants made outside this service's intent log are not
-//!   visible to it; that part of item 5 stands.
+//!   [`GatewayService::record_definition`] are persisted too.
+//!   Posted grant intents are replayed into the rebuilt registry,
+//!   and the minter set is then read back from the registry's
+//!   store ([`Registry::minters`], #10070 item 1), so the store,
+//!   not a second copy kept beside it, answers who may mint.
 //! - **Two-way reconciliation (invariant 7).**
 //!   [`GatewayService::reconcile_intents`] joins the intent log
 //!   against the ledger in both directions: every posted intent
@@ -103,7 +104,7 @@
 //! request's recorded outcome back; that is what an idempotency
 //! key means, and it is the caller's side of the contract.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -482,6 +483,23 @@ pub enum IntentFinding {
         op: String,
         /// The currency the intent named.
         currency_id: String,
+        /// The registry's refusal, verbatim.
+        reason: String,
+    },
+    /// A posted `grant_minter` intent that restart replay could
+    /// not apply to the rebuilt registry: the currency is unknown
+    /// to the rebuilt registry, or the granting account is not
+    /// its issuer (#10070 item 1). Recorded like
+    /// [`IntentFinding::LifecycleReplayRefused`]: the open
+    /// continues, the minter is not restored, and the intent
+    /// stays in the log untouched.
+    GrantReplayRefused {
+        /// The intent's idempotency ID.
+        idempotency: u128,
+        /// The currency the intent named.
+        currency_id: String,
+        /// The minter account the intent granted.
+        minter: String,
         /// The registry's refusal, verbatim.
         reason: String,
     },
@@ -874,7 +892,8 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
     /// registry records themselves (posted register intents
     /// carry their registration parameters), issued supply per
     /// currency (posted issue intents), and the minter set
-    /// (posted grant intents). The registry still runs over its
+    /// (posted grant intents, replayed into the registry and read
+    /// back from its store). The registry still runs over its
     /// in-memory store — the registry crate's durable store
     /// adapter is that crate's own seam (its `Store` trait) —
     /// but the intent log is the source of truth for what this
@@ -892,7 +911,9 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
     /// transition the rebuilt registry refuses is not a failure:
     /// it is appended to the durable findings log as
     /// [`IntentFinding::LifecycleReplayRefused`] and opening
-    /// continues (#13620) — failing to append that finding is
+    /// continues (#13620), and a posted grant the rebuilt registry
+    /// refuses is appended the same way as
+    /// [`IntentFinding::GrantReplayRefused`] — failing to append that finding is
     /// a store failure and does fail the open, so a refusal is
     /// never silently dropped.
     pub fn open(
@@ -906,7 +927,7 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
         }
         let all = intents.all().map_err(ServiceError::IntentStore)?;
         let mut issued: BTreeMap<String, u128> = BTreeMap::new();
-        let mut minters: BTreeMap<String, HashSet<String>> = BTreeMap::new();
+        let mut grants: Vec<&GatewayIntent> = Vec::new();
         let mut registrations: Vec<&GatewayIntent> = Vec::new();
         let mut conversions = ConversionVerifier::new();
         for intent in &all {
@@ -934,12 +955,8 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
                     }
                 }
                 "grant_minter" => {
-                    if let (Some(currency_id), Some(minter)) = (&intent.currency_id, &intent.minter)
-                    {
-                        minters
-                            .entry(currency_id.clone())
-                            .or_default()
-                            .insert(minter.clone());
+                    if intent.currency_id.is_some() && intent.minter.is_some() {
+                        grants.push(intent);
                     }
                 }
                 "register_currency" => {
@@ -999,6 +1016,37 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
         // healthy currency. The intent stays in the log; nothing
         // is silently dropped.
         let mut refused: Vec<IntentFinding> = Vec::new();
+        // Replay posted minter grants into the rebuilt registry
+        // (#10070 item 1). The intent's account is the issuer that
+        // made the grant. A grant whose currency the rebuild does
+        // not know, or whose granter is not that currency's issuer,
+        // is refused the same way a lifecycle replay is: recorded
+        // as a finding, boot continues. A duplicate is the same
+        // grant posted twice, so it is already in place.
+        let mut granted_currencies: BTreeSet<String> = BTreeSet::new();
+        for intent in grants {
+            let (Some(currency_id), Some(minter)) = (&intent.currency_id, &intent.minter) else {
+                continue;
+            };
+            match registry.grant_minter(currency_id, minter.clone(), intent.account.clone()) {
+                Ok(()) | Err(RegistryError::Store(StoreError::DuplicateGrant)) => {
+                    granted_currencies.insert(currency_id.clone());
+                }
+                Err(error) => refused.push(IntentFinding::GrantReplayRefused {
+                    idempotency: intent.idempotency,
+                    currency_id: currency_id.clone(),
+                    minter: minter.clone(),
+                    reason: error.to_string(),
+                }),
+            }
+        }
+        // The minter set is read back from the registry's store,
+        // which now holds every grant the intent log posted.
+        let mut minters: BTreeMap<String, HashSet<String>> = BTreeMap::new();
+        for currency_id in granted_currencies {
+            let granted: HashSet<String> = registry.minters(&currency_id).into_iter().collect();
+            minters.insert(currency_id, granted);
+        }
         for target_op in ["freeze", "sunset"] {
             for intent in &all {
                 if intent.state != IntentState::Posted || intent.op != target_op {
@@ -1097,6 +1145,17 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
         self.currency_ids
             .get(key)
             .and_then(|currency_id| self.registry.resolve(currency_id).cloned())
+    }
+
+    /// The minter accounts the registry's store holds for a
+    /// currency key, in grant order (#10070 item 1). Empty when
+    /// the key is unknown or no minter was granted.
+    #[must_use]
+    pub fn registry_minters(&self, key: &[u8; 32]) -> Vec<String> {
+        self.currency_ids
+            .get(key)
+            .map(|currency_id| self.registry.minters(currency_id))
+            .unwrap_or_default()
     }
 
     /// An account's spendable balance in a currency, read from
@@ -2193,6 +2252,7 @@ mod tests {
         send(&mut fx, &device_key, &grant, None).expect("grant posts");
 
         let (receipt, issue_event) = issue_to_alice(&mut fx, &currency, &definition, 2, 100, 1);
+        assert_eq!(fx.svc.registry_minters(&key), [fx.alice.account.clone()]);
         let backend = fx.svc.into_backend();
 
         // Restart: same backend, same store directory, fresh
@@ -2202,6 +2262,9 @@ mod tests {
             fx.svc.registry_record(&key).is_some(),
             "the registry record is rebuilt from the register intent",
         );
+        // The grant was replayed into the rebuilt registry, so its
+        // store answers who may mint (#10070 item 1).
+        assert_eq!(fx.svc.registry_minters(&key), [fx.alice.account.clone()]);
 
         // The recorded issue answers from the log; no double issue.
         let (replay, _) = issue_to_alice(&mut fx, &currency, &definition, 2, 100, 1);
@@ -3054,6 +3117,128 @@ mod tests {
                 .as_str()
                 .is_some_and(|reason| reason.contains("is not the issuer")),
             "reason: {sunset}",
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // Oracle (#10070 item 1): a posted grant the rebuilt registry
+    // refuses is a boot finding, not a boot failure, and the minter
+    // it named is not restored; the healthy grant still replays.
+    #[test]
+    fn dangling_grant_intents_are_findings_not_minters() {
+        let dir = temp_store_dir("dangling-grant");
+        let mut fx = fixture_with(
+            InMemoryLedger::default(),
+            FileIntentStore::open(dir.clone()).expect("store opens"),
+        );
+        let (_register, currency, _definition) = registered(&mut fx);
+        let key = *currency.compact_hash().as_bytes();
+        let grant = CurrencyRequest {
+            client_request_id: 7,
+            op: CurrencyOp::GrantMinter(GwGrantMinter {
+                currency: key,
+                minter: fx.alice.account.clone(),
+            }),
+        };
+        let device_key = fx.issuer.device_key.clone();
+        send(&mut fx, &device_key, &grant, None).expect("grant posts");
+        let issuer_account = fx.issuer.account.clone();
+        let mallory_account = fx.mallory.account.clone();
+        let bob_account = fx.bob.account.clone();
+        let alice_account = fx.alice.account.clone();
+        let backend = fx.svc.into_backend();
+
+        let currency_id = {
+            let store = FileIntentStore::open(dir.clone()).expect("store reopens");
+            store
+                .all()
+                .expect("intents read")
+                .iter()
+                .find(|intent| intent.op == "register_currency")
+                .and_then(|intent| intent.currency_id.clone())
+                .expect("the register intent names the currency")
+        };
+        {
+            let mut store = FileIntentStore::open(dir.clone()).expect("store reopens");
+            let dangling =
+                |idempotency: u128, account: String, named: String, minter: String| GatewayIntent {
+                    idempotency,
+                    account,
+                    op: "grant_minter".to_owned(),
+                    state: IntentState::Posted,
+                    currency_id: Some(named),
+                    currency_key: None,
+                    ledger_id: None,
+                    transfer: None,
+                    legs: Vec::new(),
+                    conversion: None,
+                    graph_stamp: None,
+                    graph_object: None,
+                    minter: Some(minter),
+                    registration: None,
+                    receipt: None,
+                    failure: None,
+                };
+            store
+                .put(&dangling(
+                    9_101,
+                    issuer_account,
+                    "cur-ghost".to_owned(),
+                    bob_account.clone(),
+                ))
+                .expect("ghost grant stored");
+            store
+                .put(&dangling(
+                    9_102,
+                    mallory_account,
+                    currency_id.clone(),
+                    bob_account,
+                ))
+                .expect("non-issuer grant stored");
+        }
+
+        let fx = fixture_with(backend, FileIntentStore::open(dir.clone()).expect("reopen"));
+        assert_eq!(
+            fx.svc.registry_minters(&key),
+            [alice_account],
+            "the healthy grant replays; neither dangling grant makes Bob a minter",
+        );
+
+        let logged = fs::read_to_string(dir.join("findings.jsonl")).expect("findings log written");
+        let records: Vec<serde_json::Value> = logged
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("finding line parses"))
+            .collect();
+        assert_eq!(records.len(), 2, "findings: {records:?}");
+        for record in &records {
+            assert_eq!(
+                record["run_at"], 0,
+                "boot findings carry run_at 0: {record}"
+            );
+            assert_eq!(
+                record["finding"]["finding"], "grant_replay_refused",
+                "finding kind: {record}",
+            );
+        }
+        let ghost = records
+            .iter()
+            .find(|record| record["finding"]["idempotency"] == 9_101)
+            .expect("the ghost grant is recorded");
+        assert_eq!(ghost["finding"]["currency_id"], "cur-ghost");
+        assert_eq!(
+            ghost["finding"]["reason"],
+            "no currency registered as cur-ghost",
+        );
+        let stranger = records
+            .iter()
+            .find(|record| record["finding"]["idempotency"] == 9_102)
+            .expect("the non-issuer grant is recorded");
+        assert_eq!(stranger["finding"]["currency_id"], currency_id);
+        assert!(
+            stranger["finding"]["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("is not the issuer")),
+            "reason: {stranger}",
         );
         let _ = fs::remove_dir_all(&dir);
     }

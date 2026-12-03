@@ -118,6 +118,66 @@ fn mcp_serve_stdio_answers_initialize_and_tools_list() {
     assert!(lines.next().is_none(), "unexpected extra stdio output");
 }
 
+#[test]
+fn mcp_serve_forwards_to_a_configured_stdio_endpoint() {
+    // The endpoint is another `id mcp serve`, so its admin tools come
+    // back through the outer gateway as `inner_id_mcp_*`.
+    let binary = get_binary_path();
+    let inner = format!("inner='{}' mcp serve", binary.display());
+    let mut child = Command::new(&binary)
+        .args(["mcp", "serve", "--stdio", &inner])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start id mcp serve");
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let _ = stdin.write_all(
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n\
+          {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n\
+          {\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"inner_id_mcp_status\",\"arguments\":{}}}\n\
+          {\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"id_mcp_attach\",\"arguments\":{\"targets\":[\"stdio:not-configured\"]}}}\n",
+    );
+    drop(stdin);
+    let output = child
+        .wait_with_output()
+        .expect("id mcp serve should exit at EOF");
+    assert!(
+        output.status.success(),
+        "id mcp serve failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let responses: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let by_id = |id: u64| {
+        responses
+            .iter()
+            .find(|message| message["id"] == id)
+            .unwrap_or_else(|| panic!("no response {id} in {stdout}"))
+    };
+    let tools = by_id(2)["result"]["tools"].as_array().unwrap();
+    assert!(
+        tools
+            .iter()
+            .any(|tool| tool["name"] == "inner_id_mcp_status"),
+        "the inner endpoint's tools are missing from {tools:?}"
+    );
+    let status = by_id(3);
+    assert!(
+        status.get("error").is_none() && status["result"]["isError"] != true,
+        "forwarded call failed: {status}"
+    );
+    let refused = by_id(4).to_string();
+    assert!(
+        refused.contains("no stdio endpoint named not-configured"),
+        "a runtime attach must not start an unconfigured command: {refused}"
+    );
+}
+
 /// How long one CLI invocation may run before its test fails. A client stuck
 /// on a silent server must not block the suite.
 const PROCESS_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(3);
@@ -4876,8 +4936,7 @@ mod serve_tests {
                 .with_no_client_auth();
             let sni = ServerName::try_from("localhost".to_owned()).unwrap();
             let conn = rustls::ClientConnection::new(Arc::new(config), sni).unwrap();
-            let tcp =
-                StdTcpStream::connect_timeout(&gemini_addr, Duration::from_secs(5)).unwrap();
+            let tcp = StdTcpStream::connect_timeout(&gemini_addr, Duration::from_secs(5)).unwrap();
             tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut tls = rustls::StreamOwned::new(conn, tcp);
             let req = format!("gemini://{gemini_addr}/\r\n");
@@ -4890,10 +4949,17 @@ mod serve_tests {
                     "unexpected TLS read error: {err}"
                 );
             }
-            let leaf_sha = captured.lock().unwrap().clone().expect("captured leaf sha256");
+            let leaf_sha = captured
+                .lock()
+                .unwrap()
+                .clone()
+                .expect("captured leaf sha256");
             assert_eq!(leaf_sha, gemini_fp);
             let gem_text = String::from_utf8(gem_bytes).unwrap();
-            assert!(gem_text.starts_with("20 text/gemini\r\n"), "got: {gem_text}");
+            assert!(
+                gem_text.starts_with("20 text/gemini\r\n"),
+                "got: {gem_text}"
+            );
             assert!(gem_text.contains("# id Gemini Platform"));
             assert!(gem_text.contains("=> /apps/tic-tac-toe tic-tac-toe"));
         }

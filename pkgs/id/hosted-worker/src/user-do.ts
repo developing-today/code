@@ -33,8 +33,9 @@ import {
 } from "./routing.ts";
 import { issueNonce, verifyProof, type AuthContext } from "./bridge-auth.ts";
 import { BRIDGE_SCHEMA, BridgeStore, DEFAULT_WAITING_LIMITS, type WaitingLimits } from "./bridge-store.ts";
-import { D1BlobRefStore } from "./d1-blob-refs.ts";
-import type { D1Binding } from "./d1-bridge-store.ts";
+import { BlobRefRehomeError, D1BlobRefStore, rehomeBlobRefs, type BlobRef } from "./d1-blob-refs.ts";
+import { D1BridgeStore, type D1Binding } from "./d1-bridge-store.ts";
+import { RehomeError, rehomeEventLog, verifyRehomed } from "./d1-rehome.ts";
 import {
   BridgeSessionServer,
   parseSessionSnapshot,
@@ -776,6 +777,58 @@ export class UserDO {
     return json({ staged: record, idempotent: false });
   }
 
+  /** #15538: copy this object's event log and blob references into
+   * the tenant's bound D1 database and verify both. The event log is
+   * replayed (every event signature-checked again, snapshot then
+   * delta) and compared; the blob references are copied and compared.
+   * Nothing here writes to this object or flips anything: the report
+   * this returns is what the platform hands TenantOpsDO's flip, and
+   * the DO keeps its tables until the drain. Run again after a success,
+   * it confirms the earlier copy instead of refusing the non-empty
+   * target. */
+  private async rehomeToTenantD1(): Promise<{
+    events: { snapshot: number; delta: number; authors: number; already_rehomed: boolean };
+    blobs: { recorded: number; present: number };
+  }> {
+    const db = this.env.TENANT_DB;
+    if (!db) {
+      throw new FailClosed(
+        503,
+        "tenant_db_unbound",
+        "no tenant D1 database is bound to this object; nothing was rehomed",
+      );
+    }
+    const source = this.bridgeStore();
+    const target = new D1BridgeStore(db, this.bridgeLimits());
+    try {
+      await target.ensureSchema();
+      let events: { snapshot: number; delta: number; authors: number; already_rehomed: boolean };
+      try {
+        events = { ...(await rehomeEventLog(source, target, Date.now())), already_rehomed: false };
+      } catch (e) {
+        if (!(e instanceof RehomeError) || e.code !== "rehome_target_not_empty") throw e;
+        events = { snapshot: 0, delta: 0, authors: await verifyRehomed(source, target), already_rehomed: true };
+      }
+      const record = await this.tenantBlobRefs();
+      if (record === null) throw tenantDbUnavailable();
+      const index: BlobRef[] = this.state.storage.sql
+        .exec("SELECT hash, size, owner, created_at FROM blobs ORDER BY hash")
+        .toArray()
+        .map((r) => ({
+          hash: String(r.hash),
+          size: Number(r.size),
+          owner: String(r.owner),
+          created_at: String(r.created_at),
+        }));
+      const blobs = await rehomeBlobRefs(index, record);
+      return { events, blobs };
+    } catch (e) {
+      if (e instanceof RehomeError || e instanceof BlobRefRehomeError) throw new FailClosed(409, e.code, e.message);
+      if (e instanceof FailClosed) throw e;
+      throw tenantDbUnavailable();
+    }
+  }
+
   /** The migration control routes (#3404 slices 1 and 3). Only the
    * migration principal reaches them; the front door strips its header. */
   private async migrationControl(
@@ -795,6 +848,9 @@ export class UserDO {
     }
     if (url.pathname === "/v1/migration/import" && req.method === "POST") {
       return await this.importSnapshot(req, identity);
+    }
+    if (url.pathname === "/v1/migration/rehome-d1" && req.method === "POST") {
+      return json(await this.rehomeToTenantD1());
     }
     const status = () => {
       const fence = this.sourceFence();

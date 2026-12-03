@@ -1,17 +1,22 @@
-//! `id nav`: walk a graph snapshot with the native navigation API
-//! (#7612). The command reads the snapshot, hands the request to
-//! [`navigation_wire::execute`] and prints the answer. It holds no
-//! query code of its own: the record's parity rule (#5831 Decision 3)
-//! is that every surface runs the one executor.
+//! `id nav`: walk a graph with the native navigation API (#7612).
+//!
+//! The graph is a snapshot file (`--graph`) or, without one, the note graph
+//! this node's event store projects ([`LocalEvents::note_navigation`]).
+//! The command hands the request to [`navigation_wire::execute`] and
+//! prints the answer. It holds no query code of its own: the record's
+//! parity rule (#5831 Decision 3) is that every surface runs the one
+//! executor.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 
-use id_core::graph::navigation::Bounds;
+use id_core::graph::navigation::{Bounds, NavGraph};
 use id_core::graph::navigation_wire::{self, WireGraph, WireResponse};
+use id_events::local_events::LocalEvents;
 
 use crate::cli::NavArgs;
+use crate::commands::doc::open_events;
 
 /// Reads a graph snapshot file.
 ///
@@ -40,15 +45,34 @@ pub fn nav_answer(graph: &WireGraph, args: &NavArgs) -> anyhow::Result<WireRespo
     ))
 }
 
+/// The answer `id nav` gives for these arguments over the note graph of
+/// `events`. The projection holds only what this node may see, so the
+/// executor's own visibility check admits every node in it.
+///
+/// # Errors
+///
+/// When the store cannot be read or its note graph cannot be projected.
+pub fn store_answer(events: &LocalEvents, args: &NavArgs) -> anyhow::Result<WireResponse> {
+    let graph: NavGraph = events.note_navigation()?;
+    Ok(navigation_wire::execute(
+        &graph,
+        &args.to_request(),
+        &|_| true,
+        &Bounds::default(),
+    ))
+}
+
 /// Runs `id nav`.
 ///
 /// # Errors
 ///
-/// When the snapshot cannot be read or built, or the answer is a
-/// refusal (after printing it).
-pub fn cmd_nav(args: &NavArgs) -> anyhow::Result<()> {
-    let graph = read_graph(&args.graph)?;
-    let answer = nav_answer(&graph, args)?;
+/// When the snapshot or the event store cannot be read, the graph cannot
+/// be built, or the answer is a refusal (after printing it).
+pub async fn cmd_nav(event_store: Option<PathBuf>, args: &NavArgs) -> anyhow::Result<()> {
+    let answer = match &args.graph {
+        Some(path) => nav_answer(&read_graph(path)?, args)?,
+        None => store_answer(&open_events(event_store).await?, args)?,
+    };
     if args.json {
         println!("{}", navigation_wire::to_json(&answer));
     } else {
@@ -103,7 +127,7 @@ mod tests {
         full.extend_from_slice(argv);
         full.extend_from_slice(&["--graph", "fixture.json"]);
         match Cli::parse_from(full).command {
-            Some(Command::Nav(args)) => args,
+            Some(Command::Nav(nav)) => nav,
             other => panic!("expected nav, got {other:?}"),
         }
     }
@@ -143,6 +167,48 @@ mod tests {
             .unwrap();
             assert_eq!(via_cli, via_api, "{argv:?}");
         }
+    }
+
+    /// Parses `id nav` with no `--graph`, so it walks the event store.
+    fn parse_store(argv: &[&str]) -> NavArgs {
+        let mut full = vec!["id", "nav"];
+        full.extend_from_slice(argv);
+        match Cli::parse_from(full).command {
+            Some(Command::Nav(nav)) => nav,
+            other => panic!("expected nav, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn without_a_snapshot_the_cli_walks_the_store_note_graph() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut events =
+            LocalEvents::open(dir.path(), p2panda_core::SigningKey::from_bytes(&[3; 32])).unwrap();
+        let source = events.create_note("text/markdown", b"source").unwrap();
+        let target = events.create_note("text/markdown", b"target").unwrap();
+        events
+            .link_note(source, source, target, "[[target]]", None)
+            .unwrap();
+
+        let args = parse_store(&["backlinks", &target.to_hex()]);
+        assert!(args.graph.is_none());
+        let via_cli = store_answer(&events, &args).unwrap();
+        let WireResponse::Page { items, .. } = &via_cli else {
+            panic!("expected a page, got {via_cli:?}");
+        };
+        assert_eq!(items.len(), 1);
+        assert!(navigation_wire::to_json(&via_cli).contains(&source.to_hex()));
+
+        // The API over the same projection gives the same answer (Decision 3).
+        let request_json = serde_json::to_string(&args.to_request()).unwrap();
+        let via_api: WireResponse = serde_json::from_str(&navigation_wire::execute_json(
+            &events.note_navigation().unwrap(),
+            &request_json,
+            &|_| true,
+            &Bounds::default(),
+        ))
+        .unwrap();
+        assert_eq!(via_cli, via_api);
     }
 
     #[test]

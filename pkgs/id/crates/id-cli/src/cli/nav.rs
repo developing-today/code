@@ -47,10 +47,12 @@ pub struct NavArgs {
     pub op: NavOp,
     /// The node to start from.
     pub target: String,
-    /// The graph snapshot: a JSON file of `nodes`, `edges` and the
-    /// viewer's `hidden` ids.
+    /// A graph snapshot to walk: a JSON file of `nodes`, `edges` and the
+    /// viewer's `hidden` ids. Without it, `id nav` walks the note graph of
+    /// this node's event store (`--event-store`) as this node may see it:
+    /// notes, their versions and authors, and the references between them.
     #[arg(long)]
-    pub graph: PathBuf,
+    pub graph: Option<PathBuf>,
     /// Follow only this edge kind (repeatable), by record name such as
     /// `references` or `shared-as`.
     #[arg(long = "edge")]
