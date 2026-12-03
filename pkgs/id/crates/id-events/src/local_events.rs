@@ -61,9 +61,11 @@ use id_store::tag_claims::{
     CLEAR_KIND, Claim, LocalClaim, MAX_CLEAR_CLAIMS, SET_KIND, TagOp, TagScope, check_op,
 };
 
+mod navigation;
 mod talk;
 mod threads;
 
+pub use navigation::LEGACY_RECEIPT;
 pub use talk::TalkEntry;
 pub use threads::{AcceptedThreadProposal, SentThreadStep};
 
