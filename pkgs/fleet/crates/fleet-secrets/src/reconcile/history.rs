@@ -51,14 +51,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use aes_gcm::KeyInit;
 use aes_gcm::aead::{Aead, Payload};
+use aes_gcm::KeyInit;
 use sha2::{Digest, Sha256};
 
 use super::contract::{
-    ArtifactCipher, EncryptedArtifactRef, EventKind, EventRecord, HistoryPort, JournalPort,
-    LogicalId, NativeBinding, NativeId, OperationReceipt, PlannedEffect, PortError, ReadbackProof,
-    ReceiptOutcome, Revision,
+    synthetic_plan_digest, ArtifactCipher, EncryptedArtifactRef, EventDirection, EventKind,
+    EventMeta, EventOutcome, EventRecord, HistoryPort, JournalPort, LogicalId, NativeBinding,
+    NativeId, OperationReceipt, PlannedEffect, PortError, ReadbackProof, ReceiptOutcome, Revision,
 };
 use super::guards::{
     BeginDecision, HoldReason, LookupCapabilities, LookupResult, OperationKey, ReceiptLedger,
@@ -883,12 +883,41 @@ impl<'a> HistoryMirror<'a> {
         if state.journaled.contains(&event_id) {
             return Ok(());
         }
+        let mut meta = EventMeta::default();
+        meta.evidence_refs = vec![format!(
+            "artifact:{}",
+            snapshot
+                .artifact_id
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+                    c
+                } else {
+                    '-'
+                })
+                .collect::<String>()
+        )];
+        if !kind.is_observational() {
+            meta.plan_digest = Some(synthetic_plan_digest(&self.run_id));
+        }
+        if kind.is_effect() {
+            let key = history_operation_key(history_id, "local");
+            meta.operation_id = Some(format!("operation:{}", key.as_str()));
+            meta.idempotency_key = Some(format!("idempotency:{}", key.as_str()));
+            meta.target_binding_ref = Some("binding:local-target".to_string());
+            meta.direction = Some(EventDirection::Local);
+        }
+        if kind == EventKind::HistoryCreated {
+            meta.outcome = EventOutcome::Accepted;
+        }
+        if kind == EventKind::HistoryVerified {
+            meta.outcome = EventOutcome::Verified;
+        }
         let event = EventRecord {
             event_id: event_id.clone(),
             run_id: self.run_id.clone(),
             kind,
             item: Some(history_id.clone()),
-            artifact_ref: Some(snapshot.clone()),
+            meta,
         };
         self.journal
             .append(&event)

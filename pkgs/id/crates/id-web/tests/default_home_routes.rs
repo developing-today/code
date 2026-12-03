@@ -1524,7 +1524,7 @@ async fn iter2_talk_page_core_graph_grants_acls_and_interchange_regressions() {
     let (s, _, _) = post_json(
         &router,
         "/api/core-graph/collection/add",
-        json!({ "id": "col-mixed", "member_id": "priv-member-new" }),
+        json!({ "id": "col-mixed", "member_id": "priv-member-new", "actor": "bob" }),
     )
     .await;
     assert_eq!(s, StatusCode::OK);

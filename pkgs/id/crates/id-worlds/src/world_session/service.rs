@@ -422,11 +422,13 @@ impl WorldService {
     }
 
     /// Mark `wasm` as the active module after a restore: pin it in the blob
-    /// store (when attached) so peers can download it again.
+    /// store (when attached) so peers can download it again, and take the
+    /// install record the world journaled for those bytes.
     ///
     /// # Errors
     ///
-    /// Fails if the blob store refuses the bytes.
+    /// Fails if the blob store refuses the bytes or the world actor is
+    /// closed.
     pub async fn adopt_module(&self, wasm: Vec<u8>) -> anyhow::Result<()> {
         let hash = module_hash(&wasm);
         if let Some(blobs) = self.blobs.as_ref() {
@@ -439,10 +441,14 @@ impl WorldService {
                 .await?;
             *self.module_pin.lock().await = Some(pin);
         }
+        // The install record is the one the world journaled for these
+        // bytes (#8546), so an update after a restart still sees the bundle
+        // line it continues. Bytes the world does not record as its active
+        // install carry no record, and the query honestly reports none.
+        let (active, provenance) = self.world.active_install().await?;
+        let provenance = provenance.filter(|_| active.as_deref() == Some(hash.as_str()));
         *self.module_hash.write().await = Some(hash);
-        // Restored bytes carry no install record the service observed, so
-        // the provenance query honestly reports none (#8546).
-        *self.module_provenance.write().await = None;
+        *self.module_provenance.write().await = provenance;
         Ok(())
     }
 

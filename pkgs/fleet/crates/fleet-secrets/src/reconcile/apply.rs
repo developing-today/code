@@ -64,23 +64,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use crate::SecretValue;
 use crate::model::{
     FieldValue, GuardLevel, LogicalId, NativeBinding, NativeId, Observation, Revision, ScopeEpoch,
     ScopeId,
 };
 use crate::provider::{GenericPutPort, NativeUpdatePort, NativeUpdateRequest, ProviderError};
 use crate::reconcile::contract::{
-    EventKind, EventRecord, JournalPort, Plan, PlanApproval, PlannedEffect,
+    synthetic_plan_digest, EventDirection, EventKind, EventMeta, EventOutcome, EventRecord,
+    JournalPort, Plan, PlanApproval, PlannedEffect,
 };
 use crate::reconcile::deletion::Disposition;
 use crate::reconcile::guards::{
-    BeginDecision, GuardDecision, GuardEvidence, HoldReason, LedgerState, LookupCapabilities,
-    LookupKind, LookupResult, OperationKey, ReceiptLedger, RefreshedPeer, ResidualRiskReceipt,
-    Resolution, ReviewReason, WeakerModeApproval, WriteOutcome, apply_guarded_update,
-    effective_guard, guard_check,
+    apply_guarded_update, effective_guard, guard_check, BeginDecision, GuardDecision,
+    GuardEvidence, HoldReason, LedgerState, LookupCapabilities, LookupKind, LookupResult,
+    OperationKey, ReceiptLedger, RefreshedPeer, ResidualRiskReceipt, Resolution, ReviewReason,
+    WeakerModeApproval, WriteOutcome,
 };
 use crate::reconcile::history::{HistoryReason, HistoryRecord, VerifiedHistory};
+use crate::SecretValue;
 
 /// The plan step that owns this module.
 pub const OWNING_STEP: u32 = 8;
@@ -111,7 +112,7 @@ pub struct ItemProjection {
 /// Reads one whole native item by its exact native ID.
 pub trait ItemReadPort {
     fn read_item(&self, native_id: &NativeId)
-    -> Result<Observation<ItemProjection>, ProviderError>;
+        -> Result<Observation<ItemProjection>, ProviderError>;
 }
 
 /// One keyed create of a brand-new native item. There is no native
@@ -410,16 +411,31 @@ impl<'a> Applier<'a> {
         event_id: String,
         kind: EventKind,
         item: &LogicalId,
+        key: &OperationKey,
     ) -> bool {
         if state.journaled.contains(&event_id) {
             return true;
+        }
+        let mut meta = EventMeta::default();
+        meta.plan_digest = Some(synthetic_plan_digest(&self.run_id));
+        if kind.is_effect() {
+            meta.operation_id = Some(format!("operation:{}", key.as_str()));
+            meta.idempotency_key = Some(format!("idempotency:{}", key.as_str()));
+            meta.target_binding_ref = Some("binding:local-target".to_string());
+            meta.direction = Some(EventDirection::Local);
+        }
+        if kind == EventKind::WriteAccepted {
+            meta.outcome = EventOutcome::Accepted;
+        }
+        if kind == EventKind::ReadbackVerified {
+            meta.outcome = EventOutcome::Verified;
         }
         let event = EventRecord {
             event_id: event_id.clone(),
             run_id: self.run_id.clone(),
             kind,
             item: Some(item.clone()),
-            artifact_ref: None,
+            meta,
         };
         if self.journal.append(&event).is_err() {
             return false;
@@ -438,7 +454,7 @@ impl<'a> Applier<'a> {
             *n
         };
         let id = format!("wi-{}-{}", key.as_str(), attempt);
-        if self.journal_once(state, id, EventKind::WriteIntent, item) {
+        if self.journal_once(state, id, EventKind::WriteIntent, item, key) {
             true
         } else {
             let _ = state.ledger.record_refused(key);
@@ -492,7 +508,7 @@ impl<'a> Applier<'a> {
         // `readback_verified` event behind it (T18). A journal failure
         // leaves the entry accepted; the next call reads back again.
         let event = format!("rv-{}", key.as_str());
-        if !self.journal_once(state, event, EventKind::ReadbackVerified, item) {
+        if !self.journal_once(state, event, EventKind::ReadbackVerified, item, key) {
             return ApplyOutcome::Held(ApplyHold::JournalFailed);
         }
         if state
@@ -513,7 +529,7 @@ impl<'a> Applier<'a> {
     /// refused; the ledger keeps the acceptance either way.
     fn accepted(&self, state: &mut ApplyState, key: &OperationKey, item: &LogicalId) -> bool {
         let event = format!("wa-{}", key.as_str());
-        self.journal_once(state, event, EventKind::WriteAccepted, item)
+        self.journal_once(state, event, EventKind::WriteAccepted, item, key)
     }
 
     fn resolution_step(resolution: Resolution) -> Step {

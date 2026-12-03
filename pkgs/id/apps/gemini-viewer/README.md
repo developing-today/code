@@ -33,3 +33,7 @@ bash pkgs/id/apps/gemini-viewer/program/build.sh
 bash pkgs/id/apps/gemini-viewer/web/build.sh
 bash pkgs/id/apps/gemini-viewer/stdio/build.sh
 ```
+
+## Curator filing (#18845)
+
+The viewer is also a curator: it declares a creation grant in `app.toml` under `[curator]` (namespace `gemini/captures`, kinds `gemini-page` and `gemini-link`, a per-grant quota). The host issues the grant from that declaration and files each fetched capture with `id_platform_gemini::curator::file_capture`: the page becomes one `gemini-page` object and each `=>` link line outside a preformatted block becomes one `gemini-link` from it. Every filed object carries a provenance record naming the fetched URL and the SHA-256 of the captured bytes, and its citation is that record's digest. A spent quota stops filing and is returned as a `QuotaExhausted` event for the host to journal.

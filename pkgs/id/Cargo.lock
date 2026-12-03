@@ -5581,14 +5581,17 @@ name = "id-platform-gemini"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "id-caps",
  "id-core",
  "id-platform-html",
  "id-render",
  "rcgen",
  "rustls",
+ "serde",
  "sha2 0.11.2",
  "tokio",
  "tokio-rustls",
+ "toml",
 ]
 
 [[package]]

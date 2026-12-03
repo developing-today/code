@@ -1751,6 +1751,12 @@ impl WorldActor {
             WorldCommand::HttpFetchSourcesInfo { reply } => {
                 let _ = reply.send(self.core.http_fetch_sources.clone());
             }
+            WorldCommand::ActiveInstallInfo { reply } => {
+                let _ = reply.send((
+                    self.core.active_module_hash.clone(),
+                    self.core.active_module_provenance.clone(),
+                ));
+            }
             WorldCommand::ManifestState { reply } => {
                 let state = (self.core.active_seed, self.core.schedule_times());
                 // No audit record, for the same reason as Metrics below:
