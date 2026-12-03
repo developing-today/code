@@ -85,3 +85,281 @@ test("a non-contiguous append is refused, never silently stored", async () => {
   await assert.rejects(store.appendEvent({ author: AUTHOR, seq: 1, id: EVENT_ID, bytes: EVENT_BYTES }), /sequence_gap/);
   assert.equal(await store.storedEvent(AUTHOR, 1), null);
 });
+
+const AUTHOR_B = "cc".repeat(32);
+
+function eventId(author: string, seq: number): string {
+  return `${author.slice(0, 2)}${seq.toString(16).padStart(2, "0")}`.repeat(16);
+}
+
+async function seeded(): Promise<D1BridgeStore> {
+  const store = new D1BridgeStore(fakeD1Binding());
+  await store.ensureSchema();
+  // Appended out of author order: the reads must sort, not echo.
+  for (const author of [AUTHOR_B, AUTHOR]) {
+    for (let seq = 0; seq < 3; seq++) {
+      await store.appendEvent({
+        author,
+        seq,
+        id: eventId(author, seq),
+        bytes: new TextEncoder().encode(`${author.slice(0, 2)}-${seq}`),
+      });
+    }
+  }
+  return store;
+}
+
+test("known authors and heads cover every author, sorted (#15538 pull leg)", async () => {
+  const store = await seeded();
+  assert.deepEqual(await store.knownAuthors(), [AUTHOR, AUTHOR_B]);
+  assert.deepEqual(await store.heads(), [
+    { author: AUTHOR, next_seq: 3, head: eventId(AUTHOR, 2) },
+    { author: AUTHOR_B, next_seq: 3, head: eventId(AUTHOR_B, 2) },
+  ]);
+  const unknown = "dd".repeat(32);
+  assert.deepEqual(await store.heads([unknown]), [{ author: unknown, next_seq: 0, head: null }]);
+});
+
+test("eventsFrom pages stored events beyond each frontier in (author, seq) order (#15538 pull leg)", async () => {
+  const store = await seeded();
+  const keys = (page: { events: { author: string; seq: number }[] }) =>
+    page.events.map((e) => `${e.author.slice(0, 2)}:${e.seq}`);
+
+  let page = await store.eventsFrom(new Map(), 10);
+  assert.deepEqual(keys(page), ["aa:0", "aa:1", "aa:2", "cc:0", "cc:1", "cc:2"]);
+  assert.equal(page.more, false);
+  assert.equal(new TextDecoder().decode(page.events[4].bytes), "cc-1");
+
+  page = await store.eventsFrom(new Map([[AUTHOR, 2]]), 2);
+  assert.deepEqual(keys(page), ["aa:2", "cc:0"]);
+  assert.equal(page.more, true, "cc:1 and cc:2 remain");
+
+  // A full page ending exactly at one author's tail still reports the
+  // next author's events as more.
+  page = await store.eventsFrom(new Map(), 3);
+  assert.deepEqual(keys(page), ["aa:0", "aa:1", "aa:2"]);
+  assert.equal(page.more, true);
+
+  page = await store.eventsFrom(
+    new Map([
+      [AUTHOR, 3],
+      [AUTHOR_B, 1],
+    ]),
+    2,
+  );
+  assert.deepEqual(keys(page), ["cc:1", "cc:2"]);
+  assert.equal(page.more, false, "the page ends at the last stored event");
+
+  page = await store.eventsFrom(
+    new Map([
+      [AUTHOR, 3],
+      [AUTHOR_B, 3],
+    ]),
+    5,
+  );
+  assert.deepEqual(page, { events: [], more: false });
+
+  await assert.rejects(store.eventsFrom(new Map(), 0), /maxEvents/);
+});
+
+test("eventsFrom reads only the binding it was given (#15538)", async () => {
+  const store = await seeded();
+  const other = new D1BridgeStore(fakeD1Binding());
+  await other.ensureSchema();
+  assert.equal((await store.eventsFrom(new Map(), 100)).events.length, 6);
+  assert.deepEqual(await other.eventsFrom(new Map(), 100), { events: [], more: false });
+  assert.deepEqual(await other.knownAuthors(), []);
+});
+
+const RIVAL_ID = "ff".repeat(32);
+const RIVAL_BYTES = new TextEncoder().encode("aa-1-rival");
+
+test("a recorded fork keeps both headers, freezes the chain and is reported (#15538 fork state)", async () => {
+  const store = await seeded();
+  const stored = await store.storedEvent(AUTHOR, 1);
+  assert.ok(stored !== null);
+
+  const head = await store.recordFork(
+    AUTHOR,
+    1,
+    { id: stored.id, bytes: stored.bytes },
+    { id: RIVAL_ID, bytes: RIVAL_BYTES },
+  );
+  assert.deepEqual(head, { next_seq: 1, head: eventId(AUTHOR, 0) }, "the applied prefix stops before the fork");
+  assert.deepEqual(await store.chainHead(AUTHOR), head);
+  assert.equal(await store.isFrozen(AUTHOR), true);
+  assert.equal(await store.isFrozen(AUTHOR_B), false);
+
+  assert.deepEqual(await store.conflictReports(), [
+    {
+      id: `fork:${AUTHOR}:1:${eventId(AUTHOR, 1)}:${RIVAL_ID}`,
+      author: AUTHOR,
+      seq: 1,
+      event_ids: [eventId(AUTHOR, 1), RIVAL_ID],
+    },
+  ]);
+  assert.equal(await store.isPresent(RIVAL_ID), true, "a proof header is present");
+  assert.equal(await store.isPresent(eventId(AUTHOR, 2)), true, "events past the fork stay stored");
+  assert.equal(await store.isPresent("ee".repeat(32)), false);
+
+  // The sync set carries the rival header once, beside the stored
+  // events, so a pulling peer learns of the fork.
+  const page = await store.eventsFrom(new Map([[AUTHOR_B, 3]]), 10);
+  assert.deepEqual(
+    page.events.map((e) => [e.seq, e.id]),
+    [
+      [0, eventId(AUTHOR, 0)],
+      [1, eventId(AUTHOR, 1)],
+      [1, RIVAL_ID],
+      [2, eventId(AUTHOR, 2)],
+    ],
+  );
+  assert.deepEqual(page.events[2].bytes, RIVAL_BYTES);
+  assert.equal(page.more, false);
+  assert.equal((await store.eventsFrom(new Map([[AUTHOR_B, 3]]), 2)).more, true);
+
+  await assert.rejects(
+    store.appendEvent({ author: AUTHOR, seq: 3, id: "ee".repeat(32), bytes: RIVAL_BYTES }),
+    /frozen/,
+  );
+});
+
+test("a fork ahead of the stored run lets the prefix grow up to it, then refuses (#15538 fork state)", async () => {
+  const store = await seeded();
+  const ahead = { id: "e1".repeat(32), bytes: new TextEncoder().encode("cc-5-a") };
+  const rival = { id: "e2".repeat(32), bytes: new TextEncoder().encode("cc-5-b") };
+  assert.deepEqual(await store.recordFork(AUTHOR_B, 5, ahead, rival), { next_seq: 3, head: eventId(AUTHOR_B, 2) });
+
+  for (const seq of [3, 4]) {
+    await store.appendEvent({ author: AUTHOR_B, seq, id: eventId(AUTHOR_B, seq), bytes: new Uint8Array([seq]) });
+  }
+  assert.deepEqual(await store.chainHead(AUTHOR_B), { next_seq: 5, head: eventId(AUTHOR_B, 4) });
+  await assert.rejects(store.appendEvent({ author: AUTHOR_B, seq: 5, id: ahead.id, bytes: ahead.bytes }), /frozen/);
+
+  // A lower fork moves the freeze point down.
+  const low = await store.recordFork(
+    AUTHOR_B,
+    2,
+    { id: eventId(AUTHOR_B, 2), bytes: new TextEncoder().encode("cc-2") },
+    { id: "e3".repeat(32), bytes: new TextEncoder().encode("cc-2-rival") },
+  );
+  assert.deepEqual(low, { next_seq: 2, head: eventId(AUTHOR_B, 1) });
+  assert.deepEqual(
+    (await store.conflictReports()).map((r) => r.seq),
+    [2, 5],
+  );
+});
+
+test("a malformed fork is refused and records nothing (#15538 fork state)", async () => {
+  const store = await seeded();
+  const one = { id: RIVAL_ID, bytes: RIVAL_BYTES };
+  await assert.rejects(store.recordFork(AUTHOR, 1, one, one), /two distinct/);
+  await assert.rejects(store.recordFork(AUTHOR, -1, one, { id: "e4".repeat(32), bytes: RIVAL_BYTES }), /malformed/);
+  await assert.rejects(store.recordFork(AUTHOR, 1, one, { id: "e4".repeat(32), bytes: new Uint8Array() }), /malformed/);
+  assert.deepEqual(await store.conflictReports(), []);
+  assert.equal(await store.isFrozen(AUTHOR), false);
+});
+
+const AUTHOR_W = "dd".repeat(32);
+const waitingEvent = (seq: number, id: string) => ({
+  author: AUTHOR_W,
+  seq,
+  id,
+  bytes: new TextEncoder().encode(`dd-${seq}-${id.slice(0, 2)}`),
+});
+
+test("a held event waits only for missing dependencies and is released when they arrive (#15538 waiting)", async () => {
+  const store = await seeded();
+  const presentDep = eventId(AUTHOR, 0);
+  const missingDep = "e7".repeat(32);
+  const held = waitingEvent(0, "d0".repeat(32));
+
+  assert.equal(await store.holdEvent(held, [presentDep, missingDep, missingDep], false, 1_000), "held");
+  assert.equal(await store.holdEvent(held, [missingDep], false, 2_000), "already");
+  let row = await store.waitingEvent(held.id);
+  assert.ok(row !== null);
+  assert.deepEqual(row.deps, [missingDep], "a present dependency is not waited for");
+  assert.equal(row.arrivedAt, 1_000);
+  assert.equal(await store.isPresent(held.id), false, "a waiting event is not present");
+  assert.deepEqual(await store.releasable(), []);
+
+  // The waiting event is in the sync set and its author is known.
+  assert.ok((await store.knownAuthors()).includes(AUTHOR_W));
+  const page = await store.eventsFrom(
+    new Map([
+      [AUTHOR, 3],
+      [AUTHOR_B, 3],
+    ]),
+    10,
+  );
+  assert.deepEqual(
+    page.events.map((e) => e.id),
+    [held.id],
+  );
+
+  // The dependency arrives as a fork proof header: present, so the
+  // held event becomes releasable.
+  await store.recordFork(
+    AUTHOR_B,
+    9,
+    { id: missingDep, bytes: new Uint8Array([1]) },
+    { id: "e8".repeat(32), bytes: new Uint8Array([2]) },
+  );
+  row = await store.waitingEvent(held.id);
+  assert.deepEqual(row?.deps, []);
+  assert.deepEqual(
+    (await store.releasable()).map((e) => e.id),
+    [held.id],
+  );
+
+  // Applying it ends its wait.
+  await store.appendEvent(held);
+  assert.equal(await store.waitingEvent(held.id), null);
+  assert.deepEqual(await store.releasable(), []);
+  assert.equal(await store.isPresent(held.id), true);
+});
+
+test("releasable events come in arrival order; parked ones and stored dependencies are handled (#15538 waiting)", async () => {
+  const store = await seeded();
+  const dep = waitingEvent(0, "d0".repeat(32));
+  const later = waitingEvent(1, "d1".repeat(32));
+  const parked = waitingEvent(2, "d2".repeat(32));
+  const first = waitingEvent(3, "d3".repeat(32));
+  assert.equal(await store.holdEvent(later, [dep.id], false, 10), "held");
+  assert.equal(await store.holdEvent(parked, [], true, 11), "held");
+  assert.equal(await store.holdEvent(first, [dep.id], false, 12), "held");
+  assert.deepEqual(await store.releasable(), [], "both wait for the same dependency; the parked one never releases");
+
+  await store.appendEvent(dep);
+  assert.deepEqual(
+    (await store.releasable()).map((e) => e.seq),
+    [1, 3],
+    "arrival order, not sequence order of arrival",
+  );
+  const arrivals = (await store.releasable()).map((e) => e.arrival);
+  assert.ok(arrivals[0] < arrivals[1]);
+  assert.equal((await store.waitingEvent(parked.id))?.parked, true);
+
+  await store.dropWaiting(later.id);
+  assert.deepEqual(
+    (await store.releasable()).map((e) => e.seq),
+    [3],
+  );
+});
+
+test("the waiting set honours the per-author and total limits and expires by age (#15538 waiting)", async () => {
+  const store = await seeded();
+  const limits = { perAuthor: 2, total: 3, maxAgeMs: 100 };
+  assert.equal(await store.holdEvent(waitingEvent(5, "a5".repeat(32)), [], true, 0, limits), "held");
+  assert.equal(await store.holdEvent(waitingEvent(6, "a6".repeat(32)), [], true, 50, limits), "held");
+  assert.equal(await store.holdEvent(waitingEvent(7, "a7".repeat(32)), [], true, 60, limits), "full", "per author");
+  const other = { ...waitingEvent(4, "b4".repeat(32)), author: "ee".repeat(32) };
+  assert.equal(await store.holdEvent(other, [], true, 70, limits), "held");
+  const third = { ...waitingEvent(4, "c4".repeat(32)), author: "ef".repeat(32) };
+  assert.equal(await store.holdEvent(third, [], true, 80, limits), "full", "total");
+
+  assert.deepEqual(await store.expireWaiting(120, limits.maxAgeMs), ["a5".repeat(32)]);
+  assert.equal(await store.waitingEvent("a5".repeat(32)), null);
+  assert.ok((await store.waitingEvent("a6".repeat(32))) !== null);
+  assert.equal(await store.holdEvent(third, [], true, 130, limits), "held", "expiry frees room");
+});

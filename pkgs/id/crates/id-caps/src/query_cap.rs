@@ -30,7 +30,15 @@
 //! Expiry uses the crate's existing idiom: unix seconds as `u64`, and
 //! a cap is expired at or after its `expires_at` instant (the same
 //! rule `agent_delegation` applies).
+//!
+//! Slice 2 (#18926) adds the path-set form: a [`QueryPathCap`] names
+//! a *set* of declared reads over one graph — a set of query digests
+//! under the same frontier pin and expiry — served by
+//! [`serve_path`]. Attenuation of the set form narrows membership as
+//! well as expiry: a kept digest must already be in the set, so an
+//! attenuated path cap serves strictly less than its parent.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use id_core::graph::cursor::Frontier;
@@ -114,6 +122,196 @@ impl QueryCap {
     }
 }
 
+/// An attenuable reference naming a set of graph reads: one logical
+/// graph, a set of declared queries by digest, one pinned snapshot
+/// frontier, and an expiry instant (unix seconds). The path-set form
+/// of [`QueryCap`] (slice 2, #18926): where a `QueryCap` serves
+/// exactly one named query, a `QueryPathCap` serves any of the
+/// queries in its set — and nothing outside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueryPathCap {
+    /// The one logical graph every named read may touch.
+    pub graph: LogicalGraphId,
+    /// The digests of the declared queries the cap serves
+    /// ([`Query::digest`]). Never empty: an empty path set is
+    /// refused at issuance ([`PathIssueError::EmptyPathSet`]).
+    pub query_digests: BTreeSet<[u8; 32]>,
+    /// The exact snapshot frontier the cap was issued at. A snapshot
+    /// at any other frontier is refused.
+    pub frontier_pin: Frontier,
+    /// Expiry instant, unix seconds. At or after this instant the cap
+    /// serves nothing.
+    pub expires_at: u64,
+}
+
+impl QueryPathCap {
+    /// Issue a path cap for `queries` against the graph they are
+    /// served from, pinned to `frontier_pin`, expiring at
+    /// `expires_at` (unix seconds). The digests are derived from the
+    /// queries themselves, so a cap can never name a query that was
+    /// not presented at issuance.
+    ///
+    /// # Errors
+    ///
+    /// [`PathIssueError::EmptyPathSet`] when `queries` is empty: a
+    /// cap that names no read is not a capability.
+    pub fn issue(
+        graph: LogicalGraphId,
+        queries: &[Query],
+        frontier_pin: Frontier,
+        expires_at: u64,
+    ) -> Result<Self, PathIssueError> {
+        if queries.is_empty() {
+            return Err(PathIssueError::EmptyPathSet);
+        }
+        Ok(Self {
+            graph,
+            query_digests: queries.iter().map(Query::digest).collect(),
+            frontier_pin,
+            expires_at,
+        })
+    }
+
+    /// The single-query cap as a one-member path set: same graph,
+    /// frontier pin, and expiry, with the cap's one digest as the
+    /// whole set.
+    #[must_use]
+    pub fn from_cap(cap: &QueryCap) -> Self {
+        Self {
+            graph: cap.graph,
+            query_digests: BTreeSet::from([cap.query_digest]),
+            frontier_pin: cap.frontier_pin,
+            expires_at: cap.expires_at,
+        }
+    }
+
+    /// Whether the cap has expired at `now` (unix seconds): at or
+    /// after the expiry instant it serves nothing.
+    #[must_use]
+    pub const fn is_expired(&self, now: u64) -> bool {
+        now >= self.expires_at
+    }
+
+    /// Whether the cap names `query` (by digest).
+    #[must_use]
+    pub fn names(&self, query: &Query) -> bool {
+        self.query_digests.contains(&query.digest())
+    }
+
+    /// An attenuated copy of this cap serving only the digests in
+    /// `keep`, expiring at `expires_at`. Attenuation narrows only:
+    /// every kept digest must already be in this cap's set, the kept
+    /// set must be non-empty, and the expiry may not move later. The
+    /// graph and frontier pin are identical by construction.
+    ///
+    /// # Errors
+    ///
+    /// [`PathAttenuateError::EmptySubset`] when `keep` is empty,
+    /// [`PathAttenuateError::NotInSet`] when a kept digest is not in
+    /// this cap's set, or [`PathAttenuateError::LaterExpiry`] when
+    /// `expires_at` is later than this cap's own expiry.
+    pub fn attenuate(
+        &self,
+        keep: &[[u8; 32]],
+        expires_at: u64,
+    ) -> Result<Self, PathAttenuateError> {
+        if keep.is_empty() {
+            return Err(PathAttenuateError::EmptySubset);
+        }
+        for digest in keep {
+            if !self.query_digests.contains(digest) {
+                return Err(PathAttenuateError::NotInSet { digest: *digest });
+            }
+        }
+        if expires_at > self.expires_at {
+            return Err(PathAttenuateError::LaterExpiry {
+                cap_expires_at: self.expires_at,
+                requested: expires_at,
+            });
+        }
+        Ok(Self {
+            graph: self.graph,
+            query_digests: keep.iter().copied().collect(),
+            frontier_pin: self.frontier_pin,
+            expires_at,
+        })
+    }
+
+    /// The read policy this cap presents to the engine: it may read
+    /// the cap's one graph, and no other.
+    fn policy(&self) -> CapReadPolicy {
+        CapReadPolicy { graph: self.graph }
+    }
+}
+
+/// Why a path cap was refused at issuance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathIssueError {
+    /// A path cap must name at least one query.
+    EmptyPathSet,
+}
+
+impl fmt::Display for PathIssueError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyPathSet => {
+                write!(f, "a path cap must name at least one query")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PathIssueError {}
+
+/// Why a path-cap attenuation was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathAttenuateError {
+    /// A kept digest is not in the cap's set: attenuation may not
+    /// widen the set.
+    NotInSet {
+        /// The digest that was not in the set.
+        digest: [u8; 32],
+    },
+    /// The kept set is empty: an attenuated cap must still name at
+    /// least one query.
+    EmptySubset,
+    /// An attenuated copy may not outlive the cap it derives from.
+    LaterExpiry {
+        /// The expiry of the cap being attenuated.
+        cap_expires_at: u64,
+        /// The later expiry that was requested.
+        requested: u64,
+    },
+}
+
+impl fmt::Display for PathAttenuateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotInSet { digest } => write!(
+                f,
+                "kept digest {} is not in the cap's path set",
+                digest.iter().fold(String::new(), |mut acc, byte| {
+                    use std::fmt::Write as _;
+                    let _ = write!(acc, "{byte:02x}");
+                    acc
+                })
+            ),
+            Self::EmptySubset => {
+                write!(f, "an attenuated path cap must keep at least one query")
+            }
+            Self::LaterExpiry {
+                cap_expires_at,
+                requested,
+            } => write!(
+                f,
+                "attenuated cap expires at {requested}, after the original cap's {cap_expires_at}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PathAttenuateError {}
+
 /// Why an attenuation was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttenuateError {
@@ -163,6 +361,8 @@ pub enum ServeError {
     Expired,
     /// The presented query is not the query the cap names.
     DigestMismatch,
+    /// The presented query's digest is not in the path cap's set.
+    DigestNotInSet,
     /// The snapshot is not at the frontier the cap pins.
     FrontierMismatch,
     /// The engine refused or failed the read under the cap's policy.
@@ -176,6 +376,7 @@ impl ServeError {
         match self {
             Self::Expired => "cap_expired",
             Self::DigestMismatch => "cap_digest_mismatch",
+            Self::DigestNotInSet => "cap_digest_not_in_set",
             Self::FrontierMismatch => "cap_frontier_mismatch",
             Self::Query(error) => error.class(),
         }
@@ -188,6 +389,9 @@ impl fmt::Display for ServeError {
             Self::Expired => write!(f, "query cap has expired"),
             Self::DigestMismatch => {
                 write!(f, "query is not the query the cap names")
+            }
+            Self::DigestNotInSet => {
+                write!(f, "query is not in the cap's path set")
             }
             Self::FrontierMismatch => {
                 write!(f, "snapshot is not at the frontier the cap pins")
@@ -233,6 +437,41 @@ pub fn serve(
     }
     if query.digest() != cap.query_digest {
         return Err(ServeError::DigestMismatch);
+    }
+    if snapshot.frontier() != cap.frontier_pin {
+        return Err(ServeError::FrontierMismatch);
+    }
+    Ok(run(query, snapshot, &cap.policy(), profile)?)
+}
+
+/// Serve a read under a path cap: check the cap against the
+/// presented query, snapshot, and instant, then run the engine
+/// under the cap's read policy.
+///
+/// The checks are ordered so a refusal never reaches the engine: an
+/// expired cap, a query whose digest is not in the cap's set, and a
+/// snapshot at a frontier other than the pin are each refused before
+/// [`run`] is called. Under the cap's policy the engine itself
+/// refuses any pattern naming another graph, exactly as for
+/// [`serve`].
+///
+/// # Errors
+///
+/// [`ServeError`] for an expired cap, a digest outside the set
+/// ([`ServeError::DigestNotInSet`]), a frontier mismatch, or the
+/// engine's own refusal of the read.
+pub fn serve_path(
+    cap: &QueryPathCap,
+    query: &Query,
+    snapshot: &Snapshot,
+    profile: &Profile,
+    now: u64,
+) -> Result<QueryPage, ServeError> {
+    if cap.is_expired(now) {
+        return Err(ServeError::Expired);
+    }
+    if !cap.names(query) {
+        return Err(ServeError::DigestNotInSet);
     }
     if snapshot.frontier() != cap.frontier_pin {
         return Err(ServeError::FrontierMismatch);
@@ -368,6 +607,169 @@ mod tests {
                 cap_expires_at: 1_000,
                 requested: 1_001,
             }
+        );
+    }
+
+    /// A query over `graph_id` projecting a caller-named variable:
+    /// distinct variables give distinct digests over the same graph.
+    fn query_named(graph_id: u8, name: &str) -> Query {
+        Query {
+            patterns: vec![TriplePattern {
+                graph: Some(graph(graph_id)),
+                subject: Some(TermPattern::Var(var(name))),
+                predicate: None,
+                object: None,
+            }],
+            projection: vec![var(name)],
+            limit: None,
+            cursor: None,
+        }
+    }
+
+    fn path_cap_for(
+        snapshot: &Snapshot,
+        queries: &[Query],
+        expires_at: u64,
+    ) -> QueryPathCap {
+        QueryPathCap::issue(graph(7), queries, snapshot.frontier(), expires_at).unwrap()
+    }
+
+    #[test]
+    fn path_cap_serves_exactly_its_named_queries() {
+        let snapshot = snapshot();
+        let one = query_named(7, "s");
+        let two = query_named(7, "t");
+        let cap = path_cap_for(&snapshot, &[one.clone(), two.clone()], 1_000);
+        for query in [&one, &two] {
+            let page = serve_path(&cap, query, &snapshot, &Profile::INITIAL, 500).unwrap();
+            assert_eq!(page.rows.len(), 1);
+            assert!(page.complete);
+        }
+        // A third declared query over the *same* graph is refused by
+        // membership, not by the engine: its digest is not in the set.
+        let third = query_named(7, "u");
+        let error = serve_path(&cap, &third, &snapshot, &Profile::INITIAL, 500).unwrap_err();
+        assert_eq!(error, ServeError::DigestNotInSet);
+        assert_eq!(error.class(), "cap_digest_not_in_set");
+    }
+
+    #[test]
+    fn empty_path_set_issuance_is_refused() {
+        let snapshot = snapshot();
+        assert_eq!(
+            QueryPathCap::issue(graph(7), &[], snapshot.frontier(), 1_000).unwrap_err(),
+            PathIssueError::EmptyPathSet
+        );
+    }
+
+    #[test]
+    fn path_attenuation_serves_strictly_less() {
+        let snapshot = snapshot();
+        let one = query_named(7, "s");
+        let two = query_named(7, "t");
+        let cap = path_cap_for(&snapshot, &[one.clone(), two.clone()], 1_000);
+        let narrowed = cap.attenuate(&[one.digest()], 600).unwrap();
+        assert_eq!(narrowed.query_digests, BTreeSet::from([one.digest()]));
+        assert_eq!(narrowed.graph, cap.graph);
+        assert_eq!(narrowed.frontier_pin, cap.frontier_pin);
+        // The kept query still serves inside the narrowed window…
+        assert!(serve_path(&narrowed, &one, &snapshot, &Profile::INITIAL, 500).is_ok());
+        // …the dropped query is refused by membership…
+        assert_eq!(
+            serve_path(&narrowed, &two, &snapshot, &Profile::INITIAL, 500).unwrap_err(),
+            ServeError::DigestNotInSet
+        );
+        // …and the earlier expiry binds where the original still serves.
+        assert_eq!(
+            serve_path(&narrowed, &one, &snapshot, &Profile::INITIAL, 600).unwrap_err(),
+            ServeError::Expired
+        );
+        assert!(serve_path(&cap, &one, &snapshot, &Profile::INITIAL, 600).is_ok());
+    }
+
+    #[test]
+    fn widening_path_attenuations_are_refused() {
+        let snapshot = snapshot();
+        let one = query_named(7, "s");
+        let cap = path_cap_for(&snapshot, &[one.clone()], 1_000);
+        // A foreign digest widens the set.
+        let foreign = query_named(7, "t").digest();
+        assert_eq!(
+            cap.attenuate(&[foreign], 500).unwrap_err(),
+            PathAttenuateError::NotInSet { digest: foreign }
+        );
+        // An empty keep names no read at all.
+        assert_eq!(
+            cap.attenuate(&[], 500).unwrap_err(),
+            PathAttenuateError::EmptySubset
+        );
+        // A later expiry widens the term.
+        assert_eq!(
+            cap.attenuate(&[one.digest()], 1_001).unwrap_err(),
+            PathAttenuateError::LaterExpiry {
+                cap_expires_at: 1_000,
+                requested: 1_001,
+            }
+        );
+    }
+
+    #[test]
+    fn path_checks_fire_before_the_engine() {
+        let snapshot = snapshot();
+        let one = query_named(7, "s");
+        let cap = path_cap_for(&snapshot, &[one.clone()], 1_000);
+        // A snapshot at another frontier, built by pinning the cap
+        // elsewhere: every refusal below must precede the engine.
+        let mut wrong_frontier = cap.clone();
+        wrong_frontier.frontier_pin = Frontier([9; 32]);
+        // Expired beats frontier.
+        assert_eq!(
+            serve_path(&wrong_frontier, &one, &snapshot, &Profile::INITIAL, 1_000)
+                .unwrap_err(),
+            ServeError::Expired
+        );
+        // Membership beats frontier.
+        let outsider = query_named(7, "t");
+        assert_eq!(
+            serve_path(&wrong_frontier, &outsider, &snapshot, &Profile::INITIAL, 500)
+                .unwrap_err(),
+            ServeError::DigestNotInSet
+        );
+        // Frontier is checked last of the three.
+        assert_eq!(
+            serve_path(&wrong_frontier, &one, &snapshot, &Profile::INITIAL, 500)
+                .unwrap_err(),
+            ServeError::FrontierMismatch
+        );
+        // And an expired cap refuses even a query the engine itself
+        // would refuse (it names graph 8 under a graph-7 cap): the
+        // engine is never reached, so the answer is Expired, not a
+        // Query error.
+        let engine_refused = query_for(8);
+        let expired = path_cap_for(&snapshot, &[engine_refused.clone()], 1_000);
+        assert_eq!(
+            serve_path(&expired, &engine_refused, &snapshot, &Profile::INITIAL, 1_000)
+                .unwrap_err(),
+            ServeError::Expired
+        );
+    }
+
+    #[test]
+    fn from_cap_serves_its_one_query() {
+        let snapshot = snapshot();
+        let query = query_for(7);
+        let single = cap_for(&snapshot, &query, 1_000);
+        let path = QueryPathCap::from_cap(&single);
+        assert_eq!(path.graph, single.graph);
+        assert_eq!(path.frontier_pin, single.frontier_pin);
+        assert_eq!(path.expires_at, single.expires_at);
+        assert_eq!(path.query_digests, BTreeSet::from([query.digest()]));
+        let page = serve_path(&path, &query, &snapshot, &Profile::INITIAL, 500).unwrap();
+        assert_eq!(page.rows.len(), 1);
+        let other = query_named(7, "t");
+        assert_eq!(
+            serve_path(&path, &other, &snapshot, &Profile::INITIAL, 500).unwrap_err(),
+            ServeError::DigestNotInSet
         );
     }
 
