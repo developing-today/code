@@ -428,6 +428,141 @@ impl<R: ReplicaHandle> PipelineTransport for ReplicaTransport<R> {
     }
 }
 
+// ------------------------------------------- production sync connector --
+
+/// One atlas [`Value`] as the sync SDK's value (#11213 item 3(a)): the
+/// two enums carry the same five shapes, so the conversion is total.
+#[cfg(feature = "replica-sync")]
+fn turso_value(v: &Value) -> turso::Value {
+    match v {
+        Value::Null => turso::Value::Null,
+        Value::Integer(i) => turso::Value::Integer(*i),
+        Value::Float(f) => turso::Value::Real(*f),
+        Value::Text(s) => turso::Value::Text(s.clone()),
+        Value::Blob(b) => turso::Value::Blob(b.clone()),
+    }
+}
+
+/// One sync-SDK value back as an atlas [`Value`] (#11213 item 3(a)).
+#[cfg(feature = "replica-sync")]
+fn atlas_value(v: turso::Value) -> Value {
+    match v {
+        turso::Value::Null => Value::Null,
+        turso::Value::Integer(i) => Value::Integer(i),
+        turso::Value::Real(f) => Value::Float(f),
+        turso::Value::Text(s) => Value::Text(s),
+        turso::Value::Blob(b) => Value::Blob(b),
+    }
+}
+
+/// The production [`ReplicaConnector`] (#11213 item 3(a)): the Turso
+/// sync SDK behind the `replica-sync` feature, pinned exactly as the
+/// stage-1 harness measured it (`turso = "=0.8.4"`, `features =
+/// ["sync"]`; scripts/atlas-replica-stage1). The SDK is async and the
+/// seam is sync, so the handle owns a tokio runtime and `block_on`s
+/// every call — the same shape stage 1's `main` used. The replica is
+/// only ever opened through the SDK: a synced database's file must
+/// not be inspected with SQLite or rusqlite (stage-1's warning), so
+/// `query` runs on the SDK connection, never on the file.
+#[cfg(feature = "replica-sync")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TursoReplicaConnector;
+
+#[cfg(feature = "replica-sync")]
+impl ReplicaConnector for TursoReplicaConnector {
+    type Replica = TursoReplica;
+
+    fn open(&self, target: &ReplicaTarget, token: &str) -> Result<TursoReplica> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| {
+                Error::backend(format!("replica {}: runtime: {e}", target.database))
+            })?;
+        let database = runtime.block_on(async {
+            let db = turso::sync::Builder::new_remote(target.local_path.to_string_lossy())
+                .with_remote_url(target.remote_url.clone())
+                .with_auth_token(token.to_string())
+                .with_client_name("atlas-core-replica")
+                .build()
+                .await
+                .map_err(|e| {
+                    Error::backend(format!("replica {}: open: {e}", target.database))
+                })?;
+            let connection = db.connect().await.map_err(|e| {
+                Error::backend(format!("replica {}: connect: {e}", target.database))
+            })?;
+            Ok::<_, Error>((db, connection))
+        })?;
+        Ok(TursoReplica {
+            database_name: target.database.clone(),
+            runtime,
+            database: database.0,
+            connection: database.1,
+        })
+    }
+}
+
+/// An open production replica: the sync SDK database and one
+/// connection to it, driven through the handle's owned runtime.
+#[cfg(feature = "replica-sync")]
+pub struct TursoReplica {
+    database_name: String,
+    runtime: tokio::runtime::Runtime,
+    database: turso::sync::Database,
+    connection: turso::Connection,
+}
+
+#[cfg(feature = "replica-sync")]
+impl ReplicaHandle for TursoReplica {
+    fn pull(&mut self) -> Result<bool> {
+        let name = self.database_name.clone();
+        self.runtime.block_on(async {
+            self.database
+                .pull()
+                .await
+                .map_err(|e| Error::backend(format!("replica {name}: pull: {e}")))
+        })
+    }
+
+    fn query(&mut self, stmt: &Stmt) -> Result<Vec<Row>> {
+        let name = self.database_name.clone();
+        let sql = stmt.sql.clone();
+        let params: Vec<turso::Value> = stmt.args.iter().map(turso_value).collect();
+        self.runtime.block_on(async {
+            let mut statement = self
+                .connection
+                .prepare(&sql)
+                .await
+                .map_err(|e| Error::backend(format!("replica {name}: prepare: {e}")))?;
+            let mut rows = statement
+                .query(params)
+                .await
+                .map_err(|e| Error::backend(format!("replica {name}: query: {e}")))?;
+            let count = rows.column_count();
+            let mut out = Vec::new();
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(|e| Error::backend(format!("replica {name}: row: {e}")))?
+            {
+                let mut cols = Vec::with_capacity(count.max(0) as usize);
+                for idx in 0..count {
+                    let value = row.get_value(idx).map_err(|e| {
+                        Error::backend(format!("replica {name}: value: {e}"))
+                    })?;
+                    cols.push((
+                        rows.column_name(idx).unwrap_or_default().to_string(),
+                        atlas_value(value),
+                    ));
+                }
+                out.push(Row::new(cols));
+            }
+            Ok(out)
+        })
+    }
+}
+
 // ------------------------------------------------------------- token ----
 
 fn home() -> PathBuf {
@@ -1387,5 +1522,46 @@ mod tests {
         assert_eq!(be.manifest, builtin_manifest());
         assert!(be.manifest_source.contains("rejected"));
         assert_eq!(be.notes().len(), 1);
+    }
+
+    /// #11213 item 3(a): the value conversions are total and
+    /// round-trip every atlas shape through the SDK's value enum —
+    /// the seam-level oracle for the production connector (the
+    /// live-engine test is item 4, laptop-gated).
+    #[cfg(feature = "replica-sync")]
+    #[test]
+    fn replica_sync_values_round_trip() {
+        let shapes = [
+            Value::Null,
+            Value::Integer(-42),
+            Value::Float(2.5),
+            Value::Text("shard".to_string()),
+            Value::Blob(vec![0u8, 1, 255]),
+        ];
+        for shape in shapes {
+            assert_eq!(atlas_value(turso_value(&shape)), shape);
+        }
+    }
+
+    /// #11213 item 3(a): opening a production replica against a
+    /// remote that cannot be reached fails with a backend error, not
+    /// a panic — the connector's failure shape at the seam. The URL
+    /// names the reserved `.invalid` TLD, so no real shard is touched.
+    #[cfg(feature = "replica-sync")]
+    #[test]
+    fn replica_sync_open_refuses_an_unreachable_remote() {
+        let target = ReplicaTarget {
+            tier: Tier::Public,
+            database: "public_all_0".to_string(),
+            remote_url: "https://public_all_0.invalid".to_string(),
+            local_path: std::env::temp_dir()
+                .join(format!("atlas-replica-sync-{}-x.db", std::process::id())),
+        };
+        let connector = TursoReplicaConnector;
+        let err = connector
+            .open(&target, "token")
+            .err()
+            .expect("unreachable remote must refuse");
+        assert!(err.to_string().contains("replica"), "{err}");
     }
 }
