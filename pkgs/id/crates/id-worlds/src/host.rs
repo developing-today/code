@@ -1820,6 +1820,27 @@ async fn restore_export_dir(
             manifest.world
         );
     }
+    // The deletion refusal (#18856 contract §3.4): a world deleted
+    // everywhere leaves a tombstone in this root's drill record, and
+    // an export at or below the tombstone's head must not resurrect
+    // it. Both restore paths — the direct import and the running
+    // host's control handler — converge here, so the check lives
+    // here, at the host layer that knows the root; `import_world`
+    // itself stays root-agnostic (a drill's scratch restore sits
+    // outside every data root and is never refused).
+    if let Some(tombstone) =
+        crate::host_drill::tombstone_refusal(root, &manifest.world, manifest.entries)?
+    {
+        bail!(
+            "world {:?} was deleted from this data root at journal head {} \
+             (tombstone recorded at {}); this export covers head {} and restoring \
+             it would undo the deletion",
+            manifest.world,
+            tombstone.journal_head,
+            tombstone.at_secs,
+            manifest.entries
+        );
+    }
     import_world_from_file(path, &root.join(&manifest.world), pinned_source).await
 }
 
@@ -1830,8 +1851,10 @@ async fn restore_export_dir(
 /// # Errors
 ///
 /// Fails for a world name that cannot be a directory, a world the host
-/// file already records, an existing world directory, and as
-/// [`import_world_from_file`]; the host file is unchanged then.
+/// file already records, an existing world directory, a world whose
+/// deletion tombstone in this root covers the export's head (#18856
+/// contract §3.4), and as [`import_world_from_file`]; the host file is
+/// unchanged then.
 pub async fn import_into_root(
     root: &Path,
     path: &Path,
