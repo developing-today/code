@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { BRIDGE_SCHEMA, BridgeStore } from "../src/bridge-store.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 import { rehomeEventLog, RehomeError } from "../src/d1-rehome.ts";
+import { exportSetsToWire, produceTwoSourceExport } from "../src/export.ts";
 import { DRAIN_RETENTION_MS, DrainError, drainDueAt, drainRehomedEventLog } from "../src/d1-drain.ts";
 import { importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
@@ -278,4 +279,49 @@ test("the drain refuses when the DO holds an event D1 lacks", async () => {
     (e: unknown) => e instanceof DrainError && e.code === "drain_target_missing",
   );
   assert.deepEqual(src.store.canonical(), shape);
+});
+
+// #15538: "Make export two-source: events from tenant D1, KV/meta from
+// the DO, both watermarks stamped." After a rehome the D1 store is the
+// event source, and it yields exactly the sets the DO would have.
+test("after a rehome, export reads its events from D1 and stamps both watermarks", async () => {
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  const noBlobs = async () => null;
+  const fromDo = await produceTwoSourceExport(
+    { residency: "do", appliedEvents: () => src.store.appliedEvents() },
+    7,
+    [],
+    noBlobs,
+  );
+  const fromD1 = await produceTwoSourceExport(
+    { residency: "d1", appliedEvents: () => d1.appliedEvents() },
+    7,
+    [],
+    noBlobs,
+  );
+  const { watermarks: doMarks, ...doSets } = fromDo;
+  const { watermarks: d1Marks, ...d1Sets } = fromD1;
+  assert.deepEqual(exportSetsToWire(d1Sets), exportSetsToWire(doSets), "the same sets from either store");
+  assert.ok(d1Sets.object_count > 0);
+  assert.deepEqual(d1Marks, { events: { residency: "d1", watermark: d1Sets.object_count }, state: 7 });
+  assert.deepEqual(doMarks.events, { residency: "do", watermark: doSets.object_count });
+
+  // The DO drained after the interval still exports completely: the
+  // events come from D1, and the DO keeps no copy to fall back on.
+  await drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS);
+  const afterDrain = await produceTwoSourceExport(
+    { residency: "d1", appliedEvents: () => d1.appliedEvents() },
+    8,
+    [],
+    noBlobs,
+  );
+  assert.equal(afterDrain.objects_digest, d1Sets.objects_digest);
+  assert.deepEqual(src.store.appliedEvents(), []);
+
+  await assert.rejects(
+    () => produceTwoSourceExport({ residency: "d1", appliedEvents: () => d1.appliedEvents() }, -1, [], noBlobs),
+    /state watermark/,
+  );
 });
