@@ -38,7 +38,7 @@ jobs:
           cache-dependency-path: pkgs/atlas-search/worker/package-lock.json
 
       - name: Install pinned Worker tools
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Typecheck and test the Atlas Worker
         run: npm run typecheck && npm test
@@ -47,8 +47,8 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          node pkgs/atlas-search/worker/scripts/release-contract.test.mjs
-          node pkgs/atlas-search/worker/scripts/record-deploy.test.mjs
+          node pkgs/atlas-search/worker/scripts/release-contract.check.mjs
+          node pkgs/atlas-search/worker/scripts/record-deploy.check.mjs
           python3 scripts/tests/test_atlas_search_auto_release.py
           python3 scripts/tests/test_cf_worker_version_release.py
 
