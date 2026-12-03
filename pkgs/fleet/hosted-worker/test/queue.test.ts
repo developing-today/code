@@ -128,10 +128,6 @@ test("validator accepts a well-formed packet and refuses malformed ones with the
     ),
   );
 
-  const offScale = fixPacket(4242, {}, { priority: 15 });
-  const priErrors = (await verb(store, nativeEnv(), "validate", { packet: offScale }))["errors"] as string[];
-  assert.ok(priErrors.includes("packet.priority: 15 is not on the design scale [10, 20, 30, 40, 50, 70, 90]"));
-
   const farFuture = fixPacket(4242, {}, { not_before: "2030-01-01T00:00:00Z" });
   const nbErrors = (await verb(store, nativeEnv(), "validate", { packet: farFuture }))["errors"] as string[];
   assert.ok(nbErrors.some((e) => e.includes("more than 366 days in the future")));
@@ -139,6 +135,22 @@ test("validator accepts a well-formed packet and refuses malformed ones with the
   const badDate = fixPacket(4242, {}, { not_before: "2026-02-30T00:00:00Z" });
   const dateErrors = (await verb(store, nativeEnv(), "validate", { packet: badDate }))["errors"] as string[];
   assert.ok(dateErrors.some((e) => e.includes("is not a valid RFC 3339 timestamp")));
+});
+
+test("validator accepts every priority integer from 1 through 999 and rejects the adjacent out-of-range values", () => {
+  // Oracle: the #19177 free-integer contract; every in-range value is
+  // accepted unchanged, while 0 and 1000 are outside the range.
+  for (let priority = 1; priority <= 999; priority += 1) {
+    const [errors] = validatePacket(fixPacket(4242, {}, { priority }), T0);
+    assert.deepEqual(errors, [], `priority ${priority}`);
+  }
+  for (const priority of [0, 1000]) {
+    const [errors] = validatePacket(fixPacket(4242, {}, { priority }), T0);
+    assert.ok(
+      errors.includes(`packet.priority: ${priority} is out of range (integer 1..=999)`),
+      `priority ${priority}: ${errors.join("; ")}`,
+    );
+  }
 });
 
 test("prompt validator accepts canonical IDs and rejects missing, malformed, or mismatched identities", () => {
@@ -353,6 +365,13 @@ test("label enrichment mirrors the issue's labels and the band re-prioritises", 
   assert.deepEqual((row["payload"] as JsonObject)["labels"], ["next-up", "area/fleet"]);
   // The next-up band (25) outranks the packet's stated 30.
   assert.equal(row["priority"], 25);
+});
+
+test("label enrichment preserves the expedite band at priority 15", async () => {
+  const { store } = setup();
+  store.seedMirrorLabels("developing-today/code", 4242, ["expedite"]);
+  const res = await enqueue(store, hostedEnv(), fixPacket(4242, {}, { priority: 40 }));
+  assert.equal((res["row"] as JsonObject)["priority"], 15);
 });
 
 // ---------------------------------------------------------------------------
@@ -1861,7 +1880,30 @@ test("reprioritize: change lands with marks, sync intent and pending flag (#1827
   assert.equal(ev[0]!.detail["reason"], "expedite it");
 });
 
-test("reprioritize: no-op, queue-only sync note, profile and terminal refusals (#18274)", async () => {
+test("reprioritize accepts every integer 1 through 999 unchanged and rejects 0 and 1000", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7800));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  // Keep this fixture queue-only so the full invariant loop tests the
+  // resolver without producing 999 unrelated GitHub sync intents.
+  await store.updateTask(id, { payload: { schema: "repo-task/v1" } });
+
+  for (let priority = 1; priority <= 999; priority += 1) {
+    const res = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority });
+    assert.equal(res["ok"], true, `priority ${priority}: ${JSON.stringify(res)}`);
+    assert.equal((res["row"] as JsonObject)["priority"], priority, `priority ${priority}`);
+  }
+  for (const priority of [0, 1000]) {
+    const res = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority });
+    assert.equal(res["ok"], false);
+    assert.equal(
+      res["error"],
+      `priority: ${priority} is out of range (priority must be an integer between 1 and 999)`,
+    );
+  }
+});
+
+test("reprioritize: no-op, queue-only sync note, invalid-type and terminal refusals (#18274)", async () => {
   const { store } = setup();
   const enq = await enqueue(store, nativeEnv(), fixPacket(7802));
   const id = (enq["row"] as JsonObject)["id"] as number;
@@ -1870,18 +1912,9 @@ test("reprioritize: no-op, queue-only sync note, profile and terminal refusals (
   assert.equal((await store.eventsForTask(id)).filter((e) => e.kind === "reprioritized").length, 0);
   assert.equal(store.reprioritizeSyncRows().length, 0);
 
-  const offProfile = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: 42 });
-  assert.equal(offProfile["ok"], false);
-  assert.ok(
-    String(offProfile["error"]).includes("42 is not on the fleet.queue v1 profile"),
-    String(offProfile["error"]),
-  );
   const notNumeric = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: "high" });
   assert.equal(notNumeric["ok"], false);
-  assert.ok(
-    String(notNumeric["error"]).includes("must be an integer on the fleet.queue v1 profile"),
-    String(notNumeric["error"]),
-  );
+  assert.equal(String(notNumeric["error"]), "priority: must be an integer between 1 and 999");
   const asString = await verb(store, hostedEnv(), "reprioritize", { task_id: id, priority: "20" });
   assert.equal(asString["ok"], true, JSON.stringify(asString));
   assert.equal((asString["row"] as JsonObject)["priority"], 20);
