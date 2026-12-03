@@ -49,7 +49,11 @@ declared by explicit `[[bin]]` sections in their `Cargo.toml`
 (`id-bevy-presenter`, `id-import-atproto`).
 
 - **The CLI** (`id`, from the root package). 40 top-level commands and
-  158 leaf commands with 213 distinct long flags (recounted 2026-12-03).
+  158 leaf commands with 230 distinct long flags (recounted 2026-12-03;
+  the flag count by a balanced scan of every `#[arg(... long ...)]`
+  field in `crates/id-cli/src/cli/*.rs`, test modules excluded: an
+  explicit `long =` name wins, other fields are kebab-cased; visible
+  aliases and clap's automatic `--help` are not counted).
   `id serve` is the only command that hosts: blobs, optionally a world,
   and optionally the web UI. Every other command is a client or a local
   operation. Running `id` with no subcommand starts the REPL.
