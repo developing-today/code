@@ -72,6 +72,7 @@ pub mod port_adapter;
 pub mod range;
 pub mod read_authority;
 pub mod recommendation_object;
+pub mod recommendation_store;
 pub mod reference_generation;
 pub mod related_links;
 pub mod search;
