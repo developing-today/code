@@ -584,10 +584,20 @@ impl GuestBurnPermit {
         self.budget.yield_turn(&self.key, &self.account, fuel)
     }
 
-    /// Yield only after the call spent at least `minimum_fuel` since
-    /// its prior turn boundary. Short calls can finish without paying
-    /// a queue round trip; long calls still offer their permit back.
-    pub fn yield_turn_after_fuel(&mut self, fuel_spent: u64, minimum_fuel: u64) -> bool {
+    /// Let a call reach `initial_fuel` before its first turn transfer,
+    /// then use `turn_fuel` between later transfers. Short calls can
+    /// finish without queue round trips; long calls still share turns.
+    pub fn yield_turn_after_fuel(
+        &mut self,
+        fuel_spent: u64,
+        initial_fuel: u64,
+        turn_fuel: u64,
+    ) -> bool {
+        let minimum_fuel = if self.charged == 0 {
+            initial_fuel
+        } else {
+            turn_fuel
+        };
         if fuel_spent.saturating_sub(self.charged) < minimum_fuel {
             return false;
         }
@@ -737,15 +747,19 @@ mod tests {
     }
 
     #[test]
-    fn guest_burn_yield_waits_for_the_minimum_fuel_slice() {
+    fn guest_burn_yield_uses_a_warmup_then_short_turns() {
         let budget = Arc::new(GuestBurnBudget::new(1));
-        let mut permit = budget.acquire("spinner", 1_000);
-        assert!(!permit.yield_turn_after_fuel(199, 200));
+        let mut permit = budget.acquire("spinner", 10_000);
+        assert!(!permit.yield_turn_after_fuel(2_499, 2_500, 250));
         assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 0);
-        assert!(!permit.yield_turn_after_fuel(200, 200));
-        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 200);
-        permit.settle(250);
-        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 250);
+        assert!(!permit.yield_turn_after_fuel(2_500, 2_500, 250));
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 2_500);
+        assert!(!permit.yield_turn_after_fuel(2_749, 2_500, 250));
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 2_500);
+        assert!(!permit.yield_turn_after_fuel(2_750, 2_500, 250));
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 2_750);
+        permit.settle(3_000);
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 3_000);
     }
 
     #[test]
@@ -761,7 +775,7 @@ mod tests {
         });
         wait_until(|| budget.waiting() == 1);
         let spinner = thread::spawn(move || {
-            let gave_way = spinner.yield_turn_after_fuel(5_000, 5_000);
+            let gave_way = spinner.yield_turn_after_fuel(5_000, 5_000, 250);
             spinner.settle(9_000);
             gave_way
         });

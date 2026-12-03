@@ -181,9 +181,10 @@ fn sandbox_engine() -> Result<Engine> {
 
 /// The burn scheduler's epoch-check interval (#15577). Long guest
 /// calls reach the fuel-slice check at least this often; short calls
-/// below `MIN_GUEST_YIELD_FUEL` finish without a permit queue round trip.
-const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_micros(125);
-const MIN_GUEST_YIELD_FUEL: u64 = 2_500_000;
+/// below `INITIAL_GUEST_YIELD_FUEL` finish without a permit queue round trip.
+const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_micros(250);
+const INITIAL_GUEST_YIELD_FUEL: u64 = 2_500_000;
+const GUEST_YIELD_FUEL_PER_TURN: u64 = 250_000;
 
 /// Advance the epoch of `engine`, and of every other live sandbox
 /// engine, once per [`GUEST_QUANTUM`], from one background thread
@@ -239,7 +240,11 @@ fn arm_quanta<T: Send + 'static>(store: &mut Store<T>, turn: GuestTurn, fuel_lim
     store.epoch_deadline_callback(move |context| {
         if let Some(permit) = lock_turn(&turn).as_mut() {
             let spent = fuel_limit.saturating_sub(context.get_fuel().unwrap_or(fuel_limit));
-            permit.yield_turn_after_fuel(spent, MIN_GUEST_YIELD_FUEL);
+            permit.yield_turn_after_fuel(
+                spent,
+                INITIAL_GUEST_YIELD_FUEL,
+                GUEST_YIELD_FUEL_PER_TURN,
+            );
         }
         Ok(wasmtime::UpdateDeadline::Continue(1))
     });
