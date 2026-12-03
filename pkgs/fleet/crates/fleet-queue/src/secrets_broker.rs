@@ -1896,6 +1896,7 @@ mod tests {
         let mut root_params = CertificateParams::new(vec!["fleet-test-root".into()]).unwrap();
         root_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let root = root_params.self_signed(&root_key).unwrap();
+        let issuer = rcgen::Issuer::new(root_params, &root_key);
 
         let client_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let mut client_params =
@@ -1906,7 +1907,7 @@ mod tests {
             "100.99.113.50".parse::<IpAddr>().unwrap(),
         ));
         let client_leaf = client_params
-            .signed_by(&client_key, &root)
+            .signed_by(&client_key, &issuer)
             .unwrap();
         let client_chain_pem = format!("{}{}", client_leaf.pem(), root.pem());
         let expected_fingerprint: [u8; 32] = Sha256::digest(client_leaf.der().as_ref()).into();
