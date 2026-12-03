@@ -23,9 +23,16 @@ function annotation(id: string, body = "Decision recorded"): RoadmapAnnotation {
 function memoryRemote(rows: RoadmapAnnotation[], aliases: Record<string, string> = {}) {
   const writes: string[] = [];
   const remote: RoadmapAnnotationsRemote = {
-    async loadAll() { return [...rows]; },
-    async loadAliases() { return { ...aliases }; },
-    async insertAnnotations(additions) { writes.push("annotations"); rows.push(...additions); },
+    async loadAll() {
+      return [...rows];
+    },
+    async loadAliases() {
+      return { ...aliases };
+    },
+    async insertAnnotations(additions) {
+      writes.push("annotations");
+      rows.push(...additions);
+    },
     async insertAliases(additions) {
       writes.push("aliases");
       for (const row of additions) aliases[row.aliasRef] = row.stableRef;
@@ -45,15 +52,23 @@ describe("agg_roadmap_annotations backfill", () => {
     );
 
     expect(report).toMatchObject({
-      mode: "dry-run", sourceCount: 2, sourceAliasCount: 2, alreadyPresent: 1,
-      aliasesAlreadyPresent: 1, imported: 1, aliasesImported: 1, verified: false,
+      mode: "dry-run",
+      sourceCount: 2,
+      sourceAliasCount: 2,
+      alreadyPresent: 1,
+      aliasesAlreadyPresent: 1,
+      imported: 1,
+      aliasesImported: 1,
+      verified: false,
     });
     expect(remoteState.writes).toEqual([]);
     expect(remoteState.rows.map(({ id }) => id)).toEqual(["remote-only"]);
   });
 
   test("writes nothing if any annotation ID or alias has different content", async () => {
-    const remoteState = memoryRemote([annotation("same", "remote body")], { "grist:doc/Roadmap/1": "canonical:remote" });
+    const remoteState = memoryRemote([annotation("same", "remote body")], {
+      "grist:doc/Roadmap/1": "canonical:remote",
+    });
     const report = await backfillRoadmapAnnotationsToRemote(
       [annotation("new"), annotation("same", "file body")],
       { "grist:doc/Roadmap/1": "canonical:file", "grist:doc/Roadmap/2": "canonical:2" },
@@ -77,7 +92,14 @@ describe("agg_roadmap_annotations backfill", () => {
       true,
     );
 
-    expect(report).toMatchObject({ mode: "apply", alreadyPresent: 1, aliasesAlreadyPresent: 1, imported: 1, aliasesImported: 1, verified: true });
+    expect(report).toMatchObject({
+      mode: "apply",
+      alreadyPresent: 1,
+      aliasesAlreadyPresent: 1,
+      imported: 1,
+      aliasesImported: 1,
+      verified: true,
+    });
     expect(remoteState.rows.map(({ id }) => id).sort()).toEqual(["already", "new"]);
     expect(remoteState.aliases).toEqual({
       "grist:doc/Roadmap/1": "canonical:1",
@@ -86,15 +108,28 @@ describe("agg_roadmap_annotations backfill", () => {
   });
 
   test("rejects duplicate annotation IDs and invalid alias refs before planning", () => {
-    expect(() => parseRoadmapAnnotationsBackfillFile({ version: 1, annotations: [annotation("same"), annotation("same")], aliases: {} }))
-      .toThrow(/duplicate annotation id/);
-    expect(() => parseRoadmapAnnotationsBackfillFile({ version: 1, annotations: [], aliases: { "": "canonical:1" } }))
-      .toThrow(/invalid alias/);
-    expect(parseRoadmapAnnotationsBackfillFile({
-      version: 1,
-      annotations: [{ ...annotation("session-author"), author: { kind: "agent", id: "fixture", label: "Fixture", sessionId: "session-1" } }],
-      aliases: {},
-    }).annotations[0]?.author.sessionId).toBe("session-1");
+    expect(() =>
+      parseRoadmapAnnotationsBackfillFile({
+        version: 1,
+        annotations: [annotation("same"), annotation("same")],
+        aliases: {},
+      }),
+    ).toThrow(/duplicate annotation id/);
+    expect(() =>
+      parseRoadmapAnnotationsBackfillFile({ version: 1, annotations: [], aliases: { "": "canonical:1" } }),
+    ).toThrow(/invalid alias/);
+    expect(
+      parseRoadmapAnnotationsBackfillFile({
+        version: 1,
+        annotations: [
+          {
+            ...annotation("session-author"),
+            author: { kind: "agent", id: "fixture", label: "Fixture", sessionId: "session-1" },
+          },
+        ],
+        aliases: {},
+      }).annotations[0]?.author.sessionId,
+    ).toBe("session-1");
   });
 
   test("Turso adapter reads the row contract and uses immutable conflict handling", async () => {
@@ -104,22 +139,30 @@ describe("agg_roadmap_annotations backfill", () => {
       async query<T>(sql: string): Promise<T[]> {
         statements.push(sql);
         if (sql.startsWith("select id, stable_ref")) {
-          return [{
-            id: "row-1", stable_ref: "canonical:1", kind: "decision", annotation_date: "2026-11-30",
-            author: { kind: "agent", id: "fixture", label: "Fixture" }, body: "Decision recorded",
-            created_at: "2026-11-30T12:00:00.000Z",
-          }] as T[];
+          return [
+            {
+              id: "row-1",
+              stable_ref: "canonical:1",
+              kind: "decision",
+              annotation_date: "2026-11-30",
+              author: { kind: "agent", id: "fixture", label: "Fixture" },
+              body: "Decision recorded",
+              created_at: "2026-11-30T12:00:00.000Z",
+            },
+          ] as T[];
         }
         if (sql.startsWith("select alias_ref")) return [{ alias_ref: "old:1", stable_ref: "canonical:1" }] as T[];
         return [];
       },
     };
     const remote = createTursoRoadmapAnnotationsRemote(async () => client);
-    expect(await remote.loadAll()).toEqual([{
-      ...annotation("row-1"),
-      stableRef: "canonical:1",
-      author: { kind: "agent", id: "fixture", label: "Fixture" },
-    }]);
+    expect(await remote.loadAll()).toEqual([
+      {
+        ...annotation("row-1"),
+        stableRef: "canonical:1",
+        author: { kind: "agent", id: "fixture", label: "Fixture" },
+      },
+    ]);
     expect(await remote.loadAliases()).toEqual({ "old:1": "canonical:1" });
     await remote.insertAnnotations([{ ...annotation("row-2"), body: "Bob's decision" }]);
     await remote.insertAliases([{ aliasRef: "old:2", stableRef: "canonical:2" }]);

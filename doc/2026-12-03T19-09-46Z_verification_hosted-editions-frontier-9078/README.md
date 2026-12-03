@@ -16,44 +16,44 @@ The design roster is unchanged in shape — **9 native children, 7 closed / 2 op
 
 ## Evidence table 1 — the 9 native design children of #9078, read live this slice
 
-| Child | State | Status / queue labels | Updated (UTC) | Comments |
-|---|---|---|---|---|
-| #9079 PM service, Workers edition (design) | open | status/in-review | 2026-12-03T06:42:19Z | 17 |
-| #9080 ID service, Workers edition (design) | closed | status/blocked, queue/blocked | 2026-11-26T08:29:36Z | 78 |
-| #9081 fleet tool, Workers/TS equivalent (design) | closed | status/done, status/parked, queue/parked | 2026-11-24T07:34:42Z | 54 |
-| #9082 store abstraction (design) | closed | status/done, status/triaged | 2026-11-23T20:53:40Z | 11 |
-| #9083 tenancy architecture (design) | closed | status/done | 2026-11-23T03:07:15Z | 9 |
-| #9084 media/data plane (design) | closed | status/in-review, queue/parked | 2026-11-30T05:13:03Z | 21 |
-| #9085 fleet tool v2 in TypeScript (design) | closed | status/in-review, status/triaged | 2026-11-27T08:17:32Z | 16 |
-| #9086 SSO relying-party integration (design) | open | status/triaged | 2026-12-02T20:04:43Z | 17 |
-| #9087 self-hosted tier (design) | closed | status/done | 2026-11-22T14:58:53Z | 6 |
+| Child                                            | State  | Status / queue labels                    | Updated (UTC)        | Comments |
+| ------------------------------------------------ | ------ | ---------------------------------------- | -------------------- | -------- |
+| #9079 PM service, Workers edition (design)       | open   | status/in-review                         | 2026-12-03T06:42:19Z | 17       |
+| #9080 ID service, Workers edition (design)       | closed | status/blocked, queue/blocked            | 2026-11-26T08:29:36Z | 78       |
+| #9081 fleet tool, Workers/TS equivalent (design) | closed | status/done, status/parked, queue/parked | 2026-11-24T07:34:42Z | 54       |
+| #9082 store abstraction (design)                 | closed | status/done, status/triaged              | 2026-11-23T20:53:40Z | 11       |
+| #9083 tenancy architecture (design)              | closed | status/done                              | 2026-11-23T03:07:15Z | 9        |
+| #9084 media/data plane (design)                  | closed | status/in-review, queue/parked           | 2026-11-30T05:13:03Z | 21       |
+| #9085 fleet tool v2 in TypeScript (design)       | closed | status/in-review, status/triaged         | 2026-11-27T08:17:32Z | 16       |
+| #9086 SSO relying-party integration (design)     | open   | status/triaged                           | 2026-12-02T20:04:43Z | 17       |
+| #9087 self-hosted tier (design)                  | closed | status/done                              | 2026-11-22T14:58:53Z | 6        |
 
 Plus this slice (#19340), added as a native sub-issue by this lane: roster 10 at record time.
 
 ## Evidence table 2 — #9079's 8 native implementation children
 
-| Child | State | Updated (UTC) | Comments |
-|---|---|---|---|
-| #12825 tenant store schema + migrations | closed (status/done) | 2026-11-24T00:25:57Z | 3 |
-| #12826 hosted collector | closed (status/done) | 2026-11-24T13:13:26Z | 3 |
-| #12828 hosted read API parity | closed (status/done) | 2026-11-24T13:13:47Z | 5 |
-| #12829 Workers dashboard surfaces | closed | 2026-12-01T20:10:15Z | 14 |
-| #12830 BoardDO live board state | closed (status/done) | 2026-11-26T22:37:09Z | 14 |
-| #12831 ReconcileDO + writer-of-record lease | open (status/needs-triage) | 2026-12-03T07:31:30Z | 16 |
-| #12832 hosted PM identity wiring | open (queue/queued) | 2026-11-29T16:27:46Z | 9 |
-| #12833 dual-edition conformance suite | closed | 2026-11-27T04:17:52Z | 13 |
+| Child                                       | State                      | Updated (UTC)        | Comments |
+| ------------------------------------------- | -------------------------- | -------------------- | -------- |
+| #12825 tenant store schema + migrations     | closed (status/done)       | 2026-11-24T00:25:57Z | 3        |
+| #12826 hosted collector                     | closed (status/done)       | 2026-11-24T13:13:26Z | 3        |
+| #12828 hosted read API parity               | closed (status/done)       | 2026-11-24T13:13:47Z | 5        |
+| #12829 Workers dashboard surfaces           | closed                     | 2026-12-01T20:10:15Z | 14       |
+| #12830 BoardDO live board state             | closed (status/done)       | 2026-11-26T22:37:09Z | 14       |
+| #12831 ReconcileDO + writer-of-record lease | open (status/needs-triage) | 2026-12-03T07:31:30Z | 16       |
+| #12832 hosted PM identity wiring            | open (queue/queued)        | 2026-11-29T16:27:46Z | 9        |
+| #12833 dual-edition conformance suite       | closed                     | 2026-11-27T04:17:52Z | 13       |
 
 ## Evidence table 3 — #9086's H-roster (#14259–#14265; filed, not native sub-issues)
 
-| Child | State | Updated (UTC) | Comments |
-|---|---|---|---|
-| H1 #14259 claim-shape contract | closed | 2026-11-25T09:06:59Z | 3 |
-| H2 #14260 identity_link table | closed | 2026-11-26T17:56:17Z | 6 |
-| H3 #14261 surface A browser login | open (status/blocked, queue/blocked) | 2026-12-02T18:19:15Z | 17 |
-| H4 #14262 agent credentials + surfaces | open (status/blocked, queue/blocked) | 2026-12-01T20:09:05Z | 26 |
-| H5 #14263 sync peer-auth | closed | 2026-11-26T15:18:22Z | 5 |
-| H6 #14264 first-consumer full loop | open (status/blocked, queue/blocked) | 2026-12-03T01:11:42Z | 7 |
-| H7 #14265 gate-relaxation drill | closed | 2026-11-27T20:31:27Z | 12 |
+| Child                                  | State                                | Updated (UTC)        | Comments |
+| -------------------------------------- | ------------------------------------ | -------------------- | -------- |
+| H1 #14259 claim-shape contract         | closed                               | 2026-11-25T09:06:59Z | 3        |
+| H2 #14260 identity_link table          | closed                               | 2026-11-26T17:56:17Z | 6        |
+| H3 #14261 surface A browser login      | open (status/blocked, queue/blocked) | 2026-12-02T18:19:15Z | 17       |
+| H4 #14262 agent credentials + surfaces | open (status/blocked, queue/blocked) | 2026-12-01T20:09:05Z | 26       |
+| H5 #14263 sync peer-auth               | closed                               | 2026-11-26T15:18:22Z | 5        |
+| H6 #14264 first-consumer full loop     | open (status/blocked, queue/blocked) | 2026-12-03T01:11:42Z | 7        |
+| H7 #14265 gate-relaxation drill        | closed                               | 2026-11-27T20:31:27Z | 12       |
 
 ## Frontier statement
 

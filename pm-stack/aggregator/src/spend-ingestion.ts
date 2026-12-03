@@ -47,11 +47,7 @@ import {
   type SpendSession,
   type SpendTokens,
 } from "./spend-attribution.ts";
-import {
-  rootSessionCensus,
-  sourcePopulationCensus,
-  type CensusWindow,
-} from "./cost-anomaly-census-producers.ts";
+import { rootSessionCensus, sourcePopulationCensus, type CensusWindow } from "./cost-anomaly-census-producers.ts";
 import type { CostAnomalyCensusStore } from "./cost-anomaly-census-store.ts";
 import {
   buildSpendRollups,

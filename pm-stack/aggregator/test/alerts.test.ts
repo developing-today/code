@@ -807,7 +807,8 @@ describe("alert tick delivery state", () => {
           health: { services: [] },
           consoleCandidates: await intake.current(t),
         }) as unknown as NotificationSnapshot;
-      const tick = async () => runAlertTick(tickConfig, store, push, { dashboardSnapshot, notificationHistory, now: t });
+      const tick = async () =>
+        runAlertTick(tickConfig, store, push, { dashboardSnapshot, notificationHistory, now: t });
 
       await intake.apply({ candidates: [failed], cleared: [] }, t);
       await tick();

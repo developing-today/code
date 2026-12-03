@@ -903,7 +903,6 @@ class Slice3LooseEndsTest(unittest.TestCase):
         self.assertEqual(log["slice"], 3)
 
 
-
 class GhNoRedirectTest(unittest.TestCase):
     """#19278: credentialed GitHub helpers must never follow redirects —
     urlopen's default handler re-sends the Authorization header to the

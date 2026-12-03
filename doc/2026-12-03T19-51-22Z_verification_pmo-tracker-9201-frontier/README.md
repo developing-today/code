@@ -15,19 +15,19 @@ Roster: **11 native children — 4 closed / 7 open** (unchanged in count since t
 
 ## Evidence table — all native children (read firsthand this slice)
 
-| Child | State | Updated | Title |
-|---|---|---|---|
-| #9467 | CLOSED | 2026-11-13T14:21:25Z | design(pm-orchestration): Deterministic browser acceptance harness for mobile views |
-| #9468 | CLOSED | 2026-11-27T16:31:13Z | design(pm-orchestration): Versioned canonical work read model and provenance |
-| #9469 | OPEN | 2026-12-02T20:41:03Z | design(pm-orchestration): Lifecycle projection, column precedence, and truthful claim binding |
-| #9470 | CLOSED | 2026-12-03T13:54:39Z | design(pm-orchestration): Responsive mobile queue, item detail, and saved views |
-| #9471 | OPEN | 2026-12-03T01:41:24Z | design(pm-orchestration): Accessible compact responsive interaction system |
-| #9472 | CLOSED | 2026-11-17T01:24:13Z | design(pm-orchestration): Preview/apply action envelope through shared Fleet service |
-| #9473 | OPEN | 2026-12-02T23:24:35Z | design(pm-orchestration): Safe status, note, comment, and priority controls |
-| #9474 | OPEN | 2026-12-02T20:43:37Z | design(pm-orchestration): Session capability panel, live directions, status report and agent request |
-| #9475 | OPEN | 2026-12-02T20:43:42Z | design(pm-orchestration): Dependencies, activity, outcomes and explicit view receipt |
-| #9476 | OPEN | 2026-11-30T10:09:18Z | design(pm-orchestration): Desired/observed reconciliation, freshness and rollback |
-| #9477 | OPEN | 2026-12-02T20:43:54Z | design(pm-orchestration): Hosted PM/Fleet projection parity |
+| Child | State  | Updated              | Title                                                                                                |
+| ----- | ------ | -------------------- | ---------------------------------------------------------------------------------------------------- |
+| #9467 | CLOSED | 2026-11-13T14:21:25Z | design(pm-orchestration): Deterministic browser acceptance harness for mobile views                  |
+| #9468 | CLOSED | 2026-11-27T16:31:13Z | design(pm-orchestration): Versioned canonical work read model and provenance                         |
+| #9469 | OPEN   | 2026-12-02T20:41:03Z | design(pm-orchestration): Lifecycle projection, column precedence, and truthful claim binding        |
+| #9470 | CLOSED | 2026-12-03T13:54:39Z | design(pm-orchestration): Responsive mobile queue, item detail, and saved views                      |
+| #9471 | OPEN   | 2026-12-03T01:41:24Z | design(pm-orchestration): Accessible compact responsive interaction system                           |
+| #9472 | CLOSED | 2026-11-17T01:24:13Z | design(pm-orchestration): Preview/apply action envelope through shared Fleet service                 |
+| #9473 | OPEN   | 2026-12-02T23:24:35Z | design(pm-orchestration): Safe status, note, comment, and priority controls                          |
+| #9474 | OPEN   | 2026-12-02T20:43:37Z | design(pm-orchestration): Session capability panel, live directions, status report and agent request |
+| #9475 | OPEN   | 2026-12-02T20:43:42Z | design(pm-orchestration): Dependencies, activity, outcomes and explicit view receipt                 |
+| #9476 | OPEN   | 2026-11-30T10:09:18Z | design(pm-orchestration): Desired/observed reconciliation, freshness and rollback                    |
+| #9477 | OPEN   | 2026-12-02T20:43:54Z | design(pm-orchestration): Hosted PM/Fleet projection parity                                          |
 
 ## Frontier
 

@@ -106,9 +106,12 @@ export function renderTimeline(view: TimelineView): string {
           const weeks = month.weeks
             .map((week) => {
               const weeklyReports = week.reportBlocks
-                .map((report) => `<li><strong>Weekly report</strong><ul>${report.blocks
-                  .map((block) => `<li>${esc(block.text)}</li>`)
-                  .join("")}</ul></li>`)
+                .map(
+                  (report) =>
+                    `<li><strong>Weekly report</strong><ul>${report.blocks
+                      .map((block) => `<li>${esc(block.text)}</li>`)
+                      .join("")}</ul></li>`,
+                )
                 .join("");
               const days = week.days
                 .map((day) => {

@@ -663,7 +663,7 @@ a bug or was reverted from actors, branches, titles, or timestamps. Each
 line has exactly these fields:
 
 ```json
-{"id":"pr-41-reverted-by-52","kind":"pr-reverted-by","subjectRef":"developing-today/code#41","relatedPullRequests":["developing-today/code#52"],"evidenceUrl":"https://github.com/developing-today/code/pull/52"}
+{ "id": "pr-41-reverted-by-52", "kind": "pr-reverted-by", "subjectRef": "developing-today/code#41", "relatedPullRequests": ["developing-today/code#52"], "evidenceUrl": "https://github.com/developing-today/code/pull/52" }
 ```
 
 `pr-redone-by` has the same one-follow-up-PR shape. `issue-contributors`

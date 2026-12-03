@@ -896,7 +896,9 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(help.contains("public | internal | private | sensitive"));
-        assert!(help.contains("legacy aliases: shareable | personal | local-only | secret-bearing"));
+        assert!(
+            help.contains("legacy aliases: shareable | personal | local-only | secret-bearing")
+        );
         assert!(help.contains("default internal"));
 
         let defaults = parse_search_args(&args(&["q"])).unwrap();

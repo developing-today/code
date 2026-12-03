@@ -19,24 +19,24 @@ The roster grew by exactly one: this slice (#19334) was added as a native sub-is
 
 ## Evidence table — all 16 native children, read live this slice
 
-| Child | State | Status / queue labels | Updated (UTC) | Comments |
-|---|---|---|---|---|
-| CF-1 #14941 | closed | status/in-review, queue/claimed | 2026-11-25T11:17:33Z | 4 |
-| CF-2 #14942 | open | status/in-progress | 2026-11-30T11:58:39Z | 46 |
-| CF-3 #14943 | open | status/blocked | 2026-11-30T09:19:59Z | 23 |
-| CF-4 #14944 | open | status/in-progress | 2026-11-30T10:48:27Z | 21 |
-| CF-5 #14945 | open | status/parked, queue/parked | 2026-11-29T15:44:29Z | 17 |
-| CF-6 #14946 | open | status/needs-triage, queue/queued | 2026-12-03T14:06:55Z | 19 |
-| CF-7 #14947 | open | status/blocked, queue/blocked | 2026-12-03T15:38:22Z | 27 |
-| CF-8 #14948 | closed | — | 2026-11-25T09:24:00Z | 4 |
-| CF-9 #14949 | open | status/blocked, queue/blocked | 2026-12-03T12:30:09Z | 21 |
-| CF-10 #14950 | open | status/in-progress | 2026-12-02T03:33:12Z | 18 |
-| CF-11 #14951 | open | queue/parked | 2026-12-02T08:40:04Z | 21 |
-| CF-12 #14952 | open | status/blocked | 2026-11-30T16:37:10Z | 19 |
-| #16850 pm-dispatch | open | status/parked, queue/parked | 2026-12-02T19:23:20Z | 10 |
-| #16851 conductor | open | status/in-progress, queue/queued | 2026-12-02T17:35:33Z | 11 |
-| #16852 small stores | open | status/triaged, queue/queued | 2026-12-02T16:52:04Z | 6 |
-| #19334 (this slice) | open | — | 2026-12-03T18:54:12Z | 1 |
+| Child               | State  | Status / queue labels             | Updated (UTC)        | Comments |
+| ------------------- | ------ | --------------------------------- | -------------------- | -------- |
+| CF-1 #14941         | closed | status/in-review, queue/claimed   | 2026-11-25T11:17:33Z | 4        |
+| CF-2 #14942         | open   | status/in-progress                | 2026-11-30T11:58:39Z | 46       |
+| CF-3 #14943         | open   | status/blocked                    | 2026-11-30T09:19:59Z | 23       |
+| CF-4 #14944         | open   | status/in-progress                | 2026-11-30T10:48:27Z | 21       |
+| CF-5 #14945         | open   | status/parked, queue/parked       | 2026-11-29T15:44:29Z | 17       |
+| CF-6 #14946         | open   | status/needs-triage, queue/queued | 2026-12-03T14:06:55Z | 19       |
+| CF-7 #14947         | open   | status/blocked, queue/blocked     | 2026-12-03T15:38:22Z | 27       |
+| CF-8 #14948         | closed | —                                 | 2026-11-25T09:24:00Z | 4        |
+| CF-9 #14949         | open   | status/blocked, queue/blocked     | 2026-12-03T12:30:09Z | 21       |
+| CF-10 #14950        | open   | status/in-progress                | 2026-12-02T03:33:12Z | 18       |
+| CF-11 #14951        | open   | queue/parked                      | 2026-12-02T08:40:04Z | 21       |
+| CF-12 #14952        | open   | status/blocked                    | 2026-11-30T16:37:10Z | 19       |
+| #16850 pm-dispatch  | open   | status/parked, queue/parked       | 2026-12-02T19:23:20Z | 10       |
+| #16851 conductor    | open   | status/in-progress, queue/queued  | 2026-12-02T17:35:33Z | 11       |
+| #16852 small stores | open   | status/triaged, queue/queued      | 2026-12-02T16:52:04Z | 6        |
+| #19334 (this slice) | open   | —                                 | 2026-12-03T18:54:12Z | 1        |
 
 Parent #14866 itself: OPEN, `status/in-progress`, `priority/high` — unchanged since the roll-up.
 

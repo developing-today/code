@@ -440,7 +440,6 @@ export function validatePageEnvelope(value: unknown): { ok: true } | { ok: false
 
 // --- Rendering ---------------------------------------------------------------
 
-
 function fmtDuration(totalSeconds: number): string {
   const h = Math.floor(totalSeconds / 3600);
   const m = Math.floor((totalSeconds % 3600) / 60);

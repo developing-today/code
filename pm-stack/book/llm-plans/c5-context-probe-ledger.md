@@ -316,7 +316,6 @@ and resume on a later run if needed.
   provisioned credential (or the keyless Kilo leaf) and operator runs.
 - No live call was made in this slice; no context value is promoted.
 
-
 ## Slice 6 — one keyless Kilo point at 512 blocks (task 27192, 2026-12-03)
 
 Evidence: [`evidence/c5-kilo-512-2026-12-03.json`](evidence/c5-kilo-512-2026-12-03.json).
@@ -331,14 +330,14 @@ node bin/free-context-probe.mjs --live --leaf kilo/kilo-auto/free --max-probes 1
   --out pm-stack/book/llm-plans/evidence/c5-kilo-512-2026-12-03.json
 ```
 
-| Field | Value |
-|---|---|
-| Requested leaf | `kilo/kilo-auto/free` |
-| Actual serving leaf | `kilo/reflection/beam-contributor` (response model `reflection/beam-contributor`) |
-| Payload | 512 blocks, 35,355 chars, rough estimate 8,858 tokens |
-| Server-reported usage | 12,871 input, 64 output |
-| Latency | 1,158 ms, HTTP 200 |
-| Outcome | `pass` / `http-200`; sentinel **not** returned |
+| Field                 | Value                                                                             |
+| --------------------- | --------------------------------------------------------------------------------- |
+| Requested leaf        | `kilo/kilo-auto/free`                                                             |
+| Actual serving leaf   | `kilo/reflection/beam-contributor` (response model `reflection/beam-contributor`) |
+| Payload               | 512 blocks, 35,355 chars, rough estimate 8,858 tokens                             |
+| Server-reported usage | 12,871 input, 64 output                                                           |
+| Latency               | 1,158 ms, HTTP 200                                                                |
+| Outcome               | `pass` / `http-200`; sentinel **not** returned                                    |
 
 What this point shows:
 

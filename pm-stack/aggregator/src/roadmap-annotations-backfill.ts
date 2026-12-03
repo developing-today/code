@@ -43,24 +43,31 @@ export function parseRoadmapAnnotationsBackfillFile(value: unknown): {
     }
     const row = candidate as Record<string, unknown>;
     const author = row.author;
-    const authorRecord = typeof author === "object" && author !== null && !Array.isArray(author)
-      ? author as Record<string, unknown>
-      : null;
+    const authorRecord =
+      typeof author === "object" && author !== null && !Array.isArray(author)
+        ? (author as Record<string, unknown>)
+        : null;
     const authorId = authorRecord?.id;
     const authorLabel = authorRecord?.label;
     const authorSessionId = authorRecord?.sessionId;
     if (
-      typeof row.id !== "string" || row.id.trim() === "" ||
+      typeof row.id !== "string" ||
+      row.id.trim() === "" ||
       !isObjectRef(row.stableRef) ||
       (row.kind !== "decision" && row.kind !== "outcome" && row.kind !== "context") ||
       !validRoadmapDate(row.date) ||
       !authorRecord ||
       !["drew", "muse", "agent"].includes(String(authorRecord.kind)) ||
-      typeof authorId !== "string" || authorId.trim() === "" ||
-      typeof authorLabel !== "string" || authorLabel.trim() === "" ||
+      typeof authorId !== "string" ||
+      authorId.trim() === "" ||
+      typeof authorLabel !== "string" ||
+      authorLabel.trim() === "" ||
       (authorSessionId !== undefined && typeof authorSessionId !== "string") ||
-      typeof row.body !== "string" || row.body.trim() === "" || row.body.length > 20_000 ||
-      typeof row.createdAt !== "string" || !Number.isFinite(Date.parse(row.createdAt))
+      typeof row.body !== "string" ||
+      row.body.trim() === "" ||
+      row.body.length > 20_000 ||
+      typeof row.createdAt !== "string" ||
+      !Number.isFinite(Date.parse(row.createdAt))
     ) {
       throw new Error(`invalid annotation at row ${index}`);
     }
@@ -82,7 +89,12 @@ export function parseRoadmapAnnotationsBackfillFile(value: unknown): {
     if (!isObjectRef(aliasRef) || !isObjectRef(stableRef) || aliasRef === stableRef) {
       throw new Error(`invalid alias ${JSON.stringify(aliasRef)}`);
     }
-    Object.defineProperty(aliases, aliasRef, { value: stableRef, enumerable: true, writable: true, configurable: true });
+    Object.defineProperty(aliases, aliasRef, {
+      value: stableRef,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   for (const aliasRef of Object.keys(aliases)) {
     const seen = new Set<string>();
@@ -183,7 +195,12 @@ function canonicalAnnotation(row: RoadmapAnnotation): string {
     stableRef: row.stableRef,
     kind: row.kind,
     date: row.date,
-    author: { kind: row.author.kind, id: row.author.id, label: row.author.label, sessionId: row.author.sessionId ?? null },
+    author: {
+      kind: row.author.kind,
+      id: row.author.id,
+      label: row.author.label,
+      sessionId: row.author.sessionId ?? null,
+    },
     body: row.body,
     createdAt: new Date(row.createdAt).toISOString(),
   });

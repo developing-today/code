@@ -50,7 +50,9 @@ class VersionReleaseFixtureTest(unittest.TestCase):
             "with open(os.environ['WRANGLER_LOG'], 'a') as f: f.write(json.dumps(args) + '\\n')\n"
             "with open(os.environ['EVENT_LOG'], 'a') as f: f.write(json.dumps(record) + '\\n')\n"
             "if args[:2] == ['deployments', 'status']:\n"
-            " print(json.dumps({'versions': [{'version_id': '" + OLD_VERSION + "', 'percentage': 100}]}))\n"
+            " print(json.dumps({'versions': [{'version_id': '"
+            + OLD_VERSION
+            + "', 'percentage': 100}]}))\n"
             "elif args[:2] == ['versions', 'upload']:\n"
             " print('Version ID: " + CANDIDATE_VERSION + "')\n"
             "elif args[:2] == ['versions', 'view']:\n"
@@ -181,7 +183,8 @@ class VersionReleaseFixtureTest(unittest.TestCase):
         )
         self.assertTrue(
             any(
-                args[:2] == ["versions", "deploy"] and CANDIDATE_VERSION + "@100" in args
+                args[:2] == ["versions", "deploy"]
+                and CANDIDATE_VERSION + "@100" in args
                 for args in calls
             )
         )
@@ -189,8 +192,12 @@ class VersionReleaseFixtureTest(unittest.TestCase):
     def test_malformed_preuploaded_candidate_is_rejected_before_external_commands(self):
         result = self.run_helper(extra_args=("--version-id", "not-a-version"))
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertFalse(self.wrangler_log.exists(), "invalid ids must not run wrangler")
-        self.assertFalse(self.curl_log.exists(), "invalid ids must not make network requests")
+        self.assertFalse(
+            self.wrangler_log.exists(), "invalid ids must not run wrangler"
+        )
+        self.assertFalse(
+            self.curl_log.exists(), "invalid ids must not make network requests"
+        )
 
     def test_candidate_mismatch_never_promotes_and_restores_previous(self):
         result = self.run_helper(mode="candidate-mismatch")

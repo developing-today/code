@@ -26,14 +26,16 @@ use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
+use fleet_secrets::SecretValue;
 use fleet_secrets::reconcile::apply::{
     Applier, ApplyConflict, ApplyOutcome, ApplyState, FakeApplyProvider, HistoryProof,
-    ItemProjection, UpdateInput, UPDATE_OPERATION,
+    ItemProjection, UPDATE_OPERATION, UpdateInput,
 };
 use fleet_secrets::reconcile::contract::{
-    synthetic_plan_digest, CheckpointPort, EncryptedArtifactRef, EventKind, EventMeta, EventRecord,
-    FieldValue, GuardLevel, JournalPort, LogicalId, MappingVersion, NativeBinding, Plan,
-    PlanApproval, PlannedEffect, PolicyVersion, RestorePort, ScopeEpoch, ScopeId, VerifiedItemBase,
+    CheckpointPort, EncryptedArtifactRef, EventKind, EventMeta, EventRecord, FieldValue,
+    GuardLevel, JournalPort, LogicalId, MappingVersion, NativeBinding, Plan, PlanApproval,
+    PlannedEffect, PolicyVersion, RestorePort, ScopeEpoch, ScopeId, VerifiedItemBase,
+    synthetic_plan_digest,
 };
 use fleet_secrets::reconcile::executor::{
     BaseTemplate, Effect, Executor, ExecutorState, FakeOutbox, MemCheckpointStore, RunGate,
@@ -45,16 +47,15 @@ use fleet_secrets::reconcile::history::{
     PriorValue, ReceiptKey, VerifiedHistory,
 };
 use fleet_secrets::reconcile::journal::{
-    canonical_envelope, event_digest, seal_frame, AnchorPort, AnchorStatus, EncryptedJournal,
-    JournalConfig, JournalError, JournalKey, Keyring, MemAnchor, MemFrameStore, OsNonceSource,
-    SecrecyScan, TailHead, FRAME_HEADER_LEN, GENESIS_DIGEST,
+    AnchorPort, AnchorStatus, EncryptedJournal, FRAME_HEADER_LEN, GENESIS_DIGEST, JournalConfig,
+    JournalError, JournalKey, Keyring, MemAnchor, MemFrameStore, OsNonceSource, SecrecyScan,
+    TailHead, canonical_envelope, event_digest, seal_frame,
 };
 use fleet_secrets::reconcile::recovery::{
-    assess_fresh, base_digest, begin_replay_run, restore_isolated, BackupChannels, BackupManifest,
-    Channel, FreshAssessment, IsolatedRestore, OperationStage, ReplayError, RestoreError,
-    RestoreMode, RestoreStatus, RunState, MANIFEST_SCHEMA,
+    BackupChannels, BackupManifest, Channel, FreshAssessment, IsolatedRestore, MANIFEST_SCHEMA,
+    OperationStage, ReplayError, RestoreError, RestoreMode, RestoreStatus, RunState, assess_fresh,
+    base_digest, begin_replay_run, restore_isolated,
 };
-use fleet_secrets::SecretValue;
 
 const JID: &str = "journal-rec";
 const CATALOG: [&str; 3] = ["password", "url", "autofill"];
@@ -1020,9 +1021,11 @@ fn terminal_run_replay_appends_new_run() {
     assert_eq!(added.kind, EventKind::RunCreated);
     assert_eq!(added.run_id, "run-3");
     assert_eq!(added.event_id, "rp-run-3.of.run-2");
-    assert!(events_after[..events_before.len()]
-        .iter()
-        .all(|e| e.record.run_id != "run-3"));
+    assert!(
+        events_after[..events_before.len()]
+            .iter()
+            .all(|e| e.record.run_id != "run-3")
+    );
 
     // Refusals: unknown run, a reused run ID, a repeat of the same
     // replay, and a restore that is only limited.
