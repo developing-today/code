@@ -120,6 +120,103 @@ impl SearchBackend for StubBackend {
     }
 }
 
+/// A fixture with one row per sensitivity (#18936): every branch
+/// returns all four chunks regardless of the query filters, so
+/// the only thing that can remove a row from a result page is
+/// the service's own ceiling/context filtering.
+struct AllSensitivitiesBackend;
+
+impl SearchBackend for AllSensitivitiesBackend {
+    fn name(&self) -> &'static str {
+        "turso"
+    }
+    fn vec_table(&self) -> &str {
+        atlas_core::DEFAULT_VEC_TABLE
+    }
+    fn notes(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn branch_pools(&self, q: &BranchQuery, _filters: &Filters) -> Result<BranchPools, CoreError> {
+        let mut pools = BranchPools::default();
+        if q.match_expr.is_some() {
+            pools.fts = [11, 12, 13, 14]
+                .iter()
+                .map(|id| BranchHit {
+                    chunk_id: *id,
+                    dist: None,
+                })
+                .collect();
+        }
+        if q.query_vector.is_some() {
+            pools.vector = [11, 12, 13, 14]
+                .iter()
+                .enumerate()
+                .map(|(i, id)| BranchHit {
+                    chunk_id: *id,
+                    dist: Some(0.01 * (i as f64 + 1.0)),
+                })
+                .collect();
+        }
+        Ok(pools)
+    }
+    fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>, CoreError> {
+        Ok(ids
+            .iter()
+            .filter_map(|id| match id {
+                11 => Some(detail(11, "shareable row", "shareable")),
+                12 => Some(detail(12, "personal row", "personal")),
+                13 => Some(detail(13, "local-only row", "local-only")),
+                14 => Some(detail(14, "secret-bearing row", "secret-bearing")),
+                _ => None,
+            })
+            .collect())
+    }
+    fn neighbors(&self, _m: &str, _i: i64, _n: i64) -> Result<Vec<NeighborRow>, CoreError> {
+        Ok(Vec::new())
+    }
+    fn message(&self, _m: &str) -> Result<Option<MessageRow>, CoreError> {
+        Ok(None)
+    }
+}
+
+fn start_all_sensitivities() -> Harness {
+    let backend_calls = Arc::new(AtomicUsize::new(0));
+    let embeds = Arc::new(AtomicUsize::new(0));
+    let engine = serve::build_engine(
+        AllSensitivitiesBackend,
+        Arc::new(CountingEmbedder {
+            embeds: embeds.clone(),
+        }),
+    );
+    let settings = ServeSettings {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        clients: vec![
+            ClientConfig {
+                name: "sandbox-scripts".to_string(),
+                token: PERSONAL_TOKEN.to_string(),
+                ceiling_cap: atlas_proto_sensitivity("personal"),
+            },
+            ClientConfig {
+                name: "drew-cli".to_string(),
+                token: SECRET_TOKEN.to_string(),
+                ceiling_cap: atlas_proto_sensitivity("secret-bearing"),
+            },
+        ],
+        vec_table: atlas_core::DEFAULT_VEC_TABLE.to_string(),
+        limits: RuntimeLimits::default(),
+        shards: None,
+        shard_refresh: std::time::Duration::from_secs(60),
+        source_registry: None,
+        stage_registry: None,
+    };
+    let handle = start_server(settings, engine).expect("service starts on loopback");
+    Harness {
+        handle,
+        backend_calls,
+        embeds,
+    }
+}
+
 /// Counts embeds; the role must route every job through ONE instance.
 struct CountingEmbedder {
     embeds: Arc<AtomicUsize>,
@@ -401,6 +498,51 @@ fn the_server_clamps_the_requested_ceiling_to_the_clients_cap() {
         None,
     );
     assert!(ids(&page2.body).contains(&3), "{}", page2.body);
+}
+
+// ------------------------------------------- disclosure context --
+
+#[test]
+fn public_surface_context_returns_only_shareable_rows() {
+    // #18936 (atlas I1): against a fixture with one row per
+    // sensitivity, a request that states the public-surface
+    // disclosure context returns only the shareable row — the
+    // context ceiling (shareable) intersects the caller's
+    // clamped ceiling (secret-bearing for drew-cli), and neither
+    // widens the other. The local-owner control returns all
+    // four rows, proving the fixture spans every sensitivity and
+    // the context is the filter that moved.
+    let h = start_all_sensitivities();
+    let addr = h.handle.addr;
+    let (id, jt) = run_job(
+        addr,
+        SECRET_TOKEN,
+        json!({"query": "row", "ceiling": "secret-bearing", "context": "public-surface"}),
+    );
+    let page = http(
+        addr,
+        "GET",
+        &format!("/v1/search/jobs/{id}/results"),
+        Some(&jt),
+        None,
+    );
+    assert_eq!(ids(&page.body), vec![11], "{}", page.body);
+
+    let (id2, jt2) = run_job(
+        addr,
+        SECRET_TOKEN,
+        json!({"query": "row", "ceiling": "secret-bearing", "context": "local-owner"}),
+    );
+    let page2 = http(
+        addr,
+        "GET",
+        &format!("/v1/search/jobs/{id2}/results"),
+        Some(&jt2),
+        None,
+    );
+    let mut got = ids(&page2.body);
+    got.sort_unstable();
+    assert_eq!(got, vec![11, 12, 13, 14], "{}", page2.body);
 }
 
 // ------------------------------------------------------------ dedupe --

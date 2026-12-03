@@ -101,6 +101,16 @@ translates to the wire request or to routing):
   --with-message        include the parent message text
   --no-cache            bypass the service cache reads (the fresh
                         result still lands in the cache)
+  --realtime            serve only a fresh service cache entry;
+                        a stale entry is never served, even inside
+                        the staleness window — the request runs
+                        and refreshes the entry
+  --context LV          disclosure context of the destination
+                        surface: fleet-internal (default) |
+                        hosted-per-user | public-surface |
+                        local-owner. The context ceiling
+                        intersects --max-sensitivity; neither
+                        widens the other
   --no-wait             do not block: print the service job handle
                         and return (the one-shot default waits)
   --hydrate N           hydrate the top N results to full content
@@ -210,6 +220,8 @@ struct SearchArgs {
     expand: i64,
     with_message: bool,
     no_cache: bool,
+    realtime: bool,
+    context: String,
     no_wait: bool,
     hydrate: i64,
     raw_rows: Option<String>,
@@ -241,6 +253,8 @@ impl Default for SearchArgs {
             expand: 0,
             with_message: false,
             no_cache: false,
+            realtime: false,
+            context: "fleet-internal".to_string(),
             no_wait: false,
             hydrate: 0,
             raw_rows: None,
@@ -283,6 +297,34 @@ fn count(flag: &str, v: i64, min: i64, max: Option<i64>) -> Result<usize, CliErr
         _ => format!("{flag} must not be negative"),
     };
     Err((EXIT_USAGE, msg))
+}
+
+/// The disclosure contexts a `--context` value may name
+/// (#12404), in atlas-core's `DisclosureContext::all()` order —
+/// the fleet workspace's client surface carries the names, not
+/// the atlas dependency.
+const CONTEXTS: [&str; 4] = [
+    "fleet-internal",
+    "hosted-per-user",
+    "public-surface",
+    "local-owner",
+];
+
+/// Resolve a `--context` value (#12404), mirroring atlas-search's
+/// `parse_context`: an unknown context is a usage error (exit 2),
+/// never a silent default — the caller stated a destination, and
+/// guessing at it could widen disclosure. (The wire protocol's
+/// fail-closed rule applies to requests that arrive without a
+/// stated context, not to a flag the user typed.)
+fn parse_context(value: &str) -> Result<String, CliError> {
+    if CONTEXTS.contains(&value) {
+        Ok(value.to_string())
+    } else {
+        Err(usage_err(format!(
+            "invalid --context {value:?}: expected one of {}",
+            CONTEXTS.join(", ")
+        )))
+    }
 }
 
 fn split_csv(value: Option<&str>) -> Vec<String> {
@@ -383,6 +425,14 @@ fn parse_search_args(args: &[String]) -> Result<SearchArgs, CliError> {
             "--no-cache" => {
                 no_inline("--no-cache", &inline)?;
                 out.no_cache = true;
+            }
+            "--realtime" => {
+                no_inline("--realtime", &inline)?;
+                out.realtime = true;
+            }
+            "--context" => {
+                let v = flag_value(args, &mut i, "--context", inline)?;
+                out.context = parse_context(&v)?;
             }
             "--no-wait" => {
                 no_inline("--no-wait", &inline)?;
@@ -525,6 +575,8 @@ fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
         expand,
         with_message: parsed.with_message,
         no_cache: parsed.no_cache,
+        realtime: parsed.realtime,
+        context: Some(parsed.context.clone()),
         // The one-shot implies --wait (design s3.3); --no-wait
         // is the opt-out.
         wait: !parsed.no_wait,
@@ -850,6 +902,66 @@ mod tests {
         assert!(req.group_by_session);
         assert_eq!(req.mode, proto::SearchMode::Fts);
         assert_eq!(req.k, 25);
+    }
+
+    #[test]
+    fn parse_realtime_and_context_reach_the_request() {
+        // #18936 (atlas I1): both flags parse, and the wire
+        // request carries them under the protocol's own names —
+        // `realtime` in the flattened parameters, `context` on
+        // the request.
+        let p = parse_search_args(&args(&[
+            "q",
+            "--realtime",
+            "--context",
+            "public-surface",
+        ]))
+        .unwrap();
+        assert!(p.realtime);
+        assert_eq!(p.context, "public-surface");
+        let req = proto_request(&p).unwrap();
+        assert!(req.realtime);
+        assert_eq!(req.context.as_deref(), Some("public-surface"));
+        let wire = serde_json::to_value(&req).unwrap();
+        assert_eq!(wire["realtime"], true);
+        assert_eq!(wire["context"], "public-surface");
+
+        // The equals spelling parses identically.
+        let joined = parse_search_args(&args(&["q", "--context=local-owner"])).unwrap();
+        assert_eq!(joined.context, "local-owner");
+
+        // Defaults: no realtime, and the request states the
+        // fleet-internal context (atlas-search's own default).
+        let d = parse_search_args(&args(&["q"])).unwrap();
+        assert!(!d.realtime);
+        let req = proto_request(&d).unwrap();
+        assert!(!req.realtime);
+        assert_eq!(req.context.as_deref(), Some("fleet-internal"));
+        let wire = serde_json::to_value(&req).unwrap();
+        assert_eq!(wire["realtime"], false);
+        assert_eq!(wire["context"], "fleet-internal");
+    }
+
+    #[test]
+    fn parse_context_rejects_unknown_values_with_exit_2() {
+        // #18936: --context accepts exactly the four disclosure
+        // contexts; anything else is a usage error (exit 2) with
+        // atlas-search's message, never a silent default.
+        for good in CONTEXTS {
+            assert!(parse_search_args(&args(&["q", "--context", good])).is_ok(), "{good}");
+        }
+        let err = parse_search_args(&args(&["q", "--context", "everywhere"])).unwrap_err();
+        assert_eq!(
+            err,
+            (
+                2,
+                "invalid --context \"everywhere\": expected one of \
+                 fleet-internal, hosted-per-user, public-surface, local-owner"
+                    .to_string()
+            )
+        );
+        // A switch spelling on --realtime is a usage error too.
+        assert!(parse_search_args(&args(&["q", "--realtime=true"])).is_err());
     }
 
     #[test]

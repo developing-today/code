@@ -325,6 +325,14 @@ working set:
   `--since` / `--until` (session dates), `--mode hybrid|fts|vector`,
   `--group-by-session`, `--expand N` (neighboring chunks),
   `--hydrate N` (full content for the top N), `--with-message`.
+- Disclosure and freshness: `--context LV` states the destination
+  surface (`fleet-internal`, the default, `hosted-per-user`,
+  `public-surface` or `local-owner`; anything else is a usage
+  error) — the context ceiling intersects `--max-sensitivity`, so
+  `public-surface` returns only `shareable` rows. `--realtime`
+  serves only a fresh service cache entry: a stale entry is never
+  served, and the request runs and refreshes it. `--no-cache`
+  bypasses the cache read entirely.
 - `fleet search get-chunk 112081 --neighbors 2 --text` — one chunk
   with its provenance. get-chunk always runs through the standalone
   atlas-search artifact (it is job-scoped in the protocol), with a

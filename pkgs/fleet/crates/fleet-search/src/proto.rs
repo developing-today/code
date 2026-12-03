@@ -242,6 +242,21 @@ pub struct SearchRequest {
     /// server flattens into the request).
     #[serde(default)]
     pub no_cache: bool,
+    /// Serve only a fresh service cache entry; a stale entry is
+    /// never served, even inside the staleness window — the
+    /// request runs and refreshes the entry (#18628, atlas-proto's
+    /// flattened `realtime`). Not part of the cache key.
+    #[serde(default)]
+    pub realtime: bool,
+    /// The disclosure context of the destination surface the
+    /// results are bound for (#12404): one of `fleet-internal`,
+    /// `hosted-per-user`, `public-surface`, `local-owner`. The
+    /// context ceiling intersects the (clamped) caller ceiling at
+    /// the output boundary. Additive and optional on the wire,
+    /// exactly as atlas-proto carries it; the CLI always states
+    /// one (its default is `fleet-internal`, #18936).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
     #[serde(default = "default_wait")]
     pub wait: bool,
     #[serde(default)]
@@ -275,6 +290,8 @@ impl Default for SearchRequest {
             expand: 0,
             with_message: false,
             no_cache: false,
+            realtime: false,
+            context: None,
             wait: true,
             hydrate: 0,
             raw_mode: RawMode::Off,
