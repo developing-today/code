@@ -1760,8 +1760,9 @@ mod tests {
         // set.
         // Version 22 (#8546, carried program state) and version 23
         // (#18993, `http.fetch` captures) have since landed; version 24
-        // (#18853, chat refusals) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1861,8 +1862,9 @@ mod tests {
         assert_eq!(JOURNAL_VERSION_APPEND_STAMP, 19);
         // Version 22 (#8546, carried program state) and version 23
         // (#18993, `http.fetch` captures) have since landed; version 24
-        // (#18853, chat refusals) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2076,8 +2078,9 @@ mod tests {
         // Version 21 (#18887, the declared `http.fetch` source set)
         // Version 22 (#8546, carried program state) and version 23
         // (#18993, `http.fetch` captures) have since landed; version 24
-        // (#18853, chat refusals) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -6893,7 +6896,9 @@ mod tests {
             journal_version_required_by(&entry),
             JOURNAL_VERSION_CHAT_REFUSAL
         );
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // Version 25 (#18853, safety reports and operator blocks)
+        // has since landed and is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
 
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["entry"], "chat_refused");
@@ -14574,8 +14579,9 @@ mod schedule_tests {
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
         // Version 22 (#8546, carried program state) and version 23
         // (#18993, `http.fetch` captures) have since landed; version 24
-        // (#18853, chat refusals) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
     }
 
     #[tokio::test]
@@ -17402,8 +17408,9 @@ mod template_roles_tests {
         // the newest; versions 19 and 20 (#13938) precede it.
         // Version 22 (#8546, carried program state) and version 23
         // (#18993, `http.fetch` captures) have since landed; version 24
-        // (#18853, chat refusals) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
     }
 
     #[test]
@@ -17553,8 +17560,9 @@ mod http_fetch_sources_journal_tests {
         }
         // Version 22 (#8546, carried program state) and version 23
         // (#18993, `http.fetch` captures) have since landed; version 24
-        // (#18853, chat refusals) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
     }
 
     #[test]
