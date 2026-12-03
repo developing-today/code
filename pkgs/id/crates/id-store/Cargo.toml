@@ -72,6 +72,9 @@ iroh-gossip = { version = "0.101", features = ["net"] }
 # Property tests for the chat-anchor fold (#5872): permutation invariance and
 # duplicate-delivery idempotence over generated event logs.
 proptest = "1.12"
+# The OIDC relying-party tests (#13710) sign ES256 ID Tokens with an
+# in-process provider; ring is already in the tree through id-core.
+ring = "0.17"
 # The graph encoding bake-off (#10219) measures real SQLite JSONB and BLOB-row
 # candidates and hashes its fixture with SHA-256 for the Python validator.
 rusqlite = { version = "0.43", features = ["bundled"] }

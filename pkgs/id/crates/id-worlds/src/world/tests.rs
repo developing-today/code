@@ -1756,7 +1756,10 @@ mod tests {
         // version 18 (#8282 slice 6) records template role definitions.
         // Version 19 (#13938 item 1) records append stamps, and
         // version 20 (#13938 item 2) records mirror position receipts.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
+        // Version 21 (#18887) records the declared `http.fetch` source
+        // set. Version 22 (#8546) records carried program state, and
+        // version 23 (#18993) records `http.fetch` captures.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1854,9 +1857,13 @@ mod tests {
             JOURNAL_VERSION_APPEND_STAMP
         );
         assert_eq!(JOURNAL_VERSION_APPEND_STAMP, 19);
-        // Version 20 (#13938 item 2) has since superseded it as the
-        // newest; see `mirror_position_receipt_requires_version_20`.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
+        // Version 20 (#13938 item 2), version 21 (#18887, the
+        // declared `http.fetch` source set), version 22 (#8546,
+        // carried program state) and then version 23 (#18993,
+        // `http.fetch` captures) have since superseded it as the newest.
+        // Version 22 (#8546, carried program state) followed, and
+        // version 23 (#18993, `http.fetch` captures) is the newest.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2061,13 +2068,17 @@ mod tests {
     }
 
     #[test]
-    fn mirror_position_receipt_requires_version_20_and_is_the_newest() {
+    fn mirror_position_receipt_requires_version_20() {
         assert_eq!(
             journal_version_required_by(&mirror_receipt(1, 0, DO_WRITE_LEASE_HOLDER)),
             JOURNAL_VERSION_MIRROR_RECEIPT
         );
         assert_eq!(JOURNAL_VERSION_MIRROR_RECEIPT, 20);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
+        // Version 21 (#18887, the declared `http.fetch` source set)
+        // and then version 22 (#8546, carried program state) and
+        // version 23 (#18993, `http.fetch` captures) have since
+        // superseded it as the newest.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -6776,6 +6787,18 @@ mod tests {
     }
 
     #[test]
+    fn chat_cap_constants_match_the_default_abuse_terms() {
+        // #18853: the runtime seeds chat from the abuse terms; the
+        // names the tests use must stay the same cap.
+        let terms = id_caps::abuse_terms::AbuseTerms::default();
+        assert_eq!(terms.chat.burst, u32::from(CHAT_RATE_BURST));
+        assert_eq!(
+            u64::from(terms.chat.window_secs),
+            CHAT_RATE_WINDOW.as_secs()
+        );
+    }
+
+    #[test]
     fn chat_is_rate_limited_per_participant_within_a_ten_second_window() {
         let mut core = world(64);
         let (_, token) = join(&mut core, "Guest");
@@ -10360,8 +10383,7 @@ mod tests {
         let writers = assert_exactly_one_writer_per_epoch(&journal);
         assert_eq!(writers[&0], DO_WRITE_LEASE_HOLDER);
         assert_eq!(writers[&1], "native-1");
-        let restored =
-            WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
+        let restored = WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
         let lease = restored.core.write_lease();
         assert_eq!(lease.holder.as_deref(), Some("native-1"));
         assert_eq!(lease.epoch, 1);
@@ -10780,6 +10802,301 @@ mod tests {
             .await
             .unwrap_err();
         assert!(format!("{again:#}").contains("storage failed"), "{again:#}");
+    }
+
+    // ---- #8546: upgrade a world's program while carrying its state ----
+
+    /// Counts inputs, adding `step` per input; its state is the count as
+    /// decimal text, so it snapshots and restores like a Roc guest.
+    struct StatefulCounter {
+        count: u64,
+        step: u64,
+        snapshots: bool,
+    }
+
+    impl StatefulCounter {
+        fn boxed(step: u64) -> Box<dyn WorldProgram> {
+            Box::new(Self {
+                count: 0,
+                step,
+                snapshots: true,
+            })
+        }
+    }
+
+    impl WorldProgram for StatefulCounter {
+        fn update(&mut self, event: &WorldEvent) -> Result<()> {
+            if let WorldEventKind::Input(_) = &event.kind {
+                self.count += self.step;
+            }
+            Ok(())
+        }
+
+        fn records(&mut self) -> Result<Option<String>> {
+            Ok(Some(format!("{{\"count\":{}}}", self.count)))
+        }
+
+        fn snapshot(&mut self) -> Result<Option<String>> {
+            Ok(self.snapshots.then(|| self.count.to_string()))
+        }
+
+        fn restore_state(&mut self, snapshot: &str) -> Result<()> {
+            anyhow::ensure!(self.snapshots, "this counter cannot restore");
+            self.count = snapshot.parse()?;
+            Ok(())
+        }
+    }
+
+    /// A journal that, like `FileJournal`, appends a transaction whole.
+    #[derive(Clone)]
+    struct TransactionJournal(TransferJournal);
+
+    impl TransactionJournal {
+        fn for_world(world_id: &str) -> Self {
+            Self(TransferJournal::for_world(world_id))
+        }
+
+        fn entries(&self) -> Vec<JournalEntry> {
+            self.0.entries()
+        }
+    }
+
+    impl WorldJournal for TransactionJournal {
+        fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+            self.0.append(entry)
+        }
+
+        fn append_transaction(&mut self, entries: &[JournalEntry]) -> Result<()> {
+            let mut journal = self.0.0.lock().unwrap();
+            for entry in entries {
+                push_bumped(&mut journal, entry);
+            }
+            Ok(())
+        }
+    }
+
+    /// A durable world running `StatefulCounter` v1 after three inputs.
+    async fn upgrade_world() -> (WorldHandle, JoinCapability, TransactionJournal) {
+        let journal = TransactionJournal::for_world("w");
+        let handle = WorldHandle::spawn_durable(
+            WorldCore::new("w", WorldLimits::default()).unwrap(),
+            Box::<EmptyWorldProgram>::default(),
+            Some(Box::new(journal.clone())),
+        );
+        handle
+            .install_program("counter-v1".to_owned(), 7, StatefulCounter::boxed(1))
+            .await
+            .unwrap();
+        let (_, token) = handle.issue("ann", WorldScopes::GUEST).await.unwrap();
+        for _ in 0..3 {
+            handle.input(token.clone(), b"tick".to_vec()).await.unwrap();
+        }
+        assert_eq!(handle.records().1["count"], 3);
+        (handle, token, journal)
+    }
+
+    #[tokio::test]
+    async fn upgrade_carries_program_state_live_and_across_restore() {
+        let (handle, token, journal) = upgrade_world().await;
+        let event = handle
+            .upgrade_program(
+                "counter-v2".to_owned(),
+                9,
+                None,
+                Some(4),
+                None,
+                StatefulCounter::boxed(10),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            &event.kind,
+            WorldEventKind::ProgramInstalled { module_hash, .. } if module_hash == "counter-v2"
+        ));
+        // The replacement starts from the carried count, not from zero,
+        // and runs its own logic from there.
+        assert_eq!(handle.records().1["count"], 3);
+        handle.input(token, b"tick".to_vec()).await.unwrap();
+        assert_eq!(handle.records().1["count"], 13);
+
+        let entries = journal.entries();
+        let carried = entries
+            .iter()
+            .position(|entry| matches!(entry, JournalEntry::ProgramStateCarried { .. }))
+            .expect("the upgrade journals the carried state");
+        assert!(matches!(
+            &entries[carried],
+            JournalEntry::ProgramStateCarried { sequence, from_module_hash, snapshot }
+                if *sequence == event.sequence && from_module_hash == "counter-v1" && snapshot == "3"
+        ));
+        assert!(matches!(
+            &entries[carried - 1],
+            JournalEntry::BuilderInstalled { by: 4, .. }
+        ));
+        assert!(matches!(
+            entries.first(),
+            Some(JournalEntry::Created { version, .. }) if *version == JOURNAL_VERSION_PROGRAM_UPGRADE
+        ));
+
+        // A restart restores the upgraded program in the carried state and
+        // replays only what came after the upgrade.
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        let program = restored.program.expect("an installed program");
+        assert_eq!(program.module_hash, "counter-v2");
+        assert_eq!(program.seed, 9);
+        assert_eq!(program.snapshot.as_deref(), Some("3"));
+        let replayed_inputs = restored
+            .replay
+            .iter()
+            .filter(|event| matches!(event.kind, WorldEventKind::Input(_)))
+            .count();
+        assert_eq!(replayed_inputs, 1, "{:?}", restored.replay);
+    }
+
+    #[tokio::test]
+    async fn upgrade_is_refused_when_the_replacement_cannot_take_the_state() {
+        let (handle, token, journal) = upgrade_world().await;
+        let before = journal.entries();
+        let refusing = Box::new(StatefulCounter {
+            count: 0,
+            step: 10,
+            snapshots: false,
+        });
+        assert!(
+            handle
+                .upgrade_program("counter-v2".to_owned(), 9, None, None, None, refusing)
+                .await
+                .is_err()
+        );
+        // Nothing was journaled, and the old program is still running with
+        // its own state and logic.
+        assert_eq!(journal.entries(), before);
+        assert_eq!(handle.records().1["count"], 3);
+        handle.input(token, b"tick".to_vec()).await.unwrap();
+        assert_eq!(handle.records().1["count"], 4);
+    }
+
+    #[tokio::test]
+    async fn upgrade_is_refused_when_the_running_program_cannot_snapshot() {
+        let journal = TransactionJournal::for_world("w");
+        let handle = WorldHandle::spawn_durable(
+            WorldCore::new("w", WorldLimits::default()).unwrap(),
+            Box::<EmptyWorldProgram>::default(),
+            Some(Box::new(journal.clone())),
+        );
+        handle
+            .install_program(
+                "counter-v1".to_owned(),
+                7,
+                Box::new(StatefulCounter {
+                    count: 0,
+                    step: 1,
+                    snapshots: false,
+                }),
+            )
+            .await
+            .unwrap();
+        let before = journal.entries();
+        let error = handle
+            .upgrade_program(
+                "counter-v2".to_owned(),
+                9,
+                None,
+                None,
+                None,
+                StatefulCounter::boxed(10),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("cannot snapshot"),
+            "{error:#}"
+        );
+        assert_eq!(journal.entries(), before);
+    }
+
+    #[test]
+    fn carried_state_must_follow_the_install_it_belongs_to() {
+        let header = JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version: JOURNAL_VERSION_PROGRAM_UPGRADE,
+        };
+        let install = |sequence: u64, module_hash: &str| JournalEntry::Committed {
+            event: WorldEvent {
+                sequence,
+                participant_id: 0,
+                kind: WorldEventKind::ProgramInstalled {
+                    module_hash: module_hash.to_owned(),
+                    seed: 0,
+                    provenance: None,
+                    trust: None,
+                },
+            },
+        };
+        let carried = |sequence: u64, from: &str| JournalEntry::ProgramStateCarried {
+            sequence,
+            from_module_hash: from.to_owned(),
+            snapshot: "3".to_owned(),
+        };
+        assert_eq!(
+            journal_version_required_by(&carried(1, "a")),
+            JOURNAL_VERSION_PROGRAM_UPGRADE
+        );
+
+        // The well-formed upgrade restores.
+        let good = vec![
+            header.clone(),
+            install(1, "a"),
+            install(2, "b"),
+            carried(2, "a"),
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), good).unwrap();
+        assert_eq!(restored.program.unwrap().snapshot.as_deref(), Some("3"));
+
+        // A stray entry, one naming another install, one naming a module
+        // the install did not replace, a first install (nothing replaced),
+        // and a second carried state are all refused.
+        let refused = [
+            vec![
+                header.clone(),
+                install(1, "a"),
+                install(2, "b"),
+                carried(2, "a"),
+                carried(2, "a"),
+            ],
+            vec![
+                header.clone(),
+                install(1, "a"),
+                install(2, "b"),
+                carried(1, "a"),
+            ],
+            vec![
+                header.clone(),
+                install(1, "a"),
+                install(2, "b"),
+                carried(2, "z"),
+            ],
+            vec![header.clone(), install(1, "a"), carried(1, "a")],
+            vec![header.clone(), carried(0, "a")],
+        ];
+        for entries in refused {
+            assert!(
+                WorldCore::restore("w", WorldLimits::default(), entries.clone()).is_err(),
+                "{entries:?}"
+            );
+        }
+
+        // An older header cannot carry the entry.
+        let old = vec![
+            JournalEntry::Created {
+                world_id: "w".to_owned(),
+                version: JOURNAL_VERSION_HTTP_FETCH_SOURCES,
+            },
+            install(1, "a"),
+            install(2, "b"),
+            carried(2, "a"),
+        ];
+        assert!(WorldCore::restore("w", WorldLimits::default(), old).is_err());
     }
 }
 
@@ -13669,7 +13986,7 @@ mod schedule_tests {
     }
 
     #[tokio::test]
-    async fn http_fetches_journal_nothing_and_replay_is_unaffected() {
+    async fn http_fetches_journal_a_capture_and_replay_restores_it() {
         let server = fetch_server();
         let (mut actor, _clock, token, journal) = http_fetch_actor(
             "fetch-replay",
@@ -13699,12 +14016,13 @@ mod schedule_tests {
             true,
             "the fetch itself succeeded"
         );
-        // The fetch ask adds only the entries every request adds:
-        // the input's committed event and the result's system
-        // event (the delivery replay feeds the program, as for a
+        // The fetch ask adds the entries every request adds — the
+        // input's committed event and the result's system event
+        // (the delivery replay feeds the program, as for a
         // `kv.get`), each preceded by its append stamp (#13938
-        // item 1). No entry describes the fetch as state for
-        // replay to apply — there is no fetch entry kind at all.
+        // item 1) — plus exactly one state entry of its own: the
+        // capture record (#18993). Before #18993 there was no fetch
+        // entry kind at all; the capture is the one addition.
         let after = journal.entries();
         let added = &after[before.len()..];
         assert!(
@@ -13713,14 +14031,36 @@ mod schedule_tests {
                 JournalEntry::AppendStamp { .. }
                     | JournalEntry::Committed { .. }
                     | JournalEntry::System { .. }
+                    | JournalEntry::HttpFetchCapture { .. }
             )),
-            "a fetch journals no state of its own: {added:?}"
+            "a fetch journals only its capture beyond the request entries: {added:?}"
         );
+        let captures: Vec<&JournalEntry> = added
+            .iter()
+            .filter(|entry| matches!(entry, JournalEntry::HttpFetchCapture { .. }))
+            .collect();
+        assert_eq!(captures.len(), 1, "exactly one capture: {added:?}");
+        let JournalEntry::HttpFetchCapture {
+            url,
+            captured_at_ms,
+            capture_lifetime_ms,
+        } = captures[0]
+        else {
+            unreachable!()
+        };
+        assert_eq!(url, &server.url("/hello"));
+        assert_eq!(*captured_at_ms, EPOCH_MS);
+        // No declared source set in this actor, so no lifetime was
+        // in force for the capture.
+        assert_eq!(*capture_lifetime_ms, None);
         // And the journal — written across the fetch — restores
-        // exactly the state the journaled writes describe.
+        // exactly the state the journaled writes describe, capture
+        // record included.
         let restored = WorldCore::restore("fetch-replay", WorldLimits::default(), after).unwrap();
         assert_eq!(restored.core.kv["a"], "1");
         assert!(restored.core.blobs.is_empty());
+        assert_eq!(restored.core.http_fetch_captures.len(), 1);
+        assert_eq!(restored.core.http_fetch_captures[0].url, server.url("/hello"));
     }
 
     /// An actor for `notify` tests, on `http_fetch_actor`'s
@@ -14026,9 +14366,13 @@ mod schedule_tests {
         // newest: version 18 (#8282 slice 6, template role definitions)
         // superseded it, version 19 (#13938 item 1, append stamps)
         // superseded that, and version 20 (#13938 item 2, mirror
-        // position receipts) is the newest version this binary reads.
+        // position receipts) superseded that, and version 21 (#18887,
+        // the declared `http.fetch` source set) is the newest version
+        // this binary reads.
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
+        // Version 22 (#8546, carried program state) is newer still,
+        // and version 23 (#18993, `http.fetch` captures) is newest.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
     }
 
     #[tokio::test]
@@ -16845,15 +17189,17 @@ mod template_roles_tests {
     }
 
     #[test]
-    fn the_entry_requires_version_18_and_it_is_the_newest() {
+    fn the_entry_requires_version_18() {
         assert_eq!(
             journal_version_required_by(&JournalEntry::TemplateRolesSet { roles: roles() }),
             JOURNAL_VERSION_TEMPLATE_ROLES
         );
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        // Version 20 (#13938 item 2, mirror position receipts) is the
-        // newest; version 19 (#13938 item 1, append stamps) precedes it.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
+        // Version 21 (#18887, the declared `http.fetch` source set) is
+        // the newest; versions 19 and 20 (#13938) precede it.
+        // Version 22 (#8546, carried program state) is newer still,
+        // and version 23 (#18993, `http.fetch` captures) is newest.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
     }
 
     #[test]
@@ -16942,5 +17288,420 @@ mod template_roles_tests {
                 .iter()
                 .any(|entry| matches!(entry, JournalEntry::TemplateRolesSet { .. }))
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod http_fetch_sources_journal_tests {
+    //! The declared `http.fetch` source set is durable (#18887): the
+    //! journal entry, its version requirement, restore, compaction,
+    //! back-compat replay of older journals, and the actor command
+    //! that journals a change exactly once.
+    use super::*;
+    use crate::world_caps::HttpFetchSource;
+
+    fn declared(entry: &str) -> HttpFetchSource {
+        HttpFetchSource {
+            entry: entry.to_owned(),
+            capture_lifetime_ms: None,
+        }
+    }
+
+    fn header(version: u32) -> JournalEntry {
+        JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version,
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct RecordingJournal(Arc<std::sync::Mutex<Vec<JournalEntry>>>);
+
+    impl RecordingJournal {
+        fn entries(&self) -> Vec<JournalEntry> {
+            self.0.lock().unwrap().clone()
+        }
+
+        fn source_entries(&self) -> usize {
+            self.entries()
+                .iter()
+                .filter(|entry| matches!(entry, JournalEntry::HttpFetchSources { .. }))
+                .count()
+        }
+    }
+
+    impl WorldJournal for RecordingJournal {
+        fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+            super::tests::push_bumped(&mut self.0.lock().unwrap(), entry);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_entry_requires_version_21() {
+        assert_eq!(JOURNAL_VERSION_HTTP_FETCH_SOURCES, 21);
+        for sources in [None, Some(vec![declared("example.com")])] {
+            assert_eq!(
+                journal_version_required_by(&JournalEntry::HttpFetchSources { sources }),
+                JOURNAL_VERSION_HTTP_FETCH_SOURCES
+            );
+        }
+        // Version 22 (#8546, carried program state) followed, and
+        // version 23 (#18993, `http.fetch` captures) is the newest.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+    }
+
+    #[test]
+    fn the_entry_round_trips_in_its_wire_shape() {
+        let entry = JournalEntry::HttpFetchSources {
+            sources: Some(vec![declared("example.com:8443")]),
+        };
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["entry"], "http_fetch_sources");
+        assert_eq!(json["sources"][0]["entry"], "example.com:8443");
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, entry);
+
+        let cleared = JournalEntry::HttpFetchSources { sources: None };
+        let json = serde_json::to_value(&cleared).unwrap();
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, cleared);
+    }
+
+    #[test]
+    fn restore_applies_the_last_entry_and_none_clears() {
+        let entries = vec![
+            header(JOURNAL_VERSION_HTTP_FETCH_SOURCES),
+            JournalEntry::HttpFetchSources {
+                sources: Some(vec![declared("example.com")]),
+            },
+            JournalEntry::HttpFetchSources {
+                sources: Some(vec![declared("other.example")]),
+            },
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries.clone()).unwrap();
+        assert_eq!(
+            restored.core.http_fetch_sources,
+            Some(vec![declared("other.example")])
+        );
+
+        let mut cleared = entries;
+        cleared.push(JournalEntry::HttpFetchSources { sources: None });
+        let restored = WorldCore::restore("w", WorldLimits::default(), cleared).unwrap();
+        assert_eq!(restored.core.http_fetch_sources, None);
+    }
+
+    #[test]
+    fn restore_canonicalizes_and_refuses_an_invalid_set() {
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_SOURCES),
+            JournalEntry::HttpFetchSources {
+                sources: Some(vec![declared("EXAMPLE.com.")]),
+            },
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(
+            restored.core.http_fetch_sources,
+            Some(vec![declared("example.com")])
+        );
+
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_SOURCES),
+            JournalEntry::HttpFetchSources {
+                sources: Some(vec![declared("https://example.com/")]),
+            },
+        ];
+        let error = WorldCore::restore("w", WorldLimits::default(), entries).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("invalid http fetch source set in journal"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn restore_refuses_the_entry_under_an_older_header() {
+        let entries = [
+            header(JOURNAL_VERSION_MIRROR_RECEIPT),
+            JournalEntry::HttpFetchSources {
+                sources: Some(vec![declared("example.com")]),
+            },
+        ];
+        assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
+    }
+
+    #[test]
+    fn an_older_journal_without_the_entry_restores_with_no_declaration() {
+        // Back-compat replay: a version-20 journal written before the
+        // entry existed restores, and no declaration is in force.
+        let entries = [
+            header(JOURNAL_VERSION_MIRROR_RECEIPT),
+            JournalEntry::KvSet {
+                key: "k".to_owned(),
+                value: "\"v\"".to_owned(),
+            },
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.http_fetch_sources, None);
+    }
+
+    #[test]
+    fn compaction_keeps_the_declaration_and_raises_the_header() {
+        let mut core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        core.set_http_fetch_sources(Some(vec![declared("example.com")]))
+            .unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        let entries = core.checkpoint_entries("state".to_owned()).unwrap();
+        assert!(matches!(
+            entries[0],
+            JournalEntry::Created {
+                version: JOURNAL_VERSION_HTTP_FETCH_SOURCES,
+                ..
+            }
+        ));
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| matches!(entry, JournalEntry::HttpFetchSources { .. }))
+                .count(),
+            1
+        );
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(
+            restored.core.http_fetch_sources,
+            Some(vec![declared("example.com")])
+        );
+    }
+
+    #[test]
+    fn compaction_keeps_an_empty_declaration() {
+        // An empty declared set admits nothing, which differs from no
+        // declaration at all, so compaction must not drop it.
+        let mut core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        core.set_http_fetch_sources(Some(Vec::new())).unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        let entries = core.checkpoint_entries("state".to_owned()).unwrap();
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.http_fetch_sources, Some(Vec::new()));
+    }
+
+    #[test]
+    fn compaction_without_a_declaration_writes_no_entry() {
+        let mut core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        let entries = core.checkpoint_entries("state".to_owned()).unwrap();
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| matches!(entry, JournalEntry::HttpFetchSources { .. }))
+        );
+        let JournalEntry::Created { version, .. } = &entries[0] else {
+            panic!("compaction must start with a header: {entries:?}");
+        };
+        assert!(*version < JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+    }
+
+    #[test]
+    fn capture_entry_requires_version_23_and_it_is_the_newest() {
+        assert_eq!(JOURNAL_VERSION_HTTP_FETCH_CAPTURE, 23);
+        let entry = JournalEntry::HttpFetchCapture {
+            url: "https://example.com/a".to_owned(),
+            captured_at_ms: 42,
+            capture_lifetime_ms: Some(60_000),
+        };
+        assert_eq!(
+            journal_version_required_by(&entry),
+            JOURNAL_VERSION_HTTP_FETCH_CAPTURE
+        );
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        // Wire shape round-trips.
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["entry"], "http_fetch_capture");
+        assert_eq!(json["url"], "https://example.com/a");
+        assert_eq!(json["captured_at_ms"], 42);
+        assert_eq!(json["capture_lifetime_ms"], 60_000);
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, entry);
+    }
+
+    #[test]
+    fn restore_collects_captures_in_order() {
+        let entries = vec![
+            header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),
+            JournalEntry::HttpFetchCapture {
+                url: "https://example.com/a".to_owned(),
+                captured_at_ms: 42,
+                capture_lifetime_ms: Some(60_000),
+            },
+            JournalEntry::HttpFetchCapture {
+                url: "https://other.example/b".to_owned(),
+                captured_at_ms: 43,
+                capture_lifetime_ms: None,
+            },
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.http_fetch_captures.len(), 2);
+        assert_eq!(
+            restored.core.http_fetch_captures[0].url,
+            "https://example.com/a"
+        );
+        assert_eq!(restored.core.http_fetch_captures[0].captured_at_ms, 42);
+        assert_eq!(
+            restored.core.http_fetch_captures[0].capture_lifetime_ms,
+            Some(60_000)
+        );
+        assert_eq!(restored.core.http_fetch_captures[1].captured_at_ms, 43);
+        assert_eq!(
+            restored.core.http_fetch_captures[1].capture_lifetime_ms,
+            None
+        );
+    }
+
+    #[test]
+    fn restore_refuses_a_capture_under_an_older_header() {
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_SOURCES),
+            JournalEntry::HttpFetchCapture {
+                url: "https://example.com/a".to_owned(),
+                captured_at_ms: 42,
+                capture_lifetime_ms: None,
+            },
+        ];
+        assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
+    }
+
+    #[test]
+    fn an_older_journal_without_captures_restores_with_no_captures() {
+        // Back-compat replay: a version-21 journal written before the
+        // entry existed restores, and the capture record is empty.
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_SOURCES),
+            JournalEntry::HttpFetchSources {
+                sources: Some(vec![declared("example.com")]),
+            },
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert!(restored.core.http_fetch_captures.is_empty());
+    }
+
+    #[test]
+    fn compaction_reemits_captures_and_raises_the_header() {
+        let mut core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        core.record_http_fetch_capture("https://example.com/a", 42, Some(60_000));
+        core.record_http_fetch_capture("https://other.example/b", 43, None);
+        core.active_module_hash = Some("h".to_owned());
+        let entries = core.checkpoint_entries("state".to_owned()).unwrap();
+        assert!(matches!(
+            entries[0],
+            JournalEntry::Created {
+                version: JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
+                ..
+            }
+        ));
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| matches!(entry, JournalEntry::HttpFetchCapture { .. }))
+                .count(),
+            2
+        );
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.http_fetch_captures, core.http_fetch_captures);
+    }
+
+    #[test]
+    fn capture_lifetime_comes_from_the_admitting_declared_source() {
+        let mut core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        assert_eq!(
+            core.http_fetch_capture_lifetime("https://example.com/a"),
+            None
+        );
+        core.set_http_fetch_sources(Some(vec![
+            HttpFetchSource {
+                entry: "example.com".to_owned(),
+                capture_lifetime_ms: Some(30_000),
+            },
+            declared("other.example"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            core.http_fetch_capture_lifetime("https://example.com/a"),
+            Some(30_000)
+        );
+        assert_eq!(
+            core.http_fetch_capture_lifetime("https://other.example/a"),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn the_actor_journals_a_change_once_and_restore_reproduces_it() {
+        let journal = RecordingJournal::default();
+        journal.0.lock().unwrap().push(header(JOURNAL_VERSION));
+        let core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        let handle = WorldHandle::spawn_durable(
+            core,
+            Box::<EmptyWorldProgram>::default(),
+            Some(Box::new(journal.clone())),
+        );
+
+        // Clearing a world that never declared anything is a no-op.
+        assert!(!handle.set_http_fetch_sources(None).await.unwrap());
+        assert_eq!(journal.source_entries(), 0);
+
+        // A declaration is canonicalized and journaled once.
+        assert!(
+            handle
+                .set_http_fetch_sources(Some(vec![declared("EXAMPLE.com.")]))
+                .await
+                .unwrap()
+        );
+        assert_eq!(journal.source_entries(), 1);
+        assert_eq!(
+            handle.http_fetch_sources().await.unwrap(),
+            Some(vec![declared("example.com")])
+        );
+
+        // The same set again, in either spelling, journals nothing.
+        assert!(
+            !handle
+                .set_http_fetch_sources(Some(vec![declared("example.com")]))
+                .await
+                .unwrap()
+        );
+        assert_eq!(journal.source_entries(), 1);
+
+        // An invalid set is refused and journals nothing.
+        assert!(
+            handle
+                .set_http_fetch_sources(Some(vec![declared("https://example.com/")]))
+                .await
+                .is_err()
+        );
+        assert_eq!(journal.source_entries(), 1);
+        assert_eq!(
+            handle.http_fetch_sources().await.unwrap(),
+            Some(vec![declared("example.com")])
+        );
+
+        let entries = journal.entries();
+        assert!(matches!(
+            entries[0],
+            JournalEntry::Created {
+                version: JOURNAL_VERSION_HTTP_FETCH_SOURCES,
+                ..
+            }
+        ));
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(
+            restored.core.http_fetch_sources,
+            Some(vec![declared("example.com")])
+        );
+
+        // Clearing is journaled too, and restore honours it.
+        assert!(handle.set_http_fetch_sources(None).await.unwrap());
+        assert_eq!(journal.source_entries(), 2);
+        let restored = WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
+        assert_eq!(restored.core.http_fetch_sources, None);
     }
 }

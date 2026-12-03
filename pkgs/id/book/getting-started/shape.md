@@ -16,7 +16,7 @@ workspace members but not default members, so a plain `cargo build` in
 crates — `vendor/p2panda-sync`, `vendor/p2panda-encryption`, and the
 `vendor/kdl` fork — are excluded from the workspace.
 
-The facade is not a re-export shim. `pkgs/id/src/` holds 35 modules of
+The facade is not a re-export shim. `pkgs/id/src/` holds 37 modules of
 first-party code (among them `backup`, `currency`, `fileops`,
 `grant_service`, `hosted_binding`, `hosted_export`, `hosted_ingest`, and
 `structured_logging`) alongside the re-exports that make the split
@@ -31,7 +31,7 @@ Dependency direction runs one way, from leaves to surfaces:
 | Foundation        | `id-core`                                                            | The leaf modules everything depends on (10 production dependents): content IDs, the graph record model, signed envelopes, discovery, the port contract vocabulary, and the constants `KEY_FILE = ".iroh-key"`, `CLIENT_KEY_FILE = ".iroh-key-client"`, `SERVE_LOCK = ".iroh-serve.lock"`                                                               |
 | Data              | `id-store`, `id-events`                                              | `id-store`: the blob store, tags, documents, search, and the signed event-header chain. `id-events`: the event store, the group projection, writer sets, and sync gating                                                                                                                                                                               |
 | Platform services | `id-caps`, `id-groups`, `id-sync`, `id-directory`                    | `id-caps`: the capability catalog, execution limits, and the world manifest. `id-groups`: group policy and enforcement, the blob gate, group encryption. `id-sync`: log sync, the meta protocol, FileOps, envelopes, and artifacts. `id-directory`: the home-server directory, invites, keysets, recovery, and seitan admission                        |
-| Worlds and web    | `id-worlds`, `id-web`                                                | `id-worlds`: the world runtime, sessions, the wasmtime sandbox, and cross-world authority (120 `.rs` files, the second-largest crate after `id-core` at 143). `id-web`: the HTTP and WebSocket server, routes, templates, and markdown                                                                                                                                                |
+| Worlds and web    | `id-worlds`, `id-web`                                                | `id-worlds`: the world runtime, sessions, the wasmtime sandbox, and cross-world authority (122 `.rs` files, the second-largest crate after `id-core` at 150). `id-web`: the HTTP and WebSocket server, routes, templates, and markdown                                                                                                                                                |
 | Application       | `id-cli`                                                             | Argument parsing, command implementations, the REPL, and the server-config loader                                                                                                                                                                                                                                                                      |
 | Standalone        | `id-config`, `id-currency-registry`, `id-render`, `id-import-notion` | `id-config`: the versioned configuration contract (no production dependents; the facade names it only in dev-dependencies). `id-currency-registry`: the currency control-plane registry (facade only). `id-render`: the rendering pipeline compiler core (no dependents). `id-import-notion`: the Notion importer inventory primitives (no dependents) |
 | Shells            | `id-native-shell`, `id-hw-shell`                                     | The Bevy native reference shell and the ESP32-class hardware shell spike. Both consume the facade with `default-features = false, features = ["world"]`                                                                                                                                                                                                |
@@ -82,7 +82,7 @@ declared by explicit `[[bin]]` sections in their `Cargo.toml`
   a production path.
 - **The native shell** (`id-native-shell`, Bevy). A desktop client for
   the F13.1 shell contract in `pkgs/id/contract/shell-contract.v1.json`
-  (contract `id-shell`, version 1, revision 17). It connects to a world
+  (contract `id-shell`, version 1, revision 18). It connects to a world
   host, renders the host's view frames, and adds no frame kinds. Its
   argument parser is hand-rolled: it has no `--help` or `--version`, and
   an unknown flag is an error with exit code 2.

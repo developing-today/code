@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
-use std::path::Path as FsPath;
 use std::sync::{PoisonError, RwLock};
 
 use axum::{Json, Router};
@@ -11,6 +10,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
+use id_core::graph::link_display::{GraphData, LinkData, ObjectData, Readers};
 use id_store::note_checkpoints::NoteRole;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,6 +23,10 @@ use crate::templates::html_escape;
 use super::apps_common::{
     blake3_hex, canonical_json, confine_temp_dir, evaluate_effective_role, evaluate_read_authority,
     html_nosniff, json_nosniff, sha256_hex, verify_ed25519_canonical,
+};
+use super::apps_knowledge_io::{
+    err_resp, policy_is_restrictive, read_confined_regular_file, sanitize_interchange_body,
+    write_confined_batch,
 };
 
 const MAX_DELEGATED_GRANT_SECS: i64 = 7 * 86_400;
@@ -447,6 +451,88 @@ impl KnowledgeState {
                 nests: vec!["nest-research".to_owned(), "nest-inbox".to_owned()],
                 pinned_snapshot_body: "Initial Cobweb source paragraph".to_owned(),
             });
+    }
+
+    /// The core graph as D5 link-display input for one viewer. Objects the
+    /// viewer may read sit in an area everyone reads and the rest in an
+    /// area no one reads, so the frame builder hides them and any link that
+    /// touches them. Inner embeds become `embed` links. Collections are
+    /// containers anyone may see (as their routes already answer): each
+    /// member is linked to its collection by a `nest` link, so organising
+    /// shows in the frame while unreadable members stay hidden.
+    pub(crate) fn d5_link_graph(&self, viewer: &str) -> GraphData {
+        const READABLE: &str = "d5:readable";
+        const HIDDEN: &str = "d5:hidden";
+        let cg = self
+            .core_graph
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let area = |readable: bool| if readable { READABLE } else { HIDDEN }.to_owned();
+        let present = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+        let mut objects = Vec::new();
+        let mut links = Vec::new();
+        for obj in cg.objects.values() {
+            let readable = can_read_cg_object(obj, viewer);
+            objects.push(ObjectData {
+                object_id: obj.id.clone(),
+                kind: "note".to_owned(),
+                author: obj.owner.clone(),
+                area: area(readable),
+                created_claim: String::new(),
+                title: present(&obj.title),
+                body: present(&obj.body),
+            });
+            for embed in &obj.inner_embeds {
+                links.push(LinkData {
+                    object_id: embed.link_id.clone(),
+                    verb: "embed".to_owned(),
+                    source: obj.id.clone(),
+                    target: embed.target_id.clone(),
+                    author: obj.owner.clone(),
+                    area: area(readable),
+                    created_claim: String::new(),
+                });
+            }
+        }
+        let mut collections: Vec<&CoreGraphCollection> = cg.collections.values().collect();
+        collections.sort_by(|a, b| a.id.cmp(&b.id));
+        for col in collections {
+            if !cg.objects.contains_key(&col.id) {
+                objects.push(ObjectData {
+                    object_id: col.id.clone(),
+                    kind: "collection".to_owned(),
+                    author: col.owner.clone(),
+                    area: area(true),
+                    created_claim: String::new(),
+                    title: None,
+                    body: None,
+                });
+            }
+            let mut seen = HashSet::new();
+            for member in &col.members {
+                if !seen.insert(member.as_str()) {
+                    continue;
+                }
+                links.push(LinkData {
+                    object_id: format!("{}#member:{member}", col.id),
+                    verb: "nest".to_owned(),
+                    source: member.clone(),
+                    target: col.id.clone(),
+                    author: col.owner.clone(),
+                    area: area(true),
+                    created_claim: String::new(),
+                });
+            }
+        }
+        let areas = BTreeMap::from([
+            (READABLE.to_owned(), Readers::Everyone("public".to_owned())),
+            (HIDDEN.to_owned(), Readers::Only(Vec::new())),
+        ]);
+        GraphData {
+            areas,
+            objects,
+            links,
+        }
     }
 
     /// Resolve D5 focus access and collect any denied inline node IDs in a single read lock.
@@ -1963,157 +2049,6 @@ async fn api_core_graph_transclude(
 // Interchange Export & Fail-Closed Native Export (`/api/interchange/*`)
 // =============================================================================
 
-fn sanitize_interchange_body(body: &str) -> String {
-    let mut out = body.to_owned();
-    for scheme in ["javascript:", "data:", "file:"] {
-        while let Some(pos) = out.to_ascii_lowercase().find(scheme) {
-            let end = out[pos..]
-                .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '"' | '\'' | '>'))
-                .map_or(out.len(), |rel| pos + rel);
-            out.replace_range(pos..end, "[blocked-url]");
-        }
-    }
-    out
-}
-
-fn is_safe_single_filename(name: &str) -> bool {
-    !name.is_empty()
-        && !name.contains("..")
-        && !name.contains('/')
-        && !name.contains('\\')
-        && !name.contains('\0')
-        && !FsPath::new(name).is_absolute()
-}
-
-/// Refuse any pre-existing symlink or non-regular-file at `dir/filename`.
-fn check_confined_write_target(
-    dir: &FsPath,
-    filename: &str,
-) -> Result<std::path::PathBuf, &'static str> {
-    if !is_safe_single_filename(filename) {
-        return Err("invalid_path");
-    }
-    let target = dir.join(filename);
-    match std::fs::symlink_metadata(&target) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                return Err("symlink_refused");
-            }
-            let canon = target.canonicalize().map_err(|_err| "symlink_refused")?;
-            if !canon.starts_with(dir) {
-                return Err("symlink_refused");
-            }
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err("io_error"),
-    }
-    Ok(target)
-}
-
-/// Read a single regular (non-symlink) file strictly confined inside `dir`.
-fn read_confined_regular_file(dir: &FsPath, filename: &str) -> Result<String, &'static str> {
-    if !is_safe_single_filename(filename) {
-        return Err("invalid_entry_path");
-    }
-    let target = dir.join(filename);
-    let meta = std::fs::symlink_metadata(&target).map_err(|err| {
-        if err.kind() == std::io::ErrorKind::NotFound {
-            "missing"
-        } else {
-            "invalid_entry_path"
-        }
-    })?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err("invalid_entry_path");
-    }
-    let canon = target.canonicalize().map_err(|_err| "invalid_entry_path")?;
-    if !canon.starts_with(dir) {
-        return Err("invalid_entry_path");
-    }
-    std::fs::read_to_string(&canon).map_err(|_err| "missing")
-}
-
-fn policy_is_restrictive(val: &Value) -> bool {
-    !matches!(val.as_str(), Some("public" | "allow"))
-}
-
-fn err_resp(status: StatusCode, code: &str) -> Response {
-    json_nosniff(status, json!({ "ok": false, "error": code }))
-}
-
-fn map_write_err(err: &str) -> (StatusCode, &'static str) {
-    if matches!(err, "symlink_refused" | "invalid_path") {
-        (StatusCode::BAD_REQUEST, "invalid_out_dir")
-    } else {
-        (StatusCode::INTERNAL_SERVER_ERROR, "io_error")
-    }
-}
-
-/// Pre-flight validate every write target (including optional `_attachments/*`)
-/// against symlinks and confinement before writing any file.
-fn write_confined_batch(
-    out_dir: &FsPath,
-    files: &[(String, Vec<u8>)],
-    att_files: &[(String, Vec<u8>)],
-) -> Result<(), (StatusCode, &'static str)> {
-    std::fs::create_dir_all(out_dir)
-        .map_err(|_err| (StatusCode::INTERNAL_SERVER_ERROR, "io_error"))?;
-    let canon_out_dir = out_dir
-        .canonicalize()
-        .map_err(|_err| (StatusCode::BAD_REQUEST, "invalid_out_dir"))?;
-
-    let mut verified_files = Vec::with_capacity(files.len());
-    for (filename, bytes) in files {
-        let target = check_confined_write_target(&canon_out_dir, filename).map_err(map_write_err)?;
-        verified_files.push((target, bytes.as_slice()));
-    }
-
-    let mut verified_atts = Vec::with_capacity(att_files.len());
-    if !att_files.is_empty() {
-        let att_dir = canon_out_dir.join("_attachments");
-        match std::fs::symlink_metadata(&att_dir) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                    return Err((StatusCode::BAD_REQUEST, "invalid_out_dir"));
-                }
-                let canon_att_dir = att_dir
-                    .canonicalize()
-                    .map_err(|_err| (StatusCode::BAD_REQUEST, "invalid_out_dir"))?;
-                if !canon_att_dir.starts_with(&canon_out_dir) {
-                    return Err((StatusCode::BAD_REQUEST, "invalid_out_dir"));
-                }
-                for (att_file, bytes) in att_files {
-                    let t = check_confined_write_target(&canon_att_dir, att_file)
-                        .map_err(map_write_err)?;
-                    verified_atts.push((t, bytes.as_slice()));
-                }
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                for (att_file, bytes) in att_files {
-                    if !is_safe_single_filename(att_file) {
-                        return Err((StatusCode::BAD_REQUEST, "invalid_out_dir"));
-                    }
-                    verified_atts.push((att_dir.join(att_file), bytes.as_slice()));
-                }
-            }
-            Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "io_error")),
-        }
-    }
-
-    for (target, bytes) in verified_files {
-        std::fs::write(&target, bytes)
-            .map_err(|_err| (StatusCode::INTERNAL_SERVER_ERROR, "io_error"))?;
-    }
-    if !verified_atts.is_empty() {
-        std::fs::create_dir_all(canon_out_dir.join("_attachments"))
-            .map_err(|_err| (StatusCode::INTERNAL_SERVER_ERROR, "io_error"))?;
-        for (target, bytes) in verified_atts {
-            std::fs::write(&target, bytes)
-                .map_err(|_err| (StatusCode::INTERNAL_SERVER_ERROR, "io_error"))?;
-        }
-    }
-    Ok(())
-}
 
 #[derive(Debug, Deserialize)]
 struct InterchangeExportReq {

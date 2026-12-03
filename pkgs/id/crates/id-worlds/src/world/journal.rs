@@ -262,6 +262,24 @@ pub enum JournalEntry {
         /// The seed the program was installed with.
         seed: u64,
     },
+    /// The state an upgraded program starts from (#8546). Written in the
+    /// same transaction as, and immediately after, the `Committed`
+    /// `ProgramInstalled` event at `sequence`. The install event stays the
+    /// ordinary one, so every reader that finds installs by it is
+    /// unchanged; this entry only tells restore to start that replacement
+    /// from `snapshot` instead of from `init(seed)`, because the upgrade
+    /// carried the running program's state across. The snapshot already
+    /// reflects every input and transfer the previous program applied, so
+    /// restore replays nothing from before it. Requires
+    /// [`JOURNAL_VERSION_PROGRAM_UPGRADE`].
+    ProgramStateCarried {
+        /// Sequence of the `ProgramInstalled` event this state belongs to.
+        sequence: u64,
+        /// Module hash of the program the state was carried from.
+        from_module_hash: String,
+        /// The replacement's starting state, as program snapshot text.
+        snapshot: String,
+    },
     /// The world was forked from another world (F12.2). Journal-only: the
     /// copied entries already reproduce the parent's state, and this entry
     /// records the origin so a fork can trace its provenance.
@@ -317,6 +335,37 @@ pub enum JournalEntry {
     PresentationPolicy {
         /// The new policy.
         policy: id_core::presentation_policy::PresentationPolicy,
+    },
+    /// The active program's declared `http.fetch` source set (#18746,
+    /// #18887), written whole whenever it changes, like the capability
+    /// ceiling. `sources: None` clears the declaration (the operator
+    /// allowlist alone decides); `Some` binds the intersection rule,
+    /// and `Some(empty)` declares that the program fetches nothing. A
+    /// world with no entry has no declaration. Compaction re-emits the
+    /// entry before the checkpoint while a declaration is in force, so
+    /// a compacted journal carries the set the same way.
+    HttpFetchSources {
+        /// The declared set, each entry in the allowlist's exact-match
+        /// form; `None` when no declaration is in force.
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    },
+    /// One captured `http.fetch` response (#18993, the capture record
+    /// #18888's lifetime enforcement attaches to). Written on every
+    /// successful fetch, before the result is delivered. Metadata only:
+    /// the response body itself reaches the journal once, through the
+    /// request's `System` delivery event; this entry records that a
+    /// capture exists, when the world clock said it was taken, and the
+    /// declared lifetime in force for its source (`None` when the
+    /// matched source — or the whole declaration — states none).
+    /// Compaction re-emits every live capture before the checkpoint.
+    HttpFetchCapture {
+        /// The fetched URL, exactly as requested.
+        url: String,
+        /// World-clock milliseconds at capture.
+        captured_at_ms: u64,
+        /// The declared capture lifetime in force for the fetched
+        /// source, in world-clock milliseconds, when one was stated.
+        capture_lifetime_ms: Option<u64>,
     },
     /// Template role definitions attached to a world created from a template
     /// (#8282 D5). Definitions are export metadata (name and purpose), not the
@@ -987,10 +1036,33 @@ pub const JOURNAL_VERSION_APPEND_STAMP: u32 = 19;
 /// containing one must be refused at the header check instead.
 pub const JOURNAL_VERSION_MIRROR_RECEIPT: u32 = 20;
 
+/// Journal version 21 (#18887): a [`JournalEntry::HttpFetchSources`]
+/// entry. A version-20 binary cannot parse the entry kind and would fail
+/// mid-replay, or, worse, a reader that skipped it would restore a world
+/// with no declared source set and fetch beyond what the app declared, so
+/// a journal containing one must be refused at the header check instead.
+pub const JOURNAL_VERSION_HTTP_FETCH_SOURCES: u32 = 21;
+
+/// Journal version 22 (#8546): a [`JournalEntry::ProgramStateCarried`]
+/// entry. A version-21 binary cannot parse the entry kind, and if it
+/// skipped it the upgraded program would restart from `init(seed)` and
+/// silently lose the state the upgrade carried, so a journal containing
+/// one must be refused at the header check instead.
+pub const JOURNAL_VERSION_PROGRAM_UPGRADE: u32 = 22;
+
+/// Journal version 23 (#18993): a [`JournalEntry::HttpFetchCapture`]
+/// entry. A version-22 binary cannot parse the entry kind and would fail
+/// mid-replay, or, worse, a reader that skipped it would restore a world
+/// with no capture records and #18888's lifetime enforcement would have
+/// nothing to attach to, so a journal containing one must be refused at
+/// the header check instead. (Renumbered from 22 on merge: #18982 took
+/// version 22 for carried program state first.)
+pub const JOURNAL_VERSION_HTTP_FETCH_CAPTURE: u32 = 23;
+
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
 /// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_MIRROR_RECEIPT;
+pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_HTTP_FETCH_CAPTURE;
 
 /// The header version a journal must carry once it contains `entry`: version 2
 /// for execution-profile entries, version 3 for region-handoff entries,
@@ -1002,7 +1074,10 @@ pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_MIRROR_RECEIPT;
 /// lease history carries one; unstamped lease entries keep version 7.
 /// A presentation-policy entry requires version 17. A template-roles
 /// entry requires version 18. An append-stamp entry requires
-/// version 19. A mirror-position-receipt entry requires version 20.
+/// version 19. A mirror-position-receipt entry requires version 20. An
+/// `http.fetch` source-set entry requires version 21. A
+/// carried-program-state entry requires version 22. An
+/// `http.fetch` capture entry requires version 23.
 ///
 /// Any entry that records a program-bundle install additionally requires
 /// [`JOURNAL_VERSION_PROGRAM_BUNDLE`].
@@ -1115,6 +1190,9 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         JournalEntry::TemplateRolesSet { .. } => JOURNAL_VERSION_TEMPLATE_ROLES,
         JournalEntry::AppendStamp { .. } => JOURNAL_VERSION_APPEND_STAMP,
         JournalEntry::MirrorPositionReceipt { .. } => JOURNAL_VERSION_MIRROR_RECEIPT,
+        JournalEntry::HttpFetchSources { .. } => JOURNAL_VERSION_HTTP_FETCH_SOURCES,
+        JournalEntry::ProgramStateCarried { .. } => JOURNAL_VERSION_PROGRAM_UPGRADE,
+        JournalEntry::HttpFetchCapture { .. } => JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
         JournalEntry::Checkpoint {
             transfers,
             lease,

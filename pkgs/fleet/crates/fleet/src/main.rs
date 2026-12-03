@@ -1783,6 +1783,19 @@ fn run_root(surface: &Surface, args: &[String], invoked_as: &str) -> i32 {
                 args.get(1).map(|s| s.as_str()).unwrap_or("")
             )),
         },
+        // Design #10393 D4, slice S3: run a subcommand on remotes.
+        Some(flag) if flag == "--on" || flag.starts_with("--on=") => {
+            let d = domain("remote").expect("the remote domain is registered");
+            let state = surface.domain_state(d);
+            if state != CapState::Available {
+                return stub(surface, "remote", &state, invoked_as);
+            }
+            #[cfg(feature = "remote")]
+            let code = remote::run_on(&surface.config, args);
+            #[cfg(not(feature = "remote"))]
+            let code = EXIT_UNAVAILABLE;
+            code
+        }
         Some("--version") | Some("-V") => {
             if let Some(code) = reject_extra_args(args) {
                 return code;

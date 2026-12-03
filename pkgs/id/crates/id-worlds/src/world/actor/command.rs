@@ -42,6 +42,7 @@ impl WorldCommand {
             Self::ViewAt { .. } => "ViewAt",
             Self::InstallProgram { .. } => "InstallProgram",
             Self::InstallProgramAuthorized { .. } => "InstallProgramAuthorized",
+            Self::UpgradeProgram { .. } => "UpgradeProgram",
             Self::Presence { .. } => "Presence",
             Self::SubmitFormResult { .. } => "SubmitFormResult",
             Self::UpdateCaps { .. } => "UpdateCaps",
@@ -50,6 +51,8 @@ impl WorldCommand {
             Self::ExecutionProfileInfo { .. } => "ExecutionProfileInfo",
             Self::SetPresentationPolicy { .. } => "SetPresentationPolicy",
             Self::PresentationPolicyInfo { .. } => "PresentationPolicyInfo",
+            Self::SetHttpFetchSources { .. } => "SetHttpFetchSources",
+            Self::HttpFetchSourcesInfo { .. } => "HttpFetchSourcesInfo",
             Self::ManifestState { .. } => "ManifestState",
             Self::AdminScheduleAt { .. } => "AdminScheduleAt",
             Self::AdminCancelSchedule { .. } => "AdminCancelSchedule",
@@ -285,6 +288,21 @@ pub(crate) enum WorldCommand {
         program: Box<dyn WorldProgram>,
         reply: oneshot::Sender<Result<WorldEvent>>,
     },
+    /// Replace the running program with `program` while carrying the
+    /// running program's state into it (#8546). Refused, with the old
+    /// program left running untouched, when the state cannot be carried.
+    UpgradeProgram {
+        module_hash: String,
+        seed: u64,
+        provenance: Option<ModuleProvenance>,
+        /// The builder participant who ordered the upgrade, for the audit
+        /// journal. `None` means the admin upgraded.
+        upgraded_by: Option<u64>,
+        /// The trust decision that admitted the module (#1069).
+        trust: Option<TrustDecision>,
+        program: Box<dyn WorldProgram>,
+        reply: oneshot::Sender<Result<WorldEvent>>,
+    },
     /// Install ordered by a joined builder (design #835 phase 2): the
     /// actor authorizes the live capability itself at the mutation
     /// boundary and derives `installed_by` from it.
@@ -343,6 +361,17 @@ pub(crate) enum WorldCommand {
     /// publishes it so a user can see it before joining (#5970 §5).
     PresentationPolicyInfo {
         reply: oneshot::Sender<id_core::presentation_policy::PresentationPolicy>,
+    },
+    /// Host: durably replace the active program's declared `http.fetch`
+    /// source set (#18746, #18887). Journaled only when it changes; the
+    /// reply says whether it did.
+    SetHttpFetchSources {
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// Read the active program's declared `http.fetch` source set.
+    HttpFetchSourcesInfo {
+        reply: oneshot::Sender<Option<Vec<crate::world_caps::HttpFetchSource>>>,
     },
     /// Admin: read the manifest-reconciliation state — the active install
     /// seed and the pending schedules. The seed stays inside the actor and

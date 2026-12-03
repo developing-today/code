@@ -191,6 +191,9 @@ pub(crate) async fn install_module_session_joined<I: SessionIo>(
                     }
                     InstallError::UntrustedModule => "module signature is not trusted",
                     InstallError::Unavailable => "world could not activate the module",
+                    InstallError::StateNotCarried => {
+                        "the running program's state did not carry into the update"
+                    }
                 };
                 send_error(service.frame_meter(), io, message).await
             }
@@ -257,6 +260,8 @@ pub(crate) async fn install_module_session<I: SessionIo>(
                 false,
                 None,
                 signature,
+                None,
+                super::service::InstallAct::Install,
             )
             .await
             .map_err(|error| match error {
@@ -269,6 +274,9 @@ pub(crate) async fn install_module_session<I: SessionIo>(
                 InstallError::InvalidModule => "Wasm module failed validation or initialization",
                 InstallError::UntrustedModule => "module signature is not trusted",
                 InstallError::Unavailable => "world could not activate the module",
+                InstallError::StateNotCarried => {
+                    "the running program's state did not carry into the update"
+                }
             })?;
         if !send_json(
             service.frame_meter(),

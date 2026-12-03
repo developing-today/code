@@ -856,6 +856,102 @@ mod tests {
         assert!(import_world_from_file(&file, &dest, source).await.is_err());
     }
 
+    // #19015 oracle (rescoped by lane 1811-B-HC's verdict 7373550436):
+    // a `blob.put` payload rides the journal itself — `BlobStored`
+    // carries the content as base64 and replay refuses an entry whose
+    // content does not hash back to its address — so a complete
+    // offline export owes the blob leg exactly what it owes the
+    // journal: the payload bytes cross in the export and the restored
+    // world replays them. No blob sidecar frame exists or is needed.
+    // The blob entry is appended through `FileJournal`, the same
+    // funnel the actor's `blob.put` persistence uses (which also bumps
+    // the journal header to the version the entry requires).
+    #[tokio::test]
+    async fn an_export_carries_blob_payloads_in_the_journal() {
+        use crate::world::{JournalEntry, WorldJournal, blob_decode, blob_id};
+        use crate::world_store::FileJournal;
+
+        let root = TempDir::new().unwrap();
+        let world_dir = root.path().join("w");
+        let service = busy_world(&world_dir).await;
+        service.world().shutdown().await.unwrap();
+
+        let payload: &[u8] = b"blob payload riding the export";
+        let hash = blob_id(payload);
+        {
+            let (mut journal, _) =
+                FileJournal::open(&world_dir.join("journal.jsonl"), "w").unwrap();
+            journal
+                .append(&JournalEntry::BlobStored {
+                    hash: hash.clone(),
+                    data: crate::world::blob_encode(payload),
+                })
+                .unwrap();
+        }
+
+        // Reopen so the export is taken from a live world whose replay
+        // has already verified the blob against its address.
+        let (service, _) = open_world(
+            &world_dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let file = root.path().join("w.export");
+        let manifest = export_world_to_file(&service, &key, &file).await.unwrap();
+        service.world().shutdown().await.unwrap();
+
+        let other = TempDir::new().unwrap();
+        let dest = other.path().join("w");
+        let source = *key.verifying_key().as_bytes();
+        let restored = import_world_from_file(&file, &dest, source).await.unwrap();
+        assert_eq!(restored, manifest);
+
+        // The restored journal is byte for byte the exporting journal,
+        // and it names the blob with its exact payload.
+        let restored_journal = std::fs::read(dest.join("journal.jsonl")).unwrap();
+        assert_eq!(
+            restored_journal,
+            std::fs::read(world_dir.join("journal.jsonl")).unwrap()
+        );
+        let mut blob_entries = 0;
+        for line in restored_journal.split_inclusive(|byte| *byte == b'\n') {
+            if let Ok(JournalEntry::BlobStored {
+                hash: entry_hash,
+                data,
+            }) = serde_json::from_slice::<JournalEntry>(line)
+            {
+                blob_entries += 1;
+                assert_eq!(entry_hash, hash);
+                assert_eq!(blob_decode(&data).unwrap(), payload);
+            }
+        }
+        assert_eq!(blob_entries, 1, "export lost the blob entry");
+
+        // The restored world reopens: replay decodes the payload and
+        // re-verifies it against its content address, and the reopen
+        // report lands at the same sequence as the original's.
+        let mut reports = Vec::new();
+        for dir in [&world_dir, &dest] {
+            let (reopened, report) = open_world(
+                dir,
+                "w",
+                WorldLimits::default(),
+                RuntimeLimits::default(),
+                |world| WorldService::new(world, None),
+            )
+            .await
+            .unwrap();
+            reopened.world().shutdown().await.unwrap();
+            reports.push((report.sequence, report.journal_entries));
+        }
+        assert_eq!(reports[0], reports[1]);
+    }
+
     #[tokio::test]
     async fn journal_digest_binds_the_exact_journal_not_the_envelope() {
         // Oracle: the digest names journal content, so re-exporting an

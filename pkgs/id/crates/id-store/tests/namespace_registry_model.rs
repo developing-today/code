@@ -43,6 +43,7 @@ fn definition(name: &str, core: CoreKind, handler: &str, schema: u64) -> Namespa
         write_policy: Token::new("write", "owner").unwrap(),
         shorthand_policy: Token::new("shorthand", "none").unwrap(),
         schema_version: schema,
+        store_profile: Token::new("store_profile", "redb").unwrap(),
     }
 }
 

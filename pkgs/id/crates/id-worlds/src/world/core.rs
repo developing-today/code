@@ -85,6 +85,21 @@ pub(super) fn validate_entity_ref(entity_ref: &str) -> Result<()> {
     Ok(())
 }
 
+/// One captured `http.fetch` response (#18993): the metadata record a
+/// `JournalEntry::HttpFetchCapture` entry carries into core state. The
+/// response body is deliberately not part of the record — it reaches
+/// the journal once, through the request's `System` delivery event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HttpFetchCapture {
+    /// The fetched URL, exactly as requested.
+    pub url: String,
+    /// World-clock milliseconds at capture.
+    pub captured_at_ms: u64,
+    /// The declared capture lifetime in force for the fetched source,
+    /// in world-clock milliseconds, when one was stated.
+    pub capture_lifetime_ms: Option<u64>,
+}
+
 /// Mutable world state. Keep it behind one actor/mutex so event sequencing is serialized.
 #[derive(Debug)]
 pub struct WorldCore {
@@ -143,6 +158,12 @@ pub struct WorldCore {
     /// source AND by the allowlist — and an empty `Some` refuses
     /// every fetch as undeclared.
     pub(crate) http_fetch_sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    /// Captured `http.fetch` responses (#18993), oldest first: the
+    /// metadata record #18888's lifetime enforcement reads. Journaled
+    /// state (unlike the ephemeral attempt window below): restored
+    /// from `JournalEntry::HttpFetchCapture` entries and re-emitted
+    /// by compaction, so the record survives restart and checkpoint.
+    pub(crate) http_fetch_captures: Vec<HttpFetchCapture>,
     pub(crate) http_fetch_attempts: VecDeque<u64>,
     /// `notify` attempt timestamps (#1062), world-clock
     /// milliseconds, oldest first: the rolling rate window
@@ -258,21 +279,13 @@ pub struct WorldCore {
     pub(crate) replica_mode: bool,
 }
 
-/// The abuse-evaluator policy for world chat: the historical caps
-/// (`CHAT_RATE_BURST` lines per `CHAT_RATE_WINDOW`) expressed as a
-/// token bucket — same burst, same sustained rate.
+/// The abuse-evaluator policy for world chat, seeded from the world's
+/// abuse terms (#18853). The default terms are the historical caps
+/// (`CHAT_RATE_BURST` lines per `CHAT_RATE_WINDOW`) as a token bucket —
+/// same burst, same sustained rate — so behaviour is unchanged until a
+/// carrier for per-world terms lands.
 fn chat_abuse_policy() -> crate::abuse::AbusePolicy {
-    let limits = crate::abuse::BucketLimits {
-        frames_per_sec: u64::from(CHAT_RATE_BURST) / CHAT_RATE_WINDOW.as_secs().max(1),
-        frame_burst: u64::from(CHAT_RATE_BURST),
-        bytes_per_sec: 0,
-        byte_burst: 0,
-    };
-    crate::abuse::AbusePolicy {
-        authorized: limits,
-        pre_authorization: limits,
-        max_connections_per_peer: usize::MAX,
-    }
+    id_caps::abuse_terms::AbuseTerms::default().chat_policy()
 }
 
 /// The evaluator endpoint key for one chat participant: the participant
@@ -480,6 +493,7 @@ impl WorldCore {
             template_roles: Vec::new(),
             blobs: BTreeMap::new(),
             http_fetch_sources: None,
+            http_fetch_captures: Vec::new(),
             http_fetch_attempts: VecDeque::new(),
             notify_attempts: VecDeque::new(),
             schedule_grants: BTreeMap::new(),
@@ -625,6 +639,11 @@ impl WorldCore {
         let mut program = None;
         let mut replay = Vec::new();
         let mut present: BTreeMap<u64, u64> = BTreeMap::new();
+        // The install a `ProgramStateCarried` entry may still attach to
+        // (#8546): its sequence and the module it replaced. Only the
+        // install's own builder record and the funnel's control metadata
+        // may sit between the two.
+        let mut carry_target: Option<(u64, Option<String>)> = None;
         let entries: Vec<JournalEntry> = entries.into_iter().collect();
         // #557 Phase 2: enforce the per-world total memory budget at
         // restore. The effective limit resolves the journal's FINAL
@@ -786,6 +805,7 @@ impl WorldCore {
                     }
                 }
             }
+            let pending_carry = carry_target.take();
             match entry {
                 JournalEntry::Created { .. } => anyhow::bail!("duplicate world journal header"),
                 JournalEntry::Issued {
@@ -1096,6 +1116,21 @@ impl WorldCore {
                         .validate()
                         .context("invalid presentation policy in journal")?;
                     core.presentation = policy;
+                }
+                JournalEntry::HttpFetchSources { sources } => {
+                    core.set_http_fetch_sources(sources)
+                        .context("invalid http fetch source set in journal")?;
+                }
+                JournalEntry::HttpFetchCapture {
+                    url,
+                    captured_at_ms,
+                    capture_lifetime_ms,
+                } => {
+                    core.http_fetch_captures.push(HttpFetchCapture {
+                        url,
+                        captured_at_ms,
+                        capture_lifetime_ms,
+                    });
                 }
                 JournalEntry::TemplateRolesSet { roles } => {
                     let mut names = BTreeSet::new();
@@ -1492,6 +1527,7 @@ impl WorldCore {
                     core.append_stamp_seq = core.append_stamp_seq.saturating_add(1);
                     stamps_seen = stamps_seen.saturating_add(1);
                     stamp_coverage = Some((writer, epoch));
+                    carry_target = pending_carry;
                 }
                 JournalEntry::MirrorPositionReceipt {
                     position,
@@ -1512,6 +1548,7 @@ impl WorldCore {
                         writer,
                     })
                     .map_err(anyhow::Error::new)?;
+                    carry_target = pending_carry;
                 }
                 JournalEntry::CheckpointSnapshotPart {
                     sequence,
@@ -1534,7 +1571,40 @@ impl WorldCore {
                 // Audit-only: the install is carried by the `Committed`
                 // `ProgramInstalled` event; this entry records who ordered it
                 // and changes no restored state.
-                JournalEntry::BuilderInstalled { .. } => {}
+                JournalEntry::BuilderInstalled { .. } => carry_target = pending_carry,
+                // An upgrade (#8546): the install just replayed starts from
+                // the state its predecessor left, not from a fresh guest,
+                // and that state already reflects every handoff transfer
+                // the predecessor applied, so none is replayed into it.
+                JournalEntry::ProgramStateCarried {
+                    sequence,
+                    from_module_hash,
+                    snapshot,
+                } => {
+                    let Some((install_sequence, replaced)) = pending_carry else {
+                        anyhow::bail!(
+                            "carried program state does not follow the install it belongs to"
+                        );
+                    };
+                    ensure!(
+                        sequence == install_sequence && sequence == core.sequence,
+                        "carried program state names install {sequence}, \
+                         but follows install {install_sequence}"
+                    );
+                    ensure!(
+                        replaced.as_deref() == Some(from_module_hash.as_str()),
+                        "carried program state names a module the install did not replace"
+                    );
+                    let Some(installed) = program.as_mut() else {
+                        anyhow::bail!("carried program state has no installed program");
+                    };
+                    ensure!(
+                        installed.snapshot.is_none(),
+                        "install already carries a program state"
+                    );
+                    installed.snapshot = Some(snapshot);
+                    replay.clear();
+                }
                 // Audit-only: the copied entries already reproduce the parent.
                 JournalEntry::Forked { .. } => {}
                 JournalEntry::System { event } => {
@@ -1604,6 +1674,7 @@ impl WorldCore {
                             provenance,
                             ..
                         } => {
+                            carry_target = Some((event.sequence, core.active_module_hash.clone()));
                             core.active_module_hash = Some(module_hash.clone());
                             core.active_module_provenance = provenance.clone();
                             core.active_seed = *seed;
@@ -2075,6 +2146,25 @@ impl WorldCore {
         if self.presentation != id_core::presentation_policy::PresentationPolicy::default() {
             entries.push(JournalEntry::PresentationPolicy {
                 policy: self.presentation.clone(),
+            });
+        }
+        // The declared `http.fetch` source set (#18887) rides along like
+        // the presentation policy: without it compaction would drop the
+        // declaration and the world would fetch beyond what the app
+        // declared. No declaration writes nothing.
+        if let Some(sources) = &self.http_fetch_sources {
+            entries.push(JournalEntry::HttpFetchSources {
+                sources: Some(sources.clone()),
+            });
+        }
+        // The fetch capture records (#18993) ride along the same way:
+        // without them compaction would drop the record #18888's
+        // lifetime enforcement reads. No captures writes nothing.
+        for capture in &self.http_fetch_captures {
+            entries.push(JournalEntry::HttpFetchCapture {
+                url: capture.url.clone(),
+                captured_at_ms: capture.captured_at_ms,
+                capture_lifetime_ms: capture.capture_lifetime_ms,
             });
         }
         if !self.template_roles.is_empty() {
