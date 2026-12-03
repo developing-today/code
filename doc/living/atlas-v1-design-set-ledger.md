@@ -1,7 +1,7 @@
 ---
 created: 2026-12-02
 last-modified: 2026-12-03
-revision: 7
+revision: 8
 ---
 
 # Atlas v1 design-set ledger (#9091)
@@ -52,10 +52,12 @@ document through the doctrine yet. That covers relocating mistyped fields to
 extras, applying only lossless coercions, and falling back closed on an
 unknown sensitivity. The conformance test in
 `pkgs/atlas-search/crates/atlas-core/tests/metadata_conformance.rs` says so
-itself. It keeps three fixture cases (`atlas-v1-invalid-sensitivity`,
-`atlas-v1-coercion` and `atlas-v1-unknown-closed-enum`) as non-executable
-records of the expected projection, to serve as the oracle when a reader
-exists.
+itself. It deliberately leaves three cases in
+`pkgs/atlas-search/fixtures/atlas-metadata-v1.json`
+(`atlas-v1-invalid-sensitivity`, `atlas-v1-coercion` and
+`atlas-v1-unknown-closed-enum`) unasserted. They are marked
+`executable: false` and record the expected projection, to serve as the
+oracle when a reader exists.
 
 The design says its §7 slices are not new queue issues and that #9095 owns
 them, so this pass files nothing. The gap is recorded here and on the §C row,
@@ -114,3 +116,5 @@ Next: Drew's answers to the batch. Box 1's reviewer pass is done
   recommendations.
 - r7 (2026-12-03): box 1's reviewer pass recorded (section 1.1). Section 2
   reread from the live issues; the §C Atlas reader gap is noted on its row.
+- r8 (2026-12-03): section 1.1 now names the fixture file that holds the
+  three non-executable cases.
