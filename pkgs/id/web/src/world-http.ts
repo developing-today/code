@@ -152,6 +152,12 @@ const hexBytes = (value: string): Uint8Array | null => {
 const hexText = (bytes: Uint8Array): string =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
+function copyArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
+
 function releaseProofMessage(manifestBytes: Uint8Array, payloadDigest: Uint8Array): Uint8Array {
   const length = new Uint8Array(8);
   new DataView(length.buffer).setBigUint64(0, BigInt(manifestBytes.length), true);
@@ -226,7 +232,7 @@ export async function verifyCurrentReleasePayload(payload: unknown, moduleBytes:
   }
   const payloadDigest = hexBytes(payloadSha256);
   if (!payloadDigest || payloadDigest.length !== 32) return fail("payload digest is malformed");
-  const actualDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", moduleBytes));
+  const actualDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", copyArrayBuffer(moduleBytes)));
   if (hexText(actualDigest) !== payloadSha256) return fail("module bytes do not match the signed release");
   const requested = declaration.requested;
   const platformBound = declaration.platform_bound;
@@ -246,12 +252,18 @@ export async function verifyCurrentReleasePayload(payload: unknown, moduleBytes:
   }
   const manifestBytes = new TextEncoder().encode(build.release_manifest);
   try {
-    const publicKey = await crypto.subtle.importKey("raw", authorBytes, { name: "Ed25519" }, false, ["verify"]);
+    const publicKey = await crypto.subtle.importKey(
+      "raw",
+      copyArrayBuffer(authorBytes),
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
     const verified = await crypto.subtle.verify(
       { name: "Ed25519" },
       publicKey,
-      signature,
-      releaseProofMessage(manifestBytes, payloadDigest),
+      copyArrayBuffer(signature),
+      copyArrayBuffer(releaseProofMessage(manifestBytes, payloadDigest)),
     );
     if (!verified) return fail("publisher release signature did not verify");
   } catch {
