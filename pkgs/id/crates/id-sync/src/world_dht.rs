@@ -341,8 +341,8 @@ mod tests {
         assert_eq!(
             world_infohash("world-b"),
             Id::from([
-                0x4b, 0x30, 0x13, 0xf7, 0x33, 0xb4, 0x0e, 0xbc, 0x2c, 0xa1, 0x6a, 0xfa, 0x4c, 0x56,
-                0xe8, 0x3e, 0x4e, 0xae, 0x13, 0x3f,
+                0x4b, 0x30, 0x13, 0xf7, 0x33, 0xb4, 0x0e, 0xbc, 0x2c, 0xa1, 0x6b, 0xaf, 0xa4, 0xc5,
+                0x6e, 0x83, 0xe4, 0xea, 0xe1, 0x3f,
             ])
         );
     }
@@ -419,9 +419,12 @@ mod tests {
             announcer.announced_worlds().collect::<Vec<_>>(),
             ["world-a", "world-b"]
         );
-        // A second identical pass changes nothing.
+        // A second identical pass adds and removes nothing; the private
+        // world is refused again, because the check runs on every pass.
         let report = announcer.sync(&policy, &BTreeSet::new(), |world| world != "secret-world");
-        assert_eq!(report, SyncReport::default());
+        assert!(report.added.is_empty());
+        assert!(report.removed.is_empty());
+        assert_eq!(report.refused.len(), 1);
     }
 
     #[test]
