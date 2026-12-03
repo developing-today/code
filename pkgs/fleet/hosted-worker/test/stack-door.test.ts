@@ -86,10 +86,7 @@ async function checkFamily(store: QueueStore, label: string): Promise<void> {
   assert.equal(firstStack["next_base_branch"], "feat/one", `${label}: next base is the tip`);
 
   // Second append: stacks on the tip, linkage records its head.
-  const second = await verb(
-    "stack-record",
-    recordReq({ branch: "feat/two", head_sha: "bbb222", issue_number: 18276 }),
-  );
+  const second = await verb("stack-record", recordReq({ branch: "feat/two", head_sha: "bbb222", issue_number: 18276 }));
   assert.equal(second["ok"], true, `${label}: second record ok`);
   const secondIntent = (second["row"] as JsonObject)["intent"] as JsonObject;
   assert.equal(secondIntent["position"], 1, `${label}: second position`);

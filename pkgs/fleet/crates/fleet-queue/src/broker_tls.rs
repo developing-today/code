@@ -1307,6 +1307,18 @@ mod tests {
             Some(expected_fingerprint)
         );
 
+        let cert_sha256 = expected_fingerprint
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let token_sha256 = Sha256::digest(TOKEN.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        eprintln!(
+            "BT6_SYNTHETIC_EVIDENCE broker=queue-broker-tls-client-test-adapter cert_sha256={cert_sha256} token_sha256={token_sha256} valid_token=200 invalid_token=401"
+        );
+
         let refused = roundtrip(addr, &config, "wrong-token").unwrap();
         assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
     }

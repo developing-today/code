@@ -11,7 +11,12 @@
 //!   Before anything is signed it checks what the link projection would otherwise refuse
 //!   on read, so a local write cannot break this store's projection.
 //! - [`LocalEvents::note_links`] reads every applied `note.link` event back.
-//! - [`LocalEvents::note_navigation`] projects the note subgraph as this node may see it.
+//! - [`LocalEvents::note_navigation`] projects the note subgraph as this node may see it,
+//!   with the talk-page threads (#5834) on its readable notes: a top-level post is a
+//!   `post` that `mentions` its note, a reply is a `reply` its root post `contains`, and
+//!   each is `authored-by` its signer ([`id_store::note_navigation`] has the mapping). A
+//!   talk post is on the graph only when it is on the note's talk page as this node reads
+//!   it, so a note whose talk page this node cannot see contributes no thread.
 //!
 //! Order. A node and an edge sort by the first receipt time of the event that made them
 //! (decision on #7612, comment 7260915351). Events stored before receipts were recorded are
@@ -42,7 +47,7 @@ use id_core::waiting::AuthorKey;
 use id_store::chain::{ChainExt, sign};
 use id_store::note_checkpoints::{GroupRoles, NoteAccess, NotePrincipal, NoteRole};
 use id_store::note_links::{AppliedLink, LINK_KIND, NoteLinkOp, check_note_link_op, project_links};
-use id_store::note_navigation::project_note_subgraph;
+use id_store::note_navigation::project_navigation_subgraph;
 use id_store::notes::NoteRecord;
 use id_store::read_authority::{ReadDefaults, resolve_read, role_for};
 
@@ -168,8 +173,8 @@ impl LocalEvents {
     }
 
     /// The note subgraph of the navigation API as this node may see it: its readable
-    /// notes, their versions and authors, and the references between them, ordered by
-    /// first receipt time (see the module documentation).
+    /// notes, their versions and authors, the references between them and the talk-page
+    /// threads on them, ordered by first receipt time (see the module documentation).
     ///
     /// # Errors
     ///
@@ -186,12 +191,14 @@ impl LocalEvents {
             ids.extend(note.revisions.iter().map(|revision| revision.id));
         }
         ids.extend(links.iter().map(|link| link.id));
+        let readable = self.readable_notes(&notes)?;
+        let talk = self.talk_posts_on_notes(&readable)?;
+        ids.extend(talk.iter().map(|post| post.event));
         let receipts = self.read_store(|store| store.first_receipts(&ids))?;
         let receipt_at = |id: &Hash| Some(receipts.get(id).unwrap_or(LEGACY_RECEIPT));
 
-        let readable = self.readable_notes(&notes)?;
         let can_read = |id: &Hash| readable.contains(id);
-        project_note_subgraph(&notes, &projection, &receipt_at, &can_read)
+        project_navigation_subgraph(&notes, &projection, &talk, &receipt_at, &can_read)
             .context("projecting the note navigation graph")
     }
 
@@ -272,7 +279,9 @@ mod tests {
     //! decision on #7612. The graph holds typed note relations only, orders them by first
     //! receipt, and never shows a note this node may not read.
 
-    use id_core::graph::navigation::{Bounds, NodeId, NodeKind, Request, backlinks};
+    use id_core::graph::navigation::{
+        Bounds, NodeId, NodeKind, Request, backlinks, threads_for_object,
+    };
     use id_store::note_checkpoints::NoteGrant;
     use id_store::notes::{NoteOp, SET_ACCESS_KIND};
     use p2panda_core::SigningKey;
@@ -452,5 +461,66 @@ mod tests {
         );
         // A peer holding nothing still projects an empty graph.
         assert_eq!(peer.note_navigation().unwrap().node_count(), 0);
+    }
+
+    #[test]
+    fn a_notes_talk_page_threads_are_its_navigation_threads() {
+        let (_dir, mut events) = node(6);
+        let note = events.create_note("text/markdown", b"discussed").unwrap();
+        let other = events.create_note("text/markdown", b"quiet").unwrap();
+        let first = events.post_talk(note, None, None, "first thread").unwrap();
+        let reply = events
+            .post_talk(note, Some(first.post_id), None, "a reply")
+            .unwrap();
+        let nested = events
+            .post_talk(note, Some(reply.post_id), None, "a reply to the reply")
+            .unwrap();
+        let second = events.post_talk(note, None, None, "second thread").unwrap();
+        let talk_node =
+            |post: &crate::local_events::TalkEntry| NodeId::new(format!("talk:{}", post.post_id));
+
+        let graph = events.note_navigation().unwrap();
+        // Oracle: #5831 threads-for-object, over the live store. The note's threads are
+        // its top-level talk posts, in first-receipt order; the quiet note has none.
+        let page = threads_for_object(
+            &graph,
+            &Request::new(note_node(note), 50),
+            &|_| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        let roots: Vec<NodeId> = page.items.iter().map(|node| node.id.clone()).collect();
+        // Two posts can share a millisecond, so the expected order is (created_at, id).
+        let mut expected = vec![talk_node(&first), talk_node(&second)];
+        expected.sort_by_key(|id| (graph.node(id).unwrap().created_at, id.0.clone()));
+        assert_eq!(roots, expected);
+        assert_eq!(graph.node(&talk_node(&first)).unwrap().kind, NodeKind::Post);
+        assert_eq!(
+            graph.node(&talk_node(&nested)).unwrap().kind,
+            NodeKind::Reply
+        );
+        let page = threads_for_object(
+            &graph,
+            &Request::new(talk_node(&nested), 50),
+            &|_| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        assert_eq!(page.items[0].id, talk_node(&first));
+        let page = threads_for_object(
+            &graph,
+            &Request::new(note_node(other), 50),
+            &|_| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        assert_eq!(page.items, Vec::new());
+
+        // Each post takes the first receipt time of the event that carries it.
+        let recorded = events
+            .read_store(|store| store.first_receipt(&reply.event))
+            .unwrap()
+            .unwrap();
+        assert_eq!(graph.node(&talk_node(&reply)).unwrap().created_at, recorded);
     }
 }

@@ -211,9 +211,7 @@ export async function buildArchivedAnswer(
   return { answer, draft, fileName };
 }
 
-export type ArchiveOutcome =
-  | { archived: true; version: number; fileName: string }
-  | { archived: false };
+export type ArchiveOutcome = { archived: true; version: number; fileName: string } | { archived: false };
 
 /**
  * Archive one answered query: the answer line to the day's cold-tier

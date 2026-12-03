@@ -73,26 +73,32 @@ test("only the main-branch Turso admin workflow can read the named token", async
     event_name: "workflow_dispatch",
   };
   const token = await harness.sign(claims);
-  const allowed = await dispatch(new Request(
-    "https://fleet-hosted.test/v1/secrets/actions/lookup?name=turso.platform-api-token-muse-cli",
-    { headers: { authorization: `Bearer ${token}` } },
-  ), deps);
+  const allowed = await dispatch(
+    new Request("https://fleet-hosted.test/v1/secrets/actions/lookup?name=turso.platform-api-token-muse-cli", {
+      headers: { authorization: `Bearer ${token}` },
+    }),
+    deps,
+  );
   assert.equal(allowed.status, 200);
   assert.equal(allowed.headers.get("cache-control"), "no-store");
   assert.equal(((await allowed.json()) as { value: string }).value, "test-value");
 
   const wrongRepo = await harness.sign({ ...claims, repository: "another/repo" });
-  const deniedRepo = await dispatch(new Request(
-    "https://fleet-hosted.test/v1/secrets/actions/lookup?name=turso.platform-api-token-muse-cli",
-    { headers: { authorization: `Bearer ${wrongRepo}` } },
-  ), deps);
+  const deniedRepo = await dispatch(
+    new Request("https://fleet-hosted.test/v1/secrets/actions/lookup?name=turso.platform-api-token-muse-cli", {
+      headers: { authorization: `Bearer ${wrongRepo}` },
+    }),
+    deps,
+  );
   assert.equal(deniedRepo.status, 403);
   assert.equal(((await deniedRepo.json()) as { error: string }).error, "actions_identity_denied");
 
-  const deniedName = await dispatch(new Request(
-    "https://fleet-hosted.test/v1/secrets/actions/lookup?name=some-other-secret",
-    { headers: { authorization: `Bearer ${token}` } },
-  ), deps);
+  const deniedName = await dispatch(
+    new Request("https://fleet-hosted.test/v1/secrets/actions/lookup?name=some-other-secret", {
+      headers: { authorization: `Bearer ${token}` },
+    }),
+    deps,
+  );
   assert.equal(deniedName.status, 403);
   assert.equal(((await deniedName.json()) as { error: string }).error, "secret_name_denied");
 });

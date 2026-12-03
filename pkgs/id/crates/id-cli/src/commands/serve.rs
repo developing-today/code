@@ -127,13 +127,13 @@ pub use worlds::{
 // `worlds` gates its world-hosting items behind `feature = "world"`; these
 // imports split the same way so the no-world build compiles (#13843).
 #[cfg(feature = "world")]
-pub use worlds::{WORLDS_DIR, world_dir};
-use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_path};
-#[cfg(feature = "world")]
 use worlds::{
     OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, discover_platform_dir, mail_sink,
     partition_create_refused, resolve_compiler, visible_worlds, world_visible,
 };
+#[cfg(feature = "world")]
+pub use worlds::{WORLDS_DIR, world_dir};
+use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_path};
 
 /// Print a status line to stdout **without panicking** if stdout is gone.
 ///
@@ -3450,7 +3450,10 @@ mod tests {
         assert_eq!(parsed.html_addr.as_deref(), Some("127.0.0.1:8081"));
         assert_eq!(parsed.gopher_addr.as_deref(), Some("127.0.0.1:7070"));
         assert_eq!(parsed.gemini_addr.as_deref(), Some("127.0.0.1:1965"));
-        assert_eq!(parsed.gemini_fingerprint.as_deref(), Some("a".repeat(64).as_str()));
+        assert_eq!(
+            parsed.gemini_fingerprint.as_deref(),
+            Some("a".repeat(64).as_str())
+        );
         assert_eq!(parsed.telnet_addr.as_deref(), Some("127.0.0.1:2323"));
     }
 

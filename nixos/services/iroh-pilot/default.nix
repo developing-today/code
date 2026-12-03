@@ -1,11 +1,22 @@
-{ inputs, lib, pkgs, ... }:
+{
+  inputs,
+  lib,
+  pkgs,
+  ...
+}:
 let
   deploy = inputs.self.packages.${pkgs.system}.deploy;
   sourceRev = inputs.self.rev or inputs.self.dirtyRev or "unknown";
   activation = pkgs.writeShellApplication {
     name = "iroh-pilot-deploy";
     inheritPath = false;
-    runtimeInputs = [ deploy pkgs.nix pkgs.systemd pkgs.curl pkgs.coreutils ];
+    runtimeInputs = [
+      deploy
+      pkgs.nix
+      pkgs.systemd
+      pkgs.curl
+      pkgs.coreutils
+    ];
     text = ''
       # Argument contract (#3352): this root unit deploys exactly the
       # two registered Iroh targets and accepts no caller-controlled args.

@@ -107,8 +107,8 @@ programme workflow `.github/workflows/atlas-search-worker-deploy.yml`:
    The recording is the Worker's `record-deploy` script (G4, #18610;
    design #9099 §6.1), run by the deploy step once per upload, promotion
    and rollback: `bun run record-deploy -- --version-id <id> --commit
-   <sha> --event upload --tag git-<sha12>`, and again with `--event
-   promotion` after the promotion. Each run appends one `worker` row to
+<sha> --event upload --tag git-<sha12>`, and again with `--event
+promotion` after the promotion. Each run appends one `worker` row to
    the `atlas_versions` table in the `atlas-hot-cache` D1 database —
    kind `worker`, name `atlas-search`, version the Cloudflare version
    id, digest the SHA-256 of
@@ -117,9 +117,10 @@ programme workflow `.github/workflows/atlas-search-worker-deploy.yml`:
    `wrangler d1 execute`; the row is the one
    `VersionRegistry.recordWorkerDeploy` builds in
    `src/version_registry.ts`.
+
 6. **Rollback** remains a new deployment at the previous version id, and
    is recorded the same way with `--event rollback --rollback-of
-   <version rolled back from>` (a rollback recording without
+<version rolled back from>` (a rollback recording without
    `--rollback-of` is rejected).
 
 The D1 `database_id` is the provisioned Atlas database
