@@ -721,14 +721,20 @@ fn seal(
                 .to_bytes(),
         ),
         module_signature: encode_hex(&author.sign(&module_signing_message(&payload)).to_bytes()),
-        release_proof_signature: manifest.payload_sha256.as_ref().map(|payload_sha256| {
-            let digest = parse_hex::<32>(payload_sha256).expect("computed SHA-256 is valid hex");
-            encode_hex(
-                &author
-                    .sign(&release_proof_signing_message(&manifest_bytes, &digest))
-                    .to_bytes(),
-            )
-        }),
+        release_proof_signature: manifest
+            .payload_sha256
+            .as_ref()
+            .map(|payload_sha256| {
+                let digest = parse_hex::<32>(payload_sha256).ok_or_else(|| {
+                    BundleError::Manifest("the payload SHA-256 is not 64 hex digits".to_owned())
+                })?;
+                Ok::<_, BundleError>(encode_hex(
+                    &author
+                        .sign(&release_proof_signing_message(&manifest_bytes, &digest))
+                        .to_bytes(),
+                ))
+            })
+            .transpose()?,
     };
     Ok(ProgramBundle {
         manifest,
