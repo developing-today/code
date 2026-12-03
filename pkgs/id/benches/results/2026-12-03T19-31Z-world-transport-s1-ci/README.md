@@ -16,6 +16,6 @@
 | WebSocket / standard-default | 362 us | 1,008 us | 521 us |
 | SSH exec / standard-default | 723 us | 1,056 us | 642 us |
 
-`results.jsonl` is the raw matrix record with all samples; `bench-output.txt` records join and RTT summaries; `bench-report.md` records the workflow comparison. The in-process cell is intentionally unsupported for this transport-only workload.
+`results.jsonl` is the raw matrix record with all 500 RTT samples per carrier; `join-summary.txt` preserves the exact join and RTT summary lines. The full benchmark log and compare report remain in the linked Actions artifact. The in-process cell is intentionally unsupported for this transport-only workload.
 
 These are loopback measurements on a CI runner, not a fleet-laptop reference baseline or a two-machine WAN run. The committed `baseline.jsonl` remains the fleet-laptop reference class; the two-machine criterion on #18619 remains open.
