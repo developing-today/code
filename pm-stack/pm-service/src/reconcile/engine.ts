@@ -409,7 +409,15 @@ export function reconcileBoard(input: ReconcileInput): ReconcileReport {
 
   findings.sort((a, b) => a.subjectRef.localeCompare(b.subjectRef) || a.kind.localeCompare(b.kind));
   plan.sort((a, b) => a.ref.localeCompare(b.ref) || a.op.localeCompare(b.op));
-  return { boardId: input.boardId, writer: input.writer, epoch: input.epoch, mode: "verify-only", findings, plan, applied: 0 };
+  return {
+    boardId: input.boardId,
+    writer: input.writer,
+    epoch: input.epoch,
+    mode: "verify-only",
+    findings,
+    plan,
+    applied: 0,
+  };
 }
 
 /** The pm_reconcile_findings row a finding would be recorded as. The id

@@ -10,10 +10,7 @@
           "item": {
             "ref": "developing-today/code#1",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/alpha"
-            ]
+            "labels": ["kind/epic", "epic/alpha"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -60,10 +57,7 @@
           "item": {
             "ref": "developing-today/code#1",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/alpha"
-            ]
+            "labels": ["kind/epic", "epic/alpha"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -107,10 +101,7 @@
           "item": {
             "ref": "developing-today/code#1",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/alpha"
-            ]
+            "labels": ["kind/epic", "epic/alpha"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -127,9 +118,7 @@
         {
           "item": {
             "ref": "developing-today/code#4",
-            "labels": [
-              "epic/alpha"
-            ]
+            "labels": ["epic/alpha"]
           },
           "metadata": null
         }
@@ -156,10 +145,7 @@
           "item": {
             "ref": "developing-today/code#1",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/alpha"
-            ]
+            "labels": ["kind/epic", "epic/alpha"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -177,10 +163,7 @@
           "item": {
             "ref": "developing-today/code#5",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/beta"
-            ]
+            "labels": ["kind/epic", "epic/beta"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -197,10 +180,7 @@
         {
           "item": {
             "ref": "developing-today/code#6",
-            "labels": [
-              "epic/alpha",
-              "epic/beta"
-            ]
+            "labels": ["epic/alpha", "epic/beta"]
           },
           "metadata": null
         }
@@ -221,10 +201,7 @@
           "item": {
             "ref": "developing-today/code#1",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/alpha"
-            ]
+            "labels": ["kind/epic", "epic/alpha"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -270,10 +247,7 @@
           "item": {
             "ref": "developing-today/code#1",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/alpha"
-            ]
+            "labels": ["kind/epic", "epic/alpha"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -291,10 +265,7 @@
           "item": {
             "ref": "developing-today/code#5",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/beta"
-            ]
+            "labels": ["kind/epic", "epic/beta"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -346,10 +317,7 @@
           "item": {
             "ref": "developing-today/code#1",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/alpha"
-            ]
+            "labels": ["kind/epic", "epic/alpha"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -367,10 +335,7 @@
           "item": {
             "ref": "developing-today/code#5",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/beta"
-            ]
+            "labels": ["kind/epic", "epic/beta"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -410,9 +375,7 @@
         {
           "op": "add-labels",
           "ref": "developing-today/code#9",
-          "labels": [
-            "primary-parent/beta"
-          ]
+          "labels": ["primary-parent/beta"]
         }
       ]
     },
@@ -424,10 +387,7 @@
           "item": {
             "ref": "developing-today/code#1",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/alpha"
-            ]
+            "labels": ["kind/epic", "epic/alpha"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -445,10 +405,7 @@
           "item": {
             "ref": "developing-today/code#5",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/beta"
-            ]
+            "labels": ["kind/epic", "epic/beta"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -465,9 +422,7 @@
         {
           "item": {
             "ref": "developing-today/code#10",
-            "labels": [
-              "primary-parent/alpha"
-            ]
+            "labels": ["primary-parent/alpha"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -502,10 +457,7 @@
           "item": {
             "ref": "developing-today/code#1",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/alpha"
-            ]
+            "labels": ["kind/epic", "epic/alpha"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -523,10 +475,7 @@
           "item": {
             "ref": "developing-today/code#11",
             "parentRef": "developing-today/code#1",
-            "labels": [
-              "primary-parent/alpha",
-              "primary-parent/gamma"
-            ]
+            "labels": ["primary-parent/alpha", "primary-parent/gamma"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -565,10 +514,7 @@
           "item": {
             "ref": "developing-today/code#1",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/alpha"
-            ]
+            "labels": ["kind/epic", "epic/alpha"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -586,10 +532,7 @@
           "item": {
             "ref": "developing-today/code#5",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/beta"
-            ]
+            "labels": ["kind/epic", "epic/beta"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -628,9 +571,7 @@
           "item": {
             "ref": "developing-today/code#12",
             "parentRef": "developing-today/code#2",
-            "labels": [
-              "primary-parent/beta"
-            ]
+            "labels": ["primary-parent/beta"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -652,9 +593,7 @@
           "item": {
             "ref": "developing-today/code#13",
             "parentRef": "developing-today/code#2",
-            "labels": [
-              "primary-parent/alpha"
-            ]
+            "labels": ["primary-parent/alpha"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -689,10 +628,7 @@
           "item": {
             "ref": "developing-today/code#5",
             "kind": "Epic",
-            "labels": [
-              "kind/epic",
-              "epic/beta"
-            ]
+            "labels": ["kind/epic", "epic/beta"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -710,9 +646,7 @@
           "item": {
             "ref": "developing-today/code#14",
             "parentRef": "developing-today/code#99",
-            "labels": [
-              "primary-parent/beta"
-            ]
+            "labels": ["primary-parent/beta"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -743,10 +677,7 @@
             "ref": "developing-today/code#20",
             "kind": "Epic",
             "state": "closed",
-            "labels": [
-              "kind/epic",
-              "epic/gamma"
-            ]
+            "labels": ["kind/epic", "epic/gamma"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -764,10 +695,7 @@
           "item": {
             "ref": "developing-today/code#21",
             "parentRef": "developing-today/code#20",
-            "labels": [
-              "kind/bug",
-              "priority/high"
-            ]
+            "labels": ["kind/bug", "priority/high"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -789,9 +717,7 @@
           "item": {
             "ref": "developing-today/code#22",
             "parentRef": "developing-today/code#21",
-            "labels": [
-              "kind/design"
-            ]
+            "labels": ["kind/design"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -839,21 +765,15 @@
           "blockers": [
             {
               "condition": "designs_incomplete",
-              "refs": [
-                "developing-today/code#22"
-              ]
+              "refs": ["developing-today/code#22"]
             },
             {
               "condition": "qualifying_open_descendants",
-              "refs": [
-                "developing-today/code#21"
-              ]
+              "refs": ["developing-today/code#21"]
             },
             {
               "condition": "unfinished_children_without_reparent_destination",
-              "refs": [
-                "developing-today/code#21"
-              ]
+              "refs": ["developing-today/code#21"]
             }
           ]
         }
@@ -869,10 +789,7 @@
             "ref": "developing-today/code#30",
             "kind": "Epic",
             "state": "closed",
-            "labels": [
-              "kind/epic",
-              "epic/delta"
-            ]
+            "labels": ["kind/epic", "epic/delta"]
           },
           "metadata": {
             "pm_meta": 1,
@@ -913,9 +830,7 @@
             "ref": "developing-today/code#32",
             "parentRef": "developing-today/code#31",
             "state": "closed",
-            "labels": [
-              "kind/design"
-            ]
+            "labels": ["kind/design"]
           },
           "metadata": {
             "pm_meta": 1,
