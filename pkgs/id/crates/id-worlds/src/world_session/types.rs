@@ -985,6 +985,7 @@ pub struct WorldService {
     pub(crate) blobs: Option<Store>,
     pub(crate) module_pin: Arc<Mutex<Option<TempTag>>>,
     pub(crate) module_hash: Arc<RwLock<Option<String>>>,
+    pub(crate) module_provenance: Arc<RwLock<Option<crate::world::ModuleProvenance>>>,
     pub(crate) upload_slots: Arc<Semaphore>,
     pub(crate) module_dir: Option<crate::world_store::ModuleDir>,
     pub(crate) records: Option<Arc<crate::world_records::RecordsStore>>,

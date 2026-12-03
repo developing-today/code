@@ -156,6 +156,7 @@ impl WorldService {
             blobs: None,
             module_pin: Arc::new(Mutex::new(None)),
             module_hash: Arc::new(RwLock::new(None)),
+            module_provenance: Arc::new(RwLock::new(None)),
             upload_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_MODULE_UPLOADS)),
             module_dir: None,
             records: None,
@@ -423,6 +424,9 @@ impl WorldService {
             *self.module_pin.lock().await = Some(pin);
         }
         *self.module_hash.write().await = Some(hash);
+        // Restored bytes carry no install record the service observed, so
+        // the provenance query honestly reports none (#8546).
+        *self.module_provenance.write().await = None;
         Ok(())
     }
 
@@ -775,12 +779,13 @@ impl WorldService {
             }
             None => None,
         };
+        let provenance = provenance.unwrap_or(crate::world::ModuleProvenance::Artifact);
         let installed = self
             .world
             .install_program_with_trust(
                 module_hash.clone(),
                 seed,
-                Some(provenance.unwrap_or(crate::world::ModuleProvenance::Artifact)),
+                Some(provenance.clone()),
                 None,
                 Some(trust_decision),
                 guest,
@@ -795,6 +800,7 @@ impl WorldService {
         }
         *self.module_pin.lock().await = pin;
         *self.module_hash.write().await = Some(module_hash.clone());
+        *self.module_provenance.write().await = Some(provenance);
         Ok((module_hash, installed.sequence))
     }
 
@@ -932,6 +938,8 @@ impl WorldService {
         }
         *self.module_pin.lock().await = Some(pin);
         *self.module_hash.write().await = Some(module_hash.clone());
+        *self.module_provenance.write().await =
+            Some(crate::world::ModuleProvenance::Artifact);
         Ok((module_hash, installed.sequence))
     }
 
@@ -1022,5 +1030,24 @@ impl WorldService {
     /// Hash of the currently active module, if the world runs one.
     pub async fn active_module_hash(&self) -> Option<String> {
         self.module_hash.read().await.clone()
+    }
+
+    /// The active install record (#8546): how the currently active module
+    /// entered the world, as recorded on its install event. `None` when no
+    /// module is active, or when the active module was adopted from
+    /// restored bytes whose install this service did not observe.
+    pub async fn active_module_provenance(&self) -> Option<crate::world::ModuleProvenance> {
+        self.module_provenance.read().await.clone()
+    }
+
+    /// The active install's bundle provenance, when the active module was
+    /// sideloaded from a verified program bundle (#8280). This is the
+    /// record an update flow (#8546) feeds to
+    /// [`crate::program_update::decide_update`].
+    pub async fn active_bundle_provenance(&self) -> Option<crate::world::BundleProvenance> {
+        match self.module_provenance.read().await.clone() {
+            Some(crate::world::ModuleProvenance::Bundle(provenance)) => Some(provenance),
+            _ => None,
+        }
     }
 }
