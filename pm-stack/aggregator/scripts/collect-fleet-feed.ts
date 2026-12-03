@@ -82,8 +82,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dnsSectionFromRegister, dnsSectionFromRegisterJson, parseDnsRegister } from "../src/dns.ts";
 import { getDnsPublisher } from "../src/dns-publisher.ts";
-import { getFeedPublisher } from "../src/feed-publisher.ts";
-import { getAinventorySources } from "../src/ainventory-sources.ts";
+import { FEED_DOOR_DEFAULT_URL, FEED_DOOR_TOKEN_NAME, getFeedPublisher } from "../src/feed-publisher.ts";
+import { resolveBwsSecret } from "../src/secrets.ts";
 import {
   disabledProvidersFromConfig,
   aaAbsent,
@@ -108,7 +108,7 @@ import {
   aaCacheFileName,
   aaPricesFingerprint,
   isAaBatchCacheEntry,
-  mergeAinventoryBatchIndex,
+  parseBatchIndex,
   summarizeBatches,
   type AaBatchCacheEntry,
   type AaBatchIndexRow,
@@ -637,6 +637,91 @@ async function storeQuery(sql: string): Promise<unknown> {
   const client = await getTursoStoreClient();
   if (!client) throw new Error("Turso store credential unavailable");
   return client.query(sql);
+}
+
+export interface AinventorySourceRow {
+  importBatch: string;
+  name: string | null;
+  importedAt: string | null;
+  driveModifiedAt: string | null;
+}
+
+export const AINVENTORY_SOURCES_PATH = "/v1/feed/ainventory-sources";
+type FetchImpl = (url: string, init: RequestInit) => Promise<Response>;
+
+function isAinventorySourceRow(value: unknown): value is AinventorySourceRow {
+  if (typeof value !== "object" || value === null) return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.importBatch === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.importBatch) &&
+    (row.name === null || typeof row.name === "string") &&
+    (row.importedAt === null || typeof row.importedAt === "string") &&
+    (row.driveModifiedAt === null || typeof row.driveModifiedAt === "string");
+}
+
+export async function fetchAinventorySources(deps: {
+  token: string;
+  baseUrl?: string;
+  fetchImpl?: FetchImpl;
+}): Promise<AinventorySourceRow[]> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const baseUrl = (deps.baseUrl ?? FEED_DOOR_DEFAULT_URL).replace(/\/+$/, "");
+  const response = await fetchImpl(`${baseUrl}${AINVENTORY_SOURCES_PATH}`, {
+    method: "GET",
+    headers: { authorization: `Bearer ${deps.token}` },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new Error(`fleet-config source read failed (HTTP ${response.status})`);
+  let body: unknown;
+  try { body = await response.json(); } catch { throw new Error("fleet-config source read returned malformed JSON"); }
+  if (typeof body !== "object" || body === null ||
+      (body as Record<string, unknown>).route !== "fleet-config-ainventory-sources" ||
+      !Array.isArray((body as Record<string, unknown>).batches) ||
+      !(body as { batches: unknown[] }).batches.every(isAinventorySourceRow)) {
+    throw new Error("fleet-config source read returned a malformed batch list");
+  }
+  return (body as { batches: AinventorySourceRow[] }).batches;
+}
+
+export function mergeAinventoryBatchIndex(sources: unknown, ingestMetadata: unknown): AaBatchIndexRow[] {
+  if (!Array.isArray(sources)) throw new Error("fleet-config returned a malformed ainventory source list");
+  if (!Array.isArray(ingestMetadata)) throw new Error("Turso returned malformed AA ingest metadata");
+  const metadataByBatch = new Map<string, Record<string, unknown>>();
+  for (const entry of ingestMetadata) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const row = entry as Record<string, unknown>;
+    const id = typeof row.importBatch === "string" ? row.importBatch : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) continue;
+    let insertedCounts: unknown = row.insertedCounts;
+    if (typeof insertedCounts === "string") {
+      try { insertedCounts = JSON.parse(insertedCounts); } catch { insertedCounts = null; }
+    }
+    metadataByBatch.set(id, { ranAt: row.ranAt, insertedCounts });
+  }
+  return parseBatchIndex(sources.map((entry) => {
+    if (typeof entry !== "object" || entry === null) return entry;
+    const row = entry as Record<string, unknown>;
+    const id = typeof row.importBatch === "string" ? row.importBatch : "";
+    return { ranAt: null, insertedCounts: null, ...row, ...(metadataByBatch.get(id) ?? {}) };
+  }));
+}
+
+let ainventoryTokenPromise: Promise<string | null> | null = null;
+async function getAinventorySources(): Promise<AinventorySourceRow[]> {
+  if (!ainventoryTokenPromise) {
+    const pending = resolveBwsSecret(FEED_DOOR_TOKEN_NAME);
+    ainventoryTokenPromise = pending;
+    void pending.then(
+      (token) => { if (!token && ainventoryTokenPromise === pending) ainventoryTokenPromise = null; },
+      () => { if (ainventoryTokenPromise === pending) ainventoryTokenPromise = null; },
+    );
+  }
+  const token = await ainventoryTokenPromise;
+  if (!token) throw new Error("fleet-config source credential unavailable");
+  return fetchAinventorySources({
+    token,
+    baseUrl: process.env.FLEET_FEED_DOOR_URL ?? FEED_DOOR_DEFAULT_URL,
+  });
 }
 
 function aaRawFromRows(rows: unknown): AaRawPayload | null {

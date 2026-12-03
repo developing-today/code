@@ -12,6 +12,11 @@ import {
   batchExpression,
 } from "../src/aa-turso-sql.ts";
 import { storeStatement } from "../src/turso-stores.ts";
+import {
+  AINVENTORY_SOURCES_PATH,
+  fetchAinventorySources,
+  mergeAinventoryBatchIndex,
+} from "../scripts/collect-fleet-feed.ts";
 // Oracle: explicit workbook arithmetic and as-of selection, executed by SQLite.
 test("Turso AA preserves workbook metrics, boolean JSON and historical batches", () => {
   const db = new Database(":memory:");
@@ -181,6 +186,42 @@ test("malformed workbook numbers fail closed instead of SQLite casting to zero",
 
 test("Turso AA payload SQL requires a batch selected from fleet-config D1", () => {
   expect(() => batchExpression(null)).toThrow("select a batch from fleet-config D1");
+});
+
+test("the collector reads only the authenticated fixed D1 registry projection", async () => {
+  let observedUrl = "";
+  let observedInit: RequestInit | undefined;
+  const batch = "22222222-2222-4222-8222-222222222222";
+  const rows = [{ importBatch: batch, name: "workbook", importedAt: "2026-12-02T00:00:00Z", driveModifiedAt: null }];
+  const result = await fetchAinventorySources({
+    token: "fixture-token",
+    baseUrl: "https://fleet-hosted.test/",
+    fetchImpl: async (url, init) => {
+      observedUrl = url;
+      observedInit = init;
+      return Response.json({ route: "fleet-config-ainventory-sources", batches: rows });
+    },
+  });
+  expect(observedUrl).toBe(`https://fleet-hosted.test${AINVENTORY_SOURCES_PATH}`);
+  expect(observedInit?.method).toBe("GET");
+  expect(new Headers(observedInit?.headers).get("authorization")).toBe("Bearer fixture-token");
+  expect(observedInit?.body).toBeUndefined();
+  expect(result).toEqual(rows);
+});
+
+test("the D1 source list stays authoritative while Turso contributes optional run metadata", () => {
+  const newest = "22222222-2222-4222-8222-222222222222";
+  const older = "11111111-1111-4111-8111-111111111111";
+  const rows = mergeAinventoryBatchIndex(
+    [
+      { importBatch: newest, name: "new", importedAt: "2026-10-31T15:00:00Z", driveModifiedAt: null },
+      { importBatch: older, name: "old", importedAt: "2026-10-31T14:00:00Z", driveModifiedAt: "2026-10-30" },
+    ],
+    [{ importBatch: older, ranAt: "2026-10-31T13:55:00Z", insertedCounts: '{"sheet_rows":4493}' }],
+  );
+  expect(rows.map((row) => row.importBatch)).toEqual([newest, older]);
+  expect(rows[0].ranAt).toBeNull();
+  expect(rows[1].insertedCounts).toEqual({ sheet_rows: 4493 });
 });
 
 test("ranking rejects ambiguous row ids and nonfinite sorting values", () => {
