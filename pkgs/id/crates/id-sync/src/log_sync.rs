@@ -51,7 +51,7 @@ use tokio::time::timeout;
 use id_core::admission_gate::AdmissionContext;
 use id_core::connectivity::connect;
 use id_core::frames::{read_frame, write_frame};
-use id_core::hash_profile::HashProfile;
+use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_core::sync_method::{Answer, Request, SyncMethod, SyncStats, SyncSupport, choose};
 use id_core::time::unix_ms;
@@ -208,8 +208,8 @@ where
 /// The local signing key signs outgoing carrier envelopes. Incoming contexts are resolved from
 /// the authenticated Iroh peer ID and topic, then `SyncAdmission` runs the fixed gate, replay
 /// ledger, hooks, commit-time reauthorization and store commit. `SyncProtocol::new` and
-/// [`sync_with`] retain the legacy raw-operation transport for explicit compatibility; new
-/// admitted sessions use [`SyncProtocol::with_admission`] and [`sync_with_admission`].
+/// [`sync_with`] use signed carrier admission. The explicit compatibility methods
+/// [`SyncProtocol::new_legacy`] and [`sync_with_legacy`] retain raw-header sessions.
 #[derive(Clone)]
 pub struct SyncAdmissionConfig {
     admission: Arc<SyncAdmission>,
@@ -281,8 +281,8 @@ struct AdmissionSession {
     inbound_context: AdmissionContext,
 }
 
-/// Serves sync sessions on [`SYNC_ALPN`]. Register it with
-/// `Router::builder(..).accept(SYNC_ALPN, SyncProtocol::new(store, support, gate))`.
+/// Serves sync sessions on [`SYNC_ALPN`]. Use [`Self::new`] for signed carrier admission, or
+/// [`Self::new_legacy`] only for peers that still require raw-header compatibility.
 #[derive(Clone, Debug)]
 pub struct SyncProtocol<S> {
     store: SharedEventStore<S>,
@@ -292,11 +292,20 @@ pub struct SyncProtocol<S> {
 }
 
 impl<S> SyncProtocol<S> {
-    /// Serves `store`, running the methods that `support` allows, to the peers `gate` admits.
-    /// This is the raw-header compatibility mode. New retained-data sessions should use
-    /// [`Self::with_admission`], which carries and validates signed envelopes.
+    /// Serves `store` with signed LogSync carrier admission enabled.
     #[must_use]
     pub fn new(
+        store: SharedEventStore<S>,
+        support: impl SyncSupport + 'static,
+        gate: PullGate,
+        admission: Arc<SyncAdmissionConfig>,
+    ) -> Self {
+        Self::with_admission(store, support, gate, admission)
+    }
+
+    /// Serves raw-header LogSync sessions for explicit compatibility with older peers.
+    #[must_use]
+    pub fn new_legacy(
         store: SharedEventStore<S>,
         support: impl SyncSupport + 'static,
         gate: PullGate,
@@ -363,14 +372,14 @@ where
 /// Syncs `topic` with `peer`, within `deadline`. The method is chosen from `stats` by [`choose`].
 /// The session runs only if the responder agrees to that method.
 ///
-/// This is the raw-header compatibility mode. New retained-data sessions should use
-/// [`sync_with_admission`].
+/// Raw-header compatibility mode. It does not run signed carrier admission; use [`sync_with`]
+/// for retained-data sessions.
 ///
 /// # Errors
 ///
 /// Returns [`SyncError::Timeout`] if the session does not finish within `deadline`, and an error
 /// for a refused, mismatched or failed step.
-pub async fn sync_with<S: EventStoreBackend>(
+pub async fn sync_with_legacy<S: EventStoreBackend>(
     endpoint: &Endpoint,
     peer: impl Into<EndpointAddr>,
     store: &SharedEventStore<S>,
@@ -386,7 +395,7 @@ where
 
 /// Syncs `topic` with `peer`, signing outgoing LogSync operations and admitting incoming signed
 /// carriers through `admission`.
-pub async fn sync_with_admission<S: EventStoreBackend>(
+pub async fn sync_with<S: EventStoreBackend>(
     endpoint: &Endpoint,
     peer: impl Into<EndpointAddr>,
     store: &SharedEventStore<S>,
@@ -459,8 +468,8 @@ where
     }
 }
 
-/// Answers one session on `send` and `recv`: reads the request, agrees or refuses, and runs the
-/// agreed method.
+/// Answers one signed-carrier session on `send` and `recv`: reads the request, agrees or refuses,
+/// and runs the agreed method through `admission`.
 ///
 /// The responder does not choose the method. It runs the one the initiator asked for. `gate`
 /// decides whether `peer` may pull, and is checked before the method is agreed.
@@ -477,6 +486,33 @@ pub async fn answer<S: EventStoreBackend>(
     peer: EndpointId,
     mut send: SendStream,
     mut recv: RecvStream,
+    deadline: Duration,
+    admission: Arc<SyncAdmissionConfig>,
+) -> Result<Outcome, SyncError>
+where
+    SharedEventStore<S>: RangeStore,
+{
+    answer_inner(
+        store,
+        support,
+        gate,
+        peer,
+        send,
+        recv,
+        deadline,
+        Some(admission),
+    )
+    .await
+}
+
+/// Answers a raw-header session for explicit compatibility with older peers.
+pub async fn answer_legacy<S: EventStoreBackend>(
+    store: &SharedEventStore<S>,
+    support: &dyn SyncSupport,
+    gate: &PullGate,
+    peer: EndpointId,
+    send: SendStream,
+    recv: RecvStream,
     deadline: Duration,
 ) -> Result<Outcome, SyncError>
 where
@@ -805,7 +841,7 @@ async fn run_log_sync<S: EventStoreBackend>(
             write_frame(&mut *send, &bytes)
                 .await
                 .map_err(|error| SyncError::Stream(format!("{error:#}")))?;
-            Ok::<_, SyncError>(((send, admission), ()))
+            Ok::<_, SyncError>((send, admission))
         },
     ));
 
@@ -1113,6 +1149,7 @@ pub(crate) mod testing {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use std::net::{Ipv4Addr, SocketAddr};
+    use std::sync::Mutex;
 
     /// The tests run against the concrete store, as the facade's alias
     /// did before step 3b made the sessions generic over the backend.
@@ -1129,8 +1166,6 @@ mod tests {
         AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy, ScopeBindingAuthorizer,
         StaticSignerDirectory,
     };
-    use id_core::id_shape::HashProfile;
-    use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
     use id_core::sync_method::{Estimate, LogAndRange, LogSyncOnly};
     use id_core::waiting::WaitingLimits;
     use id_events::event_store::EventStore;
@@ -1266,10 +1301,19 @@ mod tests {
         }
     }
 
-    fn admitted_config(remote: EndpointId, topic: Hash) -> Arc<SyncAdmissionConfig> {
-        let relay_key = ed25519_dalek::SigningKey::from_bytes(&[24; 32]);
+    fn admitted_config(
+        local_signer_id: &str,
+        local_seed: u8,
+        remote: EndpointId,
+        remote_signer_id: &'static str,
+        remote_seed: u8,
+        topic: Hash,
+    ) -> Arc<SyncAdmissionConfig> {
+        let local_key = ed25519_dalek::SigningKey::from_bytes(&[local_seed; 32]);
+        let remote_key = ed25519_dalek::SigningKey::from_bytes(&[remote_seed; 32]);
         let mut directory = StaticSignerDirectory::new();
-        directory.register("relay-24", relay_key.verifying_key().to_bytes());
+        directory.register(local_signer_id, local_key.verifying_key().to_bytes());
+        directory.register(remote_signer_id, remote_key.verifying_key().to_bytes());
         let gate = AdmissionGate::new(
             GatePolicy::admitting([SYNC_DOMAIN.to_owned()]),
             directory,
@@ -1286,9 +1330,9 @@ mod tests {
             Arc::new(Mutex::new(RevocationRegistry::new())),
         ));
         let local_context =
-            AdmissionContext::new("local-25", topic.to_string(), "admission:write").unwrap();
+            AdmissionContext::new(local_signer_id, topic.to_string(), "admission:write").unwrap();
         let remote_context =
-            AdmissionContext::new("relay-24", topic.to_string(), "admission:write").unwrap();
+            AdmissionContext::new(remote_signer_id, topic.to_string(), "admission:write").unwrap();
         let context_resolver = Arc::new(move |peer, requested_topic| {
             if peer == remote && requested_topic == topic {
                 Ok(remote_context.clone())
@@ -1298,7 +1342,7 @@ mod tests {
         });
         Arc::new(SyncAdmissionConfig::new(
             admission,
-            ed25519_dalek::SigningKey::from_bytes(&[25; 32]),
+            local_key,
             local_context,
             context_resolver,
         ))
@@ -1480,7 +1524,7 @@ mod tests {
 
         let (server, _router, mut results) = responder(&store_a).await;
         let client = endpoint().await;
-        let outcome = sync_with(
+        let outcome = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -1518,7 +1562,7 @@ mod tests {
         store_b.check_invariants().unwrap();
 
         // A second session finds nothing to send, and inserts nothing.
-        let again = sync_with(
+        let again = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -1625,7 +1669,7 @@ mod tests {
             last_completed_sync_ms: Some(1),
         };
         assert_eq!(choose(&synced), SyncMethod::Range);
-        let outcome = sync_with(
+        let outcome = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -1687,7 +1731,7 @@ mod tests {
             let (server, router, mut results) =
                 responder_with_deadline(&store_a, BULK_DEADLINE).await;
             let client = endpoint().await;
-            match sync_with(
+            match sync_with_legacy(
                 &client,
                 loopback(&server),
                 &store_b,
@@ -1955,7 +1999,7 @@ mod tests {
 
         let (server, _router, mut results) = responder(&store_a).await;
         let client = endpoint().await;
-        let outcome = sync_with(
+        let outcome = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -2019,7 +2063,7 @@ mod tests {
 
         let (server, _router, mut results) = responder(&store_a).await;
         let client = endpoint().await;
-        let outcome = sync_with(
+        let outcome = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -2074,7 +2118,7 @@ mod tests {
             .spawn();
         let client = endpoint().await;
         let started = std::time::Instant::now();
-        let error = sync_with(
+        let error = sync_with_legacy(
             &client,
             loopback(&server),
             &store,
@@ -2117,7 +2161,7 @@ mod tests {
             .accept(SYNC_ALPN, Misanswers)
             .spawn();
         let client = endpoint().await;
-        let error = sync_with(
+        let error = sync_with_legacy(
             &client,
             loopback(&server),
             &store,
@@ -2159,7 +2203,7 @@ mod tests {
             last_completed_sync_ms: Some(1),
         };
         assert_eq!(choose(&synced), SyncMethod::Range);
-        let error = sync_with(
+        let error = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -2201,7 +2245,7 @@ mod tests {
         let client = endpoint().await;
 
         // First sync: unbootstrapped, so the rule picks Log.
-        let logged = sync_with(
+        let logged = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -2231,7 +2275,7 @@ mod tests {
             last_completed_sync_ms: Some(1),
         };
         assert_eq!(choose(&synced), SyncMethod::Range);
-        let ranged = sync_with(
+        let ranged = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -2362,7 +2406,7 @@ mod tests {
         let (_d, store) = open();
         let before = applied(&store, &[&signer], 0);
         let client = endpoint().await;
-        let error = sync_with(
+        let error = sync_with_legacy(
             &client,
             loopback(&server),
             &store,
@@ -2392,84 +2436,45 @@ mod tests {
         let topic = group(23);
         let author = key(23);
         let event = chain_of(&author, 1, topic).remove(0);
-        let header = event.bytes.clone();
-
-        let relay_key = ed25519_dalek::SigningKey::from_bytes(&[24; 32]);
-        let body = Body {
-            domain: crate::admission::SYNC_DOMAIN.to_owned(),
-            context: topic.to_string(),
-            subject: None,
-            graph: None,
-            predecessor: None,
-            signer_id: "relay-24".to_owned(),
-            key: relay_key.verifying_key().to_bytes(),
-            suite: SUITE_ED25519.to_owned(),
-            payload_id: PayloadId::of(HashProfile::RawBlake3_256, &header).unwrap(),
-            payload_length: u64::try_from(header.len()).unwrap(),
-        };
-        let carrier = Envelope::sign(body, header.clone(), &relay_key)
-            .unwrap()
-            .canonical_bytes()
-            .unwrap();
-
-        let have = {
-            let mut heights = p2panda_core::logs::LogHeights::new();
-            heights
-                .entry(author.verifying_key())
-                .or_default()
-                .insert(ChainLog, 1);
-            postcard::to_allocvec(&LogSyncMessage::<ChainLog>::Have(heights)).unwrap()
-        };
-        let presync = postcard::to_allocvec(&LogSyncMessage::<ChainLog>::PreSync {
-            total_operations: 1,
-            total_bytes: u32::try_from(header.len()).unwrap(),
-        })
-        .unwrap();
-        let operation = postcard::to_allocvec(&LogSyncMessage::<ChainLog>::Operation((
-            header,
-            Some(carrier),
-        )))
-        .unwrap();
-
-        let (_dir, store) = open();
-        let before = applied(&store, &[&author], 0);
         let client = endpoint_as(iroh_base::SecretKey::from_bytes(&[24; 32])).await;
-        let admission = admitted_config(client.id(), topic);
-        let (server, _router, mut results) = responder_admitted(&store, admission).await;
-        let conn = connect(&client, loopback(&server), SYNC_ALPN)
-            .await
-            .unwrap();
-        let (mut send, mut recv) = conn.open_bi().await.unwrap();
-        send_message(
-            &mut send,
-            &Request {
-                topic,
-                method: SyncMethod::Log,
-            },
+        let server = endpoint_as(iroh_base::SecretKey::from_bytes(&[25; 32])).await;
+        let (_source_dir, source_store) = open();
+        let (_target_dir, target_store) = open();
+        ingest_all(&source_store, std::slice::from_ref(&event));
+        let before = applied(&target_store, &[&author], 0);
+
+        let client_admission = admitted_config("relay-24", 24, server.id(), "relay-25", 25, topic);
+        let server_admission = admitted_config("relay-25", 25, client.id(), "relay-24", 24, topic);
+        let server_router = Router::builder(server.clone())
+            .accept(
+                SYNC_ALPN,
+                SyncProtocol::new(
+                    target_store.clone(),
+                    LogSyncOnly,
+                    testing::open_gate(),
+                    server_admission,
+                ),
+            )
+            .spawn();
+        let outcome = sync_with(
+            &client,
+            loopback(&server),
+            &source_store,
+            topic,
+            &bootstrap(),
+            DEADLINE,
+            client_admission,
         )
         .await
         .unwrap();
-        assert_eq!(
-            next_message::<Answer>(&mut recv).await.unwrap(),
-            Answer::Agree(SyncMethod::Log)
-        );
-        for frame in [&have, &presync, &operation] {
-            write_frame(&mut send, frame).await.unwrap();
-        }
-        send.finish().unwrap();
-        while let Ok(Some(_frame)) = read_frame(&mut recv).await {}
-        let outcome = results.recv().await.unwrap().unwrap();
-        conn.close(0_u32.into(), b"done");
+        drop(server_router);
 
+        assert_eq!(outcome.method, SyncMethod::Log);
+        assert_eq!(outcome.metrics.sent_operations, 1);
         assert_eq!(
-            outcome.received.accepted, 1,
-            "the admission commit accepted the event"
-        );
-        assert_eq!(outcome.received.refused, 0);
-        assert_eq!(
-            applied(&store, &[&author], 0),
+            applied(&target_store, &[&author], 0),
             vec![Some(event.bytes)],
-            "the chain author is verified independently of the relay envelope signer"
+            "the admission gate accepts a relayed event with separate peer and author keys"
         );
         assert_eq!(before, vec![None]);
     }
@@ -2569,7 +2574,7 @@ mod tests {
         ingest_all(&store_a, &chain_of(&alice, 4, topic));
         let (server, _router, mut results) = responder(&store_a).await;
         let client = endpoint_as(testing::key(0xd9)).await;
-        let outcome = sync_with(
+        let outcome = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -2610,7 +2615,7 @@ mod tests {
         let gate = PullGate::new(PullPolicy::Members, testing::WORLD, testing::live(world));
         let (server, _router, mut results) = responder_gated(&store_a, gate).await;
         let client = endpoint_as(testing::key(0xd1)).await;
-        let error = sync_with(
+        let error = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -2653,7 +2658,7 @@ mod tests {
         let gate = PullGate::new(PullPolicy::Members, testing::WORLD, testing::live(world));
         let (server, _router, mut results) = responder_gated(&store_a, gate).await;
         let client = endpoint_as(testing::key(0xd3)).await;
-        let outcome = sync_with(
+        let outcome = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -2693,7 +2698,7 @@ mod tests {
         ));
         let (server, _router, mut results) = responder_gated(&store_a, gate).await;
         let client = endpoint_as(testing::key(0xd5)).await;
-        let error = sync_with(
+        let error = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -2739,7 +2744,7 @@ mod tests {
         let gate = testing::open_gate().with_blocks(blocks);
         let (server, _router, mut results) = responder_gated(&store_a, gate).await;
         let client = endpoint_as(testing::key(0xd5)).await;
-        let error = sync_with(
+        let error = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -2780,7 +2785,7 @@ mod tests {
         ingest_all(&store_a, &chain_of(&alice, 2, topic));
         let (server, _router, mut results) = responder_gated(&store_a, gate).await;
         let client = endpoint_as(testing::key(0xd4)).await;
-        sync_with(
+        sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
@@ -2802,7 +2807,7 @@ mod tests {
         let late = key(25);
         ingest_all(&store_a, &chain_of(&late, 2, topic));
         let before = applied(&store_b, &[&late], 1);
-        let error = sync_with(
+        let error = sync_with_legacy(
             &client,
             loopback(&server),
             &store_b,
