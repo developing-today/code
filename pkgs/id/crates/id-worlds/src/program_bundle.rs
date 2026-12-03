@@ -211,6 +211,7 @@ pub struct CapabilityReleaseInputs {
 #[serde(deny_unknown_fields)]
 pub struct CapabilityReleaseDeclaration {
     /// Module content identity this declaration describes.
+    #[serde(rename = "module_hash")]
     pub release_identity: String,
     /// Version of the class table used to derive `message_set`.
     pub table_version: u32,
