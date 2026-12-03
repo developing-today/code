@@ -1848,17 +1848,20 @@ mod tests {
         assert_eq!(changed_bundle.manifest().content_hash, module_hash);
         let changed_release_identity = release_manifest_identity(&changed_bundle.record().manifest);
         assert_ne!(first_release_identity, changed_release_identity);
-        hub.lease(Some("lobby"), None)
+        let update_result = hub
+            .lease(Some("lobby"), None)
             .await
             .unwrap()
             .service()
-            .install_bundle(Some("admin"), &changed_bundle.to_bytes(), 8)
+            .update_bundle(Some("admin"), &changed_bundle.to_bytes(), 8, true)
             .await
             .unwrap();
+        assert!(matches!(update_result, id_worlds::program_update::BundleUpdate::Applied { .. }));
 
         // The payload hash did not change, but its signed capability
         // declaration did. Admission must bind both release components.
         let address = serve(router).await;
+        let (participants_before, _) = world.host_view().await.unwrap();
         let mut stale = connect(
             address,
             serde_json::json!({
@@ -1873,6 +1876,8 @@ mod tests {
         assert_eq!(refused["type"], "error", "{refused}");
         assert_eq!(refused["message"], "join denied", "{refused}");
         stale.close(None).await;
+        let (participants_after, _) = world.host_view().await.unwrap();
+        assert_eq!(participants_after.participants, participants_before.participants);
 
         let mut missing = connect(
             address,
