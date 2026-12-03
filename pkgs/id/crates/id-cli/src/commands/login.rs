@@ -102,20 +102,21 @@ pub async fn prove(
     let audience = audience.to_owned();
     tokio::task::spawn_blocking(move || {
         let client = LoginHttpClient::new(&server)?;
-        let challenge = match client.call(&LoginRequest::IssueChallenge {
+        let LoginResponse::Challenge(challenge) = client.call(&LoginRequest::IssueChallenge {
             account: account.clone(),
             purpose: ChallengePurpose::LoginAcceptance,
-        })? {
-            LoginResponse::Challenge(challenge) => challenge,
-            _ => bail!("login server answered a challenge request with another response"),
+        })?
+        else {
+            bail!("login server answered a challenge request with another response");
         };
         check_challenge(&challenge, &account, &audience)?;
         let response = challenge
             .sign(&key)
             .map_err(|err| anyhow!("could not sign the challenge: {err}"))?;
-        let verified = match client.call(&LoginRequest::VerifyChallenge { response })? {
-            LoginResponse::Verified(verified) => verified,
-            _ => bail!("login server answered a challenge response with another response"),
+        let LoginResponse::Verified(verified) =
+            client.call(&LoginRequest::VerifyChallenge { response })?
+        else {
+            bail!("login server answered a challenge response with another response");
         };
         if verified.challenge != challenge {
             bail!("login server confirmed a different challenge");
@@ -129,10 +130,10 @@ pub async fn prove(
     .context("login request task failed")?
 }
 
-/// Refuse to sign a challenge that is not a login challenge for
-/// `account` at `audience`: a server could otherwise pass on a
-/// challenge another relying party issued, or one that enrols a
-/// device or replaces a password.
+/// Refuse to sign anything but a login challenge for `account` at `audience`.
+///
+/// A server could otherwise pass on a challenge another relying party
+/// issued, or one that enrols a device or replaces a password.
 ///
 /// # Errors
 ///
