@@ -6583,3 +6583,81 @@ status = "recorded"
 sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
 depends_on = "IDEA-0494"
 unblocks = "media/document dedupe across worlds; bounded hosted storage"
+
+[[idea]]
+id = "IDEA-0500"
+title = "Query capabilities: attenuable references that name a graph read"
+statement = "A query capability is an unforgeable, attenuable reference naming {namespace, declared query or path-set, frontier ceiling, freshness contract, expiry, live-or-one-shot}; holding it is the whole authority to run that read, results carry journal position and completeness, and delegation only shrinks it."
+area = "capabilities"
+kind = "proposal"
+size = "L"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0003 (SQL/PGQ capability boundary); id-caps delegation machinery"
+unblocks = "grant-shaped local graph reads; Track D pre-flight for graph access"
+
+[[idea]]
+id = "IDEA-0501"
+title = "Cursor-resume authority recheck, implemented"
+statement = "Resuming a graph cursor rechecks current authority before serving the next page: a cursor obtained before a group removal discloses nothing after this node learns of the removal, and possession of a cursor supplies no independent authority."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "id-core graph cursor; namespace registry generations"
+unblocks = "safe pagination across CLI, GUI, agent and embedded surfaces"
+
+[[idea]]
+id = "IDEA-0502"
+title = "Ceiling audit wired to graph reads"
+statement = "Every graph read under a grant or query capability is recorded against the id-caps ceiling audit, so a holder (and later a user surface) can enumerate exactly what delegated reads were exercised, where, and at which journal positions."
+area = "capabilities"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0500; id-caps ceiling_audit.rs"
+unblocks = "user-visible delegation audit; abuse review for graph access"
+
+[[idea]]
+id = "IDEA-0503"
+title = "Per-namespace revocation-freshness contracts for graph reads"
+statement = "Each namespace declares how stale a policy view may be for reads: serve-and-name-the-position by default, fail closed where the profile demands a newer policy proof — a Zanzibar-style position token without a global sequencer."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0492 (per-namespace store profiles)"
+unblocks = "honest offline reads; high-assurance namespace profiles"
+
+[[idea]]
+id = "IDEA-0504"
+title = "Area-of-interest vs B09 anti-entropy: scoped comparison fixture"
+statement = "Compare Willow-style area-of-interest exchange against the native B09 anti-entropy inside a permitted scope only, on disclosed-fields transcripts: two worlds differing only outside the grant must produce indistinguishable public protocol fields on both sides of a reconnect."
+area = "sync"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "B09 anti-entropy; peer-class metadata entitlement record"
+unblocks = "evidence-based sync protocol choice for grant-limited peers"
+
+[[idea]]
+id = "IDEA-0505"
+title = "Live queries: declared query + journal position, with attributed retractions"
+statement = "A live query is a declared query (or path-set) plus a journal position: snapshot-then-changes, results position-stamped with completeness claims, changes emitted as insertions and retractions with attributed support, and cost charged against the holding capability's quota."
+area = "data"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "stream_subscribe.rs resumable folds; IDEA-0500"
+unblocks = "live graph surfaces without poll loops or ambient store access"
