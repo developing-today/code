@@ -850,7 +850,7 @@ impl MemoryFile {
 /// Format a filesystem modification instant as RFC 3339 UTC
 /// (second precision). Times before the unix epoch report `None`
 /// and let the caller fall back to the staging instant.
-fn system_time_rfc3339(mtime: std::time::SystemTime) -> Option<String> {
+pub(crate) fn system_time_rfc3339(mtime: std::time::SystemTime) -> Option<String> {
     let secs = mtime.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
     // Days-to-civil, shared with the `atlas-stage now_utc` helper:
     // RFC 3339 records when, not sub-second detail.
