@@ -137,6 +137,11 @@ pub struct BranchQuery {
     pub shard_top_k: usize,
     pub global_top_k: usize,
     pub vector_backend: crate::VectorBackend,
+    /// The raw query text, when the caller has it. The mixed-model
+    /// shard fan-out (#18634) needs it to embed the query once per
+    /// embedding model present in the scanned set; single-model
+    /// paths ignore it.
+    pub query_text: Option<String>,
 }
 
 impl BranchQuery {
@@ -224,6 +229,7 @@ mod tests {
     #[test]
     fn vector_pool_limit_is_the_min_of_pool_and_topk_knobs() {
         let q = |pool, shard_top_k, global_top_k| BranchQuery {
+            query_text: None,
             match_expr: None,
             query_vector: None,
             pool,

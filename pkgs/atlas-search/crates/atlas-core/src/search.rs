@@ -308,6 +308,7 @@ fn run_search_impl(
     }
     let pools = executor.branch_pools(
         &BranchQuery {
+            query_text: Some(opts.query.clone()),
             match_expr,
             query_vector: qvec,
             pool: opts.pool,

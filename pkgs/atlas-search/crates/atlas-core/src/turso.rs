@@ -972,6 +972,7 @@ mod tests {
         let filters =
             Filters::new(vec![], vec![], vec![], vec![], "personal", None, None).unwrap();
         let q = |shard_top_k, global_top_k| BranchQuery {
+            query_text: None,
             match_expr: Some("\"backup\"".to_string()),
             query_vector: Some(vec![0.5, 0.25]),
             pool: 100,

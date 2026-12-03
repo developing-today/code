@@ -921,6 +921,7 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
     let pools = be
         .branch_pools(
             &BranchQuery {
+                query_text: None,
                 match_expr: Some("nix".into()),
                 query_vector: Some(q.clone()),
                 pool: 10,
@@ -950,6 +951,7 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
     let err = be
         .branch_pools(
             &BranchQuery {
+                query_text: None,
                 match_expr: None,
                 query_vector: Some(q.clone()),
                 pool: 10,
@@ -967,6 +969,7 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
     let err = be
         .branch_pools(
             &BranchQuery {
+                query_text: None,
                 match_expr: None,
                 query_vector: Some(q),
                 pool: 10,
@@ -984,6 +987,7 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
     let pools = be
         .branch_pools(
             &BranchQuery {
+                query_text: None,
                 match_expr: Some("x".into()),
                 query_vector: None,
                 pool: 5,
@@ -1045,6 +1049,7 @@ fn sharded_backend_routes_filtered_queries_to_the_monolith() {
     let pools = be
         .branch_pools(
             &BranchQuery {
+                query_text: None,
                 match_expr: Some("nix".into()),
                 query_vector: Some(q.clone()),
                 pool: 10,
@@ -1080,6 +1085,7 @@ fn sharded_backend_routes_filtered_queries_to_the_monolith() {
     let pools = be
         .branch_pools(
             &BranchQuery {
+                query_text: None,
                 match_expr: None,
                 query_vector: Some(q),
                 pool: 10,
@@ -1234,4 +1240,311 @@ fn corpus_scope_limits_fanout_to_scoped_shards() {
     // Unscoped: every shard is scanned, as before.
     let unscoped = run(vec![]);
     assert_eq!(unscoped.scanned.len(), set.shards().len());
+}
+
+// ------------------------------------------------- mixed models (#18634) --
+
+const OTHER_MODEL: &str = "other-model-v2";
+
+/// write_shard with a chosen recorded embedding model.
+fn write_shard_model(dir: &Path, name: &str, chunks: &[Chunk], model: &str) {
+    let (tier, topic, part) = atlas_core::shards::parse_shard_name(name).expect("shard name");
+    let con = create_store(&dir.join(format!("{name}.db")), chunks);
+    manifest(
+        &con,
+        &[
+            ("shard", name),
+            ("tier", tier.name()),
+            ("topic", &topic),
+            ("part", &part.to_string()),
+            ("expected_chunks", &chunks.len().to_string()),
+            ("metric", "cosine"),
+            ("embedding_model", model),
+            ("engine", "tursodb"),
+        ],
+    );
+}
+
+fn unit_vec(dim: usize, comps: &[(usize, f32)]) -> Vec<f32> {
+    let mut v = vec![0.0f32; dim];
+    for (i, x) in comps {
+        v[*i] = *x;
+    }
+    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    v.iter_mut().for_each(|x| *x /= n);
+    v
+}
+
+/// Two shards in two embedding spaces, with planted vectors whose
+/// raw distances would merge in a different order than the ranks:
+/// space B's second hit (dist 0.005) is closer than space A's
+/// second hit (dist 0.02), so a raw merge puts it ahead; rank
+/// fusion must not.
+fn two_space_dir(tag: &str) -> PathBuf {
+    let dir = temp_dir(tag);
+    let a = vec![
+        Chunk {
+            id: 1,
+            sens: "personal",
+            vec: unit_vec(DIM, &[(0, 1.0)]),
+        },
+        Chunk {
+            id: 2,
+            sens: "personal",
+            vec: unit_vec(DIM, &[(0, 0.98), (1, 0.199)]),
+        },
+        Chunk {
+            id: 3,
+            sens: "personal",
+            vec: unit_vec(DIM, &[(2, 1.0)]),
+        },
+    ];
+    let b = vec![
+        Chunk {
+            id: 4,
+            sens: "personal",
+            vec: unit_vec(DIM, &[(1, 1.0)]),
+        },
+        Chunk {
+            id: 5,
+            sens: "personal",
+            vec: unit_vec(DIM, &[(0, 0.0999), (1, 0.995)]),
+        },
+    ];
+    write_shard_model(
+        &dir,
+        "atlas-core-internal-work-01",
+        &a,
+        "snowflake-arctic-embed-m-v2.0",
+    );
+    write_shard_model(&dir, "atlas-core-internal-media-01", &b, OTHER_MODEL);
+    dir
+}
+
+fn discover_mixed(dir: &Path) -> Result<ShardSet> {
+    let mut opts = DiscoveryOptions::new(TierCeiling(Tier::Internal));
+    opts.allow_mixed_models = true;
+    discover(
+        &DirLister {
+            dir: dir.to_path_buf(),
+        },
+        &LogConnector::new(vec![]),
+        &opts,
+    )
+}
+
+#[test]
+fn mixed_model_discovery_requires_the_opt_in() {
+    // Oracle: the #7646 refusal — without the opt-in, a shard of a
+    // different recorded model aborts discovery; with it, the set
+    // forms and both identities are recorded.
+    let dir = two_space_dir("mixed-discovery");
+    let err = discover(
+        &DirLister { dir: dir.clone() },
+        &LogConnector::new(vec![]),
+        &DiscoveryOptions::new(TierCeiling(Tier::Internal)),
+    )
+    .err()
+    .unwrap();
+    assert!(err.to_string().contains(OTHER_MODEL), "{err}");
+    let set = discover_mixed(&dir).unwrap();
+    let mut models: Vec<&str> = set
+        .shards()
+        .iter()
+        .map(|s| s.embedding_model.as_str())
+        .collect();
+    models.sort();
+    assert_eq!(
+        models,
+        vec!["other-model-v2", "snowflake-arctic-embed-m-v2.0"]
+    );
+}
+
+#[test]
+fn fanout_scan_multi_fuses_two_spaces_by_rank() {
+    // Oracle: hand-computed RRF over the planted ranks. Branch A
+    // ranks [1, 2, 3], branch B ranks [4, 5]; with k=10 the fused
+    // order is [1, 4, 2, 5, 3] — chunk 2 (rank 2 in A) ahead of
+    // chunk 5 (rank 2 in B) on the chunk-id tie-break, even though
+    // chunk 5's raw distance (0.005) beats chunk 2's (0.02).
+    let dir = two_space_dir("mixed-fanout");
+    let set = discover_mixed(&dir).unwrap();
+    let f = filters("personal");
+    let qa = unit_vec(DIM, &[(0, 1.0)]);
+    let qb = unit_vec(DIM, &[(1, 1.0)]);
+    let vectors = vec![
+        ("snowflake-arctic-embed-m-v2.0".to_string(), qa),
+        (OTHER_MODEL.to_string(), qb),
+    ];
+    let res = atlas_core::shards::fanout_scan_multi(
+        &set,
+        &atlas_core::shards::MultiFanoutQuery {
+            vectors: &vectors,
+            shard_top_k: 10,
+            global_top_k: 10,
+            filters: &f,
+            topics: None,
+            ceiling: TierCeiling(Tier::Internal),
+            rrf_k: 10,
+        },
+    )
+    .unwrap();
+    let ids: Vec<i64> = res.hits.iter().map(|h| h.chunk_id).collect();
+    assert_eq!(ids, vec![1, 4, 2, 5, 3]);
+    // The branch record names each branch's model (the trace's
+    // branch-level record).
+    assert_eq!(res.branches.len(), 2);
+    let branch_hits = |m: &str| res.branches.iter().find(|b| b.model == m).map(|b| b.hits);
+    assert_eq!(branch_hits("snowflake-arctic-embed-m-v2.0"), Some(3));
+    assert_eq!(branch_hits(OTHER_MODEL), Some(2));
+    assert_eq!(res.scanned.len(), 2);
+
+    // The single-vector path still refuses the mixed set (#7646 M1).
+    let err = fanout_scan(
+        &set,
+        &FanoutQuery {
+            qvec: &unit_vec(DIM, &[(0, 1.0)]),
+            shard_top_k: 10,
+            global_top_k: 10,
+            filters: &f,
+            topics: None,
+            ceiling: TierCeiling(Tier::Internal),
+        },
+    )
+    .err()
+    .unwrap();
+    assert!(err.to_string().contains("mixes embedding models"), "{err}");
+
+    // A missing per-model vector is a refusal, not a substitution.
+    let err = atlas_core::shards::fanout_scan_multi(
+        &set,
+        &atlas_core::shards::MultiFanoutQuery {
+            vectors: &vectors[..1],
+            shard_top_k: 10,
+            global_top_k: 10,
+            filters: &f,
+            topics: None,
+            ceiling: TierCeiling(Tier::Internal),
+            rrf_k: 10,
+        },
+    )
+    .err()
+    .unwrap();
+    assert!(err.to_string().contains(OTHER_MODEL), "{err}");
+}
+
+#[test]
+fn fanout_scan_multi_single_model_matches_fanout_scan() {
+    // Oracle: the single-model fan-out itself — the multi path on
+    // a one-model set must be byte-identical (the A8 golden rule).
+    let c = corpus("mixed-single", 41);
+    let set = Arc::new(
+        c.discover(&LogConnector::new(vec![Tier::Secret]), Tier::Internal)
+            .unwrap(),
+    );
+    let f = filters("personal");
+    let q = Rng(9).vec();
+    let one = fanout_scan(
+        &set,
+        &FanoutQuery {
+            qvec: &q,
+            shard_top_k: 10,
+            global_top_k: 10,
+            filters: &f,
+            topics: None,
+            ceiling: TierCeiling(Tier::Internal),
+        },
+    )
+    .unwrap();
+    let vectors = vec![("snowflake-arctic-embed-m-v2.0".to_string(), q.clone())];
+    let multi = atlas_core::shards::fanout_scan_multi(
+        &set,
+        &atlas_core::shards::MultiFanoutQuery {
+            vectors: &vectors,
+            shard_top_k: 10,
+            global_top_k: 10,
+            filters: &f,
+            topics: None,
+            ceiling: TierCeiling(Tier::Internal),
+            rrf_k: 10,
+        },
+    )
+    .unwrap();
+    assert_eq!(one.hits, multi.hits);
+    assert_eq!(one.scanned, multi.scanned);
+    assert_eq!(multi.branches.len(), 1);
+}
+
+struct TwoModelEmbedder;
+
+impl atlas_core::embed::ModelQueryEmbedder for TwoModelEmbedder {
+    fn embed_query_for_model(&self, model: &str, _text: &str, _trunc: usize) -> Result<Vec<f32>> {
+        match model {
+            "snowflake-arctic-embed-m-v2.0" => Ok(unit_vec(DIM, &[(0, 1.0)])),
+            OTHER_MODEL => Ok(unit_vec(DIM, &[(1, 1.0)])),
+            other => Err(atlas_core::Error::fatal(format!(
+                "no embedder for model {other}"
+            ))),
+        }
+    }
+}
+
+#[test]
+fn sharded_backend_mixed_model_embeds_per_model_and_records_provenance() {
+    // Oracle: the same hand-computed fusion as the fan-out test,
+    // driven through branch_pools; the per-candidate provenance
+    // (what the query trace records) names both models, and the
+    // branch note lands in the backend's notes.
+    let dir = two_space_dir("mixed-backend");
+    let set = Arc::new(discover_mixed(&dir).unwrap());
+    let f = filters("personal");
+    let query = |be: &ShardedBackend<Monolith>| {
+        be.branch_pools(
+            &BranchQuery {
+                query_text: Some("anything".to_string()),
+                match_expr: None,
+                query_vector: Some(unit_vec(DIM, &[(0, 1.0)])),
+                pool: 10,
+                shard_top_k: 10,
+                global_top_k: 10,
+                vector_backend: VectorBackend::Scan,
+            },
+            &f,
+        )
+    };
+    // Without a per-model embedder the mixed set is refused.
+    let be = ShardedBackend::new(
+        Monolith {
+            seen: Mutex::new(vec![]),
+        },
+        set.clone(),
+    );
+    let err = query(&be).err().unwrap();
+    assert!(err.to_string().contains("mixes embedding models"), "{err}");
+
+    let be = ShardedBackend::new(
+        Monolith {
+            seen: Mutex::new(vec![]),
+        },
+        set,
+    )
+    .with_model_embedder(Arc::new(TwoModelEmbedder));
+    let pools = query(&be).unwrap();
+    let ids: Vec<i64> = pools.vector.iter().map(|h| h.chunk_id).collect();
+    assert_eq!(ids, vec![1, 4, 2, 5, 3]);
+    assert_eq!(
+        pools.candidate_models.get(&1).map(String::as_str),
+        Some("snowflake-arctic-embed-m-v2.0")
+    );
+    assert_eq!(
+        pools.candidate_models.get(&4).map(String::as_str),
+        Some(OTHER_MODEL)
+    );
+    assert!(
+        be.notes()
+            .iter()
+            .any(|n| n.contains("fused by rank") && n.contains(OTHER_MODEL)),
+        "notes: {:?}",
+        be.notes()
+    );
 }
