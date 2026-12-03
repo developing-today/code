@@ -147,7 +147,12 @@
 //! is the loadgen `in_process` surface; the shell-contract transport IDs
 //! (`iroh`, `websocket`, `ssh-exec`) have no adapter in this harness, so
 //! their cells are recorded explicitly as `unsupported` with a reason —
-//! never silently omitted and never represented as zero. The legacy
+//! never silently omitted and never represented as zero. The first
+//! transport adapter lands with the `session_roundtrip` workload
+//! (#18726, slice of #18619): it serves the real WebSocket bridge on a
+//! loopback port and measures chat round trips, so its `websocket`
+//! cell is `measured` in web-feature builds; the iroh and ssh-exec
+//! adapters remain #18619's open work. The legacy
 //! `bench` lines remain the compatibility view; the JSONL bundle is the
 //! source of truth for matrix consumers (#5897's comparator keys on the
 //! full matrix identity). The two async workloads (`many_worlds`,
@@ -1604,6 +1609,159 @@ fn record_matrix_cells(name: &str, unit: &str, samples: &[f64], cells: &mut Vec<
     }
 }
 
+/// The `session_roundtrip` workload's matrix cells (#18726, slice of
+/// #18619): the workload is defined over a real transport, so the
+/// `websocket` cell carries the measured samples and the other
+/// interfaces stay unsupported with named reasons — `in_process` is
+/// what the four loadgen workloads already measure, and the iroh /
+/// ssh-exec adapters are #18619's remaining work. Without the `web`
+/// feature the bench cannot serve the bridge, so the websocket cell
+/// degrades to unsupported with that reason instead of failing the
+/// build (the bench target declares no required-features).
+fn record_roundtrip_cells(samples: Option<Vec<f64>>, cells: &mut Vec<MatrixCell>) {
+    let unsupported = |interface: &str, reason: String| MatrixCell {
+        workload_id: "session_roundtrip".to_owned(),
+        interface_id: interface.to_owned(),
+        status: "unsupported",
+        reason: Some(reason),
+        unit: None,
+        samples: Vec::new(),
+    };
+    cells.push(unsupported(
+        "in_process",
+        "session_roundtrip is defined over a real transport; the in_process \
+         surface is measured by the loadgen workloads"
+            .to_owned(),
+    ));
+    cells.push(unsupported(
+        "iroh",
+        "no iroh transport adapter in the world_bench harness yet; \
+         tracked on #18619"
+            .to_owned(),
+    ));
+    match samples {
+        Some(samples) => cells.push(MatrixCell {
+            workload_id: "session_roundtrip".to_owned(),
+            interface_id: "websocket".to_owned(),
+            status: "measured",
+            reason: None,
+            unit: Some("us_per_roundtrip".to_owned()),
+            samples,
+        }),
+        None => cells.push(unsupported(
+            "websocket",
+            "world_bench built without the web feature: the WebSocket \
+             transport adapter needs id-web (run with --features web)"
+                .to_owned(),
+        )),
+    }
+    cells.push(unsupported(
+        "ssh-exec",
+        "no ssh-exec transport adapter in the world_bench harness yet; \
+         tracked on #18619"
+            .to_owned(),
+    ));
+}
+
+/// The WebSocket transport adapter for `session_roundtrip` (#18726):
+/// serve the real world bridge (`id-web`'s `world_routes()` over a
+/// hub on the bench's durable opener) on an ephemeral loopback port,
+/// then drive it with a `tokio-tungstenite` client — join the lobby,
+/// then per round send one chat frame and wait for its own event
+/// frame back. The sample is the full carrier round trip: WS frame
+/// out, session driver, world journal + broadcast, WS frame back.
+/// Join→snapshot latency is printed as a bench line, not a cell (the
+/// matrix metric is the round trip).
+#[cfg(feature = "web")]
+async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Result<Vec<f64>> {
+    use futures_util::{SinkExt, StreamExt};
+    use id::web::world_ws::{HeldHttpsSessions, WorldWebState, world_routes};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+    let opener = Arc::new(DurableBenchOpener {
+        root: root.to_owned(),
+        limits: WorldLimits::default(),
+        runtime: RuntimeLimits::default(),
+        blobs,
+        counter_hash: module_hash(COUNTER_WASM),
+    });
+    let hub = WorldHub::new(
+        opener,
+        Some("bench-roundtrip".to_owned()),
+        "lobby",
+        HubLimits::default(),
+    );
+    let app = world_routes().with_state(WorldWebState {
+        hub: Some(hub),
+        cookie_secure: false,
+        https_sessions: HeldHttpsSessions::default(),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let mut samples = Vec::new();
+    for rep in 0..reps {
+        let (mut socket, _) =
+            tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world")).await?;
+        let join_start = Instant::now();
+        socket
+            .send(Message::Text(
+                r#"{"type":"join","display_name":"bench-roundtrip"}"#.into(),
+            ))
+            .await?;
+        // The join is answered by the session snapshot; other frame
+        // classes (view) may interleave, so read until it lands.
+        loop {
+            let message = socket
+                .next()
+                .await
+                .context("socket closed before the join snapshot")??;
+            if let Message::Text(text) = message
+                && text.contains("\"snapshot\"")
+            {
+                break;
+            }
+        }
+        if rep == 0 {
+            println!(
+                "bench session_roundtrip_join unit=us_per_join median={:.3}",
+                join_start.elapsed().as_micros() as f64
+            );
+        }
+        for round in 0..rounds {
+            let text = format!("roundtrip rep {rep} round {round}");
+            let start = Instant::now();
+            socket
+                .send(Message::Text(
+                    format!(r#"{{"type":"chat","text":"{text}"}}"#).into(),
+                ))
+                .await?;
+            // Wait for this chat's own event frame; view frames and
+            // keepalives interleave and are not the round trip.
+            loop {
+                let message = socket
+                    .next()
+                    .await
+                    .context("socket closed during a round trip")??;
+                if let Message::Text(frame) = message
+                    && frame.contains("\"event\"")
+                    && frame.contains(&text)
+                {
+                    break;
+                }
+            }
+            samples.push(start.elapsed().as_micros() as f64);
+        }
+        let _ = socket.close(None).await;
+    }
+    server.abort();
+    Ok(samples)
+}
+
 fn json_escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -2218,6 +2376,7 @@ fn main() -> Result<()> {
         "checkpoint_compaction",
         "guest_replay",
         "session_fanout",
+        "session_roundtrip",
         "many_worlds",
         "fuel_spin_isolation",
         "fuel_spin_persistent",
@@ -2272,6 +2431,32 @@ fn main() -> Result<()> {
             bench_fanout(clients, rounds, reps)?,
             &mut cells,
         );
+    }
+    if run("session_roundtrip") {
+        // The WebSocket transport adapter (#18726): measured only in
+        // a web-feature build; otherwise the cells record why not.
+        #[cfg(feature = "web")]
+        {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?;
+            let samples = runtime.block_on(bench_session_roundtrip_ws(
+                &dir.join("roundtrip"),
+                rounds,
+                reps,
+            ))?;
+            let med = median(samples.clone());
+            let min = samples.iter().copied().fold(f64::INFINITY, f64::min);
+            println!(
+                "bench session_roundtrip unit=us_per_roundtrip median={med:.3} min={min:.3} reps={}",
+                samples.len()
+            );
+            record_roundtrip_cells(Some(samples), &mut cells);
+        }
+        #[cfg(not(feature = "web"))]
+        {
+            record_roundtrip_cells(None, &mut cells);
+        }
     }
     if run("many_worlds") {
         let worker_threads = std::thread::available_parallelism().map_or(1, usize::from);
