@@ -290,6 +290,39 @@ mod tests {
     }
 
     #[test]
+    fn explicit_option_records_machine_for_agent_next_lane() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let previous = std::env::var_os("FLEET_PLACEMENT_OPTION");
+        set_env("FLEET_PLACEMENT_OPTION", "opencode-session");
+        let option = lane_option("agent-next-21-local");
+        if let Some(value) = previous {
+            set_env("FLEET_PLACEMENT_OPTION", &value.to_string_lossy());
+        } else {
+            remove_env("FLEET_PLACEMENT_OPTION");
+        }
+
+        // Oracle: the configured option is the recorder's option, and the
+        // placement answer carries the machine facts selected before claim.
+        let option = option.expect("explicit OpenCode option should map this lane");
+        let answers = placement_answers(
+            &json!({"id": 21, "kind": "triage", "title": "machine claim"}),
+            "agent-next-21-local",
+            "agent-next-21-local",
+            option,
+            "2026-12-03",
+            Some(&MachinePlacement {
+                id: "amd-6".to_string(),
+                view: "degraded".to_string(),
+                tier: 2,
+                local_id: "amd-6".to_string(),
+            }),
+        );
+        assert_eq!(answers["exception_option"], json!("opencode-session"));
+        assert_eq!(answers["machine"], json!("amd-6"));
+        assert_eq!(answers["machine_view"], json!("degraded, tier 2"));
+    }
+
+    #[test]
     fn placement_answers_record_the_8187_exception() {
         // Oracle: the answers JSON handed to placement-record.
         let task = json!({"id": 25572, "kind": "small_fix", "title": "Triage #4986"});
