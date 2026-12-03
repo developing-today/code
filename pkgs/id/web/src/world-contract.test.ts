@@ -434,7 +434,7 @@ describe("web shell conformance", () => {
 
     // Join.
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    clickWorldJoin(root);
+    await clickWorldJoin(root);
     const session = FakeSocket.all.at(-1) as FakeSocket;
     expect(session.url).toMatch(/\/ws\/world$/);
     session.open();
