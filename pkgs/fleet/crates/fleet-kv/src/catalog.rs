@@ -73,6 +73,16 @@ const PARTITION: Roles = Roles {
     writer: None,
 };
 
+/// An archived blob reference: the partition's owner, and the scope the
+/// value was uploaded under, checked against its namespace like any address.
+const ARCHIVE_BLOB: Roles = Roles {
+    scope: Some(10),
+    registry: Some(11),
+    namespace: Some(4),
+    owner: Some(1),
+    writer: None,
+};
+
 const NONE: Roles = Roles {
     scope: None,
     registry: None,
@@ -156,6 +166,12 @@ pub fn entries() -> Vec<Entry> {
         entry("grants.delete", Admin, grants::GRANT_DELETE, NONE),
         entry("archive.clear", Write, archive::ARCHIVE_CLEAR, PARTITION),
         entry("archive.insert", Write, archive::ARCHIVE_INSERT, PARTITION),
+        entry(
+            "archive.blob_insert",
+            Write,
+            archive::ARCHIVE_BLOB_INSERT,
+            ARCHIVE_BLOB,
+        ),
         entry(
             "archive.checkpoint_upsert",
             Write,

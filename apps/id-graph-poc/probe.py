@@ -20,9 +20,8 @@ The queries and their grammar follow the shared #786 detector in
 `scan_step`, `ProbeDemux`): ids 31 and 41, DECRPM state 1 or 2 counts as
 recognised, contradictory complete replies drop every claim, and every byte
 that is not a complete matching reply is handed back as user input, in order.
-That detector does not yet ask the cell size or the three mouse modes; D5
-slice 3 adds them "to the same single-deadline probe", and this module does
-so here first.
+D5 slice 3 adds the cell size and the three mouse modes "to the same
+single-deadline probe"; both this module and that detector now ask them.
 
 All queries go out in one write with one 250 ms deadline. Primary device
 attributes (`CSI c`) go last: terminals answer in order, so its reply means

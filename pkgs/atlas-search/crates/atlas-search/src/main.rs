@@ -263,6 +263,14 @@ enum VariantChoice {
     Both,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+enum QueryClassHintChoice {
+    Code,
+    Docs,
+    Error,
+    Concept,
+}
+
 fn parameter_defaults() -> SearchParametersV1 {
     SearchParametersV1::default()
 }
@@ -431,9 +439,9 @@ struct SearchArgs {
     /// enable spell correction (not implemented yet)
     #[arg(long = "spell_enabled", hide = true)]
     spell_enabled: bool,
-    /// query-class hint (not implemented yet)
-    #[arg(long = "query_class_hint", hide = true)]
-    query_class_hint: Option<String>,
+    /// query-class hint: code, docs, error or concept (not implemented yet)
+    #[arg(long = "query_class_hint", value_enum, hide = true)]
+    query_class_hint: Option<QueryClassHintChoice>,
     /// query variant: raw (supported), rewritten or both (unsupported)
     #[arg(long, value_enum, default_value_t = default_variant_choice(), hide = true)]
     variant: VariantChoice,
@@ -1010,7 +1018,12 @@ fn parameters_from_args(args: &SearchArgs) -> SearchParametersV1 {
         rrf_k: u(args.rrf_k),
         planner_enabled: args.planner_enabled,
         spell_enabled: args.spell_enabled,
-        query_class_hint: args.query_class_hint.clone(),
+        query_class_hint: args.query_class_hint.map(|hint| match hint {
+            QueryClassHintChoice::Code => atlas_proto::QueryClassHint::Code,
+            QueryClassHintChoice::Docs => atlas_proto::QueryClassHint::Docs,
+            QueryClassHintChoice::Error => atlas_proto::QueryClassHint::Error,
+            QueryClassHintChoice::Concept => atlas_proto::QueryClassHint::Concept,
+        }),
         variant: match args.variant {
             VariantChoice::Raw => QueryVariant::Raw,
             VariantChoice::Rewritten => QueryVariant::Rewritten,
