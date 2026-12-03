@@ -480,7 +480,7 @@ impl ReplicaConnector for TursoReplicaConnector {
                 Error::backend(format!("replica {}: runtime: {e}", target.database))
             })?;
         let database = runtime.block_on(async {
-            let db = turso::sync::Builder::new_remote(target.local_path.to_string_lossy())
+            let db = turso::sync::Builder::new_remote(&target.local_path.to_string_lossy())
                 .with_remote_url(target.remote_url.clone())
                 .with_auth_token(token.to_string())
                 .with_client_name("atlas-core-replica")
