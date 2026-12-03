@@ -19,12 +19,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use id::dht::DhtPolicy;
-use id::world_dht::{WorldAnnouncer, world_infohash};
+use id::world_dht::{WorldAnnouncer, WorldResolver, world_infohash};
 use iroh_base::SecretKey;
 use iroh_mainline_endpoint_discovery::AddrIndex;
 use n0_mainline::{Dht, Testnet};
+
+const RESOLVE_LIMIT: Duration = Duration::from_secs(30);
 
 /// A world announcer on a testnet-bootstrapped Mainline node, with the
 /// address index pointed at a dead local server (see the module docs).
@@ -82,4 +85,51 @@ async fn opt_out_and_turning_private_stop_the_announcement() {
     let report = announcer.sync(&DhtPolicy::Off, &BTreeSet::new(), |_| true);
     assert_eq!(report.removed, ["world-b"]);
     assert!(announcer.announced_infohashes().is_empty());
+}
+
+#[tokio::test]
+async fn world_resolver_returns_the_public_publisher_endpoint_id() {
+    let testnet = Testnet::new(3).await.unwrap();
+
+    let mut publisher_builder = Dht::builder();
+    publisher_builder.bootstrap(&testnet.bootstrap);
+    let publisher_dht = publisher_builder.build().unwrap();
+    let publisher_index = AddrIndex::udp(
+        publisher_dht.clone(),
+        "127.0.0.1:9".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    let mut announcer = WorldAnnouncer::new(
+        SecretKey::generate(),
+        publisher_dht,
+        publisher_index,
+    );
+    let publisher = announcer.endpoint_id();
+    announcer.sync(&DhtPolicy::from_worlds(["world-a"]), &BTreeSet::new(), |_| true);
+
+    let mut reader_builder = Dht::builder();
+    reader_builder.bootstrap(&testnet.bootstrap);
+    let reader_dht = reader_builder.build().unwrap();
+    let reader_index = AddrIndex::udp(
+        reader_dht.clone(),
+        "127.0.0.1:9".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    let resolver = WorldResolver::new(reader_dht, reader_index);
+
+    let started = Instant::now();
+    loop {
+        let endpoints = resolver.resolve("world-a").await.unwrap_or_default();
+        if endpoints.contains(&publisher) {
+            assert_eq!(endpoints, [publisher]);
+            break;
+        }
+        assert!(
+            started.elapsed() < RESOLVE_LIMIT,
+            "world DHT resolve did not return publisher endpoint {publisher} within {RESOLVE_LIMIT:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
