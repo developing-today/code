@@ -414,7 +414,13 @@ fn resume_after_revocation_serves_nothing_from_the_revoked_graph() {
     let first = run(&knows(None), &snapshot, &before, &Profile::INITIAL).unwrap();
     assert_eq!(first.rows.len(), 1);
     assert!(!first.complete);
-    let first_named = run(&knows(Some(graph(7))), &snapshot, &before, &Profile::INITIAL).unwrap();
+    let first_named = run(
+        &knows(Some(graph(7))),
+        &snapshot,
+        &before,
+        &Profile::INITIAL,
+    )
+    .unwrap();
     assert_eq!(first_named.rows.len(), 1);
     assert!(!first_named.complete);
 

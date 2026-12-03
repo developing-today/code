@@ -714,19 +714,6 @@ fn seal(
             manifest_bytes.len()
         )));
     }
-    let release_proof_signature = match manifest.payload_sha256.as_deref() {
-        Some(payload_sha256) => {
-            let digest = parse_hex::<32>(payload_sha256).ok_or_else(|| {
-                BundleError::Manifest("the payload SHA-256 is not 32 bytes of hex".to_owned())
-            })?;
-            Some(encode_hex(
-                &author
-                    .sign(&release_proof_signing_message(&manifest_bytes, &digest))
-                    .to_bytes(),
-            ))
-        }
-        None => None,
-    };
     let seal = Seal {
         bundle_signature: encode_hex(
             &author
@@ -734,7 +721,23 @@ fn seal(
                 .to_bytes(),
         ),
         module_signature: encode_hex(&author.sign(&module_signing_message(&payload)).to_bytes()),
-        release_proof_signature,
+        release_proof_signature: manifest
+            .payload_sha256
+            .as_ref()
+            .map(|payload_sha256| {
+                parse_hex::<32>(payload_sha256)
+                    .map(|digest| {
+                        encode_hex(
+                            &author
+                                .sign(&release_proof_signing_message(&manifest_bytes, &digest))
+                                .to_bytes(),
+                        )
+                    })
+                    .ok_or_else(|| {
+                        BundleError::Manifest("the payload SHA-256 is not valid hex".to_owned())
+                    })
+            })
+            .transpose()?,
     };
     Ok(ProgramBundle {
         manifest,

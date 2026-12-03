@@ -696,6 +696,21 @@ joined the same switch under #1744 (Move 1, step 2). The
 | AA last-good       | `aa-last-good.json` (collector)                          | `agg_store_documents` key `aa-last-good`       |
 | Dashboard comments | `comments.json` (`PM_AGG_COMMENTS_FILE`)                 | `shared_comments` (contract `20261122_0001`)   |
 
+Roadmap annotations remain on the file backend until a separate reader and
+writer cutover. To copy a stable `roadmap-annotations.json` snapshot into
+`agg_roadmap_annotations` and `agg_roadmap_annotation_aliases`, inspect it
+first with the default dry-run:
+
+```sh
+bun run scripts/backfill-roadmap-annotations-to-turso.ts --annotations PATH
+```
+
+Pause the aggregator before applying, then add `--apply` to that command. The
+importer retains the source file, refuses conflicting immutable IDs or aliases
+before any write, and checks both tables with a fresh readback. A partial
+transport failure is safe to retry. This does not change
+`PM_AGG_STORE_BACKEND` or cut over live reads or writes.
+
 Rules the implementation holds to:
 
 - **One backend, no dual writes.** `parseStoreBackend()` accepts only

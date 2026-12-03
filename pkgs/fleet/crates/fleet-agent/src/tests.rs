@@ -1948,6 +1948,30 @@ fn a_compound_build_command_uses_one_lock_and_a_shared_workspace_lane() {
     assert!(command.contains("cargo test -p"));
 }
 
+/// Waits for a spawned test child up to `deadline`, so an
+/// environment-specific hang fails fast with diagnostics instead of
+/// stalling the suite. Kills and reaps a child that outlives the
+/// deadline and returns `None` (#19344, from #14748).
+fn wait_with_deadline(
+    child: &mut std::process::Child,
+    deadline: std::time::Duration,
+) -> Option<std::process::ExitStatus> {
+    let start = std::time::Instant::now();
+    while start.elapsed() < deadline {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            Err(err) => panic!("try_wait on test child failed: {err}"),
+        }
+    }
+    if let Ok(Some(status)) = child.try_wait() {
+        return Some(status);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    None
+}
+
 #[test]
 fn a_background_cargo_build_holds_its_target_lease_until_exit() {
     let home = home_with_a_recording_lock();
@@ -2021,11 +2045,19 @@ fn a_background_cargo_build_holds_its_target_lease_until_exit() {
         .map(|log| !log.is_empty())
         .unwrap_or(false);
     std::fs::write(home.join("release"), "").unwrap();
-    let output = child.wait_with_output().unwrap();
+    let status =
+        wait_with_deadline(&mut child, std::time::Duration::from_secs(60)).unwrap_or_else(|| {
+            panic!(
+                "background build wrapper did not exit within 60s and was killed \
+                 (broker.log={:?} started={} finished={})",
+                std::fs::read_to_string(home.join("broker.log")).unwrap_or_default(),
+                home.join("started").exists(),
+                home.join("finished").exists(),
+            )
+        });
     assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        status.success(),
+        "background build wrapper failed: {status}"
     );
     assert!(
         !checked_in_early,
@@ -2037,6 +2069,43 @@ fn a_background_cargo_build_holds_its_target_lease_until_exit() {
         "checkin --lease lease-1\n"
     );
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_deadline_wait_collects_a_fast_child() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("exit 0")
+        .spawn()
+        .unwrap();
+    let status = wait_with_deadline(&mut child, std::time::Duration::from_secs(10))
+        .expect("a child that exits at once is collected before the deadline");
+    assert!(status.success());
+}
+
+#[test]
+fn a_deadline_wait_kills_and_reaps_a_hung_child() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("exec sleep 30")
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    let outcome = wait_with_deadline(&mut child, std::time::Duration::from_millis(200));
+    assert!(
+        outcome.is_none(),
+        "a sleeping child should hit the deadline"
+    );
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(10),
+        "the deadline wait took {:?}; it must fail fast",
+        start.elapsed()
+    );
+    let reaped = child.try_wait().unwrap();
+    assert!(
+        reaped.is_some(),
+        "the hung child should be killed and reaped"
+    );
 }
 
 #[test]

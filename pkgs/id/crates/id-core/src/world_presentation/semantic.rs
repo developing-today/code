@@ -149,8 +149,7 @@ pub fn is_safe_semantic_url(raw: &str) -> bool {
 }
 
 fn has_forbidden_control(s: &str) -> bool {
-    s.chars()
-        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    s.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
 }
 
 impl SemanticSurface {
@@ -280,9 +279,7 @@ fn validate_node(node: &SemanticNode, depth: usize, count: &mut usize) -> Result
 }
 
 fn strip_controls(s: &str) -> String {
-    s.chars()
-        .filter(|&c| !c.is_control() || c == ' ')
-        .collect()
+    s.chars().filter(|&c| !c.is_control() || c == ' ').collect()
 }
 
 fn attr_str<'a>(el: &'a SemanticElement, key: &str) -> Option<&'a str> {

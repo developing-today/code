@@ -29,22 +29,22 @@ falls off a cliff: input throughput collapses from the offered
 ~5,400 inputs/s to tens per second, and the timed 10-second load
 never finishes.
 
-| Active worlds | Offered inputs/s | Ack mode | Result | p50 / p95 / p99 (ms) |
-| ---: | ---: | --- | --- | --- |
-| 100 | 2,000 | sync | completed in 10.0 s | 1.154 / 1.875 / 1.995 |
-| 250 | 5,000 | sync | completed in 10.0 s | 1.417 / 2.167 / 2.418 |
-| 256 | 5,120 | sync | completed in 10.0 s | 1.329 / 2.077 / 2.352 |
-| 257 | 5,140 | sync | completed in 10.0 s | 1.335 / 2.079 / 2.362 |
-| 270 | 5,400 | sync | completed in 10.0 s | 1.358 / 2.121 / 2.454 |
-| 200 | 6,000 (30/s each) | sync | completed in 10.0 s | 1.429 / 2.199 / 2.564 |
-| 280 | 5,600 | sync | collapsed: 23,759 of 56,000 acked at 85 s | — |
-| 300 | 5,100 (17/s each) | sync | collapsed: 12,347 of 51,000 acked at 85 s | — |
-| 300 | 6,000 | sync | collapsed: ~37 acked/s from 110 s to 175 s | — |
-| 300 | 6,000 | batched | collapsed: 7,219 of 60,000 acked at 85 s | — |
-| 300 | 6,000 | async | collapsed: 4,048 of 60,000 acked at 85 s | — |
-| 400 | 8,000 | sync | collapsed: ~20 acked/s from 110 s to 175 s | — |
-| 500 | 10,000 | sync | no load task finished in 25 min | — |
-| 1,000 | 20,000 | sync | no load task finished in 25 min | — |
+| Active worlds |  Offered inputs/s | Ack mode | Result                                     | p50 / p95 / p99 (ms)  |
+| ------------: | ----------------: | -------- | ------------------------------------------ | --------------------- |
+|           100 |             2,000 | sync     | completed in 10.0 s                        | 1.154 / 1.875 / 1.995 |
+|           250 |             5,000 | sync     | completed in 10.0 s                        | 1.417 / 2.167 / 2.418 |
+|           256 |             5,120 | sync     | completed in 10.0 s                        | 1.329 / 2.077 / 2.352 |
+|           257 |             5,140 | sync     | completed in 10.0 s                        | 1.335 / 2.079 / 2.362 |
+|           270 |             5,400 | sync     | completed in 10.0 s                        | 1.358 / 2.121 / 2.454 |
+|           200 | 6,000 (30/s each) | sync     | completed in 10.0 s                        | 1.429 / 2.199 / 2.564 |
+|           280 |             5,600 | sync     | collapsed: 23,759 of 56,000 acked at 85 s  | —                     |
+|           300 | 5,100 (17/s each) | sync     | collapsed: 12,347 of 51,000 acked at 85 s  | —                     |
+|           300 |             6,000 | sync     | collapsed: ~37 acked/s from 110 s to 175 s | —                     |
+|           300 |             6,000 | batched  | collapsed: 7,219 of 60,000 acked at 85 s   | —                     |
+|           300 |             6,000 | async    | collapsed: 4,048 of 60,000 acked at 85 s   | —                     |
+|           400 |             8,000 | sync     | collapsed: ~20 acked/s from 110 s to 175 s | —                     |
+|           500 |            10,000 | sync     | no load task finished in 25 min            | —                     |
+|         1,000 |            20,000 | sync     | no load task finished in 25 min            | —                     |
 
 Each completed row also passed the workload's own checks: every
 input acknowledged, a checkpoint on every active world, and the

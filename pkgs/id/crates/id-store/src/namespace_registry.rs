@@ -727,7 +727,10 @@ impl RegistryState {
     #[must_use]
     pub fn is_live(&self, namespace: &NamespaceId, now: u64) -> bool {
         self.registry.resolve(namespace).is_ok()
-            && self.leases.get(namespace).is_none_or(|lease| lease.is_live(now))
+            && self
+                .leases
+                .get(namespace)
+                .is_none_or(|lease| lease.is_live(now))
     }
 
     /// The definition of `namespace` as a directory read at `now`:
@@ -911,12 +914,12 @@ impl RegistryState {
                         });
                     }
                 }
-                let expires_at = now.checked_add(term_seconds).ok_or(
-                    RegistryStateError::Invalid {
-                        field: "lease_term",
-                        problem: "overflows the expiry timestamp",
-                    },
-                )?;
+                let expires_at =
+                    now.checked_add(term_seconds)
+                        .ok_or(RegistryStateError::Invalid {
+                            field: "lease_term",
+                            problem: "overflows the expiry timestamp",
+                        })?;
                 leases.insert(namespace.clone(), LeaseRecord { expires_at });
                 Ok(namespace)
             },
