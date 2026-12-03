@@ -223,7 +223,11 @@ def read_conversations(root: Path) -> list[dict[str, Any]]:
             raise ImportFailure("export-invalid", f"cannot read export ZIP {root}: {error}") from error
     elif root.is_file() and root.suffix.lower() == ".json":
         try:
+            if root.stat().st_size > MAX_SHARD_BYTES:
+                raise ImportFailure("export-invalid", f"{root.name}: shard exceeds the size limit")
             raw = root.read_bytes()
+        except ImportFailure:
+            raise
         except OSError as error:
             raise ImportFailure("export-invalid", f"cannot read {root}: {error}") from error
         shards.append((root.name, raw))
@@ -253,12 +257,13 @@ def read_conversations(root: Path) -> list[dict[str, Any]]:
     return conversations
 
 
-def read_mapping(path: Path) -> dict[str, dict[str, str]]:
+def read_mapping(path: Path) -> tuple[dict[str, dict[str, str]], str]:
     try:
-        text = path.read_text(encoding="utf-8")
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
     except FileNotFoundError as error:
         raise ImportFailure("mapping-missing", f"assignment mapping file does not exist: {path}") from error
-    except OSError as error:
+    except (OSError, UnicodeDecodeError) as error:
         raise ImportFailure("mapping-invalid", f"cannot read assignment mapping {path}: {error}") from error
     mapping: dict[str, dict[str, str]] = {}
     for line_number, raw in enumerate(text.splitlines(), start=1):
@@ -286,7 +291,7 @@ def read_mapping(path: Path) -> dict[str, dict[str, str]]:
         mapping[conversation_id] = {"assignedSessionId": assigned_id, "workerId": worker_id.strip()}
     if not mapping:
         raise ImportFailure("mapping-missing", f"assignment mapping is empty: {path}")
-    return mapping
+    return mapping, hashlib.sha256(raw).hexdigest()
 
 
 def match_conversations(conversations: list[dict[str, Any]], mapping: dict[str, dict[str, str]]) -> list[dict[str, Any]]:
@@ -397,10 +402,9 @@ def run(
         if age > MAX_EXPORT_AGE_SECONDS:
             raise ImportFailure("export-stale", f"latest export is {int(age // 86400)} days old (limit {MAX_EXPORT_AGE_SECONDS // 86400} days): {export_file}")
         conversations = read_conversations(export_file)
-        mapping = read_mapping(mapping_path)
+        mapping, mapping_hash = read_mapping(mapping_path)
         sessions = match_conversations(conversations, mapping)
         content_hash = hash_export(export_file)
-        mapping_hash = hashlib.sha256(mapping_path.read_bytes()).hexdigest()
         document = {
             "service": SERVICE,
             "source": SOURCE,
