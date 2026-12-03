@@ -28,9 +28,9 @@ JSON shapes, field order, note placement and fatal messages mirror the
 Python, and the parity tests diff rendered envelopes and SQL strings against
 fixtures recorded from the production Python module.
 
-## The 74 public modules, grouped by job
+## The 75 public modules, grouped by job
 
-`lib.rs` declares 74 public modules. Grouped by the job they do:
+`lib.rs` declares 75 public modules. Grouped by the job they do:
 
 ### Retrieval
 
@@ -126,6 +126,7 @@ fixtures recorded from the production Python module.
 | `feedback`           | Feedback capture in the `atlas-feedback/v1` schema: votes attached to a query and chunk identity, the append-only JSONL sink, and the derived supersede view                                       |
 | `feedback_normalise` | The normalisation pass over raw feedback: categories, summaries, self-feedback detection and requester weighting, emitted as derived records — the raw store is never rewritten                    |
 | `query_embed`        | The query-embed store (`atlas-query-embed/v1`, #18608): persists the query vector the vector branch computed, once per distinct (query text hash, model), as daily JSONL in the trace sink's directory; the section 3.3 retention gate withholds the vector when the surface may not keep the query text |
+| `query_embed_sweep`  | The asynchronous query-embed fill-in (G8, #18614): scans the trace sink for FTS-only searches (`query_embed: null`), embeds each distinct query with its recorded model through the per-model embedder, and writes the `atlas-query-embed/v1` record with `first_query_id` set; text the retention class did not keep is never embedded, and a synchronous-path gate refusal (`stored: false`) is never second-guessed |
 | `trace`              | Query-trace capture in the `atlas-query-trace/v1` schema. Every executed search mints a query id and persists one trace record before the response is released; a sink failure is a search failure |
 | `trace_stats`        | Trace statistics and the weekly report: windowed aggregation over traces and feedback votes, with the requester weights (the owner and users at 1.0, agents at 0.25, anonymous at 0.1)             |
 | `series_diff`        | Cross-time comparison over the query archive (G6, #18612): walks one query series in time order and, for each consecutive pair whose served set changed, emits the rank diff (entered, left, moved) and which `versions` fields changed — why an answer changed, not only that it changed. Derived from the archive only, a pure function of its input |

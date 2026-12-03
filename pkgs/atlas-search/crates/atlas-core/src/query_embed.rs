@@ -183,6 +183,22 @@ impl QueryEmbedStore {
         &self.dir
     }
 
+    /// Whether the store already carries an embed for one
+    /// `(query_text_hash, model)` key — the same registry
+    /// [`QueryEmbedStore::record`] dedupes through, seeded by
+    /// the same one-time directory scan. The asynchronous
+    /// fill-in ([`crate::query_embed_sweep`]) asks this before
+    /// paying for an embed call.
+    pub fn has_embed(&self, query_text_hash: &str, model: &str) -> bool {
+        let mut registry = known_keys()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let known = registry
+            .entry(self.dir.clone())
+            .or_insert_with(|| scan_known_keys(&self.dir));
+        known.contains(&(query_text_hash.to_string(), model.to_string()))
+    }
+
     /// Persist the query vector for one executed search, or
     /// record the retention gate's refusal. Fail-closed: any
     /// sink failure is `Err`, which the caller treats as a
