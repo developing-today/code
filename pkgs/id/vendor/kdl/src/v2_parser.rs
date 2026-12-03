@@ -431,10 +431,7 @@ fn base_node(input: &mut Input<'_>) -> PResult<KdlNode> {
         match annotated {
             Some((before_children, children)) => {
                 children_annotations = anns;
-                Some((
-                    format!("{space}{before_children}"),
-                    children,
-                ))
+                Some((format!("{space}{before_children}"), children))
             }
             None => {
                 input.reset(&checkpoint);
@@ -969,9 +966,7 @@ fn ty<'s>(input: &mut Input<'s>) -> PResult<(&'s str, Option<KdlIdentifier>, &'s
 /// not parse as an identifier ends the run and is treated as no
 /// annotation, matching upstream's handling of a single such slot;
 /// its inner whitespace is still reported for formatting.
-fn tys<'s>(
-    input: &mut Input<'s>,
-) -> PResult<(Vec<KdlIdentifier>, &'s str, &'s str, &'s str)> {
+fn tys<'s>(input: &mut Input<'s>) -> PResult<(Vec<KdlIdentifier>, &'s str, &'s str, &'s str)> {
     let mut annotations = Vec::new();
     let mut before_first = "";
     let mut after_first = "";
@@ -2006,13 +2001,18 @@ fn decimal_test() {
             .unwrap(),
         i128::MIN
     );
-    assert!(decimal::<i128>
-        .parse(new_input("-170141183460469231731687303715884105729"))
-        .is_err());
+    assert!(
+        decimal::<i128>
+            .parse(new_input("-170141183460469231731687303715884105729"))
+            .is_err()
+    );
     assert_eq!(decimal::<i8>.parse(new_input("-128")).unwrap(), i8::MIN);
     assert_eq!(hex::<i8>.parse(new_input("-0x80")).unwrap(), i8::MIN);
     assert_eq!(octal::<i8>.parse(new_input("-0o200")).unwrap(), i8::MIN);
-    assert_eq!(binary::<i8>.parse(new_input("-0b1000_0000")).unwrap(), i8::MIN);
+    assert_eq!(
+        binary::<i8>.parse(new_input("-0b1000_0000")).unwrap(),
+        i8::MIN
+    );
     assert!(decimal::<u8>.parse(new_input("-1")).is_err());
     assert_eq!(decimal::<u8>.parse(new_input("+255")).unwrap(), 255);
 }
@@ -2137,13 +2137,9 @@ fn binary<T: FromStrRadix + MaybeNegatable>(input: &mut Input<'_>) -> PResult<T>
 
 fn ubinary_digits(input: &mut Input<'_>) -> PResult<String> {
     alt(("0b", "0B")).parse_next(input)?;
-    cut_err(
-        (alt(("0", "1")), repeat(0.., alt(("0", "1", "_")))).map(
-            move |(x, xs): (&str, Vec<&str>)| {
-                format!("{x}{}", str::replace(&xs.join(""), "_", ""))
-            },
-        ),
-    )
+    cut_err((alt(("0", "1")), repeat(0.., alt(("0", "1", "_")))).map(
+        move |(x, xs): (&str, Vec<&str>)| format!("{x}{}", str::replace(&xs.join(""), "_", "")),
+    ))
     .context(cx().lbl("binary"))
     .parse_next(input)
 }

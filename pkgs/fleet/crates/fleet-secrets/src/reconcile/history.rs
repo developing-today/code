@@ -51,14 +51,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
-use aes_gcm::aead::{Aead, Payload};
 use aes_gcm::KeyInit;
+use aes_gcm::aead::{Aead, Payload};
 use sha2::{Digest, Sha256};
 
 use super::contract::{
-    synthetic_plan_digest, ArtifactCipher, EncryptedArtifactRef, EventDirection, EventKind,
-    EventMeta, EventOutcome, EventRecord, HistoryPort, JournalPort, LogicalId, NativeBinding,
-    NativeId, OperationReceipt, PlannedEffect, PortError, ReadbackProof, ReceiptOutcome, Revision,
+    ArtifactCipher, EncryptedArtifactRef, EventDirection, EventKind, EventMeta, EventOutcome,
+    EventRecord, HistoryPort, JournalPort, LogicalId, NativeBinding, NativeId, OperationReceipt,
+    PlannedEffect, PortError, ReadbackProof, ReceiptOutcome, Revision, synthetic_plan_digest,
 };
 use super::guards::{
     BeginDecision, HoldReason, LookupCapabilities, LookupResult, OperationKey, ReceiptLedger,

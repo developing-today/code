@@ -706,9 +706,7 @@ impl NamespaceDefinition {
         // interpreted at all, beyond the name a listing shows.
         if let Value::Map(entries) = &value {
             let version = entries.iter().find_map(|(key, field)| match (key, field) {
-                (Value::Text(name), Value::UInt(version)) if name.as_str() == "v" => {
-                    Some(*version)
-                }
+                (Value::Text(name), Value::UInt(version)) if name.as_str() == "v" => Some(*version),
                 _ => None,
             });
             if let Some(version) = version {
@@ -938,8 +936,7 @@ impl LocalRegistry {
     /// unresolved record is present here even though
     /// [`LocalRegistry::resolve`] does not answer for it.
     pub fn listings(&self) -> Vec<Listing<'_>> {
-        let mut rows: Vec<Listing<'_>> =
-            self.definitions.values().map(Listing::Resolved).collect();
+        let mut rows: Vec<Listing<'_>> = self.definitions.values().map(Listing::Resolved).collect();
         rows.extend(self.unresolved.iter().map(Listing::Unresolved));
         rows
     }

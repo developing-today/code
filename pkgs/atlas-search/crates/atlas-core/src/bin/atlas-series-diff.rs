@@ -62,10 +62,7 @@ fn main() -> ExitCode {
             match serde_json::from_str::<Json>(line) {
                 Ok(value) => values.push(value),
                 Err(e) => {
-                    eprintln!(
-                        "atlas-series-diff: {path}:{}: invalid JSON: {e}",
-                        i + 1
-                    );
+                    eprintln!("atlas-series-diff: {path}:{}: invalid JSON: {e}", i + 1);
                     return ExitCode::FAILURE;
                 }
             }

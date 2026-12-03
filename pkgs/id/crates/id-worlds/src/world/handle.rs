@@ -1377,9 +1377,38 @@ impl WorldHandle {
 
     /// Resolve the participant authorized by a join capability.
     pub async fn participant_id(&self, token: JoinCapability) -> Result<u64> {
+        self.participant_id_inner(token, None, None, false).await
+    }
+
+    /// Resolve a join capability while requiring the active module to match
+    /// the identity the client verified before connecting. The actor performs
+    /// the comparison with authorization in one serialized command.
+    pub async fn participant_id_for_module(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+    ) -> Result<u64> {
+        self.participant_id_inner(token, expected_module_hash, expected_release_identity, true)
+            .await
+    }
+
+    async fn participant_id_inner(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
+    ) -> Result<u64> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::ParticipantId { token, reply })
+            .send(WorldCommand::ParticipantId {
+                token,
+                expected_module_hash,
+                expected_release_identity,
+                require_expected_module,
+                reply,
+            })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response
@@ -1910,9 +1939,38 @@ impl WorldHandle {
 
     /// Read a world snapshot.
     pub async fn snapshot(&self, token: JoinCapability) -> Result<WorldSnapshot> {
+        self.snapshot_inner(token, None, None, false).await
+    }
+
+    /// Take a join snapshot only if the active module still matches the
+    /// identity the client verified before connecting. Comparison and snapshot
+    /// happen in the world's serialized actor command.
+    pub async fn snapshot_for_module(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+    ) -> Result<WorldSnapshot> {
+        self.snapshot_inner(token, expected_module_hash, expected_release_identity, true)
+            .await
+    }
+
+    async fn snapshot_inner(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
+    ) -> Result<WorldSnapshot> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::Snapshot { token, reply })
+            .send(WorldCommand::Snapshot {
+                token,
+                expected_module_hash,
+                expected_release_identity,
+                require_expected_module,
+                reply,
+            })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response

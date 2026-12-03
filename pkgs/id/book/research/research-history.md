@@ -90,18 +90,18 @@ PARC is where both LambdaMOO and much of ID's philosophy were literally built.
 
 ## Synthesis: what ID already does, and the gaps this history names
 
-| Historical mechanism | ID today | Gap named by history |
-| --- | --- | --- |
-| MOO objects + in-world programming | Roc worlds over the graph; used-capability scan | Governance/moderation surfaces are not yet designed capabilities |
-| Habitat object affordances | Graph objects, bundles, journals | Operator-as-participant tooling (bounded, visible powers) undesigned |
-| UO persistence of creations | Persistent graph + bundle lineage | Facet-equivalent: per-world rule visibility before joining |
-| Second Life permissions | Declared + scan-checked capability sets | Keep grant meaning legible to non-programmers (client UX) |
-| Jini leasing | Expiring delegation grants in `id-caps` | Registrations (names, directory) do not lease/renew yet |
-| Croquet replicated computation | Journal replay (module hash + seed + journal) | Authoring/tooling is the historical failure point — invest there |
-| Plan 9 namespaces | Capability composition (Embed/Integrate) | "Platform as assembled namespace" not yet the stated model |
-| HyperCard gradient | Starter library (Track F), Roc platform | No explicit user→author→programmer ramp is specified |
-| PLATO presence/chat in-platform | Shell-contract presence | Chat/notes as guaranteed platform services, per world, undesigned |
-| FidoNet federation | Multi-transport, self-hosting, hosted backstop | Inter-host governance (disputes across operators) unaddressed |
+| Historical mechanism               | ID today                                        | Gap named by history                                                 |
+| ---------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------- |
+| MOO objects + in-world programming | Roc worlds over the graph; used-capability scan | Governance/moderation surfaces are not yet designed capabilities     |
+| Habitat object affordances         | Graph objects, bundles, journals                | Operator-as-participant tooling (bounded, visible powers) undesigned |
+| UO persistence of creations        | Persistent graph + bundle lineage               | Facet-equivalent: per-world rule visibility before joining           |
+| Second Life permissions            | Declared + scan-checked capability sets         | Keep grant meaning legible to non-programmers (client UX)            |
+| Jini leasing                       | Expiring delegation grants in `id-caps`         | Registrations (names, directory) do not lease/renew yet              |
+| Croquet replicated computation     | Journal replay (module hash + seed + journal)   | Authoring/tooling is the historical failure point — invest there     |
+| Plan 9 namespaces                  | Capability composition (Embed/Integrate)        | "Platform as assembled namespace" not yet the stated model           |
+| HyperCard gradient                 | Starter library (Track F), Roc platform         | No explicit user→author→programmer ramp is specified                 |
+| PLATO presence/chat in-platform    | Shell-contract presence                         | Chat/notes as guaranteed platform services, per world, undesigned    |
+| FidoNet federation                 | Multi-transport, self-hosting, hosted backstop  | Inter-host governance (disputes across operators) unaddressed        |
 
 ## Reflection: what a routine user would want next
 
@@ -114,15 +114,15 @@ PARC is where both LambdaMOO and much of ID's philosophy were literally built.
 
 Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0476 to IDEA-0483.
 
-| ID        | Idea                                                                                                                              |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| IDEA-0476 | Lease namespace registrations and world-directory listings: entries expire unless renewed, mirroring the expiring delegation grants in `id-caps`. |
-| IDEA-0477 | Design governance as capabilities: moderation, dispute and appeal actions as declared, journaled capability uses, not operator shell access (the LambdaMOO wizard lesson). |
-| IDEA-0478 | Operator-as-participant tooling: bounded, visible in-world powers for world operators (the Habitat Oracle model), distinct from host administration. |
-| IDEA-0479 | Pre-join world facts: operator identity, ruleset/facet, capability set and persistence policy shown by the client before joining (the UO facet lesson). |
-| IDEA-0480 | State platforms as assembled namespaces (Plan 9): a platform declaration is the set of resources bound for a world, diffable between worlds. |
-| IDEA-0481 | An explicit authoring gradient for ID apps (HyperCard's five levels): browse → annotate → assemble → configure → program, each level a supported surface. |
-| IDEA-0482 | Presence, chat and notes as guaranteed platform services in every world (the PLATO lesson), implemented over the shell contract rather than per app. |
+| ID        | Idea                                                                                                                                                                        |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IDEA-0476 | Lease namespace registrations and world-directory listings: entries expire unless renewed, mirroring the expiring delegation grants in `id-caps`.                           |
+| IDEA-0477 | Design governance as capabilities: moderation, dispute and appeal actions as declared, journaled capability uses, not operator shell access (the LambdaMOO wizard lesson).  |
+| IDEA-0478 | Operator-as-participant tooling: bounded, visible in-world powers for world operators (the Habitat Oracle model), distinct from host administration.                        |
+| IDEA-0479 | Pre-join world facts: operator identity, ruleset/facet, capability set and persistence policy shown by the client before joining (the UO facet lesson).                     |
+| IDEA-0480 | State platforms as assembled namespaces (Plan 9): a platform declaration is the set of resources bound for a world, diffable between worlds.                                |
+| IDEA-0481 | An explicit authoring gradient for ID apps (HyperCard's five levels): browse → annotate → assemble → configure → program, each level a supported surface.                   |
+| IDEA-0482 | Presence, chat and notes as guaranteed platform services in every world (the PLATO lesson), implemented over the shell contract rather than per app.                        |
 | IDEA-0483 | Host-succession for worlds: a journaled handover of a world's hosting and registration to a new operator, so worlds outlive their first host (the PLATO/Furcadia contrast). |
 
 ## Candidate issues

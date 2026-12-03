@@ -44,19 +44,34 @@ pub mod graph;
 /// exact output arithmetic (#2803, format spec §1.5, §1.6).
 pub mod offer;
 
+/// Graph-native conversion execution: the §5 pre-execution checks, swap
+/// agreements, cited legs and recovery state (#2803, format spec §5).
+pub mod swap;
+
 /// Deterministic graph-native currency fold over the graph contracts.
 pub mod fold;
 
 /// Issuer snapshots over the fold: balance roots, frontier, recomputation.
 pub mod snapshot;
 
-/// Graph-native app-facing currency client. The ledger-backed client is
-/// intentionally separate and remains gated on the currency gateway.
+/// The anchored half of snapshot reconciliation: identity-normalized
+/// `ledger_accounts_root`, the mint-offset equation and the root check
+/// (#10070 item 2, format spec §3).
+#[cfg(feature = "world")]
+pub mod anchored_root;
+
+/// Graph-native app-facing currency client. The ledger-anchored client is
+/// separate, in the `anchored_client` module.
 pub mod client;
 
 /// The currency gateway's signed request envelope (#2319).
 #[cfg(feature = "world")]
 pub mod gateway;
+
+/// The ledger-anchored app-facing currency client over the gateway
+/// (#2803, spec §4 anchored binding).
+#[cfg(feature = "world")]
+pub mod anchored_client;
 
 /// The F5 proof of concept composing registry, factory, and gateway
 /// over a single currency (#2321).

@@ -167,8 +167,7 @@ export function validateAppendAgainstStack(existing: MergeIntent[], req: AppendR
   const other = existing.find((i) => i.stack_id === req.stack_id && i.repo !== req.repo);
   if (other !== undefined) {
     return (
-      `merge-intent stack ${req.stack_id} already records repo ${other.repo}; ` +
-      `refusing append for repo ${req.repo}`
+      `merge-intent stack ${req.stack_id} already records repo ${other.repo}; ` + `refusing append for repo ${req.repo}`
     );
   }
   return null;

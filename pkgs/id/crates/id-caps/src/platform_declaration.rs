@@ -310,10 +310,7 @@ impl SignedPlatformDeclaration {
     /// Verify the signature AND validate the declaration (including the
     /// forward-only epoch rule when `previous_epoch` is given). This is
     /// the full admission check of this slice.
-    pub fn verify_and_validate(
-        &self,
-        previous_epoch: Option<u64>,
-    ) -> Result<(), PlatformRefusal> {
+    pub fn verify_and_validate(&self, previous_epoch: Option<u64>) -> Result<(), PlatformRefusal> {
         self.verify_signature()?;
         validate_platform_declaration(&self.declaration, previous_epoch)
     }
@@ -344,10 +341,7 @@ pub fn gemini_platform_declaration(
         version: ContractVersion { major: 1, minor: 0 },
         issued_at,
         expires_at: None,
-        components: vec![
-            "gemini-tls-server".to_string(),
-            "html-gateway".to_string(),
-        ],
+        components: vec!["gemini-tls-server".to_string(), "html-gateway".to_string()],
         offered_capabilities: vec![
             "layout.self".to_string(),
             "embed.slot".to_string(),

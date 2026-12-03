@@ -294,8 +294,7 @@ impl CanonReader<'_> {
     }
 
     fn string(&mut self) -> Result<String, WorldFactsRefusal> {
-        String::from_utf8(self.bytes()?.to_vec())
-            .map_err(|_| WorldFactsRefusal::MalformedEncoding)
+        String::from_utf8(self.bytes()?.to_vec()).map_err(|_| WorldFactsRefusal::MalformedEncoding)
     }
 
     fn u32(&mut self) -> Result<u32, WorldFactsRefusal> {
@@ -550,6 +549,7 @@ impl SignedWorldFacts {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::platform_declaration::roc_world_platform_declaration;
@@ -688,7 +688,9 @@ mod tests {
     fn exercised_capability_not_offered_is_refused() {
         let mut record = facts();
         // In the catalogue (gemini offers it) but roc-world does not.
-        record.exercised_capabilities.push("layout.self".to_string());
+        record
+            .exercised_capabilities
+            .push("layout.self".to_string());
         assert_eq!(
             validate_world_facts(&record, &platform(), None),
             Err(WorldFactsRefusal::CapabilityNotOffered(

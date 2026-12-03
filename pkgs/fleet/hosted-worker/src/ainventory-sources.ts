@@ -36,13 +36,17 @@ export class D1AinventorySourcesStore implements AinventorySourcesStore {
   async listDriveWorkbooks(): Promise<AinventorySourceRow[]> {
     const result = await this.db.prepare(DRIVE_WORKBOOK_SOURCES_SQL).bind("drive-workbook").all();
     const rows = result.results;
-    if (!Array.isArray(rows) || rows.some((row) =>
-      !Number.isSafeInteger(row.id) ||
-      !validBatch(row.importBatch) ||
-      !validNullableText(row.name) ||
-      !validNullableText(row.importedAt) ||
-      !validNullableText(row.driveModifiedAt)
-    )) {
+    if (
+      !Array.isArray(rows) ||
+      rows.some(
+        (row) =>
+          !Number.isSafeInteger(row.id) ||
+          !validBatch(row.importBatch) ||
+          !validNullableText(row.name) ||
+          !validNullableText(row.importedAt) ||
+          !validNullableText(row.driveModifiedAt),
+      )
+    ) {
       throw new Error("fleet-config ainventory source rows do not match the deployed schema");
     }
     return rows.map((row) => ({

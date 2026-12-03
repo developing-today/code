@@ -290,6 +290,11 @@ pub struct TokenTransfer {
     /// Optional human description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
+    /// The swap agreement this transfer is a leg of (spec §5 step 5: "each
+    /// leg is a transfer citing the agreement"). Absent for an ordinary
+    /// payment, so ordinary transfers keep their existing encoding and IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agreement: Option<Hash>,
 }
 
 impl TokenTransfer {
@@ -747,6 +752,7 @@ mod tests {
             to: [1; 32],
             seq_ref: 0,
             memo: None,
+            agreement: None,
         };
         let burn = TokenBurn {
             currency,
@@ -774,6 +780,7 @@ mod tests {
             to: recipient,
             seq_ref: 4,
             memo: None,
+            agreement: None,
         };
         let burn = TokenBurn {
             currency,

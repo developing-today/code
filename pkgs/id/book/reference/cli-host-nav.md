@@ -114,7 +114,7 @@ The host-wide restore-drill entrypoint for a timer (#13744): run a restore drill
 id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>] [--json]
 ```
 
-The missing-success alarm for restore drills (#13744). Reads `.drills.jsonl` and prints one line per world, `drill-status <world> <fresh|stale|deleted> last-pass=<age|never> last-attempt=<age|never> [pass|fail]`, for one world or every world the host file records (archived ones included) plus every world a deletion tombstone names. A world is fresh when its newest *passing* drill is no older than `--max-age` (default `7d`); a newer failed attempt is shown but does not hide an older pass inside the window. The command exits non-zero, naming the stale worlds, when any checked world has no passing drill in the window, so a timer or monitor can run it as-is. A deleted world reads `deleted` and never fails the alarm. It only reads and never runs a drill.
+The missing-success alarm for restore drills (#13744). Reads `.drills.jsonl` and prints one line per world, `drill-status <world> <fresh|stale|deleted> last-pass=<age|never> last-attempt=<age|never> [pass|fail]`, for one world or every world the host file records (archived ones included) plus every world a deletion tombstone names. A world is fresh when its newest _passing_ drill is no older than `--max-age` (default `7d`); a newer failed attempt is shown but does not hide an older pass inside the window. The command exits non-zero, naming the stale worlds, when any checked world has no passing drill in the window, so a timer or monitor can run it as-is. A deleted world reads `deleted` and never fails the alarm. It only reads and never runs a drill.
 
 ### `id host delete-world`
 
@@ -164,7 +164,7 @@ id nav <OP> <TARGET> [--graph <FILE>] [--edge <KIND>]... [--direction <DIR>]
 - **A graph snapshot**, given with `--graph`: a JSON file of `nodes`, `edges`, and the viewer's `hidden` ids.
 - **This node's note graph**, when `--graph` is absent: the event store named by the global `--event-store` (or the default store) projected by `LocalEvents::note_navigation` (#7612 slice 3). It holds the notes this node's key may read under the #5678 read order (a note's recorded policy, else public; a group grant admits roster members), each note's versions and authors, and the `references` edges asserted by current head revisions, each link pinned to a version when it pins one. A node or edge is ordered by the first receipt time of the event that made it; events stored before receipt times were recorded sort after every timestamped one, by event ID. Note node IDs are the note's stable ID in hex; versions are `version:<revision hex>` and authors `actor:<key hex>`. A note the node may not read leaves no node, edge or link behind.
 
-The arguments map one-to-one onto the wire request (`id_core::graph::navigation_wire::WireRequest`), and the CLI runs the same executor as the script/API and agent surfaces, so answers match them item for item; only the printing differs.
+The arguments map one-to-one onto the wire request (`id_core::graph::navigation_wire::WireRequest`), and the CLI runs the same executor as the script/API and agent surfaces, so answers match them item for item; only the printing differs. The agent surface is the read-only `id_nav` tool of `id mcp serve --nav` (see [MCP](mcp.md)): its arguments are the wire request (`op` takes the wire names `threads-for-object` and `history-for-object` for `threads` and `history`), and its result text is the JSON `id nav --json` prints over the same store.
 
 The five operations:
 

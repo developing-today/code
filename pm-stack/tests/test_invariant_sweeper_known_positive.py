@@ -26,7 +26,9 @@ def github_response(*, state, total, completed, actor="developing-today[bot]"):
                 "state": state,
                 "subIssuesSummary": {"total": total, "completed": completed},
                 "timelineItems": {
-                    "nodes": [{"actor": {"login": actor}, "createdAt": "2026-12-03T11:48:25Z"}]
+                    "nodes": [
+                        {"actor": {"login": actor}, "createdAt": "2026-12-03T11:48:25Z"}
+                    ]
                 },
             }
         }

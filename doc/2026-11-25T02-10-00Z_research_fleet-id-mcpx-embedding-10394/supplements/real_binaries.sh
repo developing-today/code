@@ -49,7 +49,10 @@ mcpx_out=$(build mcpx ".#packages.$system.mcpx" "./pkgs/mcpx#packages.$system.de
 id_bin="$id_out/bin/id"
 mcpx_bin="$mcpx_out/bin/mcpx"
 for bin in "$id_bin" "$mcpx_bin"; do
-  [ -x "$bin" ] || { echo "missing $bin; bin/ holds: $(ls "$(dirname "$bin")")" >&2; exit 1; }
+  [ -x "$bin" ] || {
+    echo "missing $bin; bin/ holds: $(ls "$(dirname "$bin")")" >&2
+    exit 1
+  }
 done
 hyperfine=$(nix build --no-link --print-out-paths nixpkgs#hyperfine | tail -n1)/bin/hyperfine
 
