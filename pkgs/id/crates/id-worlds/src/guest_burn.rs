@@ -583,6 +583,16 @@ impl GuestBurnPermit {
         self.charged = self.charged.max(fuel_spent);
         self.budget.yield_turn(&self.key, &self.account, fuel)
     }
+
+    /// Yield only after the call spent at least `minimum_fuel` since
+    /// its prior turn boundary. Short calls can finish without paying
+    /// a queue round trip; long calls still offer their permit back.
+    pub fn yield_turn_after_fuel(&mut self, fuel_spent: u64, minimum_fuel: u64) -> bool {
+        if fuel_spent.saturating_sub(self.charged) < minimum_fuel {
+            return false;
+        }
+        self.yield_turn(fuel_spent)
+    }
 }
 
 impl Drop for GuestBurnPermit {
@@ -727,6 +737,18 @@ mod tests {
     }
 
     #[test]
+    fn guest_burn_yield_waits_for_the_minimum_fuel_slice() {
+        let budget = Arc::new(GuestBurnBudget::new(1));
+        let mut permit = budget.acquire("spinner", 1_000);
+        assert!(!permit.yield_turn_after_fuel(199, 200));
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 0);
+        assert!(!permit.yield_turn_after_fuel(200, 200));
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 200);
+        permit.settle(250);
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 250);
+    }
+
+    #[test]
     fn a_turn_boundary_hands_the_permit_to_a_lighter_waiter() {
         // #15577: a spinner holding the only permit gives it to a
         // waiting light call at its next quantum boundary, instead of
@@ -739,7 +761,7 @@ mod tests {
         });
         wait_until(|| budget.waiting() == 1);
         let spinner = thread::spawn(move || {
-            let gave_way = spinner.yield_turn(5_000);
+            let gave_way = spinner.yield_turn_after_fuel(5_000, 5_000);
             spinner.settle(9_000);
             gave_way
         });

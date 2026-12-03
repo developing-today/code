@@ -179,14 +179,11 @@ fn sandbox_engine() -> Result<Engine> {
     Ok(engine)
 }
 
-/// The burn scheduler's quantum (#15577). Every guest store's epoch
-/// deadline is one tick away, and the tick comes this often, so a
-/// guest call reaches a quantum boundary at least this often while
-/// it runs. At each boundary the call offers its burn permit back to
-/// the queue ([`crate::guest_burn::GuestBurnPermit::yield_turn`]): a
-/// light world queued behind a spinner waits about one quantum, not
-/// the spinner's whole fuel budget.
-const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_micros(125);
+/// The burn scheduler's epoch-check interval (#15577). Long guest
+/// calls reach the fuel-slice check at least this often; short calls
+/// below `MIN_GUEST_YIELD_FUEL` finish without a permit queue round trip.
+const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_micros(250);
+const MIN_GUEST_YIELD_FUEL: u64 = 3_000_000;
 
 /// Advance the epoch of `engine`, and of every other live sandbox
 /// engine, once per [`GUEST_QUANTUM`], from one background thread
@@ -233,16 +230,16 @@ fn lock_turn(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Arm `store`'s quantum boundaries: at each epoch tick, the call
-/// holding a permit in `turn` charges the fuel it spent so far and
-/// gives way to a waiter the grant rule puts first. The guest's
-/// state and fuel are untouched; it resumes where it stopped.
+/// Arm `store`'s quantum boundaries: once the call holding a permit
+/// in `turn` spends a minimum fuel slice, it offers the permit back
+/// to a waiter the grant rule puts first. Short guest calls finish
+/// uninterrupted; long calls resume with their state and fuel intact.
 fn arm_quanta<T: Send + 'static>(store: &mut Store<T>, turn: GuestTurn, fuel_limit: u64) {
     store.set_epoch_deadline(1);
     store.epoch_deadline_callback(move |context| {
         if let Some(permit) = lock_turn(&turn).as_mut() {
             let spent = fuel_limit.saturating_sub(context.get_fuel().unwrap_or(fuel_limit));
-            permit.yield_turn(spent);
+            permit.yield_turn_after_fuel(spent, MIN_GUEST_YIELD_FUEL);
         }
         Ok(wasmtime::UpdateDeadline::Continue(1))
     });
