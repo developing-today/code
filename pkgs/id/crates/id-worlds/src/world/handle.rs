@@ -779,6 +779,24 @@ impl WorldHandle {
             .context("world actor dropped http fetch sources")
     }
 
+    /// Read the active install as the world journaled it (#8546): the
+    /// active module hash and the provenance its install event recorded.
+    /// Both survive a restart, unlike what a service observed in-process.
+    ///
+    /// # Errors
+    ///
+    /// Fails only when the world actor is closed.
+    pub async fn active_install(&self) -> Result<(Option<String>, Option<ModuleProvenance>)> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::ActiveInstallInfo { reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped active install response")
+    }
+
     /// Read this world's currently requested resource profile.
     pub async fn execution_profile(&self) -> Result<crate::world_limits::WorldExecutionProfile> {
         let (reply, response) = oneshot::channel();
