@@ -617,17 +617,17 @@ mod tests {
         panic!("condition not met within the polling bound");
     }
 
-    /// Oracle: for any logical CPU count above the single-core floor,
-    /// the automatic guest pool is exactly half the machine; this keeps
-    /// at least half of the logical CPUs available to actor/runtime work.
+    /// Oracle: for any logical CPU count above the small-host floor,
+    /// the automatic guest pool is one quarter of the machine; the
+    /// half-core cap left isolation p99 at 1.71x under 15 spinners.
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(128))]
 
         #[test]
-        fn default_burn_pool_reserves_half_of_logical_cores(logical_cpus in 1usize..=1024) {
+        fn default_burn_pool_reserves_runtime_headroom(logical_cpus in 1usize..=1024) {
             prop_assert_eq!(
                 default_max_concurrent_for(logical_cpus),
-                (logical_cpus / 2).max(1),
+                (logical_cpus / 4).max(1),
             );
         }
     }
