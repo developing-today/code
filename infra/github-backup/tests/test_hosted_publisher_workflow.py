@@ -127,15 +127,60 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
     def test_backup_token_can_enforce_mirror_actions_disabled(self):
         # Oracle: GitHub's repository Actions-permissions GET/PUT endpoints
         # require Administration read/write; plain_mirror.py checks and
-        # disables Actions before pushing refs to a mirror.
+        # disables Actions before pushing refs to a mirror. Since the
+        # #15539 two-token split that capability lives in the separate
+        # guard token, not the publish token.
         workflow = WORKFLOW.read_text()
-        token_step = re.split(r"(?m)^      - name: ", workflow)
-        token_step = next(
+        steps = re.split(r"(?m)^      - name: ", workflow)
+        guard_step = next(
             step
-            for step in token_step
+            for step in steps
+            if step.startswith("Create mirror-guard backup App token\n")
+        )
+        self.assertIn("permission-administration: write", guard_step)
+        self.assertIn("permission-actions: write", guard_step)
+
+    def test_two_token_split_publish_token_requests_only_granted_pair(self):
+        # Oracle (#15539): the App installation grants contents + workflows
+        # only; requesting actions/administration in the publish token made
+        # token creation itself fail and blocked every publish leg. The
+        # publish token therefore requests exactly the granted pair, the
+        # guard token is fault-isolated (continue-on-error), and the
+        # publish step receives the guard token as GH_GUARD_TOKEN.
+        workflow = WORKFLOW.read_text()
+        steps = re.split(r"(?m)^      - name: ", workflow)
+        publish_token_step = next(
+            step
+            for step in steps
             if step.startswith("Create least-privilege backup App token\n")
         )
-        self.assertIn("permission-administration: write", token_step)
+        self.assertIn("permission-contents: write", publish_token_step)
+        self.assertIn("permission-workflows: write", publish_token_step)
+        self.assertNotIn("permission-actions", publish_token_step)
+        self.assertNotIn("permission-administration", publish_token_step)
+        guard_step = next(
+            step
+            for step in steps
+            if step.startswith("Create mirror-guard backup App token\n")
+        )
+        self.assertIn("continue-on-error: true", guard_step)
+        self.assertIn('id: guard-token', guard_step)
+        publish_step = next(
+            step
+            for step in steps
+            if step.startswith("Publish and verify plain mirrors\n")
+        )
+        self.assertIn(
+            "GH_GUARD_TOKEN: ${{ steps.guard-token.outputs.token }}", publish_step
+        )
+        self.assertLess(
+            workflow.index("Create least-privilege backup App token"),
+            workflow.index("Create mirror-guard backup App token"),
+        )
+        self.assertLess(
+            workflow.index("Create mirror-guard backup App token"),
+            workflow.index("Publish and verify plain mirrors"),
+        )
 
 
 if __name__ == "__main__":

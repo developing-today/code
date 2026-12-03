@@ -40,11 +40,37 @@ jobs:
             fleet-mirror
             openchamber-mirror
             opencode-mirror
+          # Two-token split (#15539): this publish token requests only the
+          # permissions the App installation is granted (contents +
+          # workflows, proven by the pre-#18298 runs that passed token
+          # creation). Requesting actions/administration here made token
+          # creation itself fail — the installation does not grant them —
+          # which held every publish leg hostage to the mirror guard.
           permission-contents: write
           permission-workflows: write
-          permission-actions: write
+
+      - name: Create mirror-guard backup App token
+        id: guard-token
+        # Fault-isolated (#15539): if the installation does not grant the
+        # guard permissions, this step fails without failing the job, the
+        # publish token above still mints, and plain_mirror.py skips its
+        # Actions-policy check with a loud warning instead of blocking
+        # the publish. When the token exists, the guard's loud-failure
+        # doctrine (#18167) applies unchanged.
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: "5562183"
+          private-key: ${{ secrets.BACKUP_APP_PRIVATE_KEY }}
+          owner: developing-today
+          repositories: |
+            code-mirror
+            fleet-mirror
+            openchamber-mirror
+            opencode-mirror
           # plain_mirror.py reads and, if necessary, disables Actions on
           # each passive mirror before pushing refs (#18165, #18167).
+          permission-actions: write
           permission-administration: write
 
       - name: Create ephemeral backup root
@@ -62,6 +88,9 @@ jobs:
       - name: Publish and verify plain mirrors
         env:
           GH_TOKEN: ${{ steps.mirror-token.outputs.token }}
+          # Empty when the guard-token step failed: plain_mirror.py then
+          # skips the Actions-policy guard with a loud warning (#15539).
+          GH_GUARD_TOKEN: ${{ steps.guard-token.outputs.token }}
           HOSTED_BACKUP_ROOT: ${{ steps.root.outputs.path }}
         run: |
           gh auth setup-git
