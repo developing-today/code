@@ -9,6 +9,7 @@ Stdlib-only; reads the package derivation source.
 """
 
 import os
+import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -17,7 +18,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 class MachinePlacementPackageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with open(os.path.join(HERE, "package.nix"), encoding="utf-8") as fh:
+        path = os.environ.get(
+            "FLEET_MACHINE_PLACEMENT_PACKAGE",
+            os.path.join(HERE, "package.nix"),
+        )
+        with open(path, encoding="utf-8") as fh:
             cls.package = fh.read()
 
     def test_reader_bundles_its_runtime_modules_and_yaml_dependency(self):
@@ -38,4 +43,7 @@ class MachinePlacementPackageTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        os.environ["FLEET_MACHINE_PLACEMENT_PACKAGE"] = sys.argv[1]
+        sys.argv = sys.argv[:1]
     unittest.main(verbosity=2)

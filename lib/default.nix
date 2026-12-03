@@ -1532,7 +1532,7 @@ let
             ];
           }
           ''
-            python3 ${../pkgs/fleet/machine-placement/test_package.py}
+            python3 ${../pkgs/fleet/machine-placement/test_package.py} ${../pkgs/fleet/machine-placement/package.nix}
             fleet-machine-placement ${../doc/fleet-machine-registry.yaml} \
               --select --json --require queue_worker --now 2026-12-02T09:00:00Z > selection.json
             python3 -c 'import json; x=json.load(open("selection.json")); s=x["selected"]; assert s["id"] == "amd-6" and s["tier"] == 2, s'
