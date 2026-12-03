@@ -371,12 +371,16 @@ mod tests {
             },
             Some(&key(3)),
         );
+        // Guardian identities must be unique and sorted
+        // (validate_entry), so sort the fixture's pair by key hex.
+        let mut guardian_keys = vec![public(7), public(8)];
+        guardian_keys.sort();
         let guardians = sign(
             &admin,
             5,
             &enrolled_third.hash,
             KeysetEntry::GuardianSetUpdated {
-                guardians: vec![public(7), public(8)],
+                guardians: guardian_keys,
                 threshold: 2,
             },
             None,
