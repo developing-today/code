@@ -689,6 +689,16 @@ identical body `{offer, offerer, taker, from, to, from_amount, to_amount,
 window_ends}` (the #2037 pattern), and the agreement ID is the hash of that
 body. It folds nothing. A graph-native agreement carries no spread leg in this
 first cut: with the offerer as liquidity provider the spread credit nets against
-its own debit (§2). A third-party spread destination and a mutually signed
-cancellation are not implemented yet. Code: `pkgs/id/src/currency/offer.rs` and
-`pkgs/id/src/currency/swap.rs`.
+its own debit (§2). A third-party spread destination is not implemented yet.
+Code: `pkgs/id/src/currency/offer.rs` and `pkgs/id/src/currency/swap.rs`.
+
+The §5 step 6 mutual cancellation is `token.swap_cancel`, with body
+`{agreement}`, signed by one party. Once both parties have signed one for the
+same agreement and no leg exists, the swap is released before its window
+closes. A cancellation never undoes a leg that landed.
+
+The §4 graph-binding risk tier is `RiskTier { unfolded_below }` on the client's
+`accept_payment_tiered`. A payment the fold holds as pending (its ancestry not
+yet observed) is accepted only when its amount is below the tier's threshold. A
+payment the fold judged invalid or disputed is never accepted. Each accepted
+payment reports whether it was counted when accepted.
