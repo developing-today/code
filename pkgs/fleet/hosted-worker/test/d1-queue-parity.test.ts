@@ -205,6 +205,7 @@ test("d1 store: the full QueueStore surface round-trips over the transport seam"
       claim_model: null,
       claim_variant: null,
       claim_session_id: null,
+      resume_session_id: null,
       progress: { stage: "x" },
       result: { ok: true },
       last_error: null,
@@ -221,6 +222,13 @@ test("d1 store: the full QueueStore surface round-trips over the transport seam"
       dep_next_recheck_at: null,
       dep_blocked_until: null,
       dep_recheck_seconds: null,
+      resolution: null,
+      resolution_category: null,
+      resolution_substatus: null,
+      resolution_reason: null,
+      resolution_ref: null,
+      resolved_by: null,
+      resolved_at: null,
     });
     assert.equal(row.id > 0, true);
     assert.deepEqual(await t.store.getTask(row.id), row);

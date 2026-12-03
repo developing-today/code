@@ -308,6 +308,7 @@ fn run_search_impl(
     }
     let pools = executor.branch_pools(
         &BranchQuery {
+            query_text: Some(opts.query.clone()),
             match_expr,
             query_vector: qvec,
             pool: opts.pool,
@@ -1265,6 +1266,7 @@ mod trace_tests {
                 }],
                 candidate_models: Default::default(),
                 candidate_corpora: Default::default(),
+                corpus_watermark: None,
             })
         }
         fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -1584,6 +1586,7 @@ mod jaccard_tests {
                 vector: vec![],
                 candidate_models: Default::default(),
                 candidate_corpora: Default::default(),
+                corpus_watermark: None,
             })
         }
         fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {

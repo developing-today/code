@@ -54,6 +54,22 @@ class CfContainerHelloAutoReleaseContractTest(unittest.TestCase):
             "python3 scripts/tests/test_cf_container_hello_auto_release.py", shared
         )
 
+    def test_shared_fallback_wrangler_pin_clears_the_version_read_race_floor(self):
+        # #18428: cf-container-hello pins no wrangler of its own, so the
+        # shared workflow's fallback wrapper is the wrangler it releases
+        # with. Wrangler before 4.166.0 fails `versions deploy` on the
+        # first not-found read of a just-uploaded version
+        # (cloudflare/workers-sdk #17081) — the staged release deploys
+        # the candidate seconds after uploading it, so a wrapper pin
+        # below the floor re-breaks the staging step.
+        import re
+
+        shared = SHARED.read_text()
+        match = re.search(r"exec npx --yes wrangler@(\d+)\.(\d+)\.(\d+)", shared)
+        self.assertIsNotNone(match, "fallback wrangler wrapper pin not found")
+        pin = tuple(int(part) for part in match.groups())
+        self.assertGreaterEqual(pin, (4, 166, 0))
+
     def test_shared_manual_dispatch_keeps_rollback_option(self):
         shared = SHARED.read_text()
         self.assertIn("workflow_dispatch:", shared)

@@ -670,6 +670,7 @@ where
             };
         }
         let fts_query = BranchQuery {
+            query_text: None,
             match_expr: query.match_expr.clone(),
             query_vector: None,
             pool: query.pool,
@@ -678,6 +679,7 @@ where
             vector_backend: query.vector_backend,
         };
         let vector_query = BranchQuery {
+            query_text: None,
             match_expr: None,
             query_vector: query.query_vector.clone(),
             pool: query.pool,
@@ -2347,6 +2349,7 @@ mod tests {
             shards: None,
             shard_refresh: Duration::from_secs(DEFAULT_SHARD_REFRESH_SECONDS),
             source_registry: None,
+            stage_registry: None,
         }
     }
 
@@ -2495,6 +2498,54 @@ mod tests {
         let err = load_service_settings(&empty, ServeOverrides::default()).unwrap_err();
         assert!(
             err.contains("source_registry path must not be empty"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn service_config_stage_registry_round_trips() {
+        // #18630: `stage_registry` in the service config lands on
+        // ServeSettings as a path; it requires `shards` (the
+        // watermark rides the fan-out) and must not be empty.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-service-stage-registry-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, body: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        };
+        let client = r#"{"name": "probe", "token": "tok", "ceiling_cap": "personal"}"#;
+        let wired = write(
+            "wired.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "stage_registry": "/tmp/stage-registry.db", "clients": [{client}]}}"#
+            ),
+        );
+        let settings = load_service_settings(&wired, ServeOverrides::default()).unwrap();
+        assert_eq!(
+            settings.stage_registry.as_deref(),
+            Some(std::path::Path::new("/tmp/stage-registry.db"))
+        );
+        let orphan = write(
+            "orphan.json",
+            &format!(r#"{{"stage_registry": "/tmp/stage-registry.db", "clients": [{client}]}}"#),
+        );
+        let err = load_service_settings(&orphan, ServeOverrides::default()).unwrap_err();
+        assert!(err.contains("stage_registry requires shards"), "got: {err}");
+        let empty = write(
+            "empty.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "stage_registry": "  ", "clients": [{client}]}}"#
+            ),
+        );
+        let err = load_service_settings(&empty, ServeOverrides::default()).unwrap_err();
+        assert!(
+            err.contains("stage_registry path must not be empty"),
             "got: {err}"
         );
     }

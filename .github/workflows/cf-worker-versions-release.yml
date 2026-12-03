@@ -276,13 +276,19 @@ jobs:
           if [ -x ./node_modules/.bin/wrangler ]; then
             wrangler_bin="$PWD/node_modules/.bin/wrangler"
           else
-            # fleet-git-rehost pins no Wrangler of its own; use the
-            # estate's currently pinned release through this runner wrapper.
+            # Workers that pin no Wrangler of their own (fleet-git-rehost,
+            # cf-container-hello) use the estate's currently pinned release
+            # through this runner wrapper. The pin must stay at or above
+            # 4.166.0: earlier releases fail `wrangler versions deploy` on
+            # the first not-found read of a just-uploaded version
+            # (cloudflare/workers-sdk #17081), which is exactly the read
+            # the staged release performs seconds after `versions upload`
+            # — the cf-container-hello staging refusal in #18428.
             wrangler_bin="$RUNNER_TEMP/wrangler"
             cat > "$wrangler_bin" <<'WRANGLER'
           #!/usr/bin/env bash
           set -euo pipefail
-          exec npx --yes wrangler@4.163.0 "$@"
+          exec npx --yes wrangler@4.169.1 "$@"
           WRANGLER
             chmod +x "$wrangler_bin"
           fi

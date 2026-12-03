@@ -1802,6 +1802,8 @@ mod tests {
                 join_timeout: Duration::from_millis(50),
                 idle_timeout: Duration::from_mins(10),
                 documents_store: None,
+                carrier: None,
+                join_policy: None,
             },
         );
         let frame = peer.next().await.unwrap();
@@ -1809,6 +1811,75 @@ mod tests {
         assert!(frame["message"].as_str().unwrap().contains("timed out"));
         assert!(peer.next().await.is_none());
         peer.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn join_below_world_minimum_carrier_tier_is_refused_with_named_reason() {
+        // Oracle: #18621 acceptance — a world declaring a minimum carrier
+        // tier refuses a join arriving on a lower tier, naming the reason,
+        // and the refused join never reaches the world (no snapshot).
+        use crate::multi_transport::{CarrierKind, WorldJoinPolicy};
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let mut peer = Peer::connect(
+            WorldService::new(world, None),
+            SessionConfig {
+                carrier: Some(CarrierKind::Telnet),
+                join_policy: Some(WorldJoinPolicy {
+                    min_join_carrier: CarrierKind::Https,
+                    allow_read_only_below_min: false,
+                }),
+                ..SessionConfig::default()
+            },
+        );
+        peer.say(serde_json::json!({
+            "type": "join",
+            "capability": capability.expose(),
+        }))
+        .await;
+        let frame = peer.next().await.unwrap();
+        assert_eq!(frame["type"], "error");
+        let message = frame["message"].as_str().unwrap();
+        assert!(message.contains("carrier downgrade refused"), "{message}");
+        assert!(message.contains("Https"), "{message}");
+        assert!(message.contains("Telnet"), "{message}");
+        assert!(peer.next().await.is_none());
+        peer.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn join_below_minimum_with_read_only_allowance_observes_but_cannot_mutate() {
+        // Oracle: #18621 acceptance — with a read-only allowance below the
+        // minimum, the join succeeds (snapshot arrives) but a mutating
+        // frame is refused with a named read-only reason.
+        use crate::multi_transport::{CarrierKind, WorldJoinPolicy};
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let mut peer = Peer::connect(
+            WorldService::new(world, None),
+            SessionConfig {
+                carrier: Some(CarrierKind::Telnet),
+                join_policy: Some(WorldJoinPolicy {
+                    min_join_carrier: CarrierKind::Https,
+                    allow_read_only_below_min: true,
+                }),
+                ..SessionConfig::default()
+            },
+        );
+        peer.say(serde_json::json!({
+            "type": "join",
+            "capability": capability.expose(),
+        }))
+        .await;
+        assert_eq!(peer.next().await.unwrap()["type"], "snapshot");
+        peer.say(serde_json::json!({"type": "chat", "text": "hi"}))
+            .await;
+        let frame = peer.next().await.unwrap();
+        assert_eq!(frame["type"], "error");
+        let message = frame["message"].as_str().unwrap();
+        assert!(message.contains("read-only carrier session"), "{message}");
+        assert!(message.contains("chat"), "{message}");
+        peer.close().await;
     }
 
     #[tokio::test]
@@ -1822,6 +1893,8 @@ mod tests {
             join_timeout: Duration::from_secs(1),
             idle_timeout: Duration::from_mins(10),
             documents_store: None,
+            carrier: None,
+            join_policy: None,
         };
 
         tokio::time::timeout(
@@ -1851,6 +1924,8 @@ mod tests {
             join_timeout: Duration::from_secs(5),
             idle_timeout: Duration::from_millis(500),
             documents_store: None,
+            carrier: None,
+            join_policy: None,
         };
         let mut silent = Peer::connect_hub(hub.clone(), config);
         silent
@@ -1911,6 +1986,8 @@ mod tests {
             join_timeout: Duration::from_secs(5),
             idle_timeout: Duration::from_millis(150),
             documents_store: None,
+            carrier: None,
+            join_policy: None,
         };
         let mut peer = Peer::connect_hub(hub, config);
         peer.say(serde_json::json!({"type":"join","capability": capability,"world":"arena"}))

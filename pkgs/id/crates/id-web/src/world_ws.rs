@@ -231,6 +231,26 @@ fn records_revision(records: &Arc<id_worlds::world::Records>) -> u64 {
     RECORDS_REVISIONS.revision(records)
 }
 
+/// The world admin secret, accepted the same way on every admin
+/// route (#18622): the dedicated `x-world-admin-token` header, or
+/// `Authorization: Bearer <secret>` — the dedicated header is the
+/// original spelling and stays as the alias. Before #18622 the
+/// routes disagreed (invite and host-view read only the header,
+/// metrics only the Bearer form), so a caller holding the secret
+/// could be refused by one route and accepted by another.
+fn admin_secret(headers: &HeaderMap) -> Option<&str> {
+    if let Some(token) = headers
+        .get("x-world-admin-token")
+        .and_then(|value| value.to_str().ok())
+    {
+        return Some(token);
+    }
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+}
+
 /// The host view uses the existing admin secret, not a guest capability. It
 /// is deliberately an HTTP read so the shared shell frame protocol is unchanged.
 async fn host_view_handler(
@@ -241,10 +261,7 @@ async fn host_view_handler(
     let Some(hub) = state.hub else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some(token) = headers
-        .get("x-world-admin-token")
-        .and_then(|value| value.to_str().ok())
-    else {
+    let Some(token) = admin_secret(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     if !hub.admin_ok(token) {
@@ -334,12 +351,7 @@ async fn metrics_handler(
 ) -> Result<Response, StatusCode> {
     let hub = state.hub.ok_or(StatusCode::NOT_FOUND)?;
 
-    let auth_header = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "));
-
-    let token = auth_header.ok_or(StatusCode::UNAUTHORIZED)?;
+    let token = admin_secret(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
 
     // admin_ok checks if the token is correct AND if the admin token is configured.
     if !hub.admin_ok(token) {
@@ -653,9 +665,7 @@ async fn invite_handler(
     let Some(hub) = state.hub else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let supplied = headers
-        .get("x-world-admin-token")
-        .and_then(|value| value.to_str().ok());
+    let supplied = admin_secret(&headers);
     // A valid admin token may create the world it names.
     let lease = match hub.lease(request.world.as_deref(), supplied).await {
         Ok(lease) => lease,
@@ -699,14 +709,33 @@ async fn handler(State(state): State<WorldWebState>, ws: WebSocketUpgrade) -> Re
     ws.protocols([WSS_SUBPROTOCOL])
         .max_message_size(MAX_WS_MESSAGE_BYTES)
         .on_upgrade(move |socket| async move {
-            let (sender, receiver) = socket.split();
-            let mut io = WsIo {
-                sender,
-                receiver,
-                pending: std::collections::VecDeque::new(),
-            };
-            run_session(&hub, &mut io).await;
+            run_ws_session(&hub, socket, WS_PING_INTERVAL).await;
         })
+}
+
+/// How often the server pings an open world socket (#18620). Thirty
+/// seconds sits well under common proxy and intermediary idle limits
+/// (~60–100 s), so a live peer's socket is never reaped for silence
+/// by the path — only by the session's own rules.
+const WS_PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn run_ws_session(
+    hub: &WorldHub,
+    socket: WebSocket,
+    ping_interval: std::time::Duration,
+) {
+    let (sender, receiver) = socket.split();
+    let mut io = WsIo {
+        sender,
+        receiver,
+        pending: std::collections::VecDeque::new(),
+        ping: tokio::time::interval_at(
+            tokio::time::Instant::now() + ping_interval,
+            ping_interval,
+        ),
+        awaiting_pong: false,
+    };
+    run_session(hub, &mut io).await;
 }
 
 /// One decoded carrier payload as an inbound unit: UTF-8 JSON stays text
@@ -1155,6 +1184,25 @@ struct WsIo {
     /// Decoded text payloads from one multi-frame binary message, queued
     /// because [`SessionIo::recv`] yields a single inbound unit per call.
     pending: std::collections::VecDeque<Inbound>,
+    /// Server keepalive cadence (#18620): while `recv` waits, a Ping
+    /// goes out on every tick. The first tick is one full interval
+    /// after the socket opens (see `run_ws_session`).
+    ping: tokio::time::Interval,
+    /// A Ping has been sent and no Pong has come back yet. A second
+    /// tick with this still set means the peer missed a whole
+    /// interval to answer: the connection is dead, and `recv` reports
+    /// it exactly the way a send failure is reported
+    /// (`Inbound::Closed`).
+    ///
+    /// Decision (#18620, criterion 3): pong traffic does NOT count as
+    /// session activity. Keepalive proves the *connection* is alive
+    /// (and keeps intermediaries from reaping it); the session idle
+    /// timeout in `SessionConfig` is a *presence* rule, and per the
+    /// `SendDeadlineIo` rationale a peer kept present by transport
+    /// keepalive alone would hold its hub permit and presence
+    /// forever. Pongs therefore never surface from `recv` — only
+    /// real frames re-arm the idle deadline.
+    awaiting_pong: bool,
 }
 
 impl SessionIo for WsIo {
@@ -1163,37 +1211,52 @@ impl SessionIo for WsIo {
             return next;
         }
         loop {
-            match self.receiver.next().await {
-                Some(Ok(Message::Text(text))) if text.len() <= MAX_FRAME_BYTES => {
-                    return Inbound::Text(text.to_string());
-                }
-                Some(Ok(Message::Text(_))) => return Inbound::Oversized,
-                Some(Ok(Message::Binary(bytes))) => {
-                    // WSS carrier mode (record §3.3): one binary message
-                    // carries whole length-prefixed frames. Decode with
-                    // the shared codec; anything malformed or oversized
-                    // is a defined session error, never a panic.
-                    if bytes.len() > MAX_WS_MESSAGE_BYTES {
-                        return Inbound::Oversized;
+            tokio::select! {
+                received = self.receiver.next() => match received {
+                    Some(Ok(Message::Text(text))) if text.len() <= MAX_FRAME_BYTES => {
+                        return Inbound::Text(text.to_string());
                     }
-                    match decode_carrier_message(&bytes) {
-                        Some(mut payloads) if !payloads.is_empty() => {
-                            let first = payloads.remove(0);
-                            for payload in payloads {
-                                self.pending.push_back(carrier_payload_to_inbound(payload));
-                            }
-                            return carrier_payload_to_inbound(first);
+                    Some(Ok(Message::Text(_))) => return Inbound::Oversized,
+                    Some(Ok(Message::Binary(bytes))) => {
+                        // WSS carrier mode (record §3.3): one binary message
+                        // carries whole length-prefixed frames. Decode with
+                        // the shared codec; anything malformed or oversized
+                        // is a defined session error, never a panic.
+                        if bytes.len() > MAX_WS_MESSAGE_BYTES {
+                            return Inbound::Oversized;
                         }
-                        _ => return Inbound::Oversized,
+                        match decode_carrier_message(&bytes) {
+                            Some(mut payloads) if !payloads.is_empty() => {
+                                let first = payloads.remove(0);
+                                for payload in payloads {
+                                    self.pending.push_back(carrier_payload_to_inbound(payload));
+                                }
+                                return carrier_payload_to_inbound(first);
+                            }
+                            _ => return Inbound::Oversized,
+                        }
                     }
-                }
-                Some(Ok(Message::Ping(payload))) => {
-                    if self.sender.send(Message::Pong(payload)).await.is_err() {
+                    Some(Ok(Message::Ping(payload))) => {
+                        if self.sender.send(Message::Pong(payload)).await.is_err() {
+                            return Inbound::Closed;
+                        }
+                    }
+                    Some(Ok(Message::Pong(_))) => {
+                        self.awaiting_pong = false;
+                    }
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => return Inbound::Closed,
+                },
+                _ = self.ping.tick() => {
+                    if self.awaiting_pong {
+                        // A full interval with no Pong: the peer is
+                        // gone, however open the socket looks.
                         return Inbound::Closed;
                     }
+                    if self.sender.send(Message::Ping(Bytes::new())).await.is_err() {
+                        return Inbound::Closed;
+                    }
+                    self.awaiting_pong = true;
                 }
-                Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Close(_)) | Err(_)) | None => return Inbound::Closed,
             }
         }
     }
@@ -2201,16 +2264,114 @@ mod tests {
         client
     }
 
+    /// The world routes with a 50 ms keepalive interval, so the
+    /// #18620 tests run in milliseconds instead of the production
+    /// 30 s cadence.
+    fn short_ping_app(world: WorldHandle) -> axum::Router {
+        async fn short_handler(
+            State(state): State<WorldWebState>,
+            ws: WebSocketUpgrade,
+        ) -> Response {
+            let Some(hub) = state.hub else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            ws.on_upgrade(move |socket| async move {
+                run_ws_session(&hub, socket, std::time::Duration::from_millis(50)).await;
+            })
+        }
+        axum::Router::new()
+            .route("/ws/world", axum::routing::get(short_handler))
+            .with_state(WorldWebState {
+                hub: Some(WorldHub::single(WorldService::new(world, None))),
+                cookie_secure: false,
+                https_sessions: HeldHttpsSessions::default(),
+            })
+    }
+
+    #[tokio::test]
+    async fn server_sends_keepalive_pings_and_a_ponging_peer_stays_connected() {
+        let addr = serve(short_ping_app(lobby())).await;
+        let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world"))
+            .await
+            .unwrap();
+        // The server pings on its interval even before any join frame.
+        let mut saw_ping = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !saw_ping && std::time::Instant::now() < deadline {
+            let next = tokio::time::timeout(std::time::Duration::from_millis(250), client.next())
+                .await
+                .expect("client stream stalled")
+                .expect("server closed the socket instead of pinging")
+                .unwrap();
+            if let ClientMessage::Ping(payload) = next {
+                saw_ping = true;
+                client.send(ClientMessage::Pong(payload)).await.unwrap();
+            }
+        }
+        assert!(saw_ping, "no server Ping arrived within 2 s");
+        // A peer that keeps answering pongs is not closed: poll across
+        // several more intervals and expect pings, never a close.
+        let mut closed = false;
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(220);
+        while std::time::Instant::now() < end {
+            match tokio::time::timeout(std::time::Duration::from_millis(120), client.next()).await {
+                Ok(Some(Ok(ClientMessage::Ping(payload)))) => {
+                    client.send(ClientMessage::Pong(payload)).await.unwrap();
+                }
+                Ok(Some(Ok(ClientMessage::Pong(_)))) => {}
+                Ok(Some(Ok(ClientMessage::Close(_)) | Err(_)) | None) => closed = true,
+                Ok(Some(Ok(other))) => panic!("unexpected frame: {other:?}"),
+                Err(_) => {}
+            }
+        }
+        assert!(!closed, "a ponging peer was closed by the keepalive");
+    }
+
+    #[tokio::test]
+    async fn a_missed_pong_closes_the_session_like_a_send_failure() {
+        let addr = serve(short_ping_app(lobby())).await;
+        let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world"))
+            .await
+            .unwrap();
+        // Never poll: tungstenite answers pings only when polled, so
+        // every server ping goes unanswered. The server must give up
+        // after one full missed interval and close the socket.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut terminated = false;
+        while std::time::Instant::now() < deadline && !terminated {
+            match tokio::time::timeout(std::time::Duration::from_millis(250), client.next()).await {
+                Ok(Some(Ok(ClientMessage::Close(_)) | Err(_)) | None) => terminated = true,
+                Ok(Some(Ok(_))) => {}
+                Err(_) => {}
+            }
+        }
+        assert!(terminated, "server kept a peer that never answered a ping");
+    }
+
     async fn next_frame(client: &mut Client) -> Option<serde_json::Value> {
         // An upload takes several seconds in a debug build, so 5 s was too
         // tight. The deadline still bounds a real hang.
-        let next = tokio::time::timeout(std::time::Duration::from_mins(1), client.next())
-            .await
-            .expect("timed out waiting for a world frame");
-        match next? {
-            Ok(ClientMessage::Text(text)) => Some(serde_json::from_str(&text).unwrap()),
-            Ok(ClientMessage::Close(_)) | Err(_) => None,
-            Ok(other) => panic!("unexpected frame: {other:?}"),
+        loop {
+            let next = tokio::time::timeout(std::time::Duration::from_mins(1), client.next())
+                .await
+                .expect("timed out waiting for a world frame");
+            match next? {
+                Ok(ClientMessage::Text(text)) => {
+                    return Some(serde_json::from_str(&text).unwrap());
+                }
+                Ok(ClientMessage::Close(_)) | Err(_) => return None,
+                // Server keepalive (#18620): answer the ping and keep
+                // waiting for a world frame.
+                Ok(ClientMessage::Ping(payload)) => {
+                    client
+                        .send(ClientMessage::Pong(payload))
+                        .await
+                        .unwrap();
+                }
+                Ok(ClientMessage::Pong(_)) => {}
+                Ok(other) => panic!("unexpected frame: {other:?}"),
+            }
         }
     }
 
@@ -2915,5 +3076,146 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(explore.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn admin_secret_is_accepted_the_same_way_on_all_admin_routes() {
+        // #18622: invite and host-view originally read only
+        // x-world-admin-token, metrics only Authorization: Bearer.
+        // Every admin route now accepts both spellings.
+        let app = app(Some(lobby()), Some("s3cret"));
+
+        // Metrics via the dedicated header (was: Bearer only).
+        let metrics = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/world/metrics")
+                    .header("x-world-admin-token", "s3cret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(metrics.status(), StatusCode::OK);
+
+        // Metrics via Bearer still works.
+        let metrics = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/world/metrics")
+                    .header("authorization", "Bearer s3cret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(metrics.status(), StatusCode::OK);
+
+        // Host view via Bearer (was: header only).
+        let host_view = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/world/host-view")
+                    .header("authorization", "Bearer s3cret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(host_view.status(), StatusCode::OK);
+
+        // Invite via Bearer (was: header only) — a well-formed invite
+        // body with the right secret is accepted.
+        let invite = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/world/invite")
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer s3cret")
+                    .body(Body::from(r#"{"display_name":"guest"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(invite.status(), StatusCode::OK);
+
+        // And a wrong secret is still refused in either spelling.
+        let metrics = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/world/metrics")
+                    .header("x-world-admin-token", "wrong")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(metrics.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn openapi_document_matches_the_registered_world_routes() {
+        // #18622: contract/world-openapi.v1.json describes the world
+        // HTTP routes. This test is the drift guard: it fails when a
+        // route is added, removed, or re-methoded without the
+        // document changing with it.
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../../../contract/world-openapi.v1.json"))
+                .expect("world-openapi.v1.json parses");
+        let paths = doc["paths"].as_object().expect("openapi paths object");
+
+        // The expected inventory, mirroring world_http_routes() (the
+        // socket route and the explore pages are out of the
+        // document's stated scope).
+        let expected: std::collections::BTreeMap<&str, &[&str]> = [
+            ("/api/world/invite", &["post"][..]),
+            ("/api/world/host-view", &["get"][..]),
+            ("/api/world/metrics", &["get"][..]),
+            ("/api/world/directory", &["get", "post"][..]),
+            ("/id/session/{id}", &["delete", "post"][..]),
+            ("/id/session/{id}/stream", &["get"][..]),
+        ]
+        .into_iter()
+        .collect();
+
+        let documented: std::collections::BTreeSet<&str> =
+            paths.keys().map(String::as_str).collect();
+        let wanted: std::collections::BTreeSet<&str> = expected.keys().copied().collect();
+        assert_eq!(documented, wanted, "openapi paths drifted from the route inventory");
+        for (path, methods) in &expected {
+            let item = paths[*path].as_object().expect("path item object");
+            let documented_methods: std::collections::BTreeSet<&str> =
+                item.keys().map(String::as_str).collect();
+            let wanted_methods: std::collections::BTreeSet<&str> =
+                methods.iter().copied().collect();
+            assert_eq!(
+                documented_methods, wanted_methods,
+                "openapi methods drifted for {path}"
+            );
+        }
+
+        // Every route literal registered in this file under the
+        // document's scope must be documented — this arm catches a
+        // route added to world_http_routes() even when the table
+        // above was not updated to match.
+        let source = include_str!("world_ws.rs");
+        let mut rest = source;
+        while let Some(at) = rest.find(".route(\"") {
+            rest = &rest[at + ".route(\"".len()..];
+            let end = rest.find('"').expect("route literal closes");
+            let literal = &rest[..end];
+            if literal.starts_with("/api/world") || literal.starts_with("/id/session") {
+                assert!(
+                    paths.contains_key(literal),
+                    "route {literal} is registered but missing from world-openapi.v1.json"
+                );
+            }
+            rest = &rest[end..];
+        }
     }
 }

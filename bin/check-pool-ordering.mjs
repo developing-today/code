@@ -31,10 +31,11 @@
 // resetRule has no derivable end and is reported unknown, never guessed.
 // Policy override (#18656): an OpenAI-backed pool is the protected
 // final reserve — the reserve rule above spends it last regardless of
-// when its quota window ends. A burn-by-expiry mismatch whose
-// earlier-expiring pool is OpenAI-backed is therefore the reserve
-// policy working as decided, not a route-order defect: it is reported
-// as a note, never a finding. Every other measured mismatch stays a
+// when its quota window ends. A measured burn-by-expiry mismatch
+// whose earlier-expiring pool is that reserve (reserve check passing,
+// reserve pool last in the pass) is therefore the reserve policy
+// working as decided, not a route-order defect: it is reported as a
+// note, never a finding. Every other measured mismatch stays a
 // finding.
 //
 // A pool's expiry is the earliest window end among the plans covering
@@ -542,15 +543,16 @@ export function inspectPoolOrdering(config, options = {}) {
             `${tier} ${label}: burn-by-expiry order differs from config order — ` +
             `"${inversion.earlier}" expires ${expiry[inversion.earlier]} but is tried after ` +
             `"${inversion.later}" (expires ${expiry[inversion.later]})`;
-          if (backed[inversion.earlier]) {
-            // Policy override (#18656): the earlier-expiring pool is
-            // OpenAI-backed, so the reserve rule holds it last on
-            // purpose; the mismatch is a note, not a route-order
-            // finding. (A reserve violation, if the pool is not last,
-            // is still reported by the reserve check above.)
+          const finalReserveOverride =
+            measuredByProvider !== null &&
+            reserve === 'pass' &&
+            backed[inversion.earlier] &&
+            orderedSeq[orderedSeq.length - 1] === inversion.earlier;
+          if (finalReserveOverride) {
             addNote(
-              `${message} — policy override: "${inversion.earlier}" is an OpenAI-backed pool ` +
-                `held as the final reserve and is spent last regardless of expiry`,
+              `${tier} ${label}: measured expiry inversion for OpenAI final-reserve pool ` +
+                `"${inversion.earlier}" is overridden by the final-reserve policy; it remains ` +
+                `last after "${inversion.later}"`,
             );
           } else if (measuredByProvider !== null) issues.push(message);
           else addNote(message);
