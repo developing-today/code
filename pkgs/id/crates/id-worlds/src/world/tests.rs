@@ -17097,7 +17097,7 @@ mod http_fetch_sources_journal_tests {
             header(JOURNAL_VERSION_MIRROR_RECEIPT),
             JournalEntry::KvSet {
                 key: "k".to_owned(),
-                value: "v".to_owned(),
+                value: "\"v\"".to_owned(),
             },
         ];
         let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
