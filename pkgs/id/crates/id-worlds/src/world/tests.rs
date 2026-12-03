@@ -10824,9 +10824,37 @@ mod tests {
         }
     }
 
+    /// A journal that, like `FileJournal`, appends a transaction whole.
+    #[derive(Clone)]
+    struct TransactionJournal(TransferJournal);
+
+    impl TransactionJournal {
+        fn for_world(world_id: &str) -> Self {
+            Self(TransferJournal::for_world(world_id))
+        }
+
+        fn entries(&self) -> Vec<JournalEntry> {
+            self.0.entries()
+        }
+    }
+
+    impl WorldJournal for TransactionJournal {
+        fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+            self.0.append(entry)
+        }
+
+        fn append_transaction(&mut self, entries: &[JournalEntry]) -> Result<()> {
+            let mut journal = self.0.0.lock().unwrap();
+            for entry in entries {
+                push_bumped(&mut journal, entry);
+            }
+            Ok(())
+        }
+    }
+
     /// A durable world running `StatefulCounter` v1 after three inputs.
-    async fn upgrade_world() -> (WorldHandle, JoinCapability, TransferJournal) {
-        let journal = TransferJournal::for_world("w");
+    async fn upgrade_world() -> (WorldHandle, JoinCapability, TransactionJournal) {
+        let journal = TransactionJournal::for_world("w");
         let handle = WorldHandle::spawn_durable(
             WorldCore::new("w", WorldLimits::default()).unwrap(),
             Box::<EmptyWorldProgram>::default(),
@@ -10927,7 +10955,7 @@ mod tests {
 
     #[tokio::test]
     async fn upgrade_is_refused_when_the_running_program_cannot_snapshot() {
-        let journal = TransferJournal::for_world("w");
+        let journal = TransactionJournal::for_world("w");
         let handle = WorldHandle::spawn_durable(
             WorldCore::new("w", WorldLimits::default()).unwrap(),
             Box::<EmptyWorldProgram>::default(),
