@@ -28,6 +28,15 @@
 //! - `session_fanout` — one committed chat event delivered to K session
 //!   subscribers through the actor's broadcast channel: spawn a world,
 //!   subscribe K receivers, publish, drain all K.
+//! - `journal_replay_long` — cliff 3 of the six-cliff programme (#18847):
+//!   journal validation and replay at long history. The fixture journal
+//!   (header + issuance + N committed input events) is built ahead of the
+//!   timed phases; restore and replay are timed separately, restore is
+//!   also timed over 1% / 10% journal prefixes (the tail-length axis a
+//!   checkpoint cadence decides), and one `profile journal_replay_long`
+//!   line records the phases, the counting-guest total, and the replay
+//!   digest oracle (`hash_equal`). Sizes are parameterizable via
+//!   `ID_BENCH_REPLAY_ENTRIES` (default 1,000,000; `--quick` runs 2,000).
 //! - `hot_world_sustained` — cliff 1 of the six-cliff programme (#18847):
 //!   one hot world with N subscribed members under a sustained chat
 //!   input stream at a stated rate for a stated duration. Inputs rotate
@@ -2174,7 +2183,7 @@ mod load_workloads;
 
 use load_workloads::{
     bench_compaction, bench_fanout, bench_guest_replay, bench_hot_world_sustained,
-    bench_journal_append,
+    bench_journal_append, bench_journal_replay_long,
 };
 
 fn main() -> Result<()> {
@@ -2195,10 +2204,11 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 14] = [
+    const BENCHMARKS: [&str; 15] = [
         "journal_append_fsync",
         "checkpoint_compaction",
         "guest_replay",
+        "journal_replay_long",
         "session_fanout",
         "hot_world_sustained",
         "session_roundtrip",
@@ -2248,6 +2258,9 @@ fn main() -> Result<()> {
             bench_guest_replay(events, reps)?,
             &mut cells,
         );
+    }
+    if run("journal_replay_long") {
+        bench_journal_replay_long(quick)?;
     }
     if run("session_fanout") {
         report(
