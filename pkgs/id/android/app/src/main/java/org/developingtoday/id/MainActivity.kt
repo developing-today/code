@@ -121,7 +121,15 @@ class MainActivity : Activity() {
             addView(surface, LinearLayout.LayoutParams(-1, 0, 3f))
         }
         content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        setContentView(ScrollView(this).apply { addView(content) })
+        // Fill the viewport: inside a ScrollView a weighted child is
+        // measured with no height to share, so without this the status
+        // line and the live surface would both be zero pixels tall.
+        setContentView(
+            ScrollView(this).apply {
+                isFillViewport = true
+                addView(content)
+            },
+        )
 
         try {
             bridge = NativeBridge()
