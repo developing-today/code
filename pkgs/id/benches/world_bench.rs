@@ -1795,7 +1795,13 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
                 ))
                 .await?;
             // Wait for this chat's own event frame; view frames and
-            // keepalives interleave and are not the round trip.
+            // keepalives interleave and are not the round trip. A
+            // snapshot frame carrying the chat also answers the round:
+            // if the driver ever falls behind the world broadcast it
+            // resyncs this client with a snapshot instead of the
+            // missed event frames (the session driver's Lagged
+            // branch), and the round trip — client frame out, world
+            // state back — has still completed.
             loop {
                 let message = tokio::time::timeout(
                     std::time::Duration::from_secs(15),
@@ -1805,8 +1811,8 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
                 .context("timed out waiting for a round-trip event")?
                 .context("socket closed during a round trip")??;
                 if let Message::Text(frame) = message
-                    && frame.contains("\"event\"")
                     && frame.contains(&text)
+                    && (frame.contains("\"event\"") || frame.contains("\"snapshot\""))
                 {
                     break;
                 }
