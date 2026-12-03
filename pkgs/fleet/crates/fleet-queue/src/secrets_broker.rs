@@ -1187,10 +1187,11 @@ impl PutWriter for ConfigPutWriter {
             "dual-store writer unavailable: no Bitwarden project is configured on this broker seat"
                 .to_string()
         })?;
-        let mirror = fleet_secrets::OpStore::from_config_or_discovery(&config).ok_or_else(|| {
-            "dual-store writer unavailable: no 1Password vault resolves on this broker seat"
-                .to_string()
-        })?;
+        let mirror =
+            fleet_secrets::OpStore::from_config_or_discovery(&config).ok_or_else(|| {
+                "dual-store writer unavailable: no 1Password vault resolves on this broker seat"
+                    .to_string()
+            })?;
         fleet_secrets::dual_put(&primary, &mirror, name, value).map_err(|e| e.to_string())
     }
 }
@@ -1281,9 +1282,7 @@ fn handle_put(state: &Arc<State>, body: &[u8]) -> (u16, Value) {
                 let pending_left = matches!(report.pending_record, Some(Ok(())));
                 crate::log::info(
                     "secrets-broker",
-                    &format!(
-                        "put {name}: committed, propagation pending ({failed_kind} failed)"
-                    ),
+                    &format!("put {name}: committed, propagation pending ({failed_kind} failed)"),
                 );
                 (
                     200,
@@ -1884,7 +1883,9 @@ mod tests {
         }
     }
 
-    fn put_state(outcome: Result<fleet_secrets::PutReport, String>) -> (Arc<State>, Arc<FakePutWriter>) {
+    fn put_state(
+        outcome: Result<fleet_secrets::PutReport, String>,
+    ) -> (Arc<State>, Arc<FakePutWriter>) {
         let writer = Arc::new(FakePutWriter {
             calls: std::sync::Mutex::new(Vec::new()),
             outcome,

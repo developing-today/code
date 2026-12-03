@@ -851,12 +851,8 @@ fn cmd_put(config: &Config, args: &[String]) -> i32 {
                     config.secrets_token_file(),
                 )),
             };
-        let (code, line) = run_put_with_escalation(
-            escalation.as_ref(),
-            &scope,
-            &name,
-            stdin_value(&raw),
-        );
+        let (code, line) =
+            run_put_with_escalation(escalation.as_ref(), &scope, &name, stdin_value(&raw));
         if code == EXIT_OK {
             println!("{line}");
         } else {
@@ -1461,8 +1457,7 @@ mod tests {
             names: std::cell::RefCell::new(Vec::new()),
         };
         let scope = Scope::prefixed("42").unwrap();
-        let (code, line) =
-            run_put_with_escalation(&escalation, &scope, "alpha", "fixture-value");
+        let (code, line) = run_put_with_escalation(&escalation, &scope, "alpha", "fixture-value");
         assert_eq!(code, EXIT_OK);
         assert_eq!(
             line,
