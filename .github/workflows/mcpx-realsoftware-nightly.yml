@@ -9,7 +9,9 @@
 # missing server fail instead of skip (testsupport.RealServer reads it
 # now; #1983 step 1 formalises the same variable for runtimes).
 # No test in this subset needs the internet: time, memory and
-# filesystem are all local stdio servers. The one internet-dependent
+# filesystem are all local stdio servers, and the streamable-HTTP leg
+# (#1990 item 5) is mcp-proxy on loopback wrapping mcp-server-time.
+# The one internet-dependent
 # leg (the real registry) is deliberately NOT here (#65, #1990).
 
 name: mcpx realsoftware nightly
