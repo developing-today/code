@@ -66,6 +66,7 @@ var harnessSetMCPX = map[string]struct{}{
 	"MCPX_POOL_SHARING":                 {},
 	"MCPX_PRESET":                       {},
 	"MCPX_PROMPT_AUTONOMY":              {},
+	"MCPX_PROMPT_MODEL":                 {},
 	"MCPX_PROTO_NATIVE":                 {},
 	"MCPX_PROTO_TASKS_POLL_INTERVAL":    {},
 	"MCPX_PROXY_TIMEOUT":                {},
