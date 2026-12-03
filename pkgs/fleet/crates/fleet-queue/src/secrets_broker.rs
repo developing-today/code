@@ -1832,10 +1832,11 @@ fn url_decode(s: &str) -> String {
 mod tests {
     use super::handle_http;
     use super::{
-        CachedSecret, DEFAULT_TTL_S, DeltaOutcome, MIN_TTL_S, State, WATERMARK_SKEW_S,
+        CachedSecret, DEFAULT_TTL_S, DeltaOutcome, MIN_TTL_S, PutWriter, State, WATERMARK_SKEW_S,
         apply_delta_refresh, apply_list_refresh, begin_refresh_progress, end_refresh_progress,
-        entry_revision_unix, fetch_through_with, handle_request, hmac_sha256, install_list_refresh,
-        keyed_set_hash, load_watermark, note_refresh_fetch, now_unix, parse_delta_entries,
+        entry_revision_unix, fetch_through_with, handle_request, handle_request_with_body,
+        hmac_sha256, install_list_refresh, keyed_set_hash, load_watermark, note_refresh_fetch,
+        now_unix, parse_delta_entries,
         parse_list_entries, parse_peer_secrets, parse_rfc3339_unix, parse_ttl_s, persist_watermark,
         pre_body_refusal, resolve_list_id, secrets_list_prefix, secrets_list_project, url_decode,
     };
