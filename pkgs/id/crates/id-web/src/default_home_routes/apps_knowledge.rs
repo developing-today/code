@@ -453,7 +453,10 @@ impl KnowledgeState {
     /// The core graph as D5 link-display input for one viewer. Objects the
     /// viewer may read sit in an area everyone reads and the rest in an
     /// area no one reads, so the frame builder hides them and any link that
-    /// touches them. Inner embeds become `embed` links.
+    /// touches them. Inner embeds become `embed` links. Collections are
+    /// containers anyone may see (as their routes already answer): each
+    /// member is linked to its collection by a `nest` link, so organising
+    /// shows in the frame while unreadable members stay hidden.
     pub(crate) fn d5_link_graph(&self, viewer: &str) -> GraphData {
         const READABLE: &str = "d5:readable";
         const HIDDEN: &str = "d5:hidden";
@@ -484,6 +487,36 @@ impl KnowledgeState {
                     target: embed.target_id.clone(),
                     author: obj.owner.clone(),
                     area: area(readable),
+                    created_claim: String::new(),
+                });
+            }
+        }
+        let mut collections: Vec<&CoreGraphCollection> = cg.collections.values().collect();
+        collections.sort_by(|a, b| a.id.cmp(&b.id));
+        for col in collections {
+            if !cg.objects.contains_key(&col.id) {
+                objects.push(ObjectData {
+                    object_id: col.id.clone(),
+                    kind: "collection".to_owned(),
+                    author: col.owner.clone(),
+                    area: area(true),
+                    created_claim: String::new(),
+                    title: None,
+                    body: None,
+                });
+            }
+            let mut seen = HashSet::new();
+            for member in &col.members {
+                if !seen.insert(member.as_str()) {
+                    continue;
+                }
+                links.push(LinkData {
+                    object_id: format!("{}#member:{member}", col.id),
+                    verb: "nest".to_owned(),
+                    source: member.clone(),
+                    target: col.id.clone(),
+                    author: col.owner.clone(),
+                    area: area(true),
                     created_claim: String::new(),
                 });
             }
