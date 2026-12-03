@@ -10,6 +10,7 @@ import itertools
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -17,6 +18,7 @@ import yaml
 
 
 WORKFLOW = Path(__file__).resolve().parents[1] / "workflows/id-roc-game.yml"
+GAME_HARNESS = Path(__file__).resolve().parents[2] / "pkgs/id/scripts/board-games-two-player.py"
 
 
 class ArtifactReuseTests(unittest.TestCase):
@@ -120,6 +122,20 @@ class ArtifactReuseTests(unittest.TestCase):
                     text=True,
                 )
                 self.assertEqual(result.returncode, 0, msg=result.stderr)
+
+    def test_board_game_harness_advertises_relay_transport(self):
+        # Oracle: the CLI help exposes the relay-enabled path required for a
+        # player on another machine; loopback-only harnesses cannot satisfy
+        # #15112's Actions/Blacksmith/laptop topology.
+        result = subprocess.run(
+            [sys.executable, str(GAME_HARNESS), "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("--transport", result.stdout)
+        self.assertIn("iroh", result.stdout)
 
 
 if __name__ == "__main__":
