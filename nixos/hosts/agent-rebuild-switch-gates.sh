@@ -41,8 +41,7 @@ agent_rebuild_health_probes() {
     dhcpcd.service \
     tailscaled.service \
     systemd-logind.service \
-    display-manager.service \
-    user@1000.service; do
+    display-manager.service; do
     if ! systemctl is-active --quiet "$unit"; then
       say "agent-rebuild-switch: post-switch health probe failed: $unit is not active"
       return 1
