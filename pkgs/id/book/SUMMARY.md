@@ -124,4 +124,5 @@
   - [Data: store pluralism, graph access patterns, and namespaces](research/research-data.md)
   - [Graph access, live query, and OCAP: who may ask the graph what](research/research-graph-access.md)
   - [Scale, hosting shapes, and the long horizon](research/research-scale-hosting.md)
+  - [Platforms: declarations, translatability, and pre-flight](research/research-platforms.md)
   - [Maintaining and publishing the ID book](research/landing.md)
