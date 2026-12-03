@@ -523,23 +523,27 @@ class CheckBooksTests(unittest.TestCase):
                 msg=payload["errors"],
             )
 
-            # Restore valid README, then make story.md unreadable (chmod 000)
+            # Restore valid README, then make story.md unreadable (chmod 000).
+            # uid 0 ignores permission bits, so this leg cannot be exercised
+            # as root (the fleet dispatch runner runs as uid 0) — it is
+            # guarded on euid and still runs for non-root users (#19083).
             readme.unlink()
             readme.write_text("# mcpx\n", encoding="utf-8")
-            try:
-                story.chmod(0o000)
-                rc2, out2, err2 = _run_cli(
-                    ["--repo-root", str(repo), "--book", "mcpx", "--json"]
-                )
-                self.assertEqual(rc2, 1, msg=f"stdout={out2}\nstderr={err2}")
-                self.assertNotIn("Traceback", err2)
-                payload2 = json.loads(out2)
-                self.assertTrue(
-                    any("story.md" in e["path"] for e in payload2["errors"]),
-                    msg=payload2["errors"],
-                )
-            finally:
-                story.chmod(0o644)
+            if os.geteuid() != 0:
+                try:
+                    story.chmod(0o000)
+                    rc2, out2, err2 = _run_cli(
+                        ["--repo-root", str(repo), "--book", "mcpx", "--json"]
+                    )
+                    self.assertEqual(rc2, 1, msg=f"stdout={out2}\nstderr={err2}")
+                    self.assertNotIn("Traceback", err2)
+                    payload2 = json.loads(out2)
+                    self.assertTrue(
+                        any("story.md" in e["path"] for e in payload2["errors"]),
+                        msg=payload2["errors"],
+                    )
+                finally:
+                    story.chmod(0o644)
 
             # Invalid UTF-8 in story.md also emits structured finding cleanly
             story.write_bytes(b"\xff\xfe# Bad Story\n")
