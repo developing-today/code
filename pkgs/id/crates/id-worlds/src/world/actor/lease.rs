@@ -274,6 +274,28 @@ impl WorldActor {
         }
     }
 
+    /// Bind join admission to the exact signed release declaration as well
+    /// as its executable bytes. Two manifests can name the same module hash
+    /// while carrying different capability message sets.
+    pub(super) fn check_expected_release_identity(&self, expected: Option<&str>) -> Result<()> {
+        let active = self
+            .core
+            .active_module_provenance
+            .as_ref()
+            .and_then(|provenance| match provenance {
+                crate::world::ModuleProvenance::Bundle(bundle) => bundle
+                    .release_manifest
+                    .as_deref()
+                    .map(crate::program_bundle::release_manifest_identity),
+                _ => None,
+            });
+        if active.as_deref() == expected {
+            Ok(())
+        } else {
+            Err(anyhow::anyhow!("active release differs from verified join"))
+        }
+    }
+
     pub(super) fn record_issued(
         &mut self,
         issued: (Participant, JoinCapability),
