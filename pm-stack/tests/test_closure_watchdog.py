@@ -345,6 +345,44 @@ class PerRepoStateSaveTests(unittest.TestCase):
         self.assertNotIn("developing-today-forks/opencode", saved)
 
 
+class StateSaveAtomicityTests(unittest.TestCase):
+    """#19279: save_state must be atomic — a kill between truncate
+    and flush of the old write_text() left state.json empty or
+    half-written and load_state then raised, losing the crash-resume
+    property #18151 added the per-repo saves for.
+
+    Oracle: after every save_state call the target holds exactly the
+    saved JSON, no .tmp sibling remains, and a stale .tmp left by a
+    crashed earlier save neither corrupts load_state nor survives
+    the next save.
+    """
+
+    def test_save_writes_exact_json_and_leaves_no_tmp(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            state_path = str(Path(td) / "state.json")
+            wd.save_state(state_path, {"developing-today/code": "2026-12-01T00:00:00Z"})
+            self.assertEqual(
+                wd.load_state(state_path),
+                {"developing-today/code": "2026-12-01T00:00:00Z"},
+            )
+            self.assertFalse(Path(state_path + ".tmp").exists())
+
+    def test_stale_tmp_is_ignored_by_load_and_cleared_by_save(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            state_path = Path(td) / "state.json"
+            wd.save_state(str(state_path), {"a": 1})
+            # Simulate a crashed later save: torn temp file on disk.
+            Path(str(state_path) + ".tmp").write_text('{"a": 2, "b": ')
+            self.assertEqual(wd.load_state(str(state_path)), {"a": 1})
+            wd.save_state(str(state_path), {"a": 2})
+            self.assertEqual(wd.load_state(str(state_path)), {"a": 2})
+            self.assertFalse(Path(str(state_path) + ".tmp").exists())
+
+
 class FlakyGh(FakeGh):
     """FakeGh whose timeline read fails for the given issue numbers
     (always, or only on the first attempt when fail_once is set)."""
