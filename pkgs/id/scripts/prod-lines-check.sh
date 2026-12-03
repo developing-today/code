@@ -8,8 +8,9 @@
 # module with extra conditions (e.g. world_compile.rs's
 # `#[cfg(all(test, feature = "sandbox"))]` tests, #16632) is test
 # code, not production. Test-only files stay
-# out of scope: the package-root `tests/` tree (cargo integration
-# tests), vendored third-party code, and the module-gated test modules
+# out of scope: the package-root `tests/` tree and each crate's
+# `crates/<crate>/tests/` tree (cargo integration tests), vendored
+# third-party code, and the module-gated test modules
 # in TEST_ONLY below.
 #
 # Grandfathered over-limit files live in grandfather_allowance() as
@@ -134,7 +135,7 @@ grandfather_hits=0
 
 while IFS= read -r file; do
   rel="${file#"$root"/}"
-  if is_skipped_dir "$rel"; then
+  if is_skipped_dir "$rel" || is_skipped_dir "$(normalize_rel "$rel")"; then
     continue
   fi
   if reason="$(match_test_only "$rel")"; then
