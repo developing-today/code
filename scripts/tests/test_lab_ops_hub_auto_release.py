@@ -20,9 +20,7 @@ class LabOpsHubAutoReleaseContract(unittest.TestCase):
         registry = (ROOT / "pm-stack/platform/workers.json").read_text()
 
         self.assertIn('branches: [main]', wrapper)
-        self.assertIn('"pkgs/lab-ops-hub/src/**"', wrapper)
-        self.assertIn('"pkgs/lab-ops-hub/public/**"', wrapper)
-        self.assertIn('"pkgs/lab-ops-hub/package.json"', wrapper)
+        self.assertIn('"pkgs/lab-ops-hub/**"', wrapper)
         self.assertIn('"!pkgs/lab-ops-hub/container/**"', wrapper)
         self.assertIn('"!pkgs/lab-ops-hub/container-image.nix"', wrapper)
         self.assertIn("worker: lab-ops-hub", wrapper)
