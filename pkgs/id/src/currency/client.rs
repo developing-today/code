@@ -189,7 +189,7 @@ impl RiskTier {
 
     /// Whether a payment with this fold verdict and amount may be acted on.
     #[must_use]
-    pub fn admits(self, outcome: FoldOutcome, amount: u128) -> bool {
+    pub const fn admits(self, outcome: FoldOutcome, amount: u128) -> bool {
         match outcome {
             FoldOutcome::Applied => true,
             FoldOutcome::Pending => amount < self.unfolded_below,
@@ -1350,7 +1350,7 @@ mod tests {
         let folded_only = shop
             .accept_payment(&currency, 1, None, |_, _| Some("ship".to_owned()))
             .unwrap();
-        assert!(folded_only.is_empty());
+        assert_eq!(folded_only.len(), 0);
 
         let tier = RiskTier { unfolded_below: 10 };
         let accepted = shop
