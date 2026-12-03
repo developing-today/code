@@ -880,6 +880,53 @@ mod tests {
     }
 
     #[test]
+    fn fleet_search_cli_sensitivity_names_are_canonical_and_legacy_inputs_match() {
+        // Oracle: #13506's four-rung golden map. Each canonical name and
+        // retired CLI alias must produce the same effective enum rung.
+        let golden = [
+            ("public", "shareable", Sensitivity::Shareable),
+            ("internal", "personal", Sensitivity::Personal),
+            ("private", "local-only", Sensitivity::LocalOnly),
+            ("sensitive", "secret-bearing", Sensitivity::SecretBearing),
+        ];
+
+        assert!(SEARCH_USAGE.contains("public | internal | private | sensitive"));
+        assert!(SEARCH_USAGE
+            .contains("legacy aliases: shareable | personal | local-only | secret-bearing"));
+        assert!(SEARCH_USAGE.contains("default internal"));
+
+        let defaults = parse_search_args(&args(&["q"])).unwrap();
+        assert_eq!(defaults.max_sensitivity, "internal");
+        assert_eq!(
+            proto_request(&defaults).unwrap().ceiling,
+            Sensitivity::Personal
+        );
+
+        for (canonical, legacy, expected) in golden {
+            let canonical_args = args(&["q", "--max-sensitivity", canonical]);
+            let legacy_args = args(&["q", "--max-sensitivity", legacy]);
+            let canonical_request =
+                proto_request(&parse_search_args(&canonical_args).unwrap()).unwrap();
+            let legacy_request = proto_request(&parse_search_args(&legacy_args).unwrap()).unwrap();
+            assert_eq!(canonical_request.ceiling, expected, "canonical {canonical}");
+            assert_eq!(legacy_request.ceiling, expected, "legacy {legacy}");
+        }
+
+        let unknown = parse_search_args(&args(&["q", "--max-sensitivity", "bogus"])).unwrap();
+        assert!(
+            proto_request(&unknown).is_err(),
+            "unknown CLI ceilings reject before service use"
+        );
+
+        // Stored-label interpretation remains on its historical spellings.
+        assert_eq!(
+            Sensitivity::from_name("personal"),
+            Some(Sensitivity::Personal)
+        );
+        assert_eq!(Sensitivity::from_name("internal"), None);
+    }
+
+    #[test]
     fn parse_defaults_match_atlas_search() {
         let p = parse_search_args(&args(&["rust error handling"])).unwrap();
         assert_eq!(p.query, "rust error handling");
