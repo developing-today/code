@@ -739,7 +739,9 @@ impl<E> MandatedModelEmbedder<E> {
     }
 }
 
-impl<E: QueryEmbedder> atlas_core::embed::ModelQueryEmbedder for MandatedModelEmbedder<E> {
+impl<E: QueryEmbedder + Send + Sync> atlas_core::embed::ModelQueryEmbedder
+    for MandatedModelEmbedder<E>
+{
     fn embed_query_for_model(
         &self,
         model: &str,
