@@ -397,6 +397,12 @@ pub struct ShardRefresh {
     spec: String,
     ceiling: TierCeiling,
     interval: Duration,
+    /// Mixed-model discovery opt-in (#18703): re-discovery must
+    /// re-open the set with the same opt-in the initial discovery
+    /// used, or a mixed set that was admitted at startup would be
+    /// refused at the first refresh and silently keep serving the
+    /// stale set forever.
+    allow_mixed_models: bool,
     last_check: Mutex<Instant>,
 }
 
@@ -532,15 +538,30 @@ impl<B: SearchBackend> ShardedBackend<B> {
     /// zero interval disables the opportunistic checks (explicit
     /// [`ShardedBackend::refresh_shard_set`] calls still work).
     pub fn with_refresh(
+        self,
+        spec: String,
+        ceiling: TierCeiling,
+        interval: Duration,
+    ) -> ShardedBackend<B> {
+        self.with_refresh_options(spec, ceiling, interval, false)
+    }
+
+    /// [`ShardedBackend::with_refresh`] with the mixed-model
+    /// discovery opt-in (#18703): re-discovery re-opens the set
+    /// via `open_from_spec_with_options` with the same
+    /// `allow_mixed_models` the caller's initial discovery used.
+    pub fn with_refresh_options(
         mut self,
         spec: String,
         ceiling: TierCeiling,
         interval: Duration,
+        allow_mixed_models: bool,
     ) -> ShardedBackend<B> {
         self.refresh = Some(ShardRefresh {
             spec,
             ceiling,
             interval,
+            allow_mixed_models,
             // Backdate so the first query after the interval has
             // elapsed checks; construction itself just discovered.
             last_check: Mutex::new(Instant::now()),
@@ -556,13 +577,14 @@ impl<B: SearchBackend> ShardedBackend<B> {
         let Some(refresh) = &self.refresh else {
             return false;
         };
-        let new = match super::open_from_spec(
+        let new = match super::open_from_spec_with_options(
             &refresh.spec,
             refresh.ceiling,
             self.set
                 .read()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .vec_table(),
+            refresh.allow_mixed_models,
         ) {
             Ok(new) => new,
             Err(e) => {
