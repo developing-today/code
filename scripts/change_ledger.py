@@ -292,16 +292,24 @@ def correlate(ledger_path, changes_path):
         ledger_format = "markdown"
     else:
         events = []
+        invalid_events = []
         ledger_format = "jsonl"
         for line_no, raw in enumerate(lines, start=1):
             if not raw.strip():
                 continue
             try:
                 event = json.loads(raw)
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as exc:
+                invalid_events.append({"line": line_no, "error": str(exc)})
                 continue
             if isinstance(event, dict):
                 events.append((line_no, event))
+            else:
+                invalid_events.append(
+                    {"line": line_no, "error": "event must be a JSON object"}
+                )
+    if ledger_format == "markdown":
+        invalid_events = []
 
     observations = []
     for line_no, event in events:
@@ -313,9 +321,14 @@ def correlate(ledger_path, changes_path):
     observations.sort(key=lambda item: (item[0], item[1]))
 
     dated_changes = []
+    undated_changes = []
     for entry in doc["changes"]:
+        if not isinstance(entry, dict):
+            undated_changes.append(entry)
+            continue
         raw_date = entry.get("date") or entry.get("mergedAt")
         if not _valid_timestamp(raw_date):
+            undated_changes.append(entry)
             continue
         dated_changes.append((_parse_timestamp(raw_date), entry))
     dated_changes.sort(key=lambda item: item[0])
@@ -373,6 +386,8 @@ def correlate(ledger_path, changes_path):
         "unique_interval_count": len(candidates),
         "ambiguous_intervals": ambiguous,
         "unbracketed_changes": unbracketed,
+        "undated_changes": undated_changes,
+        "invalid_events": invalid_events,
         "note": "Candidates need human source review and do not count as ledger matches.",
     }
 
@@ -492,12 +507,13 @@ def main(argv=None):
         print(
             (
                 "change-event correlation: %d unique interval candidate(s), "
-                "%d ambiguous, %d unbracketed; candidates are not ledger matches"
+                "%d ambiguous, %d unbracketed, %d undated; candidates are not ledger matches"
             )
             % (
                 report["unique_interval_count"],
                 len(report["ambiguous_intervals"]),
                 len(report["unbracketed_changes"]),
+                len(report["undated_changes"]),
             ),
             file=sys.stderr,
         )

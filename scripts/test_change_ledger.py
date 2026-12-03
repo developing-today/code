@@ -98,6 +98,24 @@ class CorrelateTests(unittest.TestCase):
         )
         self.assertTrue(candidate["review_required"])
 
+    def test_malformed_jsonl_event_is_reported(self):
+        # Oracle: a malformed input event is surfaced with its source line,
+        # never silently treated as a valid observation.
+        self.ledger = os.path.join(self.tmp.name, "ledger.jsonl")
+        write(self.ledger, "not-json\n{}\n")
+        write(self.changes, json.dumps(changes_doc([])))
+        report = cl.correlate(self.ledger, self.changes)
+        self.assertEqual(report["ledger"]["format"], "jsonl")
+        self.assertEqual(report["invalid_events"][0]["line"], 1)
+        self.assertIn("Expecting value", report["invalid_events"][0]["error"])
+
+    def test_change_without_date_is_reported_as_undated(self):
+        # Oracle: a change without a timestamp cannot be bracketed and is
+        # returned explicitly instead of silently dropping from the count.
+        report = self.run_correlate([{"pr": 13838}])
+        self.assertEqual(report["dated_changes"], 0)
+        self.assertEqual(report["undated_changes"], [{"pr": 13838}])
+
     def test_date_only_change_is_unbracketed_without_timezone_error(self):
         # Oracle: a date-only ISO value normalizes to UTC midnight and is
         # reported as unbracketed when the first snapshot is later that day.
