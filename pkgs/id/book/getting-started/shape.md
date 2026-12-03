@@ -16,7 +16,7 @@ workspace members but not default members, so a plain `cargo build` in
 crates — `vendor/p2panda-sync`, `vendor/p2panda-encryption`, and the
 `vendor/kdl` fork — are excluded from the workspace.
 
-The facade is not a re-export shim. `pkgs/id/src/` holds 35 modules of
+The facade is not a re-export shim. `pkgs/id/src/` holds 37 modules of
 first-party code (among them `backup`, `currency`, `fileops`,
 `grant_service`, `hosted_binding`, `hosted_export`, `hosted_ingest`, and
 `structured_logging`) alongside the re-exports that make the split
