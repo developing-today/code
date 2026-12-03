@@ -6689,7 +6689,7 @@ depends_on = "#18437 Phase 2 aggregation"
 unblocks = "a priority order that tracks user expectation"
 
 [[idea]]
-id = "IDEA-0500"
+id = "IDEA-0508"
 title = "Live query as a minted grant"
 statement = "A subscription is a standing query grant — query, frontier and delivery shape, attenuated and expiring like a delegation — delivering deltas labelled with frontier positions; revocation stops the feed and revocation-withdrawals are indistinguishable from deletions."
 area = "graph"
@@ -6702,7 +6702,7 @@ depends_on = "graph cursors (id-core); agent_delegation expiry in id-caps"
 unblocks = "IDEA-0486 live-query apps; Track H query fan-out test"
 
 [[idea]]
-id = "IDEA-0501"
+id = "IDEA-0509"
 title = "The query composition contract"
 statement = "Every query surface inherits one contract: serve-time per-page filtering by the querier's current grants, completeness labels (unstated/partial/complete) on every answer, aggregations computed over the visible set only, and existence privacy for direct lookups."
 area = "graph"
@@ -6715,7 +6715,7 @@ depends_on = "b17 query grants (id-sync); note_links both-endpoint checks"
 unblocks = "safe query surfaces of every kind (SQL/PGQ, Falcor-style, live)"
 
 [[idea]]
-id = "IDEA-0502"
+id = "IDEA-0510"
 title = "External create/link grants with travelling provenance"
 statement = "Tools, agents and other apps may create objects and links under a grant scoped by namespace, kind and quota; provenance is recorded in the created object, and link creation requires visibility of both endpoints."
 area = "graph"
@@ -6728,7 +6728,7 @@ depends_on = "IDEA-0487; namespace authorities"
 unblocks = "curator apps; agent tooling on the graph"
 
 [[idea]]
-id = "IDEA-0503"
+id = "IDEA-0511"
 title = "Query answers name their schema versions"
 statement = "A query answer records the schema versions it was evaluated against, so two readers whose answers differ can tell whether the graph, the grants or the schema explain the difference."
 area = "graph"
@@ -6737,11 +6737,11 @@ size = "S"
 tier = 3
 status = "recorded"
 sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
-depends_on = "IDEA-0501"
+depends_on = "IDEA-0509"
 unblocks = "debuggable schema evolution (Track I versioning)"
 
 [[idea]]
-id = "IDEA-0504"
+id = "IDEA-0512"
 title = "A p2panda import/sync dialect"
 statement = "An id-import-family crate translates p2panda documents to and from graph objects, preserving author signatures as provenance evidence — never as ID grants, which only ID authorities mint."
 area = "interop"
@@ -6750,11 +6750,11 @@ size = "M"
 tier = 3
 status = "recorded"
 sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
-depends_on = "id-import-* precedent; IDEA-0502 provenance"
+depends_on = "id-import-* precedent; IDEA-0510 provenance"
 unblocks = "local-first ecosystem interop"
 
 [[idea]]
-id = "IDEA-0505"
+id = "IDEA-0513"
 title = "Willow range vocabulary and Meadowcap translation"
 statement = "Replication scopes are specified in Willow's range vocabulary (subspace, path, time); at the sync boundary, Meadowcap-style capabilities and ID grants translate by intersection of scopes, never union."
 area = "interop"
@@ -6767,7 +6767,7 @@ depends_on = "partial-replication grants (#5800 design)"
 unblocks = "peer replication with foreign implementations"
 
 [[idea]]
-id = "IDEA-0506"
+id = "IDEA-0514"
 title = "CapTP discipline for live cross-transport capabilities"
 statement = "When an ID capability is exercised live by a remote party, it travels as a per-connection reference in the CapTP style: facet objects attenuate, severing or a revoker facet revokes, and no bearer string in a payload ever carries authority."
 area = "interop"
@@ -6780,7 +6780,7 @@ depends_on = "Track E transport audit; id-caps grants"
 unblocks = "safe live interop over every transport"
 
 [[idea]]
-id = "IDEA-0507"
+id = "IDEA-0515"
 title = "Petnames as a protocol rule"
 statement = "Name resolution order is fixed — local petname over upstream opinion over registry default — and no boundary translation ever carries a petname as if it were a global name."
 area = "namespaces"

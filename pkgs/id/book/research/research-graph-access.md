@@ -69,23 +69,23 @@ ID's capability spine is its own (`id-caps`, `id-grants`): providers classified 
 
 ## Ideas for the inventory
 
-Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0500 to IDEA-0507.
+Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0508 to IDEA-0515. (Renumbered from 0500–0507 at merge time: Track B landed first at 0492–0499 and Track H took 0500–0507; merged assignments stand.)
 
 | ID        | Idea                                                                                                                                                     |
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| IDEA-0500 | Live query as a minted grant: query + frontier + delivery shape, expiring and revocable, deltas labelled with frontier positions; revocation-withdrawals indistinguishable from deletions. |
-| IDEA-0501 | The query composition contract: serve-time per-page filtering, completeness labels on every answer, aggregations over the visible set only, existence privacy for direct lookups. |
-| IDEA-0502 | External create/link grants: scoped by namespace, kind and quota, expiring; provenance recorded in the created object; link creation requires visibility of both endpoints. |
-| IDEA-0503 | Query answers name the schema versions they were evaluated against, so divergent answers between readers are explainable.                                |
-| IDEA-0504 | A p2panda import/sync dialect crate in the id-import family: documents ↔ graph objects, author signatures preserved as provenance, never as grants.      |
-| IDEA-0505 | Adopt Willow's range vocabulary for replication scopes, with a Meadowcap↔ID-grant translation at the sync boundary that intersects scopes, never unions them. |
-| IDEA-0506 | CapTP discipline for live cross-transport capabilities: per-connection references, facet attenuation, revocation by severing or revoker facet.          |
-| IDEA-0507 | Petnames as a protocol rule: local petname > upstream opinion > registry default, and no boundary translation carries a petname as a global name.        |
+| IDEA-0508 | Live query as a minted grant: query + frontier + delivery shape, expiring and revocable, deltas labelled with frontier positions; revocation-withdrawals indistinguishable from deletions. |
+| IDEA-0509 | The query composition contract: serve-time per-page filtering, completeness labels on every answer, aggregations over the visible set only, existence privacy for direct lookups. |
+| IDEA-0510 | External create/link grants: scoped by namespace, kind and quota, expiring; provenance recorded in the created object; link creation requires visibility of both endpoints. |
+| IDEA-0511 | Query answers name the schema versions they were evaluated against, so divergent answers between readers are explainable.                                |
+| IDEA-0512 | A p2panda import/sync dialect crate in the id-import family: documents ↔ graph objects, author signatures preserved as provenance, never as grants.      |
+| IDEA-0513 | Adopt Willow's range vocabulary for replication scopes, with a Meadowcap↔ID-grant translation at the sync boundary that intersects scopes, never unions them. |
+| IDEA-0514 | CapTP discipline for live cross-transport capabilities: per-connection references, facet attenuation, revocation by severing or revoker facet.          |
+| IDEA-0515 | Petnames as a protocol rule: local petname > upstream opinion > registry default, and no boundary translation carries a petname as a global name.        |
 
 ## Candidate issues
 
 Checked against open issues on 2026-12-03: IDEA-0003's SQL/PGQ boundary and the #5800 partial-replication design cover adjacent ground; no open issue covers live query, external create grants, or the OCAP boundary translations. Recorded for Phase 2 filing under the track protocol; this lane files none directly.
 
-1. **Live query** (IDEA-0500, IDEA-0501): design + first implementation over the cursor machinery, with Track H's query fan-out test as its acceptance evidence.
-2. **External create/link grants** (IDEA-0502): the capability shape Track F's curator kinds consume.
-3. **OCAP boundary translations** (IDEA-0504 to IDEA-0506): one design issue, three dialects, the intersection rule as the invariant under test.
+1. **Live query** (IDEA-0508, IDEA-0509): design + first implementation over the cursor machinery, with Track H's query fan-out test as its acceptance evidence.
+2. **External create/link grants** (IDEA-0510): the capability shape Track F's curator kinds consume.
+3. **OCAP boundary translations** (IDEA-0512 to IDEA-0514): one design issue, three dialects, the intersection rule as the invariant under test.
