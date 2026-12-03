@@ -632,8 +632,8 @@ mod tests {
         };
         let (_, first_event) = sign_definition(&key(8), 0, None, &first, vec![]).unwrap();
         let (_, second_event) = sign_definition(&key(8), 0, None, &second, vec![]).unwrap();
-        client.observe(first_event.clone(), Some(first.body().unwrap()));
-        client.observe(second_event.clone(), Some(second.body().unwrap()));
+        client.observe(first_event, Some(first.body().unwrap()));
+        client.observe(second_event, Some(second.body().unwrap()));
 
         assert!(matches!(
             client.define_currency(
@@ -839,6 +839,6 @@ mod tests {
             client.pay(&unknown, issuer_id(&key(9)), 1, None),
             Err(ClientError::UnknownCurrency)
         ));
-        assert!(client.events().is_empty());
+        assert_eq!(client.events(), &[] as &[Event]);
     }
 }
