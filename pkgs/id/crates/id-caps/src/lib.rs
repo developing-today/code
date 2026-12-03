@@ -46,6 +46,7 @@ pub mod used_caps;
 pub mod work_surfaces;
 pub mod world_agents;
 pub mod world_caps;
+pub mod world_facts;
 pub mod world_limits;
 pub mod world_manifest;
 pub mod world_scopes;
