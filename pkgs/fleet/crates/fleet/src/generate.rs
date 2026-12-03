@@ -128,6 +128,14 @@ pub enum Algorithm {
     /// identifier, never a bearer token: the artifact is always
     /// classified [`Classification::Public`].
     Uuid4,
+    /// A 32-byte bearer token in the `base64url-nopad` profile
+    /// (GEN-03 slice 2, #18919). Produced by
+    /// [`generate_token_urlsafe`], which owns the construction;
+    /// [`generate`] refuses this algorithm because the entry point
+    /// is parameter-free and needs no request. A token is a bearer
+    /// secret: the artifact is always classified
+    /// [`Classification::Secret`].
+    TokenUrlsafe,
 }
 
 impl Algorithm {
@@ -137,6 +145,7 @@ impl Algorithm {
             Algorithm::RandomBytes { .. } => "random-bytes",
             Algorithm::AsciiPassword { .. } => "ascii-password",
             Algorithm::Uuid4 => "uuid4",
+            Algorithm::TokenUrlsafe => "token-urlsafe",
         }
     }
 
@@ -146,6 +155,7 @@ impl Algorithm {
             Algorithm::RandomBytes { .. } => false,
             Algorithm::AsciiPassword { .. } => false,
             Algorithm::Uuid4 => false,
+            Algorithm::TokenUrlsafe => false,
         }
     }
 
@@ -155,6 +165,8 @@ impl Algorithm {
             (Algorithm::RandomBytes { .. }, Format::Raw) => true,
             (Algorithm::AsciiPassword { .. }, Format::Raw) => true,
             (Algorithm::Uuid4, Format::Raw) => true,
+            (Algorithm::TokenUrlsafe, Format::Base64UrlNoPad) => true,
+            _ => false,
         }
     }
 }
@@ -165,6 +177,10 @@ impl Algorithm {
 pub enum Format {
     /// The bytes as generated, with no encoding.
     Raw,
+    /// RFC 4648 §5 base64url (`A–Z`, `a–z`, `0–9`, `-`, `_`) with
+    /// no `=` padding: the explicit `base64url-nopad` profile
+    /// (GEN-03 slice 2, #18919).
+    Base64UrlNoPad,
 }
 
 impl Format {
@@ -172,6 +188,7 @@ impl Format {
     pub fn as_str(self) -> &'static str {
         match self {
             Format::Raw => "raw",
+            Format::Base64UrlNoPad => "base64url-nopad",
         }
     }
 }
@@ -440,6 +457,11 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
                 "uuid4 generation is parameter-free; use generate_uuid4",
             ));
         }
+        Algorithm::TokenUrlsafe => {
+            return Err(GenerateError::UnsupportedCapability(
+                "token generation is parameter-free; use generate_token_urlsafe",
+            ));
+        }
     }
     if let Some(signer) = signer {
         if !signer.holds_private_key() {
@@ -469,8 +491,10 @@ pub fn generate(
 
     let len = match request.algorithm {
         Algorithm::RandomBytes { len } => len,
-        // check() refuses AsciiPassword and Uuid4 before this point.
-        Algorithm::AsciiPassword { .. } | Algorithm::Uuid4 => unreachable!("checked above"),
+        // check() refuses AsciiPassword, Uuid4 and TokenUrlsafe before this point.
+        Algorithm::AsciiPassword { .. } | Algorithm::Uuid4 | Algorithm::TokenUrlsafe => {
+            unreachable!("checked above")
+        }
     };
     let mut bytes = Zeroizing::new(vec![0u8; len]);
     entropy
@@ -877,6 +901,91 @@ pub fn generate_uuid4(entropy: &mut dyn EntropySource) -> Result<GeneratedArtifa
         format: Format::Raw,
         locator: None,
         material: Material::Public(text.into_bytes()),
+    })
+}
+
+// ---------------------------------------------------------------------
+// GEN-03 slice 2 (#18919): URL-safe bearer tokens.
+//
+// A token is formed from exactly 32 entropy bytes — 256 bits from
+// the source bytes, never a number inferred from the encoded
+// length — and rendered in the `base64url-nopad` profile: RFC 4648
+// §5's URL-safe alphabet with no `=` padding, which makes the
+// canonical text 43 characters. The encoding is reversible and
+// carries no entropy of its own. A token is a bearer secret, so the
+// artifact is always classified [`Classification::Secret`] and its
+// material lives in [`SecretBytes`] under the GEN-01 redaction
+// rules. Generation is in memory only, on the GEN-01 entropy seam;
+// an entropy failure at either draw returns no artifact, never a
+// partial token.
+
+/// The number of entropy bytes one URL-safe token is formed from.
+pub const TOKEN_URLSAFE_BYTE_LEN: usize = 32;
+
+/// The length of the canonical token text: 43 unpadded base64url
+/// characters for [`TOKEN_URLSAFE_BYTE_LEN`] bytes.
+pub const TOKEN_URLSAFE_TEXT_LEN: usize = 43;
+
+/// The entropy of one URL-safe token, in bits: exactly the 256 bits
+/// of its [`TOKEN_URLSAFE_BYTE_LEN`] source bytes. The encoded text
+/// is 43 characters, but the encoding adds no entropy, so the count
+/// is never derived from the text length.
+pub const TOKEN_URLSAFE_ENTROPY_BITS: u32 = 256;
+
+/// The RFC 4648 §5 URL-safe alphabet, in index order.
+const BASE64URL_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Encodes `bytes` in the `base64url-nopad` profile: RFC 4648 §5,
+/// no padding. The output length is `ceil(8 * bytes.len() / 6)`
+/// characters drawn only from [`BASE64URL_ALPHABET`].
+fn encode_base64url_nopad(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        text.push(BASE64URL_ALPHABET[(n >> 18) as usize & 0x3f] as char);
+        text.push(BASE64URL_ALPHABET[(n >> 12) as usize & 0x3f] as char);
+        if chunk.len() > 1 {
+            text.push(BASE64URL_ALPHABET[(n >> 6) as usize & 0x3f] as char);
+        }
+        if chunk.len() > 2 {
+            text.push(BASE64URL_ALPHABET[n as usize & 0x3f] as char);
+        }
+    }
+    text
+}
+
+/// Generate one URL-safe bearer token artifact.
+///
+/// Draws exactly [`TOKEN_URLSAFE_BYTE_LEN`] entropy bytes for the
+/// token, then the [`ArtifactId`] draw every generator in this
+/// module makes. On any entropy failure no artifact is returned.
+pub fn generate_token_urlsafe(
+    entropy: &mut dyn EntropySource,
+) -> Result<GeneratedArtifact, GenerateError> {
+    let mut bytes = Zeroizing::new([0u8; TOKEN_URLSAFE_BYTE_LEN]);
+    entropy
+        .fill(&mut *bytes)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    let text = Zeroizing::new(encode_base64url_nopad(&*bytes));
+    debug_assert_eq!(text.len(), TOKEN_URLSAFE_TEXT_LEN);
+
+    let mut id = [0u8; ARTIFACT_ID_LEN];
+    entropy
+        .fill(&mut id)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    Ok(GeneratedArtifact {
+        id: ArtifactId(id),
+        version: CONTRACT_VERSION,
+        algorithm: Algorithm::TokenUrlsafe,
+        format: Format::Base64UrlNoPad,
+        locator: None,
+        material: Material::Secret(SecretBytes(Zeroizing::new(
+            text.as_bytes().to_vec(),
+        ))),
     })
 }
 
@@ -1897,6 +2006,169 @@ mod tests {
             algorithm: Algorithm::Uuid4,
             format: Format::Raw,
             classification: Classification::Public,
+            locator: None,
+        };
+        assert!(matches!(
+            generate(&req, &mut e, None),
+            Err(GenerateError::UnsupportedCapability(_))
+        ));
+        assert_eq!(e.draws, 0, "a refused request draws no entropy");
+    }
+
+    fn token_text(a: &GeneratedArtifact) -> String {
+        String::from_utf8(a.secret().expect("token is secret").expose().to_vec()).unwrap()
+    }
+
+    /// An independent `base64url-nopad` decoder for the round-trip
+    /// oracle: written from RFC 4648 §5 directly, sharing no code
+    /// with the encoder under test.
+    fn decode_base64url_nopad(text: &str) -> Vec<u8> {
+        let value = |c: u8| -> u32 {
+            match c {
+                b'A'..=b'Z' => u32::from(c - b'A'),
+                b'a'..=b'z' => u32::from(c - b'a') + 26,
+                b'0'..=b'9' => u32::from(c - b'0') + 52,
+                b'-' => 62,
+                b'_' => 63,
+                _ => panic!("byte outside the base64url alphabet: {c}"),
+            }
+        };
+        let mut out = Vec::new();
+        for chunk in text.as_bytes().chunks(4) {
+            let mut n = 0u32;
+            for (i, c) in chunk.iter().enumerate() {
+                n |= value(*c) << (18 - 6 * i);
+            }
+            out.push((n >> 16) as u8);
+            if chunk.len() > 2 {
+                out.push((n >> 8) as u8);
+            }
+            if chunk.len() > 3 {
+                out.push(n as u8);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn token_urlsafe_fixed_fixture_matches_the_rfc4648_oracle() {
+        // Oracle: RFC 4648 §5 applied by hand to the fixture bytes
+        // 0x00..=0x1f — the canonical unpadded base64url of that
+        // sequence, computed independently of this module.
+        let mut e = CountingEntropy::new(0x00);
+        let a = generate_token_urlsafe(&mut e).unwrap();
+        assert_eq!(
+            token_text(&a),
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        );
+        assert_eq!(e.draws, 2, "one draw for the token, one for the ID");
+        assert_eq!(
+            a.id().as_bytes(),
+            &[
+                0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d,
+                0x2e, 0x2f
+            ],
+            "the artifact ID is the second draw"
+        );
+        // The fixture bytes that force the URL-safe-only characters:
+        // 0xfb 0xff 0xfe encodes to -__- under §5 (never +//).
+        assert_eq!(encode_base64url_nopad(&[0xfb, 0xff, 0xfe]), "-__-");
+    }
+
+    #[test]
+    fn token_urlsafe_round_trip_recovers_the_exact_source_bytes() {
+        // Oracle: the independent decoder above, applied to the
+        // generated text, returns the exact bytes the deterministic
+        // source drew.
+        for start in [0x00u8, 0x37, 0x80, 0xf0] {
+            let mut e = CountingEntropy::new(start);
+            let a = generate_token_urlsafe(&mut e).unwrap();
+            let expected: Vec<u8> = (0..TOKEN_URLSAFE_BYTE_LEN)
+                .map(|i| start.wrapping_add(i as u8))
+                .collect();
+            assert_eq!(decode_base64url_nopad(&token_text(&a)), expected);
+        }
+        let a = generate_token_urlsafe(&mut OsEntropy).unwrap();
+        assert_eq!(
+            decode_base64url_nopad(&token_text(&a)).len(),
+            TOKEN_URLSAFE_BYTE_LEN
+        );
+    }
+
+    #[test]
+    fn token_urlsafe_shape_and_secret_classification_hold() {
+        // Property check over deterministic seeds and the OS source:
+        // every output is 43 characters of the URL-safe alphabet,
+        // classified secret, with no public material, and neither
+        // the Debug form nor the receipt reveals the token.
+        for start in [0x00u8, 0x37, 0x80, 0xf0, 0xff] {
+            let mut e = CountingEntropy::new(start);
+            for _ in 0..64 {
+                let a = generate_token_urlsafe(&mut e).unwrap();
+                let text = token_text(&a);
+                assert_eq!(text.len(), TOKEN_URLSAFE_TEXT_LEN, "{text}");
+                assert!(
+                    text.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'),
+                    "{text}"
+                );
+                assert_eq!(a.classification(), Classification::Secret);
+                assert!(a.public().is_none(), "a token has no public material");
+                assert_eq!(a.algorithm(), Algorithm::TokenUrlsafe);
+                assert_eq!(a.format(), Format::Base64UrlNoPad);
+                let debug = format!("{a:?}");
+                assert!(!debug.contains(&text), "Debug must not reveal the token");
+                let receipt = a.receipt().to_string();
+                assert!(!receipt.contains(&text), "receipt must not reveal the token");
+                assert!(
+                    receipt.contains("\"algorithm\":\"token-urlsafe\""),
+                    "{receipt}"
+                );
+                assert!(
+                    receipt.contains("\"format\":\"base64url-nopad\""),
+                    "{receipt}"
+                );
+                assert!(
+                    receipt.contains("\"classification\":\"secret\""),
+                    "{receipt}"
+                );
+                assert!(receipt.contains("\"length\":43"), "{receipt}");
+            }
+        }
+        // The entropy count is the source bytes' 256 bits, reported
+        // as a constant of the construction — never 43 characters
+        // times anything.
+        assert_eq!(TOKEN_URLSAFE_ENTROPY_BITS, 256);
+        assert_eq!(TOKEN_URLSAFE_BYTE_LEN * 8, 256);
+    }
+
+    #[test]
+    fn token_urlsafe_entropy_failure_returns_no_artifact() {
+        let mut failing = FailingEntropy { draws: 0 };
+        assert!(matches!(
+            generate_token_urlsafe(&mut failing),
+            Err(GenerateError::EntropyUnavailable)
+        ));
+        assert_eq!(failing.draws, 1);
+
+        // Failure on the artifact-ID draw is equally fatal: the
+        // token was formed but no artifact — and no partial token —
+        // escapes.
+        let mut second = FailSecondDraw { draws: 0 };
+        assert!(matches!(
+            generate_token_urlsafe(&mut second),
+            Err(GenerateError::EntropyUnavailable)
+        ));
+        assert_eq!(second.draws, 2);
+    }
+
+    #[test]
+    fn token_urlsafe_generate_refuses_before_drawing() {
+        let mut e = CountingEntropy::new(0);
+        let req = GenerateRequest {
+            version: CONTRACT_VERSION,
+            algorithm: Algorithm::TokenUrlsafe,
+            format: Format::Base64UrlNoPad,
+            classification: Classification::Secret,
             locator: None,
         };
         assert!(matches!(
