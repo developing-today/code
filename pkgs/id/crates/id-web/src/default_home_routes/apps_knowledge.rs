@@ -94,10 +94,37 @@ struct CoreGraphCollection {
     members: Vec<String>,
 }
 
+/// A typed link between two core-graph objects, hung off its source.
+#[derive(Debug, Clone)]
+struct CoreGraphLink {
+    id: String,
+    verb: String,
+    source: String,
+    target: String,
+    author: String,
+}
+
+/// The D3 verbs the core graph keeps as links of their own. `embed` and
+/// `nest` have their own homes (an object's inner embeds, a collection's
+/// members), so they are not taken here.
+const CORE_GRAPH_LINK_VERBS: [&str; 5] = ["reply", "quote", "mention", "attach", "supersede"];
+
 #[derive(Debug)]
 struct CoreGraphState {
     objects: HashMap<String, CoreGraphObject>,
     collections: HashMap<String, CoreGraphCollection>,
+    links: HashMap<String, CoreGraphLink>,
+}
+
+impl CoreGraphState {
+    /// Whether `viewer` may see what hangs off `id`: a readable object, or
+    /// any collection (collections are containers anyone may see).
+    fn source_readable(&self, id: &str, viewer: &str) -> bool {
+        match self.objects.get(id) {
+            Some(obj) => can_read_cg_object(obj, viewer),
+            None => self.collections.contains_key(id),
+        }
+    }
 }
 
 impl Default for CoreGraphState {
@@ -287,6 +314,7 @@ impl Default for CoreGraphState {
         Self {
             objects,
             collections,
+            links: HashMap::new(),
         }
     }
 }
@@ -524,6 +552,19 @@ impl KnowledgeState {
                 });
             }
         }
+        let mut typed: Vec<&CoreGraphLink> = cg.links.values().collect();
+        typed.sort_by(|a, b| a.id.cmp(&b.id));
+        for link in typed {
+            links.push(LinkData {
+                object_id: link.id.clone(),
+                verb: link.verb.clone(),
+                source: link.source.clone(),
+                target: link.target.clone(),
+                author: link.author.clone(),
+                area: area(cg.source_readable(&link.source, viewer)),
+                created_claim: String::new(),
+            });
+        }
         let areas = BTreeMap::from([
             (READABLE.to_owned(), Readers::Everyone("public".to_owned())),
             (HIDDEN.to_owned(), Readers::Only(Vec::new())),
@@ -542,9 +583,11 @@ impl KnowledgeState {
     /// exporter could see, never who else may see it, so nothing imported is
     /// shared until its new owner shares it. An id already in the core graph
     /// is kept as it is and never overwritten. A `nest` link into an imported
-    /// collection becomes one of its members, and an `embed` link from an
-    /// imported object becomes one of its live embeds; the core graph has no
-    /// place yet for other links, so those are reported as not kept.
+    /// collection becomes one of its members, an `embed` link from an
+    /// imported object becomes one of its live embeds, and a typed link the
+    /// core graph keeps (`reply`, `quote`, `mention`, `attach`, `supersede`)
+    /// from an imported object becomes the importer's link. Any other link,
+    /// or one hung off something not imported, is reported as not kept.
     /// Entries must already be checked: objects have a string `object_id`,
     /// links a string `object_id`, `verb`, `source` and `target`.
     pub(crate) fn import_d5_entries(
@@ -634,6 +677,24 @@ impl KnowledgeState {
                         });
                         true
                     })
+                }
+                v if CORE_GRAPH_LINK_VERBS.contains(&v)
+                    && new_ids.contains(&source)
+                    && !cg.links.contains_key(&id)
+                    && !cg.objects.contains_key(&id)
+                    && !cg.collections.contains_key(&id) =>
+                {
+                    cg.links.insert(
+                        id.clone(),
+                        CoreGraphLink {
+                            id: id.clone(),
+                            verb: verb.clone(),
+                            source: source.clone(),
+                            target: target.clone(),
+                            author: actor.to_owned(),
+                        },
+                    );
+                    true
                 }
                 _ => false,
             };
@@ -785,6 +846,8 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/core-graph/collection/add",
             post(api_core_graph_collection_add),
         )
+        .route("/api/core-graph/link", post(api_core_graph_link))
+        .route("/api/core-graph/backlinks", get(api_core_graph_backlinks))
         .route("/api/core-graph/direct", get(api_core_graph_direct))
         .route("/api/core-graph/transclude", post(api_core_graph_transclude))
         // Interchange
@@ -1832,6 +1895,146 @@ async fn api_core_graph_collection_add(
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "id": req.id, "members": members }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct CoreGraphLinkReq {
+    id: String,
+    verb: String,
+    source: String,
+    target: String,
+    /// Who is linking; they must be able to change the source.
+    actor: Option<String>,
+}
+
+/// Hang a typed D3 link off a core-graph object or collection.
+///
+/// The verb must be one the core graph keeps as a link (`reply`, `quote`,
+/// `mention`, `attach`, `supersede`). The source must exist and the actor
+/// must be able to change it, since a link speaks for its source; the
+/// target may be anything, including an id not here yet. A link id is
+/// taken once and never replaced.
+async fn api_core_graph_link(
+    State(state): State<AppState>,
+    Json(req): Json<CoreGraphLinkReq>,
+) -> Response {
+    let fail = |status: StatusCode, code: &str| {
+        json_nosniff(status, json!({ "ok": false, "error": code }))
+    };
+    let Some(actor) = req
+        .actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+    else {
+        return fail(StatusCode::BAD_REQUEST, "actor_required");
+    };
+    if !CORE_GRAPH_LINK_VERBS.contains(&req.verb.as_str()) {
+        return fail(StatusCode::BAD_REQUEST, "verb_not_kept");
+    }
+    if [&req.id, &req.source, &req.target]
+        .iter()
+        .any(|v| v.trim().is_empty())
+    {
+        return fail(StatusCode::BAD_REQUEST, "field_required");
+    }
+    let kn = &state.default_home.routes_state().knowledge;
+    let mut cg = kn
+        .core_graph
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    let may_change_source = match cg.objects.get(&req.source) {
+        Some(obj) => can_write_cg_object(obj, actor),
+        None => match cg.collections.get(&req.source) {
+            Some(col) => can_organise_cg_collection(col, actor),
+            None => return fail(StatusCode::NOT_FOUND, "source_not_found"),
+        },
+    };
+    if !may_change_source {
+        return fail(StatusCode::FORBIDDEN, "write_forbidden");
+    }
+    if cg.links.contains_key(&req.id)
+        || cg.objects.contains_key(&req.id)
+        || cg.collections.contains_key(&req.id)
+    {
+        return fail(StatusCode::CONFLICT, "id_taken");
+    }
+    cg.links.insert(
+        req.id.clone(),
+        CoreGraphLink {
+            id: req.id.clone(),
+            verb: req.verb.clone(),
+            source: req.source.clone(),
+            target: req.target.clone(),
+            author: actor.to_owned(),
+        },
+    );
+    json_nosniff(
+        StatusCode::OK,
+        json!({ "ok": true, "id": req.id, "verb": req.verb }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct CoreGraphBacklinksQuery {
+    id: String,
+    viewer: Option<String>,
+}
+
+/// What links here: every link into `id` whose source the viewer may read,
+/// across typed links, inner embeds and collection membership, in id order.
+/// A source the viewer may not read is left out without a trace, so the
+/// answer says nothing about what else points at `id`.
+async fn api_core_graph_backlinks(
+    State(state): State<AppState>,
+    Query(query): Query<CoreGraphBacklinksQuery>,
+) -> Response {
+    let viewer = query.viewer.as_deref().unwrap_or("outsider");
+    let kn = &state.default_home.routes_state().knowledge;
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
+    if !cg.source_readable(&query.id, viewer) {
+        return json_nosniff(
+            StatusCode::NOT_FOUND,
+            json!({ "ok": false, "error": "not_found" }),
+        );
+    }
+    let mut found: Vec<(String, String, String)> = Vec::new();
+    for link in cg.links.values() {
+        if link.target == query.id && cg.source_readable(&link.source, viewer) {
+            found.push((link.id.clone(), link.verb.clone(), link.source.clone()));
+        }
+    }
+    for obj in cg.objects.values() {
+        if !can_read_cg_object(obj, viewer) {
+            continue;
+        }
+        for embed in &obj.inner_embeds {
+            if embed.target_id == query.id {
+                found.push((embed.link_id.clone(), "embed".to_owned(), obj.id.clone()));
+            }
+        }
+    }
+    if let Some(col) = cg.collections.get(&query.id) {
+        let mut seen = HashSet::new();
+        for member in &col.members {
+            if seen.insert(member.as_str()) && cg.source_readable(member, viewer) {
+                found.push((
+                    format!("{}#member:{member}", col.id),
+                    "nest".to_owned(),
+                    member.clone(),
+                ));
+            }
+        }
+    }
+    found.sort();
+    let links: Vec<Value> = found
+        .into_iter()
+        .map(|(id, verb, source)| json!({ "id": id, "verb": verb, "source": source }))
+        .collect();
+    json_nosniff(
+        StatusCode::OK,
+        json!({ "ok": true, "id": query.id, "links": links }),
     )
 }
 
