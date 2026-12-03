@@ -67,7 +67,9 @@
 //!   the tier being run; defaults are the committed full size), and
 //!   `ID_BENCH_MW_MAX_SESSIONS` (the hub's session ceiling, sized to the
 //!   tier being run — the 100x tier holds more concurrent active leases
-//!   than the 1,024 default; see #16266). After the
+//!   than the 1,024 default; see #16266), and
+//!   `ID_BENCH_MW_GUEST_BURN_CONCURRENCY` (the guest burn bound; unset
+//!   keeps the auto-sized default; see #19350). After the
 //!   timed load it also
 //!   prints one `profile many_worlds ...` line aggregating the world
 //!   actors' own metrics (journal-append and command latency histograms,
@@ -324,6 +326,21 @@ struct ManyWorldsConfig {
     checkpoint_every: u64,
 }
 
+/// Guest burn admissions, waits and quantum yields summed over every
+/// key, for the `profile many_worlds_burn` line (#19350).
+fn burn_totals(snapshot: &id::guest_burn::GuestBurnSnapshot) -> (u64, u64, u64) {
+    snapshot
+        .keys
+        .values()
+        .fold((0, 0, 0), |(admitted, waits, yields), key| {
+            (
+                admitted + key.admitted,
+                waits + key.waits,
+                yields + key.yields,
+            )
+        })
+}
+
 /// One `ID_BENCH_MW_*` profiling override, falling back to the committed
 /// full-size value when the variable is unset or unparseable.
 fn mw_env(name: &str, default: usize) -> usize {
@@ -565,7 +582,14 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     limits.journal_ack_mode = mw_journal_ack_mode();
     let ack_mode_name = journal_ack_mode_name(limits.journal_ack_mode);
     let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
-    let runtime = RuntimeLimits::default();
+    let mut runtime = RuntimeLimits::default();
+    // Profiling override for the guest burn bound (#19350); unset keeps
+    // the production default (0, the auto-sized shared budget).
+    runtime.guest_burn_concurrency = mw_env(
+        "ID_BENCH_MW_GUEST_BURN_CONCURRENCY",
+        runtime.guest_burn_concurrency,
+    );
+    let burn_budget = GuestBurnBudget::shared_for(runtime.guest_burn_concurrency);
     let opener = Arc::new(DurableBenchOpener {
         root: root.to_owned(),
         limits,
@@ -639,6 +663,7 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     // combined percentile.
     let ticks = config.events_per_second as u64 * config.duration_secs;
     let mut pending = tokio::task::JoinSet::new();
+    let burn_before = burn_totals(&burn_budget.snapshot());
     let load_started = Instant::now();
     let interval_nanos = 1_000_000_000 / config.events_per_second as u64;
     // Per-input load progress (#13088): the load-task heartbeat alone
@@ -747,6 +772,16 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
         histogram_percentile_field(&command_histogram, 0.99),
         queue_depth_max,
         checkpoints_during_load,
+    );
+    let burn = burn_budget.snapshot();
+    let burn_after = burn_totals(&burn);
+    println!(
+        "profile many_worlds_burn max_concurrent={} in_flight_max={} admitted={} waits={} yields={}",
+        burn.max_concurrent,
+        burn.in_flight_max,
+        burn_after.0.saturating_sub(burn_before.0),
+        burn_after.1.saturating_sub(burn_before.1),
+        burn_after.2.saturating_sub(burn_before.2),
     );
 
     // Force one verified checkpoint per active world after the timed load.
