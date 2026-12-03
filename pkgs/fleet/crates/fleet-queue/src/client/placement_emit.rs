@@ -321,7 +321,7 @@ mod tests {
     fn explicit_option_records_machine_for_agent_next_lane() {
         let _guard = ENV_LOCK.lock().unwrap();
         let previous = std::env::var("FLEET_PLACEMENT_OPTION").ok();
-        set_env("FLEET_PLACEMENT_OPTION", "opencode-session");
+        set_env("FLEET_PLACEMENT_OPTION", "aster-codex");
         let option = lane_option("agent-next-21-local");
         if let Some(value) = previous {
             set_env("FLEET_PLACEMENT_OPTION", &value);
@@ -345,7 +345,59 @@ mod tests {
                 local_id: "amd-6".to_string(),
             }),
         );
-        assert_eq!(answers["exception_option"], json!("opencode-session"));
+        assert_eq!(answers["exception_option"], json!("aster-codex"));
+        assert_eq!(answers["machine"], json!("amd-6"));
+        assert_eq!(answers["machine_view"], json!("degraded, tier 2"));
+    }
+
+    #[test]
+    fn explicit_b4_reliance_records_codex_pool_and_machine() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let pool = std::env::var("FLEET_PLACEMENT_B4_POOL_ID").ok();
+        let reason = std::env::var("FLEET_PLACEMENT_B4_REASON").ok();
+        let quota = std::env::var("FLEET_PLACEMENT_QUOTA_CURRENT").ok();
+        set_env("FLEET_PLACEMENT_B4_POOL_ID", "chatgpt-plan");
+        set_env(
+            "FLEET_PLACEMENT_B4_REASON",
+            "quota-current has no monthly Codex observation",
+        );
+        remove_env("FLEET_PLACEMENT_QUOTA_CURRENT");
+
+        let answers = placement_answers(
+            &json!({"id": 21, "kind": "small_fix", "title": "machine claim"}),
+            "agent-next-21-local",
+            "agent-next-21-local",
+            "aster-codex",
+            "2026-12-03",
+            Some(&MachinePlacement {
+                id: "amd-6".to_string(),
+                view: "degraded".to_string(),
+                tier: 2,
+                local_id: "amd-6".to_string(),
+            }),
+        );
+
+        for (key, value) in [
+            ("FLEET_PLACEMENT_B4_POOL_ID", pool),
+            ("FLEET_PLACEMENT_B4_REASON", reason),
+            ("FLEET_PLACEMENT_QUOTA_CURRENT", quota),
+        ] {
+            if let Some(value) = value {
+                set_env(key, &value);
+            } else {
+                remove_env(key);
+            }
+        }
+
+        // Oracle: the placement record carries the exact Codex pool as an
+        // explicit B4 reliance, along with the selected machine and tier.
+        assert_eq!(answers["exception_option"], json!("aster-codex"));
+        assert_eq!(answers["pool_id"], json!("chatgpt-plan"));
+        assert_eq!(answers["pool_read_unobtainable"], json!(true));
+        let read_at = answers["pool_read_at"].as_str().expect("B4 timestamp");
+        assert_eq!(read_at.len(), 20);
+        assert_eq!(&read_at[10..11], "T");
+        assert!(read_at.ends_with('Z'));
         assert_eq!(answers["machine"], json!("amd-6"));
         assert_eq!(answers["machine_view"], json!("degraded, tier 2"));
     }
