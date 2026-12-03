@@ -922,6 +922,18 @@ impl WorldInstance {
         self.burn_budget = budget;
     }
 
+    /// The burn budget this guest's calls are admitted against.
+    #[cfg(test)]
+    pub(crate) fn burn_budget(&self) -> &std::sync::Arc<crate::guest_burn::GuestBurnBudget> {
+        &self.burn_budget
+    }
+
+    /// Whether an account registry is installed for charge resolution.
+    #[cfg(test)]
+    pub(crate) fn has_account_registry(&self) -> bool {
+        self.account_registry.is_some()
+    }
+
     /// Install the world's local charge configuration (#1067
     /// quotas): its charging mode and explicit account. A registry
     /// entry for this world replaces it; see
