@@ -157,7 +157,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "a051888609db4f9a2c3ee309564e9612074addeb"
+      "lastDeployedCommit": "a01aa591d81be13a0b6f61ade45f917cc0231e58"
     },
     {
       "name": "fleet-conductor-hosted",
