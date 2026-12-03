@@ -6,14 +6,18 @@
 //! record. The claim itself is the placement for queue work (#8187):
 //! every claimed task records the claiming lane's option under rule
 //! `"exception"` with an E1 exception id citing #8187.
+//! Automatic claims can additionally run the machine registry reader
+//! before contacting the broker; only its selected machine may claim.
 //!
-//! The claim never fails because of this. When `FLEET_PLACEMENT_POLICY`
+//! Record emission never fails the claim. When `FLEET_PLACEMENT_POLICY`
 //! is unset the emitter is fully silent; a missing binary, an
 //! unreadable policy, or a record error costs one stderr line and the
-//! claim proceeds with its original output and exit code.
+//! claim proceeds with its original output and exit code. The separate
+//! machine gate is opt-in and fails closed before broker contact.
 
 use serde_json::{Value, json};
 use std::io::Write;
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Resolve the placement-record binary: explicit override or PATH.
@@ -57,6 +61,82 @@ pub fn lane_option(lane: &str) -> Option<&'static str> {
     }
 }
 
+/// The machine placement selected from the registry before the queue claim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MachinePlacement {
+    pub id: String,
+    pub view: String,
+    pub tier: i64,
+    pub local_id: String,
+}
+
+impl MachinePlacement {
+    pub fn is_local_machine(&self) -> bool {
+        self.id == self.local_id
+    }
+}
+
+/// Run the registry reader for an automatic queue claim. Machine placement
+/// is opt-in until each execution host has a reviewed registry identity.
+/// Partial configuration fails closed rather than skipping the machine gate.
+pub fn machine_placement_for_claim() -> Result<Option<MachinePlacement>, String> {
+    let registry = env_value("FLEET_MACHINE_PLACEMENT_REGISTRY");
+    let local_id = env_value("FLEET_MACHINE_ID");
+    let (registry, local_id) = match (registry, local_id) {
+        (None, None) => return Ok(None),
+        (Some(registry), Some(local_id)) => (registry, local_id),
+        _ => {
+            return Err(
+                "machine placement requires both FLEET_MACHINE_PLACEMENT_REGISTRY and FLEET_MACHINE_ID"
+                    .to_string(),
+            );
+        }
+    };
+    let binary = env_value("FLEET_MACHINE_PLACEMENT_BIN")
+        .unwrap_or_else(|| "fleet-machine-placement".to_string());
+    let output = Command::new(binary)
+        .arg(registry)
+        .arg("--select")
+        .arg("--json")
+        .arg("--require")
+        .arg("queue_worker")
+        .output()
+        .map_err(|e| format!("cannot run machine placement reader: {e}"))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("machine placement reader refused: {detail}"));
+    }
+    let result: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("machine placement reader returned invalid JSON: {e}"))?;
+    let selected = result
+        .get("selected")
+        .filter(|v| !v.is_null())
+        .ok_or_else(|| {
+            "machine placement reader found no eligible queue_worker node".to_string()
+        })?;
+    if selected.get("eligible").and_then(Value::as_bool) != Some(true) {
+        return Err("machine placement reader selected an ineligible node".to_string());
+    }
+    let id = selected
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "machine placement reader omitted the selected machine id".to_string())?;
+    let view = selected
+        .get("view")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "machine placement reader omitted the selected health view".to_string())?;
+    let tier = selected
+        .get("tier")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| "machine placement reader omitted the selected tier".to_string())?;
+    Ok(Some(MachinePlacement {
+        id: id.to_string(),
+        view: view.to_string(),
+        tier,
+        local_id,
+    }))
+}
+
 /// Today's UTC date as `YYYY-MM-DD`, for the E1 exception id.
 fn today_ymd() -> String {
     let days = std::time::SystemTime::now()
@@ -86,29 +166,40 @@ pub fn placement_answers(
     lane: &str,
     option: &str,
     today: &str,
+    machine: Option<&MachinePlacement>,
 ) -> Value {
     let id = task.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
     let kind = task.get("kind").and_then(|v| v.as_str()).unwrap_or("task");
     let title = task.get("title").and_then(|v| v.as_str()).unwrap_or("");
-    json!({
+    let mut answers = json!({
         "task": format!("claimed {kind} task {id} ({title}) by {worker}/{lane}"),
         "exception_id": format!("E1-{today}-8187"),
         "exception_option": option,
-    })
+    });
+    if let Some(machine) = machine {
+        answers["machine"] = json!(machine.id);
+        answers["machine_view"] = json!(format!("{}, tier {}", machine.view, machine.tier));
+    }
+    answers
 }
 
 static ANSWERS_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Emit the placement record for a freshly claimed task row.
 /// Best-effort: returns always, never panics, never alters the claim.
-pub fn emit_placement_record(row: &Value, worker: &str, lane: &str) {
+pub fn emit_placement_record(
+    row: &Value,
+    worker: &str,
+    lane: &str,
+    machine: Option<&MachinePlacement>,
+) {
     let Some(option) = lane_option(lane) else {
         return;
     };
     let Some(policy) = policy_path() else {
         return;
     };
-    let answers = placement_answers(row, worker, lane, option, &today_ymd());
+    let answers = placement_answers(row, worker, lane, option, &today_ymd(), machine);
     let path = std::env::temp_dir().join(format!(
         "placement-answers-{}-{}.json",
         std::process::id(),
@@ -208,6 +299,7 @@ mod tests {
             "oc-code-02",
             "opencode-session",
             "2026-11-27",
+            None,
         );
         assert_eq!(a["exception_id"], json!("E1-2026-11-27-8187"));
         assert_eq!(a["exception_option"], json!("opencode-session"));
@@ -215,6 +307,44 @@ mod tests {
             a["task"],
             json!("claimed small_fix task 25572 (Triage #4986) by repo-worker-code/oc-code-02")
         );
+    }
+
+    #[test]
+    fn placement_answers_include_the_selected_machine() {
+        // Oracle: the queue-worker placement record schema in §8.
+        let answers = placement_answers(
+            &json!({"id": 9, "kind": "triage", "title": "T"}),
+            "repo-worker-code",
+            "oc-code-02",
+            "opencode-session",
+            "2026-11-27",
+            Some(&MachinePlacement {
+                id: "amd-6".to_string(),
+                view: "healthy".to_string(),
+                tier: 1,
+                local_id: "amd-6".to_string(),
+            }),
+        );
+        assert_eq!(answers["machine"], json!("amd-6"));
+        assert_eq!(answers["machine_view"], json!("healthy, tier 1"));
+    }
+
+    #[test]
+    fn selected_machine_gate_only_serves_the_registry_choice() {
+        // Oracle: selection is global and deterministic; only its selected
+        // registry id may advance to the queue broker.
+        let selected = MachinePlacement {
+            id: "amd-6".to_string(),
+            view: "healthy".to_string(),
+            tier: 1,
+            local_id: "amd-6".to_string(),
+        };
+        assert!(selected.is_local_machine());
+        let other = MachinePlacement {
+            local_id: "worker-2".to_string(),
+            ..selected
+        };
+        assert!(!other.is_local_machine());
     }
 
     #[test]
@@ -233,9 +363,68 @@ mod tests {
         let log = std::env::temp_dir().join(format!("placement-noop-{}.log", std::process::id()));
         let _ = std::fs::remove_file(&log);
         set_env("FLEET_PLACEMENT_LOG", log.to_str().unwrap());
-        emit_placement_record(&json!({"id": 1}), "w", "oc-x");
+        emit_placement_record(&json!({"id": 1}), "w", "oc-x", None);
         assert!(!log.exists());
         remove_env("FLEET_PLACEMENT_LOG");
+    }
+
+    #[test]
+    fn machine_placement_reads_the_registry_selector_before_claiming() {
+        // Oracle: the registry reader's selected machine and health tier.
+        let _guard = ENV_LOCK.lock().unwrap();
+        let dir = std::env::temp_dir().join(format!("machine-placement-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("fleet-machine-placement");
+        let args_file = dir.join("args.txt");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nprintf '%s\\n' '{{\"selected\":{{\"id\":\"amd-6\",\"view\":\"healthy\",\"tier\":1,\"eligible\":true}}}}'\n",
+                args_file.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        set_env("FLEET_MACHINE_PLACEMENT_REGISTRY", "/registry.yaml");
+        set_env("FLEET_MACHINE_ID", "amd-6");
+        set_env("FLEET_MACHINE_PLACEMENT_BIN", fake.to_str().unwrap());
+        let selected = machine_placement_for_claim().unwrap().unwrap();
+        assert_eq!(selected.id, "amd-6");
+        assert_eq!(selected.view, "healthy");
+        assert_eq!(selected.tier, 1);
+        assert!(selected.is_local_machine());
+        let args = std::fs::read_to_string(&args_file).unwrap();
+        assert_eq!(
+            args.lines().collect::<Vec<_>>(),
+            [
+                "/registry.yaml",
+                "--select",
+                "--json",
+                "--require",
+                "queue_worker"
+            ]
+        );
+        remove_env("FLEET_MACHINE_PLACEMENT_REGISTRY");
+        remove_env("FLEET_MACHINE_ID");
+        remove_env("FLEET_MACHINE_PLACEMENT_BIN");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn machine_placement_requires_registry_and_identity_as_a_pair() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        remove_env("FLEET_MACHINE_PLACEMENT_REGISTRY");
+        remove_env("FLEET_MACHINE_ID");
+        remove_env("FLEET_MACHINE_PLACEMENT_BIN");
+        assert!(machine_placement_for_claim().unwrap().is_none());
+
+        set_env("FLEET_MACHINE_PLACEMENT_REGISTRY", "/registry.yaml");
+        assert!(machine_placement_for_claim().is_err());
+        remove_env("FLEET_MACHINE_PLACEMENT_REGISTRY");
     }
 
     #[test]
@@ -263,6 +452,7 @@ mod tests {
             &json!({"id": 9, "kind": "triage", "title": "T"}),
             "repo-worker-code",
             "oc-code-02",
+            None,
         );
         let logged = std::fs::read_to_string(&log).unwrap();
         assert!(logged.contains("\"rule\":\"exception\""), "{logged}");
@@ -286,7 +476,7 @@ mod tests {
             "/nonexistent/placement-record",
         );
         remove_env("FLEET_PLACEMENT_LOG");
-        emit_placement_record(&json!({"id": 2}), "w", "code-a");
+        emit_placement_record(&json!({"id": 2}), "w", "code-a", None);
         remove_env("FLEET_PLACEMENT_POLICY");
         remove_env("FLEET_PLACEMENT_RECORD_BIN");
     }
@@ -300,7 +490,7 @@ mod tests {
             std::env::temp_dir().join(format!("placement-unmapped-{}.log", std::process::id()));
         let _ = std::fs::remove_file(&log);
         set_env("FLEET_PLACEMENT_LOG", log.to_str().unwrap());
-        emit_placement_record(&json!({"id": 3}), "w", "agent-next-1");
+        emit_placement_record(&json!({"id": 3}), "w", "agent-next-1", None);
         assert!(!log.exists());
         remove_env("FLEET_PLACEMENT_POLICY");
         remove_env("FLEET_PLACEMENT_LOG");

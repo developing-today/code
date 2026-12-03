@@ -24,8 +24,7 @@ use std::collections::{BTreeMap, HashSet};
 use anyhow::{Result, anyhow, bail};
 use p2panda_core::Hash;
 
-use super::{LocalEvents, now_ms};
-use crate::event_store::Ingest;
+use super::LocalEvents;
 use id_core::waiting::AuthorKey;
 use id_store::chain::{ChainExt, sign};
 use id_store::chat_anchor::ObjectRef;
@@ -125,10 +124,7 @@ impl LocalEvents {
             thread: Some(event),
         };
         let signed = sign(&self.key, chain.next_seq, chain.head, None, ext)?;
-        match self.store.ingest(&signed.bytes, None, now_ms())? {
-            Ingest::Accepted { id, .. } => Ok(id),
-            refused => bail!("the store did not apply the {kind} event: {refused:?}"),
-        }
+        self.admit_local_event(&signed, None)
     }
 
     /// The thread events of `group` this node may see, as the fold reads them.

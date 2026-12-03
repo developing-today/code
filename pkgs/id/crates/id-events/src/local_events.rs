@@ -1,8 +1,9 @@
-//! Documents and tags, signed into the event store from one node (P6.7c).
+//! Documents, tags and other local events, signed and admitted into the event store from one
+//! node (P6.7c).
 //!
 //! `id doc` and `id claim` act through [`LocalEvents`]. Each action signs one event with the node's
-//! key, names every other author's head as its `after`, and ingests the event with
-//! [`EventStore::ingest`], the path sync uses. The store checks the signature and applies the event.
+//! key, names every other author's head as its `after`, and ingests the event through the fixed
+//! `id/events` admission pipeline before the store applies it.
 //! So these events are signed, unlike the group log's (P6.7a), which trusts the caller's name.
 //!
 //! The CLI opens one store directory, named by `--event-store`, and nodes on one machine that
@@ -22,18 +23,31 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
 use p2panda_core::{Hash, SigningKey};
 
+use crate::admission::{EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome};
 use crate::event_store::{Block, BlockKind, BlockLookup, EventStore, Ingest, StoreError};
 use crate::local_claims::LocalClaims;
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
+    ScopeBindingAuthorizer, StaticSignerDirectory,
+};
+use id_core::id_shape::HashProfile;
+use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_core::waiting::{AuthorKey, WaitingLimits};
+use id_store::admission::{
+    DurableEpochReauthorizer, FilePolicyEpochSource, OperationId, PolicyEpochError,
+    PolicyEpochSource, Reauthorizer,
+};
 use id_store::chain::{ChainExt, Event, MAX_AFTER, sign};
 use id_store::chat::{CHAT_MESSAGE_KIND, ChatMessage, ChatRecord, SendRate};
 use id_store::chat_anchor::{AnchorProjection, CHAT_ANCHOR_KIND, ChatAnchor, project_anchors};
 use id_store::documents::{DOCUMENT_KIND, DocumentRef, REMOVAL_KIND};
+use id_store::identity::pseudonym;
 use id_store::identity::{IDENTITY_KIND, is_identity_kind};
 use id_store::notes::{
     AppliedNote, CREATE_KIND as NOTE_CREATE_KIND, NoteAccess, NoteFoldError, NoteOp, NoteRecord,
@@ -42,6 +56,7 @@ use id_store::notes::{
 };
 use id_store::search::{Hit, ValueMatch, search_store};
 use id_store::store_traits::SharedEventStore;
+use id_store::store_traits::TraitStoreError;
 use id_store::tag_claims::{
     CLEAR_KIND, Claim, LocalClaim, MAX_CLEAR_CLAIMS, SET_KIND, TagOp, TagScope, check_op,
 };
@@ -268,7 +283,92 @@ fn fold_remote_notes(
     }
 }
 
-/// The event store, and the key the node signs its events with.
+/// The local producer's durable admission pipeline and its bound identity context.
+struct LocalProducerAdmission {
+    events: EventsAdmission,
+    context: AdmissionContext,
+    signer_id: String,
+}
+
+impl std::fmt::Debug for LocalProducerAdmission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalProducerAdmission")
+            .field("context", &self.context)
+            .field("signer_id", &self.signer_id)
+            .finish_non_exhaustive()
+    }
+}
+
+struct LocalKeyReauthorizer {
+    signer_id: String,
+}
+
+impl Reauthorizer for LocalKeyReauthorizer {
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+
+    fn reauthorize(
+        &self,
+        receipt: &AdmissionReceipt,
+        context: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        if receipt.signer_id() == self.signer_id
+            && context.principal() == self.signer_id
+            && receipt.tenant_scope() == context.tenant_scope()
+        {
+            Ok(())
+        } else {
+            Err(AdmissionRejection::Policy {
+                problem: "local producer identity or tenant scope changed before commit".to_owned(),
+            })
+        }
+    }
+}
+
+impl LocalProducerAdmission {
+    fn open(dir: &Path, key: &SigningKey) -> Result<Self> {
+        let public_key = *key.verifying_key().as_bytes();
+        let signer_id = pseudonym(&public_key);
+        let tenant_scope = format!("local:{signer_id}");
+        let context = AdmissionContext::new(signer_id.clone(), tenant_scope, "admission:write")?;
+
+        let mut directory = StaticSignerDirectory::new();
+        directory.register(signer_id.clone(), public_key);
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting([EVENTS_DOMAIN.to_owned()]),
+            directory,
+            ScopeBindingAuthorizer,
+        );
+
+        let admission_dir = dir.join("local-admission");
+        std::fs::create_dir_all(&admission_dir)
+            .with_context(|| format!("create {}", admission_dir.display()))?;
+        let epoch_source = FilePolicyEpochSource::new(admission_dir.join("admission-policy-epoch"));
+        match epoch_source.current_epoch() {
+            Ok(_) => {}
+            Err(PolicyEpochError::Missing) => {
+                epoch_source.advance_to(1)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        let reauthorizer = DurableEpochReauthorizer::new(
+            epoch_source,
+            LocalKeyReauthorizer {
+                signer_id: signer_id.clone(),
+            },
+        );
+        let events = EventsAdmission::durable(&admission_dir, gate, Arc::new(reauthorizer));
+
+        Ok(Self {
+            events,
+            context,
+            signer_id,
+        })
+    }
+}
+
+/// The event store and the key the node signs its events with.
 ///
 /// The store is held through the shared handle ([`SharedEventStore`]):
 /// clones handed out by [`LocalEvents::shared_store`] read and ingest
@@ -280,6 +380,7 @@ pub struct LocalEvents {
     /// The node's own local-only claims (#1793): never signed, never synced.
     local: LocalClaims,
     key: SigningKey,
+    admission: LocalProducerAdmission,
     /// Send-rate admission for this node's own chat sends (#3950).
     chat_rate: SendRate,
 }
@@ -294,10 +395,12 @@ impl LocalEvents {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
         let store = EventStore::open(dir, WaitingLimits::default(), now_ms())?;
         let local = LocalClaims::open(dir).context("open the local claim store")?;
+        let admission = LocalProducerAdmission::open(dir, &key)?;
         Ok(Self {
             store: SharedEventStore::new(store),
             local,
             key,
+            admission,
             chat_rate: SendRate::default(),
         })
     }
@@ -334,6 +437,74 @@ impl LocalEvents {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(error)) => Err(error.into()),
             Err(_poisoned) => Err(anyhow!("the event store lock is poisoned")),
+        }
+    }
+
+    /// Signs a local event into its fixed `id/events` carrier and admits it before the store
+    /// commit. The stable operation ID is the signed event ID, so a retry resolves through the
+    /// durable ledger instead of executing the commit step a second time.
+    fn admit_local_event(&self, event: &Event, body: Option<&[u8]>) -> Result<Hash> {
+        let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &event.bytes)?;
+        let payload_length = u64::try_from(event.bytes.len())?;
+        let envelope_body = Body {
+            domain: EVENTS_DOMAIN.to_owned(),
+            context: self.admission.context.tenant_scope().to_owned(),
+            subject: None,
+            graph: None,
+            predecessor: None,
+            signer_id: self.admission.signer_id.clone(),
+            key: *self.key.verifying_key().as_bytes(),
+            suite: SUITE_ED25519.to_owned(),
+            payload_id,
+            payload_length,
+        };
+        let carrier_key = ed25519_dalek::SigningKey::from_bytes(self.key.as_bytes());
+        let envelope = Envelope::sign(envelope_body, event.bytes.clone(), &carrier_key)?;
+        let operation_id = OperationId::new(format!("local-event-{}", event.id.to_hex()))?;
+
+        let mut rejection = None;
+        let outcome = match self.store.write(|store| {
+            self.admission
+                .events
+                .admit_with_body(
+                    store,
+                    operation_id,
+                    &envelope,
+                    body,
+                    &self.admission.context,
+                    now_ms(),
+                )
+                .map_err(|error| {
+                    rejection = Some(error.to_string());
+                    TraitStoreError::Unsupported("local producer admission refused")
+                })
+        }) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                if let Some(rejection) = rejection {
+                    bail!("local event admission failed: {rejection}");
+                }
+                return Err(error.into());
+            }
+        };
+
+        match outcome {
+            EventsAdmissionOutcome::Committed {
+                ingest: Ingest::Accepted { id, .. },
+                ..
+            } if id == event.id => Ok(id),
+            EventsAdmissionOutcome::Committed { ingest, .. } => {
+                bail!("the store did not apply admitted local event: {ingest:?}");
+            }
+            EventsAdmissionOutcome::AlreadyCommitted { .. } => {
+                if self.read_store(|store| store.event_applied(&event.id))? {
+                    Ok(event.id)
+                } else {
+                    bail!(
+                        "the admission ledger says the local event committed, but readback is absent"
+                    );
+                }
+            }
         }
     }
 
@@ -1311,10 +1482,7 @@ impl LocalEvents {
             thread: None,
         };
         let event = sign(&self.key, chain.next_seq, chain.head, None, ext)?;
-        match self.store.ingest(&event.bytes, None, now_ms())? {
-            Ingest::Accepted { id, .. } => Ok(id),
-            refused => bail!("the store did not apply the {kind} event: {refused:?}"),
-        }
+        self.admit_local_event(&event, None)
     }
 }
 
@@ -1478,6 +1646,20 @@ mod tests {
 
     fn key(byte: u8) -> SigningKey {
         SigningKey::from_bytes(&[byte; 32])
+    }
+
+    #[test]
+    fn local_record_persists_admission_before_commit() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut events = LocalEvents::open(dir.path(), key(42)).unwrap();
+
+        events.create_note("text/plain", b"admitted note").unwrap();
+
+        let ledger = std::fs::read(dir.path().join("local-admission/admission-ledger")).unwrap();
+        assert!(
+            !ledger.is_empty(),
+            "the local producer must persist its admission record before commit"
+        );
     }
 
     /// Opens a one-shot node for foreign author `byte` in the shared store

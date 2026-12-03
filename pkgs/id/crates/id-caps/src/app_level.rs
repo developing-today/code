@@ -213,6 +213,107 @@ impl AppLevel {
     }
 }
 
+/// Wire reason code for a declared level that does not cover the level
+/// derived from the app's code.
+pub const DECLARED_LEVEL_UNCOVERED: &str = "declared_level_uncovered";
+
+/// The level an app declares for itself, as written in its manifest:
+///
+/// ```toml
+/// [level]
+/// classes = ["journal", "external_captures"]
+/// outward = true
+/// ```
+///
+/// Omitted fields declare nothing: an empty table declares level 0 with
+/// no outward effects.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "snake_case", deny_unknown_fields)]
+pub struct DeclaredLevel {
+    /// The input classes the app says a fresh re-run needs.
+    pub classes: BTreeSet<InputClass>,
+    /// Whether the app says it has outward effects.
+    pub outward: bool,
+}
+
+impl DeclaredLevel {
+    /// The declaration as a level. A declaration is a claim, not a scan,
+    /// so it is always certified; coverage checks the scan's side.
+    #[must_use]
+    pub fn as_level(&self) -> AppLevel {
+        AppLevel {
+            classes: self.classes.clone(),
+            outward: self.outward,
+            certified: true,
+        }
+    }
+}
+
+/// Why a declared level does not cover the derived one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LevelRefusal {
+    /// Always [`DECLARED_LEVEL_UNCOVERED`].
+    pub code: &'static str,
+    /// The derived level rests on an uncertified scan or an unknown
+    /// capability, so no declaration can cover it.
+    pub uncertified: bool,
+    /// Derived input classes the declaration omits.
+    pub missing: BTreeSet<InputClass>,
+    /// The app has outward effects the declaration does not admit.
+    pub missing_outward: bool,
+}
+
+impl std::fmt::Display for LevelRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:", self.code)?;
+        if self.uncertified {
+            write!(f, " the level derived from the code is uncertified")?;
+        }
+        if !self.missing.is_empty() {
+            let names: Vec<String> = self
+                .missing
+                .iter()
+                .map(|class| {
+                    serde_json::to_value(class)
+                        .ok()
+                        .and_then(|value| value.as_str().map(str::to_owned))
+                        .unwrap_or_default()
+                })
+                .collect();
+            write!(f, " undeclared input classes [{}]", names.join(", "))?;
+        }
+        if self.missing_outward {
+            write!(f, " undeclared outward effects")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for LevelRefusal {}
+
+/// Check that `declared` covers `derived`, naming what it omits.
+///
+/// # Errors
+///
+/// A [`LevelRefusal`] when the derived level is uncertified, has an input
+/// class the declaration omits, or has outward effects the declaration
+/// does not admit. Ranks are never compared.
+pub fn check_declared(declared: &DeclaredLevel, derived: &AppLevel) -> Result<(), LevelRefusal> {
+    if declared.as_level().covers(derived) {
+        return Ok(());
+    }
+    Err(LevelRefusal {
+        code: DECLARED_LEVEL_UNCOVERED,
+        uncertified: !derived.certified,
+        missing: derived
+            .classes
+            .difference(&declared.classes)
+            .copied()
+            .collect(),
+        missing_outward: derived.outward && !declared.outward,
+    })
+}
+
 /// Derive an app's level from its used-capability record.
 ///
 /// A name absent from `registry`, a name with no source, or the
@@ -376,6 +477,61 @@ mod tests {
         let derived = level(&[InputClass::Journal], true);
         assert!(!level(&[InputClass::Journal], false).covers(&derived));
         assert!(level(&[InputClass::Journal], true).covers(&derived));
+    }
+
+    #[test]
+    fn a_declaration_parses_from_toml_and_rejects_unknown_keys() {
+        let declared: DeclaredLevel =
+            toml::from_str("classes = [\"journal\", \"external_captures\"]\noutward = true")
+                .unwrap();
+        assert_eq!(
+            declared.classes,
+            BTreeSet::from([InputClass::Journal, InputClass::ExternalCaptures])
+        );
+        assert!(declared.outward);
+        assert_eq!(
+            toml::from_str::<DeclaredLevel>("").unwrap(),
+            DeclaredLevel::default()
+        );
+        assert!(toml::from_str::<DeclaredLevel>("rank = 4").is_err());
+        assert!(toml::from_str::<DeclaredLevel>("classes = [\"network\"]").is_err());
+    }
+
+    #[test]
+    fn check_declared_names_what_is_missing() {
+        let derived = derive_level(
+            &used(&["kv.get", "http.fetch", "notify"], true),
+            &PROVIDER_REGISTRY,
+        );
+        let declared = DeclaredLevel {
+            classes: BTreeSet::from([InputClass::Journal]),
+            outward: false,
+        };
+        let refusal = check_declared(&declared, &derived).unwrap_err();
+        assert_eq!(refusal.code, DECLARED_LEVEL_UNCOVERED);
+        assert!(!refusal.uncertified);
+        assert_eq!(
+            refusal.missing,
+            BTreeSet::from([InputClass::ExternalCaptures])
+        );
+        assert!(refusal.missing_outward);
+        assert_eq!(
+            refusal.to_string(),
+            "declared_level_uncovered: undeclared input classes [external_captures] undeclared outward effects"
+        );
+        let full = DeclaredLevel {
+            classes: BTreeSet::from([InputClass::Journal, InputClass::ExternalCaptures]),
+            outward: true,
+        };
+        assert_eq!(check_declared(&full, &derived), Ok(()));
+    }
+
+    #[test]
+    fn check_declared_refuses_an_uncertified_derivation() {
+        let derived = derive_level(&used(&[UNKNOWN_CAP_USAGE_KEY], false), &PROVIDER_REGISTRY);
+        let refusal = check_declared(&DeclaredLevel::default(), &derived).unwrap_err();
+        assert!(refusal.uncertified);
+        assert!(refusal.missing.is_empty());
     }
 
     #[test]
