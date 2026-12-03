@@ -62,7 +62,7 @@ The fleet help names its surface the subset of `atlas-search search` that transl
 - **Disclosure**: `--context`.
 - **Backend and storage selection** (standalone-only engine knobs): `--backend`, `--db`, `--vecdb`, `--vec-table`, `--shards`, `--source-registry`.
 - **The query-parameter contract group**: `--parameters_version`, `--shard_top_k`, `--global_top_k`, `--fts_weight`, `--vector_weight`, `--fts_multiplier`, `--vector_multiplier`, `--jaccard_depth`, `--jaccard_threshold`, `--rrf_k`.
-- **Unimplemented-stage and variant controls**: `--planner_enabled`, `--spell_enabled`, `--query_class_hint`, `--variant`, `--raw`.
+- **Unimplemented-stage and variant controls**: `--planner_enabled`, `--spell_enabled`, `--query_class_hint`, `--variant` (all four hidden from atlas-search's own help too, #18627), `--raw`.
 - **Wait control**: `--wait` (fleet implies waiting and offers only `--no-wait`).
 
 This is a hard boundary, not a pass-through gap: on the standalone route the caller's raw argv is delegated to the atlas-search artifact with `--via-service`, `--standalone`, and `--service-url &lt;value&gt;` stripped — but the fleet parser runs first, so a flag it rejects never reaches the artifact. It is a usage error at the fleet layer.

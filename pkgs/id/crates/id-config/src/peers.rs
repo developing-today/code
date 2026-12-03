@@ -320,7 +320,7 @@ pub(crate) fn resolved(peers: &[PeerEntry]) -> Vec<PeerEntry> {
 /// Seconds since the Unix epoch for an RFC 3339 date-time
 /// (`YYYY-MM-DDTHH:MM:SS[.fraction](Z|+HH:MM|-HH:MM)`), or `None` if the
 /// text is not one. The fraction is checked and dropped.
-fn parse_rfc3339(text: &str) -> Option<i64> {
+pub(crate) fn parse_rfc3339(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     if bytes.len() < 20 || !text.is_ascii() {
         return None;

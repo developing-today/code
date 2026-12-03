@@ -37,6 +37,7 @@ pub use id_core::stream_record;
 
 pub mod admission;
 pub mod array_query;
+pub mod bucket_broker;
 pub mod bucket_locator;
 pub mod chain;
 pub mod chat;
@@ -70,6 +71,7 @@ pub mod policy;
 pub mod port_adapter;
 pub mod range;
 pub mod read_authority;
+pub mod recommendation_object;
 pub mod reference_generation;
 pub mod related_links;
 pub mod search;
@@ -89,6 +91,7 @@ pub mod turso;
 pub mod vector_envelope;
 pub mod vector_job;
 pub mod vfs_manifest;
+pub mod vfs_projector;
 pub mod vfs_rebuild;
 pub mod vfs_rows;
 

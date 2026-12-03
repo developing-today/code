@@ -153,6 +153,7 @@ full = [
   "tools",
   "mcp-serve",
   "opencode-probe",
+  "generate",
 ]
 # The serve variant's set, as one feature for the nix build.
 serve = [
@@ -260,6 +261,12 @@ id = [
   "dep:sha1",
   "dep:base64",
 ]
+# The generation contract (GEN-01, code#18642): the typed, in-memory
+# generate() API and its entropy/signer seams, library only. No CLI
+# verb or registry capability yet, so it is in full alone and never in
+# serve or connect. zeroize and getrandom are the same pins the id
+# domain already links.
+generate = ["dep:zeroize", "dep:getrandom"]
 # The pass-1 tool adapters (design #10390 slice S1): `fleet opencode`,
 # `openchamber`, `mcpx` and the `endpoint`/`raw` verbs of `fleet id`.
 # A working-seat client surface, so full only.

@@ -14,6 +14,7 @@ Run the done checks from the repo root:
     python3 -I apps/id-graph-poc/check_transclusion.py
     python3 -I apps/id-graph-poc/check_core_app.py
     python3 -I apps/id-graph-poc/check_terminal.py
+    python3 -I apps/id-graph-poc/check_web_app.py   # needs node on PATH
 
 ## What it shows
 
@@ -68,7 +69,7 @@ Gaps found, for the owning designs:
 - **D2/D5:** D2 embeds an object or a collection, not a thread. The page
   shows an embedded note's thread as a D5 reply frame around it.
 - **Hosting:** local-only, as PoC 2 decided. The web view is a static page;
-  WASM and the interactive renderer are later slices.
+  WASM is a later slice; slice 3c adds the interactive renderer.
 
 ## Slice 3b: the terminal renderer
 
@@ -95,3 +96,24 @@ The profile names are D5 slice 3's. The renderer does not run the terminal
 probes itself; a profile stands in for their answers, and a pipe always gets
 lines. Running the probes, live hover overlays and focus transitions are
 later slices.
+
+## Slice 3c: the interactive web renderer
+
+`web_app.py out.html` writes one self-contained page. It walks the frames a
+viewer can reach from the focus (breadth first, at most 32), embeds them as
+JSON with `<`, `>` and `&` escaped, and inlines `web_renderer.js`.
+
+`web_renderer.js` ports D5's `project`, `hit`, keyboard order and floor lines
+from `web_reference.py` and `view_reference.py` and draws SVG with
+`textContent` only. Click opens a node or inspects a link, double click or
+`f` refocuses, arrow keys move through D5's keyboard order and announce in a
+live region, and Enter opens. Refocusing on a node whose frame was not
+reached says `not loaded` rather than guessing.
+
+`check_web_app.py` runs the renderer under Node with a fake DOM whose HTML
+setters throw, and checks it against the Python references: projection to
+1e-9, hit testing at node centres, edge midpoints and random points (beside a
+threshold), keyboard order and floor lines, on the demo thread and on D5's
+400-node synthetic graph. It also checks that hostile titles stay text, that
+the page carries nothing the viewer cannot read, the frame cap, and a gesture
+script. Live terminal probes and use from the ID apps surface remain.

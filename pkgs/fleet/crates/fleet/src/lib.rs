@@ -13,7 +13,14 @@
 //! `mod` declarations, so feature-combination builds (notably
 //! `--no-default-features` for the connect variant) see an empty
 //! library that still compiles.
+//!
+//! The `generate` module (GEN-01, #18642) is library-only: the typed,
+//! in-memory generation contract later generator slices consume. It is
+//! gated on its own `generate` feature, in the full variant only, and
+//! has no CLI verb yet.
 
+#[cfg(feature = "generate")]
+pub mod generate;
 #[cfg(feature = "id")]
 pub mod id_key;
 #[cfg(feature = "id")]

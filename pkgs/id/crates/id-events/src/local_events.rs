@@ -50,7 +50,7 @@ mod talk;
 mod threads;
 
 pub use talk::TalkEntry;
-pub use threads::SentThreadStep;
+pub use threads::{AcceptedThreadProposal, SentThreadStep};
 
 /// The directory the event store lives in, under the data directory, unless `--event-store` names
 /// another.
@@ -2486,9 +2486,25 @@ mod chat_tests {
 
         // Alice accepts the first by making the edit that cites it, then resolves
         // the thread with that edit.
-        let edit = node_a
-            .accept_proposal(note, "text/markdown", b"taken", &[note], Some(accepted))
+        assert!(
+            node_c
+                .accept_thread_proposal(group, accepted, "text/markdown", b"taken", &[])
+                .is_err()
+        );
+        let unknown = Hash::digest(b"no such proposal");
+        assert!(
+            node_a
+                .accept_thread_proposal(group, unknown, "text/markdown", b"taken", &[])
+                .is_err()
+        );
+        let outcome = node_a
+            .accept_thread_proposal(group, accepted, "text/markdown", b"taken", &[])
             .unwrap();
+        assert_eq!(outcome.note, note);
+        assert_eq!(outcome.line, format!("accept {}", accepted.to_hex()));
+        // The proposal's content is the blob of `take`, so `taken` is an edit of it.
+        assert!(!outcome.matches_proposal);
+        let edit = outcome.revision;
         let resolution = node_a
             .send_thread_event(
                 group,
