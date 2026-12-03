@@ -144,6 +144,7 @@ impl Algorithm {
         match (self, format) {
             (Algorithm::RandomBytes { .. }, Format::Raw) => true,
             (Algorithm::AsciiPassword { .. }, Format::Ascii) => true,
+            _ => false,
         }
     }
 }
@@ -1326,9 +1327,9 @@ mod tests {
         assert_eq!(entropy.draws, 1);
     }
 
-    /// PBT oracle: for all supported lengths and class masks, generated
-    /// bytes remain in the alphabet, satisfy requested classes, and have
-    /// the requested length.
+    // PBT oracle: for all supported lengths and class masks, generated
+    // bytes remain in the alphabet, satisfy requested classes, and have
+    // the requested length.
     proptest::proptest! {
         #[test]
         fn password_outputs_obey_generated_policy(length in 4usize..64, mask in 0u8..16) {
