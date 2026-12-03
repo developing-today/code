@@ -309,7 +309,16 @@ impl WorldCore {
         &mut self,
         sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
     ) -> Result<()> {
-        self.http_fetch_sources = Self::canonical_http_fetch_sources(sources)?;
+        let canonical = Self::canonical_http_fetch_sources(sources)?;
+        if canonical != self.http_fetch_sources {
+            // The standing captures (#18993) were recorded under the
+            // previous declaration; a changed declaration retires
+            // them, which is also the recovery path from an expired
+            // capture (#18888): re-declare, and the URL may be
+            // fetched — and captured — afresh.
+            self.http_fetch_captures.clear();
+            self.http_fetch_sources = canonical;
+        }
         Ok(())
     }
 
@@ -351,7 +360,14 @@ impl WorldCore {
     /// `http_fetch_not_allowlisted`), the app's declared source set
     /// when it declared one (#18746; refusal code
     /// `http_fetch_undeclared_source`, distinct from the allowlist
-    /// code so the two refusals are tellable apart), and
+    /// code so the two refusals are tellable apart), the standing
+    /// capture's declared lifetime (#18888: a fetch of a URL whose
+    /// latest capture (#18993) is past
+    /// `captured_at_ms + capture_lifetime_ms` at the world clock is
+    /// refused with `http_fetch_capture_expired`, a third distinct
+    /// code; a capture with no declared lifetime never expires, and
+    /// each successful fetch renews the capture, so expiry bites
+    /// only a capture left unused past its lifetime), and
     /// the rolling rate window. Checking spends nothing: the
     /// executor records the attempt with
     /// [`note_http_fetch_attempt`](Self::note_http_fetch_attempt)
@@ -384,6 +400,28 @@ impl WorldCore {
                     .iter()
                     .any(|source| crate::world_caps::http_fetch_source_admits(source, url)),
                 "http_fetch_undeclared_source: http fetch host {host} at this port is not in the app's declared source set"
+            );
+        }
+        // The standing capture's declared lifetime (#18888), the
+        // enforcement leg the capture record (#18993) was journaled
+        // for: the latest capture of this exact URL, when it carries
+        // a lifetime, bounds how long the world may keep fetching
+        // under it. Past the bound the capture may no longer be
+        // used — replayed from the journal or relied on for a fresh
+        // fetch — until the source set is re-declared (which retires
+        // standing captures) and the URL is captured afresh.
+        if let Some(capture) = self
+            .http_fetch_captures
+            .iter()
+            .rev()
+            .find(|capture| capture.url == url)
+            && let Some(lifetime_ms) = capture.capture_lifetime_ms
+        {
+            let now = self.clock.now_ms();
+            ensure!(
+                now <= capture.captured_at_ms.saturating_add(lifetime_ms),
+                "http_fetch_capture_expired: the standing capture of {url} was taken at {} and its declared lifetime of {lifetime_ms} ms has elapsed at {now}",
+                capture.captured_at_ms
             );
         }
         let now = self.clock.now_ms();
@@ -440,6 +478,28 @@ impl WorldCore {
     /// passes and before any connection is made, so failed fetches
     /// spend the budget too.
     pub(crate) fn note_http_fetch_attempt(&mut self) {
+        // The standing capture's declared lifetime (#18888), the
+        // enforcement leg the capture record (#18993) was journaled
+        // for: the latest capture of this exact URL, when it carries
+        // a lifetime, bounds how long the world may keep fetching
+        // under it. Past the bound the capture may no longer be
+        // used — replayed from the journal or relied on for a fresh
+        // fetch — until the source set is re-declared (which retires
+        // standing captures) and the URL is captured afresh.
+        if let Some(capture) = self
+            .http_fetch_captures
+            .iter()
+            .rev()
+            .find(|capture| capture.url == url)
+            && let Some(lifetime_ms) = capture.capture_lifetime_ms
+        {
+            let now = self.clock.now_ms();
+            ensure!(
+                now <= capture.captured_at_ms.saturating_add(lifetime_ms),
+                "http_fetch_capture_expired: the standing capture of {url} was taken at {} and its declared lifetime of {lifetime_ms} ms has elapsed at {now}",
+                capture.captured_at_ms
+            );
+        }
         let now = self.clock.now_ms();
         let window_start = now.saturating_sub(crate::world_caps::HTTP_FETCH_RATE_WINDOW_MS);
         while self

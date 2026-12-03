@@ -13767,6 +13767,90 @@ mod schedule_tests {
         );
     }
 
+    #[test]
+    fn http_fetch_capture_lifetime_is_enforced_at_use() {
+        // #18888's oracle: a standing capture (#18993) bounds how
+        // long its URL may keep being fetched under it. Within the
+        // declared lifetime a fetch is admitted; past it the fetch
+        // is refused with `http_fetch_capture_expired`, a code
+        // distinct from the allowlist and declared-set codes; a
+        // capture with no declared lifetime never expires; and
+        // re-declaring the source set retires the standing capture,
+        // so the URL may be fetched (and captured) afresh.
+        let clock: Arc<ManualClock> = Arc::new(ManualClock::new(EPOCH_MS));
+        let mut limits = WorldLimits::default();
+        limits.http_fetch_hosts = ["example.com"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let mut core = WorldCore::new_with_clock("w", limits, clock.clone()).unwrap();
+        let with_lifetime = |entry: &str, lifetime: u64| crate::world_caps::HttpFetchSource {
+            entry: entry.to_owned(),
+            capture_lifetime_ms: Some(lifetime),
+        };
+        core.set_http_fetch_sources(Some(vec![with_lifetime("example.com", 60_000)]))
+            .unwrap();
+
+        // A capture taken at the epoch, under a 60 s lifetime.
+        core.record_http_fetch_capture("https://example.com/a", EPOCH_MS, Some(60_000));
+        // Within the lifetime: admitted (this is the replay/use the
+        // lifetime admits).
+        clock.advance(59_999);
+        assert!(core.check_http_fetch("https://example.com/a").is_ok());
+        // At the bound exactly: still admitted (the lifetime has
+        // not yet elapsed).
+        clock.advance(1);
+        assert!(core.check_http_fetch("https://example.com/a").is_ok());
+        // Past the bound: refused, with the expiry code — and not
+        // either of the two older codes.
+        clock.advance(1);
+        let error = core.check_http_fetch("https://example.com/a").unwrap_err();
+        assert!(
+            error.to_string().contains("http_fetch_capture_expired"),
+            "{error}"
+        );
+        assert!(
+            !error.to_string().contains("http_fetch_not_allowlisted"),
+            "{error}"
+        );
+        assert!(
+            !error.to_string().contains("http_fetch_undeclared_source"),
+            "{error}"
+        );
+        // A different URL on the same source has no standing
+        // capture and is unaffected.
+        assert!(core.check_http_fetch("https://example.com/b").is_ok());
+
+        // Re-declaring the source set retires the standing capture:
+        // the URL may be fetched again, and a fresh capture taken
+        // then is itself enforced from its own capture time.
+        core.set_http_fetch_sources(Some(vec![with_lifetime("example.com", 30_000)]))
+            .unwrap();
+        assert!(core.check_http_fetch("https://example.com/a").is_ok());
+        core.record_http_fetch_capture(
+            "https://example.com/a",
+            clock.now_ms(),
+            Some(30_000),
+        );
+        clock.advance(30_001);
+        let error = core.check_http_fetch("https://example.com/a").unwrap_err();
+        assert!(
+            error.to_string().contains("http_fetch_capture_expired"),
+            "{error}"
+        );
+
+        // No declared lifetime: the capture never expires, however
+        // far the clock runs.
+        core.set_http_fetch_sources(Some(vec![crate::world_caps::HttpFetchSource {
+            entry: "example.com".to_owned(),
+            capture_lifetime_ms: None,
+        }]))
+        .unwrap();
+        core.record_http_fetch_capture("https://example.com/a", clock.now_ms(), None);
+        clock.advance(1_000_000_000);
+        assert!(core.check_http_fetch("https://example.com/a").is_ok());
+    }
+
     #[tokio::test]
     async fn http_fetch_is_off_by_default() {
         let server = fetch_server();
