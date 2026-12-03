@@ -393,6 +393,7 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
             },
             &SigningKey::from_bytes(&[1; 32]),
         )
