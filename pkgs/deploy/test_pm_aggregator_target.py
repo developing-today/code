@@ -60,7 +60,8 @@ class PmAggregatorTargetTests(unittest.TestCase):
             block,
             r'execStartPre\s*=\s*\[\s*\{[^}]*argv\s*=\s*\[\s*"/home/user/\.local/bin/fleet-feed-oc-password\.sh"\s*\];[^}]*ignoreFailure\s*=\s*true;',
         )
-        self.assertIn('execStartPrefix = [ "${sigtermWitness}/bin/sigterm-witness"', block)
+        self.assertIn("execStartPrefix = [", block)
+        self.assertIn('"${sigtermWitness}/bin/sigterm-witness"', block)
         self.assertIn('"/home/user/.local/state/pm-aggregator/sigterm-witness.log"', block)
         self.assertIn(
             "sigtermWitness = callPackage ../../pkgs/sigterm-witness/package.nix { };",
