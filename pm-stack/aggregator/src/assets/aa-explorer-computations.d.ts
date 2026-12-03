@@ -30,8 +30,18 @@ export function applyInequalityFilters<T extends { key: string }>(
   conditions: Array<{ metric: string; op: string; value: string }>,
 ): T[];
 export function logEdges(values: Array<number | null | undefined>, count: number): number[];
-export function scoreEdges<T extends { score?: number | null }>(rows: T[], count: number, bandFractions?: number[]): number[];
+export function normalizeBandFractions(value: unknown): number[] | null;
+export function uniformBandFractions(count: number): number[];
+export function scoreEdges<T extends { score?: number | null }>(rows: T[], count: number, bandFractions?: number[] | null): number[];
 export function bandIndex(value: number, edges: number[]): number;
+export function splitScoreBand<T extends { score?: number | null }>(
+  rows: T[],
+  bandFractions: number[],
+  index: number,
+):
+  | { ok: true; fractions: number[]; cut: number; leftCount: number; rightCount: number }
+  | { ok: false; reason: string };
+export function mergeScoreBands(bandFractions: number[], boundaryIndex: number): number[] | null;
 export const BAND_OVERRIDE_KEYS: string[];
 export function bandSettings(
   settings: Record<string, string | number>,
@@ -46,6 +56,7 @@ export function computeRecommendations<
   bandCount: number | string,
   scoreName: string,
   overrides?: Record<string, Record<string, string | number | null>> | null,
+  bandFractions?: number[] | null,
 ): {
   bands: Array<{
     members: T[];
