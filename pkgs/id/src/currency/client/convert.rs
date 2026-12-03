@@ -73,6 +73,9 @@ impl GraphCurrencyClient {
     ) -> Result<SwapAgreement, ClientError> {
         let (offerer, terms) = self.live_offer(&offer)?;
         let reserved = self.reserved_against(&offer, now, None)?;
+        // The signature below takes this sequence number, so no two of this
+        // taker's proposals share a nonce.
+        let nonce = u64::from(self.next_seq()?);
         let agreement = SwapAgreement::for_offer(
             offer,
             &terms,
@@ -82,6 +85,7 @@ impl GraphCurrencyClient {
             reserved,
             now,
             window_ends,
+            nonce,
         )?;
         self.sign_agreement(&agreement)?;
         Ok(agreement)
@@ -119,6 +123,7 @@ impl GraphCurrencyClient {
             reserved,
             now,
             agreement.window_ends,
+            agreement.nonce,
         )?;
         if &expected != agreement {
             return Err(ClientError::SwapMismatch);
@@ -158,7 +163,7 @@ impl GraphCurrencyClient {
             SwapState::Proposed => return Err(ClientError::SwapNotAgreed),
             SwapState::Open { .. } => {}
             SwapState::Executed { .. } => return Err(ClientError::SwapLegAlreadySent),
-            SwapState::Defaulted { .. } | SwapState::Released => {
+            SwapState::Defaulted { .. } | SwapState::Settling { .. } | SwapState::Released => {
                 return Err(ClientError::SwapWindowClosed);
             }
         }
@@ -602,6 +607,42 @@ mod tests {
             outsider.cancel_swap(&agreement),
             Err(ClientError::NotSwapParty)
         ));
+    }
+
+    #[test]
+    fn two_proposals_on_the_same_terms_are_two_agreements() {
+        let mut market = market();
+        let first = market
+            .taker
+            .propose_swap(market.offer, 10, NOW, WINDOW_ENDS)
+            .unwrap();
+        let second = market
+            .taker
+            .propose_swap(market.offer, 10, NOW, WINDOW_ENDS)
+            .unwrap();
+        assert_ne!(first.nonce, second.nonce);
+        assert_ne!(first.id().unwrap(), second.id().unwrap());
+        share(&market.taker, &mut market.offerer);
+        market.offerer.accept_swap(&first, NOW).unwrap();
+        market.offerer.accept_swap(&second, NOW).unwrap();
+        share(&market.offerer, &mut market.taker);
+
+        market.taker.send_swap_leg(&first, NOW).unwrap();
+        share(&market.taker, &mut market.offerer);
+        market.offerer.send_swap_leg(&first, NOW).unwrap();
+        share(&market.offerer, &mut market.taker);
+        assert!(matches!(
+            market.taker.swap_state(&first, NOW).unwrap(),
+            SwapState::Executed { .. }
+        ));
+        // The first conversion's legs do not pay for the second.
+        assert_eq!(
+            market.taker.swap_state(&second, NOW).unwrap(),
+            SwapState::Open {
+                taker_leg: None,
+                offerer_leg: None
+            }
+        );
     }
 
     #[test]

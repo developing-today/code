@@ -207,12 +207,18 @@ pub struct SwapAgreement {
     pub to_amount: u128,
     /// Unix epoch seconds (UTC) when the completion window closes.
     pub window_ends: u64,
+    /// Chosen by the taker and distinct for every conversion it proposes, so
+    /// two conversions on the same terms are two agreements with two IDs and
+    /// one's legs never execute the other. The client uses the sequence
+    /// number of the taker's own agreement signature.
+    pub nonce: u64,
 }
 
 impl SwapAgreement {
     /// Run [`check_execution`] (spec §5 steps 2–3) and build the
     /// agreement for one conversion. `executed` is what [`reserved_against_offer`]
-    /// counts for this offer; `now` is the executor's own clock.
+    /// counts for this offer; `now` is the executor's own clock; `nonce` is
+    /// the taker's per-conversion value ([`SwapAgreement::nonce`]).
     #[allow(clippy::too_many_arguments)]
     pub fn for_offer(
         offer_id: Hash,
@@ -223,6 +229,7 @@ impl SwapAgreement {
         executed: u128,
         now: u64,
         window_ends: u64,
+        nonce: u64,
     ) -> Result<Self, ExecutionError> {
         let to_amount = check_execution(offer, &taker, from_amount, executed, now)?;
         Ok(Self {
@@ -234,6 +241,7 @@ impl SwapAgreement {
             from_amount,
             to_amount,
             window_ends,
+            nonce,
         })
     }
 
@@ -367,8 +375,19 @@ pub enum SwapState {
         /// Who failed to send their leg.
         defaulter: IssuerId,
     },
+    /// The window closed (or both parties cancelled) with a leg still
+    /// missing, and a matching leg for the missing side is undecided: the
+    /// fold holds it as pending until its ancestry is observed, so it may
+    /// yet apply. The reservation holds until it is decided.
+    Settling {
+        /// The taker's applied leg, if it landed.
+        taker_leg: Option<Hash>,
+        /// The offerer's applied leg, if it landed.
+        offerer_leg: Option<Hash>,
+    },
     /// The window closed with neither leg applied, or both parties signed a
-    /// cancellation before either leg applied: the reservation is released.
+    /// cancellation before either leg applied, and no leg citing the
+    /// agreement can still apply: the reservation is released.
     Released,
 }
 
@@ -386,7 +405,8 @@ impl SwapState {
 /// cites the agreement, is authored by the right party, carries the agreed
 /// currency, amount and recipient, and the fold applied it. Absence of legs
 /// is never definitive while the window is open (`now <= window_ends` on the
-/// executor's clock).
+/// executor's clock), nor while a matching leg is still undecided in the
+/// fold: such a leg keeps the reservation ([`SwapState::Settling`]).
 pub fn swap_state(
     agreement: &SwapAgreement,
     events: &[Event],
@@ -402,6 +422,8 @@ pub fn swap_state(
     let mut taker_cancelled = false;
     let mut taker_leg = None;
     let mut offerer_leg = None;
+    let mut taker_undecided = false;
+    let mut offerer_undecided = false;
 
     for event in events {
         let Some(event_body) = bodies.get(&event.id) else {
@@ -426,9 +448,7 @@ pub fn swap_state(
                 let Ok(transfer) = TokenTransfer::from_body(event_body) else {
                     continue;
                 };
-                if transfer.agreement != Some(id)
-                    || fold.outcome(&event.id) != Some(FoldOutcome::Applied)
-                {
+                if transfer.agreement != Some(id) {
                     continue;
                 }
                 let is_taker_leg = author == agreement.taker
@@ -439,10 +459,21 @@ pub fn swap_state(
                     && transfer.currency == agreement.to
                     && transfer.amount == agreement.to_amount
                     && transfer.to == agreement.taker;
-                if is_taker_leg && taker_leg.is_none() {
-                    taker_leg = Some(event.id);
-                } else if is_offerer_leg && offerer_leg.is_none() {
-                    offerer_leg = Some(event.id);
+                match fold.outcome(&event.id) {
+                    Some(FoldOutcome::Applied) => {
+                        if is_taker_leg && taker_leg.is_none() {
+                            taker_leg = Some(event.id);
+                        } else if is_offerer_leg && offerer_leg.is_none() {
+                            offerer_leg = Some(event.id);
+                        }
+                    }
+                    // Not yet decidable (or not yet folded): it may still
+                    // apply, so it is not absence.
+                    Some(FoldOutcome::Pending) | None => {
+                        taker_undecided |= is_taker_leg;
+                        offerer_undecided |= is_offerer_leg;
+                    }
+                    Some(_) => {}
                 }
             }
             _ => {}
@@ -454,12 +485,24 @@ pub fn swap_state(
     }
     let cancelled = offerer_cancelled && taker_cancelled;
     let window_open = now <= agreement.window_ends;
+    let undecided =
+        (taker_leg.is_none() && taker_undecided) || (offerer_leg.is_none() && offerer_undecided);
     Ok(match (taker_leg, offerer_leg) {
-        (None, None) if cancelled => SwapState::Released,
         (Some(taker_leg), Some(offerer_leg)) => SwapState::Executed {
             taker_leg,
             offerer_leg,
         },
+        // A leg that may still apply outlasts both a cancellation and the
+        // window: the reservation holds until it is decided.
+        (taker_leg, offerer_leg) if undecided && window_open => SwapState::Open {
+            taker_leg,
+            offerer_leg,
+        },
+        (taker_leg, offerer_leg) if undecided => SwapState::Settling {
+            taker_leg,
+            offerer_leg,
+        },
+        (None, None) if cancelled => SwapState::Released,
         (taker_leg, offerer_leg) if window_open => SwapState::Open {
             taker_leg,
             offerer_leg,
@@ -617,6 +660,7 @@ mod tests {
             0,
             NOW,
             WINDOW_ENDS,
+            0,
         )
         .unwrap();
         assert_eq!(agreement.to_amount, 20);
@@ -776,6 +820,122 @@ mod tests {
             }
         );
         assert_eq!(swap.state(WINDOW_ENDS + 1), SwapState::Released);
+    }
+
+    #[test]
+    fn a_second_conversion_on_the_same_terms_is_its_own_agreement() {
+        let mut swap = swap();
+        let mut second = swap.agreement.clone();
+        second.nonce = 1;
+        assert_ne!(second.id().unwrap(), swap.agreement.id().unwrap());
+        let body = second.body().unwrap();
+        let mut signatures = Vec::new();
+        for (key, seq, backlink) in [
+            (taker(), 1, swap.taker_signature),
+            (offerer(), 2, swap.offerer_signature),
+        ] {
+            let event =
+                sign_swap_agreement(&key, seq, Some(backlink), &second, vec![backlink]).unwrap();
+            signatures.push(event.id);
+            swap.bodies.insert(event.id, body.clone());
+            swap.events.push(event);
+        }
+
+        // Both legs of the first agreement land; they execute it alone.
+        let leg = swap.agreement.taker_leg(2).unwrap();
+        let event = sign_transfer(
+            &taker(),
+            2,
+            Some(signatures[0]),
+            &leg,
+            vec![swap.gold_issue, signatures[0]],
+        )
+        .unwrap();
+        let taker_leg = event.id;
+        swap.bodies.insert(event.id, leg.body().unwrap());
+        swap.events.push(event);
+        let leg = swap.agreement.offerer_leg(3).unwrap();
+        let event = sign_transfer(
+            &offerer(),
+            3,
+            Some(signatures[1]),
+            &leg,
+            vec![swap.silver_issue, signatures[1]],
+        )
+        .unwrap();
+        let offerer_leg = event.id;
+        swap.bodies.insert(event.id, leg.body().unwrap());
+        swap.events.push(event);
+
+        assert_eq!(
+            swap.state(NOW),
+            SwapState::Executed {
+                taker_leg,
+                offerer_leg
+            }
+        );
+        let fold = fold_events(&swap.events, &swap.bodies);
+        assert_eq!(
+            swap_state(&second, &swap.events, &swap.bodies, &fold, WINDOW_ENDS + 1).unwrap(),
+            SwapState::Released
+        );
+    }
+
+    #[test]
+    fn an_undecided_leg_keeps_the_reservation_past_the_window_and_a_cancel() {
+        let mut swap = swap();
+        let leg = swap.agreement.taker_leg(1).unwrap();
+        // Its ancestry cites an event this view has not seen, so the fold
+        // holds it as pending.
+        let event = sign_transfer(
+            &taker(),
+            1,
+            Some(swap.taker_signature),
+            &leg,
+            vec![
+                swap.gold_issue,
+                swap.taker_signature,
+                Hash::digest(b"not yet observed"),
+            ],
+        )
+        .unwrap();
+        let pending = event.id;
+        swap.bodies.insert(event.id, leg.body().unwrap());
+        swap.events.push(event);
+        let fold = fold_events(&swap.events, &swap.bodies);
+        assert_eq!(fold.outcome(&pending), Some(FoldOutcome::Pending));
+
+        let settling = SwapState::Settling {
+            taker_leg: None,
+            offerer_leg: None,
+        };
+        assert_eq!(swap.state(WINDOW_ENDS + 1), settling);
+        assert!(settling.reserves());
+
+        for (key, seq, backlink) in [
+            (taker(), 2, pending),
+            (offerer(), 2, swap.offerer_signature),
+        ] {
+            let event =
+                sign_swap_cancel(&key, seq, Some(backlink), &swap.agreement, vec![backlink])
+                    .unwrap();
+            let body = SwapCancel {
+                agreement: swap.agreement.id().unwrap(),
+            }
+            .body()
+            .unwrap();
+            swap.bodies.insert(event.id, body);
+            swap.events.push(event);
+        }
+        // Both parties cancelled, but the leg may still apply.
+        assert_eq!(
+            swap.state(NOW),
+            SwapState::Open {
+                taker_leg: None,
+                offerer_leg: None
+            }
+        );
+        assert_eq!(swap.state(WINDOW_ENDS + 1), settling);
     }
 
     #[test]
