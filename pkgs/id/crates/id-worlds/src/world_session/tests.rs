@@ -4670,6 +4670,77 @@ mod tests {
         assert!(shows_count(&world, &guest, 2).await);
     }
 
+    /// #8546: the owner changes an installed bundle's policy; the change is
+    /// journaled, so a tracked update then applies without approval, in this
+    /// service and in one that adopts the module after a restart.
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn the_owner_changes_an_installed_bundle_policy() {
+        use crate::program_update::BundleUpdate;
+        use crate::world::InstallPolicy;
+        use iroh_blobs::store::mem::MemStore;
+
+        let author = SigningKey::from_bytes(&[48; 32]);
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let (service, world, guest, _) = counted_bundle_world(&author, InstallPolicy::Pinned).await;
+
+        assert!(
+            service
+                .set_install_policy(Some("wrong"), InstallPolicy::Tracking)
+                .await
+                .is_err()
+        );
+        assert!(
+            service
+                .set_install_policy(Some("admin"), InstallPolicy::Tracking)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !service
+                .set_install_policy(Some("admin"), InstallPolicy::Tracking)
+                .await
+                .unwrap()
+        );
+
+        let restarted = WorldService::new(world.clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
+        restarted.adopt_module(wasm.clone()).await.unwrap();
+        assert_eq!(
+            restarted
+                .active_bundle_provenance()
+                .await
+                .map(|record| record.policy),
+            Some(InstallPolicy::Tracking)
+        );
+
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        assert!(matches!(
+            service
+                .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+                .await,
+            Ok(BundleUpdate::Applied { .. })
+        ));
+        assert!(shows_count(&world, &guest, 2).await);
+
+        // A raw upload has no update line, so it has no policy to change.
+        let raw = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("raw", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        )
+        .with_blob_store(MemStore::new().into());
+        let hash = module_hash(&wasm);
+        raw.install_wasm(Some("admin"), wasm, 1, &hash)
+            .await
+            .expect("raw install");
+        assert!(
+            raw.set_install_policy(Some("admin"), InstallPolicy::Tracking)
+                .await
+                .is_err()
+        );
+    }
+
     /// #8546: the owner's policy chosen at install is journaled with the
     /// install, so a service that adopts the module after a restart still
     /// applies a tracked update without approval.

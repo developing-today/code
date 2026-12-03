@@ -675,6 +675,33 @@ impl WorldService {
         .map_err(BundleInstallError::Install)
     }
 
+    /// Change how the active bundle install follows later versions
+    /// (#8546), admin only. The change is journaled with the world before
+    /// the reply, so it survives a restart, and the next
+    /// [`Self::update_bundle`] decides under the new policy. Returns
+    /// whether the policy changed; the current policy journals nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `admin denied` for a wrong token, and with the world's
+    /// message when no bundle install is active, the world is read-only,
+    /// or storage fails.
+    pub async fn set_install_policy(
+        &self,
+        supplied_admin: Option<&str>,
+        policy: crate::world::InstallPolicy,
+    ) -> anyhow::Result<bool> {
+        self.authorize_admin(supplied_admin)
+            .map_err(|_| anyhow::anyhow!("admin denied"))?;
+        let changed = self.world.set_install_policy(policy).await?;
+        if let Some(crate::world::ModuleProvenance::Bundle(record)) =
+            self.module_provenance.write().await.as_mut()
+        {
+            record.policy = policy;
+        }
+        Ok(changed)
+    }
+
     /// Apply a program bundle update to the active bundle install (#8546,
     /// design v2 §5), fully offline.
     ///
