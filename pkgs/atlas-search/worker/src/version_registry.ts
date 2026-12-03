@@ -1,7 +1,7 @@
 /**
  * The Atlas schema version registry (#18611, design #9099 §6.2): the
  * append-only `atlas_versions` table in this Worker's D1 database
- * (migration 0006) and the registry digest a query record carries in
+ * (migration 0007) and the registry digest a query record carries in
  * `provenance.store_schemas` / `versions.registry_digest`.
  *
  * Rows are appended by the job that applies the thing they record:
@@ -80,7 +80,7 @@ function checkRow(row: VersionRow): void {
 
 /**
  * The row for one applied D1 migration file: version is the file's
- * numeric prefix (`0006` for `0006_atlas_versions.sql`) and digest is
+ * numeric prefix (`0007` for `0007_atlas_versions.sql`) and digest is
  * the SHA-256 of the file's exact text (§6.2).
  */
 export async function d1MigrationRow(
