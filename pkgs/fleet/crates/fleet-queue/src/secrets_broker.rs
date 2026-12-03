@@ -66,6 +66,17 @@
 //! serves what it finds, so a secret minted moments ago is visible
 //! immediately instead of at the next TTL refresh (#6275).
 //!
+//! The read-through's name-to-id resolution is targeted (#19392):
+//! the broker keeps a durable name-to-id index (every list install
+//! and read-through records the ids it saw; the index persists to
+//! the ids file and reloads at startup, like the watermark). A
+//! miss for a name whose id is known goes straight to
+//! `bws secret get <id>` — no full-vault list — so a `bws secret
+//! list` timeout cannot fail the fetch of a name the broker has
+//! resolved before. The list path remains for names whose id is
+//! unknown, and as the fallback when a targeted get fails (a stale
+//! id: the secret was deleted and re-created under a new id).
+//!
 //! The heal contract (#13081): a supervisor that restarts this
 //! broker on a health verdict (the sandbox init-ensure prelude is
 //! the live one) must not restart it while a refresh is in flight
@@ -96,6 +107,8 @@
 //!      production enablement stays gated on #9155.
 //!      SECRETS_BROKER_WATERMARK_FILE (default
 //!      ~/.config/secrets-broker/watermark, #13948 S2),
+//!      SECRETS_BROKER_IDS_FILE (default
+//!      ~/.config/secrets-broker/ids.json, #19392),
 //!      SECRETS_BROKER_TTL_S (default 900, minimum 30 — validated
 //!      at startup, #5860),
 //!      SECRETS_BROKER_PUT (1/true enables POST /put, #18693; off
@@ -206,6 +219,16 @@ struct State {
     /// cache, not inside it, so refresh/watermark semantics are
     /// untouched (#13948).
     projects: RwLock<HashMap<String, String>>,
+    /// The durable name-to-id index for targeted read-through
+    /// (#19392): every Bitwarden id this broker has seen for a
+    /// name, from list installs, peer adoptions, and read-throughs.
+    /// Kept beside the cache like `projects`, and persisted to the
+    /// ids file so a restarted broker — whose cache is empty until
+    /// the first refresh lands — can still resolve a known name
+    /// with one `bws secret get` instead of a full-vault list.
+    /// An entry is evidence, not truth: a targeted get that fails
+    /// falls back to the list path, which re-records the id.
+    ids: RwLock<HashMap<String, String>>,
     // Peer IP + presented version, not an authenticated client identity.
     trust_bundle_clients: Mutex<std::collections::BTreeMap<(std::net::IpAddr, Option<u32>), u64>>,
 }
@@ -492,12 +515,18 @@ fn peer_sync(state: &Arc<State>) -> Result<Option<usize>, String> {
     let verified_hash = peer_hash;
     // Match the lock order used by upstream refresh and project-scoped
     // listing: project metadata first, then the cache itself.
+    let adopted_pairs: Vec<(String, String)> = adopted
+        .iter()
+        .filter(|(_, c)| !c.id.is_empty())
+        .map(|(k, c)| (k.clone(), c.id.clone()))
+        .collect();
     let mut projects = state.projects.write().unwrap();
     let mut secrets = state.secrets.write().unwrap();
     *projects = adopted_projects;
     *secrets = adopted;
     drop(secrets);
     drop(projects);
+    record_ids(state, &adopted_pairs);
     let watermark = peer_watermark.unwrap();
     *state.last_refresh.write().unwrap() = Some(watermark);
     if let Err(e) = persist_watermark(watermark) {
@@ -641,6 +670,77 @@ fn watermark_file_path() -> Option<String> {
     }
     let home = crate::home::from_env().ok()?;
     Some(format!("{home}/.config/secrets-broker/watermark"))
+}
+
+fn ids_file_path() -> Option<String> {
+    if let Ok(p) = std::env::var("SECRETS_BROKER_IDS_FILE") {
+        if !p.trim().is_empty() {
+            return Some(p);
+        }
+    }
+    let home = crate::home::from_env().ok()?;
+    Some(format!("{home}/.config/secrets-broker/ids.json"))
+}
+
+/// Load the durable name-to-id index written by the previous
+/// process, if any (#19392). A missing or malformed file is an
+/// empty index, never a failure: every miss simply takes the list
+/// path until the next list install re-records the ids. The file
+/// holds ids and names only — no vault values.
+fn load_ids() -> HashMap<String, String> {
+    let Some(path) = ids_file_path() else {
+        return HashMap::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return HashMap::new();
+    };
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) else {
+        return HashMap::new();
+    };
+    map.into_iter()
+        .filter_map(|(k, v)| v.as_str().filter(|id| !id.is_empty()).map(|id| (k, id.to_string())))
+        .collect()
+}
+
+/// Persist the name-to-id index atomically (write-temp-then-
+/// rename), the watermark discipline (#13948 S2). Best-effort at
+/// the call site: a persist failure is logged and the in-memory
+/// index still serves this process; the next start falls back to
+/// whatever the file last held, which costs list-path fetches,
+/// never correctness.
+fn persist_ids(ids: &HashMap<String, String>) -> Result<(), String> {
+    let path = ids_file_path().ok_or("no ids file path (HOME unset)")?;
+    let tmp = format!("{path}.tmp-{}", std::process::id());
+    let raw = serde_json::to_string(&Value::Object(
+        ids.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect(),
+    ))
+    .map_err(|e| format!("ids encode failed: {e}"))?;
+    std::fs::write(&tmp, raw).map_err(|e| format!("ids write failed: {}", e.kind()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("ids rename failed: {}", e.kind()))?;
+    Ok(())
+}
+
+/// Record name-to-id pairs the broker has just seen (#19392) and
+/// persist the index when it changed. Called by every install
+/// path that learns ids from an authoritative source (a validated
+/// list, a verified peer set, a read-through's own resolution).
+fn record_ids(state: &Arc<State>, pairs: &[(String, String)]) {
+    let mut ids = state.ids.write().unwrap();
+    let mut changed = false;
+    for (name, id) in pairs {
+        if !id.is_empty() && ids.get(name) != Some(id) {
+            ids.insert(name.clone(), id.clone());
+            changed = true;
+        }
+    }
+    if changed {
+        if let Err(e) = persist_ids(&ids) {
+            crate::log::info(
+                "secrets-broker",
+                &format!("ids persist failed (in-memory index still updated): {e}"),
+            );
+        }
+    }
 }
 
 /// Load the durable watermark written by the previous process, if
@@ -838,8 +938,46 @@ fn apply_delta_refresh(
     // Evicted names: cached before, gone now.
     let deleted = old.keys().filter(|k| !next.contains_key(*k)).count();
     let total = next.len();
+    // The delta's surviving set carries the current ids (#19392):
+    // record them, and drop index entries for names this delta
+    // evicted — the authoritative list proved them absent, so a
+    // targeted get for the old id would be wasted work before the
+    // list fallback.
+    let evicted: Vec<String> = old
+        .keys()
+        .filter(|k| !next.contains_key(*k))
+        .cloned()
+        .collect();
+    let pairs: Vec<(String, String)> = next
+        .iter()
+        .filter(|(_, c)| !c.id.is_empty())
+        .map(|(k, c)| (k.clone(), c.id.clone()))
+        .collect();
     drop(old);
     *state.secrets.write().unwrap() = next;
+    {
+        let mut ids = state.ids.write().unwrap();
+        let mut changed = false;
+        for name in &evicted {
+            if ids.remove(name).is_some() {
+                changed = true;
+            }
+        }
+        for (name, id) in &pairs {
+            if ids.get(name) != Some(id) {
+                ids.insert(name.clone(), id.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            if let Err(e) = persist_ids(&ids) {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("ids persist failed (in-memory index still updated): {e}"),
+                );
+            }
+        }
+    }
     // The persisted watermark is the SINGLE quantity the peer chain
     // consumes (S3 exposes it as `last_upstream_refresh_at`, S4
     // compares and adopts it): refresh-start minus the skew overlap.
@@ -972,6 +1110,29 @@ fn install_list_refresh(state: &Arc<State>, items: &[(String, String, String)], 
     let total = secrets.len();
     *state.secrets.write().unwrap() = secrets;
     *state.last_refresh.write().unwrap() = Some(now);
+    // A full list is the authoritative id set (#19392): rebuild
+    // the index from it, so names the vault no longer carries lose
+    // their targeted route and fall back to the list path.
+    let pairs: Vec<(String, String)> = items
+        .iter()
+        .map(|(id, key, _)| (key.clone(), id.clone()))
+        .collect();
+    {
+        let mut ids = state.ids.write().unwrap();
+        let rebuilt: HashMap<String, String> = pairs
+            .into_iter()
+            .filter(|(_, id)| !id.is_empty())
+            .collect();
+        if *ids != rebuilt {
+            *ids = rebuilt;
+            if let Err(e) = persist_ids(&ids) {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("ids persist failed (in-memory index still updated): {e}"),
+                );
+            }
+        }
+    }
     total
 }
 
@@ -984,25 +1145,68 @@ fn apply_list_refresh(state: &Arc<State>, list: &Value, now: u64) -> Result<usiz
     Ok(install_list_refresh(state, &items, now))
 }
 
-/// One name, straight from Bitwarden: resolve the key to its id via
-/// the list, then get the value — the read-through path for a single
-/// cache miss (#6275). Ok(None) is a definite "not in the vault"; Err
-/// is a source failure (its detail carries the exit status only, per
-/// BwsRunner's discipline).
-fn fetch_one(name: &str) -> Result<Option<String>, String> {
+/// One name, straight from Bitwarden — the read-through path for
+/// a single cache miss (#6275). Targeted when the name's id is
+/// known (#19392, see [`fetch_one_with`]); the list resolves it
+/// otherwise. Ok(None) is a definite "not in the vault"; Err is a
+/// source failure.
+fn fetch_one(state: &Arc<State>, name: &str) -> Result<Option<(String, String)>, String> {
     let token = bws_token().ok_or("no Bitwarden access token available")?;
-    let list_raw = bws_run(&["secret", "list", "-o", "json"], &token)?;
+    let known_id = state.ids.read().unwrap().get(name).cloned();
+    let run = |args: &[&str]| bws_run(args, &token);
+    let found = fetch_one_with(&run, name, known_id.as_deref())?;
+    if let Some((id, _)) = &found {
+        // Whichever route resolved it, the id is now proven:
+        // record it so the next miss for this name is targeted.
+        record_ids(state, &[(name.to_string(), id.clone())]);
+    }
+    Ok(found)
+}
+
+/// The read-through fetch against an injectable `bws` runner
+/// (#19392). Targeted first: when `known_id` names the secret's
+/// Bitwarden id, one `bws secret get <id>` answers — the full-
+/// vault list is never called, so a list timeout cannot fail the
+/// fetch of a name the broker has resolved before (the acceptance
+/// shape of #19392). A targeted get that fails falls back to the
+/// list path: the id may be stale (the secret was deleted and
+/// re-created under a new id), and the list is the only authority
+/// that can re-resolve it. With no known id, the list path is the
+/// only route, exactly as before. Ok(None) is a definite "not in
+/// the vault" (the list carried no such name); Err is a source
+/// failure (its detail carries the exit status only, per
+/// BwsRunner's discipline). A success carries the id it resolved
+/// under, so the caller can install and record it.
+fn fetch_one_with(
+    run: &dyn Fn(&[&str]) -> Result<String, String>,
+    name: &str,
+    known_id: Option<&str>,
+) -> Result<Option<(String, String)>, String> {
+    if let Some(id) = known_id {
+        if let Ok(got_raw) = run(&["secret", "get", id, "-o", "json"]) {
+            let got: Value =
+                serde_json::from_str(&got_raw).map_err(|e| format!("bws get not json: {e}"))?;
+            return match got.get("value").and_then(|v| v.as_str()) {
+                Some(v) => Ok(Some((id.to_string(), v.to_string()))),
+                None => Err("bws get response has no string value".to_string()),
+            };
+        }
+        // Stale id (or a transient get failure): fall through to
+        // the list, the re-resolving authority. The list's own
+        // failure is the error that surfaces.
+    }
+    let list_raw = run(&["secret", "list", "-o", "json"])?;
     let list: Value =
         serde_json::from_str(&list_raw).map_err(|e| format!("bws list not json: {e}"))?;
     let id = resolve_list_id(&list, name)?;
     let Some(id) = id else {
         return Ok(None);
     };
-    let got_raw = bws_run(&["secret", "get", &id, "-o", "json"], &token)?;
+    let got_raw = run(&["secret", "get", &id, "-o", "json"])?;
     let got: Value =
         serde_json::from_str(&got_raw).map_err(|e| format!("bws get not json: {e}"))?;
     match got.get("value").and_then(|v| v.as_str()) {
-        Some(v) => Ok(Some(v.to_string())),
+        Some(v) => Ok(Some((id, v.to_string()))),
         None => Err("bws get response has no string value".to_string()),
     }
 }
@@ -1014,13 +1218,13 @@ fn fetch_one(name: &str) -> Result<Option<String>, String> {
 /// not-found or a failure is returned but never installed, so the
 /// next miss retries against the source.
 fn fetch_through(state: &Arc<State>, name: &str) -> Result<Option<String>, String> {
-    fetch_through_with(state, name, &fetch_one)
+    fetch_through_with(state, name, &|n| fetch_one(state, n))
 }
 
 fn fetch_through_with(
     state: &Arc<State>,
     name: &str,
-    fetch: &dyn Fn(&str) -> Result<Option<String>, String>,
+    fetch: &dyn Fn(&str) -> Result<Option<(String, String)>, String>,
 ) -> Result<Option<String>, String> {
     // A refresh (or an earlier fetch) may have landed the value
     // since the caller missed.
@@ -1049,17 +1253,23 @@ fn fetch_through_with(
         }
         return result.clone().unwrap();
     }
-    let result = fetch(name);
+    let result = fetch(name).map(|found| found.map(|(_, v)| v));
     match &result {
         Ok(Some(v)) => {
+            // The fetch resolved the name's id (#19392): install
+            // it with the value, so the delta's id-set diff treats
+            // this entry as proven-present like a list install.
+            let id = state
+                .ids
+                .read()
+                .unwrap()
+                .get(name)
+                .cloned()
+                .unwrap_or_default();
             state.secrets.write().unwrap().insert(
                 name.to_string(),
                 CachedSecret {
-                    // Read-through knows the value but not the id
-                    // (fetch_one resolves it internally and drops
-                    // it): empty id, retained conservatively by the
-                    // delta's id-set diff until a list carries it.
-                    id: String::new(),
+                    id,
                     value: v.clone(),
                     fetched_at_unix: now_unix(),
                 },
@@ -1659,6 +1869,7 @@ pub fn run() -> i32 {
         refresh_progress: RwLock::new(None),
         inflight: Mutex::new(HashMap::new()),
         projects: RwLock::new(HashMap::new()),
+        ids: RwLock::new(load_ids()),
         trust_bundle_clients: Mutex::new(std::collections::BTreeMap::new()),
     });
 
@@ -2302,6 +2513,7 @@ mod tests {
             refresh_progress: RwLock::new(None),
             inflight: Mutex::new(HashMap::new()),
             projects: RwLock::new(HashMap::new()),
+            ids: RwLock::new(HashMap::new()),
             trust_bundle_clients: Mutex::new(std::collections::BTreeMap::new()),
         })
     }
@@ -3056,7 +3268,7 @@ mod tests {
         let calls = AtomicUsize::new(0);
         let fetch = |_: &str| {
             calls.fetch_add(1, Ordering::SeqCst);
-            Ok(Some("fixture-value-not-a-secret".to_string()))
+            Ok(Some(("id-1".to_string(), "fixture-value-not-a-secret".to_string())))
         };
         let v = fetch_through_with(&state, "new.name", &fetch).unwrap();
         assert_eq!(v.as_deref(), Some("fixture-value-not-a-secret"));
@@ -3111,7 +3323,7 @@ mod tests {
                 let fetch = |_: &str| {
                     calls.fetch_add(1, Ordering::SeqCst);
                     std::thread::sleep(std::time::Duration::from_millis(150));
-                    Ok(Some("fixture-value-not-a-secret".to_string()))
+                    Ok(Some(("id-1".to_string(), "fixture-value-not-a-secret".to_string())))
                 };
                 fetch_through_with(&state, "hot.name", &fetch)
             }));
@@ -3121,6 +3333,79 @@ mod tests {
             assert_eq!(v.as_deref(), Some("fixture-value-not-a-secret"));
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn read_through_with_a_known_id_never_calls_the_list() {
+        // Oracle (#19392 acceptance): with the list path forced to
+        // fail, a read-through fetch of an existing named secret
+        // still succeeds via the targeted route — one
+        // `bws secret get <id>`, and the list is never called.
+        let calls: Mutex<Vec<Vec<String>>> = Mutex::new(Vec::new());
+        let run = |args: &[&str]| {
+            calls
+                .lock()
+                .unwrap()
+                .push(args.iter().map(|a| a.to_string()).collect());
+            match args {
+                ["secret", "get", "id-9", "-o", "json"] => {
+                    Ok(r#"{"id":"id-9","key":"some.name","value":"targeted-value"}"#.to_string())
+                }
+                ["secret", "list", "-o", "json"] => {
+                    Err("bws secret list -o json failed: timed out after 60s".to_string())
+                }
+                other => panic!("unexpected bws call: {other:?}"),
+            }
+        };
+        let found = fetch_one_with(&run, "some.name", Some("id-9")).unwrap();
+        assert_eq!(
+            found,
+            Some(("id-9".to_string(), "targeted-value".to_string()))
+        );
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0][1], "get");
+    }
+
+    #[test]
+    fn read_through_with_a_stale_id_falls_back_to_the_list() {
+        // Oracle (#19392): a targeted get that fails (the secret
+        // was deleted and re-created under a new id) falls back to
+        // the list path, which re-resolves the name.
+        let run = |args: &[&str]| match args {
+            ["secret", "get", "id-old", "-o", "json"] => Err("exit status 1".to_string()),
+            ["secret", "list", "-o", "json"] => {
+                Ok(r#"[{"id":"id-new","key":"some.name","value":"listed-value"}]"#.to_string())
+            }
+            ["secret", "get", "id-new", "-o", "json"] => {
+                Ok(r#"{"id":"id-new","key":"some.name","value":"listed-value"}"#.to_string())
+            }
+            other => panic!("unexpected bws call: {other:?}"),
+        };
+        let found = fetch_one_with(&run, "some.name", Some("id-old")).unwrap();
+        assert_eq!(
+            found,
+            Some(("id-new".to_string(), "listed-value".to_string()))
+        );
+    }
+
+    #[test]
+    fn read_through_without_a_known_id_uses_the_list_and_reports_absence() {
+        // Oracle (#19392): no known id is the historical route —
+        // list, resolve, get — and a name the list does not carry
+        // is a definite absence, not an error.
+        let run = |args: &[&str]| match args {
+            ["secret", "list", "-o", "json"] => {
+                Ok(r#"[{"id":"id-1","key":"other.name","value":"x"}]"#.to_string())
+            }
+            other => panic!("unexpected bws call: {other:?}"),
+        };
+        assert_eq!(fetch_one_with(&run, "absent.name", None).unwrap(), None);
+        // And a list failure with no targeted route is the error
+        // that surfaces (the pre-#19392 behavior for unknown ids).
+        let run = |_: &[&str]| Err("bws secret list -o json failed: timed out after 60s".to_string());
+        let err = fetch_one_with(&run, "some.name", None).unwrap_err();
+        assert!(err.contains("timed out after 60s"), "{err}");
     }
 
     #[test]
