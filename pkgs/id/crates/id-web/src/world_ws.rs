@@ -1152,7 +1152,9 @@ async fn https_session_sse_handler(
                 if let Some((seq, frame)) = frame {
                     state.next = seq;
                     return Some((
-                        Ok(Event::default().id(seq.to_string()).data(frame)),
+                        Ok::<Event, std::convert::Infallible>(
+                            Event::default().id(seq.to_string()).data(frame),
+                        ),
                         state,
                     ));
                 }
