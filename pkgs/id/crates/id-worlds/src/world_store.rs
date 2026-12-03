@@ -2014,6 +2014,131 @@ pub async fn resume_template_world(
     })
 }
 
+/// A durable world opened offline for one owner act on its program
+/// install (#8546): the service and the one-off admin secret it accepts.
+#[cfg(feature = "sandbox")]
+struct OfflineWorld {
+    service: WorldService,
+    admin: String,
+}
+
+#[cfg(feature = "sandbox")]
+impl OfflineWorld {
+    /// Open the world in `dir` with a fresh admin secret, trusting
+    /// `trusted_keys` for bundle installs. A world that a running host
+    /// holds is refused by the journal lock.
+    async fn open(dir: &Path, trusted_keys: Vec<[u8; 32]>) -> Result<Self> {
+        let entries = read_journal_entries(&dir.join("journal.jsonl"))?;
+        let Some(JournalEntry::Created { world_id, .. }) = entries.first() else {
+            bail!("{} has no Created header", dir.display());
+        };
+        let admin = {
+            use rand::RngExt as _;
+            format!("{:032x}", rand::rng().random::<u128>())
+        };
+        let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+        let service_admin = admin.clone();
+        let (service, _) = open_world(
+            dir,
+            world_id,
+            WorldLimits::default(),
+            crate::world_limits::RuntimeLimits::default(),
+            move |handle| {
+                WorldService::new(handle, Some(service_admin))
+                    .with_blob_store(blobs)
+                    .with_module_trust_keys(trusted_keys)
+            },
+        )
+        .await
+        .context("open the world")?;
+        Ok(Self { service, admin })
+    }
+
+    /// Stop the actor rather than only dropping the service, so its
+    /// journal lock is released and the world can be opened again.
+    async fn close(self) -> Result<()> {
+        self.service
+            .world()
+            .shutdown()
+            .await
+            .context("close the world")
+    }
+}
+
+/// Apply a program bundle update to a durable world on disk (#8546),
+/// offline: the same verification, envelope decision and carried-state
+/// upgrade as [`WorldService::update_bundle`]. Without `approved`, a
+/// pinned install or an out-of-envelope candidate returns
+/// [`crate::program_update::BundleUpdate::ApprovalRequired`] and changes
+/// nothing.
+///
+/// # Errors
+///
+/// The world cannot be opened or closed, or the update is refused or
+/// rolled back ([`crate::program_update::BundleUpdateError`]); every
+/// refusal leaves the running program and its install record as they
+/// were.
+#[cfg(feature = "sandbox")]
+pub async fn update_world_program(
+    dir: &Path,
+    bundle: &[u8],
+    trusted_keys: Vec<[u8; 32]>,
+    seed: u64,
+    approved: bool,
+) -> Result<crate::program_update::BundleUpdate> {
+    let world = OfflineWorld::open(dir, trusted_keys).await?;
+    let result = world
+        .service
+        .update_bundle(Some(&world.admin), bundle, seed, approved)
+        .await;
+    world.close().await?;
+    Ok(result?)
+}
+
+/// Change how a durable world's bundle install follows later versions
+/// (#8546), offline and journaled. Returns whether the policy changed.
+///
+/// # Errors
+///
+/// The world cannot be opened or closed, runs no bundle install, or the
+/// journal write fails.
+#[cfg(feature = "sandbox")]
+pub async fn set_world_install_policy(
+    dir: &Path,
+    policy: crate::world::InstallPolicy,
+) -> Result<bool> {
+    let world = OfflineWorld::open(dir, Vec::new()).await?;
+    let result = world
+        .service
+        .set_install_policy(Some(&world.admin), policy)
+        .await;
+    world.close().await?;
+    result
+}
+
+/// What a durable world's bundle install is and which offered records
+/// are later releases of its line (#8546), offline. Changes nothing.
+///
+/// # Errors
+///
+/// The world cannot be opened or closed, or runs no bundle install.
+#[cfg(feature = "sandbox")]
+pub async fn discover_world_updates(
+    dir: &Path,
+    offered: &[crate::program_bundle::BundleRecord],
+) -> Result<(
+    crate::world::BundleProvenance,
+    crate::program_update::Discovery,
+)> {
+    let world = OfflineWorld::open(dir, Vec::new()).await?;
+    let installed = world.service.active_bundle_provenance().await;
+    let discovery = world.service.discover_updates(offered).await;
+    world.close().await?;
+    let discovery = discovery?;
+    let installed = installed.ok_or(crate::program_update::BundleUpdateError::NotABundleInstall)?;
+    Ok((installed, discovery))
+}
+
 #[derive(Debug, Default)]
 struct EmptyProgram;
 impl WorldProgram for EmptyProgram {}
@@ -5855,5 +5980,162 @@ mod tests {
         let me = view.accounts.iter().find(|a| a.name == "Ann").unwrap();
         assert_eq!(me.outgoing, Some(vec![bo]));
         assert_eq!(view.deliveries.len(), 1);
+    }
+}
+
+#[cfg(all(test, feature = "sandbox"))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod offline_update_tests {
+    use ed25519_dalek::SigningKey;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::program_bundle::{ProgramBundle, ProgramSpec, export};
+    use crate::program_update::{BundleUpdate, BundleUpdateError};
+    use crate::world::{InstallPolicy, WorldScopes};
+
+    const COUNTER: &[u8] = include_bytes!("../../../examples/roc-counter/counter.wasm");
+
+    fn release(author: &SigningKey, version: u64, wasm: Vec<u8>) -> ProgramBundle {
+        export(
+            wasm,
+            ProgramSpec {
+                name: "counter",
+                version,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            author,
+        )
+        .unwrap()
+    }
+
+    fn counter_v2() -> Vec<u8> {
+        let mut wasm = COUNTER.to_vec();
+        // An empty custom section: a new module hash, the same program.
+        wasm.extend_from_slice(b"\x00\x05\x04test");
+        wasm
+    }
+
+    /// A durable world in a fresh directory running version 1 of the
+    /// counter line, counted up twice.
+    async fn counted_world_dir(author: &SigningKey) -> TempDir {
+        let dir = TempDir::new().unwrap();
+        drop(FileJournal::open(&dir.path().join("journal.jsonl"), "w").unwrap());
+        let world = OfflineWorld::open(dir.path(), vec![author.verifying_key().to_bytes()])
+            .await
+            .unwrap();
+        world
+            .service
+            .install_bundle(
+                Some(&world.admin),
+                &release(author, 1, COUNTER.to_vec()).to_bytes(),
+                5,
+            )
+            .await
+            .unwrap();
+        let (_, guest) = world
+            .service
+            .world()
+            .issue("ada".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            world
+                .service
+                .world()
+                .input(guest.clone(), b"inc".to_vec())
+                .await
+                .unwrap();
+        }
+        world.close().await.unwrap();
+        dir
+    }
+
+    async fn installed(dir: &Path) -> (Option<String>, Option<crate::world::BundleProvenance>) {
+        let world = OfflineWorld::open(dir, Vec::new()).await.unwrap();
+        let hash = world.service.active_module_hash().await;
+        let record = world.service.active_bundle_provenance().await;
+        world.close().await.unwrap();
+        (hash, record)
+    }
+
+    /// #8546: the offline owner acts on a world directory. Discovery
+    /// reports the later release and changes nothing; a pinned install
+    /// waits for approval; after the owner switches the policy to
+    /// tracking, the update applies and the reopened world runs the new
+    /// release with the policy kept.
+    #[tokio::test]
+    async fn an_offline_world_discovers_switches_policy_and_updates() {
+        let author = SigningKey::from_bytes(&[51; 32]);
+        let trusted = vec![author.verifying_key().to_bytes()];
+        let dir = counted_world_dir(&author).await;
+        let v1 = release(&author, 1, COUNTER.to_vec());
+        let v2 = release(&author, 2, counter_v2());
+        let (v1_hash, before) = installed(dir.path()).await;
+
+        let (record, discovery) = discover_world_updates(dir.path(), &[v2.record(), v1.record()])
+            .await
+            .unwrap();
+        assert_eq!(record.program, v1.identity());
+        assert_eq!(discovery.candidates, vec![v2.identity()]);
+        assert_eq!(
+            installed(dir.path()).await,
+            (v1_hash.clone(), before.clone())
+        );
+
+        let waiting = update_world_program(dir.path(), &v2.to_bytes(), trusted.clone(), 5, false)
+            .await
+            .unwrap();
+        assert!(matches!(waiting, BundleUpdate::ApprovalRequired(_)));
+        assert_eq!(installed(dir.path()).await, (v1_hash, before));
+
+        assert!(
+            set_world_install_policy(dir.path(), InstallPolicy::Tracking)
+                .await
+                .unwrap()
+        );
+        let applied = update_world_program(dir.path(), &v2.to_bytes(), trusted, 5, false)
+            .await
+            .unwrap();
+        let BundleUpdate::Applied { module_hash, .. } = applied else {
+            panic!("a tracked in-envelope update applies");
+        };
+        let (hash, record) = installed(dir.path()).await;
+        assert_eq!(hash, Some(module_hash));
+        let record = record.unwrap();
+        assert_eq!(record.program, v2.identity());
+        assert_eq!(record.policy, InstallPolicy::Tracking);
+    }
+
+    /// #8546: a world with no bundle install has no line, so the offline
+    /// acts refuse it and change nothing.
+    #[tokio::test]
+    async fn an_offline_world_without_a_bundle_install_has_no_line() {
+        let author = SigningKey::from_bytes(&[52; 32]);
+        let dir = TempDir::new().unwrap();
+        drop(FileJournal::open(&dir.path().join("journal.jsonl"), "w").unwrap());
+        let v2 = release(&author, 2, counter_v2());
+
+        let error = update_world_program(dir.path(), &v2.to_bytes(), Vec::new(), 5, true)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<BundleUpdateError>(),
+            Some(&BundleUpdateError::NotABundleInstall)
+        );
+        assert!(
+            set_world_install_policy(dir.path(), InstallPolicy::Tracking)
+                .await
+                .is_err()
+        );
+        assert!(
+            discover_world_updates(dir.path(), &[v2.record()])
+                .await
+                .is_err()
+        );
     }
 }
