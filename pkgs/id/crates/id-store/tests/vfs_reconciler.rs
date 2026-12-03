@@ -27,7 +27,7 @@ use id_core::hash_profile::ProfileDispatch;
 use id_store::location_index::TombstoneKind;
 use id_store::sidecar_snapshot::SidecarHeadV1;
 use id_store::vfs_manifest::Layout;
-use id_store::vfs_projector::{FoldRecord, MemoryStore, ScopeState, publish, run};
+use id_store::vfs_projector::{FoldRecord, MemoryStore, ScopeState, ScopeStore, publish, run};
 use id_store::vfs_reconciler::{
     Divergence, ReconcileConfig, ReconcileError, reconcile,
 };
@@ -180,13 +180,13 @@ fn missed_tombstone_folds_and_behind_cursor_is_reported() {
         "the behind-cursor tombstone is reported for re-issue"
     );
     // The healed delete queued exactly one release.
-    let releases: Vec<_> = harness
-        .state()
+    let state = harness.state();
+    let releases = state
         .outbox()
         .iter()
         .filter(|signal| signal.kind == id_store::vfs_projector::SignalKind::Release)
-        .collect();
-    assert_eq!(releases.len(), 1);
+        .count();
+    assert_eq!(releases, 1);
 
     // The folded tombstone is now skipped as already folded; the
     // behind-cursor one is still reported, never folded.
