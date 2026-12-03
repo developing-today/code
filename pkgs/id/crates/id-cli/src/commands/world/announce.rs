@@ -18,10 +18,10 @@ use serde_json::{Value, json};
 use id_caps::world_facts::SignedWorldFacts;
 use id_core::hex::hex_encode;
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
-use id_sync::discovery_join::{FactsState, facts_state};
 use id_sync::announcement_pkarr::{Publisher, z32_encode};
 use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use id_sync::bridge_http::ReqwestHttp;
+use id_sync::discovery_join::{FactsState, facts_state};
 
 use crate::cli::{WorldAnnounceArgs, WorldLookupArgs};
 use crate::load_or_create_keypair;
@@ -194,7 +194,7 @@ pub async fn announce(args: WorldAnnounceArgs) -> Result<()> {
         issued_at: 0,
         expires_at: 1,
         seq: 0,
-    facts_hash: None,
+        facts_hash: None,
     };
     let sinks = sinks(relays)?;
     let mut publisher = Publisher::new(key, lifetime)?;
@@ -299,7 +299,9 @@ mod tests {
 
     fn facts_record() -> SignedWorldFacts {
         use id_caps::declaration::ProviderIdentity;
-        use id_caps::world_facts::{FACTS_HASH_ALGORITHM, PersistencePolicy, WorldFacts, WORLD_FACTS_FORMAT_VERSION};
+        use id_caps::world_facts::{
+            FACTS_HASH_ALGORITHM, PersistencePolicy, WORLD_FACTS_FORMAT_VERSION, WorldFacts,
+        };
 
         let key = SigningKey::from_bytes(&[11; 32]);
         SignedWorldFacts::sign(
@@ -343,7 +345,10 @@ mod tests {
         assert_eq!(block["state"], json!("verified"));
         assert_eq!(block["record"]["world"], json!("Harbor"));
         assert_eq!(block["record"]["ruleset"], json!("harbor-rules"));
-        assert_eq!(block["record"]["persistence_policy"], json!("local-durable"));
+        assert_eq!(
+            block["record"]["persistence_policy"],
+            json!("local-durable")
+        );
         assert_eq!(block["record"]["digest"], json!(record.facts.digest()));
 
         let mismatched = facts_json(&signed_announcement(Some([9; 32])), Some(&record));

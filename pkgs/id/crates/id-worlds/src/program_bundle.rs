@@ -1002,7 +1002,10 @@ mod tests {
         stated.level = Some(&level);
         let bundle = export(PAYLOAD.to_vec(), stated, &alice()).unwrap();
         assert_eq!(bundle.manifest().level, Some(level));
-        assert_eq!(bundle.record().verify().unwrap().level, bundle.manifest().level);
+        assert_eq!(
+            bundle.record().verify().unwrap().level,
+            bundle.manifest().level
+        );
     }
 
     #[test]
@@ -1029,7 +1032,8 @@ mod tests {
         let err = check_declared_level(&manifest, &scan(&["kv.get"], true), registry).unwrap_err();
         assert_eq!(err.check(), "declared_level");
         assert!(
-            err.to_string().contains(id_caps::app_level::DECLARED_LEVEL_UNCOVERED),
+            err.to_string()
+                .contains(id_caps::app_level::DECLARED_LEVEL_UNCOVERED),
             "{err}"
         );
         assert!(err.to_string().contains("journal"), "{err}");
@@ -1047,7 +1051,10 @@ mod tests {
         ));
         let err = check_declared_level(
             &manifest,
-            &scan(&["kv.get", id_caps::world_caps::UNKNOWN_CAP_USAGE_KEY], false),
+            &scan(
+                &["kv.get", id_caps::world_caps::UNKNOWN_CAP_USAGE_KEY],
+                false,
+            ),
             registry,
         )
         .unwrap_err();

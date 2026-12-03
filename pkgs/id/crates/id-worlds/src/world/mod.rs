@@ -86,26 +86,25 @@ pub use id_caps::portal::{PortalGrantState, PortalGrants, PortalRefusal};
 pub use journal::{
     CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP, JOURNAL_VERSION_BLOB,
     JOURNAL_VERSION_CHAT_REFUSAL, JOURNAL_VERSION_CHECKPOINT_PARTS,
-    JOURNAL_VERSION_EXECUTION_PROFILE,
-    JOURNAL_VERSION_HTTP_FETCH_CAPTURE, JOURNAL_VERSION_HTTP_FETCH_SOURCES,
-    JOURNAL_VERSION_JOIN_TIMES, JOURNAL_VERSION_KV,
+    JOURNAL_VERSION_EXECUTION_PROFILE, JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
+    JOURNAL_VERSION_HTTP_FETCH_SOURCES, JOURNAL_VERSION_JOIN_TIMES, JOURNAL_VERSION_KV,
     JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MIRROR_RECEIPT, JOURNAL_VERSION_NOTIFY,
     JOURNAL_VERSION_OPEN_PRESENCE, JOURNAL_VERSION_PORTALS, JOURNAL_VERSION_PRESENTATION_POLICY,
     JOURNAL_VERSION_PROGRAM_BUNDLE, JOURNAL_VERSION_PROGRAM_UPGRADE,
     JOURNAL_VERSION_REGION_HANDOFF, JOURNAL_VERSION_SAFETY_RECORDS,
     JOURNAL_VERSION_SCHEDULE_RECURRENCE, JOURNAL_VERSION_SIGNED_PLAY,
-    JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET,
-    JOURNAL_VERSION_WRITE_LEASE, JournalAckMode, JournalAdminHistory, JournalEntry,
-    JournalSignedMove, JournalSnapshot, JournalSnapshotSource, MAX_JOURNAL_VERSION, TrustBasis,
-    TrustDecision, WorldJournal, journal_version_required_by,
+    JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET, JOURNAL_VERSION_WRITE_LEASE,
+    JournalAckMode, JournalAdminHistory, JournalEntry, JournalSignedMove, JournalSnapshot,
+    JournalSnapshotSource, MAX_JOURNAL_VERSION, TrustBasis, TrustDecision, WorldJournal,
+    journal_version_required_by,
+};
+pub use metrics::{
+    HistogramSnapshot, MetricsSnapshot, RegionWrites, WorldMetrics, WriteLocalitySnapshot,
 };
 pub use native_handoff::{
     HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,
     NativeTransportError, bind_native_endpoint, initiate_native_handoff, native_socket_path,
     serve_native_peer,
-};
-pub use metrics::{
-    HistogramSnapshot, MetricsSnapshot, RegionWrites, WorldMetrics, WriteLocalitySnapshot,
 };
 pub(crate) use provider_broker::{BeginRequest, ProviderBroker};
 pub use replica::{

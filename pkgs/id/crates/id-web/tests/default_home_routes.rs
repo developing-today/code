@@ -30,11 +30,11 @@ const ED25519_SPKI_PREFIX: [u8; 12] = [
 
 // Minimal valid 1x1 PNG (67 bytes, valid IHDR + IDAT + IEND)
 const SAMPLE_1X1_PNG: &[u8] = &[
-    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
-    0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
-    0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00,
-    0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
-    0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
 ];
 
 fn spki_pem(sk: &SigningKey) -> String {
@@ -60,7 +60,13 @@ fn canonical_json(v: &Value) -> String {
             keys.sort();
             let parts: Vec<String> = keys
                 .into_iter()
-                .map(|k| format!("{}:{}", serde_json::to_string(k).unwrap(), canonical_json(&map[k])))
+                .map(|k| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(k).unwrap(),
+                        canonical_json(&map[k])
+                    )
+                })
                 .collect();
             format!("{{{}}}", parts.join(","))
         }
@@ -115,7 +121,9 @@ async fn make_router() -> (Router, tempfile::TempDir) {
     (create_router(state, WebSecurity::default()), dir)
 }
 
-async fn make_router_with_scoped_fs(scoped_root: std::path::PathBuf) -> (Router, tempfile::TempDir) {
+async fn make_router_with_scoped_fs(
+    scoped_root: std::path::PathBuf,
+) -> (Router, tempfile::TempDir) {
     let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .relay_mode(iroh::RelayMode::Disabled)
         .bind()
@@ -161,7 +169,11 @@ async fn send(router: &Router, req: Request<Body>) -> (StatusCode, HeaderMap, Ve
 }
 
 async fn get_req(router: &Router, uri: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
-    send(router, Request::builder().uri(uri).body(Body::empty()).unwrap()).await
+    send(
+        router,
+        Request::builder().uri(uri).body(Body::empty()).unwrap(),
+    )
+    .await
 }
 
 async fn post_json(router: &Router, uri: &str, body: Value) -> (StatusCode, Value, String) {
@@ -321,7 +333,12 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     assert_eq!(j["error"], "Oversize");
     assert_eq!(j["bufferedBytes"], 268_435_456u64);
 
-    let (s, j, _) = post_json(&router, "/api/media/stream/abort", json!({ "streamId": sid })).await;
+    let (s, j, _) = post_json(
+        &router,
+        "/api/media/stream/abort",
+        json!({ "streamId": sid }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(j["discarded"], true);
 
@@ -513,7 +530,11 @@ async fn layout_caps_d1_qr_and_drafts_routes_work() {
     // 1. Layout responsive & workspace pages
     let (s, _, b) = get_req(&router, "/layout/workspace").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(String::from_utf8(b).unwrap().contains("window.__layoutPool"));
+    assert!(
+        String::from_utf8(b)
+            .unwrap()
+            .contains("window.__layoutPool")
+    );
 
     // 2. Layout solve depth > 16 rejection
     let mut deep = json!({ "kind": "Leaf", "slot_id": "d", "app_id": "obsidian" });
@@ -530,9 +551,19 @@ async fn layout_caps_d1_qr_and_drafts_routes_work() {
     assert_eq!(j["error"], "depth_limit_exceeded");
 
     // 3. Layout introspect Tier 0..3
-    let (s, _, _) = post_json(&router, "/api/layout/introspect", json!({ "tier": 0, "grants": [] })).await;
+    let (s, _, _) = post_json(
+        &router,
+        "/api/layout/introspect",
+        json!({ "tier": 0, "grants": [] }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
-    let (s, _, _) = post_json(&router, "/api/layout/introspect", json!({ "tier": 3, "grants": ["*"] })).await;
+    let (s, _, _) = post_json(
+        &router,
+        "/api/layout/introspect",
+        json!({ "tier": 3, "grants": ["*"] }),
+    )
+    .await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     let (s, j, _) = post_json(
         &router,
@@ -668,7 +699,8 @@ async fn games_social_knowledge_d2_interchange_talk_and_collab_routes_work() {
     assert_eq!(j["error"], "wrong_turn_signer");
 
     // 2. AppResult Stream PEM+b64 witness verification -> badge: "verified"
-    let sig_payload = json!({ "app_id": "chess", "result_kind": "match", "outcome": "1-0", "score": 100 });
+    let sig_payload =
+        json!({ "app_id": "chess", "result_kind": "match", "outcome": "1-0", "score": 100 });
     let (s, j, _) = post_json(
         &router,
         "/api/stream",
@@ -711,7 +743,11 @@ async fn games_social_knowledge_d2_interchange_talk_and_collab_routes_work() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(j["error"], "MisplacedNode");
 
-    let (s, _, b) = get_req(&router, "/obsidian/editor?doc=%3C/script%3E%3Cimg%20src=x%3E").await;
+    let (s, _, b) = get_req(
+        &router,
+        "/obsidian/editor?doc=%3C/script%3E%3Cimg%20src=x%3E",
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     let ed_html = String::from_utf8(b).unwrap();
     assert!(!ed_html.contains("</script><img"));
@@ -776,22 +812,47 @@ async fn games_social_knowledge_d2_interchange_talk_and_collab_routes_work() {
     let (s, red, _) = post_json(&router, "/api/talk/redact", json!({ "post_id": tid })).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(red["entry"]["body"], Value::Null);
-    let (s, ver_ok, _) = post_json(&router, "/api/talk/verify-chain", json!({ "object_id": "doc-x" })).await;
+    let (s, ver_ok, _) = post_json(
+        &router,
+        "/api/talk/verify-chain",
+        json!({ "object_id": "doc-x" }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(ver_ok["ok"], true);
     let mut tampered = red["entry"].clone();
     tampered["author"] = Value::String("mallory".to_owned());
-    let (s, ver_bad, _) = post_json(&router, "/api/talk/verify-chain", json!({ "entries": [tampered] })).await;
+    let (s, ver_bad, _) = post_json(
+        &router,
+        "/api/talk/verify-chain",
+        json!({ "entries": [tampered] }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(ver_bad["ok"], false);
     assert_eq!(ver_bad["error"], "chain_tamper_detected");
 
-    let (s, cyc, _) = post_json(&router, "/api/collab/jira/link", json!({ "from": "JIRA-3", "to": "JIRA-1" })).await;
+    let (s, cyc, _) = post_json(
+        &router,
+        "/api/collab/jira/link",
+        json!({ "from": "JIRA-3", "to": "JIRA-1" }),
+    )
+    .await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(cyc["error"], "dag_cycle_detected");
 
-    let (s1, _, t1) = post_json(&router, "/api/d5/graph/query", json!({ "focus": "jira-priv-42", "viewer": "outsider" })).await;
-    let (s2, _, t2) = post_json(&router, "/api/d5/graph/query", json!({ "focus": "nonexistent-999", "viewer": "outsider" })).await;
+    let (s1, _, t1) = post_json(
+        &router,
+        "/api/d5/graph/query",
+        json!({ "focus": "jira-priv-42", "viewer": "outsider" }),
+    )
+    .await;
+    let (s2, _, t2) = post_json(
+        &router,
+        "/api/d5/graph/query",
+        json!({ "focus": "nonexistent-999", "viewer": "outsider" }),
+    )
+    .await;
     assert_eq!(s1, StatusCode::NOT_FOUND);
     assert_eq!(s1, s2);
     assert_eq!(t1, t2);
@@ -881,7 +942,12 @@ async fn irc_phpbb_twitter_instagram_didit_proxy_notion_and_interchange_work() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(p2["status"], "delta");
 
-    let (s, p_bad, _) = post_json(&router, "/api/phpbb/poll", json!({ "token": { "view_id": "phpbb:t-1", "token_cbor_b64": "AAAA" } })).await;
+    let (s, p_bad, _) = post_json(
+        &router,
+        "/api/phpbb/poll",
+        json!({ "token": { "view_id": "phpbb:t-1", "token_cbor_b64": "AAAA" } }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(p_bad["status"], "resync");
 
@@ -936,7 +1002,12 @@ async fn irc_phpbb_twitter_instagram_didit_proxy_notion_and_interchange_work() {
     assert_eq!(h.get(header::X_CONTENT_TYPE_OPTIONS).unwrap(), "nosniff");
     assert_eq!(b, SAMPLE_1X1_PNG);
 
-    let (s, _, _) = post_json(&router, "/api/sticky-didit/expectation", json!({ "id": "e1", "target_count": 2 })).await;
+    let (s, _, _) = post_json(
+        &router,
+        "/api/sticky-didit/expectation",
+        json!({ "id": "e1", "target_count": 2 }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     let rec_payload = json!({ "id": "r1", "expectation_id": "e1", "author": "A", "raw_cbor_b64": BASE64_STD.encode(b"cbor") });
     let (s, _, _) = post_json(
@@ -995,7 +1066,11 @@ async fn irc_phpbb_twitter_instagram_didit_proxy_notion_and_interchange_work() {
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    let (s, _, b) = get_req(&router, "/api/notion/page?id=np-1&actor=bob&server_config=deny").await;
+    let (s, _, b) = get_req(
+        &router,
+        "/api/notion/page?id=np-1&actor=bob&server_config=deny",
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     let np: Value = serde_json::from_slice(&b).unwrap();
     assert_eq!(np["level"], "user");
@@ -1167,7 +1242,10 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     .await;
     assert_eq!(s, StatusCode::OK);
     let d2_nest: Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(d2_nest["transclusions"], json!([{ "state": "unavailable" }]));
+    assert_eq!(
+        d2_nest["transclusions"],
+        json!([{ "state": "unavailable" }])
+    );
 
     let (s, _, _) = post_json(
         &router,
@@ -1186,7 +1264,10 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     let (s, _, b) = get_req(&router, "/api/d2/render?note=dyn-pub-note&viewer=outsider").await;
     assert_eq!(s, StatusCode::OK);
     let d2_dyn_out: Value = serde_json::from_slice(&b).unwrap();
-    assert_eq!(d2_dyn_out["transclusions"], json!([{ "state": "unavailable" }]));
+    assert_eq!(
+        d2_dyn_out["transclusions"],
+        json!([{ "state": "unavailable" }])
+    );
     let (s, _, b) = get_req(&router, "/api/d2/render?note=dyn-pub-note&viewer=dave").await;
     assert_eq!(s, StatusCode::OK);
     let d2_dyn_dave: Value = serde_json::from_slice(&b).unwrap();
@@ -1213,8 +1294,11 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     let (s_unauth, _, b_unauth) =
         get_req(&router, "/api/media/captions/clip-1?viewer=unauthorized").await;
     let (s_out, _, b_out) = get_req(&router, "/api/media/captions/clip-1?viewer=outsider").await;
-    let (s_unk, _, b_unk) =
-        get_req(&router, "/api/media/captions/unknown-clip-999?viewer=outsider").await;
+    let (s_unk, _, b_unk) = get_req(
+        &router,
+        "/api/media/captions/unknown-clip-999?viewer=outsider",
+    )
+    .await;
     assert_eq!(s_unauth, StatusCode::FORBIDDEN);
     assert_eq!(s_out, StatusCode::FORBIDDEN);
     assert_eq!(s_unk, StatusCode::FORBIDDEN);
@@ -1312,7 +1396,12 @@ async fn iter2_integrity_d5_d2_captions_stream_dos_terminal_and_files_regression
     let (scoped_router, _scoped_state_dir) =
         make_router_with_scoped_fs(scoped.path().to_path_buf()).await;
 
-    for bad_path in ["/etc", "/proc/self/environ", "/workspace2", "../../etc/passwd"] {
+    for bad_path in [
+        "/etc",
+        "/proc/self/environ",
+        "/workspace2",
+        "../../etc/passwd",
+    ] {
         let (s, _, b) = get_req(
             &scoped_router,
             &format!("/api/files/list?path={}", urlencoding::encode(bad_path)),
@@ -2003,7 +2092,12 @@ async fn iter2_board_games_freshness_irc_proxy_instagram_and_phpbb_regressions()
 
     let mut bad_front_tok = tok.clone();
     bad_front_tok["frontier"] = json!(0);
-    let (s, r, _) = post_json(&router, "/api/phpbb/poll", json!({ "token": bad_front_tok })).await;
+    let (s, r, _) = post_json(
+        &router,
+        "/api/phpbb/poll",
+        json!({ "token": bad_front_tok }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(r["status"], "resync");
 
@@ -2039,7 +2133,12 @@ async fn iter2_board_games_freshness_irc_proxy_instagram_and_phpbb_regressions()
 
     let mut tw_bad_front = tw_tok.clone();
     tw_bad_front["frontier"] = json!(0);
-    let (s, r, _) = post_json(&router, "/api/twitter/poll", json!({ "token": tw_bad_front })).await;
+    let (s, r, _) = post_json(
+        &router,
+        "/api/twitter/poll",
+        json!({ "token": tw_bad_front }),
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(r["mode"], "full-fallback");
 
@@ -2286,7 +2385,11 @@ async fn iteration3_security_crypto_regressions_h1_to_m3() {
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    let (s, _, b) = get_req(&router, "/api/talk-page/view?object_id=doc-h1&version_id=v1").await;
+    let (s, _, b) = get_req(
+        &router,
+        "/api/talk-page/view?object_id=doc-h1&version_id=v1",
+    )
+    .await;
     assert_eq!(s, StatusCode::OK);
     let view: Value = serde_json::from_slice(&b).unwrap();
     let unredacted = view["posts"]
@@ -2729,14 +2832,24 @@ async fn c4b2_crosspost_digest_live_fingerprints_and_loopback_hardening() {
     let live_ssh_fp = "SHA256:LiveE2eSshHostKeyFingerprint0123456789abcde";
 
     // Seed in-memory TOFU pin without mutating durable journal or overwriting an existing pin.
-    let seq_before = state.default_home.store().unwrap().verify_journal().unwrap();
+    let seq_before = state
+        .default_home
+        .store()
+        .unwrap()
+        .verify_journal()
+        .unwrap();
     state
         .default_home
         .seed_tofu_pin_if_absent("127.0.0.1", 19650, &live_gemini_fp);
     state
         .default_home
         .seed_tofu_pin_if_absent("127.0.0.1", 19650, &rotated_gemini_fp);
-    let seq_after = state.default_home.store().unwrap().verify_journal().unwrap();
+    let seq_after = state
+        .default_home
+        .store()
+        .unwrap()
+        .verify_journal()
+        .unwrap();
     assert_eq!(
         seq_before, seq_after,
         "seed_tofu_pin_if_absent must never write to durable journal"
@@ -2820,7 +2933,11 @@ async fn c4b2_crosspost_digest_live_fingerprints_and_loopback_hardening() {
             json!({ "host": allowed_host }),
         )
         .await;
-        assert_eq!(s, StatusCode::OK, "expected loopback allowed for {allowed_host}");
+        assert_eq!(
+            s,
+            StatusCode::OK,
+            "expected loopback allowed for {allowed_host}"
+        );
         assert_eq!(j["gate"]["loopback"], true);
     }
     for spoofed_host in ["127.evil.com", "127.0.0.1.evil.com", "[::1", "example.com"] {
@@ -2936,7 +3053,10 @@ async fn c4b2_pdf_parse_content_roundtrip_and_escapes() {
     .await;
     assert_eq!(ptj_s, StatusCode::OK);
     assert_eq!(ptj["title"], "Outer (nested) Title");
-    assert_eq!(ptj["text"], "Outer (nested) Title\nKerning Array (ok) \\done");
+    assert_eq!(
+        ptj["text"],
+        "Outer (nested) Title\nKerning Array (ok) \\done"
+    );
 
     // 4. Corrupt PDF still returns 422 corrupt_pdf.
     let (bad_s, bad_j, _) = post_json(
@@ -2956,12 +3076,25 @@ async fn static_roc_web_wasm_allowlist_and_archive_list_symmetry() {
 
     // 1. Allowlisted roc-web-wasm browser host assets return 200 with exact headers
     for (file, expected_ct, needle) in [
-        ("embed.mjs", "text/javascript; charset=utf-8", "registerRocWasmApp"),
-        ("runtime.mjs", "text/javascript; charset=utf-8", "WebWasmApp"),
-        ("renderer.mjs", "text/javascript; charset=utf-8", "renderSurface"),
+        (
+            "embed.mjs",
+            "text/javascript; charset=utf-8",
+            "registerRocWasmApp",
+        ),
+        (
+            "runtime.mjs",
+            "text/javascript; charset=utf-8",
+            "WebWasmApp",
+        ),
+        (
+            "renderer.mjs",
+            "text/javascript; charset=utf-8",
+            "renderSurface",
+        ),
         ("styles.css", "text/css; charset=utf-8", ":root"),
     ] {
-        let (status, headers, body) = get_req(&router, &format!("/static/roc-web-wasm/{file}")).await;
+        let (status, headers, body) =
+            get_req(&router, &format!("/static/roc-web-wasm/{file}")).await;
         assert_eq!(status, StatusCode::OK, "expected 200 for {file}");
         assert_eq!(
             headers
@@ -2990,8 +3123,14 @@ async fn static_roc_web_wasm_allowlist_and_archive_list_symmetry() {
     }
 
     // 2. Non-allowlisted / traversal paths return 404 with nosniff
-    for rejected in ["does-not-exist.mjs", "app.mjs", "index.html", "..%2fCargo.toml"] {
-        let (status, headers, _) = get_req(&router, &format!("/static/roc-web-wasm/{rejected}")).await;
+    for rejected in [
+        "does-not-exist.mjs",
+        "app.mjs",
+        "index.html",
+        "..%2fCargo.toml",
+    ] {
+        let (status, headers, _) =
+            get_req(&router, &format!("/static/roc-web-wasm/{rejected}")).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "expected 404 for {rejected}");
         assert_eq!(
             headers
@@ -3037,9 +3176,6 @@ async fn static_roc_web_wasm_allowlist_and_archive_list_symmetry() {
     .await;
     assert_eq!(read_s, StatusCode::FORBIDDEN);
 }
-
-
-
 
 #[tokio::test]
 async fn d5_labels_drop_line_separators_and_bidi_controls() {

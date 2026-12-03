@@ -764,8 +764,7 @@ impl loadgen::Target<SustainedSession> for SustainedTarget {
                 session.input += 1;
                 let start = Instant::now();
                 let result = self.runtime.block_on(async {
-                    let token =
-                        session.tokens[(input as usize) % session.tokens.len()].clone();
+                    let token = session.tokens[(input as usize) % session.tokens.len()].clone();
                     let event = session
                         .handle
                         .chat(token, format!("sustained {input}"))

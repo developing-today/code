@@ -13902,10 +13902,7 @@ mod schedule_tests {
         // so the URL may be fetched (and captured) afresh.
         let clock: Arc<ManualClock> = Arc::new(ManualClock::new(EPOCH_MS));
         let mut limits = WorldLimits::default();
-        limits.http_fetch_hosts = ["example.com"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        limits.http_fetch_hosts = ["example.com"].into_iter().map(str::to_owned).collect();
         let mut core = WorldCore::new_with_clock("w", limits, clock.clone()).unwrap();
         let with_lifetime = |entry: &str, lifetime: u64| crate::world_caps::HttpFetchSource {
             entry: entry.to_owned(),
@@ -13950,11 +13947,7 @@ mod schedule_tests {
         core.set_http_fetch_sources(Some(vec![with_lifetime("example.com", 30_000)]))
             .unwrap();
         assert!(core.check_http_fetch("https://example.com/a").is_ok());
-        core.record_http_fetch_capture(
-            "https://example.com/a",
-            clock.now_ms(),
-            Some(30_000),
-        );
+        core.record_http_fetch_capture("https://example.com/a", clock.now_ms(), Some(30_000));
         clock.advance(30_001);
         let error = core.check_http_fetch("https://example.com/a").unwrap_err();
         assert!(
@@ -14267,7 +14260,10 @@ mod schedule_tests {
         assert_eq!(restored.core.kv["a"], "1");
         assert!(restored.core.blobs.is_empty());
         assert_eq!(restored.core.http_fetch_captures.len(), 1);
-        assert_eq!(restored.core.http_fetch_captures[0].url, server.url("/hello"));
+        assert_eq!(
+            restored.core.http_fetch_captures[0].url,
+            server.url("/hello")
+        );
     }
 
     /// An actor for `notify` tests, on `http_fetch_actor`'s
@@ -17999,10 +17995,7 @@ mod safety_records_journal_tests {
 
     #[test]
     fn restore_refuses_safety_records_under_an_older_header() {
-        let entries = [
-            header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),
-            report_entry(),
-        ];
+        let entries = [header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE), report_entry()];
         assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
         let entries = [
             header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),

@@ -412,7 +412,7 @@ mod tests {
                 issued_at,
                 expires_at,
                 seq,
-            facts_hash: None,
+                facts_hash: None,
             },
         )
         .unwrap()

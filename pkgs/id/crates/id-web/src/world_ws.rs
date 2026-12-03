@@ -114,8 +114,7 @@ pub fn world_http_routes() -> axum::Router<WorldWebState> {
         )
         .route(
             "/id/session/{id}",
-            axum::routing::post(https_session_post_handler)
-                .delete(https_session_delete_handler),
+            axum::routing::post(https_session_post_handler).delete(https_session_delete_handler),
         )
         .route(
             "/id/session/{id}/stream",
@@ -718,20 +717,13 @@ async fn handler(State(state): State<WorldWebState>, ws: WebSocketUpgrade) -> Re
 /// by the path — only by the session's own rules.
 const WS_PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
-async fn run_ws_session(
-    hub: &WorldHub,
-    socket: WebSocket,
-    ping_interval: std::time::Duration,
-) {
+async fn run_ws_session(hub: &WorldHub, socket: WebSocket, ping_interval: std::time::Duration) {
     let (sender, receiver) = socket.split();
     let mut io = WsIo {
         sender,
         receiver,
         pending: std::collections::VecDeque::new(),
-        ping: tokio::time::interval_at(
-            tokio::time::Instant::now() + ping_interval,
-            ping_interval,
-        ),
+        ping: tokio::time::interval_at(tokio::time::Instant::now() + ping_interval, ping_interval),
         awaiting_pong: false,
     };
     run_session(hub, &mut io).await;
@@ -2101,7 +2093,10 @@ mod tests {
         let world = lobby();
         let router = app(Some(world.clone()), Some("admin"));
         let (_, capability) = world
-            .issue("https-guest".to_owned(), id_worlds::world::WorldScopes::GUEST)
+            .issue(
+                "https-guest".to_owned(),
+                id_worlds::world::WorldScopes::GUEST,
+            )
             .await
             .unwrap();
 
@@ -2117,7 +2112,9 @@ mod tests {
         .await;
         let frames = joined["frames"].as_array().unwrap();
         assert!(
-            frames.iter().any(|frame| frame.as_str().is_some_and(|f| f.contains("\"snapshot\""))),
+            frames
+                .iter()
+                .any(|frame| frame.as_str().is_some_and(|f| f.contains("\"snapshot\""))),
             "join must answer a snapshot: {joined}"
         );
         assert_eq!(joined["ended"], false);
@@ -2142,7 +2139,8 @@ mod tests {
         );
 
         // The SSE stream replays the session's frames with ids.
-        let replayed = collect_sse(get_stream(&router, "held.test", None).await, "hello-held").await;
+        let replayed =
+            collect_sse(get_stream(&router, "held.test", None).await, "hello-held").await;
         assert!(replayed.contains("id:"), "SSE events carry ids: {replayed}");
         let last_id: u64 = replayed
             .lines()
@@ -2160,8 +2158,11 @@ mod tests {
             Body::from(chat2),
         )
         .await;
-        let resumed =
-            collect_sse(get_stream(&router, "held.test", Some(last_id)).await, "second-held").await;
+        let resumed = collect_sse(
+            get_stream(&router, "held.test", Some(last_id)).await,
+            "second-held",
+        )
+        .await;
         assert!(
             !resumed.contains("hello-held"),
             "resume must not replay frames at or before Last-Event-ID: {resumed}"
@@ -2219,7 +2220,10 @@ mod tests {
         let world = lobby();
         let router = app(Some(world.clone()), Some("admin"));
         let (_, capability) = world
-            .issue("bulk-guest".to_owned(), id_worlds::world::WorldScopes::GUEST)
+            .issue(
+                "bulk-guest".to_owned(),
+                id_worlds::world::WorldScopes::GUEST,
+            )
             .await
             .unwrap();
         post_session(
@@ -2453,10 +2457,7 @@ mod tests {
                 // Server keepalive (#18620): answer the ping and keep
                 // waiting for a world frame.
                 Ok(ClientMessage::Ping(payload)) => {
-                    client
-                        .send(ClientMessage::Pong(payload))
-                        .await
-                        .unwrap();
+                    client.send(ClientMessage::Pong(payload)).await.unwrap();
                 }
                 Ok(ClientMessage::Pong(_)) => {}
                 Ok(other) => panic!("unexpected frame: {other:?}"),
@@ -3275,7 +3276,10 @@ mod tests {
         let documented: std::collections::BTreeSet<&str> =
             paths.keys().map(String::as_str).collect();
         let wanted: std::collections::BTreeSet<&str> = expected.keys().copied().collect();
-        assert_eq!(documented, wanted, "openapi paths drifted from the route inventory");
+        assert_eq!(
+            documented, wanted,
+            "openapi paths drifted from the route inventory"
+        );
         for (path, methods) in &expected {
             let item = paths[*path].as_object().expect("path item object");
             let documented_methods: std::collections::BTreeSet<&str> =

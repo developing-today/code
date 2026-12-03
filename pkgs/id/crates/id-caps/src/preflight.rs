@@ -91,11 +91,7 @@ impl From<&PlatformDeclaration> for OfferedSide {
     /// the mapping by hand.
     fn from(declaration: &PlatformDeclaration) -> Self {
         Self {
-            capabilities: declaration
-                .offered_capabilities
-                .iter()
-                .cloned()
-                .collect(),
+            capabilities: declaration.offered_capabilities.iter().cloned().collect(),
             components: declaration.components.iter().cloned().collect(),
         }
     }
@@ -178,9 +174,7 @@ impl PreflightReport {
 
     /// The blocking disagreements only.
     pub fn blocking(&self) -> impl Iterator<Item = &Disagreement> {
-        self.disagreements
-            .iter()
-            .filter(|d| d.kind.is_blocking())
+        self.disagreements.iter().filter(|d| d.kind.is_blocking())
     }
 }
 
@@ -385,11 +379,19 @@ mod tests {
         let offered = OfferedSide::from(&declaration);
         assert_eq!(
             offered.capabilities,
-            declaration.offered_capabilities.iter().cloned().collect::<BTreeSet<_>>()
+            declaration
+                .offered_capabilities
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>()
         );
         assert_eq!(
             offered.components,
-            declaration.components.iter().cloned().collect::<BTreeSet<_>>()
+            declaration
+                .components
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>()
         );
     }
 
@@ -511,11 +513,7 @@ mod tests {
                     );
                     let disagreement = &report.disagreements[0];
                     assert_eq!(disagreement.subject, capability, "{app}");
-                    assert_eq!(
-                        disagreement.kind,
-                        DisagreementKind::NotOffered,
-                        "{app}"
-                    );
+                    assert_eq!(disagreement.kind, DisagreementKind::NotOffered, "{app}");
                     assert_eq!(disagreement.present_on, Some(Side::Scanned), "{app}");
                 }
             }

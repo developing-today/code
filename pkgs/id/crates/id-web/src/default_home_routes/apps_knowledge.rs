@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::{PoisonError, RwLock};
 
-use axum::{Json, Router};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
+use axum::{Json, Router};
 use id_core::graph::link_display::{GraphData, LinkData, ObjectData, Readers};
 use id_store::note_checkpoints::NoteRole;
 use serde::Deserialize;
@@ -664,13 +664,19 @@ pub(crate) fn router() -> Router<AppState> {
             get(api_core_graph_object_get).post(api_core_graph_object_post),
         )
         .route("/api/core-graph/edit", post(api_core_graph_edit))
-        .route("/api/core-graph/collection", post(api_core_graph_collection))
+        .route(
+            "/api/core-graph/collection",
+            post(api_core_graph_collection),
+        )
         .route(
             "/api/core-graph/collection/add",
             post(api_core_graph_collection_add),
         )
         .route("/api/core-graph/direct", get(api_core_graph_direct))
-        .route("/api/core-graph/transclude", post(api_core_graph_transclude))
+        .route(
+            "/api/core-graph/transclude",
+            post(api_core_graph_transclude),
+        )
         // Interchange
         .route("/api/interchange/export", post(api_interchange_export))
         .route("/api/interchange/import", post(api_interchange_import))
@@ -951,7 +957,10 @@ pub(crate) fn parse_obsidian_markdown(content: &str) -> (Value, Vec<String>, Vec
     let mut nodes: Vec<Value> = Vec::new();
     let mut idx = 0usize;
 
-    if lines.first().is_some_and(|l| l.trim_end_matches('\r') == "---") {
+    if lines
+        .first()
+        .is_some_and(|l| l.trim_end_matches('\r') == "---")
+    {
         let closing = lines
             .iter()
             .enumerate()
@@ -1391,8 +1400,7 @@ async fn api_core_graph_object_post(
     let existing = cg.objects.get(&req.id).cloned();
     if let Some(ref existing) = existing {
         let caller = req.actor.as_deref().unwrap_or("outsider");
-        let is_manager =
-            existing.owner == caller || existing.managers.iter().any(|m| m == caller);
+        let is_manager = existing.owner == caller || existing.managers.iter().any(|m| m == caller);
         if !can_write_cg_object(existing, caller) {
             return json_nosniff(
                 StatusCode::FORBIDDEN,
@@ -1519,10 +1527,7 @@ async fn api_core_graph_object_get(
     let id = query.id.unwrap_or_else(|| "doc-1".to_owned());
     let viewer = query.viewer.as_deref().unwrap_or("outsider");
     let kn = &state.default_home.routes_state().knowledge;
-    let cg = kn
-        .core_graph
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
     let Some(doc) = cg.objects.get(&id) else {
         return json_nosniff(
             StatusCode::FORBIDDEN,
@@ -1730,10 +1735,7 @@ async fn api_core_graph_direct(
     // A7: `grant_id` is ALWAYS ignored outside embed slots.
     let viewer = query.viewer.as_deref().unwrap_or("outsider");
     let kn = &state.default_home.routes_state().knowledge;
-    let cg = kn
-        .core_graph
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
     let Some(obj) = cg.objects.get(&query.id) else {
         return json_nosniff(
             StatusCode::FORBIDDEN,
@@ -1886,10 +1888,7 @@ async fn api_core_graph_transclude(
     let source_id = req.source_id.as_deref().unwrap_or("pub-post");
     let now = req.now.unwrap_or(1_700_000_000);
     let kn = &state.default_home.routes_state().knowledge;
-    let cg = kn
-        .core_graph
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
 
     let Some(source) = cg.objects.get(source_id) else {
         return json_nosniff(
@@ -2049,7 +2048,6 @@ async fn api_core_graph_transclude(
 // Interchange Export & Fail-Closed Native Export (`/api/interchange/*`)
 // =============================================================================
 
-
 #[derive(Debug, Deserialize)]
 struct InterchangeExportReq {
     actor: Option<String>,
@@ -2107,16 +2105,16 @@ async fn api_interchange_export(
 
             file_writes.push((filename.clone(), md.into_bytes()));
 
-            let attachment_rel: Option<String> =
-                if let Some((att_name, att_body)) = &obj.attachment {
-                    let prefix = &sha256_hex(att_body.as_bytes())[..12];
-                    let att_file = format!("{prefix}-{att_name}");
-                    let rel = format!("_attachments/{att_file}");
-                    att_writes.push((att_file, att_body.as_bytes().to_vec()));
-                    Some(rel)
-                } else {
-                    None
-                };
+            let attachment_rel: Option<String> = if let Some((att_name, att_body)) = &obj.attachment
+            {
+                let prefix = &sha256_hex(att_body.as_bytes())[..12];
+                let att_file = format!("{prefix}-{att_name}");
+                let rel = format!("_attachments/{att_file}");
+                att_writes.push((att_file, att_body.as_bytes().to_vec()));
+                Some(rel)
+            } else {
+                None
+            };
 
             mapping_ledger.insert(obj.id.clone(), filename.clone());
             exported.push(json!({
@@ -2159,7 +2157,9 @@ async fn api_interchange_import(Json(req): Json<InterchangeImportReq>) -> Respon
     };
     let manifest_raw = match read_confined_regular_file(&in_dir, "manifest.json") {
         Ok(raw) => raw,
-        Err("invalid_entry_path") => return err_resp(StatusCode::BAD_REQUEST, "invalid_entry_path"),
+        Err("invalid_entry_path") => {
+            return err_resp(StatusCode::BAD_REQUEST, "invalid_entry_path");
+        }
         Err(_) => return err_resp(StatusCode::BAD_REQUEST, "missing_manifest"),
     };
     let Ok(manifest) = serde_json::from_str::<Value>(&manifest_raw) else {

@@ -148,7 +148,9 @@ impl FirmwareDevice {
         capacity: usize,
     ) -> Result<Self> {
         ensure!(capacity > 0, "journal capacity must be non-zero");
-        Ok(Self::build(device_id, prefix, manifest, credential, capacity))
+        Ok(Self::build(
+            device_id, prefix, manifest, credential, capacity,
+        ))
     }
 
     fn record(&mut self, event: String) -> Result<()> {
@@ -157,10 +159,7 @@ impl FirmwareDevice {
             .checked_add(1)
             .context("journal sequence exhausted")?;
         if self.journal.len() == self.journal_capacity {
-            let _dropped = self
-                .journal
-                .pop_front()
-                .context("journal queue diverged")?;
+            let _dropped = self.journal.pop_front().context("journal queue diverged")?;
             let dropped_sequence = self
                 .journal_sequences
                 .pop_front()
@@ -189,10 +188,7 @@ impl FirmwareDevice {
     /// # Errors
     ///
     /// Propagates broker failures; failed attempts drive the backoff.
-    pub fn connect(
-        &mut self,
-        broker: &mut FakeBroker,
-    ) -> std::result::Result<(), BrokerError> {
+    pub fn connect(&mut self, broker: &mut FakeBroker) -> std::result::Result<(), BrokerError> {
         self.last_reconnect_gap = None;
         match broker.connect(&self.credential) {
             Ok(()) => {
