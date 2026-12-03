@@ -283,12 +283,7 @@ fn fold_remote_notes(
     }
 }
 
-/// The event store, the key the node signs its events with, and its local admission pipeline.
-///
-/// The store is held through the shared handle ([`SharedEventStore`]):
-/// clones handed out by [`LocalEvents::shared_store`] read and ingest
-/// the same store, which is the only store this node opens — the store
-/// directory admits one opener, so a second seam cannot open its own.
+/// The local producer's durable admission pipeline and its bound identity context.
 struct LocalProducerAdmission {
     events: EventsAdmission,
     context: AdmissionContext,
@@ -373,6 +368,12 @@ impl LocalProducerAdmission {
     }
 }
 
+/// The event store and the key the node signs its events with.
+///
+/// The store is held through the shared handle ([`SharedEventStore`]):
+/// clones handed out by [`LocalEvents::shared_store`] read and ingest
+/// the same store, which is the only store this node opens — the store
+/// directory admits one opener, so a second seam cannot open its own.
 #[derive(Debug)]
 pub struct LocalEvents {
     store: SharedEventStore<EventStore>,
