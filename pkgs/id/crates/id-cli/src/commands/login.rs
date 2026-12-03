@@ -8,15 +8,18 @@
 use anyhow::{Context as _, Result, anyhow, bail};
 use ed25519_dalek::SigningKey;
 use id_core::hex::hex_encode;
+use id_core::key_envelope::MIN_PASSPHRASE_BYTES;
 use id_core::login_binding::{
     AuthAccount, BindingAuthority, Challenge, ChallengePurpose, StoredBinding, VerifiedChallenge,
 };
+use id_core::opaque_login::{OFFLINE_GUESSING_DISCLOSURE, client_registration_start};
 use id_store::LoginHttpClient;
 use id_store::login_authorizer::{LoginRequest, LoginResponse};
 use id_store::store::load_or_create_keypair;
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
-use crate::cli::login::{LoginBindingArgs, LoginCommand};
+use crate::cli::login::{LoginBindingArgs, LoginCommand, LoginRegisterArgs};
 use crate::{CLIENT_KEY_FILE, KEY_FILE};
 
 /// Run an `id login` command.
@@ -44,7 +47,127 @@ pub async fn cmd_login(command: LoginCommand, json: bool) -> Result<()> {
             println!("{}", render_verified(&verified, json));
             Ok(())
         }
+        LoginCommand::Register(args) => {
+            let path = if args.client {
+                CLIENT_KEY_FILE
+            } else {
+                KEY_FILE
+            };
+            let secret = load_or_create_keypair(path).await?;
+            let key = SigningKey::from_bytes(&secret.to_bytes());
+            eprintln!("{OFFLINE_GUESSING_DISCLOSURE}");
+            let password = prompt_new_password()?;
+            let replaced = register(&args, password.as_bytes(), key).await?;
+            let account = format!("opaque:{}", args.opaque);
+            if json {
+                println!("{}", json!({ "account": account, "replaced": replaced }));
+            } else if replaced {
+                println!("password replaced account={account}");
+            } else {
+                println!("registered account={account}");
+            }
+            Ok(())
+        }
     }
+}
+
+/// Ask for a new password twice on the terminal.
+fn prompt_new_password() -> Result<Zeroizing<String>> {
+    let password = Zeroizing::new(rpassword::prompt_password("Login password: ")?);
+    if password.len() < MIN_PASSPHRASE_BYTES {
+        bail!("password must be at least {MIN_PASSPHRASE_BYTES} bytes");
+    }
+    let confirmation = Zeroizing::new(rpassword::prompt_password("Confirm password: ")?);
+    if password.as_bytes() != confirmation.as_bytes() {
+        bail!("passwords do not match");
+    }
+    Ok(password)
+}
+
+/// Register `password` for the OPAQUE account and upload `key`, wrapped
+/// under the registration's export key. Returns whether an existing
+/// password was replaced.
+///
+/// An account bound to `key` needs a password-replacement challenge
+/// signed by `key`; it is asked for, checked against `--audience` and
+/// signed first. An account bound to another key is refused before
+/// anything is sent.
+///
+/// # Errors
+///
+/// A bad account or server, a bound account without `--audience` or
+/// bound to another key, a challenge that fails [`check_challenge`], or
+/// a failed request (the server refuses to replace an unbound
+/// account's password without a signed challenge).
+pub async fn register(args: &LoginRegisterArgs, password: &[u8], key: SigningKey) -> Result<bool> {
+    let account = AuthAccount::opaque(&args.opaque).map_err(|err| anyhow!("--opaque: {err}"))?;
+    let server = args.server.clone();
+    let audience = args.audience.clone();
+    let password = Zeroizing::new(password.to_vec());
+    tokio::task::spawn_blocking(move || {
+        let client = LoginHttpClient::new(&server)?;
+        let LoginResponse::CurrentBinding(binding) = client.call(&LoginRequest::Read {
+            account: account.clone(),
+        })?
+        else {
+            bail!("login server answered a binding read with another response");
+        };
+        let authority = match binding {
+            None => None,
+            Some(binding) => {
+                if binding.statement.id_public_key != key.verifying_key().to_bytes() {
+                    bail!("this account is bound to another ID key");
+                }
+                let Some(audience) = audience else {
+                    bail!(
+                        "this account is bound; pass --audience to sign the \
+                         password-replacement challenge"
+                    );
+                };
+                let purpose = ChallengePurpose::PasswordReplacement;
+                let LoginResponse::Challenge(challenge) =
+                    client.call(&LoginRequest::IssueChallenge {
+                        account: account.clone(),
+                        purpose: purpose.clone(),
+                    })?
+                else {
+                    bail!("login server answered a challenge request with another response");
+                };
+                check_challenge(&challenge, &account, &audience, &purpose)?;
+                Some(
+                    challenge
+                        .sign(&key)
+                        .map_err(|err| anyhow!("could not sign the challenge: {err}"))?,
+                )
+            }
+        };
+        let replaced = authority.is_some();
+        let (request, pending) = client_registration_start(&password)
+            .map_err(|err| anyhow!("could not start the OPAQUE registration: {err}"))?;
+        let LoginResponse::OpaqueRegistrationResponse(response) =
+            client.call(&LoginRequest::OpaqueRegistrationStart {
+                account: account.clone(),
+                request,
+            })?
+        else {
+            bail!("login server answered a registration start with another response");
+        };
+        let upload = pending
+            .finish(&password, &response, &key)
+            .map_err(|err| anyhow!("could not finish the OPAQUE registration: {err}"))?;
+        let LoginResponse::OpaqueRegistered =
+            client.call(&LoginRequest::OpaqueRegistrationFinish {
+                account,
+                upload,
+                authority,
+            })?
+        else {
+            bail!("login server answered a registration finish with another response");
+        };
+        Ok(replaced)
+    })
+    .await
+    .context("login request task failed")?
 }
 
 /// The login account the arguments name.
@@ -109,7 +232,12 @@ pub async fn prove(
         else {
             bail!("login server answered a challenge request with another response");
         };
-        check_challenge(&challenge, &account, &audience)?;
+        check_challenge(
+            &challenge,
+            &account,
+            &audience,
+            &ChallengePurpose::LoginAcceptance,
+        )?;
         let response = challenge
             .sign(&key)
             .map_err(|err| anyhow!("could not sign the challenge: {err}"))?;
@@ -130,17 +258,23 @@ pub async fn prove(
     .context("login request task failed")?
 }
 
-/// Refuse to sign anything but a login challenge for `account` at `audience`.
+/// Refuse to sign anything but a `purpose` challenge for `account` at `audience`.
 ///
 /// A server could otherwise pass on a challenge another relying party
-/// issued, or one that enrols a device or replaces a password.
+/// issued, or one that authorises more than the user asked for (a
+/// device enrolment or a password replacement for a login).
 ///
 /// # Errors
 ///
 /// The challenge's purpose, account or audience is not the expected one.
-pub fn check_challenge(challenge: &Challenge, account: &AuthAccount, audience: &str) -> Result<()> {
-    if challenge.purpose != ChallengePurpose::LoginAcceptance {
-        bail!("refusing to sign: the server sent a challenge that is not a login challenge");
+pub fn check_challenge(
+    challenge: &Challenge,
+    account: &AuthAccount,
+    audience: &str,
+    purpose: &ChallengePurpose,
+) -> Result<()> {
+    if &challenge.purpose != purpose {
+        bail!("refusing to sign: the server sent a challenge for another purpose");
     }
     if &challenge.account != account {
         bail!("refusing to sign: the server sent a challenge for another account");
@@ -236,9 +370,11 @@ mod tests {
     use id_core::login_binding::{
         AuthenticatedAccount, BindingStatement, CustodyProfile, NoRecoveryThreshold, SignedBinding,
     };
+    use id_core::opaque_login::{OpaqueServer, client_login_start};
     use id_store::login_authorizer::{LoginAuthorizer, LoginRoute};
     use id_store::login_binding::LoginBindingStore;
     use id_store::login_wire::{CONTENT_TYPE, encode_response, serve};
+    use id_store::opaque_accounts::OpaqueAccountStore;
 
     use super::*;
 
@@ -428,9 +564,10 @@ mod tests {
         let alice = AuthAccount::opaque("alice").unwrap();
         let bob = AuthAccount::opaque("bob").unwrap();
         let challenge = login_challenge(&alice, "id-login");
-        assert!(check_challenge(&challenge, &alice, "id-login").is_ok());
-        assert!(check_challenge(&challenge, &bob, "id-login").is_err());
-        assert!(check_challenge(&challenge, &alice, "elsewhere").is_err());
+        let login = ChallengePurpose::LoginAcceptance;
+        assert!(check_challenge(&challenge, &alice, "id-login", &login).is_ok());
+        assert!(check_challenge(&challenge, &bob, "id-login", &login).is_err());
+        assert!(check_challenge(&challenge, &alice, "elsewhere", &login).is_err());
         for purpose in [
             ChallengePurpose::PasswordReplacement,
             ChallengePurpose::DeviceEnrolment {
@@ -442,7 +579,8 @@ mod tests {
                 purpose,
                 ..challenge.clone()
             };
-            assert!(check_challenge(&other, &alice, "id-login").is_err());
+            assert!(check_challenge(&other, &alice, "id-login", &login).is_err());
+            assert!(check_challenge(&other, &alice, "id-login", &other.purpose).is_ok());
         }
     }
 
@@ -467,32 +605,48 @@ mod tests {
         assert_eq!(parsed["expires_at"], NOW + 300);
     }
 
-    /// A loopback authorizer for `audience` with `alice` bound to the
-    /// key from seed `[9; 32]`, served the way the mounted router does.
-    fn bound_server(directory: &tempfile::TempDir, audience: &str) -> (String, Seen) {
+    /// The routes the test server answers, as the mounted router does.
+    const ROUTES: [LoginRoute; 7] = [
+        LoginRoute::ReadBinding,
+        LoginRoute::IssueChallenge,
+        LoginRoute::VerifyChallenge,
+        LoginRoute::OpaqueRegistrationStart,
+        LoginRoute::OpaqueRegistrationFinish,
+        LoginRoute::OpaqueLoginStart,
+        LoginRoute::OpaqueLoginFinish,
+    ];
+
+    /// A loopback authorizer for `audience` that takes OPAQUE logins,
+    /// with `alice` bound to the key from seed `[9; 32]` when `bound`.
+    fn login_server(directory: &tempfile::TempDir, audience: &str, bound: bool) -> (String, Seen) {
         let database =
             std::sync::Arc::new(redb::Database::create(directory.path().join("id.redb")).unwrap());
-        let seed = LoginBindingStore::new(std::sync::Arc::clone(&database)).unwrap();
-        let alice = AuthAccount::opaque("alice").unwrap();
-        let key = SigningKey::from_bytes(&[9; 32]);
-        let statement = BindingStatement {
-            id_public_key: key.verifying_key().to_bytes(),
-            account: alice.clone(),
-            custody: CustodyProfile::UserHeld,
-            recovery_commitment: [4; 32],
-            generation: 1,
-            prev: None,
-        };
-        seed.enrol(
-            &AuthenticatedAccount::from_verified_login(alice),
-            SignedBinding::enrol(statement, &key).unwrap(),
-            &NoRecoveryThreshold,
-        )
-        .unwrap();
-        let authorizer =
-            LoginAuthorizer::new(LoginBindingStore::new(database).unwrap(), audience, 300).unwrap();
+        if bound {
+            let seed = LoginBindingStore::new(std::sync::Arc::clone(&database)).unwrap();
+            let alice = AuthAccount::opaque("alice").unwrap();
+            let key = SigningKey::from_bytes(&[9; 32]);
+            let statement = BindingStatement {
+                id_public_key: key.verifying_key().to_bytes(),
+                account: alice.clone(),
+                custody: CustodyProfile::UserHeld,
+                recovery_commitment: [4; 32],
+                generation: 1,
+                prev: None,
+            };
+            seed.enrol(
+                &AuthenticatedAccount::from_verified_login(alice),
+                SignedBinding::enrol(statement, &key).unwrap(),
+                &NoRecoveryThreshold,
+            )
+            .unwrap();
+        }
+        let store = LoginBindingStore::new(std::sync::Arc::clone(&database)).unwrap();
+        let accounts = OpaqueAccountStore::new(database).unwrap();
+        let authorizer = LoginAuthorizer::new(store, audience, 300)
+            .unwrap()
+            .with_opaque(OpaqueServer::generate(), accounts);
         answering(move |line, body| {
-            let route = [LoginRoute::IssueChallenge, LoginRoute::VerifyChallenge]
+            let route = ROUTES
                 .into_iter()
                 .find(|route| line == format!("{} {} HTTP/1.1", route.method(), route.path()));
             match route.map(|route| serve(&authorizer, route, body, NOW)) {
@@ -501,6 +655,142 @@ mod tests {
                 None => (404, Vec::new()),
             }
         })
+    }
+
+    fn bound_server(directory: &tempfile::TempDir, audience: &str) -> (String, Seen) {
+        login_server(directory, audience, true)
+    }
+
+    fn register_args(server: &str, audience: Option<&str>) -> LoginRegisterArgs {
+        LoginRegisterArgs {
+            server: server.to_owned(),
+            opaque: "alice".to_owned(),
+            audience: audience.map(str::to_owned),
+            client: false,
+        }
+    }
+
+    /// Log in with OPAQUE directly and open the wrapped key the server
+    /// stored: it must be the key that registered.
+    fn stored_key(base: &str, password: &[u8]) -> SigningKey {
+        let client = LoginHttpClient::new(base).unwrap();
+        let account = AuthAccount::opaque("alice").unwrap();
+        let (request, pending) = client_login_start(password).unwrap();
+        let LoginResponse::OpaqueLoginStarted { handle, response } = client
+            .call(&LoginRequest::OpaqueLoginStart { account, request })
+            .unwrap()
+        else {
+            panic!("not a login start");
+        };
+        let (finalization, unwrapper) = pending.finish(password, &response).unwrap();
+        let LoginResponse::OpaqueLoggedIn { wrapped_id_key, .. } = client
+            .call(&LoginRequest::OpaqueLoginFinish {
+                handle,
+                finalization,
+            })
+            .unwrap()
+        else {
+            panic!("not a login finish");
+        };
+        unwrapper.unwrap_id_key(&wrapped_id_key).unwrap()
+    }
+
+    #[tokio::test]
+    async fn registration_uploads_the_wrapped_local_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let (base, seen) = login_server(&directory, "id-login", false);
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let password = b"correct horse battery";
+        let replaced = register(&register_args(&base, None), password, key.clone())
+            .await
+            .unwrap();
+        assert!(!replaced);
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            [
+                "GET /login/bindings HTTP/1.1",
+                "POST /login/opaque/register/start HTTP/1.1",
+                "POST /login/opaque/register/finish HTTP/1.1",
+            ]
+        );
+        let base = base.clone();
+        let opened = tokio::task::spawn_blocking(move || stored_key(&base, password))
+            .await
+            .unwrap();
+        assert_eq!(opened.to_bytes(), key.to_bytes());
+    }
+
+    #[tokio::test]
+    async fn an_unbound_record_is_not_overwritten_without_a_signature() {
+        let directory = tempfile::tempdir().unwrap();
+        let (base, _) = login_server(&directory, "id-login", false);
+        let key = SigningKey::from_bytes(&[9; 32]);
+        register(&register_args(&base, None), b"first password", key.clone())
+            .await
+            .unwrap();
+        assert!(
+            register(&register_args(&base, None), b"second password", key)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bound_account_changes_its_password_with_the_bound_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let (base, seen) = bound_server(&directory, "id-login");
+        let key = SigningKey::from_bytes(&[9; 32]);
+
+        // Without an audience nothing is signed or registered.
+        assert!(
+            register(&register_args(&base, None), b"new password!", key.clone())
+                .await
+                .is_err()
+        );
+        // A challenge for another audience is never signed.
+        assert!(
+            register(
+                &register_args(&base, Some("elsewhere")),
+                b"new password!",
+                key.clone()
+            )
+            .await
+            .is_err()
+        );
+        // Another key is refused before anything is sent.
+        let other = SigningKey::from_bytes(&[8; 32]);
+        assert!(
+            register(
+                &register_args(&base, Some("id-login")),
+                b"new password!",
+                other
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            [
+                "GET /login/bindings HTTP/1.1",
+                "GET /login/bindings HTTP/1.1",
+                "POST /login/challenges HTTP/1.1",
+                "GET /login/bindings HTTP/1.1",
+            ]
+        );
+
+        let replaced = register(
+            &register_args(&base, Some("id-login")),
+            b"new password!",
+            key.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(replaced);
+        let base = base.clone();
+        let opened = tokio::task::spawn_blocking(move || stored_key(&base, b"new password!"))
+            .await
+            .unwrap();
+        assert_eq!(opened.to_bytes(), key.to_bytes());
     }
 
     #[tokio::test]
