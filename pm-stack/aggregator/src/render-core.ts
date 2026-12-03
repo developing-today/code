@@ -1,6 +1,7 @@
 // render.ts split (#13051): shared primitives: escaping/formatting, page layout and nav, comment and action forms, session helpers, coverage strip, item briefs.
 // render.ts re-exports every public name from here; callers keep importing "./render.ts".
 
+import { esc } from "./esc.ts";
 import { executionStrip } from "./derive.ts";
 import { latestInFamily, newClientToken, type DashAction } from "./actions.ts";
 import { cardState, pendingVerb, type CardState } from "./card-state.ts";
@@ -38,14 +39,7 @@ import type { ItemBrief } from "./brief.ts";
 import type { AuthorIdentity } from "./registry.ts";
 import type { SearchResult } from "./search-view.ts";
 
-export function esc(s: unknown): string {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
+export { esc };
 
 export function fmtDate(iso: string | null | undefined): string {
   if (!iso) return "—";

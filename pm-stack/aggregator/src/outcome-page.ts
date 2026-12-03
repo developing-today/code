@@ -1,3 +1,4 @@
+import { esc } from "./esc.ts";
 import type { OutcomeView } from "./outcome-view.ts";
 import type { OutcomeQualityLink, OutcomeQualityLinkKind } from "./outcome-quality-links.ts";
 
@@ -16,13 +17,6 @@ import type { OutcomeQualityLink, OutcomeQualityLinkKind } from "./outcome-quali
  *  this module at all (the route fails closed with the API's
  *  error, like the JSON twin). */
 
-const esc = (value: unknown): string =>
-  String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 
 const KIND_LABEL: Record<OutcomeQualityLinkKind, string> = {
   "pr-reverted-by": "PR reverted by",
