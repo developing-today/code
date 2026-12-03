@@ -15,7 +15,7 @@ adds its section (or extends it) without rewording settled sections.
 | 2. GitHub — all orgs/repos                                                                   | item 2                                                                   | S2                          | LANDED here                  |
 | 3. Muse conversations + data                                                                 | item 3                                                                   | S3 (this slice, task 22931) | LANDED here                  |
 | 4. OpenCode sessions + data (incl. thinking-traces decision)                                 | item 4                                                                   | S4 (lane 7)                 | LANDED here                  |
-| 5. ID objects                                                                                | item 5                                                                   | S5                          | PLACEHOLDER — not this slice |
+| 5. ID objects                                                                                | item 5                                                                   | S5 (lane 7)                 | LANDED here                  |
 | 6. Inventory-pass extras (notes/zettel, Reports Space, ask-ledger, quota/burn, laptop state) | item 6                                                                   | S6                          | PLACEHOLDER — not this slice |
 | 7. Continuous-update design + connector filings index                                        | acceptance items 2–3                                                     | S7                          | PLACEHOLDER — not this slice |
 
@@ -525,10 +525,91 @@ volume, value and classification. Measured on the 7-day window above
 
 ### Group 5 — ID objects (S5)
 
-Owner: S5. Scope per #9097 item 5 + #6062 publication line: laptop redb, Turso
-ID DBs, hosted stores as they arrive — into Atlas (reverse of the designed
-Atlas→ID #6062/#11182–#11186 direction). End state per #9109 Part C:
-automatic vectorization (Snowflake + second embedder) feeding ID search.
+Verified 2026-12-03 against `origin/main` in developing-today/code and
+by unprivileged reads on the laptop (S5 slice, lane 7). No slice edits
+outside this section. Scope per #9097 item 5: ID objects _into_ Atlas.
+That is the reverse of the designed Atlas-to-ID publication line
+(#6062, projectors #11182 to #11186). The end state in #9109 Part C
+(automatic vectorization feeding ID's own search) is ID-side work and
+is not this connector.
+
+#### 5a. Native node stores (redb + iroh blobs)
+
+- **Store:** an `id serve` node keeps its state in its working
+  directory: `events.redb` (the signed event log,
+  `pkgs/id/crates/id-store/src/event_types.rs`), `.identity.redb`
+  (identity registry, `id-cli` `serve.rs`), `.default-home.redb`
+  (default home store, `id-store/src/default_home_store.rs`) and the
+  iroh blob store (`.iroh-store`, `.iroh-meta`). The laptop runs one
+  such node: `id-primary.service`, from the NixOS module
+  `pkgs/id/nix/id-module.nix` (`DynamicUser`, `StateDirectory`
+  `id-primary`), started 2026-12-02 17:32 CST with `--web --world`.
+  Its state lives in `/var/lib/private/id-primary`.
+- **Fresh volume:** **UNVERIFIED in this slice.** The state directory
+  belongs to the service's dynamic user and is readable only with root,
+  which this lane does not use. Recount on the laptop, as root:
+  `du -sh /var/lib/private/id-primary; ls -la /var/lib/private/id-primary`
+  with `measured_at`, then the event count from the store's own chain
+  rows (below).
+- **Other node directories:** `~/id-demo-data` (844 KB, last written
+  2026-10-29) is a demo node with `.identity.redb`, an `events/`
+  directory and `groups.jsonl`. It is test data with no corpus value;
+  a recount lists it and nothing ingests it. Scratch probe
+  directories under `~/tmp` hold only keys and locks.
+- **Connector:** **none.** Atlas has only the opposite direction
+  (`atlas-core/src/id_projection.rs`, #11183).
+- **Decided mechanism (S5 decides here): tail the event log, not a
+  file sweep.** The event store is already an append-only change feed:
+  every author has a chain row (next sequence number and head hash),
+  `EventStore::chains()` lists them, and
+  `EventStore::event(author, seq)` reads one event. The connector
+  keeps one cursor per author
+  (the last sequence it staged) and reads forward from it, so each run
+  is incremental by construction and replay-safe by event hash. It
+  opens the store read-only on a schedule, or reads through the node's
+  own API once one serves ranges, because the running service holds
+  the redb file open. `prune_behind_cut` can drop events behind a
+  cut: a cursor older than the cut records the gap as a gap and never
+  invents the missing events. Blob bytes are staged only when an event
+  references them and they pass the usefulness filter; the blob store
+  is never swept on its own.
+- **What may be staged (the gate on this source):** ID objects belong
+  to their authors and groups, and Atlas is an internal corpus. So the
+  connector stages only events authored by Drew's own identities, plus
+  events in groups whose roster is Drew's alone, until per-reader
+  visibility of derived search results is defined (#13583, OPEN). A
+  group with any other member stays out, whatever its tier. Widening
+  that rule is a new inclusion test, which #6019 gates on human
+  approval.
+- **Owner issue:** #9097. **No connector issue exists yet**; filing it
+  is S7's job, and it must cite this section and #13583.
+
+#### 5b. Turso / libSQL ID databases
+
+- **Store:** `turso-libsql-http` is a supported ID record-store profile
+  for hosted placements (`pkgs/id/book/research/store.md`, #9082;
+  placement decision #5681). **No ID database on Turso is named
+  anywhere in the repo** (no `libsql://` or `*.turso.io` address for
+  ID), and none was found in this slice.
+- **Decision:** no source today. When one is provisioned, it gets its
+  own entry here and is read through the same event-log cursor as
+  §5a, because the record profile carries the same chains.
+
+#### 5c. Hosted stores (D1, Durable Objects, R2)
+
+- **Store:** `pkgs/id/hosted-worker/wrangler.toml` binds a D1
+  registry (`id-hosted-tenancy`), per-user and per-tenant Durable
+  Objects, and one R2 bucket per jurisdiction. Its header says the
+  config is for local development only and that deployment waits on
+  account gates. Those gate issues (#2285, #3403) are now closed, so
+  whether a deployment exists was **not verified** in this slice (no
+  Cloudflare account read).
+- **Decision:** no source until a deployment holds tenant data. Hosted
+  tenants are other people's data by design, so the §5a ownership rule
+  applies with no exception: only Drew's own tenant would be eligible,
+  and only after #13583.
+
+---
 
 ### Group 6 — Inventory-pass extras (S6)
 
