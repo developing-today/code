@@ -72,6 +72,17 @@ class PmAggregatorTargetTests(unittest.TestCase):
         self.assertIn('"PM_AGG_HOSTS=127.0.0.1"', block)
         self.assertIn('"PM_AGG_PORT=14870"', block)
         self.assertIn('"PM_AGG_FRESHNESS_PORT=14871"', block)
+        self.assertIn(
+            'ExecStart =\n              "${sigtermWitness}/bin/sigterm-witness --log ${aggState}/sigterm-witness.log "',
+            self.pm_stack,
+        )
+        self.assertIn("aggregatorSocketActivation", self.pm_stack)
+        self.assertIn("ExecStartPost = lib.optional cfg.aggregatorSocketActivation", self.pm_stack)
+        self.assertIn("execStartPost = [", block)
+        self.assertIn('"${bash}/bin/bash"', block)
+        self.assertIn('"${pmAggregatorBackendReady}"', block)
+        self.assertIn('"14870"', block)
+        self.assertIn('"30"', block)
         self.assertIn('aggregatorBackendPort = lib.mkOption', self.pm_stack)
         self.assertIn('default = 14870;', self.pm_stack)
         self.assertIn('default = 14871;', self.pm_stack)
