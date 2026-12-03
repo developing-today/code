@@ -534,7 +534,18 @@ export function inspectPoolOrdering(config, options = {}) {
             `${tier} ${label}: burn-by-expiry order differs from config order — ` +
             `"${inversion.earlier}" expires ${expiry[inversion.earlier]} but is tried after ` +
             `"${inversion.later}" (expires ${expiry[inversion.later]})`;
-          if (measuredByProvider !== null) issues.push(message);
+          const finalReserveOverride =
+            measuredByProvider !== null &&
+            reserve === 'pass' &&
+            backed[inversion.earlier] &&
+            orderedSeq[orderedSeq.length - 1] === inversion.earlier;
+          if (finalReserveOverride) {
+            addNote(
+              `${tier} ${label}: measured expiry inversion for OpenAI final-reserve pool ` +
+                `"${inversion.earlier}" is overridden by the final-reserve policy; it remains ` +
+                `last after "${inversion.later}"`,
+            );
+          } else if (measuredByProvider !== null) issues.push(message);
           else addNote(message);
         }
         if (uncovered.size > 0) {
