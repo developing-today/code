@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 
 use p2panda_core::Hash;
 
-use id_store::event_rows::{RowRead, RowWrite};
+use id_store::event_rows::RowWrite;
 
 use super::{EventStore, EventStoreStorage, StoreError};
 
@@ -258,7 +258,7 @@ mod tests {
         let event = chain.set(subject(), "a");
         store.ingest(&event.bytes, 1_000).unwrap();
         let again = store.ingest(&event.bytes, 9_999).unwrap();
-        assert!(matches!(again, crate::Ingest::Duplicate { .. }));
+        assert!(matches!(again, crate::event_store::Ingest::Duplicate { .. }));
         assert_eq!(store.first_receipt(&event.id).unwrap(), Some(1_000));
     }
 
