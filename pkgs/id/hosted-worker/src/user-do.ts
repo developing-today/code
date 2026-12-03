@@ -86,6 +86,7 @@ import {
   REFUSAL_HTTP_STATUS,
   RETENTION_FLOOR_DAYS,
   admit,
+  admitTwoPlane,
   checkPlacementGeneration,
   checkReadAtWatermark,
   createManifest,
@@ -203,6 +204,9 @@ interface Env extends BlobsEnv {
    * serving index. Absent = the serving index is the only record,
    * as before. */
   TENANT_DB?: D1Binding;
+  /** #15538: the D1 plane's byte ceiling; unset = the per-database
+   * cap. A malformed value fails writes closed. */
+  TENANT_D1_CEILING_BYTES?: string;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -254,6 +258,31 @@ export class ContractRefusal extends FailClosed {
 
 /** The backend this object's store is (#5867 manifest, #5863 §4). */
 export const STORE_BACKEND: BackendId = "do_sqlite";
+
+/** Cloudflare's per-database D1 limit (10 GB, not raisable): the
+ * default ceiling of a tenant's D1 plane (#15538). Counted in decimal
+ * gigabytes, the smaller reading. */
+export const D1_DATABASE_CAP_BYTES = 10_000_000_000;
+
+/** A storage refusal as the error a route answers with: 413
+ * ceiling_exceeded at a hard limit, 413 budget_refused when the
+ * ladder sheds the class, storage_refused otherwise. */
+function admissionRefusal(refusal: StorageRefusal): ContractRefusal {
+  if (refusal.kind !== "limit") return new ContractRefusal("storage_refused", "storage refused the write", refusal);
+  const plane = refusal.backend === "d1" ? "tenant D1 storage" : "storage";
+  if (refusal.threshold === 1) {
+    return new ContractRefusal(
+      "ceiling_exceeded",
+      `${plane} ceiling exceeded: ${refusal.used + refusal.requested} bytes would exceed the ${refusal.ceiling}-byte ceiling; reads and export remain available`,
+      refusal,
+    );
+  }
+  return new ContractRefusal(
+    "budget_refused",
+    `${plane} budget is ${refusal.step} (${refusal.used} of ${refusal.ceiling} bytes): ${refusal.op} writes are refused; journal appends, deletes, reads and export remain available`,
+    refusal,
+  );
+}
 
 /** Hard per-request body bound for every mutating route (#11337),
  * matching the platform's default request size. It only bounds
@@ -523,20 +552,71 @@ export class UserDO {
       return;
     }
     const refusal = decision.refusal;
-    if (refusal.kind !== "limit") throw new ContractRefusal("storage_refused", "storage refused the write", refusal);
-    this.persistStep(refusal.step);
-    if (refusal.threshold === 1) {
-      throw new ContractRefusal(
-        "ceiling_exceeded",
-        `storage ceiling exceeded: ${used + deltaBytes} bytes would exceed the ${refusal.ceiling}-byte ceiling; reads and export remain available`,
-        refusal,
+    if (refusal.kind === "limit") this.persistStep(refusal.step);
+    throw admissionRefusal(refusal);
+  }
+
+  /** The D1 plane's ceiling (#15538): TENANT_D1_CEILING_BYTES, or
+   * Cloudflare's fixed per-database cap. A malformed value fails
+   * closed, like the storage ceiling. */
+  private d1CeilingBytes(): number {
+    const raw = this.env.TENANT_D1_CEILING_BYTES;
+    if (raw === undefined || raw === "") return D1_DATABASE_CAP_BYTES;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0) {
+      throw new FailClosed(
+        500,
+        "ceiling_misconfigured",
+        "TENANT_D1_CEILING_BYTES is not a non-negative integer; writes fail closed",
       );
     }
-    throw new ContractRefusal(
-      "budget_refused",
-      `storage budget is ${refusal.step} (${used} of ${refusal.ceiling} bytes): ${refusal.op} writes are refused; journal appends, deletes, reads and export remain available`,
-      refusal,
-    );
+    return n;
+  }
+
+  /** Admit a signed journal append to the event log of record. While
+   * the log lives here this is `admitWrite`. Once it lives in the
+   * tenant's D1 (#15538) the append lands on the D1 plane, so its
+   * hard limit is D1's, and the ladder steps of both planes are
+   * metered and persisted (`admitTwoPlane`, #19239). */
+  private async admitEventLogWrite(deltaBytes: number): Promise<void> {
+    const log = this.eventLog();
+    if (log.residency === "do") return this.admitWrite("journal_append", deltaBytes);
+    this.assertNotFenced();
+    const store = this.meta("binding_id") ?? "";
+    let d1Used: number;
+    try {
+      d1Used = await log.store.storedBytes();
+    } catch {
+      throw tenantDbUnavailable();
+    }
+    const previousD1 = this.meta("d1_budget_step");
+    const decision = admitTwoPlane({
+      op: deltaBytes > 0 ? "journal_append" : "reclaim",
+      delta: deltaBytes,
+      target: "d1",
+      planes: {
+        do: {
+          used: this.usage().storage_bytes,
+          ceiling: this.ceilingBytes(),
+          previous: this.persistedStep(),
+          store,
+          backend: STORE_BACKEND,
+        },
+        d1: {
+          used: d1Used,
+          ceiling: this.d1CeilingBytes(),
+          previous: isLadderStep(previousD1) ? previousD1 : "normal",
+          store,
+          backend: "d1",
+        },
+      },
+    });
+    if (decision.ok) {
+      this.persistStep(decision.value.planes.do);
+      if (previousD1 !== decision.value.planes.d1) this.setMeta("d1_budget_step", decision.value.planes.d1);
+      return;
+    }
+    throw admissionRefusal(decision.refusal);
   }
 
   /** A hard-ceiling refusal raised before a write's size is known: a
@@ -1297,9 +1377,9 @@ export class UserDO {
         }
         this.saveBridgeSession(attachment.sid, snapshot);
       },
-      guardBatch: (newBytes) => {
+      guardBatch: async (newBytes) => {
         try {
-          this.admitWrite("journal_append", newBytes);
+          await this.admitEventLogWrite(newBytes);
           // ingestBatch follows synchronously: this is the commit point.
           this.commitPoint();
         } catch (e) {
@@ -1621,7 +1701,7 @@ export class UserDO {
         }
         // Signed journal appends: allowed at every ladder step, refused
         // only at the hard ceiling (#5868 decision 4 (d)).
-        this.admitWrite("journal_append", newBytes);
+        await this.admitEventLogWrite(newBytes);
         this.commitPoint();
         const outcomes = await store.ingestBatch(entries, Date.now());
         if (outcomes.some((o) => o.kind === "accepted" || o.kind === "waiting" || o.kind === "fork")) this.commit();
