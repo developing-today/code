@@ -1480,6 +1480,20 @@ mod tests {
         SigningKey::from_bytes(&[byte; 32])
     }
 
+    #[test]
+    fn local_record_persists_admission_before_commit() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut events = LocalEvents::open(dir.path(), key(42)).unwrap();
+
+        events.create_note("text/plain", b"admitted note").unwrap();
+
+        let ledger = std::fs::read(dir.path().join("admission-ledger")).unwrap();
+        assert!(
+            !ledger.is_empty(),
+            "the local producer must persist its admission record before commit"
+        );
+    }
+
     /// Opens a one-shot node for foreign author `byte` in the shared store
     /// and has it set one claim named `name` on `subject`.
     fn foreign_claim(dir: &Path, byte: u8, subject: Hash, name: &str) {
