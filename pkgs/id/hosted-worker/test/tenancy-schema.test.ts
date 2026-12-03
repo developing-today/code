@@ -9,7 +9,8 @@
 // (doc/2026-11-24T04-50-00Z_design_sso-relying-party-9086) section
 // 4.3 — migration 0002 adds them and bumps schema_version to 2.
 // Migration 0003 (#15538) adds tenant_db.database_id for D1 tenants
-// and bumps schema_version to 3.
+// and bumps schema_version to 3. Migration 0004 (#15538) adds the
+// event-log residency columns and bumps schema_version to 4.
 //
 // The suite applies every migration under ../tenancy/migrations to
 // an in-memory SQLite database (the tenancy DB is a Turso/SQLite
@@ -153,6 +154,8 @@ const EXPECTED_SCHEMA: Record<string, string[]> = {
     "created_at",
     "deleted_at",
     "database_id",
+    "event_log",
+    "event_log_rehomed_at",
   ],
 };
 
@@ -194,7 +197,26 @@ test("migrations apply cleanly and create exactly the schema-of-record tables", 
   const row = db.prepare("SELECT value FROM meta WHERE name = 'schema_version'").get() as {
     value: string;
   };
-  assert.equal(row.value, "3");
+  assert.equal(row.value, "4");
+});
+
+test("event-log residency defaults to the DO and admits only do | d1 (#15538)", () => {
+  const db = freshTenancyDb();
+  const at = "2026-12-03T00:00:00Z";
+  db.prepare(
+    "INSERT INTO tenant_db (tenant_id, participant_kind, jurisdiction, backend, state, schema_version, created_at) VALUES ('t1', 'user_hosted', 'us', 'd1', 'active', 4, ?)",
+  ).run(at);
+  const row = db.prepare("SELECT event_log, event_log_rehomed_at FROM tenant_db WHERE tenant_id = 't1'").get() as {
+    event_log: string;
+    event_log_rehomed_at: string | null;
+  };
+  assert.equal(row.event_log, "do", "a row written before any rehome is DO-resident");
+  assert.equal(row.event_log_rehomed_at, null);
+  db.prepare("UPDATE tenant_db SET event_log = 'd1', event_log_rehomed_at = ? WHERE tenant_id = 't1'").run(at);
+  assert.throws(
+    () => db.prepare("UPDATE tenant_db SET event_log = 'turso' WHERE tenant_id = 't1'").run(),
+    /CHECK constraint failed/,
+  );
 });
 
 test("schema matches the section 2.1 baseline (plus the H2 link tables) column for column", () => {
