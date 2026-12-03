@@ -2,7 +2,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
-import { FileOutcomeQualityLinkSource, type OutcomeQualityLink } from "../src/outcome-quality-links.ts";
+import {
+  appendOutcomeQualityLink,
+  FileOutcomeQualityLinkSource,
+  type OutcomeQualityLink,
+} from "../src/outcome-quality-links.ts";
 
 const tempDirs: string[] = [];
 
@@ -12,6 +16,14 @@ async function sourceFor(rows: unknown[]): Promise<FileOutcomeQualityLinkSource>
   const file = join(dir, "quality.jsonl");
   await writeFile(file, rows.map((row) => JSON.stringify(row)).join("\n"), "utf8");
   return new FileOutcomeQualityLinkSource(file);
+}
+
+async function fileFor(rows: unknown[]): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "outcome-quality-links-write-"));
+  tempDirs.push(dir);
+  const file = join(dir, "quality.jsonl");
+  await writeFile(file, rows.map((row) => JSON.stringify(row)).join("\n"), "utf8");
+  return file;
 }
 
 afterEach(async () => {
@@ -80,5 +92,20 @@ describe("outcome quality link source (#2072 first quality-link slice)", () => {
     const file = join(dir, "quality.jsonl");
     await writeFile(file, "{not-json}\n", "utf8");
     await expect(new FileOutcomeQualityLinkSource(file).read()).rejects.toThrow("outcome_quality_link_source_corrupt");
+  });
+
+  test("appends a validated relationship and makes it visible to the reader", async () => {
+    const file = await fileFor([]);
+    expect(await appendOutcomeQualityLink(file, links[0])).toBe("appended");
+    expect(await new FileOutcomeQualityLinkSource(file).read()).toEqual([links[0]]);
+  });
+
+  test("treats an identical record as idempotent and refuses an ID collision", async () => {
+    const file = await fileFor([links[0]]);
+    expect(await appendOutcomeQualityLink(file, links[0])).toBe("already_present");
+    await expect(
+      appendOutcomeQualityLink(file, { ...links[0], relatedPullRequests: ["developing-today/code#53"] }),
+    ).rejects.toThrow("outcome_quality_link_id_conflict");
+    expect(await new FileOutcomeQualityLinkSource(file).read()).toEqual([links[0]]);
   });
 });
