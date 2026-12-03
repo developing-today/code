@@ -408,6 +408,12 @@ pub enum TokenError {
     /// Amount-bearing objects cannot carry zero.
     #[error("currency amount must be positive")]
     ZeroAmount,
+    /// An offer or conversion receipt is invalid.
+    #[error(transparent)]
+    Offer(#[from] crate::currency::offer::OfferError),
+    /// A conversion output does not fit a `u128`.
+    #[error("conversion output overflows")]
+    AmountOverflow,
     /// A receipt must name the effect it records.
     #[error("receipt effect is empty")]
     EmptyEffect,
