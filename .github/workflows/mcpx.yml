@@ -1,9 +1,10 @@
 # ── Over-budget runbook (#1995) ──────────────────────────────────────
 # The final `budget` job in this file reports wall / longest-leg /
 # queue timings every run and gates on the longest leg against
-# BUDGET_SECONDS (default 1600: p90 1387s + ~15%, measured 2026-12-03
-# over the five latest completed main test legs; ratchet it as the shape
-# changes, #1985/#1998). When a run goes over budget, read it here:
+# BUDGET_SECONDS (default 1600: p90 ~1385s + ~15%, measured 2026-12-03
+# over the five latest completed scheduled main test legs; ratchet
+# it as the shape changes, #1985/#1998). When a run goes over budget,
+# read it here:
 #   1. Read the budget table in the run's job summary first.
 #   2. Queue branch (run-created -> job start large): runners are
 #      saturated or the branch sat queued behind main pushes — check
