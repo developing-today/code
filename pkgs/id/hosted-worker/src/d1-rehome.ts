@@ -66,23 +66,29 @@ const byPosition = (a: Held, b: Held) =>
   a.author < b.author ? -1 : a.author > b.author ? 1 : a.seq - b.seq || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /** The source's held events not in `seen`, in replay order: stored
- * chain events, then fork proof headers, then waiting events. */
+ * chain events by position, then waiting events in their original
+ * arrival order (so a held rival is held before the event it forked
+ * with arrives, as it was), then the remaining fork proof headers. */
 function replayOrder(source: BridgeStore, seen: ReadonlySet<string>): Held[] {
-  const shape = source.canonical();
-  const waiting = new Set(shape.waiting);
   const applied = new Map(source.appliedEvents().map((e) => [e.id, e]));
+  const waitingOrder = source.waitingByArrival();
+  const waiting = new Set(waitingOrder);
   const stored: Held[] = [];
   const headers: Held[] = [];
-  const held: Held[] = [];
   for (const entry of source.syncEntries()) {
-    if (seen.has(entry.id)) continue;
+    if (seen.has(entry.id) || waiting.has(entry.id)) continue;
     const event = applied.get(entry.id) ?? source.heldEvent(entry.id);
     if (!event) continue;
     if (applied.has(entry.id)) stored.push(event);
-    else if (waiting.has(entry.id)) held.push(event);
     else headers.push(event);
   }
-  return [...stored.sort(byPosition), ...headers.sort(byPosition), ...held.sort(byPosition)];
+  const held: Held[] = [];
+  for (const id of waitingOrder) {
+    if (seen.has(id)) continue;
+    const event = source.heldEvent(id);
+    if (event) held.push(event);
+  }
+  return [...stored.sort(byPosition), ...held, ...headers.sort(byPosition)];
 }
 
 /** Decode and signature-check every event again; any failure
@@ -132,8 +138,14 @@ export async function rehomeEventLog(
 
   const expected = source.canonical();
   const actual = await target.canonical();
-  if (stableJson(actual) !== stableJson(expected)) {
-    throw new RehomeError("rehome_mismatch", "the D1 event log does not match the source after replay");
+  const differing = (Object.keys(expected) as (keyof typeof expected)[]).filter(
+    (part) => stableJson(actual[part]) !== stableJson(expected[part]),
+  );
+  if (differing.length > 0) {
+    throw new RehomeError(
+      "rehome_mismatch",
+      `the D1 event log does not match the source after replay (${differing.join(", ")} differ)`,
+    );
   }
   const sourceIds = source
     .syncEntries()
