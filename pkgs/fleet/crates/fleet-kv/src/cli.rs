@@ -811,9 +811,9 @@ fn parse_grant(args: &[String]) -> Result<Command, ParseError> {
         return Ok(Command::Help(GRANT_USAGE));
     }
     let mut positionals: Vec<String> = Vec::new();
-    let mut rest = args[1..].iter();
+    let rest = args[1..].iter();
     let mut only_positionals = false;
-    while let Some(arg) = rest.next() {
+    for arg in rest {
         if only_positionals || !arg.starts_with("--") {
             positionals.push(arg.clone());
             continue;
