@@ -5172,6 +5172,7 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "iroh-tickets",
  "libc",
+ "n0-mainline 0.7.2",
  "n0-mainline 0.8.0",
  "num-bigint 0.5.1",
  "p2panda-auth",
