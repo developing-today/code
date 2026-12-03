@@ -226,7 +226,7 @@ pub enum BoundaryOutcome {
 }
 
 /// Everything recorded for one (user, binding name).
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Slot {
     expectations: Vec<BindingExpectation>,
     published: Vec<PublishedVersion>,
@@ -262,7 +262,7 @@ impl Slot {
 ///
 /// Pure and deterministic: iteration order is the key order, and nothing
 /// reads a clock or does IO.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionRegistry {
     slots: BTreeMap<String, BTreeMap<String, Slot>>,
 }
