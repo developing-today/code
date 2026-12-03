@@ -103,16 +103,17 @@ everything is passed to the remote verbatim.
   `data` is the remote's stdout parsed as JSON, or the raw text when it is
   not JSON, or `null` when it is empty. `outcome` is `ok`, `failed`,
   `unreachable` or `cancelled`.
+
 - **`--only ok|failed`** keeps only those lines; `failed` keeps every
   outcome other than `ok`.
 - **`--tee FILE`** writes the same lines to FILE as well.
 
-| Mode | Prints | Stops early | Exit |
-| --- | --- | --- | --- |
-| `map` (default) | each line as it arrives | never | 0 when every target is `ok`, else the first non-zero code |
-| `collect` | one JSON array of all lines at the end | never | as `map` |
-| `any` / `some` | the first `ok` line; every line if none is `ok` | on the first `ok`, cancelling the rest | 0 when one target is `ok`, else the first non-zero code |
-| `first` | each line as it arrives | on the first failed or unreachable target, cancelling the rest | as `map` |
+| Mode            | Prints                                          | Stops early                                                    | Exit                                                      |
+| --------------- | ----------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------- |
+| `map` (default) | each line as it arrives                         | never                                                          | 0 when every target is `ok`, else the first non-zero code |
+| `collect`       | one JSON array of all lines at the end          | never                                                          | as `map`                                                  |
+| `any` / `some`  | the first `ok` line; every line if none is `ok` | on the first `ok`, cancelling the rest                         | 0 when one target is `ok`, else the first non-zero code   |
+| `first`         | each line as it arrives                         | on the first failed or unreachable target, cancelling the rest | as `map`                                                  |
 
 "First non-zero code" means in arrival order: a `failed` target gives the
 remote's exit code, `unreachable` gives 69 and `cancelled` gives 1. A

@@ -372,10 +372,9 @@ test("publication flow through the Worker entry point (#12807)", async () => {
   // epoch with it (the stale-path consequence is pinned in the
   // CDN-eligible test below).
   await worker.scheduled({ cron: "23 */6 * * *" }, env);
-  const epochRow = world
-    .dbs.get("us")!
-    .prepare("SELECT epoch FROM publication_cdn_epoch WHERE id = 1")
-    .get() as { epoch: number };
+  const epochRow = world.dbs.get("us")!.prepare("SELECT epoch FROM publication_cdn_epoch WHERE id = 1").get() as {
+    epoch: number;
+  };
   assert.equal(epochRow.epoch, 1);
 });
 
@@ -416,10 +415,9 @@ test("CDN path through the entry point, staled by the GC sweep schedule (#12807)
   });
   assert.equal(unpublishRes.status, 200, await unpublishRes.clone().text());
   await worker.scheduled({ cron: "23 */6 * * *" }, env);
-  const epochRow = world
-    .dbs.get("us")!
-    .prepare("SELECT epoch FROM publication_cdn_epoch WHERE id = 1")
-    .get() as { epoch: number };
+  const epochRow = world.dbs.get("us")!.prepare("SELECT epoch FROM publication_cdn_epoch WHERE id = 1").get() as {
+    epoch: number;
+  };
   assert.equal(epochRow.epoch, 1);
   const staleRes = await call(env, "/v1/publications/verify-cdn", { body: { url: cdn.url } });
   assert.equal(staleRes.status, 410);
@@ -448,7 +446,9 @@ test("publication routes fail closed: unknown route, missing binding, missing pu
   assert.equal(unauthenticated.status, 401);
   assert.equal(((await unauthenticated.json()) as { error: string }).error, "unauthenticated_caller");
 
-  const unconfigured = await call(workerEnv(world, false), "/v1/publications/mint", { body: { content_id: "ab".repeat(32) } });
+  const unconfigured = await call(workerEnv(world, false), "/v1/publications/mint", {
+    body: { content_id: "ab".repeat(32) },
+  });
   assert.equal(unconfigured.status, 503);
   assert.equal(((await unconfigured.json()) as { error: string }).error, "publication_unavailable");
 

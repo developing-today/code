@@ -36,9 +36,14 @@
 //! is a finding and contributes no leaf. A mint offset or root that
 //! disagrees is a finding. The functions here only read.
 //!
-//! **Scope.** The ledger side and the root check only. Carrying
-//! `ledger_pos` and `ledger_accounts_root` in the signed snapshot body,
-//! and running this from the gateway service, are later slices.
+//! **The anchored snapshot.** [`anchored_snapshot`] turns a clean report
+//! into a `token.snapshot` body carrying `ledger_pos` and
+//! `ledger_accounts_root` (spec §1.7). It refuses a report with any
+//! finding: a snapshot asserts the two sides agree, so one is never
+//! published over a disagreement. Which key signs it, and when, are the
+//! caller's (open questions routed to #2043).
+//!
+//! **Scope.** Running this from the gateway service is a later slice.
 
 use std::collections::BTreeMap;
 
@@ -47,7 +52,7 @@ use p2panda_core::Hash;
 use serde::{Deserialize, Serialize};
 
 use crate::currency::IssuerId;
-use crate::currency::snapshot::balance_root;
+use crate::currency::snapshot::{FrontierEntry, TokenSnapshot, balance_root};
 use crate::currency_poc::ledger::{AccountBalance, AccountId, LedgerBackend};
 
 /// The canonical identity a ledger account folds under.
@@ -192,6 +197,10 @@ pub fn check_mint_offset(
 /// The full anchored check at one snapshot: both roots and every finding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnchoredRootReport {
+    /// The executed issuance the mint offset was checked against.
+    pub executed_issued: u128,
+    /// The executed burns the mint offset was checked against.
+    pub executed_burned: u128,
     /// `balance_root` over the executed graph holders.
     pub balance_root: Hash,
     /// The ledger side the roots were compared against.
@@ -236,10 +245,53 @@ pub fn check_anchored_roots(
         });
     }
     AnchoredRootReport {
+        executed_issued,
+        executed_burned,
         balance_root,
         ledger,
         findings,
     }
+}
+
+/// Why an anchored snapshot was not built.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AnchoredSnapshotError {
+    /// The report found disagreements; they are carried here.
+    Findings(Vec<AnchoredFinding>),
+    /// The body is not a valid snapshot (an empty or unsorted frontier, or
+    /// burns above issuance).
+    Body(String),
+}
+
+/// Build the anchored `token.snapshot` body for `currency` from a clean
+/// report, read at `ledger_pos`, covering `frontier`.
+///
+/// # Errors
+///
+/// [`AnchoredSnapshotError::Findings`] when the report is not clean, and
+/// [`AnchoredSnapshotError::Body`] when the result is not a valid body.
+pub fn anchored_snapshot(
+    currency: &Hash,
+    frontier: Vec<FrontierEntry>,
+    ledger_pos: u128,
+    report: &AnchoredRootReport,
+) -> Result<TokenSnapshot, AnchoredSnapshotError> {
+    if !report.is_clean() {
+        return Err(AnchoredSnapshotError::Findings(report.findings.clone()));
+    }
+    let snapshot = TokenSnapshot {
+        currency: *currency,
+        frontier,
+        issued: report.executed_issued,
+        burned: report.executed_burned,
+        balance_root: report.balance_root,
+        ledger_pos: Some(ledger_pos),
+        ledger_accounts_root: Some(report.ledger.ledger_accounts_root),
+    };
+    snapshot
+        .body()
+        .map_err(|error| AnchoredSnapshotError::Body(error.to_string()))?;
+    Ok(snapshot)
 }
 
 /// Read every account on `ledger` with its posted counters. An account
@@ -475,5 +527,49 @@ mod tests {
         let ours = ledger_side(&currency(), &accounts, &map());
         let theirs = ledger_side(&other, &accounts, &map());
         assert_ne!(ours.ledger_accounts_root, theirs.ledger_accounts_root);
+    }
+    fn frontier() -> Vec<FrontierEntry> {
+        vec![FrontierEntry {
+            author: key(7),
+            seq: 4,
+            head: Hash::digest(b"head"),
+        }]
+    }
+
+    #[test]
+    fn a_clean_report_makes_an_anchored_snapshot() {
+        let accounts = read_ledger_accounts(&ledger(), LEDGER).unwrap();
+        let report = check_anchored_roots(&currency(), &graph_holders(), 100, 5, &accounts, &map());
+        let snapshot = anchored_snapshot(&currency(), frontier(), 9, &report).unwrap();
+        assert!(snapshot.is_anchored());
+        assert_eq!(snapshot.ledger_pos, Some(9));
+        assert_eq!(
+            snapshot.ledger_accounts_root,
+            Some(report.ledger.ledger_accounts_root)
+        );
+        assert_eq!(snapshot.balance_root, report.balance_root);
+        assert_eq!((snapshot.issued, snapshot.burned), (100, 5));
+        let body = snapshot.body().unwrap();
+        assert_eq!(TokenSnapshot::from_body(&body).unwrap(), snapshot);
+    }
+
+    #[test]
+    fn a_report_with_findings_makes_no_snapshot() {
+        let accounts = read_ledger_accounts(&ledger(), LEDGER).unwrap();
+        let report = check_anchored_roots(&currency(), &graph_holders(), 100, 6, &accounts, &map());
+        assert_eq!(
+            anchored_snapshot(&currency(), frontier(), 9, &report),
+            Err(AnchoredSnapshotError::Findings(report.findings.clone()))
+        );
+    }
+
+    #[test]
+    fn an_invalid_body_is_refused() {
+        let accounts = read_ledger_accounts(&ledger(), LEDGER).unwrap();
+        let report = check_anchored_roots(&currency(), &graph_holders(), 100, 5, &accounts, &map());
+        assert!(matches!(
+            anchored_snapshot(&currency(), Vec::new(), 9, &report),
+            Err(AnchoredSnapshotError::Body(_))
+        ));
     }
 }

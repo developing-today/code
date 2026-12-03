@@ -130,10 +130,10 @@ Plain vars (`[vars]`):
 
 Bindings:
 
-| Binding name  | Kind           | Target                                                                                                                                                                                                                                         | Purpose                                                            |
-| ------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `QUERY_CACHE` | Durable Object | Class `QueryCache` in this Worker (SQLite-backed; migration tag `v1`, `new_sqlite_classes = ["QueryCache"]`)                                                                                                                                   | The per-query cache object namespace — one instance per cache key. |
-| `HOT_CACHE`   | D1 database    | Database name `atlas-hot-cache`; id `38a3e95d-163b-49f9-abf4-eeea4cf77cbb` in both config files; `migrations_dir = "migrations"` | The D1 tenant hot cache and Atlas Worker version registry.           |
+| Binding name  | Kind           | Target                                                                                                                           | Purpose                                                            |
+| ------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `QUERY_CACHE` | Durable Object | Class `QueryCache` in this Worker (SQLite-backed; migration tag `v1`, `new_sqlite_classes = ["QueryCache"]`)                     | The per-query cache object namespace — one instance per cache key. |
+| `HOT_CACHE`   | D1 database    | Database name `atlas-hot-cache`; id `38a3e95d-163b-49f9-abf4-eeea4cf77cbb` in both config files; `migrations_dir = "migrations"` | The D1 tenant hot cache and Atlas Worker version registry.         |
 
 Secrets (names only; set via `wrangler secret put` or the `cf` versions secrets file):
 

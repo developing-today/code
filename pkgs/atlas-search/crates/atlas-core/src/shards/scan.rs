@@ -560,9 +560,7 @@ impl<B: SearchBackend> ShardedBackend<B> {
             Ok(value) => Some(value),
             Err(e) => {
                 if let Ok(mut notes) = self.fallback_notes.lock() {
-                    let note = format!(
-                        "corpus watermark read failed; versions report null: {e}"
-                    );
+                    let note = format!("corpus watermark read failed; versions report null: {e}");
                     if !notes.contains(&note) {
                         notes.push(note);
                     }
@@ -923,9 +921,10 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
         let (set, topics) = (&*set, self.topics.as_deref());
         let model_embedder = self.model_embedder.as_deref();
         std::thread::scope(|scope| {
-            let vec_handle = q.query_vector.is_some().then(|| {
-                scope.spawn(move || vector_pool(set, topics, q, filters, model_embedder))
-            });
+            let vec_handle = q
+                .query_vector
+                .is_some()
+                .then(|| scope.spawn(move || vector_pool(set, topics, q, filters, model_embedder)));
             let mut pools = BranchPools::default();
             if q.match_expr.is_some() {
                 pools.fts = self.inner.branch_pools(&fts_query, filters)?.fts;

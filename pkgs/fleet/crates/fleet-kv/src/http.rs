@@ -198,11 +198,7 @@ impl HttpBlobReader {
     /// answer must name exactly `reference` (checked in
     /// [`parse_capability_answer`]); only its query travels, and the
     /// read goes to this endpoint, never to a host the answer names.
-    fn open_minted(
-        &self,
-        body: String,
-        reference: &KvBlobRefV1,
-    ) -> Result<Box<dyn std::io::Read>> {
+    fn open_minted(&self, body: String, reference: &KvBlobRefV1) -> Result<Box<dyn std::io::Read>> {
         let mut response = self
             .agent
             .post(&format!("{}/blobs/capability", self.url))

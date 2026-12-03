@@ -1001,26 +1001,26 @@ Fleet verification used `cargo +1.99.1 test --manifest-path
 pkgs/id/Cargo.toml -p id-worlds --lib guest_burn`: [run 47112941143](https://github.com/dezren39/fleet/actions/runs/47112941143)
 passed 13, failed 0, ignored 0 (1,449 filtered out).
 
-| Workload | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs at or below 1.10x |
-| --- | ---: | ---: | ---: | ---: |
-| `fuel_spin_isolation` | 2.219 (1.494–2.413) | 7.616 (6.188–12.217) | 3.432 (2.667–8.175) | 0/5 |
-| `fuel_spin_persistent` | 2.376 (1.856–2.944) | 3.142 (2.225–3.580) | 1.067 (0.915–1.929) | 3/5 |
+| Workload               | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs at or below 1.10x |
+| ---------------------- | ----------------------------------: | --------------------------------------: | ------------------------: | ---------------------: |
+| `fuel_spin_isolation`  |                 2.219 (1.494–2.413) |                    7.616 (6.188–12.217) |       3.432 (2.667–8.175) |                    0/5 |
+| `fuel_spin_persistent` |                 2.376 (1.856–2.944) |                     3.142 (2.225–3.580) |       1.067 (0.915–1.929) |                    3/5 |
 
 Per-run latency and completed throughput (300 spinning samples in every
 run):
 
-| Workload | Run | Calm p99, ms | Spinning p99, ms | Ratio | Commands/s |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `fuel_spin_isolation` | 1 | 2.092 | 10.494 | 5.017 | 96.28 |
-| `fuel_spin_isolation` | 2 | 1.494 | 12.217 | 8.175 | 96.34 |
-| `fuel_spin_isolation` | 3 | 2.219 | 7.616 | 3.432 | 96.37 |
-| `fuel_spin_isolation` | 4 | 2.320 | 6.188 | 2.667 | 96.34 |
-| `fuel_spin_isolation` | 5 | 2.413 | 7.178 | 2.975 | 96.43 |
-| `fuel_spin_persistent` | 1 | 2.376 | 2.225 | 0.936 | 96.93 |
-| `fuel_spin_persistent` | 2 | 1.856 | 3.580 | 1.929 | 96.93 |
-| `fuel_spin_persistent` | 3 | 2.069 | 3.276 | 1.584 | 96.90 |
-| `fuel_spin_persistent` | 4 | 2.582 | 2.362 | 0.915 | 96.93 |
-| `fuel_spin_persistent` | 5 | 2.944 | 3.142 | 1.067 | 96.90 |
+| Workload               | Run | Calm p99, ms | Spinning p99, ms | Ratio | Commands/s |
+| ---------------------- | --: | -----------: | ---------------: | ----: | ---------: |
+| `fuel_spin_isolation`  |   1 |        2.092 |           10.494 | 5.017 |      96.28 |
+| `fuel_spin_isolation`  |   2 |        1.494 |           12.217 | 8.175 |      96.34 |
+| `fuel_spin_isolation`  |   3 |        2.219 |            7.616 | 3.432 |      96.37 |
+| `fuel_spin_isolation`  |   4 |        2.320 |            6.188 | 2.667 |      96.34 |
+| `fuel_spin_isolation`  |   5 |        2.413 |            7.178 | 2.975 |      96.43 |
+| `fuel_spin_persistent` |   1 |        2.376 |            2.225 | 0.936 |      96.93 |
+| `fuel_spin_persistent` |   2 |        1.856 |            3.580 | 1.929 |      96.93 |
+| `fuel_spin_persistent` |   3 |        2.069 |            3.276 | 1.584 |      96.90 |
+| `fuel_spin_persistent` |   4 |        2.582 |            2.362 | 0.915 |      96.93 |
+| `fuel_spin_persistent` |   5 |        2.944 |            3.142 | 1.067 |      96.90 |
 
 The isolation result remains above the F12.10 1.10x target in all five
 repetitions. Its profile attributes most of the added tail to victim input

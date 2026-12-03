@@ -7,7 +7,7 @@ import {
   parseWorldInviteResponse,
   verifyCurrentReleasePayload,
 } from "./world-http";
-import { verifiedWorldReleaseFixture } from "./world-test-connect";
+import { TEST_RELEASE_IDENTITY, verifiedWorldReleaseFixture } from "./world-test-connect";
 
 // Oracle: the server contracts in pkgs/id/src/web/world_ws.rs —
 // HostViewResponse (all fields always present; snapshot/view/surface/
@@ -155,13 +155,34 @@ describe("current release proof", () => {
     const { proof, moduleBytes } = verifiedWorldReleaseFixture();
     await expect(verifyCurrentReleasePayload(proof, moduleBytes)).resolves.toEqual({
       moduleHash: "ab".repeat(32),
+      releaseIdentity: TEST_RELEASE_IDENTITY,
       publisher: "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
       messageSet: [
-        "app.ipc", "chat.read", "chat.write", "device.clipboard.read", "device.clipboard.write", "device.form",
-        "device.keyboard", "device.location", "device.microphone.capture", "device.notify", "device.screen",
-        "device.speaker", "exec.python", "fs.read.selected", "fs.sandbox", "layout.background", "layout.integrate",
-        "net.out", "stream.write", "world.notify", "world.portal", "world.presence", "world.records",
-        "world.schedule", "world.storage",
+        "app.ipc",
+        "chat.read",
+        "chat.write",
+        "device.clipboard.read",
+        "device.clipboard.write",
+        "device.form",
+        "device.keyboard",
+        "device.location",
+        "device.microphone.capture",
+        "device.notify",
+        "device.screen",
+        "device.speaker",
+        "exec.python",
+        "fs.read.selected",
+        "fs.sandbox",
+        "layout.background",
+        "layout.integrate",
+        "net.out",
+        "stream.write",
+        "world.notify",
+        "world.portal",
+        "world.presence",
+        "world.records",
+        "world.schedule",
+        "world.storage",
       ],
       tableVersion: 3,
     });

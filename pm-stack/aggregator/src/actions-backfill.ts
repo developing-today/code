@@ -30,7 +30,9 @@ export function parseActionsBackfillFile(value: unknown): DashAction[] {
     // The current agg_actions contract has no origin column. Never accept a
     // source record that its row encoder would silently strip.
     if (action.origin !== undefined) {
-      throw new Error(`action ${JSON.stringify(action.id)} has origin metadata unsupported by the current agg_actions schema`);
+      throw new Error(
+        `action ${JSON.stringify(action.id)} has origin metadata unsupported by the current agg_actions schema`,
+      );
     }
     return action;
   });

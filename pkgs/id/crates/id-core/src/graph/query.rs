@@ -466,11 +466,7 @@ pub fn run(
     }
     let digest = query.digest();
     let offset = match &query.cursor {
-        Some(cursor) => cursor.resume(
-            snapshot.frontier,
-            digest,
-            policy.authority_generation(),
-        )?,
+        Some(cursor) => cursor.resume(snapshot.frontier, digest, policy.authority_generation())?,
         None => 0,
     };
 

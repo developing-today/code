@@ -681,7 +681,9 @@ class VerdictCoverageTest(unittest.TestCase):
         self.assertTrue(
             f({"title": "Dependency Dashboard", "author": {"login": "renovate[bot]"}})
         )
-        self.assertFalse(f({"title": "Dependency Dashboard 2", "author": "renovate[bot]"}))
+        self.assertFalse(
+            f({"title": "Dependency Dashboard 2", "author": "renovate[bot]"})
+        )
         self.assertFalse(f({"title": "Dependency Dashboard"}))
 
     def test_issue_with_no_verdict_is_still_uncovered(self):

@@ -164,17 +164,17 @@ Keep both halves of the handle: `job_id` names the job in every later path, and 
 
 Job statuses are `queued`, `running`, `done`, `failed` and `expired`. The status response reports both branches separately — `branch_states` holds an `fts` and a `vector` state, each `pending`, `running`, `done`, `failed` or `skipped` — because a filtered vector scan is seconds of server-side work and the branches do not finish together.
 
-| Field                                                                  | Meaning                                                                                    |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `job_id`, `status`                                                     | The job and its lifecycle state.                                                           |
-| `branch_states`                                                        | `{ "fts": &lt;state&gt;, "vector": &lt;state&gt; }`.                                       |
+| Field                                                                  | Meaning                                                                                                                                             |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `job_id`, `status`                                                     | The job and its lifecycle state.                                                                                                                    |
+| `branch_states`                                                        | `{ "fts": &lt;state&gt;, "vector": &lt;state&gt; }`.                                                                                                |
 | `effective_ceiling`                                                    | The clamped rung the job runs under, reported with its canonical name; clients may send or receive either spelling during the compatibility window. |
-| `pool`                                                                 | The per-branch candidate depth in force.                                                   |
-| `queue_depth`, `queue_position`                                        | Backlog at the time of the call; `queue_position` is null once running.                    |
-| `notes`                                                                | Strings the service attached while running the job (fallbacks, cache notes, degradations). |
-| `error`                                                                | The failure message when `status` is `failed`; otherwise null.                             |
-| `result_count`                                                         | Total results in the fused ranking once known; otherwise null.                             |
-| `submitted_at_ms`, `started_at_ms`, `completed_at_ms`, `expires_at_ms` | Millisecond timestamps; start and completion are null until they happen.                   |
+| `pool`                                                                 | The per-branch candidate depth in force.                                                                                                            |
+| `queue_depth`, `queue_position`                                        | Backlog at the time of the call; `queue_position` is null once running.                                                                             |
+| `notes`                                                                | Strings the service attached while running the job (fallbacks, cache notes, degradations).                                                          |
+| `error`                                                                | The failure message when `status` is `failed`; otherwise null.                                                                                      |
+| `result_count`                                                         | Total results in the fused ranking once known; otherwise null.                                                                                      |
+| `submitted_at_ms`, `started_at_ms`, `completed_at_ms`, `expires_at_ms` | Millisecond timestamps; start and completion are null until they happen.                                                                            |
 
 ### Results: `GET /v1/search/jobs/&lt;job_id&gt;/results?cursor=&lt;cursor&gt;&amp;limit=&lt;n&gt;`
 

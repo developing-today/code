@@ -79,7 +79,9 @@ class RegistrationWiringTests(unittest.TestCase):
             cls.config = tomllib.load(fh)
         cls.lib_default = read(os.path.join(REPO_ROOT, "lib", "default.nix"))
         cls.sandbox_tunnel = read(
-            os.path.join(REPO_ROOT, "nixos", "services", "sandbox-link-tunnel", "default.nix")
+            os.path.join(
+                REPO_ROOT, "nixos", "services", "sandbox-link-tunnel", "default.nix"
+            )
         )
         cls.iroh_pilot = read(
             os.path.join(REPO_ROOT, "nixos", "services", "iroh-pilot", "default.nix")
@@ -137,12 +139,14 @@ class RegistrationWiringTests(unittest.TestCase):
         # is exposed through a start-only Polkit rule; it is not an
         # arbitrary root shell and does not use sudo.
         self.assertIn('"services/iroh-pilot"', self.hosts)
-        self.assertIn('systemd.services.iroh-pilot-deploy', self.iroh_pilot)
-        self.assertIn('deploy iroh-relay', self.iroh_pilot)
-        self.assertIn('deploy iroh-dns-server', self.iroh_pilot)
-        self.assertIn('action.lookup("unit") == "iroh-pilot-deploy.service"', self.iroh_pilot)
+        self.assertIn("systemd.services.iroh-pilot-deploy", self.iroh_pilot)
+        self.assertIn("deploy iroh-relay", self.iroh_pilot)
+        self.assertIn("deploy iroh-dns-server", self.iroh_pilot)
+        self.assertIn(
+            'action.lookup("unit") == "iroh-pilot-deploy.service"', self.iroh_pilot
+        )
         self.assertIn('action.lookup("verb") == "start"', self.iroh_pilot)
-        self.assertNotIn('security.sudo.extraRules', self.iroh_pilot)
+        self.assertNotIn("security.sudo.extraRules", self.iroh_pilot)
 
 
 if __name__ == "__main__":

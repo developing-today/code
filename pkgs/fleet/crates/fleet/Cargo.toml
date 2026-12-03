@@ -157,6 +157,7 @@ full = [
   "id",
   "tools",
   "mcp-serve",
+  "mcp-http",
   "remote",
   "opencode-probe",
   "generate",
@@ -250,6 +251,10 @@ kv = ["dep:fleet-kv"]
 # MCP server. Full only, never in connect (2 MiB gate). serde_json is
 # already an unconditional dependency, so the feature adds no crates.
 mcp-serve = []
+# `--attach-*` to an MCP server over Streamable HTTP (#10405): the
+# client rides the ureq pin the gh and commander domains already use.
+# Full only, like mcp-serve.
+mcp-http = ["mcp-serve", "dep:ureq"]
 # The remote domain (design #10393 D3, slice S2): named connections to
 # other fleet instances. It resolves each remote's auth route through
 # fleet-secrets when a connection opens; `--select` (slice S3b) adds the

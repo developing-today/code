@@ -27,10 +27,7 @@ fn fixtures_dir() -> PathBuf {
 }
 
 fn temp_dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!(
-        "atlas-binary-mixed-{}-{tag}",
-        std::process::id()
-    ));
+    let d = std::env::temp_dir().join(format!("atlas-binary-mixed-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).expect("temp dir");
     d
