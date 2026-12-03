@@ -24,8 +24,8 @@ use id_caps::library_resolution::{
     CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord,
 };
 use id_caps::world_caps::{
-    CLIENT_CATALOG_ENTRIES, ImpurityKind, PROVIDER_REGISTRY, ProviderSide, PurityClass,
-    is_sensor_cap,
+    CLIENT_CATALOG_ENTRIES, HttpFetchSource, ImpurityKind, PROVIDER_REGISTRY, ProviderSide,
+    PurityClass, is_sensor_cap,
 };
 use id_core::layout::{
     self, CAP_LAYOUT_SELF, IntrospectionTier, LayoutNode, Rect, ResolvedSlot, tier_allowed,
@@ -783,6 +783,10 @@ struct CapsNoticeReq {
     requested: Vec<String>,
     #[serde(default)]
     optional: Vec<String>,
+    /// The manifest's declared `http.fetch` sources (#18746),
+    /// disclosed on the notice before any grant.
+    #[serde(default)]
+    fetch_sources: Vec<HttpFetchSource>,
     policy: Option<String>,
     world_name: Option<String>,
 }
@@ -808,6 +812,7 @@ async fn api_caps_notice(Json(req): Json<CapsNoticeReq>) -> Response {
         &optional_names,
         &empty_lb,
         &diff,
+        &req.fetch_sources,
         policy,
     );
     let honesty_line = honesty_line_for_policy(policy);
@@ -844,6 +849,7 @@ async fn api_caps_notice(Json(req): Json<CapsNoticeReq>) -> Response {
             "delta_count": diff.new_classes.len(),
             "client_side": client_side,
             "server_side": server_side,
+            "fetch_sources": notice.fetch_source_lines(),
             "default_choice": Value::Null,
             "choices": ["ConnectOnce", "ConnectAndRemember", "DontConnect"],
             "honesty_line": honesty_line,

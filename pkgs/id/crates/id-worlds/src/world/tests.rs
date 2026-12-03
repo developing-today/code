@@ -3547,6 +3547,8 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
+                level: None,
             },
             &author,
         )
@@ -13367,6 +13369,84 @@ mod schedule_tests {
         assert!(error.to_string().contains("rate"), "{error}");
         clock.advance(crate::world_caps::HTTP_FETCH_RATE_WINDOW_MS + 1);
         assert!(core.check_http_fetch("https://example.com/").is_ok());
+    }
+
+    #[test]
+    fn http_fetch_declared_source_set_intersects_the_allowlist() {
+        // Oracle (#18746): with a declared source set present, a
+        // fetch is admitted only when BOTH the declared set and the
+        // operator allowlist admit it, and the two refusals carry
+        // distinct stable reason codes.
+        let clock: Arc<ManualClock> = Arc::new(ManualClock::new(EPOCH_MS));
+        let mut limits = WorldLimits::default();
+        limits.http_fetch_hosts = ["example.com", "other.example"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let mut core = WorldCore::new_with_clock("w", limits, clock).unwrap();
+        let declared = |entry: &str| crate::world_caps::HttpFetchSource {
+            entry: entry.to_owned(),
+            capture_lifetime_ms: None,
+        };
+
+        // No declaration: the allowlist alone decides, as before.
+        assert!(core.check_http_fetch("https://example.com/").is_ok());
+        assert!(core.check_http_fetch("https://other.example/").is_ok());
+
+        core.set_http_fetch_sources(Some(vec![declared("example.com")]))
+            .unwrap();
+        // Declared and allowed: admitted.
+        assert!(core.check_http_fetch("https://example.com/").is_ok());
+        // Allowed but not declared: refused, with the declared-set
+        // code — not the allowlist code.
+        let error = core.check_http_fetch("https://other.example/").unwrap_err();
+        assert!(
+            error.to_string().contains("http_fetch_undeclared_source"),
+            "{error}"
+        );
+        assert!(
+            !error.to_string().contains("http_fetch_not_allowlisted"),
+            "{error}"
+        );
+
+        // Declared but not allowed: refused, with the allowlist
+        // code — not the declared-set code.
+        core.set_http_fetch_sources(Some(vec![
+            declared("example.com"),
+            declared("undeclared.example"),
+        ]))
+        .unwrap();
+        let error = core
+            .check_http_fetch("https://undeclared.example/")
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("http_fetch_not_allowlisted"),
+            "{error}"
+        );
+        assert!(
+            !error.to_string().contains("http_fetch_undeclared_source"),
+            "{error}"
+        );
+
+        // An explicitly empty declaration declares that the program
+        // fetches nothing: even an allowlisted host is undeclared.
+        core.set_http_fetch_sources(Some(Vec::new())).unwrap();
+        let error = core.check_http_fetch("https://example.com/").unwrap_err();
+        assert!(
+            error.to_string().contains("http_fetch_undeclared_source"),
+            "{error}"
+        );
+
+        // Entries are canonicalized on the way in, and a malformed
+        // entry refuses the whole set rather than storing a source
+        // that silently admits nothing.
+        core.set_http_fetch_sources(Some(vec![declared("EXAMPLE.com.")]))
+            .unwrap();
+        assert!(core.check_http_fetch("https://example.com/").is_ok());
+        assert!(
+            core.set_http_fetch_sources(Some(vec![declared("https://example.com/")]))
+                .is_err()
+        );
     }
 
     #[tokio::test]

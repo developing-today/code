@@ -38,6 +38,7 @@
 //!   match-audit Export and verify signed match-audit v0 logs
 //!   walk       The #9106 walking skeleton, driven by hand (stored nodes, sync, reports)
 //!   host       Host mode: run a data root of world directories and operate it
+//!   mcp        Serve ID's general MCP gateway over stdio
 //!   group        Groups: create, policy, add, remove, set roles, list, join
 //!   delegate     Grant a delegate a scope in a group
 //!   revoke       Revoke a delegation by its grant's event ID
@@ -119,6 +120,7 @@ pub mod groups;
 pub mod host;
 pub mod hosted;
 pub mod match_audit;
+pub mod mcp;
 pub mod nav;
 pub mod petname;
 pub mod registry;
@@ -135,6 +137,7 @@ pub use groups::{DelegateArgs, GroupCommand, GroupRemoveMode, GroupTemplate, Rev
 pub use host::HostCommand;
 pub use hosted::{HostedCommand, HostedTarget};
 pub use match_audit::MatchAuditCommand;
+pub use mcp::McpCommand;
 pub use nav::{NavArgs, NavOp};
 pub use petname::PetnameCommand;
 pub use registry::{RegistryArgs, RegistryCommand};
@@ -1538,6 +1541,9 @@ pub enum Command {
     /// lifecycle state and storage without opening any world.
     #[command(subcommand)]
     Host(HostCommand),
+    /// Serve ID's general MCP gateway over newline-delimited stdio.
+    #[command(subcommand)]
+    Mcp(McpCommand),
     /// Groups: create, show the policy, add, remove, set roles, and list (P6.7a).
     ///
     /// Each action records one event in the group log and prints one line, or one JSON object with

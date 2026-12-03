@@ -374,6 +374,75 @@ fn unreadable_graphs_are_refused_by_name_and_invisible_otherwise() {
 }
 
 #[test]
+fn resume_after_revocation_serves_nothing_from_the_revoked_graph() {
+    // Acceptance floor for #18874 (IDEA-0501): a cursor carries no
+    // authority of its own. The policy passed at resume time is the
+    // authority of record, so a graph revoked between page 1 and the
+    // resume contributes nothing to the resumed page, and a resume that
+    // names the revoked graph is refused outright.
+    //
+    // Oracle: the fixture itself — every matched assertion lives in
+    // graph 7, so under a policy that no longer reads graph 7 the only
+    // correct resumed page is empty, and the only correct named-graph
+    // answer is UnauthorizedGraph.
+    let only_seven: Vec<StoredAssertion> = [
+        (7, 20, 0, (1, 1), (1, 9), (1, 2), None),
+        (7, 20, 1, (1, 2), (1, 9), (1, 3), None),
+        (7, 20, 2, (1, 3), (1, 9), (1, 1), None),
+    ]
+    .into_iter()
+    .map(stored)
+    .collect();
+    let snapshot = Snapshot::new(only_seven);
+    let before = Readable(BTreeSet::from([7]));
+
+    let knows = |graph: Option<LogicalGraphId>| {
+        query(
+            vec![TriplePattern {
+                graph,
+                subject: v("a"),
+                predicate: exact(t(1, 9)),
+                object: v("b"),
+                ..TriplePattern::default()
+            }],
+            &["a", "b"],
+            1,
+        )
+    };
+
+    // Page 1 under the pre-revocation policy, unnamed and named.
+    let first = run(&knows(None), &snapshot, &before, &Profile::INITIAL).unwrap();
+    assert_eq!(first.rows.len(), 1);
+    assert!(!first.complete);
+    let first_named = run(
+        &knows(Some(graph(7))),
+        &snapshot,
+        &before,
+        &Profile::INITIAL,
+    )
+    .unwrap();
+    assert_eq!(first_named.rows.len(), 1);
+    assert!(!first_named.complete);
+
+    // Revocation: the resume-time policy no longer reads graph 7.
+    let after = Readable(BTreeSet::new());
+
+    let mut resumed = knows(None);
+    resumed.cursor = first.next_cursor.clone();
+    let page = run(&resumed, &snapshot, &after, &Profile::INITIAL).unwrap();
+    assert!(page.rows.is_empty());
+    assert!(page.complete);
+    assert!(page.next_cursor.is_none());
+
+    let mut resumed_named = knows(Some(graph(7)));
+    resumed_named.cursor = first_named.next_cursor.clone();
+    assert_eq!(
+        run(&resumed_named, &snapshot, &after, &Profile::INITIAL),
+        Err(QueryError::UnauthorizedGraph)
+    );
+}
+
+#[test]
 fn budget_and_limits_are_enforced_without_claiming_completeness() {
     let snapshot = Snapshot::new(social());
     let q = query(

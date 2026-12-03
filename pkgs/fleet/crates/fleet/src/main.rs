@@ -97,6 +97,8 @@ mod kv;
 mod laptop;
 #[cfg(feature = "mcp-serve")]
 mod mcp;
+#[cfg(feature = "remote")]
+mod remote;
 mod session_state;
 #[cfg(feature = "ssh")]
 mod ssh;
@@ -154,6 +156,9 @@ fn compiled_capabilities() -> CapabilitySet {
     }
     if cfg!(feature = "mcp-serve") {
         caps.insert(Capability::McpServe);
+    }
+    if cfg!(feature = "remote") {
+        caps.insert(Capability::Remote);
     }
     if cfg!(feature = "dispatch-test") {
         caps.insert(Capability::DispatchTest);
@@ -1146,7 +1151,8 @@ fn run_domain_with_initializer(
                 return kv::run(args);
             }
             // Design #10405 D1, slice S1: fleet itself as a stdio MCP
-            // server over this invocation's effective domain set.
+            // server over this invocation's effective domain set; its
+            // default mode registers into mcpx (#10393 D1, slice S1).
             #[cfg(feature = "mcp-serve")]
             if d.name == "mcp" {
                 let tools = mcp::tools_for(
@@ -1154,7 +1160,17 @@ fn run_domain_with_initializer(
                         .iter()
                         .filter(|domain| surface.domain_state(domain) == CapState::Available),
                 );
-                return mcp::run(args, tools, invoked_as);
+                return mcp::run(
+                    args,
+                    tools,
+                    invoked_as,
+                    surface.config.mcpx.endpoint.as_deref(),
+                );
+            }
+            // Design #10393 D3, slice S2: named remotes.
+            #[cfg(feature = "remote")]
+            if d.name == "remote" {
+                return remote::run(&surface.config, args);
             }
             // code#15430 (design #10391 §4.1): the id domain runs
             // for real — session key lifecycle + stamping. Slice 2

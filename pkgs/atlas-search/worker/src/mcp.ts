@@ -51,6 +51,16 @@ const SEARCH_TOOL = {
         default: 10,
         description: "Maximum number of results to return.",
       },
+      no_cache: {
+        type: "boolean",
+        default: false,
+        description: "Skip every cache read; the search runs and its result refreshes the cache entry.",
+      },
+      realtime: {
+        type: "boolean",
+        default: false,
+        description: "Serve only a fresh cache entry; a stale (or unproven-fresh) entry is never served — the search runs and refreshes it.",
+      },
     },
     required: ["query"],
   },
@@ -172,9 +182,23 @@ async function handleMessage(
       const query = normalizeQuery(args.query);
       if (!query) return rpcError(id, -32602, "arguments.query must not be empty");
       const k = clampK(args.k);
+      // Cache flags (#9092 A3, issue #18629): absent = false;
+      // present must be a boolean, refused like any other
+      // malformed argument rather than silently dropped.
+      if (args.no_cache !== undefined && typeof args.no_cache !== "boolean") {
+        return rpcError(id, -32602, "arguments.no_cache must be a boolean");
+      }
+      if (args.realtime !== undefined && typeof args.realtime !== "boolean") {
+        return rpcError(id, -32602, "arguments.realtime must be a boolean");
+      }
       let outcome: Awaited<ReturnType<typeof executeSearch>>;
       try {
-        outcome = await executeSearch(env, query, k, { ceiling, corpora });
+        outcome = await executeSearch(env, query, k, {
+          ceiling,
+          corpora,
+          noCache: args.no_cache === true,
+          realtime: args.realtime === true,
+        });
       } catch (error) {
         await recordQueryAudit(agentId, ceiling, query, k, 500);
         throw error;

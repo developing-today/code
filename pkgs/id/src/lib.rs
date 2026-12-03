@@ -236,6 +236,8 @@ pub use id_directory::directory_mail;
 pub use id_directory::directory_view;
 pub use id_directory::keyset;
 pub use id_sync::dht;
+#[cfg(feature = "dht")]
+pub use id_sync::world_dht;
 pub mod didit;
 pub use id_store::documents;
 pub use id_store::media;

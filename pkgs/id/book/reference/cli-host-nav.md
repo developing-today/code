@@ -100,6 +100,14 @@ id host drill <ROOT> <WORLD> [--json]
 
 Run a one-shot restore drill for a hosted world (#13744): replay the world, export its latest signed snapshot, restore the export into a fresh scratch world outside the data root, replay the scratch to the same journal head, and compare. The source world is never mutated and the scratch is never adopted; the attempt is appended to `.drills.jsonl` in the data root, and a failed drill exits non-zero after recording it. The drill opens the world itself rather than asking a running host, so drill an asleep or archived world: a live world's journal is locked by its host and the drill fails at its `open-source` stage. Scheduling is a follow-up, not part of this verb; `drill-status` is the missing-success alarm.
 
+### `id host drill-all`
+
+```
+id host drill-all <ROOT> [--json]
+```
+
+The host-wide restore-drill entrypoint for a timer (#13744): run a restore drill for every world the host file records in `<ROOT>`, in name order. Each attempt is appended to `.drills.jsonl` exactly as `drill` records it, and one line per world is printed in the `drill` format (or, with `--json`, the records as one JSON array). A world's failure never stops the later worlds; the command exits non-zero at the end naming every world whose drill failed, so a host timer can invoke this single command and alert on its exit code. Installing the timer and choosing its cadence are a separate slice; pair it with `drill-status` as the missing-success alarm.
+
 ### `id host drill-status`
 
 ```

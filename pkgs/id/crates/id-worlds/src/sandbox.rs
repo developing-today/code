@@ -157,6 +157,19 @@ fn sandbox_engine() -> Result<Engine> {
     // [`GUEST_QUANTUM`]. Epoch checks spend no fuel, so a guest's
     // results and fuel accounting are the same with them as without.
     config.epoch_interruption(true);
+    // Replay contract (#18745): a world is a deterministic fold over
+    // its module hash, seed and journal, so guest execution must be
+    // bit-identical on any hardware. Canonicalize every NaN to the
+    // single canonical value and force the deterministic behaviour
+    // of the relaxed-SIMD instructions, per Wasmtime's deterministic
+    // execution guide — otherwise float-using guests can observe
+    // platform-specific NaN payloads / relaxed-SIMD results and a
+    // replayed journal can diverge from the live run. The NaN pass
+    // only inserts checks around float operations, so the fuel
+    // accounting of integer guests (every existing fixture) is
+    // unchanged.
+    config.cranelift_nan_canonicalization(true);
+    config.relaxed_simd_deterministic(true);
     config.max_wasm_stack(512 * 1024);
     config.wasm_multi_memory(false);
     config.wasm_memory64(false);
@@ -290,17 +303,19 @@ pub struct Sandbox {
 const MODULE_CACHE_ENV: &str = "ID_WORLDS_MODULE_CACHE_DIR";
 
 /// Salt in every cache file name. It stands for the `Config` built in
-/// [`Sandbox::compile_with_cache`] (fuel on, 512 KiB max stack, no
-/// multi-memory, no memory64): any change to that config must bump
-/// this value. The wasmtime version needs no representation here —
-/// [`Module::deserialize`] refuses bytes precompiled for an
-/// incompatible engine or wasmtime version, and such an entry is
-/// simply recompiled.
+/// [`sandbox_engine`] (fuel on, 512 KiB max stack, no multi-memory,
+/// no memory64, NaN canonicalization and deterministic relaxed SIMD
+/// on): any change to that config must bump this value. The wasmtime
+/// version needs no representation here — [`Module::deserialize`]
+/// refuses bytes precompiled for an incompatible engine or wasmtime
+/// version, and such an entry is simply recompiled.
 ///
-/// `cfg2`: entries are bound to the module bytes they were built
-/// from (#15334 follow-up). `cfg1` entries could hold another
+/// `cfg3`: the determinism options of #18745 join the config, so no
+/// module compiled under the pre-determinism configuration is
+/// reused. `cfg2`: entries are bound to the module bytes they were
+/// built from (#15334 follow-up). `cfg1` entries could hold another
 /// module's code (see [`store_cached_module`]), so none is read.
-const MODULE_CACHE_SALT: &str = "cfg2";
+const MODULE_CACHE_SALT: &str = "cfg3";
 
 /// Total size bound for the cache directory. When a new entry would
 /// push the directory past the bound, oldest entries are evicted
@@ -1565,9 +1580,96 @@ mod tests {
           (func (export "plaza_out_len") (result i32) (i32.const 0)))
     "#;
 
+    /// A guest whose view is the bit pattern of an arithmetic NaN
+    /// with a non-canonical payload (#18745): the f32 at view time is
+    /// `0x7fa00001 + 0.0`, reinterpreted back to bits.
+    const NAN_GUEST: &str = r#"
+        (module
+          (memory (export "memory") 1 1)
+          (func (export "plaza_alloc") (param i32) (result i32) (i32.const 512))
+          (func (export "plaza_free") (param i32 i32))
+          (func (export "plaza_init") (param i64) (result i32) (i32.const 0))
+          (func (export "plaza_update") (param i32 i32 i32 i32) (result i32)
+            local.get 0)
+          (func (export "plaza_view") (param i32) (result i32)
+            (i32.store (i32.const 32)
+              (i32.reinterpret_f32
+                (f32.add
+                  (f32.reinterpret_i32 (i32.const 2147221505))
+                  (f32.const 0))))
+            (i32.const 32))
+          (func (export "plaza_out_len") (result i32) (i32.const 4)))
+    "#;
+
+    /// A guest whose model is one i32 counter at address 0: each
+    /// update adds the event's first byte, and snapshot/restore move
+    /// the counter's four bytes verbatim (#18745 replay oracle).
+    const JOURNAL_GUEST: &str = r#"
+        (module
+          (memory (export "memory") 1 1)
+          (global $out (mut i32) (i32.const 0))
+          (func (export "plaza_alloc") (param i32) (result i32) (i32.const 512))
+          (func (export "plaza_free") (param i32 i32))
+          (func (export "plaza_init") (param i64) (result i32)
+            (i32.store (i32.const 0) (i32.const 0))
+            (i32.const 0))
+          (func (export "plaza_update") (param i32 i32 i32 i32) (result i32)
+            (i32.store (i32.const 0)
+              (i32.add (i32.load (i32.const 0)) (i32.load8_u (local.get 2))))
+            (local.get 0))
+          (func (export "plaza_view") (param i32) (result i32)
+            (global.set $out (i32.const 4))
+            (i32.const 0))
+          (func (export "plaza_snapshot") (param i32) (result i32)
+            (global.set $out (i32.const 4))
+            (i32.const 0))
+          (func (export "plaza_restore") (param i32 i32) (result i32)
+            (i32.store (i32.const 0) (i32.load (local.get 0)))
+            (i32.const 0))
+          (func (export "plaza_out_len") (result i32) (global.get $out)))
+    "#;
+
     fn compile(wat: &str, limits: SandboxLimits) -> Result<Sandbox> {
         let wasm = wat::parse_str(wat)?;
         Sandbox::compile(&wasm, limits)
+    }
+
+    #[test]
+    fn nan_guest_output_is_the_canonical_nan() {
+        // Oracle (#18745): without NaN canonicalization the guest's
+        // arithmetic NaN keeps its platform payload (0x7fa00001 on
+        // x86); under the replay contract the only observable NaN
+        // bit pattern is the canonical one, 0x7fc00000.
+        let mut world = compile(NAN_GUEST, SandboxLimits::default())
+            .unwrap()
+            .instantiate(1)
+            .unwrap();
+        assert_eq!(world.view().unwrap(), 0x7fc0_0000_u32.to_le_bytes());
+    }
+
+    #[test]
+    fn journal_replay_reproduces_the_live_snapshot_bytes() {
+        // Oracle (#18745): a recorded journal replayed into a fresh
+        // instance produces exactly the live run's snapshot bytes,
+        // and restoring that snapshot reproduces them again.
+        let runner = compile(JOURNAL_GUEST, SandboxLimits::default()).unwrap();
+        let journal: [&[u8]; 3] = [b"\x03", b"\x04", b"\x0a"];
+        let mut live = runner.instantiate(7).unwrap();
+        for event in journal {
+            live.update(1, event).unwrap();
+        }
+        let live_snapshot = live.snapshot().unwrap().unwrap();
+        assert_eq!(live_snapshot, 17_u32.to_le_bytes());
+
+        let mut replayed = runner.instantiate(7).unwrap();
+        for event in journal {
+            replayed.update(1, event).unwrap();
+        }
+        assert_eq!(replayed.snapshot().unwrap().unwrap(), live_snapshot);
+
+        let mut restored = runner.instantiate(7).unwrap();
+        restored.restore(&live_snapshot).unwrap();
+        assert_eq!(restored.snapshot().unwrap().unwrap(), live_snapshot);
     }
 
     #[test]

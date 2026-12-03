@@ -69,8 +69,8 @@ pub(super) struct BlockForm {
 pub(super) fn bad_block_request(message: &str, return_to: &str, assets: &AssetUrls) -> Response {
     let content = format!(
         "<h1>Blocks</h1><p>Could not write the block: {}</p><p><a href=\"{}\">Back</a></p>",
-        super::templates::html_escape(message),
-        super::templates::html_escape(return_to),
+        crate::templates::html_escape(message),
+        crate::templates::html_escape(return_to),
     );
     (
         StatusCode::BAD_REQUEST,
@@ -124,7 +124,7 @@ pub(super) async fn block_create_handler(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Html(format!(
                     "<h1>Blocks</h1><p>Could not write the block: {}</p>",
-                    super::templates::html_escape(&format!("{err:#}")),
+                    crate::templates::html_escape(&format!("{err:#}")),
                 )),
             )
                 .into_response()
@@ -169,7 +169,7 @@ pub(super) async fn block_remove_handler(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Html(format!(
                     "<h1>Blocks</h1><p>Could not remove the block: {}</p>",
-                    super::templates::html_escape(&format!("{err:#}")),
+                    crate::templates::html_escape(&format!("{err:#}")),
                 )),
             )
                 .into_response()
@@ -187,7 +187,7 @@ pub(super) async fn blocks_page_handler(
         Err(err) => {
             let content = format!(
                 "<h1>Blocks</h1><p>Could not read the block list: {}</p>",
-                super::templates::html_escape(&format!("{err:#}")),
+                crate::templates::html_escape(&format!("{err:#}")),
             );
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,

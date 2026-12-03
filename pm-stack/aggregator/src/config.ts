@@ -128,6 +128,8 @@ export interface Config {
    *  joins hot-list events through; an absent file means no bindings
    *  exist yet, so facts land explicitly unattributed. */
   outcomeBindingsFile: string;
+  /** Curated quality relationships for the outcome view (#2072 req 6). */
+  outcomeQualityLinksFile: string;
   /** Durable identity-registry store (#906 §3), merged on every read. */
   registryFile: string;
   /** Usage snapshot store (hub §4): a directory of monthly JSONL files. */
@@ -323,6 +325,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     outcomeBindingsFile: s(
       env.PM_AGG_OUTCOME_BINDINGS_FILE,
       fromHome("PM_AGG_OUTCOME_BINDINGS_FILE", ...AGG_STATE, "outcome-bindings.jsonl"),
+    ),
+    outcomeQualityLinksFile: s(
+      env.PM_AGG_OUTCOME_QUALITY_LINKS_FILE,
+      fromHome("PM_AGG_OUTCOME_QUALITY_LINKS_FILE", ...AGG_STATE, "outcome-quality-links.jsonl"),
     ),
     registryFile: s(env.PM_AGG_REGISTRY_FILE, join(process.cwd(), "registry.json")),
     snapshotsDir: s(env.PM_AGG_SNAPSHOTS_DIR, join(process.cwd(), "snapshots")),

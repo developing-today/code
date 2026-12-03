@@ -61,6 +61,11 @@ impl Cursor {
     /// The row offset this cursor resumes after, if it continues `query`
     /// at `frontier`.
     ///
+    /// A cursor carries position only — no authority (#18874). Possession
+    /// of a cursor never grants a read: the caller must present a fresh
+    /// read policy at resume time, and that resume-time policy is the
+    /// authority of record for the resumed page.
+    ///
     /// # Errors
     ///
     /// [`CursorError`] when the cursor is malformed, for another query,

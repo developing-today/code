@@ -2187,14 +2187,36 @@ mod tests {
         assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
     }
 
-    /// #18618 stall check: the old carrier drained replies from a
-    /// capacity-64 channel after the session ended, so a batch producing
-    /// more than 64 replies could stall until the send deadline. The
-    /// held session's send path is an append to its frame log — it never
-    /// blocks on a reader — and a 100-frame batch is answered in full.
+    /// #18618 stall check, corrected by the #18817 diagnosis: the old
+    /// carrier drained replies from a capacity-64 channel after the
+    /// session ended, so a batch producing more than 64 replies could
+    /// stall until the send deadline. The held session's send path is an
+    /// append to its frame log — it never blocks on a reader — so 100
+    /// submitted frames must produce 100 replies in the log without
+    /// stalling.
+    ///
+    /// The replies are NOT all chat events, and expecting them to be was
+    /// the #18817 defect (in the test, not the driver): world chat is
+    /// rate-limited per participant by design (`CHAT_RATE_BURST` = 50
+    /// per `CHAT_RATE_WINDOW` = 10s in id-worlds' world core, enforced
+    /// by the abuse evaluator in `prepare_chat`). The first 50 chats of
+    /// a burst are admitted as events; the rest are refused, and each
+    /// refusal is answered directly with a `world event rejected` error
+    /// frame (accepted events reach the sender through the broadcast
+    /// branch, so exactly one reply per chat lands in the log either
+    /// way). Lane 1811-B-DW's run-level evidence — exactly 51 of 100
+    /// chats appearing as events, deterministically, across two runs —
+    /// is the burst plus ~one window refill, not frame loss in the
+    /// session driver.
+    ///
+    /// The frames also travel in bounded POST batches (#18817, shape
+    /// adopted from PR #18819): one POST is capped at
+    /// `wss_https::MAX_FRAMES_PER_POST` frames by the carrier protocol,
+    /// and a single 100-frame POST is refused 413, asserted below.
     #[tokio::test]
     async fn https_fallback_batch_beyond_sixty_four_replies_does_not_stall() {
-        use crate::wss_https::encode_carrier_frame;
+        use crate::wss_https::{MAX_FRAMES_PER_POST, encode_carrier_frame};
+        use futures_util::StreamExt as _;
         let world = lobby();
         let router = app(Some(world.clone()), Some("admin"));
         let (_, capability) = world
@@ -2213,27 +2235,93 @@ mod tests {
             ),
         )
         .await;
-        let mut batch = Vec::new();
+        let mut all_frames = Vec::new();
         for index in 0..100 {
             let frame = format!(r#"{{"type":"chat","text":"bulk-{index}"}}"#);
-            batch.extend_from_slice(&encode_carrier_frame(frame.as_bytes()).unwrap());
+            all_frames.extend_from_slice(&encode_carrier_frame(frame.as_bytes()).unwrap());
         }
-        let answered = post_session(
-            &router,
-            "bulk.test",
-            "application/octet-stream",
-            Body::from(batch),
-        )
-        .await;
-        let events = answered["frames"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|frame| frame.as_str().is_some_and(|f| f.contains("bulk-")))
-            .count();
+        // One POST carrying all 100 frames exceeds the carrier's
+        // per-POST frame bound and is refused, answering nothing.
+        let oversized = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/id/session/bulk.test")
+                    .header("content-type", "application/octet-stream")
+                    .body(Body::from(all_frames.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        // The same 100 chats in bounded batches. Every POST is accepted
+        // and the session stays alive; the replies themselves are
+        // counted once, from the frame log's SSE replay below (the log
+        // is the ground truth — POST long-poll windows and the stream
+        // are two views of it).
+        let mut last_answered = serde_json::Value::Null;
+        for chunk in (0..100).collect::<Vec<_>>().chunks(MAX_FRAMES_PER_POST) {
+            let mut batch = Vec::new();
+            for &index in chunk {
+                let frame = format!(r#"{{"type":"chat","text":"bulk-{index}"}}"#);
+                batch.extend_from_slice(&encode_carrier_frame(frame.as_bytes()).unwrap());
+            }
+            last_answered = post_session(
+                &router,
+                "bulk.test",
+                "application/octet-stream",
+                Body::from(batch),
+            )
+            .await;
+        }
+        assert_eq!(
+            last_answered["ended"],
+            serde_json::json!(false),
+            "the held session must still be alive after the burst: {last_answered}"
+        );
+        // Drain the replay until every chat has its one reply: an event
+        // for each admitted chat, a `world event rejected` error frame
+        // for each rate-limited one.
+        let response = get_stream(&router, "bulk.test", None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut stream = response.into_body().into_data_stream();
+        let mut text = String::new();
+        let count_replies = |text: &str| {
+            let events = (0..100)
+                .filter(|index| text.contains(&format!("bulk-{index}\"")))
+                .count();
+            let refusals = text.matches("world event rejected").count();
+            (events, refusals)
+        };
+        loop {
+            let (events, refusals) = count_replies(&text);
+            if events + refusals >= 100 {
+                break;
+            }
+            let next = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next()).await;
+            match next {
+                Ok(Some(Ok(chunk))) => text.push_str(&String::from_utf8_lossy(&chunk)),
+                _ => break,
+            }
+        }
+        let (events, refusals) = count_replies(&text);
         assert!(
-            events >= 100,
-            "all 100 chat events must be answered, got {events}: {answered}"
+            events >= 50,
+            "the 50-chat burst allowance must be admitted as events, got {events} events \
+             and {refusals} refusals"
+        );
+        assert!(
+            refusals >= 1,
+            "chats past the burst allowance must be refused visibly, got {events} events \
+             and {refusals} refusals"
+        );
+        assert_eq!(
+            events + refusals,
+            100,
+            "every one of the 100 chats must be answered exactly once in the held \
+             session's frame log ({events} events + {refusals} refusals) — the log \
+             growing past the old 64-deep drain without stalling is the #18618 oracle"
         );
     }
 

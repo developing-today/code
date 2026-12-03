@@ -2182,7 +2182,7 @@ func TestEventsReconnectWaitsForTheConfiguredDelay(t *testing.T) {
 	select {
 	case event := <-eventsSeen:
 		if event.Kind != events.CallFinished || event.Seq != 1 {
-			t.Fatalf("retry delivered unexpected event kind %q", event.Kind)
+			t.Fatalf("first stream delivered unexpected event: %+v", event)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("client did not process the event delivered on the first stream")

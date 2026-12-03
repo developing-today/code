@@ -19,6 +19,7 @@
 //! [`crate::mcp_bridge`], which keeps its pinned v1 tool list.
 
 use std::collections::BTreeMap;
+use std::io::{self, BufRead, Write};
 
 use serde_json::{Value, json};
 
@@ -285,6 +286,50 @@ impl McpGateway {
         }
         self.changed_unsent = false;
         Some(json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }))
+    }
+
+    /// Serve the gateway over newline-delimited JSON-RPC on `input` and `output`.
+    ///
+    /// Each input line is one JSON-RPC message. Responses are written as one JSON line and
+    /// flushed before the next input is read. The host advances a registry tick after attach
+    /// and detach calls, then sends any queued `tools/list_changed` notification. EOF ends the
+    /// session cleanly. Graph resolution and endpoint transport remain host-supplied.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if reading a request or writing a response fails.
+    pub fn serve_stdio<R, W>(&mut self, mut input: R, mut output: W) -> io::Result<()>
+    where
+        R: BufRead,
+        W: Write,
+    {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if input.read_line(&mut line)? == 0 {
+                return Ok(());
+            }
+
+            let changes_attachments =
+                serde_json::from_str::<Value>(&line)
+                    .ok()
+                    .is_some_and(|message| {
+                        message["method"].as_str() == Some("tools/call")
+                            && (message["params"]["name"].as_str() == Some(ATTACH_TOOL)
+                                || message["params"]["name"].as_str() == Some(DETACH_TOOL))
+                    });
+
+            if let Some(response) = self.handle_line(&line) {
+                writeln!(output, "{response}")?;
+            }
+            if changes_attachments {
+                let _ = self.tick();
+            }
+            if let Some(notification) = self.take_notification() {
+                writeln!(output, "{notification}")?;
+            }
+            output.flush()?;
+        }
     }
 
     /// Answer one JSON-RPC line. `None` for notifications and for

@@ -1832,6 +1832,7 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
         // against any live fix task for the same key; a terminal
         // predecessor links via progress like an enqueue revive.
         let mut follow_on_id: Option<i64> = None;
+        let mut follow_on_collision: Option<Value> = None;
         if triage_outcome == Some(TriageOutcome::FollowOn) {
             let queue = row
                 .get("queue")
@@ -1874,6 +1875,24 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                         // the mirror never gates work, and the
                         // inherited priority stands on any failure.
                         let _ = enrich_payload_labels(t, &mut fpayload, Some(&triage_key));
+                        // #10627: share enqueue's cross-queue live
+                        // work-identity check. Terminal predecessors
+                        // still allow this follow-on path to file again.
+                        let identity = super::work_identity::work_identity(&json!({
+                            "queue": queue,
+                            "payload": fpayload,
+                        }));
+                        let override_reason = super::work_identity::dedupe_override(&fpayload);
+                        let collision = if let (Some(identity), None) =
+                            (&identity, &override_reason)
+                        {
+                            super::work_identity::live_identity_holder(t, identity, "small_fix")?
+                                .map(|holder| {
+                                    super::work_identity::collision_detail(&holder, identity)
+                                })
+                        } else {
+                            None
+                        };
                         let fprogress = match &terminal {
                             Some(pred) => json!({
                                 "triage_source_task": task_id,
@@ -1885,7 +1904,11 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                             }),
                             None => json!({"triage_source_task": task_id}),
                         };
-                        let ins = t.exec(
+                        let new_id = if let Some(detail) = collision {
+                            follow_on_collision = Some(detail.clone());
+                            detail["task_id"].as_i64().unwrap_or(0)
+                        } else {
+                            let ins = t.exec(
                             "INSERT INTO tasks (queue, title, body, payload, dedupe_key, \
                                priority, status, max_attempts, required_budget_minutes, progress, result, \
                                created_at, updated_at) \
@@ -1928,28 +1951,56 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                                 Arg::Text(now_iso()),
                                 Arg::Text(now_iso()),
                             ],
-                        )?;
-                        let new_id = ins.last_insert_rowid.unwrap_or(0);
-                        event(
-                            t,
-                            Some(&worker),
-                            Some(new_id),
-                            "enqueued",
-                            &json!({
-                                "via": "triage_completion_follow_on",
-                                "source_task": task_id, "dedupe_key": fix_key,
-                            }),
-                        )?;
+                            )?;
+                            let new_id = ins.last_insert_rowid.unwrap_or(0);
+                            event(
+                                t,
+                                Some(&worker),
+                                Some(new_id),
+                                "enqueued",
+                                &json!({
+                                    "via": "triage_completion_follow_on",
+                                    "source_task": task_id, "dedupe_key": fix_key,
+                                }),
+                            )?;
+                            if let Some(reason) = &override_reason {
+                                event(
+                                    t,
+                                    Some(&worker),
+                                    Some(new_id),
+                                    "dedupe_override",
+                                    &json!({
+                                        "reason": reason,
+                                        "identity": identity.as_ref().map(|i| i.key()),
+                                    }),
+                                )?;
+                            }
+                            new_id
+                        };
                         new_id
                     };
                     follow_on_id = Some(fid);
-                    event(
-                        t,
-                        Some(&worker),
-                        Some(task_id),
-                        "triage_follow_on_enqueued",
-                        &json!({"follow_on_task_id": fid, "dedupe_key": fix_key}),
-                    )?;
+                    if let Some(detail) = &follow_on_collision {
+                        event(
+                            t,
+                            Some(&worker),
+                            Some(task_id),
+                            "triage_follow_on_collision",
+                            &json!({
+                                "follow_on_task_id": fid,
+                                "dedupe_key": fix_key,
+                                "work_identity_collision": detail,
+                            }),
+                        )?;
+                    } else {
+                        event(
+                            t,
+                            Some(&worker),
+                            Some(task_id),
+                            "triage_follow_on_enqueued",
+                            &json!({"follow_on_task_id": fid, "dedupe_key": fix_key}),
+                        )?;
+                    }
                 }
                 None => {
                     event(
@@ -1969,6 +2020,9 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
         let mut envelope = verb_with_execution(t, req, row)?;
         if let (Some(obj), Some(fid)) = (envelope.as_object_mut(), follow_on_id) {
             obj.insert("follow_on_task_id".to_string(), json!(fid));
+        }
+        if let (Some(obj), Some(collision)) = (envelope.as_object_mut(), follow_on_collision) {
+            obj.insert("work_identity_collision".to_string(), collision);
         }
         Ok(envelope)
     })();

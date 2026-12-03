@@ -242,6 +242,9 @@ sha2 = "0.11"
 [dev-dependencies]
 # Paused-time session-driver tests. Dev only.
 tokio = { version = "1", features = ["test-util"] }
+# The world_bench WebSocket transport adapter (#18726) serves the
+# id-web world router on a loopback port; same axum major as id-web.
+axum = "0.8"
 # The root package's tests exercise dial deadlines using id-core's test-only helpers.
 id-core = { path = "crates/id-core", default-features = false, features = [
   "test-utils",
@@ -287,6 +290,10 @@ toml = "1"
 # direct 0.8 dependency puts two n0-mainline versions in the graph and the
 # test fails with E0308. Unify on 0.7 until the lookup crate moves to 0.8.
 n0-mainline = "0.7"
+# tests/world_dht_testnet.rs (#18519) builds on iroh-mainline-endpoint-discovery
+# and udp-addr-index, which are on n0-mainline 0.8, so that test names 0.8
+# under its own alias while tests/dht_testnet.rs keeps 0.7.
+n0-mainline-08 = { package = "n0-mainline", version = "0.8" }
 # The lookup under test in tests/dht_testnet.rs (P7.3); the root package
 # only names it for that test, so it is a dev-dependency.
 iroh-mainline-address-lookup = "0.6"
@@ -297,9 +304,23 @@ serde_bytes = "0.11"
 # Decodes the Keybase vector constants as published (P6.1 known-answer test). Dev only; already in the lock.
 base64 = "0.23"
 
+# The world-discovery testnet test (#18519) names the endpoint-discovery
+# crate directly for its AddrIndex; the implementation under test is in
+# id-sync behind the same `dht` feature. Dev only.
+iroh-mainline-endpoint-discovery = "0.2"
+# In-process UDP address-index server for the local Mainline testnet. This
+# lets the world-discovery test verify a real Publisher -> index -> Resolver
+# round trip without using public index infrastructure.
+udp-addr-index = "0.2"
+
 # The DHT testnet test needs the `dht` feature (P7.3).
 [[test]]
 name = "dht_testnet"
+required-features = ["dht"]
+
+# The world-discovery registry test (#18519) needs the `dht` feature.
+[[test]]
+name = "world_dht_testnet"
 required-features = ["dht"]
 
 # =============================================================================
@@ -440,6 +461,41 @@ codegen-units = 256
 # keep file:line in panics and backtraces at a fraction of the size.
 debug = "line-tables-only"
 opt-level = 0
+
+# The workspace's own code stays at opt-level 0 above, but the crypto,
+# store and transport dependencies below are called per event and per
+# packet by the suite's heaviest tests (id-events sync loopback, boards
+# and groups property families): at opt-level 0 their unoptimized code
+# is a large share of those tests' wall time (#15142). Optimizing these
+# dependency crates only — they are small, and none of them is the code
+# under test — cuts that wall time without changing any test's cases,
+# assertions or the behaviour of the workspace code being measured.
+[profile.test.package.ed25519-dalek]
+opt-level = 3
+
+[profile.test.package.ed25519]
+opt-level = 3
+
+[profile.test.package.curve25519-dalek]
+opt-level = 3
+
+[profile.test.package.blake3]
+opt-level = 3
+
+[profile.test.package.redb]
+opt-level = 3
+
+[profile.test.package.aws-lc-rs]
+opt-level = 3
+
+[profile.test.package.quinn]
+opt-level = 3
+
+[profile.test.package.quinn-proto]
+opt-level = 3
+
+[profile.test.package.rustls]
+opt-level = 3
 
 [[bench]]
 name = "world_bench"

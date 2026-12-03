@@ -200,6 +200,10 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
     } else {
         task_ids
     };
+    let automatic_claim = task_ids.is_empty()
+        && args.get_i64("task").is_none()
+        && args.get("from-session").is_none()
+        && args.get("manual-override").is_none();
     if !task_ids.is_empty() {
         if (args.has("task") && !repeated_task_batch)
             || args.has("handoff")
@@ -280,6 +284,42 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
         Ok(bind) => bind,
         Err(e) => die(2, &e),
     };
+    // Machine placement applies to automatic queue selection. Explicit
+    // by-id claims and session transfers keep their named ownership path.
+    let machine_placement = if automatic_claim && !bind {
+        match placement_emit::machine_placement_for_claim() {
+            Ok(selection) => selection,
+            Err(error) => {
+                eprint(&format!("repo-queue: {error}"));
+                let mut out =
+                    json!({"task": Value::Null, "guard": "machine_placement", "error": error});
+                attach_mode_line(&mut out, "claim", legs_served(false, false));
+                print_json(&out);
+                return 3;
+            }
+        }
+    } else {
+        None
+    };
+    if let Some(selection) = machine_placement
+        .as_ref()
+        .filter(|selection| selection.id != selection.local_id)
+    {
+        eprint(&format!(
+            "repo-queue: machine placement selected {}; this worker is {}",
+            selection.id, selection.local_id
+        ));
+        let mut out = json!({
+            "task": Value::Null,
+            "guard": "machine_placement",
+            "selected_machine": selection.id,
+            "local_machine": selection.local_id,
+            "machine_view": format!("{}, tier {}", selection.view, selection.tier),
+        });
+        attach_mode_line(&mut out, "claim", legs_served(false, false));
+        print_json(&out);
+        return NO_CLAIM_EXIT;
+    }
     if bind {
         body["launched_by"] = json!(
             args.get("launched-by")
@@ -442,6 +482,7 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
                 &out,
                 &worker,
                 body.get("lane").and_then(|v| v.as_str()).unwrap_or(""),
+                machine_placement.as_ref(),
             );
             attach_mode_line(&mut out, "claim", legs_served(true, true));
             // #16874 Decision 2: a broker-served claim is a

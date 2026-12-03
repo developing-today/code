@@ -48,6 +48,7 @@
 - [fleet id](reference/id.md)
 - [fleet opencode, openchamber, mcpx — tool adapters](reference/tools.md)
 - [fleet mcp](reference/mcp.md)
+- [fleet remote](reference/remote.md)
 - [fleet host](reference/host.md)
 - [fleet cert](reference/cert.md)
 - [fleet laptop-agent](reference/laptop-agent.md)

@@ -67,10 +67,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::sandbox::{GuestCall, Sandbox, SandboxLimits, WorldInstance};
+use crate::world_cache::CacheScope;
 use crate::world_compile::{FunctionArtifact, FunctionBinding, check_activation};
 use crate::world_functions::{
     BoundaryOutcome, FunctionRegistry, InstantiateOutcome, PublishAccepted, RejectionReason,
     RestoreOutcome, Swap, Version,
+};
+use crate::world_memo::{
+    MemoEligibility, MemoKeyInput, MemoLookup, MemoStats, MemoValue, PureCallMemo, content_hash,
 };
 
 /// The participant a call's input is delivered as: a function call has no
@@ -307,6 +311,17 @@ fn scheduled_invocations(
 struct Loaded {
     version: Version,
     module: Vec<u8>,
+    /// Content hash of `module` (the artifact hash the memo keys on),
+    /// from the published artifact.
+    module_hash: String,
+    /// Interface hash of the published artifact, the memo's second
+    /// key component.
+    interface_hash: String,
+    /// Whether the published artifact's interface grants no
+    /// capability at all — one half of memo eligibility (#18747); the
+    /// other half (a certified-pure used-capability scan) is attested
+    /// per binding through [`FunctionHost::certify_memo_pure`].
+    granted_empty: bool,
     seed: u64,
     /// `None` once a call crashed it, until a tick boundary recovers it.
     instance: Option<WorldInstance>,
@@ -348,6 +363,23 @@ struct Instances {
     recoveries: Vec<Recovery>,
 }
 
+/// The host's pure-call memo wiring (#18747): the shared memo store,
+/// the engine-configuration and hardware-class names its keys carry
+/// (until #18745 pins Wasm determinism), the scope new entries are
+/// stored at, and the bindings a caller has attested as certified
+/// pure from the used-capability scan. A binding is memoised only
+/// when it is attested here *and* its active artifact's interface
+/// grants nothing — both halves of [`MemoEligibility`], checked from
+/// the host's own records at call time.
+#[derive(Debug)]
+struct MemoHost {
+    store: PureCallMemo,
+    engine_config: String,
+    hardware_class: String,
+    scope: CacheScope,
+    certified_pure: BTreeSet<(String, String)>,
+}
+
 /// Per-function instances driving a [`FunctionRegistry`] with real
 /// outcomes (design #5964 §3, §4).
 #[derive(Debug)]
@@ -357,6 +389,7 @@ pub struct FunctionHost {
     world_tick_fuel: u64,
     registry: FunctionRegistry,
     instances: BTreeMap<String, BTreeMap<String, Instances>>,
+    memo: Option<MemoHost>,
 }
 
 impl FunctionHost {
@@ -374,7 +407,52 @@ impl FunctionHost {
             world_tick_fuel: 0,
             registry: FunctionRegistry::new(),
             instances: BTreeMap::new(),
+            memo: None,
         }
+    }
+
+    /// Enable the pure-call memo (#18747) on this host: calls of
+    /// certified-pure, zero-grant bindings are served from `store`
+    /// when their key hits, and their results are stored at `scope`
+    /// after a real call. `engine_config` and `hardware_class` are
+    /// key components until #18745 pins Wasm determinism, so a value
+    /// is reused only where it would compute identically. Memoisation
+    /// is off until this is called, and per binding until
+    /// [`Self::certify_memo_pure`] attests its scan.
+    pub fn enable_memo(
+        &mut self,
+        store: PureCallMemo,
+        engine_config: String,
+        hardware_class: String,
+        scope: CacheScope,
+    ) {
+        self.memo = Some(MemoHost {
+            store,
+            engine_config,
+            hardware_class,
+            scope,
+            certified_pure: BTreeSet::new(),
+        });
+    }
+
+    /// Attest that (user, name)'s used-capability scan is certified
+    /// pure (the [`id_caps::used_caps`] scan: certified, reaching no
+    /// impure capability). This is the scan half of memo eligibility;
+    /// the host itself enforces the zero-grant half from the active
+    /// artifact's interface descriptor, so a binding that gains a
+    /// grant stops being memoised at its next publish with no action
+    /// needed here.
+    pub fn certify_memo_pure(&mut self, user: &str, name: &str) {
+        if let Some(memo) = &mut self.memo {
+            memo.certified_pure
+                .insert((user.to_owned(), name.to_owned()));
+        }
+    }
+
+    /// The memo's counters, when memoisation is enabled.
+    #[must_use]
+    pub fn memo_stats(&self) -> Option<MemoStats> {
+        self.memo.as_ref().map(|memo| memo.store.stats())
     }
 
     /// The per-function limits every new instance runs under.
@@ -554,6 +632,9 @@ impl FunctionHost {
         self.slot_mut(user, name).pending = instance.map(|instance| Loaded {
             version: accepted.version,
             module: artifact.module.clone(),
+            module_hash: artifact.module_hash.clone(),
+            interface_hash: artifact.interface_hash.clone(),
+            granted_empty: artifact.interface.granted().is_empty(),
             seed,
             instance: Some(instance),
             last_good: None,
@@ -738,6 +819,7 @@ impl FunctionHost {
             tick_budget,
             world_tick_fuel,
             instances,
+            memo,
             ..
         } = self;
         let Some(slot) = instances
@@ -750,6 +832,19 @@ impl FunctionHost {
             return CallOutcome::NotPublished;
         };
         let version = active.version;
+        // Memo key material (#18747), read before the instance is
+        // borrowed: the artifact and interface hashes, the zero-grant
+        // flag, and the prior snapshot's hash (the last good state,
+        // or the init-state derivation while there is none).
+        let memo_material = (
+            active.module_hash.clone(),
+            active.interface_hash.clone(),
+            active.granted_empty,
+            active.last_good.as_deref().map_or_else(
+                || init_state_hash(&active.module_hash, active.seed),
+                content_hash,
+            ),
+        );
         let Some(instance) = active.instance.as_mut() else {
             return CallOutcome::AwaitingRecovery { version };
         };
@@ -772,6 +867,53 @@ impl FunctionHost {
                 remaining,
             };
         }
+        // Pure-call memo (#18747): a certified-pure, zero-grant
+        // binding whose key hits is served the stored output and next
+        // snapshot without running the guest's update, view or
+        // snapshot calls — the stored snapshot is restored into the
+        // live instance so its state stays the call's result. The
+        // eligibility is built from the host's own records (the
+        // caller's scan attestation plus the active artifact's
+        // grant set); anything else never reaches the memo.
+        let mut memo_key: Option<MemoKeyInput> = None;
+        if let Some(memo_host) = memo.as_mut() {
+            let certified = memo_host
+                .certified_pure
+                .contains(&(user.to_owned(), name.to_owned()));
+            let (artifact_hash, interface_hash, granted_empty, prior_snapshot_hash) =
+                &memo_material;
+            if certified && *granted_empty {
+                let eligibility = MemoEligibility::new(true, Vec::<String>::new());
+                let key_input = MemoKeyInput {
+                    artifact_hash: artifact_hash.clone(),
+                    interface_hash: interface_hash.clone(),
+                    prior_snapshot_hash: prior_snapshot_hash.clone(),
+                    input_hash: content_hash(input),
+                    engine_config: memo_host.engine_config.clone(),
+                    hardware_class: memo_host.hardware_class.clone(),
+                };
+                if let Ok(MemoLookup::Hit { value, .. }) =
+                    memo_host.store.lookup(&key_input, user, &eligibility)
+                {
+                    let before_restore = fuel_total(instance);
+                    if instance.restore(&value.next_snapshot).is_ok() {
+                        let fuel = fuel_total(instance).saturating_sub(before_restore);
+                        slot.tick_fuel = slot.tick_fuel.saturating_add(fuel);
+                        *world_tick_fuel = world_tick_fuel.saturating_add(fuel);
+                        active.last_good = Some(value.next_snapshot);
+                        return CallOutcome::Returned {
+                            version,
+                            output: value.output,
+                            fuel,
+                        };
+                    }
+                    // The stored snapshot would not restore: serve
+                    // nothing from the memo and run the call for
+                    // real below.
+                }
+                memo_key = Some(key_input);
+            }
+        }
         let updates = instance.metrics().get(GuestCall::Update).calls;
         let before = fuel_total(instance);
         let result = run_call(instance, input);
@@ -780,6 +922,27 @@ impl FunctionHost {
         *world_tick_fuel = world_tick_fuel.saturating_add(fuel);
         match result {
             Ok((output, state)) => {
+                // Memoise the result (#18747) when this call was
+                // eligible and produced its next snapshot: the value
+                // is the output plus that snapshot, under the key
+                // derived before the call ran. A call with no
+                // snapshot has no next state to serve, so it is
+                // never stored.
+                if let (Some(key_input), Some(next_snapshot)) = (&memo_key, &state) {
+                    if let Some(memo_host) = memo.as_mut() {
+                        let eligibility = MemoEligibility::new(true, Vec::<String>::new());
+                        let _ = memo_host.store.store(
+                            key_input,
+                            user,
+                            memo_host.scope,
+                            &eligibility,
+                            &MemoValue {
+                                output: output.clone(),
+                                next_snapshot: next_snapshot.clone(),
+                            },
+                        );
+                    }
+                }
                 if let Some(state) = state {
                     active.last_good = Some(state);
                 }
@@ -841,6 +1004,19 @@ impl FunctionHost {
     pub fn pending_instance(&self, user: &str, name: &str) -> Option<&WorldInstance> {
         self.slot(user, name)?.pending.as_ref()?.instance.as_ref()
     }
+}
+
+/// The memo's prior-snapshot hash for a version whose fresh init is
+/// its last good state (#18747): no snapshot blob exists yet, so the
+/// key component is derived from the artifact and the seed that
+/// parameterises init — the same inputs that determine the init
+/// state — under its own domain tag.
+fn init_state_hash(module_hash: &str, seed: u64) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"id-pure-call-memo-init-state-v1\0");
+    hasher.update(module_hash.as_bytes());
+    hasher.update(&seed.to_le_bytes());
+    hasher.finalize().to_hex().to_string()
 }
 
 /// Compile `module` under the per-function limits and instantiate it
@@ -2020,6 +2196,93 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// A memo-enabled copy of the `running(0)` counter host over the
+    /// shared memo root, certified pure for (USER, NAME).
+    fn memo_host(root: &std::path::Path) -> FunctionHost {
+        let mut host = running(0);
+        host.enable_memo(
+            PureCallMemo::open(
+                root.to_path_buf(),
+                crate::world_memo::DEFAULT_MEMO_LRU_BYTES,
+            )
+            .unwrap(),
+            "engine-test-v1".to_owned(),
+            "hw-test".to_owned(),
+            CacheScope::Author,
+        );
+        host.certify_memo_pure(USER, NAME);
+        host
+    }
+
+    #[test]
+    fn a_certified_pure_call_is_served_from_the_memo_without_running_the_guest() {
+        // Oracle: #18747 criterion 1 — host A runs the call from its
+        // init state and stores (output, next snapshot); host B,
+        // fresh at the same init state over the shared memo, is
+        // served the stored pair. B's instance is first bumped to 3
+        // behind the host's back, so a real run would answer 4: the
+        // memo answer is 1, and B's state afterwards is the stored
+        // next snapshot (1), restored — its update never ran.
+        let dir = tempfile::tempdir().unwrap();
+        let mut host_a = memo_host(dir.path());
+        assert_eq!(returned(&host_a.call(USER, NAME, b"tick")), 1);
+        assert_eq!(host_a.memo_stats().map(|stats| stats.stores), Some(1));
+
+        let mut host_b = memo_host(dir.path());
+        bump(&mut host_b, 3);
+        assert_eq!(state(&mut host_b), 3);
+        assert_eq!(returned(&host_b.call(USER, NAME, b"tick")), 1);
+        assert_eq!(state(&mut host_b), 1);
+        assert_eq!(host_b.memo_stats().map(|stats| stats.hits), Some(1));
+    }
+
+    #[test]
+    fn a_granted_function_is_never_memoised_by_the_host() {
+        // Oracle: #18747 criterion 2 at the host — a binding whose
+        // interface grants a capability is not stored and not served,
+        // even when a caller attested its scan as certified pure.
+        let dir = tempfile::tempdir().unwrap();
+        let granted = FunctionInterface::new(
+            NAME.to_owned(),
+            FunctionShape {
+                input: "Str".to_owned(),
+                output: "U32".to_owned(),
+                state_schema: "counter-u32".to_owned(),
+            },
+            vec!["Clock".to_owned()],
+        );
+        let mut host = host_expecting(&granted);
+        host.publish(
+            USER,
+            NAME,
+            &artifact(granted, counter(1, Fault::Healthy)),
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            host.tick_boundary(USER, NAME),
+            BoundaryOutcome::Activated {
+                version: 1,
+                previous: None
+            }
+        );
+        host.enable_memo(
+            PureCallMemo::open(
+                dir.path().to_path_buf(),
+                crate::world_memo::DEFAULT_MEMO_LRU_BYTES,
+            )
+            .unwrap(),
+            "engine-test-v1".to_owned(),
+            "hw-test".to_owned(),
+            CacheScope::Author,
+        );
+        host.certify_memo_pure(USER, NAME);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 1);
+        let stats = host.memo_stats().expect("memo enabled");
+        assert_eq!(stats.stores, 0);
+        assert_eq!(stats.hits, 0);
     }
 
     #[test]

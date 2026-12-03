@@ -55,3 +55,5 @@ pub mod relay_ingest;
 pub mod serving_limits;
 pub mod snapshot_serving;
 pub mod transfer;
+#[cfg(feature = "dht")]
+pub mod world_dht;

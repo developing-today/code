@@ -155,6 +155,26 @@ pub struct BundleManifest {
     /// manifest. An operator's own tags are a separate overlay (v3 G2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub categories: Vec<String>,
+    /// The `http.fetch` sources this program declares it may fetch
+    /// from (#18746), signed with the manifest: host entries in the
+    /// operator allowlist's exact-match form, each with an optional
+    /// capture lifetime. A fetch is admitted only when a declared
+    /// source and the operator allowlist both admit it, so the
+    /// declaration narrows — never widens — what an operator grants.
+    /// Absent (the default) means the program declares no set and the
+    /// allowlist alone decides, as before #18746.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub http_fetch_sources: Vec<crate::world_caps::HttpFetchSource>,
+    /// The purity level this program declares for itself (#18744),
+    /// signed with the manifest: the input classes a fresh re-run
+    /// needs and whether the program has outward effects. Absent (the
+    /// default) declares nothing and no level check applies. A present
+    /// declaration is checked against the level derived from the
+    /// program's used-capability scan by [`check_declared_level`] at
+    /// install, and a declaration that does not cover the derived
+    /// level refuses the install.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<id_caps::app_level::DeclaredLevel>,
 }
 
 impl BundleManifest {
@@ -197,6 +217,20 @@ pub struct ProgramSpec<'a> {
     pub description: Option<&'a str>,
     /// Discovery categories, each lower-case ASCII letters, digits and `-`.
     pub categories: &'a [&'a str],
+    /// The `http.fetch` sources the author declares for this program
+    /// (#18746 authoring plumbing): carried into the signed manifest
+    /// exactly as stated and checked there by
+    /// `check_http_fetch_sources`, so an author can make the
+    /// declaration the manifest field has carried since the first
+    /// slice. Empty (the common case) declares no set, and the
+    /// operator allowlist alone decides admission.
+    pub http_fetch_sources: &'a [crate::world_caps::HttpFetchSource],
+    /// The purity level the author declares for this program
+    /// (#18744 authoring plumbing): carried into the signed manifest
+    /// exactly as stated and checked there by
+    /// [`check_declared_level`] against the used-capability scan at
+    /// install. `None` (the common case) declares no level.
+    pub level: Option<&'a id_caps::app_level::DeclaredLevel>,
 }
 
 /// The check a bundle failed. Every refusal names exactly one.
@@ -227,6 +261,10 @@ pub enum BundleError {
         /// The hash of the payload in the file.
         actual: String,
     },
+    /// The manifest's declared level does not cover the level derived
+    /// from the program's used-capability scan (#18744).
+    #[error("bundle refused at the declared_level check: {0}")]
+    DeclaredLevel(String),
     /// The bundle signature does not verify under the manifest's author key.
     #[error(
         "bundle refused at the bundle_signature check: the manifest and payload are not signed by the stated author"
@@ -250,6 +288,7 @@ impl BundleError {
             Self::Lineage(_) => "lineage",
             Self::Payload(_) => "payload",
             Self::ContentHash { .. } => "content_hash",
+            Self::DeclaredLevel(_) => "declared_level",
             Self::BundleSignature => "bundle_signature",
             Self::ModuleSignature => "module_signature",
         }
@@ -513,6 +552,8 @@ fn seal(
         licence: spec.licence.map(str::to_owned),
         description: spec.description.map(str::to_owned),
         categories: spec.categories.iter().map(|c| (*c).to_owned()).collect(),
+        http_fetch_sources: spec.http_fetch_sources.to_vec(),
+        level: spec.level.cloned(),
     };
     check_manifest(&manifest)?;
     check_payload(&payload)?;
@@ -627,6 +668,7 @@ fn check_manifest(manifest: &BundleManifest) -> Result<VerifyingKey, BundleError
         )));
     }
     check_discovery(manifest).map_err(BundleError::Manifest)?;
+    check_http_fetch_sources(manifest).map_err(BundleError::Manifest)?;
     if manifest.abi != AbiDescriptor::plaza_v1() {
         return Err(BundleError::Abi(format!(
             "the payload targets {} v{}; this build hosts {PLAZA_ABI_FAMILY} v{PLAZA_ABI_VERSION}",
@@ -695,6 +737,56 @@ fn check_discovery(manifest: &BundleManifest) -> Result<(), String> {
     Ok(())
 }
 
+/// The declared `http.fetch` source set's bounds (#18746): at most
+/// [`MAX_HTTP_FETCH_SOURCES`](crate::world_caps::MAX_HTTP_FETCH_SOURCES)
+/// sources, each a valid entry in the allowlist's exact-match form,
+/// and no two entries that canonicalize to the same spelling.
+fn check_http_fetch_sources(manifest: &BundleManifest) -> Result<(), String> {
+    if manifest.http_fetch_sources.len() > crate::world_caps::MAX_HTTP_FETCH_SOURCES {
+        return Err(format!(
+            "{} http fetch sources; the limit is {}",
+            manifest.http_fetch_sources.len(),
+            crate::world_caps::MAX_HTTP_FETCH_SOURCES
+        ));
+    }
+    let mut canonical: Vec<String> = Vec::new();
+    for (index, source) in manifest.http_fetch_sources.iter().enumerate() {
+        let entry = crate::world_caps::validate_http_fetch_entry(&source.entry)
+            .map_err(|reason| format!("http fetch source {index}: {reason}"))?;
+        if canonical.contains(&entry) {
+            return Err(format!("http fetch source {entry:?} is repeated"));
+        }
+        canonical.push(entry);
+    }
+    Ok(())
+}
+
+/// The install-time declared-level check (#18744, criterion 3): a
+/// bundle whose manifest declares a level is admitted only when that
+/// declaration covers the level derived from the program's
+/// used-capability scan. The refusal carries the stable
+/// [`id_caps::app_level::DECLARED_LEVEL_UNCOVERED`] reason and names
+/// what the declaration omits; an uncertified scan is refused too, so
+/// the check fails closed. A manifest with no declaration is admitted
+/// on this check, as before #18744.
+///
+/// # Errors
+///
+/// [`BundleError::DeclaredLevel`] when the declaration does not cover
+/// the derived level.
+pub fn check_declared_level(
+    manifest: &BundleManifest,
+    used: &id_caps::used_caps::UsedCaps,
+    registry: &crate::world_caps::ProviderRegistry,
+) -> Result<(), BundleError> {
+    let Some(declared) = &manifest.level else {
+        return Ok(());
+    };
+    let derived = id_caps::app_level::derive_level(used, registry);
+    id_caps::app_level::check_declared(declared, &derived)
+        .map_err(|refusal| BundleError::DeclaredLevel(refusal.to_string()))
+}
+
 fn check_payload(payload: &[u8]) -> Result<(), BundleError> {
     if payload.is_empty() {
         return Err(BundleError::Payload("the payload is empty".to_owned()));
@@ -730,6 +822,8 @@ mod tests {
             licence: Some("MIT"),
             description: None,
             categories: &[],
+            http_fetch_sources: &[],
+            level: None,
         }
     }
 
@@ -800,6 +894,230 @@ mod tests {
         push_segment(&mut out, manifest);
         out.extend_from_slice(&bytes[range.end..]);
         out
+    }
+
+    #[test]
+    fn manifest_http_fetch_sources_are_checked_and_back_compatible() {
+        // Oracle (#18746): a manifest may declare fetch sources;
+        // each must be a valid exact-match entry, duplicates after
+        // canonicalization are refused, and a manifest written
+        // before the field existed reads back with no declaration.
+        let mut manifest = original().manifest().clone();
+        assert!(manifest.http_fetch_sources.is_empty());
+        let legacy = serde_json::to_value(&manifest).unwrap();
+        assert!(
+            legacy.get("http_fetch_sources").is_none(),
+            "an empty declaration is not serialised"
+        );
+        let restored: BundleManifest = serde_json::from_value(legacy).unwrap();
+        assert_eq!(restored, manifest);
+
+        manifest.http_fetch_sources = vec![
+            crate::world_caps::HttpFetchSource {
+                entry: "api.example.com:8443".to_owned(),
+                capture_lifetime_ms: Some(30_000),
+            },
+            crate::world_caps::HttpFetchSource {
+                entry: "example.com".to_owned(),
+                capture_lifetime_ms: None,
+            },
+        ];
+        assert!(check_manifest(&manifest).is_ok());
+        let round_tripped: BundleManifest =
+            serde_json::from_value(serde_json::to_value(&manifest).unwrap()).unwrap();
+        assert_eq!(round_tripped, manifest);
+
+        manifest
+            .http_fetch_sources
+            .push(crate::world_caps::HttpFetchSource {
+                entry: "EXAMPLE.com.".to_owned(),
+                capture_lifetime_ms: None,
+            });
+        assert_eq!(
+            check_manifest(&manifest).unwrap_err().check(),
+            "manifest",
+            "a source repeated under another spelling is refused"
+        );
+        manifest.http_fetch_sources[2].entry = "https://example.com/".to_owned();
+        assert_eq!(
+            check_manifest(&manifest).unwrap_err().check(),
+            "manifest",
+            "a url is not a source entry"
+        );
+    }
+
+    fn scan(names: &[&str], certified: bool) -> id_caps::used_caps::UsedCaps {
+        id_caps::used_caps::UsedCaps::new(
+            names.iter().map(|name| (*name).to_owned()).collect(),
+            certified,
+            std::collections::BTreeSet::from(["main.program".to_owned()]),
+            false,
+            std::collections::BTreeSet::new(),
+        )
+        .unwrap()
+    }
+
+    fn declared_level(
+        classes: &[id_caps::app_level::InputClass],
+        outward: bool,
+    ) -> id_caps::app_level::DeclaredLevel {
+        id_caps::app_level::DeclaredLevel {
+            classes: classes.iter().copied().collect(),
+            outward,
+        }
+    }
+
+    #[test]
+    fn manifest_level_is_optional_and_round_trips() {
+        // Oracle (#18744 criterion 1, second half): the bundle
+        // manifest carries an optional declared level; a manifest
+        // written before the field existed reads back with no
+        // declaration, and a stated declaration round-trips exactly.
+        let mut manifest = original().manifest().clone();
+        assert!(manifest.level.is_none());
+        let legacy = serde_json::to_value(&manifest).unwrap();
+        assert!(
+            legacy.get("level").is_none(),
+            "an absent declaration is not serialised"
+        );
+        let restored: BundleManifest = serde_json::from_value(legacy).unwrap();
+        assert_eq!(restored, manifest);
+
+        manifest.level = Some(declared_level(
+            &[id_caps::app_level::InputClass::Journal],
+            true,
+        ));
+        let round_tripped: BundleManifest =
+            serde_json::from_value(serde_json::to_value(&manifest).unwrap()).unwrap();
+        assert_eq!(round_tripped, manifest);
+    }
+
+    #[test]
+    fn export_carries_the_declared_level_into_the_signed_manifest() {
+        // Oracle (#18744 authoring plumbing): what an author states
+        // in the spec is what the signed manifest carries, and the
+        // bundle record verifies with the declaration intact.
+        let level = declared_level(&[id_caps::app_level::InputClass::Journal], false);
+        let mut stated = spec("chess", 3);
+        stated.level = Some(&level);
+        let bundle = export(PAYLOAD.to_vec(), stated, &alice()).unwrap();
+        assert_eq!(bundle.manifest().level, Some(level));
+        assert_eq!(
+            bundle.record().verify().unwrap().level,
+            bundle.manifest().level
+        );
+    }
+
+    #[test]
+    fn the_declared_level_check_refuses_what_the_declaration_omits() {
+        // Oracle (#18744 criterion 3): install refuses a declaration
+        // whose classes do not include every class the scan derives,
+        // with the stable reason code; a covering declaration and no
+        // declaration at all are admitted; an uncertified scan is
+        // refused even by a declaration naming every class.
+        let registry = &crate::world_caps::PROVIDER_REGISTRY;
+        let mut manifest = original().manifest().clone();
+        // No declaration: the check does not apply.
+        assert!(check_declared_level(&manifest, &scan(&["kv.get"], true), registry).is_ok());
+
+        // kv.get derives the journal class; declaring it covers.
+        manifest.level = Some(declared_level(
+            &[id_caps::app_level::InputClass::Journal],
+            false,
+        ));
+        assert!(check_declared_level(&manifest, &scan(&["kv.get"], true), registry).is_ok());
+
+        // An empty declaration does not cover a journal-derived level.
+        manifest.level = Some(declared_level(&[], false));
+        let err = check_declared_level(&manifest, &scan(&["kv.get"], true), registry).unwrap_err();
+        assert_eq!(err.check(), "declared_level");
+        assert!(
+            err.to_string()
+                .contains(id_caps::app_level::DECLARED_LEVEL_UNCOVERED),
+            "{err}"
+        );
+        assert!(err.to_string().contains("journal"), "{err}");
+
+        // An uncertified scan fails closed, however full the declaration.
+        manifest.level = Some(declared_level(
+            &[
+                id_caps::app_level::InputClass::Declared,
+                id_caps::app_level::InputClass::Journal,
+                id_caps::app_level::InputClass::GraphSnapshot,
+                id_caps::app_level::InputClass::ExternalCaptures,
+                id_caps::app_level::InputClass::PhaseRecords,
+            ],
+            true,
+        ));
+        let err = check_declared_level(
+            &manifest,
+            &scan(
+                &["kv.get", id_caps::world_caps::UNKNOWN_CAP_USAGE_KEY],
+                false,
+            ),
+            registry,
+        )
+        .unwrap_err();
+        assert_eq!(err.check(), "declared_level");
+    }
+
+    #[test]
+    fn export_carries_declared_http_fetch_sources_into_the_signed_manifest() {
+        // Oracle (#18746 authoring plumbing): what an author states
+        // in the spec is what the signed manifest carries — for an
+        // original and for a fork — and the bundle record verifies
+        // with the declaration intact. A spec stating no sources
+        // exports with no declaration, exactly as before.
+        let sources = [
+            crate::world_caps::HttpFetchSource {
+                entry: "api.example.com:8443".to_owned(),
+                capture_lifetime_ms: Some(30_000),
+            },
+            crate::world_caps::HttpFetchSource {
+                entry: "example.com".to_owned(),
+                capture_lifetime_ms: None,
+            },
+        ];
+        let stated = ProgramSpec {
+            http_fetch_sources: &sources,
+            level: None,
+            ..spec("chess", 3)
+        };
+        let bundle = export(PAYLOAD.to_vec(), stated, &alice()).unwrap();
+        assert_eq!(bundle.manifest().http_fetch_sources, sources);
+        let decoded = ProgramBundle::decode(&bundle.to_bytes()).unwrap();
+        assert_eq!(decoded.manifest().http_fetch_sources, sources);
+        let verified = bundle.record().verify().unwrap();
+        assert_eq!(verified.http_fetch_sources, sources);
+
+        let forked = fork(&bundle, PAYLOAD.to_vec(), stated, &bob()).unwrap();
+        assert_eq!(forked.manifest().http_fetch_sources, sources);
+
+        let undeclared = original();
+        assert!(undeclared.manifest().http_fetch_sources.is_empty());
+    }
+
+    #[test]
+    fn export_refuses_an_invalid_declared_http_fetch_source() {
+        // Oracle (#18746 authoring plumbing): a spec entry that is
+        // not a host in the allowlist's exact-match form fails the
+        // same manifest check a hand-written manifest fails, and
+        // nothing is signed.
+        let sources = [crate::world_caps::HttpFetchSource {
+            entry: "https://example.com/".to_owned(),
+            capture_lifetime_ms: None,
+        }];
+        let stated = ProgramSpec {
+            http_fetch_sources: &sources,
+            level: None,
+            ..spec("chess", 3)
+        };
+        assert_eq!(
+            export(PAYLOAD.to_vec(), stated, &alice())
+                .unwrap_err()
+                .check(),
+            "manifest"
+        );
     }
 
     #[test]
@@ -1033,6 +1351,8 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
+                level: None,
             },
             &bob(),
         )
