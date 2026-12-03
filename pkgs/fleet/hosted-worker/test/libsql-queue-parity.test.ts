@@ -117,15 +117,15 @@ async function verb(store: QueueStore, env: QueueEnv, name: string, req: JsonObj
 const NATIVE_TASK_COLS = (
   "id, queue, manual_only, title, body, payload, metadata, dedupe_key, priority, status, " +
   "not_before, worker_id, claimed_at, lease_until, lane_id, platform, attempts, max_attempts, " +
-  "claim_provider, claim_model, claim_variant, claim_session_id, " +
+  "claim_provider, claim_model, claim_variant, claim_session_id, resume_session_id, " +
   "progress, result, last_error, park_kind, wait_kind, ready_condition, " +
   "required_budget_minutes, " +
   "last_checked_at, check_outcome, created_at, updated_at, completed_at, " +
   "blocked_deps, dep_next_recheck_at, dep_blocked_until, dep_recheck_seconds, " +
-  // #18274: the door stores ALTER the resume/resolution extension columns in
-  // at open (TASK_EXTENSION_TEXT_COLS), so they trail the base columns here;
-  // the native store carries the same names in its CREATE TABLE.
-  "resume_session_id, resolution, resolution_category, resolution_substatus, " +
+  // #18274: resume_session_id rides the CREATE TABLE above (its native
+  // position); the resolution family is ALTER-appended at open
+  // (TASK_EXTENSION_TEXT_COLS), so those seven trail the base columns.
+  "resolution, resolution_category, resolution_substatus, " +
   "resolution_reason, resolution_ref, resolved_by, resolved_at"
 ).split(", ");
 
