@@ -555,6 +555,7 @@ pub fn create_program_router(
     let world_state = super::world_ws::WorldWebState {
         hub: state.world.as_ref().map(|hub| hub.pinned_to(world_name)),
         cookie_secure: state.cookie_secure,
+        https_sessions: super::world_ws::HeldHttpsSessions::default(),
     };
     let router = Router::new()
         .route("/", get(program_page_handler))
@@ -669,6 +670,7 @@ fn create_router_inner(state: AppState) -> Router {
     let world_state = super::world_ws::WorldWebState {
         hub: state.world.clone(),
         cookie_secure: state.cookie_secure,
+        https_sessions: super::world_ws::HeldHttpsSessions::default(),
     };
     let router = match &world_socket {
         Some(socket) => {
