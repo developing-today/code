@@ -145,7 +145,7 @@ target_dir="$(dirname "$TARGET")"
 mkdir -p "$target_dir"
 tmp="$(mktemp "$target_dir/.fleet-binary-keeper.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
-gh release download "$tag" -R "$REPO" -p "$ASSET" -O "$tmp"
+gh release download "$tag" -R "$REPO" -p "$ASSET" --clobber -O "$tmp"
 actual="$(sha256sum "$tmp" | awk '{print $1}')"
 if [ "$actual" != "$expected" ]; then
   log "error: downloaded $tag asset failed sha256 verification (got ${actual:0:12}, expected ${expected:0:12}); installed binary left untouched"

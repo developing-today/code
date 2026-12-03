@@ -146,6 +146,14 @@ Resolution order for one call:
    `unavailable`. It never scans for known key names or installs a
    sampling fallback in this slice.
 
+For script repair after validation fails, `repair.model` is a second
+per-operation selection: when the model layer is active, it may name a
+profile or `provider/model` id and takes precedence over the model used to
+write the script. When empty, repair reuses that generation model, then
+`prompt.model` / `model.default`. It neither selects a provider nor enables
+generation on its own. The legacy provider path continues to treat
+`repair.model` as its provider-native model id.
+
 The scope guard from #1925 binds the surface, not each call:
 no mcpx operation may call a model on a path where a deterministic answer
 exists — a script calling `generate` is the caller's explicit choice, so

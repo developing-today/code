@@ -6271,3 +6271,801 @@ status = "recorded"
 sources = ["pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
 depends_on = "IDEA-0468; Track F gatherer app kinds"
 unblocks = "replayable gatherer pipelines"
+
+[[idea]]
+id = "IDEA-0476"
+title = "Lease namespace and directory registrations"
+statement = "Namespace registrations and world-directory listings carry a lease term and expire unless renewed, reusing the expiry discipline of the expiring delegation grants in id-caps, so directories reflect what is alive without administrator garbage collection (the Jini leasing lesson)."
+area = "namespaces"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "namespace design (Track B); agent_delegation expiry in id-caps"
+unblocks = "live directories; name-squatting resistance"
+
+[[idea]]
+id = "IDEA-0477"
+title = "Governance as declared capabilities"
+statement = "Moderation, dispute and appeal actions in a world are declared, journaled capability uses with records, not operator shell access or wizard omnipotence (the LambdaMOO governance lesson)."
+area = "governance"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "capability model; world journal"
+unblocks = "legitimate world governance; Track I abuse pass"
+
+[[idea]]
+id = "IDEA-0478"
+title = "Operator-as-participant tooling"
+statement = "World operators intervene as participants with bounded, visible in-world powers (the Habitat Oracle model), distinct from host administration and visible to the world's members."
+area = "governance"
+kind = "idea"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "IDEA-0477"
+unblocks = "operable worlds without wizard omnipotence"
+
+[[idea]]
+id = "IDEA-0479"
+title = "Pre-join world facts"
+statement = "Before a join capability is exercised, the client shows the world's operator identity, ruleset/facet, capability set and persistence policy (the Ultima Online facet lesson), so joining is an informed act."
+area = "clients"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "Track D specialization declarations; IDEA-0471 declared levels"
+unblocks = "informed joining; per-world rule legibility"
+
+[[idea]]
+id = "IDEA-0480"
+title = "Platforms as assembled namespaces"
+statement = "State the platform model as Plan 9 namespace assembly: a platform declaration is the set of resources bound for a world, diffable between two worlds on one host."
+area = "platform-and-language"
+kind = "idea"
+size = "S"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "composition_purity Embed/Integrate; Track D platform declarations"
+unblocks = "platform introspection and diffing"
+
+[[idea]]
+id = "IDEA-0481"
+title = "An explicit authoring gradient for ID apps"
+statement = "Specify HyperCard's five-level ramp for ID — browse, annotate, assemble, configure, program — with each level a supported surface, so the distance from user to programmer is a ramp, not a wall."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "Track F starter library"
+unblocks = "author recruitment; starter-library design"
+
+[[idea]]
+id = "IDEA-0482"
+title = "Presence, chat and notes as guaranteed platform services"
+statement = "Every world gets presence, chat and threaded notes from the platform over the shell contract (the PLATO lesson), rather than each app inventing or omitting them."
+area = "platform-and-language"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "shell contract; world session protocol"
+unblocks = "uniform social layer across worlds"
+
+[[idea]]
+id = "IDEA-0483"
+title = "Host succession for worlds"
+statement = "A journaled handover protocol moves a world's hosting and registration to a new operator, so worlds and their communities outlive their first host (the PLATO/Furcadia contrast)."
+area = "hosting"
+kind = "idea"
+size = "L"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "IDEA-0476; world journal; restore drills (#13744)"
+unblocks = "world longevity; operator exit without community death"
+
+[[idea]]
+id = "IDEA-0484"
+title = "Starter-library catalogue as a living conformance record"
+statement = "The starter library is catalogued as a table pairing each app with the one platform property it proves; a landed app flips its catalogue row in the same PR, so a platform regression always has a named witness."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0452"
+unblocks = "platform conformance evidence; starter-library build order"
+
+[[idea]]
+id = "IDEA-0485"
+title = "Hidden-information games as the privacy witness"
+statement = "A poker-class game with hidden state is the platform's privacy witness: a client must be unable to read state its capability does not grant. No app in the current tree proves this property."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0484; capability-filtered graph reads (Track C)"
+unblocks = "private-state apps generally"
+
+[[idea]]
+id = "IDEA-0486"
+title = "Live-query apps over scoped graph subscriptions"
+statement = "Apps may subscribe to a graph query over a declared subgraph; results are filtered by the querier's capabilities, and the subscription is journaled so it survives the app's restarts."
+area = "apps"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "Track C live queries; world journal"
+unblocks = "dashboards; world-directory boards; market tickers"
+
+[[idea]]
+id = "IDEA-0487"
+title = "Curator apps: scoped creation with travelling provenance"
+statement = "Apps may create objects and links in other namespaces under a capability scoped by namespace and kind; provenance travels with the created object, and creation is quota-limited."
+area = "apps"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0473 (declared fetch sources); namespace design (Track B)"
+unblocks = "librarian/linker apps; filed web content"
+
+[[idea]]
+id = "IDEA-0488"
+title = "Moderation apps with a declared mandate"
+statement = "A moderation app's mandate — which surfaces it watches, which actions (flag/hide only) it may take — is declared in its manifest, and every action is journaled in the watched world."
+area = "governance"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0477"
+unblocks = "trustworthy automated moderation"
+
+[[idea]]
+id = "IDEA-0489"
+title = "First outward-kind exemplars: a filing viewer and a reference bridge"
+statement = "Promote gemini-viewer into a curator that files what it fetches as citable graph objects, and irc into a two-way reference bridge, as the first exemplars of the outward app kinds."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0487; IDEA-0473"
+unblocks = "evidence for the outward-kinds design"
+
+[[idea]]
+id = "IDEA-0490"
+title = "A research gatherer as the first phase-record citizen"
+statement = "Build the first gatherer end to end — declared sources, captures filed as graph objects, a pure summariser core — so the phase record of IDEA-0475 has a real pipeline to describe."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0475; IDEA-0487"
+unblocks = "replayable gatherer pipelines"
+
+[[idea]]
+id = "IDEA-0491"
+title = "Fantasy-console platform declarations: WASM-4, then CHIP-8"
+statement = "Write the WASM-4 contract as ID's first fantasy-console platform declaration (fixed components, fixed caps, four-player input), and run the existing chip8 app under a declared CHIP-8 contract as the second — both small enough to check by hand."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0453; Track D declaration format"
+unblocks = "declaration-format proof; console platforms"
+
+[[idea]]
+id = "IDEA-0492"
+title = "Declared store profile per namespace"
+statement = "The namespace registry records a store profile per namespace — engine (redb / libSQL / SQLite / IndexedDB projection), durability, and replication shape — checked at open time, so store choice is declared once per namespace instead of re-decided per surface."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "namespace_registry.rs; record-store port profiles"
+unblocks = "hub-and-spoke replication contract; per-namespace backup/snapshot rules"
+
+[[idea]]
+id = "IDEA-0493"
+title = "Journal-rebuild conformance test for every store profile"
+statement = "Admission of any store profile requires a rebuild proof: the profile's full state is reconstructed from journal + content-addressed blobs and compared, extending the existing shared conformance fixture — a store that cannot be rebuilt is a fork, not a profile."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "IDEA-0492; the 25-step port conformance fixture"
+unblocks = "safe store pluralism; 5-year readability of namespaces"
+
+[[idea]]
+id = "IDEA-0494"
+title = "S3-compatible blob tier behind the content store"
+statement = "Content-addressed blobs gain an S3-compatible tier behind content_store.rs, keyed by hash, with journal hash-verified replay as the integrity check; local disk remains the first tier."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "IDEA-0493"
+unblocks = "hosted blob durability; Track I backup slice"
+
+[[idea]]
+id = "IDEA-0495"
+title = "Parquet snapshot export per namespace"
+statement = "Each namespace can emit a Parquet snapshot (rows + journal head sequence) rebuildable from the journal, as the export and measurement format — never a write path."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "IDEA-0492"
+unblocks = "external verification of scale claims; archival interchange"
+
+[[idea]]
+id = "IDEA-0496"
+title = "Journal fan-out projection, evaluated against broker-class logs"
+statement = "Hosted fan-out readers consume a projection of the journal with consumer-group-style cursors; Redpanda/NATS-class brokers are evaluated as that projection's transport only, never as a second event truth beside the journal."
+area = "data"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "envelope outbox cursors (Atlas sweep legs)"
+unblocks = "hosted multi-reader scale without journal forks"
+
+[[idea]]
+id = "IDEA-0497"
+title = "GraphBLAS experiment: backlinks as a sparse-matrix product"
+statement = "Recompute the note-link/backlink projection as a sparse-matrix product behind the id-pg translation/refusal boundary and compare against graph_index.rs on the measurement harness, to learn which ID graph shapes are traversal-bound."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "IDEA-0003 (SQL/PGQ capability boundary); measurement harness"
+unblocks = "evidence for or against a graph kernel behind the boundary"
+
+[[idea]]
+id = "IDEA-0498"
+title = "Falcor-style path-set graph reads across hosts"
+statement = "Graph reads use a path-set request shape (Falcor's pattern, not its library): a client asks for paths, each host resolves against its own stores, failure is per-path, and staleness is answered by journal sequence — the access pattern for disconnected and federated reads."
+area = "data"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "research-graph.md (what a disconnected node can say)"
+unblocks = "federated graph reads; Track C graph-access design"
+
+[[idea]]
+id = "IDEA-0499"
+title = "Cross-namespace content-addressed blob store with reachability GC"
+statement = "Blobs from all namespaces share one content-addressed store; garbage collection follows journal reachability, generalising graph_gc.rs to bytes, so dedupe is global and no namespace can collect another's live blob."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "IDEA-0494"
+unblocks = "media/document dedupe across worlds; bounded hosted storage"
+
+[[idea]]
+id = "IDEA-0500"
+title = "Query capabilities: attenuable references that name a graph read"
+statement = "A query capability is an unforgeable, attenuable reference naming {namespace, declared query or path-set, frontier ceiling, freshness contract, expiry, live-or-one-shot}; holding it is the whole authority to run that read, results carry journal position and completeness, and delegation only shrinks it."
+area = "capabilities"
+kind = "proposal"
+size = "L"
+tier = 1
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0003 (SQL/PGQ capability boundary); id-caps delegation machinery"
+unblocks = "grant-shaped local graph reads; Track D pre-flight for graph access"
+
+[[idea]]
+id = "IDEA-0501"
+title = "Cursor-resume authority recheck, implemented"
+statement = "Resuming a graph cursor rechecks current authority before serving the next page: a cursor obtained before a group removal discloses nothing after this node learns of the removal, and possession of a cursor supplies no independent authority."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "id-core graph cursor; namespace registry generations"
+unblocks = "safe pagination across CLI, GUI, agent and embedded surfaces"
+
+[[idea]]
+id = "IDEA-0502"
+title = "Ceiling audit wired to graph reads"
+statement = "Every graph read under a grant or query capability is recorded against the id-caps ceiling audit, so a holder (and later a user surface) can enumerate exactly what delegated reads were exercised, where, and at which journal positions."
+area = "capabilities"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0500; id-caps ceiling_audit.rs"
+unblocks = "user-visible delegation audit; abuse review for graph access"
+
+[[idea]]
+id = "IDEA-0503"
+title = "Per-namespace revocation-freshness contracts for graph reads"
+statement = "Each namespace declares how stale a policy view may be for reads: serve-and-name-the-position by default, fail closed where the profile demands a newer policy proof — a Zanzibar-style position token without a global sequencer."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0492 (per-namespace store profiles)"
+unblocks = "honest offline reads; high-assurance namespace profiles"
+
+[[idea]]
+id = "IDEA-0504"
+title = "Area-of-interest vs B09 anti-entropy: scoped comparison fixture"
+statement = "Compare Willow-style area-of-interest exchange against the native B09 anti-entropy inside a permitted scope only, on disclosed-fields transcripts: two worlds differing only outside the grant must produce indistinguishable public protocol fields on both sides of a reconnect."
+area = "sync"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "B09 anti-entropy; peer-class metadata entitlement record"
+unblocks = "evidence-based sync protocol choice for grant-limited peers"
+
+[[idea]]
+id = "IDEA-0505"
+title = "Live queries: declared query + journal position, with attributed retractions"
+statement = "A live query is a declared query (or path-set) plus a journal position: snapshot-then-changes, results position-stamped with completeness claims, changes emitted as insertions and retractions with attributed support, and cost charged against the holding capability's quota."
+area = "data"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "stream_subscribe.rs resumable folds; IDEA-0500"
+unblocks = "live graph surfaces without poll loops or ambient store access"
+
+[[idea]]
+id = "IDEA-0506"
+title = "Journal-format support window in the release manifest"
+statement = "State which journal format versions a host must replay in the release manifest (beside the ABI/schema ranges), with refuse-silent-rollback semantics for journals written by newer hosts."
+area = "versioning"
+kind = "gap"
+size = "M"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)"]
+depends_on = "IDEA-0468; release manifest (releases chapter)"
+unblocks = "safe host upgrades; world backup restore"
+[[idea]]
+id = "IDEA-0507"
+title = "Unknown-schema-version reader contract"
+statement = "A reader meeting an unknown namespace schema version preserves the original bytes, surfaces the resource as unresolved with retry information, and never silently drops or mangles it."
+area = "versioning"
+kind = "gap"
+size = "S"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)"]
+depends_on = "namespace registry generation checks"
+unblocks = "offline documents carrying newer schemas"
+[[idea]]
+id = "IDEA-0508"
+title = "Account governance surface: who can sign, deny, help"
+statement = "One account surface renders the keyset chain as the three #5884 answers — who can sign, who can deny access, who can help after loss — including an honest 'no recovery path enrolled' state."
+area = "governance"
+kind = "gap"
+size = "M"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)", "pkgs/id/book/research/lifecycle.md"]
+depends_on = "keyset chain; recovery-code and guardian flows"
+unblocks = "identity recovery UX; #5684/#5884 surfaces"
+[[idea]]
+id = "IDEA-0509"
+title = "World governance as chain events"
+statement = "Admit, expel and operator-succession actions for a world are capability-gated chain events with a signed evidence record, not host-level edits."
+area = "governance"
+kind = "gap"
+size = "L"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)"]
+depends_on = "IDEA-0508; world operator identity"
+unblocks = "accountable moderation; contested-action evidence"
+[[idea]]
+id = "IDEA-0510"
+title = "Abuse controls at the grant"
+statement = "Admission cost, rate and audience are grant terms; report and block are chain-level records. Abuse defence lives at grants and admission, not content inspection, so it composes with encrypted and offline worlds."
+area = "abuse"
+kind = "gap"
+size = "L"
+tier = 1
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)"]
+depends_on = "grant machinery; IDEA-0509"
+unblocks = "first public worlds; directory listings"
+[[idea]]
+id = "IDEA-0511"
+title = "Accessibility fixtures as a cross-shell release gate"
+statement = "Promote the clients record's focus-preservation and semantic-tree fixtures to a release gate shared by the native and web shells, and add a per-app accessibility declaration beside the capability declaration."
+area = "accessibility"
+kind = "gap"
+size = "M"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)", "pkgs/id/book/research/research-clients.md"]
+depends_on = "shell conformance gate (#12821)"
+unblocks = "truthful per-platform accessibility claims"
+[[idea]]
+id = "IDEA-0512"
+title = "Signed world/app listing records"
+statement = "Discovery of worlds and apps runs over signed, content-addressed listing records any host may mirror, with a non-disclosure rule: a listing never reveals a private world's membership, activity or existence."
+area = "discovery"
+kind = "gap"
+size = "M"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)"]
+depends_on = "IDEA-0510; gallery operator policy"
+unblocks = "world discovery without a central catalog"
+[[idea]]
+id = "IDEA-0513"
+title = "World backup contract with rehearsed restore"
+statement = "Worlds and apps get encrypted, content-addressed journal archives with a stated cadence and retention, deletion semantics, and a restore drill (restore onto a clean host, replay, compare head) as the acceptance test."
+area = "backup"
+kind = "gap"
+size = "M"
+tier = 1
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)", "pkgs/id/book/research/lifecycle.md"]
+depends_on = "IDEA-0506; journal capture format"
+unblocks = "participant data safety; hosting changes"
+[[idea]]
+id = "IDEA-0516"
+title = "The six-cliff load-test programme"
+statement = "Run the scale cliff tests as one programme in the pilot style of research-measurement.md — smallest discriminating comparison, cost ceiling, digest oracle, requested/attained recorded — covering participant fan-out, graph query fan-out, journal replay, blob replication, namespace resolution and many-worlds command latency."
+area = "scale"
+kind = "proposal"
+size = "L"
+tier = 1
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "world_bench harness; #6304 scale spine"
+unblocks = "#13088 100x feasibility; capacity honesty"
+
+[[idea]]
+id = "IDEA-0517"
+title = "Measure the hot-world fan-out curve before raising the participant cap"
+statement = "At 64/128/256 members under sustained input, measure per-input fan-out time and batched journal append throughput; only that curve can ground any experiment above the 256 active-capability cap."
+area = "scale"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "IDEA-0516"
+unblocks = "participant-cap policy; hub admission"
+
+[[idea]]
+id = "IDEA-0518"
+title = "Checkpoint cadence from replay measurements"
+statement = "Measure restore time against journal length (10^6-10^7 entries) and distance from the last checkpoint, with phase-isolated fixtures, and set checkpoint cadence from the curve instead of a constant."
+area = "scale"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "IDEA-0516; world journal checkpoints"
+unblocks = "long-history world restore; drill SLAs"
+
+[[idea]]
+id = "IDEA-0519"
+title = "Blob GC safety under partition"
+statement = "Prove before optimising throughput: during a partition, garbage collection must never collect a blob whose reference may not have replicated; the two-host-plus-backstop test runs GC mid-partition and verifies content-hash inventory equality."
+area = "scale"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "Track B blob design; IDEA-0516"
+unblocks = "terabyte blob stores; whole-world backup/restore"
+
+[[idea]]
+id = "IDEA-0520"
+title = "The hosting-shape contract"
+statement = "One world package runs in four shapes — solo server, friend-by-ticket, community hub, hosted backstop/central — and a shape change is an operations event (export, move, restore, re-announce), never an app change; a feature that works in only one shape is a platform bug."
+area = "hosting"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "hosted worlds; world export/import"
+unblocks = "shape mobility; hub operations"
+
+[[idea]]
+id = "IDEA-0521"
+title = "Capacity honesty for operators"
+statement = "Hosts report distance-to-cap (members, storage, fan-out) derived from measured curves and surface it to operators before refusals happen, replacing silent walls with forecasts."
+area = "hosting"
+kind = "idea"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "IDEA-0516; IDEA-0517"
+unblocks = "operable hubs; fewer surprise refusals"
+
+[[idea]]
+id = "IDEA-0522"
+title = "Budgets for the quiet costs of many small worlds"
+statement = "Directory size, backup windows and GC passes — the costs that grow with world count while nobody watches — each carry a stated per-shape budget, reviewed at every aggregation pass."
+area = "scale"
+kind = "idea"
+size = "S"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "IDEA-0520"
+unblocks = "long-horizon hub operations"
+
+[[idea]]
+id = "IDEA-0523"
+title = "Institutionalise the reflection loop"
+statement = "Each aggregation pass writes one short 'what a routine user would expect next' memo (3 months / 1 year / 2 years / 5 years) and folds its conclusions into the priority order; the practice, not any single memo, is the deliverable."
+area = "programme"
+kind = "proposal"
+size = "S"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "#18437 Phase 2 aggregation"
+unblocks = "a priority order that tracks user expectation"
+
+[[idea]]
+id = "IDEA-0524"
+title = "Platform declaration artefact"
+statement = "A platform is declared in one signed, versioned, forward-only artefact in the provider-manifest format family: components provided, capability expressions satisfied, optional specializations, companion processes and lifecycles, and performance class — checked at admission like a provider declaration."
+area = "platforms"
+kind = "proposal"
+size = "L"
+tier = 1
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+depends_on = "id-caps declaration.rs (#5898 provider model)"
+unblocks = "pre-flight (IDEA-0525); declaration-only adoption of new platforms"
+
+[[idea]]
+id = "IDEA-0525"
+title = "Pre-flight: declared vs scanned vs offered, three-way"
+statement = "Pre-flight is a pure checker over three inputs — an app's declared requirements, its scanned used-capability set, and a platform's declaration — answering run / run-degraded / refuse with every disagreement named as a missing or over-claimed capability, before anything executes."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0524; used_caps.rs scan; library_manifest.rs requirements"
+unblocks = "install-time disclosure of what an app loses on a given platform"
+
+[[idea]]
+id = "IDEA-0526"
+title = "Declared optional specializations in the composition algebra"
+statement = "The embed/integrate composition algebra gains a platform operand: an app may integrate with a platform's declared optional component (accelerator, canvas, stills pipeline), degrading to the un-specialized path when the declaration says the component is absent."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0524; composition_purity.rs"
+unblocks = "graceful specialization without forking apps per platform"
+
+[[idea]]
+id = "IDEA-0527"
+title = "The Kitty + companion-process platform, written as the template declaration"
+statement = "Write the Kitty-terminal platform's contract — capability probes, graphics-protocol stills, companion host-process lifecycle (#13623) — as the first full platform declaration, as the template for every future host-program + protocol + companion-process platform."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0524"
+unblocks = "editor/chat/engine host platforms declared by analogy"
+
+[[idea]]
+id = "IDEA-0528"
+title = "ECS workload performance classes in platform declarations"
+statement = "A platform declaration states its performance class for entity-component workloads — iteration and query cost shape for swarm/game/simulation apps — so pre-flight can distinguish 'runs' from 'runs at frame rate', with component-access sets derived by scan as in Bevy's scheduler discipline."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0524; IDEA-0525"
+unblocks = "honest performance expectations for game and swarm apps"
+
+[[idea]]
+id = "IDEA-0529"
+title = "Platform conformance kit: a fixture corpus over declarations"
+statement = "Platforms are admitted by a conformance kit in the port-fixture pattern: a corpus of (app declaration + scan, platform declaration) pairs with exact expected pre-flight answers, including named missing capabilities; a platform self-certifies by publishing kit results beside its declaration."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0525; the 25-step port conformance fixture pattern"
+unblocks = "Track F fantasy consoles as first examinees; third-party platforms"
+
+[[idea]]
+id = "IDEA-0532"
+title = "Component translatability catalogue with named degradations"
+statement = "Grade every component kind ID renders per platform family (HTML/web, native, TUI, Gemini/Gopher, hardware) in one catalogue, with a specified degradation per cell that cannot be honoured; a degradation is part of the component contract, not platform improvisation."
+area = "platform-and-language"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0453"
+unblocks = "conformance kit component checks; specialization declarations"
+
+[[idea]]
+id = "IDEA-0533"
+title = "One platform-declaration format for specializations"
+statement = "Generalise the two landed declaration instances (http.fetch source sets, #18746; purity levels, #18744) into one manifest section — term, platform scope, disclosure text — queryable before connecting; a specialization not in the manifest is not granted."
+area = "platform-and-language"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0473; IDEA-0471"
+unblocks = "client pre-flight; conformance capability-honesty checks"
+
+[[idea]]
+id = "IDEA-0534"
+title = "Capability requirements as preference-ordered clause expressions"
+statement = "Worlds and apps declare requirements as conjunctive clauses of preference-ordered capability terms, each clause required or optional, parameters composed by intersection with operator policy; evaluation is a fold whose trace is the explainable refusal."
+area = "capabilities"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0001; IDEA-0533"
+unblocks = "platform generation; client pre-flight; dry-run negotiation"
+
+[[idea]]
+id = "IDEA-0535"
+title = "Server-generated exact capability sets for a session"
+statement = "Given a world's requirement expression and operator policy, the platform mechanically generates the exact granted set (evaluated, intersected, journaled like the capability ceiling) with per-user / per-world / per-world-user storage scope parameters chosen by the operator and disclosed."
+area = "capabilities"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0534"
+unblocks = "least-privilege sessions; journal reconstruction of reachability"
+
+[[idea]]
+id = "IDEA-0536"
+title = "Client pre-flight with symmetric evaluation"
+statement = "A client fetches a world's manifest without joining and evaluates the same expression with the same evaluator as the server, yielding start / start-degraded (named losses) / refuse (named failed clauses); expose the same evaluation as author-facing dry-run negotiation and introspection."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0534; IDEA-0533"
+unblocks = "explainable refusals; author tooling"
+
+[[idea]]
+id = "IDEA-0537"
+title = "Kitty + companion-process platform"
+statement = "Build the two-process terminal platform: a thin Kitty-graphics-protocol terminal (frames and input only, no arbitrary local access) and a companion platform process holding simulation and arbitrary-code work, generalising the id-bevy-bridge/id-bevy-presenter split, with the companion's grants generated per session and its latency budget declared in the platform profile."
+area = "clients-and-shells"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0535; IDEA-0532"
+unblocks = "high-frame-rate terminal worlds; engine-backed apps"
+
+[[idea]]
+id = "IDEA-0538"
+title = "ECS as a rebuildable projection of the world graph"
+statement = "For very large simulations, treat an ECS as a per-session rebuildable projection of the touched graph subgraph (the graph stays the durable truth), with interest management as graph queries and per-interest replication rates; prove it with the projection-cost and frame-path measurement plans in the Track D chapter, reusing the world_bench harness family."
+area = "worlds-and-runtime"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "Track C live queries"
+unblocks = "thousand-user worlds; companion simulation"
+
+[[idea]]
+id = "IDEA-0539"
+title = "Platform conformance kit: honesty, semantics, journal"
+statement = "A fixed check corpus any new platform must pass: capability honesty (granted set equals evaluated expression intersected with policy, refusal reason codes included), component semantics (the declared vocabulary renders its golden corpus with its declared degradations — the starter-library apps are the corpus), and the journal contract (sessions replay to the same state, including the embed/vector case)."
+area = "platform-and-language"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0532; IDEA-0534"
+unblocks = "third-party platforms users can trust"
+
+[[idea]]
+id = "IDEA-0540"
+title = "Differential projection maintenance over the journal"
+statement = "The VFS projector maintains views incrementally from journal diffs (the Materialize/differential-dataflow lesson) instead of rebuilding, and live subscriptions ride the same diff machinery rather than a second engine. Re-added at Phase 2 disposition: this idea was originally drafted as IDEA-0514 in a stood-down duplicate Track C draft (PR #18825) and never landed; the number 0514 stays retired."
+area = "graph"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["doc/2026-12-03_id-research-phase2-aggregation.md (Phase 2 disposition, 2026-12-03)"]
+depends_on = "crates/id-store vfs_projector/vfs_rebuild; IDEA-0505 (live queries)"
+unblocks = "cheap live views at world scale; projection/subscription unification"
+
+[[idea]]
+id = "IDEA-0541"
+title = "Query budgets as capability uses"
+statement = "Every graph query carries a declared budget — rows scanned, fan-out, time — enforced by the host and journaled, so a runaway query is a visible capability event with a record, not a hang. Re-added at Phase 2 disposition: originally drafted as IDEA-0515 in a stood-down duplicate Track C draft (PR #18825) and never landed; the number 0515 stays retired."
+area = "graph"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["doc/2026-12-03_id-research-phase2-aggregation.md (Phase 2 disposition, 2026-12-03)"]
+depends_on = "IDEA-0500 (query capabilities); app execution budgets (Track G)"
+unblocks = "host protection against query abuse; per-query cost accounting"

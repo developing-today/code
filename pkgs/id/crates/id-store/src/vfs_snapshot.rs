@@ -340,7 +340,10 @@ fn column<'a>(batch: &'a RecordBatch, name: &'static str) -> Result<&'a StringAr
     let index = COLUMNS
         .iter()
         .position(|column| *column == name)
-        .expect("column is in COLUMNS");
+        .ok_or_else(|| SnapshotError::Column {
+            column: name,
+            problem: "is not a snapshot column".to_owned(),
+        })?;
     batch
         .column(index)
         .as_any()
@@ -355,7 +358,10 @@ fn int_column<'a>(batch: &'a RecordBatch, name: &'static str) -> Result<&'a Int6
     let index = COLUMNS
         .iter()
         .position(|column| *column == name)
-        .expect("column is in COLUMNS");
+        .ok_or_else(|| SnapshotError::Column {
+            column: name,
+            problem: "is not a snapshot column".to_owned(),
+        })?;
     batch
         .column(index)
         .as_any()

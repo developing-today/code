@@ -87,6 +87,10 @@ const DECISIONS: Record<string, "primary" | "dropdown"> = {
   // slots without one.
   spaces: "dropdown",
   timeline: "dropdown",
+  // Post-#1497 addition (#18557, 2026-12-02): the grounded read-only
+  // ask surface enters at dropdown tier — no curation ruling promotes
+  // it, and new pages do not take primary slots without one.
+  ask: "dropdown",
 };
 
 describe("the #1497 decision table is applied to the manifest", () => {

@@ -3,7 +3,7 @@
   // doc/2026-10-14T10-18-19Z_design_p7_2_cloudflare_workers.md).
   //
   // This wrangler config drives local dev and the test suite
-  // (@cloudflare/vitest-pool-workers reads it). Deployment goes through
+  // (@cloudflare/vitest-plugin reads it). Deployment goes through
   // the flake entrypoint (just deploy-pkarr / nix run .#pkarr-deploy),
   // which uses cloudflare.config.ts + the cf versions flow; the two
   // configs describe the same Worker and must be kept in step.

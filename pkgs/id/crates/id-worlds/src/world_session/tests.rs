@@ -1402,6 +1402,8 @@ mod tests {
                 licence: Some("MIT"),
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
+                level: None,
             },
             &author,
         )
@@ -4325,6 +4327,8 @@ mod tests {
                 licence: Some("MIT"),
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
+                level: None,
             },
             &author,
         )
@@ -4393,6 +4397,8 @@ mod tests {
             licence: Some("MIT"),
             description: None,
             categories: &[],
+            http_fetch_sources: &[],
+            level: None,
         };
         let parent = export(wasm.clone(), spec("counter"), &original_author).unwrap();
         let bundle = fork(&parent, wasm.clone(), spec("counter-plus"), &forker).unwrap();

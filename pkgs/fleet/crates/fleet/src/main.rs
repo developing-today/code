@@ -97,6 +97,8 @@ mod kv;
 mod laptop;
 #[cfg(feature = "mcp-serve")]
 mod mcp;
+#[cfg(feature = "remote")]
+mod remote;
 mod session_state;
 #[cfg(feature = "ssh")]
 mod ssh;
@@ -154,6 +156,9 @@ fn compiled_capabilities() -> CapabilitySet {
     }
     if cfg!(feature = "mcp-serve") {
         caps.insert(Capability::McpServe);
+    }
+    if cfg!(feature = "remote") {
+        caps.insert(Capability::Remote);
     }
     if cfg!(feature = "dispatch-test") {
         caps.insert(Capability::DispatchTest);
@@ -1161,6 +1166,11 @@ fn run_domain_with_initializer(
                     invoked_as,
                     surface.config.mcpx.endpoint.as_deref(),
                 );
+            }
+            // Design #10393 D3, slice S2: named remotes.
+            #[cfg(feature = "remote")]
+            if d.name == "remote" {
+                return remote::run(&surface.config, args);
             }
             // code#15430 (design #10391 §4.1): the id domain runs
             // for real — session key lifecycle + stamping. Slice 2

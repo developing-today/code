@@ -135,6 +135,14 @@ pub struct WorldCore {
     /// (`MAX_HTTP_FETCH_BURST` per `HTTP_FETCH_RATE_WINDOW_MS`).
     /// Ephemeral by design — the rate window is not journaled,
     /// and a restart resets it.
+    /// The `http.fetch` sources the world's program declared for
+    /// itself (#18746), taken from its signed bundle manifest.
+    /// `None` means the program declared no set: the operator
+    /// allowlist alone decides, as before #18746. `Some` binds the
+    /// intersection rule — a fetch must be admitted by a declared
+    /// source AND by the allowlist — and an empty `Some` refuses
+    /// every fetch as undeclared.
+    pub(crate) http_fetch_sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
     pub(crate) http_fetch_attempts: VecDeque<u64>,
     /// `notify` attempt timestamps (#1062), world-clock
     /// milliseconds, oldest first: the rolling rate window
@@ -471,6 +479,7 @@ impl WorldCore {
             kv: BTreeMap::new(),
             template_roles: Vec::new(),
             blobs: BTreeMap::new(),
+            http_fetch_sources: None,
             http_fetch_attempts: VecDeque::new(),
             notify_attempts: VecDeque::new(),
             schedule_grants: BTreeMap::new(),
