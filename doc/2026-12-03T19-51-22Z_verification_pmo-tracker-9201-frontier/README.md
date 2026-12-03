@@ -3,7 +3,7 @@
 - Slice: #19362 (lane 1322-I, delta PRESS 2026-12-03, programme-slices)
 - Tracker: #9201 — design(pm-orchestration): PM projection & mobile control surface (Project #4, board, live-session direction)
 - Baseline: triage of 2026-12-02 (queue task 26945, comment at 2026-12-02T21:58:40Z)
-- Reads: firsthand GraphQL reads this lane, 2026-12-03 ~19:37–20:35Z (tracker body + all 26 comments; native sub-issue roster with state + updated_at per child)
+- Reads: firsthand GraphQL reads this lane, 2026-12-03 ~19:37–19:47Z (tracker body + all 26 comments; native sub-issue roster with state + updated_at per child)
 
 ## Headline
 
