@@ -22,7 +22,7 @@
 //! [`crate::discovery_join::facts_state`], which renders the outcome
 //! as verified / mismatched / absent for the join plan.
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, anyhow, ensure};
 
 use id_caps::world_facts::SignedWorldFacts;
 
@@ -66,8 +66,12 @@ pub fn resolve_facts(world_key: &[u8; 32], payload: &[u8]) -> Result<Option<Sign
     let Some(body) = records.pop() else {
         return Ok(None);
     };
-    let record = SignedWorldFacts::from_bytes(&body)?;
-    record.verify_signature()?;
+    let record = SignedWorldFacts::from_bytes(&body).map_err(|refusal| {
+        anyhow!("facts record does not decode: {}", refusal.code())
+    })?;
+    record
+        .verify_signature()
+        .map_err(|refusal| anyhow!("facts record does not verify: {}", refusal.code()))?;
     Ok(Some(record))
 }
 
