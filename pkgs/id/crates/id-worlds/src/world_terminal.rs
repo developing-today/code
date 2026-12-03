@@ -1524,7 +1524,9 @@ mod tests {
             b"\x1b[16t",
         ] {
             assert!(
-                PROBE_QUERIES.windows(query.len()).any(|window| window == query),
+                PROBE_QUERIES
+                    .windows(query.len())
+                    .any(|window| window == query),
                 "probe burst is missing {query:?}"
             );
         }
