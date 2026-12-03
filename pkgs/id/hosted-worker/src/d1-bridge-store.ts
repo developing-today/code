@@ -7,10 +7,13 @@
 // only bearer credential in the system is the platform's
 // account-level API token held by provisioning, never on this path.
 //
-// This slice covers the append/read/head seam only: append one signed
-// event's exact bytes under (author, seq, id), read the event back,
-// and read the author's chain head. Fork, waiting, blob and export
-// behavior stays in `bridge-store.ts` on the Durable Object path.
+// It covers the append/read/head seam (append one signed event's
+// exact bytes under (author, seq, id), read it back, read the
+// author's chain head) and the pull leg's reads: known authors, heads,
+// and a bounded page of stored events beyond per-author frontiers in
+// (author, seq) order, the order the Durable Object store's pull
+// serves. Fork, waiting, blob and export behavior stays in
+// `bridge-store.ts` on the Durable Object path.
 //
 // Oracle: the #15538 acceptance criterion — a D1 adapter appends and
 // reads an event plus chain head through an explicit per-tenant D1
@@ -43,6 +46,18 @@ export interface D1StoredEvent {
 export interface D1ChainHead {
   next_seq: number;
   head: string | null;
+}
+
+/** One author's chain head, as the pull and HELLO legs report it. */
+export interface D1AuthorHead extends D1ChainHead {
+  author: string;
+}
+
+/** A bounded page of stored events beyond the caller's frontiers.
+ * `more` is true when at least one further event was left out. */
+export interface D1EventPage {
+  events: D1StoredEvent[];
+  more: boolean;
 }
 
 function blobToBytes(value: unknown): Uint8Array {
@@ -109,6 +124,70 @@ export class D1BridgeStore {
       .first<{ id: unknown; bytes: unknown }>();
     if (row === null) return null;
     return { author, seq, id: String(row.id), bytes: blobToBytes(row.bytes) };
+  }
+
+  /** Every author this store holds a chain or an event for, sorted. */
+  async knownAuthors(): Promise<string[]> {
+    const { results } = await this.db
+      .prepare("SELECT author FROM bridge_chains UNION SELECT author FROM bridge_events ORDER BY author")
+      .bind()
+      .all<{ author: unknown }>();
+    return results.map((row) => String(row.author));
+  }
+
+  /** Chain heads for the given authors, or for every known author. */
+  async heads(authors?: string[]): Promise<D1AuthorHead[]> {
+    const list = authors ?? (await this.knownAuthors());
+    const out: D1AuthorHead[] = [];
+    for (const author of list) {
+      out.push({ author, ...(await this.chainHead(author)) });
+    }
+    return out;
+  }
+
+  /** Stored events at or beyond each author's frontier (an author
+   * the caller has not seen starts at 0), in (author, seq) order and
+   * at most `maxEvents` of them. Frontiers are the resumption
+   * mechanism: a caller that lost its state passes none and replays
+   * from the start. */
+  async eventsFrom(positions: ReadonlyMap<string, number>, maxEvents: number): Promise<D1EventPage> {
+    if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) {
+      throw new Error("maxEvents must be a positive integer");
+    }
+    const events: D1StoredEvent[] = [];
+    for (const author of await this.knownAuthors()) {
+      const from = positions.get(author) ?? 0;
+      const remaining = maxEvents - events.length;
+      // One row past the page tells us whether more remain.
+      const { results } = await this.db
+        .prepare("SELECT seq, id, bytes FROM bridge_events WHERE author = ? AND seq >= ? ORDER BY seq LIMIT ?")
+        .bind(author, Math.max(0, from), remaining + 1)
+        .all<{ seq: unknown; id: unknown; bytes: unknown }>();
+      for (const row of results) {
+        if (events.length === maxEvents) return { events, more: true };
+        events.push({ author, seq: Number(row.seq), id: String(row.id), bytes: blobToBytes(row.bytes) });
+      }
+      if (events.length === maxEvents) {
+        // The page is full exactly at this author's end; anything a
+        // later author holds beyond its frontier is still more.
+        return { events, more: await this.anyBeyond(positions, author) };
+      }
+    }
+    return { events, more: false };
+  }
+
+  /** Whether any author sorted after `after` holds an event at or
+   * beyond its frontier. */
+  private async anyBeyond(positions: ReadonlyMap<string, number>, after: string): Promise<boolean> {
+    for (const author of await this.knownAuthors()) {
+      if (author <= after) continue;
+      const row = await this.db
+        .prepare("SELECT 1 AS x FROM bridge_events WHERE author = ? AND seq >= ? LIMIT 1")
+        .bind(author, Math.max(0, positions.get(author) ?? 0))
+        .first<{ x: unknown }>();
+      if (row !== null) return true;
+    }
+    return false;
   }
 
   async chainHead(author: string): Promise<D1ChainHead> {
