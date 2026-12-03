@@ -344,6 +344,28 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     assert!(!xss_html.contains("<script"));
     assert!(xss_html.contains("id=\"bad-btn\""));
 
+    // Hermetic WASM fixture (#18697): the real `<app>-web.wasm` modules are
+    // Roc build artifacts (gitignored — see `apps/<app>/web/build.sh`), so a
+    // fresh checkout has none on disk and the disk-delivery route below
+    // correctly answers 404. Point `ID_APPS_DIR` at a fixture tree holding
+    // synthetic valid modules (magic + version header, >10_000 bytes) so the
+    // route's oracle — 200, `application/wasm`, magic header, size floor,
+    // 404 for unknown apps, 400 for traversal slugs — is exercised
+    // identically on any machine, with or without a Roc toolchain build.
+    // Oracle: `find_disk_web_wasm`'s `ID_APPS_DIR` scoped search accepts
+    // `<dir>/<app>-web.wasm` confined to the canonicalized fixture dir.
+    let apps_fixture = tempfile::tempdir().unwrap();
+    for app in ["chess", "html-viewer"] {
+        let mut bytes = b"\0asm\x01\x00\x00\x00".to_vec();
+        bytes.resize(10_001, 0);
+        std::fs::write(apps_fixture.path().join(format!("{app}-web.wasm")), bytes).unwrap();
+    }
+    // SAFETY: this test is the only one in this binary that requests
+    // `*-web.wasm` routes, and the variable is removed again before the
+    // test ends, so no concurrently running test can observe the scoped
+    // directory through `find_disk_web_wasm`.
+    unsafe { std::env::set_var("ID_APPS_DIR", apps_fixture.path()) };
+
     let (s, h, wasm_bytes) = get_req(&router, "/static/chess-web.wasm").await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(h.get(header::CONTENT_TYPE).unwrap(), "application/wasm");
@@ -370,6 +392,10 @@ async fn viewers_pdf_decks_image_media_stream_html_and_wasm_routes_work() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let bad_slug2: Value = serde_json::from_slice(&b).unwrap();
     assert_eq!(bad_slug2["error"], "invalid_wasm_slug");
+
+    // SAFETY: see the `set_var` above — restores the pre-test environment
+    // so the scoped fixture cannot leak into other tests.
+    unsafe { std::env::remove_var("ID_APPS_DIR") };
 }
 
 #[tokio::test]
