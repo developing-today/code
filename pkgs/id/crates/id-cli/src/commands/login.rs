@@ -144,8 +144,8 @@ mod tests {
         };
         let signed = SignedBinding::enrol(statement, &key).unwrap();
         StoredBinding {
+            statement_hash: signed.statement.hash().unwrap(),
             statement: signed.statement,
-            statement_hash: [7; 32],
             self_signature: signed.self_signature,
             authority: None,
         }
@@ -238,7 +238,7 @@ mod tests {
         assert!(line.starts_with("account=opaque:alice id_key="));
         assert!(line.ends_with(&format!(
             "generation=1 custody=b-user-held statement={} authority=first",
-            "07".repeat(32)
+            hex_encode(&binding.statement_hash)
         )));
         let parsed: Value = serde_json::from_str(&render_binding(Some(&binding), true)).unwrap();
         assert_eq!(parsed["account"], "opaque:alice");
