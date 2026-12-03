@@ -394,6 +394,7 @@ mod tests {
                 description: None,
                 categories: &[],
                 http_fetch_sources: &[],
+                level: None,
             },
             &SigningKey::from_bytes(&[1; 32]),
         )

@@ -550,6 +550,17 @@ impl RegistryState {
         self.registry.definitions()
     }
 
+    /// The registry as a listing at the current generation:
+    /// resolved definitions plus any records the reader holds
+    /// unresolved under the reader contract (IDEA-0507, in
+    /// `id_core::namespace_definition`). Unresolved records are
+    /// reader state, not registry state: they are not definitions,
+    /// they do not move the generation, and the state encoding
+    /// does not carry them.
+    pub fn listings(&self) -> Vec<id_core::namespace_definition::Listing<'_>> {
+        self.registry.listings()
+    }
+
     /// The audit log, oldest first. One entry per successful
     /// mutation, in generation order.
     #[must_use]

@@ -939,6 +939,7 @@ mod tests {
                 description: None,
                 categories: &[],
                 http_fetch_sources: &[],
+                level: None,
             };
             export(payload.to_vec(), spec, &alice()).expect("fixture bundle signs")
         }
