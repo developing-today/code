@@ -392,7 +392,7 @@ test('measured expiry audit keeps four actionable rows and notes the final OpenA
       scout: {
         targets: [
           'opencode-route/beam-plan',
-          'opencode-route/deepseek-flash-plan',
+          'opencode-route/early-expiry-plan',
           'opencode-route/background',
         ],
         selection: 'ordered',
@@ -402,11 +402,15 @@ test('measured expiry audit keeps four actionable rows and notes the final OpenA
         selection: 'ordered',
       },
       workhorse: {
-        targets: ['opencode-route/argon-plan', 'opencode-route/spark-plan'],
+        targets: [
+          'opencode-route/argon-plan',
+          'opencode-route/spark-plan',
+          'opencode-route/specialist',
+        ],
         selection: 'ordered',
       },
       summit: {
-        targets: ['opencode-route/fable-plan', 'opencode-route/sol-plan'],
+        targets: ['opencode-route/argon-plan', 'opencode-route/sol-plan'],
         selection: 'ordered',
       },
     },
@@ -415,8 +419,8 @@ test('measured expiry audit keeps four actionable rows and notes the final OpenA
         targets: ['_muse/muse-wonder-1.0-contributor'],
         selection: 'ordered',
       },
-      'deepseek-flash-plan': {
-        targets: ['deepseek/deepseek-model'],
+      'early-expiry-plan': {
+        targets: ['_claude/claude-fable-5-2'],
         selection: 'ordered',
       },
       'argon-plan': {
@@ -439,10 +443,9 @@ test('measured expiry audit keeps four actionable rows and notes the final OpenA
   const quotaCurrent = {
     version: 1,
     providers: [
-      ['deepseek', '2026-12-02T23:44:41.320Z'],
+      ['_claude', '2026-12-02T23:44:41.320Z'],
       ['_muse', '2026-12-03T03:02:35.000Z'],
       ['command-code', '2026-12-08T06:05:47.000Z'],
-      ['_claude', '2026-12-03T03:02:35.000Z'],
       ['_openai.alt', '2026-12-03T00:05:00.000Z'],
       ['_openai.main', '2026-12-03T00:05:00.000Z'],
       ['opendesign', '2026-12-03T00:05:00.000Z'],
@@ -454,17 +457,23 @@ test('measured expiry audit keeps four actionable rows and notes the final OpenA
     })),
   };
 
-  const result = inspectPoolOrdering(config, { quotaCurrent, now });
+  const result = inspectPoolOrdering(config, { plans: plansFixture(), quotaCurrent, now });
   const expiryFindings = result.issues.filter((issue) => issue.includes('burn-by-expiry order differs'));
-  assert.equal(expiryFindings.length, 4);
-  assert.ok(expiryFindings.some((issue) => issue.includes('scout main chain')));
+  assert.equal(expiryFindings.length, 4, JSON.stringify(expiryFindings));
+  assert.ok(
+    expiryFindings.some((issue) => issue.includes('scout main chain')),
+    JSON.stringify(expiryFindings),
+  );
   assert.ok(expiryFindings.some((issue) => issue.includes('specialist main chain')));
   assert.ok(expiryFindings.some((issue) => issue.includes('scout fallback via background')));
-  assert.ok(expiryFindings.some((issue) => issue.includes('scout fallback via background -> workhorse')));
+  assert.ok(
+    expiryFindings.some((issue) => issue.includes('workhorse main chain')),
+    JSON.stringify(expiryFindings),
+  );
 
   const summit = result.expiry.summit.passes[0];
   assert.equal(result.tiers.summit.passes[0].reserve, 'pass');
-  assert.deepEqual(summit.expiryOrder, ['sol-plan', 'fable-plan']);
+  assert.deepEqual(summit.expiryOrder, ['sol-plan', 'argon-plan']);
   assert.equal(
     result.issues.some((issue) => issue.includes('summit main chain')),
     false,
