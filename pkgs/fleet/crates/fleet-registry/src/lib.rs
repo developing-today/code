@@ -105,6 +105,9 @@ pub enum Capability {
     /// server whose tools are this build's effective domain set
     /// (design #10405 D1, slice S1). Full only.
     McpServe,
+    /// `fleet remote …` — named connections to other fleet instances
+    /// (design #10393 D3, slice S2). Full only.
+    Remote,
 }
 
 impl Capability {
@@ -138,6 +141,7 @@ impl Capability {
             Capability::Id => "id",
             Capability::Tools => "tools",
             Capability::McpServe => "mcp-serve",
+            Capability::Remote => "remote",
         }
     }
 
@@ -170,6 +174,7 @@ impl Capability {
         Capability::Id,
         Capability::Tools,
         Capability::McpServe,
+        Capability::Remote,
     ];
 }
 
@@ -543,6 +548,14 @@ pub const DOMAINS: &[Domain] = &[
         primary: Capability::McpServe,
         aliases: &[],
         subcommands: &["serve"],
+    },
+    Domain {
+        name: "remote",
+        summary: "Named connections to other fleet instances (design #10393 D3): add, remove, list, show and stats. Each remote holds an endpoint (ssh://, an http(s) URL or an iroh node ID), the fleet secret route that authenticates it (the name, never the value), a pinned peer identity that fails closed, and a promotable flag. ssh remotes dial today; running any subcommand on them with --on is a later slice.",
+        capabilities: &[Capability::Remote],
+        primary: Capability::Remote,
+        aliases: &[],
+        subcommands: &["add", "remove", "list", "show", "stats"],
     },
     Domain {
         name: "agent",
