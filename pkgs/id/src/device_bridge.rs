@@ -447,9 +447,7 @@ impl FakeDevice {
                 .pop_front()
                 .context("device journal sequence queue diverged")?;
             match self.pending_gap_signal.as_mut() {
-                Some(gap)
-                    if gap.last_missing_sequence.checked_add(1) == Some(dropped_sequence) =>
-                {
+                Some(gap) if gap.last_missing_sequence.checked_add(1) == Some(dropped_sequence) => {
                     gap.last_missing_sequence = dropped_sequence;
                 }
                 _ => {
