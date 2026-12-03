@@ -138,9 +138,9 @@ function initWorld(): void {
   connectNotice.innerHTML = `
     <h2 id="world-connect-notice-title" tabindex="-1" class="font-bold">Review this verified release</h2>
     <p data-world-release-summary></p>
-    <p>Only the signed publisher release and the exact active module bytes can enable connection.</p>
+    <p>Accept the publisher key and message set in this tab before connecting.</p>
     <div class="flex gap-2">
-      <button type="button" data-world-connect-once class="btn btn-primary" disabled>Connect once</button>
+      <button type="button" data-world-connect-once class="btn btn-primary" disabled>Accept publisher and connect once</button>
       <button type="button" data-world-connect-decline class="btn btn-ghost">Don't connect</button>
     </div>`;
   root.prepend(connectNotice);
@@ -191,11 +191,15 @@ function initWorld(): void {
   if (root.dataset.worldProgram) worldInput.value = root.dataset.worldProgram;
   // The world a request is addressed to; `null` means the server's default.
   const selectedWorld = (): string | null => worldInput.value.trim() || null;
+  const acceptedPublisherKey = (world: string | null): string => {
+    const worldKey = world === null ? "default" : `named:${encodeURIComponent(world)}`;
+    return `id-world-accepted-publisher:${window.location.host}:${worldKey}`;
+  };
 
   const storageKey = `id-world-capability:${window.location.host}`;
   capability.value = sessionStorage.getItem(storageKey) ?? "";
   let socket: WebSocket | null = null;
-  let connectConsent: { token: string; world: string | null; moduleHash: string } | null = null;
+  let connectConsent: { token: string; world: string | null; moduleHash: string; publisher: string } | null = null;
   let pendingRelease: VerifiedWorldRelease | null = null;
   let connectGeneration = 0;
   capability.addEventListener("input", () => {
@@ -1013,7 +1017,8 @@ function initWorld(): void {
     if (
       connectConsent?.token !== token ||
       connectConsent.world !== world ||
-      connectConsent.moduleHash !== release.moduleHash
+      connectConsent.moduleHash !== release.moduleHash ||
+      connectConsent.publisher !== release.publisher
     ) {
       connectConsent = null;
       pendingRelease = release;
@@ -1024,7 +1029,19 @@ function initWorld(): void {
       const summary = element<HTMLElement>(connectNotice, "[data-world-release-summary]");
       if (summary) {
         const classes = release.messageSet.length ? release.messageSet.join(", ") : "no disclosing capabilities";
-        summary.textContent = `Publisher ${release.publisher.slice(0, 12)}…; verified release ${release.moduleHash.slice(0, 12)}…; message set: ${classes}`;
+        const acceptedPublisher = sessionStorage.getItem(acceptedPublisherKey(world));
+        const publisherState =
+          acceptedPublisher === release.publisher
+            ? "This publisher key was accepted in this tab."
+            : acceptedPublisher
+              ? "The publisher key changed; accept the new key before connecting."
+              : "This tab has not accepted this publisher key.";
+        if (connectOnceButton) {
+          connectOnceButton.textContent = acceptedPublisher === release.publisher
+            ? "Connect once"
+            : "Accept publisher and connect once";
+        }
+        summary.textContent = `${publisherState} Publisher key: ${release.publisher}. Verified release ${release.moduleHash.slice(0, 12)}…; message set: ${classes}`;
       }
       element<HTMLElement>(connectNotice, "#world-connect-notice-title")?.focus();
       setStatus("Review the verified release before connecting");
@@ -1134,10 +1151,13 @@ function initWorld(): void {
 
   connectOnceButton?.addEventListener("click", () => {
     if (!pendingRelease) return;
+    const world = selectedWorld();
+    sessionStorage.setItem(acceptedPublisherKey(world), pendingRelease.publisher);
     connectConsent = {
       token: capability.value.trim(),
-      world: selectedWorld(),
+      world,
       moduleHash: pendingRelease.moduleHash,
+      publisher: pendingRelease.publisher,
     };
     void connect();
   });
