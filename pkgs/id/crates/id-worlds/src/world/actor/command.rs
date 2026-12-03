@@ -50,6 +50,8 @@ impl WorldCommand {
             Self::ExecutionProfileInfo { .. } => "ExecutionProfileInfo",
             Self::SetPresentationPolicy { .. } => "SetPresentationPolicy",
             Self::PresentationPolicyInfo { .. } => "PresentationPolicyInfo",
+            Self::SetHttpFetchSources { .. } => "SetHttpFetchSources",
+            Self::HttpFetchSourcesInfo { .. } => "HttpFetchSourcesInfo",
             Self::ManifestState { .. } => "ManifestState",
             Self::AdminScheduleAt { .. } => "AdminScheduleAt",
             Self::AdminCancelSchedule { .. } => "AdminCancelSchedule",
@@ -343,6 +345,17 @@ pub(crate) enum WorldCommand {
     /// publishes it so a user can see it before joining (#5970 §5).
     PresentationPolicyInfo {
         reply: oneshot::Sender<id_core::presentation_policy::PresentationPolicy>,
+    },
+    /// Host: durably replace the active program's declared `http.fetch`
+    /// source set (#18746, #18887). Journaled only when it changes; the
+    /// reply says whether it did.
+    SetHttpFetchSources {
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// Read the active program's declared `http.fetch` source set.
+    HttpFetchSourcesInfo {
+        reply: oneshot::Sender<Option<Vec<crate::world_caps::HttpFetchSource>>>,
     },
     /// Admin: read the manifest-reconciliation state — the active install
     /// seed and the pending schedules. The seed stays inside the actor and

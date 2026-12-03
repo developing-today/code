@@ -153,6 +153,29 @@ impl WorldActor {
         self.caps_report()
     }
 
+    /// Replace the active program's declared `http.fetch` source set
+    /// (#18746) and journal it when it changes (#18887), in the same
+    /// whole-set style as the capability ceiling: a reader of the
+    /// journal can then tell which declaration was in force for any
+    /// later entry. A declaration equal to the stored one, after
+    /// canonicalization, writes nothing and returns `false`. It takes
+    /// effect at once: the next `http.fetch` check uses it.
+    pub(in crate::world::actor) fn set_http_fetch_sources(
+        &mut self,
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    ) -> Result<bool> {
+        self.check_writable()?;
+        let sources = crate::world::WorldCore::canonical_http_fetch_sources(sources)?;
+        if sources == self.core.http_fetch_sources {
+            return Ok(false);
+        }
+        self.persist(JournalEntry::HttpFetchSources {
+            sources: sources.clone(),
+        })?;
+        self.core.http_fetch_sources = sources;
+        Ok(true)
+    }
+
     /// Re-check subscriptions after an authority change. An armed one that is
     /// no longer granted is dropped and its tick disarmed. Every refused one is
     /// dropped too, so the next pass decides it again: a refusal that still
