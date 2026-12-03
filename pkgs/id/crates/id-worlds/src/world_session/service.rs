@@ -1309,4 +1309,27 @@ impl WorldService {
             _ => None,
         }
     }
+
+    /// Check offered bundle records for later releases of the active bundle
+    /// install's line (#8546, design v2 §4), at the owner's action.
+    ///
+    /// The records may come from any path (a registry listing, pkarr, a
+    /// local file's record) and are verified first. Discovery is the same
+    /// for both policies and changes nothing: it reports availability, and
+    /// applying a candidate is [`Self::update_bundle`]'s act.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::program_update::BundleUpdateError::NotABundleInstall`] when
+    /// the active program is not a bundle install, so it has no line.
+    pub async fn discover_updates(
+        &self,
+        offered: &[crate::program_bundle::BundleRecord],
+    ) -> Result<crate::program_update::Discovery, crate::program_update::BundleUpdateError> {
+        let installed = self
+            .active_bundle_provenance()
+            .await
+            .ok_or(crate::program_update::BundleUpdateError::NotABundleInstall)?;
+        Ok(crate::program_update::discover(&installed, offered))
+    }
 }
