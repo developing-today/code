@@ -2071,6 +2071,7 @@ mod tests {
             socket: socket.clone(),
             token_file: dir.join("token"),
             port: fleet_config::PORT_LAPTOP_AGENT,
+            direct_endpoint: None,
         };
         let data = patterned_bytes(CHUNK_SIZE + 777);
         let report = put_bytes(&mut t, "/srv/sock.bin", &data, true).unwrap();

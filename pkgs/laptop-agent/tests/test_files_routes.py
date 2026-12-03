@@ -447,7 +447,7 @@ class FilesRoutesTest(unittest.TestCase):
         while time.time() < deadline:
             try:
                 c = http.client.HTTPConnection("127.0.0.1", source_port, timeout=1)
-                c.request("GET", "/health")
+                c.request("GET", "/health", headers={"X-Agent-Token": TOKEN})
                 response = c.getresponse()
                 response.read()
                 c.close()
@@ -516,7 +516,7 @@ class FilesRoutesTest(unittest.TestCase):
         while time.time() < deadline:
             try:
                 c = http.client.HTTPConnection("127.0.0.1", source_port, timeout=1)
-                c.request("GET", "/health")
+                c.request("GET", "/health", headers={"X-Agent-Token": TOKEN})
                 response = c.getresponse()
                 response.read()
                 c.close()
