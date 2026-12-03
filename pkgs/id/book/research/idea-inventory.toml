@@ -6661,3 +6661,81 @@ status = "recorded"
 sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
 depends_on = "stream_subscribe.rs resumable folds; IDEA-0500"
 unblocks = "live graph surfaces without poll loops or ambient store access"
+
+[[idea]]
+id = "IDEA-0506"
+title = "Platform declaration artefact"
+statement = "A platform is declared in one signed, versioned, forward-only artefact in the provider-manifest format family: components provided, capability expressions satisfied, optional specializations, companion processes and lifecycles, and performance class — checked at admission like a provider declaration."
+area = "platforms"
+kind = "proposal"
+size = "L"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+depends_on = "id-caps declaration.rs (#5898 provider model)"
+unblocks = "pre-flight (IDEA-0507); declaration-only adoption of new platforms"
+
+[[idea]]
+id = "IDEA-0507"
+title = "Pre-flight: declared vs scanned vs offered, three-way"
+statement = "Pre-flight is a pure checker over three inputs — an app's declared requirements, its scanned used-capability set, and a platform's declaration — answering run / run-degraded / refuse with every disagreement named as a missing or over-claimed capability, before anything executes."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0506; used_caps.rs scan; library_manifest.rs requirements"
+unblocks = "install-time disclosure of what an app loses on a given platform"
+
+[[idea]]
+id = "IDEA-0508"
+title = "Declared optional specializations in the composition algebra"
+statement = "The embed/integrate composition algebra gains a platform operand: an app may integrate with a platform's declared optional component (accelerator, canvas, stills pipeline), degrading to the un-specialized path when the declaration says the component is absent."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0506; composition_purity.rs"
+unblocks = "graceful specialization without forking apps per platform"
+
+[[idea]]
+id = "IDEA-0509"
+title = "The Kitty + companion-process platform, written as the template declaration"
+statement = "Write the Kitty-terminal platform's contract — capability probes, graphics-protocol stills, companion host-process lifecycle (#13623) — as the first full platform declaration, as the template for every future host-program + protocol + companion-process platform."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0506"
+unblocks = "editor/chat/engine host platforms declared by analogy"
+
+[[idea]]
+id = "IDEA-0510"
+title = "ECS workload performance classes in platform declarations"
+statement = "A platform declaration states its performance class for entity-component workloads — iteration and query cost shape for swarm/game/simulation apps — so pre-flight can distinguish 'runs' from 'runs at frame rate', with component-access sets derived by scan as in Bevy's scheduler discipline."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0506; IDEA-0507"
+unblocks = "honest performance expectations for game and swarm apps"
+
+[[idea]]
+id = "IDEA-0511"
+title = "Platform conformance kit: a fixture corpus over declarations"
+statement = "Platforms are admitted by a conformance kit in the port-fixture pattern: a corpus of (app declaration + scan, platform declaration) pairs with exact expected pre-flight answers, including named missing capabilities; a platform self-certifies by publishing kit results beside its declaration."
+area = "platforms"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0507; the 25-step port conformance fixture pattern"
+unblocks = "Track F fantasy consoles as first examinees; third-party platforms"
