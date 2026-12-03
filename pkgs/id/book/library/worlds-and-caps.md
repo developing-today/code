@@ -51,7 +51,7 @@ The `lib.rs` doc header is stale in the same pattern as the facade's: it describ
 
 ### Public modules
 
-`account_quota`, `agent_delegation`, `agent_majority`, `agent_quota_ledger`, `cap_baseline`, `cap_class`, `cap_diff`, `cap_notice`, `ceiling_audit`, `composition_purity`, `declaration`, `http_fetch_url`, `library_attach`, `library_gate`, `library_manifest`, `library_resolution`, `mcp_bridge`, `mcp_policy`, `owner_review`, `portal`, `role_config`, `shared_review`, `surface_host`, `task_delegation`, `used_caps`, `work_surfaces`, `world_agents`, `world_caps`, `world_limits`, `world_manifest`, `world_scopes`.
+`account_quota`, `agent_delegation`, `agent_majority`, `agent_quota_ledger`, `app_level`, `cap_baseline`, `cap_class`, `cap_diff`, `cap_notice`, `ceiling_audit`, `composition_purity`, `declaration`, `http_fetch_url`, `library_attach`, `library_gate`, `library_manifest`, `library_resolution`, `mcp_attach`, `mcp_bridge`, `mcp_gateway`, `mcp_policy`, `owner_review`, `portal`, `role_config`, `shared_review`, `surface_host`, `task_delegation`, `used_caps`, `work_surfaces`, `world_agents`, `world_caps`, `world_limits`, `world_manifest`, `world_scopes`.
 
 The modules fall into families:
 
