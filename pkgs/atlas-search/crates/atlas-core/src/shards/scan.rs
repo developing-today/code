@@ -556,13 +556,28 @@ impl<B: SearchBackend> ShardedBackend<B> {
         let Some(refresh) = &self.refresh else {
             return false;
         };
-        let new = match super::open_from_spec(
+        // A set that already spans models (#18634) must re-discover
+        // with the mixed opt-in, or the refresh would refuse the
+        // very shards it is serving; a single-model set keeps
+        // strict discovery (#18703).
+        let current = self.shard_set();
+        let mixed = current
+            .shards()
+            .first()
+            .is_some_and(|f| {
+                current
+                    .shards()
+                    .iter()
+                    .any(|s| s.embedding_model != f.embedding_model)
+            });
+        let new = match super::open_from_spec_with_options(
             &refresh.spec,
             refresh.ceiling,
             self.set
                 .read()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .vec_table(),
+            mixed,
         ) {
             Ok(new) => new,
             Err(e) => {

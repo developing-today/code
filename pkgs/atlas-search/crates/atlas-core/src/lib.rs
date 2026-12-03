@@ -137,7 +137,8 @@ pub use detect::{
 };
 pub use disclosure::{DisclosureContext, chunk_classification};
 pub use embed::{
-    AtlasEmbedder, DocEmbedder, FixedDocEmbedder, FixedEmbedder, QUERY_PROMPT, QueryEmbedder,
+    AtlasEmbedder, DocEmbedder, FixedDocEmbedder, FixedEmbedder, ModelQueryEmbedder, QUERY_PROMPT,
+    QueryEmbedder, SingleModelEmbedder,
 };
 pub use embed_cache::{
     CachingEmbedder, QueryEmbeddingCache, RawQueryEmbedder, SharedEmbeddingStore,

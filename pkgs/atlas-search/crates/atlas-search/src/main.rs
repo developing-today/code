@@ -35,11 +35,12 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 
 use atlas_core::filters::{Filters, split_csv};
-use atlas_core::shards::{ShardedBackend, TierCeiling, open_from_spec};
+use atlas_core::shards::{ShardedBackend, TierCeiling, open_from_spec_with_options};
 use atlas_core::turso::{TURSO_HOST, resolve_turso_token};
 use atlas_core::{
     AtlasEmbedder, CachingEmbedder, DisclosureContext, Error as CoreError, FeedbackInput,
     FixedEmbedder, JsonlFeedbackSink, JsonlTraceSink, LocalBackend, QueryEmbedder,
+    SingleModelEmbedder,
     QueryEmbeddingCache, SearchBackend, SearchMode, SearchOptions, TraceContext, TraceDocument,
     TursoBackend, VectorBackend, Vote, aggregate_traces, feedback_for, ingest_traces,
     load_feedback_dir, load_feedback_refs, load_feedback_votes, load_query_feedback_votes,
@@ -1145,22 +1146,35 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
     )
     .map_err(map_err)?;
     filters.generic = args.generic_filters.clone();
+    // The query embedder is built before the backend so the shard
+    // fan-out can register it for the mixed-embedder path (#18703):
+    // it serves the mandated model's space, and a second embedder
+    // is adopted later by registering beside it.
+    let embedder = std::sync::Arc::new(CliEmbedder::new(
+        args.vector.model.clone(),
+        args.vector.embedder,
+    ));
     let mut backend = pick_backend(&args.backend, &args.vector.vec_table, trunc)?;
     if let Some(spec) = args.shards.as_deref() {
-        let set = open_from_spec(
+        let set = open_from_spec_with_options(
             spec,
             TierCeiling::from_sensitivity(filters.max_sensitivity),
             &args.vector.vec_table,
+            true,
         )
         .map_err(map_err)?;
-        let mut sharded = ShardedBackend::new(backend, set);
+        let mut sharded = ShardedBackend::new(backend, set).with_model_embedder(
+            std::sync::Arc::new(SingleModelEmbedder {
+                model: atlas_core::shards::EMBEDDING_MODEL_ID.to_string(),
+                embedder: std::sync::Arc::clone(&embedder),
+            }),
+        );
         if let Some(path) = args.source_registry.as_deref() {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             sharded = sharded.with_source_registry(conn);
         }
         backend = Box::new(sharded);
     }
-    let embedder = CliEmbedder::new(args.vector.model.clone(), args.vector.embedder);
     let opts = SearchOptions {
         query: args.query.clone(),
         mode: match args.mode {
@@ -1281,12 +1295,14 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
     // without one the monolith serves exactly as before.
     if let Some(spec) = &settings.shards {
         let ceiling = serve_discovery_ceiling(&settings.clients);
-        let set = open_from_spec(spec, ceiling, &settings.vec_table).map_err(map_err)?;
-        let mut backend = ShardedBackend::new(backend, set).with_refresh(
-            spec.clone(),
-            ceiling,
-            settings.shard_refresh,
-        );
+        let set = open_from_spec_with_options(spec, ceiling, &settings.vec_table, true)
+            .map_err(map_err)?;
+        let mut backend = ShardedBackend::new(backend, set)
+            .with_refresh(spec.clone(), ceiling, settings.shard_refresh)
+            .with_model_embedder(std::sync::Arc::new(SingleModelEmbedder {
+                model: atlas_core::shards::EMBEDDING_MODEL_ID.to_string(),
+                embedder: std::sync::Arc::clone(&shared),
+            }));
         if let Some(path) = &settings.source_registry {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             backend = backend.with_source_registry(conn);
