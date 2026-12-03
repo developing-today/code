@@ -1557,6 +1557,17 @@ struct GuestBuffer {
 mod tests {
     use super::*;
 
+    #[test]
+    fn guest_burn_turn_quantum_is_at_most_one_millisecond() {
+        // The scheduler's fairness oracle: a guest cannot keep a turn
+        // longer than the one-millisecond latency budget between yield
+        // opportunities.
+        assert!(
+            GUEST_QUANTUM <= std::time::Duration::from_millis(1),
+            "guest turn quantum is {GUEST_QUANTUM:?}"
+        );
+    }
+
     const ECHO: &str = r#"
         (module
           (memory (export "memory") 1 1)
