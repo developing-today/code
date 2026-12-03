@@ -130,8 +130,12 @@ if craneLib != null then
       # installCheck runs against the installed tree.
       doCheck = true;
 
-      # The atlas-core detection tests spawn git (code#10993).
-      nativeCheckInputs = [ git ];
+      # The atlas-core detection tests spawn git (code#10993), and the
+      # github_comments_checkpoint test spawns python3 (#19132).
+      nativeCheckInputs = [
+        git
+        python3
+      ];
 
       nativeInstallCheckInputs = [ python3 ];
       doInstallCheck = true;
@@ -146,8 +150,12 @@ else
 
     cargoLock.lockFile = ./Cargo.lock;
 
-    # The atlas-core detection tests spawn git (code#10993).
-    nativeCheckInputs = [ git ];
+    # The atlas-core detection tests spawn git (code#10993), and the
+    # github_comments_checkpoint test spawns python3 (#19132).
+    nativeCheckInputs = [
+      git
+      python3
+    ];
 
     env = ortLibEnv;
 
