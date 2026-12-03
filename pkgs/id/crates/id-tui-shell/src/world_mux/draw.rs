@@ -1,0 +1,285 @@
+//! Default View drawing for the mux: the 5-region frame, the explorer
+//! sidebar, the workspace tree and single panes (F11.10 split).
+
+use super::*;
+use crate::default_view::{
+    REGION_APPS, REGION_EXPLORE_GRAPH, draw_chrome_regions, lines_text, region_block,
+};
+use id_core::world_presentation::{ScreenSurface, StyleToken};
+use ratatui::Frame;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Line;
+use ratatui::widgets::{Paragraph, Wrap};
+
+/// Render the 5-region Default View with live concurrent `WorldHub` WASM panes
+/// inside `[1:Explore+Graph]` and live `[FG]`/`[BG]` tabs inside `[4:Apps/BG]`.
+pub fn draw_default_view_with_mux(
+    frame: &mut Frame<'_>,
+    state: &DefaultViewState,
+    mux: &WorldPaneMux,
+) {
+    let areas = compute_areas(frame.area(), state);
+    draw_chrome_regions(frame, areas, state);
+    draw_explore_mux_region(frame, areas.explore_graph, state, mux);
+    draw_apps_strip_with_mux(frame, areas.apps, state, mux);
+}
+
+pub(super) fn draw_explore_mux_region(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &DefaultViewState,
+    mux: &WorldPaneMux,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let outer = region_block(
+        REGION_EXPLORE_GRAPH,
+        state.active_page == DefaultViewPage::ExploreGraph,
+    );
+    let inner = outer.inner(area);
+    frame.render_widget(outer, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    let workspace_rect = if mux.is_explorer_open() && inner.width >= MIN_SIDEBAR_WORKSPACE_WIDTH {
+        let [sidebar, ws] = Layout::horizontal([
+            Constraint::Length(EXPLORER_SIDEBAR_COLS),
+            Constraint::Fill(1),
+        ])
+        .areas(inner);
+        draw_explorer_sidebar(frame, sidebar, mux);
+        ws
+    } else {
+        inner
+    };
+    if workspace_rect.width == 0 || workspace_rect.height == 0 {
+        return;
+    }
+    if mux.session_count() == 0 && collect_slots(mux.workspace_tree()).len() <= 1 {
+        frame.render_widget(
+            Paragraph::new(lines_text(&state.explorer_lines)).wrap(Wrap { trim: false }),
+            workspace_rect,
+        );
+    } else {
+        draw_workspace_tree(frame, workspace_rect, mux);
+    }
+}
+
+pub(super) fn draw_explorer_sidebar(frame: &mut Frame<'_>, area: Rect, mux: &WorldPaneMux) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let lines: Vec<String> = if mux.catalog().is_empty() {
+        vec!["(no apps)".to_owned()]
+    } else {
+        mux.catalog()
+            .entries()
+            .iter()
+            .enumerate()
+            .map(|(idx, e)| {
+                let mark = if idx == mux.explorer_selected() {
+                    '>'
+                } else {
+                    ' '
+                };
+                let purity = if e.is_pure && caps_are_pure(&e.requested_caps) {
+                    'P'
+                } else {
+                    'I'
+                };
+                format!("{mark} [{purity}] {}", escape_free(&e.app_id))
+            })
+            .collect()
+    };
+    let visible_rows = usize::from(area.height.saturating_sub(2)).max(1);
+    let scroll_y = u16::try_from(
+        mux.explorer_selected()
+            .saturating_add(1)
+            .saturating_sub(visible_rows),
+    )
+    .unwrap_or(u16::MAX);
+    let title = format!(" Explorer ({}) ", mux.catalog().len());
+    frame.render_widget(
+        Paragraph::new(lines_text(&lines))
+            .scroll((scroll_y, 0))
+            .block(region_block(&title, false)),
+        area,
+    );
+}
+
+pub(super) fn draw_workspace_tree(frame: &mut Frame<'_>, workspace_rect: Rect, mux: &WorldPaneMux) {
+    for slot in mux.solve_workspace(workspace_rect) {
+        if !slot.active || slot.rect.width == 0 || slot.rect.height == 0 {
+            continue;
+        }
+        let (Ok(x), Ok(y), Ok(w), Ok(h)) = (
+            u16::try_from(slot.rect.x),
+            u16::try_from(slot.rect.y),
+            u16::try_from(slot.rect.width),
+            u16::try_from(slot.rect.height),
+        ) else {
+            continue;
+        };
+        let pane_rect = Rect::new(x, y, w, h).intersection(workspace_rect);
+        if pane_rect.width > 0 && pane_rect.height > 0 {
+            draw_single_pane(frame, pane_rect, &slot, mux);
+        }
+    }
+}
+
+pub(super) fn draw_single_pane(
+    frame: &mut Frame<'_>,
+    pane_rect: Rect,
+    slot: &ResolvedSlot,
+    mux: &WorldPaneMux,
+) {
+    let session = mux.session(&slot.session_id);
+    let focused = mux.focused_slot_id() == Some(slot.slot_id.as_str());
+    let input_active = session
+        .is_some_and(|s| *mux.input_target() == InputTarget::ChildPane(s.session_id.clone()));
+    let badge = if input_active {
+        " [INPUT]"
+    } else if focused {
+        " *"
+    } else {
+        ""
+    };
+    let title = session.map_or_else(
+        || format!(" (empty) [{}]{badge} ", escape_free(&slot.slot_id)),
+        |s| {
+            format!(
+                " {} [{}:{}]{badge} ",
+                escape_free(&s.app_id),
+                escape_free(&slot.slot_id),
+                escape_free(&s.session_id)
+            )
+        },
+    );
+    let block = region_block(&title, focused || input_active);
+    let inner = block.inner(pane_rect);
+    frame.render_widget(block, pane_rect);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    if let Some(session) = session {
+        if let Some(WorldSurface::Screen(screen)) = &session.last_surface {
+            render_screen_surface(frame, inner, screen);
+        } else {
+            frame.render_widget(
+                Paragraph::new(lines_text(&session.last_lines)).wrap(Wrap { trim: false }),
+                inner,
+            );
+        }
+    } else {
+        let hint = vec!["Empty slot: press Enter or 'l' to launch".to_owned()];
+        frame.render_widget(
+            Paragraph::new(lines_text(&hint)).wrap(Wrap { trim: false }),
+            inner,
+        );
+    }
+}
+
+/// Render a [`ScreenSurface`] cell-by-cell into `frame` inside `inner`.
+///
+/// Honors `StyleToken` overrides, wide-glyph continuations (`columns == 0`),
+/// and `escape_free` symbol sanitization without panicking on tiny rects.
+pub fn render_screen_surface(frame: &mut Frame<'_>, inner: Rect, screen: &ScreenSurface) {
+    let Some(needed) = usize::from(screen.width).checked_mul(usize::from(screen.height)) else {
+        return;
+    };
+    if inner.width == 0 || inner.height == 0 || needed == 0 || screen.cells.len() < needed {
+        return;
+    }
+    let fitted = screen.fit(usize::from(inner.width), usize::from(inner.height));
+    let buf = frame.buffer_mut();
+    let (fw, fh) = (usize::from(fitted.width), usize::from(fitted.height));
+
+    for row in 0..fh {
+        let Some(dst_y) = u16::try_from(row).ok().and_then(|r| inner.y.checked_add(r)) else {
+            break;
+        };
+        for col in 0..fw {
+            let Some(cell) = fitted.cells.get(row * fw + col) else {
+                continue;
+            };
+            if cell.columns == 0 {
+                continue;
+            }
+            let Some(dst_x) = u16::try_from(col).ok().and_then(|c| inner.x.checked_add(c)) else {
+                break;
+            };
+            let Some(dst) = buf.cell_mut((dst_x, dst_y)) else {
+                continue;
+            };
+            let (fg_idx, bold) = cell
+                .token
+                .map_or((cell.fg, cell.bold), StyleToken::ansi_style);
+            let fg = if fg_idx == 0 {
+                Color::Reset
+            } else {
+                Color::Indexed(fg_idx)
+            };
+            let bg = if cell.bg == 0 {
+                Color::Reset
+            } else {
+                Color::Indexed(cell.bg)
+            };
+            let mut style = Style::new().fg(fg).bg(bg);
+            if bold {
+                style = style.add_modifier(Modifier::BOLD);
+            }
+            let safe = escape_free(&cell.symbol);
+            dst.set_symbol(if safe.is_empty() { " " } else { safe.as_str() })
+                .set_style(style);
+        }
+    }
+}
+
+pub(super) fn draw_apps_strip_with_mux(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &DefaultViewState,
+    mux: &WorldPaneMux,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let mut bg_count: usize = 0;
+    let chips: Vec<String> = mux
+        .session_order()
+        .iter()
+        .filter_map(|sid| mux.session(sid))
+        .map(|s| {
+            if matches!(
+                s.status,
+                SessionStatus::Background | SessionStatus::Detached
+            ) {
+                bg_count += 1;
+            }
+            format!(
+                "[{}] {} ({} #{} r={})",
+                status_tag(s.status),
+                escape_free(&s.app_id),
+                escape_free(&s.session_id),
+                s.tick_count,
+                s.restart_count
+            )
+        })
+        .collect();
+    let mut line = format!(
+        "Background ({bg_count}) total={} restarts={}",
+        mux.session_count(),
+        mux.restarts()
+    );
+    if !chips.is_empty() {
+        let _ = write!(line, " | {}", chips.join(" | "));
+    }
+    frame.render_widget(
+        Paragraph::new(Line::raw(escape_free(&line))).block(region_block(
+            REGION_APPS,
+            state.active_page == DefaultViewPage::Apps,
+        )),
+        area,
+    );
+}

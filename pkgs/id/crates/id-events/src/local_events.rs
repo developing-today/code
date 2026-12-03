@@ -61,10 +61,14 @@ use id_store::tag_claims::{
     CLEAR_KIND, Claim, LocalClaim, MAX_CLEAR_CLAIMS, SET_KIND, TagOp, TagScope, check_op,
 };
 
+mod navigation;
 mod talk;
+mod talk_binding;
 mod threads;
 
-pub use talk::TalkEntry;
+pub use navigation::LEGACY_RECEIPT;
+pub use talk::{NOT_VISIBLE as OBJECT_NOT_VISIBLE, TalkEntry};
+pub use talk_binding::ObjectTalk;
 pub use threads::{AcceptedThreadProposal, SentThreadStep};
 
 /// The directory the event store lives in, under the data directory, unless `--event-store` names

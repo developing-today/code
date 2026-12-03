@@ -316,3 +316,55 @@ and resume on a later run if needed.
   provisioned credential (or the keyless Kilo leaf) and operator runs.
 - No live call was made in this slice; no context value is promoted.
 
+## Slice 6 — one keyless Kilo point at 512 blocks (task 27192, 2026-12-03)
+
+Evidence: [`evidence/c5-kilo-512-2026-12-03.json`](evidence/c5-kilo-512-2026-12-03.json).
+
+One live call, made from a GitHub-hosted runner (Node 22) with the
+command below. Output cap, timeout and attempt count were the defaults;
+the input guard was 9,000 rough tokens.
+
+```
+node bin/free-context-probe.mjs --live --leaf kilo/kilo-auto/free --max-probes 1 \
+  --payload-blocks 512 --max-input-tokens 9000 --timeout-ms 30000 \
+  --out pm-stack/book/llm-plans/evidence/c5-kilo-512-2026-12-03.json
+```
+
+| Field                 | Value                                                                             |
+| --------------------- | --------------------------------------------------------------------------------- |
+| Requested leaf        | `kilo/kilo-auto/free`                                                             |
+| Actual serving leaf   | `kilo/reflection/beam-contributor` (response model `reflection/beam-contributor`) |
+| Payload               | 512 blocks, 35,355 chars, rough estimate 8,858 tokens                             |
+| Server-reported usage | 12,871 input, 64 output                                                           |
+| Latency               | 1,158 ms, HTTP 200                                                                |
+| Outcome               | `pass` / `http-200`; sentinel **not** returned                                    |
+
+What this point shows:
+
+- The request was accepted at about 12.9k server-counted input tokens,
+  so this serving leaf did not reject the payload on size. It is not a
+  `fail-context` result.
+- The sentinel was not echoed, and output hit the 64-token cap. The
+  harness records that as a plain HTTP pass, not `pass-sentinel`, so it
+  is not evidence that the model attended to the end of the payload.
+- `kilo-auto/free` routed to a different model than the earlier smokes
+  recorded. Results are keyed by the actual serving leaf, so this point
+  belongs to `kilo/reflection/beam-contributor`, not to the auto route.
+- The server counted about 45% more input tokens than the rough
+  chars/4 estimate on this payload. Guards set from the estimate leave less headroom
+  than they appear to.
+
+This is one point, not a tested ceiling. `contextSource` stays
+`provider-published`, and no provider or routing configuration changed.
+
+An earlier attempt from the agent sandbox failed DNS before any request
+left the machine (`fail-transient` / `request-error`). It made no
+provider call and is not counted.
+
+### Remaining work (updated)
+
+- Bracket this leaf: repeat 512 blocks once to check it repeats, then
+  try a larger size, under the slice-4 bound of 5 calls per run.
+- Decide whether a sentinel miss with HTTP 200 should get its own
+  outcome class (for example `pass-no-sentinel`), so ledgers don't read
+  it as a pass.

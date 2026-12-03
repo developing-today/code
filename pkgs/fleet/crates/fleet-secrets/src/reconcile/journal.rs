@@ -72,16 +72,23 @@
 //! Synthetic fixtures only: no provider calls, no live entrypoint,
 //! no SQL deployment.
 //!
-//! **Envelope vs the pinned design schema.** The envelope here
-//! serializes exactly the step-1 [`EventRecord`] (event, run, kind,
-//! item, artifact ref) plus the chain fields. The design's proposed
-//! `reconciliation-event-v1.schema.json` additionally requires
-//! `action`/`outcome`, `occurred_at`, `causal_event_ids`,
-//! `plan_digest`, `scope_epoch_id`, actor/policy/mapping refs and
-//! more, which the step-1 contract does not carry. Aligning the two
-//! is a step-1 contract revision (a separate prerequisite change),
-//! after which this serializer and parser follow the revised record.
-//! Until then journals written here are synthetic fixtures only.
+//! **Envelope vs the pinned design schema.** The envelope now
+//! serializes the full schema-v1 record: the step-1 core (event,
+//! run, kind, item) as `event_id` / `run_id` / `action` /
+//! `item_ref`, plus the chain fields and every required field of
+//! the reviewed `reconciliation-event-v1.schema.json` — causal
+//! event IDs, occurred/observed timestamps, actor and scope-epoch
+//! references, plan digest, policy and mapping versions, outcome,
+//! data class, the constant `restricted-metadata` sensitivity, and
+//! evidence references (an encrypted artifact is referenced
+//! through `evidence_refs`). The schema is vendored beside the
+//! crate as `reconciliation-event-v1.schema.json`; the journal
+//! tests validate golden envelopes against it with an independent
+//! schema-driven oracle. The parser's key set is closed: keys
+//! outside the carried set, missing required keys, and any breach
+//! of the schema's format or `allOf` rules are rejected. Journals
+//! remain synthetic fixtures only — no provider calls, no live
+//! entrypoint — but their shape is now the reviewed schema's.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::OpenOptions;
@@ -94,8 +101,8 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use super::contract::{
-    ARTIFACT_CIPHER_NAME, ArtifactCipher, EVENT_SCHEMA_VERSION, EncryptedArtifactRef, EventKind,
-    EventRecord, JournalPort, LogicalId, OutboxPort, PortError,
+    ArtifactCipher, DataClass, EVENT_SCHEMA_VERSION, EVENT_SENSITIVITY, EventDirection, EventKind,
+    EventMeta, EventOutcome, EventRecord, JournalPort, LogicalId, OutboxPort, PortError,
 };
 
 /// The plan step that owns this module.
@@ -126,22 +133,66 @@ pub const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 /// The longest opaque reference the allowlist accepts.
 pub const MAX_REF_LEN: usize = 128;
 
-/// The schema-v1 envelope keys, in canonical (sorted) order.
-pub const ENVELOPE_KEYS: [&str; 10] = [
-    "artifact_ref",
+/// The schema-v1 envelope keys this record carries, in canonical
+/// (sorted) order: the reviewed schema's required keys plus the
+/// optional keys the step-1 record carries (`direction`,
+/// `idempotency_key`, `item_ref`, `operation_id`,
+/// `source_binding_ref`, `target_binding_ref`). The parser's key
+/// set is closed — any other key, including schema-optional keys
+/// the record does not carry, is rejected.
+pub const ENVELOPE_KEYS: [&str; 26] = [
+    "action",
+    "actor_ref",
+    "causal_event_ids",
+    "data_class",
+    "direction",
     "event_digest",
     "event_id",
-    "item",
+    "evidence_refs",
+    "idempotency_key",
+    "item_ref",
     "journal_id",
-    "kind",
+    "mapping_version",
+    "observed_at",
+    "occurred_at",
+    "operation_id",
+    "outcome",
+    "plan_digest",
+    "policy_version",
     "previous_digest",
     "run_id",
     "schema_version",
+    "scope_epoch_id",
+    "sensitivity",
     "sequence",
+    "source_binding_ref",
+    "target_binding_ref",
 ];
 
-/// The artifact-reference keys, in canonical (sorted) order.
-pub const ARTIFACT_REF_KEYS: [&str; 3] = ["artifact_id", "cipher", "ciphertext_sha256"];
+/// The schema-v1 required envelope keys: an event missing any of
+/// these is not a schema-v1 event.
+pub const REQUIRED_ENVELOPE_KEYS: [&str; 20] = [
+    "action",
+    "actor_ref",
+    "causal_event_ids",
+    "data_class",
+    "event_digest",
+    "event_id",
+    "evidence_refs",
+    "journal_id",
+    "mapping_version",
+    "observed_at",
+    "occurred_at",
+    "outcome",
+    "plan_digest",
+    "policy_version",
+    "previous_digest",
+    "run_id",
+    "schema_version",
+    "scope_epoch_id",
+    "sensitivity",
+    "sequence",
+];
 
 /// A journal failure. Every variant is value-free: messages name
 /// keys, sequences and key IDs, never event contents.
@@ -288,29 +339,81 @@ pub fn is_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Parse a schema-v1 event kind name.
-pub fn parse_event_kind(name: &str) -> Option<EventKind> {
-    let kind = match name {
-        "run_created" => EventKind::RunCreated,
-        "item_observed" => EventKind::ItemObserved,
-        "plan_approved" => EventKind::PlanApproved,
-        "history_intent" => EventKind::HistoryIntent,
-        "history_created" => EventKind::HistoryCreated,
-        "history_verified" => EventKind::HistoryVerified,
-        "write_intent" => EventKind::WriteIntent,
-        "write_accepted" => EventKind::WriteAccepted,
-        "readback_verified" => EventKind::ReadbackVerified,
-        "item_checkpointed" => EventKind::ItemCheckpointed,
-        "outbox_delivered" => EventKind::OutboxDelivered,
-        "run_completed" => EventKind::RunCompleted,
+/// True for a schema-v1 reference: `prefix:value` with a
+/// lowercase prefix of at most 32 chars and a value of at most 96
+/// chars from the reference alphabet.
+pub fn is_schema_ref(s: &str) -> bool {
+    let Some((prefix, value)) = s.split_once(':') else {
+        return false;
+    };
+    !prefix.is_empty()
+        && prefix.len() <= 32
+        && prefix
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| b.is_ascii_lowercase() || b.is_ascii_digit() || (i > 0 && b == b'-'))
+        && !value.is_empty()
+        && value.len() <= 96
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+/// True for a schema-v1 timestamp: RFC 3339 UTC ending in `Z`.
+pub fn is_schema_time(s: &str) -> bool {
+    s.len() >= 20
+        && s.ends_with('Z')
+        && s.as_bytes().get(4) == Some(&b'-')
+        && s.as_bytes().get(7) == Some(&b'-')
+        && s.as_bytes().get(10) == Some(&b'T')
+        && s.as_bytes().get(13) == Some(&b':')
+        && s.as_bytes().get(16) == Some(&b':')
+        && s.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            10 => b == b'T',
+            13 | 16 => b == b':',
+            _ => b.is_ascii_digit() || b == b'.' || b == b'Z',
+        })
+}
+
+/// Parse a schema-v1 action (with its outcome, for the one action
+/// two kinds share) back to an event kind.
+pub fn parse_event_kind(action: &str, outcome: EventOutcome) -> Option<EventKind> {
+    let kind = match (action, outcome) {
+        ("sync_started", EventOutcome::Planned) => EventKind::PlanApproved,
+        ("sync_started", _) => EventKind::RunCreated,
+        ("discovered", _) => EventKind::ItemObserved,
+        ("history_intent", _) => EventKind::HistoryIntent,
+        ("history_receipt", _) => EventKind::HistoryCreated,
+        ("backup_verified", _) => EventKind::HistoryVerified,
+        ("write_intent", _) => EventKind::WriteIntent,
+        ("write_receipt", _) => EventKind::WriteAccepted,
+        ("verification_passed", _) => EventKind::ReadbackVerified,
+        ("checkpoint_committed", _) => EventKind::ItemCheckpointed,
+        ("outbox_receipt", _) => EventKind::OutboxDelivered,
+        ("sync_completed", _) => EventKind::RunCompleted,
         _ => return None,
     };
     Some(kind)
 }
 
-/// Check an [`EventRecord`] against the schema-v1 allowlist before
-/// it is serialized: every string an opaque reference, the artifact
-/// cipher the pinned suite, the artifact digest SHA-256 hex.
+fn check_ref_list(refs: &[String], what: &'static str) -> Result<(), JournalError> {
+    let mut seen = HashSet::new();
+    for r in refs {
+        if !is_schema_ref(r) {
+            return Err(JournalError::Schema(what));
+        }
+        if !seen.insert(r.as_str()) {
+            return Err(JournalError::Schema("a reference list has a duplicate"));
+        }
+    }
+    Ok(())
+}
+
+/// Check an [`EventRecord`] against the schema-v1 rules before it
+/// is serialized: required references well-formed, digests and
+/// timestamps in format, the plan-digest and effect-action
+/// conditions of the schema's `allOf` rules.
 pub fn validate_record(record: &EventRecord) -> Result<(), JournalError> {
     if !is_opaque_ref(&record.event_id) {
         return Err(JournalError::Schema("event_id is not an opaque reference"));
@@ -318,29 +421,99 @@ pub fn validate_record(record: &EventRecord) -> Result<(), JournalError> {
     if !is_opaque_ref(&record.run_id) {
         return Err(JournalError::Schema("run_id is not an opaque reference"));
     }
+    // `item_ref` carries the step-1 logical ID verbatim: logical
+    // IDs are opaque references under the journal's standing rule
+    // (they predate the schema's reference pattern and may contain
+    // dots). The schema reference pattern binds the v1-native
+    // reference fields below.
     if record
         .item
         .as_ref()
         .is_some_and(|item| !is_opaque_ref(item.as_str()))
     {
-        return Err(JournalError::Schema("item is not an opaque reference"));
+        return Err(JournalError::Schema("item_ref is not an opaque reference"));
     }
-    if let Some(artifact) = &record.artifact_ref {
-        if !is_opaque_ref(&artifact.artifact_id) {
-            return Err(JournalError::Schema(
-                "artifact_id is not an opaque reference",
-            ));
+    let meta = &record.meta;
+    check_ref_list(
+        &meta.causal_event_ids,
+        "a causal_event_id is not a schema reference",
+    )?;
+    check_ref_list(
+        &meta.evidence_refs,
+        "an evidence_ref is not a schema reference",
+    )?;
+    if !is_schema_time(&meta.occurred_at) {
+        return Err(JournalError::Schema(
+            "occurred_at is not a schema timestamp",
+        ));
+    }
+    if meta
+        .observed_at
+        .as_ref()
+        .is_some_and(|t| !is_schema_time(t))
+    {
+        return Err(JournalError::Schema(
+            "observed_at is not a schema timestamp",
+        ));
+    }
+    if !is_schema_ref(&meta.actor_ref) {
+        return Err(JournalError::Schema("actor_ref is not a schema reference"));
+    }
+    if !is_schema_ref(&meta.scope_epoch_id) {
+        return Err(JournalError::Schema(
+            "scope_epoch_id is not a schema reference",
+        ));
+    }
+    if !is_schema_ref(&meta.policy_version) {
+        return Err(JournalError::Schema(
+            "policy_version is not a schema reference",
+        ));
+    }
+    if !is_schema_ref(&meta.mapping_version) {
+        return Err(JournalError::Schema(
+            "mapping_version is not a schema reference",
+        ));
+    }
+    if meta.plan_digest.as_ref().is_some_and(|d| !is_sha256_hex(d)) {
+        return Err(JournalError::Schema(
+            "plan_digest is not lowercase SHA-256 hex",
+        ));
+    }
+    for (value, what) in [
+        (&meta.operation_id, "operation_id is not a schema reference"),
+        (
+            &meta.idempotency_key,
+            "idempotency_key is not a schema reference",
+        ),
+        (
+            &meta.source_binding_ref,
+            "source_binding_ref is not a schema reference",
+        ),
+        (
+            &meta.target_binding_ref,
+            "target_binding_ref is not a schema reference",
+        ),
+    ] {
+        if value.as_ref().is_some_and(|r| !is_schema_ref(r)) {
+            return Err(JournalError::Schema(what));
         }
-        if artifact.cipher != ARTIFACT_CIPHER_NAME {
-            return Err(JournalError::Schema(
-                "artifact cipher is not the pinned suite",
-            ));
-        }
-        if !is_sha256_hex(&artifact.ciphertext_sha256) {
-            return Err(JournalError::Schema(
-                "artifact ciphertext_sha256 is not lowercase SHA-256 hex",
-            ));
-        }
+    }
+    if meta.plan_digest.is_none() && !record.kind.is_observational() {
+        return Err(JournalError::Schema(
+            "plan_digest may be null only for observational actions",
+        ));
+    }
+    if record.kind.is_effect()
+        && (meta.operation_id.is_none()
+            || meta.idempotency_key.is_none()
+            || record.item.is_none()
+            || meta.target_binding_ref.is_none()
+            || meta.direction.is_none()
+            || meta.plan_digest.is_none())
+    {
+        return Err(JournalError::Schema(
+            "an effect event is missing its operation, item, target binding, direction or plan digest",
+        ));
     }
     Ok(())
 }
@@ -364,8 +537,32 @@ fn push_json_string(out: &mut String, s: &str) {
     out.push('"');
 }
 
+fn push_ref_list(out: &mut String, key: &str, refs: &[String]) {
+    out.push_str(",\"");
+    out.push_str(key);
+    out.push_str("\":[");
+    for (i, r) in refs.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_json_string(out, r);
+    }
+    out.push(']');
+}
+
+fn push_opt_ref(out: &mut String, key: &str, value: &Option<String>) {
+    if let Some(v) = value {
+        out.push_str(",\"");
+        out.push_str(key);
+        out.push_str("\":");
+        push_json_string(out, v);
+    }
+}
+
 /// The canonical (RFC 8785) encoding of one schema-v1 envelope.
 /// With `event_digest = None` this is the digest preimage.
+/// Optional keys are omitted when absent; required keys are
+/// always present (null where the schema allows null).
 pub fn canonical_envelope(
     journal_id: &str,
     sequence: u64,
@@ -373,19 +570,18 @@ pub fn canonical_envelope(
     record: &EventRecord,
     event_digest: Option<&str>,
 ) -> String {
-    let mut out = String::with_capacity(512);
-    out.push_str("{\"artifact_ref\":");
-    match &record.artifact_ref {
-        None => out.push_str("null"),
-        Some(artifact) => {
-            out.push_str("{\"artifact_id\":");
-            push_json_string(&mut out, &artifact.artifact_id);
-            out.push_str(",\"cipher\":");
-            push_json_string(&mut out, artifact.cipher);
-            out.push_str(",\"ciphertext_sha256\":");
-            push_json_string(&mut out, &artifact.ciphertext_sha256);
-            out.push('}');
-        }
+    let meta = &record.meta;
+    let mut out = String::with_capacity(1024);
+    out.push_str("{\"action\":");
+    push_json_string(&mut out, record.kind.as_str());
+    out.push_str(",\"actor_ref\":");
+    push_json_string(&mut out, &meta.actor_ref);
+    push_ref_list(&mut out, "causal_event_ids", &meta.causal_event_ids);
+    out.push_str(",\"data_class\":");
+    push_json_string(&mut out, meta.data_class.as_str());
+    if let Some(direction) = meta.direction {
+        out.push_str(",\"direction\":");
+        push_json_string(&mut out, direction.as_str());
     }
     if let Some(digest) = event_digest {
         out.push_str(",\"event_digest\":");
@@ -393,21 +589,45 @@ pub fn canonical_envelope(
     }
     out.push_str(",\"event_id\":");
     push_json_string(&mut out, &record.event_id);
-    out.push_str(",\"item\":");
-    match &record.item {
-        None => out.push_str("null"),
-        Some(item) => push_json_string(&mut out, item.as_str()),
+    push_ref_list(&mut out, "evidence_refs", &meta.evidence_refs);
+    push_opt_ref(&mut out, "idempotency_key", &meta.idempotency_key);
+    if let Some(item) = &record.item {
+        out.push_str(",\"item_ref\":");
+        push_json_string(&mut out, item.as_str());
     }
     out.push_str(",\"journal_id\":");
     push_json_string(&mut out, journal_id);
-    out.push_str(",\"kind\":");
-    push_json_string(&mut out, record.kind.as_str());
+    out.push_str(",\"mapping_version\":");
+    push_json_string(&mut out, &meta.mapping_version);
+    out.push_str(",\"observed_at\":");
+    match &meta.observed_at {
+        None => out.push_str("null"),
+        Some(t) => push_json_string(&mut out, t),
+    }
+    out.push_str(",\"occurred_at\":");
+    push_json_string(&mut out, &meta.occurred_at);
+    push_opt_ref(&mut out, "operation_id", &meta.operation_id);
+    out.push_str(",\"outcome\":");
+    push_json_string(&mut out, meta.outcome.as_str());
+    out.push_str(",\"plan_digest\":");
+    match &meta.plan_digest {
+        None => out.push_str("null"),
+        Some(d) => push_json_string(&mut out, d),
+    }
+    out.push_str(",\"policy_version\":");
+    push_json_string(&mut out, &meta.policy_version);
     out.push_str(",\"previous_digest\":");
     push_json_string(&mut out, previous_digest);
     out.push_str(",\"run_id\":");
     push_json_string(&mut out, &record.run_id);
     out.push_str(&format!(",\"schema_version\":{EVENT_SCHEMA_VERSION}"));
+    out.push_str(",\"scope_epoch_id\":");
+    push_json_string(&mut out, &meta.scope_epoch_id);
+    out.push_str(",\"sensitivity\":");
+    push_json_string(&mut out, EVENT_SENSITIVITY);
     out.push_str(&format!(",\"sequence\":{sequence}"));
+    push_opt_ref(&mut out, "source_binding_ref", &meta.source_binding_ref);
+    push_opt_ref(&mut out, "target_binding_ref", &meta.target_binding_ref);
     out.push('}');
     out
 }
@@ -451,6 +671,77 @@ fn req_digest(obj: &Map<String, Value>, key: &str) -> Result<String, JournalErro
     }
 }
 
+fn req_schema_ref(obj: &Map<String, Value>, key: &str) -> Result<String, JournalError> {
+    match obj.get(key) {
+        Some(Value::String(v)) if is_schema_ref(v) => Ok(v.clone()),
+        _ => Err(JournalError::Schema(
+            "a reference is missing or not a schema reference",
+        )),
+    }
+}
+
+fn opt_schema_ref(obj: &Map<String, Value>, key: &str) -> Result<Option<String>, JournalError> {
+    match obj.get(key) {
+        None => Ok(None),
+        Some(Value::String(v)) if is_schema_ref(v) => Ok(Some(v.clone())),
+        _ => Err(JournalError::Schema(
+            "an optional reference is not a schema reference",
+        )),
+    }
+}
+
+fn req_ref_list(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>, JournalError> {
+    match obj.get(key) {
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            let mut seen = HashSet::new();
+            for item in items {
+                let v = item
+                    .as_str()
+                    .filter(|v| is_schema_ref(v))
+                    .ok_or(JournalError::Schema(
+                        "a reference list holds a non-reference",
+                    ))?;
+                if !seen.insert(v) {
+                    return Err(JournalError::Schema("a reference list has a duplicate"));
+                }
+                out.push(v.to_string());
+            }
+            Ok(out)
+        }
+        _ => Err(JournalError::Schema("a reference list is missing")),
+    }
+}
+
+fn req_time(obj: &Map<String, Value>, key: &str) -> Result<String, JournalError> {
+    match obj.get(key) {
+        Some(Value::String(v)) if is_schema_time(v) => Ok(v.clone()),
+        _ => Err(JournalError::Schema(
+            "a timestamp is missing or not a schema timestamp",
+        )),
+    }
+}
+
+fn opt_time(obj: &Map<String, Value>, key: &str) -> Result<Option<String>, JournalError> {
+    match obj.get(key) {
+        Some(Value::Null) => Ok(None),
+        Some(Value::String(v)) if is_schema_time(v) => Ok(Some(v.clone())),
+        _ => Err(JournalError::Schema(
+            "an optional timestamp is not null or a schema timestamp",
+        )),
+    }
+}
+
+fn opt_digest(obj: &Map<String, Value>, key: &str) -> Result<Option<String>, JournalError> {
+    match obj.get(key) {
+        Some(Value::Null) => Ok(None),
+        Some(Value::String(v)) if is_sha256_hex(v) => Ok(Some(v.clone())),
+        _ => Err(JournalError::Schema(
+            "an optional digest is not null or lowercase SHA-256 hex",
+        )),
+    }
+}
+
 /// Decode and validate one canonical schema-v1 event (the frame
 /// plaintext without its trailing LF). This is the JSON Schema
 /// check with formats enabled: closed key set, typed values,
@@ -478,8 +769,10 @@ pub fn parse_canonical_event(bytes: &[u8]) -> Result<JournalEnvelope, JournalErr
             "event has a key outside the schema-v1 allowlist",
         ));
     }
-    if ENVELOPE_KEYS.iter().any(|k| !obj.contains_key(*k)) {
-        return Err(JournalError::Schema("event is missing a schema-v1 key"));
+    if REQUIRED_ENVELOPE_KEYS.iter().any(|k| !obj.contains_key(*k)) {
+        return Err(JournalError::Schema(
+            "event is missing a required schema-v1 key",
+        ));
     }
     let journal_id = req_ref(obj, "journal_id")?;
     let event_id = req_ref(obj, "event_id")?;
@@ -493,55 +786,72 @@ pub fn parse_canonical_event(bytes: &[u8]) -> Result<JournalEnvelope, JournalErr
         .ok_or(JournalError::Schema(
             "sequence is not a safe positive integer",
         ))?;
-    let kind = obj
-        .get("kind")
+    let outcome = obj
+        .get("outcome")
         .and_then(Value::as_str)
-        .and_then(parse_event_kind)
+        .and_then(EventOutcome::parse)
         .ok_or(JournalError::Schema(
-            "kind is not in the schema-v1 allowlist",
+            "outcome is not in the schema-v1 allowlist",
         ))?;
-    let item = match obj.get("item") {
-        Some(Value::Null) => None,
-        Some(Value::String(s)) if is_opaque_ref(s) => Some(LogicalId::new(s.clone())),
+    let action = obj
+        .get("action")
+        .and_then(Value::as_str)
+        .ok_or(JournalError::Schema("action is missing"))?;
+    let kind = parse_event_kind(action, outcome).ok_or(JournalError::Schema(
+        "action is not in the schema-v1 allowlist",
+    ))?;
+    if obj.get("sensitivity").and_then(Value::as_str) != Some(EVENT_SENSITIVITY) {
+        return Err(JournalError::Schema(
+            "sensitivity is not the schema-v1 constant",
+        ));
+    }
+    let data_class = obj
+        .get("data_class")
+        .and_then(Value::as_str)
+        .and_then(DataClass::parse)
+        .ok_or(JournalError::Schema(
+            "data_class is not in the schema-v1 allowlist",
+        ))?;
+    let item = match obj.get("item_ref") {
+        None => None,
+        Some(Value::String(v)) if is_opaque_ref(v) => Some(LogicalId::new(v.clone())),
         _ => {
-            return Err(JournalError::Schema(
-                "item is not null or an opaque reference",
-            ));
+            return Err(JournalError::Schema("item_ref is not an opaque reference"));
         }
     };
-    let artifact_ref = match obj.get("artifact_ref") {
-        Some(Value::Null) => None,
-        Some(Value::Object(artifact)) => {
-            if artifact.len() != ARTIFACT_REF_KEYS.len()
-                || ARTIFACT_REF_KEYS.iter().any(|k| !artifact.contains_key(*k))
-            {
-                return Err(JournalError::Schema(
-                    "artifact_ref keys differ from the schema-v1 allowlist",
-                ));
-            }
-            if artifact.get("cipher").and_then(Value::as_str) != Some(ARTIFACT_CIPHER_NAME) {
-                return Err(JournalError::Schema(
-                    "artifact cipher is not the pinned suite",
-                ));
-            }
-            Some(EncryptedArtifactRef::new(
-                req_ref(artifact, "artifact_id")?,
-                req_digest(artifact, "ciphertext_sha256")?,
-            ))
-        }
-        _ => {
-            return Err(JournalError::Schema(
-                "artifact_ref is not null or an object",
-            ));
-        }
+    let direction = match obj.get("direction") {
+        None => None,
+        Some(Value::String(v)) => Some(EventDirection::parse(v).ok_or(JournalError::Schema(
+            "direction is not in the schema-v1 allowlist",
+        ))?),
+        _ => return Err(JournalError::Schema("direction is not a string")),
+    };
+    let meta = EventMeta {
+        causal_event_ids: req_ref_list(obj, "causal_event_ids")?,
+        occurred_at: req_time(obj, "occurred_at")?,
+        observed_at: opt_time(obj, "observed_at")?,
+        actor_ref: req_schema_ref(obj, "actor_ref")?,
+        scope_epoch_id: req_schema_ref(obj, "scope_epoch_id")?,
+        plan_digest: opt_digest(obj, "plan_digest")?,
+        policy_version: req_schema_ref(obj, "policy_version")?,
+        mapping_version: req_schema_ref(obj, "mapping_version")?,
+        outcome,
+        data_class,
+        evidence_refs: req_ref_list(obj, "evidence_refs")?,
+        operation_id: opt_schema_ref(obj, "operation_id")?,
+        idempotency_key: opt_schema_ref(obj, "idempotency_key")?,
+        source_binding_ref: opt_schema_ref(obj, "source_binding_ref")?,
+        target_binding_ref: opt_schema_ref(obj, "target_binding_ref")?,
+        direction,
     };
     let record = EventRecord {
         event_id,
         run_id,
         kind,
         item,
-        artifact_ref,
+        meta,
     };
+    validate_record(&record)?;
     let canonical = canonical_envelope(
         &journal_id,
         sequence,
@@ -1683,7 +1993,7 @@ pub fn validate_row(row: &MetadataRow) -> Result<(), JournalError> {
             "metadata row identifiers are not opaque",
         ));
     }
-    if parse_event_kind(row.action).is_none() {
+    if parse_event_kind(row.action, EventOutcome::Observed).is_none() {
         return Err(JournalError::Schema(
             "metadata row action is not a schema-v1 kind",
         ));

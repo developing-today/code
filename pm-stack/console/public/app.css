@@ -545,10 +545,63 @@ summary {
 }
 
 /* ---- ask ------------------------------------------------------------ */
-.composer {
-  position: sticky;
-  top: calc(var(--top-h) + env(safe-area-inset-top) + 8px);
-  z-index: 2;
+/* The composer stays in sight while the list scrolls only where the
+   screen is tall enough for both: with his choices under the box it is
+   most of a phone's height. */
+@media (min-height: 900px) {
+  .composer {
+    position: sticky;
+    top: calc(var(--top-h) + env(safe-area-inset-top) + 8px);
+    z-index: 2;
+  }
+}
+/* Each of his choices: its words above, the choice under them, the
+   same way for each. */
+.choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(4px * var(--space));
+  margin-top: calc(8px * var(--space));
+}
+.choice .seg {
+  margin: 0;
+  padding: 0;
+}
+.choice-label,
+.composer .fold label {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--quiet);
+}
+.composer .fold label,
+.composer .fold .choice-label {
+  margin-top: calc(8px * var(--space));
+  margin-bottom: calc(4px * var(--space));
+}
+.choice input[type="date"] {
+  width: auto;
+  min-width: 11em;
+}
+/* A name, its value and the way to take it off, on one line. */
+.name-row {
+  flex-wrap: nowrap;
+  gap: calc(6px * var(--space));
+  margin-bottom: calc(6px * var(--space));
+}
+.name-row input {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+.name-row input:first-child {
+  flex: 0 0 36%;
+}
+.name-row button {
+  flex: 0 0 auto;
+}
+.composer .where {
+  margin: calc(10px * var(--space)) 0 0;
 }
 .bubble {
   margin-top: calc(8px * var(--space));

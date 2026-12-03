@@ -49,6 +49,7 @@ members = [
   "crates/id-platform-html",
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
+  "crates/id-bridge-irc",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
@@ -73,6 +74,7 @@ default-members = [
   "crates/id-platform-html",
   "crates/id-platform-gopher",
   "crates/id-platform-gemini",
+  "crates/id-bridge-irc",
   "crates/id-cli",
   "crates/id-import-notion",
   "crates/id-import-atproto",

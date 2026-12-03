@@ -85,7 +85,10 @@
 //!      SECRETS_BROKER_TOKEN_FILE (default ~/.config/secrets-broker/token),
 //!      SECRETS_BROKER_TLS_CERT_FILE + SECRETS_BROKER_TLS_KEY_FILE
 //!      (optional PEM identity on TCP only; unset preserves plaintext;
-//!      configured TCP dual-accepts TLS and Phase 0 plaintext). Authenticated
+//!      configured TCP dual-accepts TLS and Phase 0 plaintext), and
+//!      SECRETS_BROKER_TLS_CLIENT_TRUST_STORE (optional active BT-2
+//!      trust store; requests, but does not require, a verified
+//!      broker-client leaf on TLS connections). Authenticated
 //!      /health adds trust_bundle_clients (peer IP, presented version,
 //!      last-seen and age); public health retains its historical payload.
 //!      Presented is client-reported, not a server-verified validation claim.
@@ -1606,6 +1609,15 @@ pub fn run() -> i32 {
             return 2;
         }
     };
+    let phase2_pairing_enabled = tls
+        .as_ref()
+        .is_some_and(|server| server.client_auth_optional());
+    if phase2_pairing_enabled {
+        crate::log::info(
+            "secrets-broker",
+            "BT-6 optional broker-client verification is enabled; bearer-token authorization remains required",
+        );
+    }
 
     // The durable watermark (#13948 §5.1): the previous process's
     // refresh-start-minus-skew, reloaded here so a restart resumes
@@ -1738,16 +1750,24 @@ pub fn run() -> i32 {
     }
 
     let pre_token = token.clone();
+    let phase2_pairing_enabled = phase2_pairing_enabled;
     let precheck = move |head: &crate::uds_http::HttpRequest| {
-        pre_body_refusal(
+        let refusal = pre_body_refusal(
             &head.method,
             &head.target,
             head.header("X-Agent-Token"),
             &pre_token,
             head.header("Content-Length")
                 .and_then(|v| v.parse::<u64>().ok()),
-        )
-        .map(|(status, value)| {
+        );
+        let outcome = match refusal.as_ref().map(|(status, _)| *status) {
+            None => "passed",
+            Some(401) => "unauthorized",
+            Some(413) => "oversized",
+            Some(_) => "refused",
+        };
+        log_phase2_pairing(head, phase2_pairing_enabled, outcome);
+        refusal.map(|(status, value)| {
             (
                 status,
                 serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
@@ -1775,6 +1795,45 @@ pub fn run() -> i32 {
 /// `%XX` decodes, as in a path segment.
 fn secrets_list_prefix(url: &str) -> Result<Option<String>, &'static str> {
     secrets_list_param(url, "prefix", "empty prefix")
+}
+
+fn phase2_pairing_log_line(
+    request: &crate::uds_http::HttpRequest,
+    precheck: &str,
+) -> Option<String> {
+    if request.transport.kind != crate::uds_http::RequestTransportKind::TcpTls {
+        return None;
+    }
+    let cert_identity = request
+        .transport
+        .client_cert_fingerprint
+        .as_ref()
+        .map(|fingerprint| hex_identity(fingerprint))
+        .unwrap_or_else(|| "none".to_string());
+    let token_identity = request
+        .header("X-Agent-Token")
+        .map(|token| sha256_identity(token.as_bytes()))
+        .unwrap_or_else(|| "missing".to_string());
+    Some(format!(
+        "BT-6 client identity pairing cert_sha256={cert_identity} token_sha256={token_identity} precheck={precheck}"
+    ))
+}
+
+fn log_phase2_pairing(request: &crate::uds_http::HttpRequest, enabled: bool, precheck: &str) {
+    if enabled {
+        if let Some(line) = phase2_pairing_log_line(request, precheck) {
+            crate::log::info("secrets-broker", &line);
+        }
+    }
+}
+
+fn hex_identity(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn sha256_identity(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex_identity(&Sha256::digest(bytes))
 }
 
 /// The `project` query parameter of a `GET /secrets` target (#10358
@@ -1836,9 +1895,9 @@ mod tests {
         apply_delta_refresh, apply_list_refresh, begin_refresh_progress, end_refresh_progress,
         entry_revision_unix, fetch_through_with, handle_request, handle_request_with_body,
         hmac_sha256, install_list_refresh, keyed_set_hash, load_watermark, note_refresh_fetch,
-        now_unix, parse_delta_entries,
-        parse_list_entries, parse_peer_secrets, parse_rfc3339_unix, parse_ttl_s, persist_watermark,
-        pre_body_refusal, resolve_list_id, secrets_list_prefix, secrets_list_project, url_decode,
+        now_unix, parse_delta_entries, parse_list_entries, parse_peer_secrets, parse_rfc3339_unix,
+        parse_ttl_s, persist_watermark, pre_body_refusal, resolve_list_id, secrets_list_prefix,
+        secrets_list_project, url_decode,
     };
     use serde_json::{Value, json};
     use std::time::Duration;
@@ -1864,6 +1923,189 @@ mod tests {
         );
         // The health probe stays unauthenticated, as in handle_request.
         assert_eq!(pre_body_refusal("GET", "/health", None, "tok", None), None);
+    }
+
+    #[test]
+    fn phase2_optional_client_certificate_logs_pairing_and_keeps_token_auth() {
+        use super::phase2_pairing_log_line;
+        use crate::broker_tls::BrokerTlsServer;
+        use crate::uds_http::RequestTransport;
+        use rcgen::{
+            BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair, SanType,
+        };
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+        use sha2::{Digest, Sha256};
+        use std::io::{Read, Write};
+        use std::net::{IpAddr, TcpListener, TcpStream};
+        use std::sync::mpsc;
+
+        // Oracle: the real TCP/TLS adapter supplies a CA-verified
+        // broker-client leaf to the pairing log; an unknown cert/token
+        // pairing with a valid token is accepted, while a wrong token
+        // remains unauthorized. The log contains hashes only.
+        let root_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut root_params = CertificateParams::new(vec!["fleet-test-root".into()]).unwrap();
+        root_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let root = root_params.self_signed(&root_key).unwrap();
+        let issuer = rcgen::Issuer::new(root_params, &root_key);
+
+        let client_key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let mut client_params =
+            CertificateParams::new(vec!["broker-client.internal".into()]).unwrap();
+        client_params.is_ca = IsCa::ExplicitNoCa;
+        client_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        client_params.subject_alt_names.push(SanType::IpAddress(
+            "100.99.113.50".parse::<IpAddr>().unwrap(),
+        ));
+        let client_leaf = client_params.signed_by(&client_key, &issuer).unwrap();
+        let client_chain_pem = format!("{}{}", client_leaf.pem(), root.pem());
+        let expected_fingerprint: [u8; 32] = Sha256::digest(client_leaf.der().as_ref()).into();
+        let client_key_pem = client_key.serialize_pem();
+
+        let server_cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let server = Arc::new(
+            BrokerTlsServer::from_pem_with_client_roots(
+                server_cert.cert.pem().as_bytes(),
+                server_cert.signing_key.serialize_pem().as_bytes(),
+                root.pem().as_bytes(),
+            )
+            .unwrap(),
+        );
+        let mut server_roots = rustls::RootCertStore::empty();
+        server_roots.add(server_cert.cert.der().clone()).unwrap();
+        let client_certs: Vec<CertificateDer<'static>> =
+            CertificateDer::pem_slice_iter(client_chain_pem.as_bytes())
+                .collect::<Result<_, _>>()
+                .unwrap();
+        let client_key = PrivateKeyDer::from_pem_slice(client_key_pem.as_bytes()).unwrap();
+        let client_config = Arc::new(
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(server_roots)
+            .with_client_auth_cert(client_certs, client_key)
+            .unwrap(),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let state = empty_state();
+        let (logs_tx, logs_rx) = mpsc::channel();
+        let (transport_tx, transport_rx) = mpsc::channel::<RequestTransport>();
+        let server_state = Arc::clone(&state);
+        std::thread::spawn(move || {
+            crate::tcp_http::serve_tls(
+                listener,
+                server,
+                move |request| {
+                    let refusal = pre_body_refusal(
+                        &request.method,
+                        &request.target,
+                        request.header("X-Agent-Token"),
+                        "secrets-token",
+                        request
+                            .header("Content-Length")
+                            .and_then(|v| v.parse().ok()),
+                    );
+                    let outcome = match refusal.as_ref().map(|(status, _)| *status) {
+                        None => "passed",
+                        Some(401) => "unauthorized",
+                        Some(413) => "oversized",
+                        Some(_) => "refused",
+                    };
+                    if let Some(line) = phase2_pairing_log_line(request, outcome) {
+                        let _ = logs_tx.send(line);
+                    }
+                    refusal.map(|(status, body)| (status, serde_json::to_vec(&body).unwrap()))
+                },
+                move |request| {
+                    let _ = transport_tx.send(request.transport);
+                    let result = handle_http(&server_state, "secrets-token", request);
+                    (result.0, serde_json::to_vec(&result.1).unwrap())
+                },
+            )
+        });
+
+        let send_request = |client_config: Arc<rustls::ClientConfig>, token: &str| {
+            let stream = TcpStream::connect(address).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let connection = rustls::ClientConnection::new(
+                Arc::clone(&client_config),
+                "localhost".try_into().unwrap(),
+            )
+            .unwrap();
+            let mut stream = rustls::StreamOwned::new(connection, stream);
+            write!(
+                stream,
+                "GET /secrets HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {token}\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response
+        };
+
+        let mut anonymous_roots = rustls::RootCertStore::empty();
+        anonymous_roots.add(server_cert.cert.der().clone()).unwrap();
+        let anonymous_config = Arc::new(
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(anonymous_roots)
+            .with_no_client_auth(),
+        );
+        let anonymous = send_request(anonymous_config, "secrets-token");
+        assert!(anonymous.starts_with("HTTP/1.1 200"), "{anonymous}");
+        let anonymous_transport = transport_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(anonymous_transport.client_cert_fingerprint, None);
+        let anonymous_log = logs_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("TLS request should emit a Phase 2 identity log");
+        assert!(
+            anonymous_log.contains("cert_sha256=none"),
+            "{anonymous_log}"
+        );
+
+        let accepted = send_request(Arc::clone(&client_config), "secrets-token");
+        assert!(accepted.starts_with("HTTP/1.1 200"), "{accepted}");
+        let accepted_transport = transport_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            accepted_transport.client_cert_fingerprint,
+            Some(expected_fingerprint),
+            "the TLS request must carry the verified broker-client leaf"
+        );
+        let accepted_log = logs_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let cert_hash = expected_fingerprint
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        let token_hash = Sha256::digest(b"secrets-token")
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert!(accepted_log.contains(&cert_hash), "{accepted_log}");
+        assert!(accepted_log.contains(&token_hash), "{accepted_log}");
+        assert!(!accepted_log.contains("secrets-token"), "{accepted_log}");
+        eprintln!("BT6_SYNTHETIC_EVIDENCE broker=secrets-broker {accepted_log}");
+
+        let refused = send_request(client_config, "wrong-token");
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+        let refused_log = logs_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(refused_log.contains(&cert_hash), "{refused_log}");
+        assert!(
+            refused_log.contains("precheck=unauthorized"),
+            "{refused_log}"
+        );
+        eprintln!("BT6_SYNTHETIC_EVIDENCE broker=secrets-broker {refused_log}");
     }
 
     /// A fake put writer for the #18693 route tests: records every

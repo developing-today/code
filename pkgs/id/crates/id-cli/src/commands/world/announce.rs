@@ -18,10 +18,10 @@ use serde_json::{Value, json};
 use id_caps::world_facts::SignedWorldFacts;
 use id_core::hex::hex_encode;
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
-use id_sync::discovery_join::{FactsState, facts_state};
 use id_sync::announcement_pkarr::{Publisher, z32_encode};
 use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use id_sync::bridge_http::ReqwestHttp;
+use id_sync::discovery_join::{FactsState, facts_state};
 
 use crate::cli::{WorldAnnounceArgs, WorldLookupArgs};
 use crate::load_or_create_keypair;
@@ -95,8 +95,9 @@ fn report_json(world_key: &[u8; 32], seq: u64, expires_at: u64, report: &Publish
     })
 }
 
-/// The JSON `lookup` prints for a resolved announcement.
-fn announcement_json(signed: &SignedAnnouncement) -> Value {
+/// The JSON `lookup` prints for a resolved announcement and the
+/// facts record fetched with it, if any.
+fn announcement_json(signed: &SignedAnnouncement, facts: Option<&SignedWorldFacts>) -> Value {
     let a = &signed.announcement;
     let subject = match &a.subject {
         Subject::Endpoint { node_id, relay } => {
@@ -118,17 +119,18 @@ fn announcement_json(signed: &SignedAnnouncement) -> Value {
         "expires_at": a.expires_at,
         "seq": a.seq,
         "facts_hash": a.facts_hash.map(|hash| hex_encode(&hash)),
-        "facts": facts_json(signed, None),
+        "facts": facts_json(signed, facts),
     })
 }
 
 /// The JSON `lookup` prints for an announcement's pre-join facts
 /// block (#18843 step 3a): the facts outcome against the bound
 /// `facts_hash`, the disclosure the client shows, and — when a record
-/// is supplied — the record's stated facts. `lookup` itself fetches
-/// no record (its transport is step 3b), so it renders the absent
-/// state with the no-facts warning; a supplied record renders
-/// verified or mismatched per [`facts_state`].
+/// is supplied — the record's stated facts. Since step 3b `lookup`
+/// fetches the record from the announcement's own pkarr packet
+/// ([`id_sync::world_facts_pkarr`]); a world that publishes no record
+/// renders the absent state with the no-facts warning, and a fetched
+/// record renders verified or mismatched per [`facts_state`].
 fn facts_json(signed: &SignedAnnouncement, facts: Option<&SignedWorldFacts>) -> Value {
     let state = facts_state(&signed.announcement, facts);
     let (state_name, record) = match &state {
@@ -192,7 +194,7 @@ pub async fn announce(args: WorldAnnounceArgs) -> Result<()> {
         issued_at: 0,
         expires_at: 1,
         seq: 0,
-    facts_hash: None,
+        facts_hash: None,
     };
     let sinks = sinks(relays)?;
     let mut publisher = Publisher::new(key, lifetime)?;
@@ -229,8 +231,8 @@ pub async fn lookup(args: WorldLookupArgs) -> Result<()> {
     let sinks = sinks(relays)?;
     let mut http = ReqwestHttp::new()?;
     let now = now_us()? / 1_000_000;
-    let signed = sinks.fetch(&mut http, &world_key, now).await?;
-    println!("{}", announcement_json(&signed));
+    let (signed, facts) = sinks.fetch_with_facts(&mut http, &world_key, now).await?;
+    println!("{}", announcement_json(&signed, facts.as_ref()));
     Ok(())
 }
 
@@ -297,7 +299,9 @@ mod tests {
 
     fn facts_record() -> SignedWorldFacts {
         use id_caps::declaration::ProviderIdentity;
-        use id_caps::world_facts::{FACTS_HASH_ALGORITHM, PersistencePolicy, WorldFacts, WORLD_FACTS_FORMAT_VERSION};
+        use id_caps::world_facts::{
+            FACTS_HASH_ALGORITHM, PersistencePolicy, WORLD_FACTS_FORMAT_VERSION, WorldFacts,
+        };
 
         let key = SigningKey::from_bytes(&[11; 32]);
         SignedWorldFacts::sign(
@@ -321,7 +325,7 @@ mod tests {
     #[test]
     fn lookup_facts_block_warns_when_no_record_is_supplied() {
         let signed = signed_announcement(Some([3; 32]));
-        let value = announcement_json(&signed);
+        let value = announcement_json(&signed, None);
         assert_eq!(value["facts_hash"], json!(hex_encode(&[3; 32])));
         assert_eq!(value["facts"]["state"], json!("absent"));
         assert!(
@@ -341,7 +345,10 @@ mod tests {
         assert_eq!(block["state"], json!("verified"));
         assert_eq!(block["record"]["world"], json!("Harbor"));
         assert_eq!(block["record"]["ruleset"], json!("harbor-rules"));
-        assert_eq!(block["record"]["persistence_policy"], json!("local-durable"));
+        assert_eq!(
+            block["record"]["persistence_policy"],
+            json!("local-durable")
+        );
         assert_eq!(block["record"]["digest"], json!(record.facts.digest()));
 
         let mismatched = facts_json(&signed_announcement(Some([9; 32])), Some(&record));

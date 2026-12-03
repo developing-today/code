@@ -35,6 +35,7 @@
 //!   gallery      Administer a program gallery directory (removals, appeals, review)
 //!   registry     Browse, search and show worlds in registry lists
 //!   petname      List the petnames one owner gave, read-only, from a petnames journal
+//!   login        Read login bindings from an authorizer's login routes
 //!   match-audit Export and verify signed match-audit v0 logs
 //!   walk       The #9106 walking skeleton, driven by hand (stored nodes, sync, reports)
 //!   host       Host mode: run a data root of world directories and operate it
@@ -119,6 +120,7 @@ pub mod gallery;
 pub mod groups;
 pub mod host;
 pub mod hosted;
+pub mod login;
 pub mod match_audit;
 pub mod mcp;
 pub mod nav;
@@ -136,6 +138,7 @@ pub use gallery::{GalleryArgs, GalleryCommand};
 pub use groups::{DelegateArgs, GroupCommand, GroupRemoveMode, GroupTemplate, RevokeArgs};
 pub use host::HostCommand;
 pub use hosted::{HostedCommand, HostedTarget};
+pub use login::{LoginBindingArgs, LoginCommand};
 pub use match_audit::MatchAuditCommand;
 pub use mcp::McpCommand;
 pub use nav::{NavArgs, NavOp};
@@ -145,13 +148,14 @@ pub use tag::TagCommand;
 pub use talk::TalkCommand;
 pub use walk::WalkCommand;
 pub use world::{
-    JournalCommand, WorldAnnounceArgs, WorldApplyArgs, WorldCapsArgs, WorldCommand,
-    WorldCompileArgs, WorldCrossWorldWriteArgs, WorldDevArgs, WorldDiffArgs, WorldDoctorArgs,
-    WorldDownloadArgs, WorldFileScopeArgs, WorldForceCrossWorldWriteArgs, WorldInstallArgs,
-    WorldInviteArgs, WorldIsolationArgs, WorldJoinArgs, WorldJournalArgs, WorldListArgs,
-    WorldLogsArgs, WorldLookupArgs, WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs,
-    WorldProfileArgs, WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs, WorldReplicaArgs,
-    WorldRuntimeArgs, WorldSshTunnelArgs, WorldStatsArgs, WorldVerifyArgs, WorldVia,
+    JournalCommand, ProgramCommand, ProgramPolicyArg, WorldAnnounceArgs, WorldApplyArgs,
+    WorldCapsArgs, WorldCommand, WorldCompileArgs, WorldCrossWorldWriteArgs, WorldDevArgs,
+    WorldDiffArgs, WorldDoctorArgs, WorldDownloadArgs, WorldFileScopeArgs,
+    WorldForceCrossWorldWriteArgs, WorldInstallArgs, WorldInviteArgs, WorldIsolationArgs,
+    WorldJoinArgs, WorldJournalArgs, WorldListArgs, WorldLogsArgs, WorldLookupArgs,
+    WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs, WorldProfileArgs, WorldProgramArgs,
+    WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs, WorldReplicaArgs, WorldRuntimeArgs,
+    WorldSshTunnelArgs, WorldStatsArgs, WorldVerifyArgs, WorldVia,
 };
 pub use writer_sets::WriterSetCommand;
 
@@ -1519,6 +1523,16 @@ pub enum Command {
     /// Browse, search and show one world over local copies of registry
     /// lists, with every list's standing on every row.
     Registry(RegistryArgs),
+    /// Talk to an authorizer's login routes over HTTP: read the ID key
+    /// bound to a login account.
+    Login {
+        /// Print JSON instead of lines.
+        #[arg(long, global = true)]
+        json: bool,
+        /// The login action to run.
+        #[command(subcommand)]
+        command: LoginCommand,
+    },
     /// List the petnames one owner gave, read-only, from a petnames journal.
     Petname {
         /// Print JSON instead of lines.

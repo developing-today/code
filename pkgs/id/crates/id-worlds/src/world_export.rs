@@ -1351,11 +1351,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let (facts_after, _) = restored
-            .world()
-            .replica_sidecars(subjects)
-            .await
-            .unwrap();
+        let (facts_after, _) = restored.world().replica_sidecars(subjects).await.unwrap();
         restored.world().shutdown().await.unwrap();
         assert_eq!(facts_after, facts_before);
     }
