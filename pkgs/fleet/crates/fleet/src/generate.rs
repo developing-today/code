@@ -1601,7 +1601,7 @@ mod tests {
                 "string {s:?} is not equiprobable"
             );
         }
-        assert_eq!(valid_seen, 18, "the reduced space has 18 valid strings");
+        assert_eq!(valid_seen, 12, "the reduced space has 12 valid strings");
     }
 
     #[test]
@@ -1690,8 +1690,9 @@ mod tests {
 
     #[test]
     fn entropy_bits_derive_from_the_valid_sample_space() {
-        // Oracle: brute force over a reduced alphabet — 18 valid
-        // strings, so the entropy is exactly log2(18), not
+        // Oracle: brute force over a reduced alphabet — 12 valid
+        // strings (27 - 8 with no lowercase - 8 with no digit + 1
+        // with neither), so the entropy is exactly log2(12), not
         // 3 * log2(3) (the unconstrained figure).
         let policy = PasswordPolicy {
             length: 3,
@@ -1700,8 +1701,8 @@ mod tests {
             excluded: vec![],
             locator: None,
         };
-        assert_eq!(policy.sample_space_count().unwrap(), "18");
+        assert_eq!(policy.sample_space_count().unwrap(), "12");
         let bits = policy.entropy_bits().unwrap();
-        assert!((bits - 18f64.log2()).abs() < 1e-9, "{bits}");
+        assert!((bits - 12f64.log2()).abs() < 1e-9, "{bits}");
     }
 }
