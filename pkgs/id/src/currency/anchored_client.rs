@@ -50,7 +50,7 @@ use crate::currency::graph::{
     sign_transfer,
 };
 use crate::currency::{IssuerId, author_id, issuer_id};
-use crate::currency_poc::ledger::{LedgerBackend, Transfer as LedgerTransfer};
+use crate::currency_poc::ledger::{AccountBalance, LedgerBackend, Transfer as LedgerTransfer};
 use crate::directory_auth::Signed;
 use crate::hosted_binding::hex_encode;
 
@@ -103,6 +103,13 @@ pub trait GatewayTransport {
 
     /// Every ledger transfer stamped with `stamp` in its `user_data_128`.
     fn stamped_transfers(&self, stamp: u128) -> Vec<LedgerTransfer>;
+
+    /// The issuing account a currency's registration names, if the gateway
+    /// knows the currency.
+    fn issuer_of(&self, currency: &[u8; 32]) -> Option<String>;
+
+    /// A ledger account's posted totals, if the ledger holds the account.
+    fn account_totals(&self, account: u128) -> Option<AccountBalance>;
 }
 
 impl<B: LedgerBackend, I: IntentStore> GatewayTransport for GatewayService<B, I> {
@@ -145,6 +152,15 @@ impl<B: LedgerBackend, I: IntentStore> GatewayTransport for GatewayService<B, I>
 
     fn stamped_transfers(&self, stamp: u128) -> Vec<LedgerTransfer> {
         self.backend().transfers_with_user_data_128(stamp)
+    }
+
+    fn issuer_of(&self, currency: &[u8; 32]) -> Option<String> {
+        self.registry_record(currency)
+            .map(|record| record.issuer_id)
+    }
+
+    fn account_totals(&self, account: u128) -> Option<AccountBalance> {
+        self.backend().account_balance(account)
     }
 }
 
@@ -210,6 +226,19 @@ pub struct AnchoredPayment {
     pub receipt: Hash,
     /// The effect the receipt records.
     pub effect: String,
+}
+
+/// A currency's supply as the ledger records it (spec §4 `supply`, anchored
+/// binding): what the issuer account has minted, what the burn account has
+/// retired, and the difference still held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnchoredSupply {
+    /// Net units the issuer account has minted.
+    pub issued: u128,
+    /// Units the burn account has retired.
+    pub burned: u128,
+    /// `issued - burned`.
+    pub supply: u128,
 }
 
 /// Why [`AnchoredCurrencyClient::accept_payment`] did not act on a payment.
@@ -399,6 +428,44 @@ impl AnchoredCurrencyClient {
             receipt: receipt_id,
             effect: receipt.effect,
         }))
+    }
+
+    /// A currency's supply read from the ledger (spec §4 `supply`, anchored
+    /// binding). The issuer account's net debits are what it minted; the
+    /// burn account's net credits are what was retired. Unlike the graph
+    /// client's fold, this is the authoritative figure for an anchored
+    /// currency. `None` when the gateway does not know the currency.
+    #[must_use]
+    pub fn supply(
+        &self,
+        gateway: &impl GatewayTransport,
+        currency: &CurrencyId,
+    ) -> Option<AnchoredSupply> {
+        let key = currency.compact_hash();
+        let ledger = gateway.ledger_of(key.as_bytes())?;
+        let issuer = gateway.issuer_of(key.as_bytes())?;
+        let net = |kind, owner: &str, minted: bool| {
+            gateway
+                .account_totals(account_spec(ledger, kind, owner, "").id)
+                .map_or(0, |totals| {
+                    if minted {
+                        totals.debits_posted.saturating_sub(totals.credits_posted)
+                    } else {
+                        totals.credits_posted.saturating_sub(totals.debits_posted)
+                    }
+                })
+        };
+        let issued = net(AccountKind::Issuer, &issuer, true);
+        let burned = net(
+            AccountKind::Burn,
+            id_currency_registry::PLATFORM_OWNER_ID,
+            false,
+        );
+        Some(AnchoredSupply {
+            issued,
+            burned,
+            supply: issued.saturating_sub(burned),
+        })
     }
 
     /// Whether this client's chain holds a receipt for `payment`.
@@ -989,6 +1056,61 @@ mod tests {
             .unwrap();
         assert_eq!(refused.unwrap_err(), PaymentRefusal::NotOnLedger);
         assert_eq!(bob.chain().len(), 0);
+    }
+
+    #[test]
+    fn supply_is_read_from_the_ledger_and_unmoved_by_transfers() {
+        let mut svc = service();
+        let mut issuer = client(&mut svc, 1, 11);
+        let mut alice = client(&mut svc, 2, 22);
+        let currency = issuer
+            .define_currency(&mut svc, id("define"), "Coins", "C", 0, 1_000, NOW)
+            .unwrap();
+        let none = AnchoredSupply {
+            issued: 0,
+            burned: 0,
+            supply: 0,
+        };
+        assert_eq!(issuer.supply(&svc, &currency), Some(none));
+        for (label, to, amount) in [("one", 22, 100), ("two", 33, 25)] {
+            issuer
+                .issue(
+                    &mut svc,
+                    id(label),
+                    &currency,
+                    account_id(to),
+                    amount,
+                    None,
+                    NOW,
+                )
+                .unwrap();
+        }
+        alice
+            .pay(
+                &mut svc,
+                id("pay"),
+                &currency,
+                account_id(33),
+                40,
+                None,
+                NOW,
+            )
+            .unwrap();
+        let expected = AnchoredSupply {
+            issued: 125,
+            burned: 0,
+            supply: 125,
+        };
+        assert_eq!(issuer.supply(&svc, &currency), Some(expected));
+        assert_eq!(alice.supply(&svc, &currency), Some(expected));
+
+        // A currency defined at another gateway is unknown here.
+        let mut elsewhere = service();
+        let mut other = client(&mut elsewhere, 4, 44);
+        let unknown = other
+            .define_currency(&mut elsewhere, id("elsewhere"), "Other", "O", 0, 10, NOW)
+            .unwrap();
+        assert_eq!(alice.supply(&svc, &unknown), None);
     }
 
     #[test]
