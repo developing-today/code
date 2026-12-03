@@ -29,11 +29,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use atlas_core::types::BranchPools;
 use atlas_core::{
     BranchPoolExecutor, BranchQuery, DisclosureContext, Error as CoreError, Filters,
-    JsonlFeedbackSink, JsonlTraceSink, Manifest, QueryEmbedder, SearchBackend,
+    JsonlFeedbackSink, JsonlTraceSink, Manifest, QueryEmbedder, QueryEmbedStore, SearchBackend,
     SearchMode as CoreSearchMode, SearchOptions, Sensitivity as CoreSensitivity, TraceContext,
     VectorBackend as CoreVectorBackend, builtin_manifest, chunk_classification, feedback_for,
     load_feedback_dir, record_feedback, run_get_chunk_with_context,
-    run_search_with_executor_traced,
+    run_search_with_executor_traced_with_query_embeds,
 };
 use atlas_proto::{
     BranchState, BranchStates, EmbedRequest, EmbedResponse, ErrorResponse, HealthResponse,
@@ -429,8 +429,13 @@ where
         // write failure fails the search. The service surface
         // does not retain raw query text (hash only).
         let trace_sink = JsonlTraceSink::new(JsonlTraceSink::default_dir());
+        // Query-embed store (#18608): same directory as the
+        // trace sink. This surface does not retain raw query
+        // text, so the section 3.3 gate withholds the vector
+        // too — the trace records `query_embed.stored = false`.
+        let embed_store = QueryEmbedStore::new(QueryEmbedStore::default_dir());
         let trace_ctx = TraceContext::new("service-api", "agent", "atlas-service");
-        run_search_with_executor_traced(
+        run_search_with_executor_traced_with_query_embeds(
             self.backend.as_ref(),
             self.embedder.as_ref(),
             filters,
@@ -438,6 +443,7 @@ where
             &executor,
             &trace_sink,
             trace_ctx,
+            &embed_store,
         )
         .map_err(|e| ServerError::from_core(&e))
     }
@@ -2349,6 +2355,7 @@ mod tests {
             shards: None,
             shard_refresh: Duration::from_secs(DEFAULT_SHARD_REFRESH_SECONDS),
             source_registry: None,
+            stage_registry: None,
         }
     }
 
@@ -2497,6 +2504,54 @@ mod tests {
         let err = load_service_settings(&empty, ServeOverrides::default()).unwrap_err();
         assert!(
             err.contains("source_registry path must not be empty"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn service_config_stage_registry_round_trips() {
+        // #18630: `stage_registry` in the service config lands on
+        // ServeSettings as a path; it requires `shards` (the
+        // watermark rides the fan-out) and must not be empty.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-service-stage-registry-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, body: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        };
+        let client = r#"{"name": "probe", "token": "tok", "ceiling_cap": "personal"}"#;
+        let wired = write(
+            "wired.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "stage_registry": "/tmp/stage-registry.db", "clients": [{client}]}}"#
+            ),
+        );
+        let settings = load_service_settings(&wired, ServeOverrides::default()).unwrap();
+        assert_eq!(
+            settings.stage_registry.as_deref(),
+            Some(std::path::Path::new("/tmp/stage-registry.db"))
+        );
+        let orphan = write(
+            "orphan.json",
+            &format!(r#"{{"stage_registry": "/tmp/stage-registry.db", "clients": [{client}]}}"#),
+        );
+        let err = load_service_settings(&orphan, ServeOverrides::default()).unwrap_err();
+        assert!(err.contains("stage_registry requires shards"), "got: {err}");
+        let empty = write(
+            "empty.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "stage_registry": "  ", "clients": [{client}]}}"#
+            ),
+        );
+        let err = load_service_settings(&empty, ServeOverrides::default()).unwrap_err();
+        assert!(
+            err.contains("stage_registry path must not be empty"),
             "got: {err}"
         );
     }

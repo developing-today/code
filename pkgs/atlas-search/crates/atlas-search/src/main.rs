@@ -40,12 +40,12 @@ use atlas_core::turso::{TURSO_HOST, resolve_turso_token};
 use atlas_core::{
     AtlasEmbedder, CachingEmbedder, DisclosureContext, Error as CoreError, FeedbackInput,
     FixedEmbedder, JsonlFeedbackSink, JsonlTraceSink, LocalBackend, QueryEmbedder,
-    SingleModelEmbedder,
-    QueryEmbeddingCache, SearchBackend, SearchMode, SearchOptions, TraceContext, TraceDocument,
-    TursoBackend, VectorBackend, Vote, aggregate_traces, feedback_for, ingest_traces,
-    load_feedback_dir, load_feedback_refs, load_feedback_votes, load_query_feedback_votes,
-    load_query_requesters, normalise_records, record_feedback, run_get_chunk_with_context,
-    run_retention, run_search_traced, search_traces, valid_civil_date, weekly_report,
+    QueryEmbedStore, QueryEmbeddingCache, SearchBackend, SearchMode, SearchOptions,
+    SingleModelEmbedder, TraceContext, TraceDocument, TursoBackend, VectorBackend, Vote,
+    aggregate_traces, feedback_for, ingest_traces, load_feedback_dir, load_feedback_refs,
+    load_feedback_votes, load_query_feedback_votes, load_query_requesters, normalise_records,
+    record_feedback, run_get_chunk_with_context, run_retention, run_search_traced,
+    run_search_traced_with_query_embeds, search_traces, valid_civil_date, weekly_report,
     write_normalised, write_report,
 };
 use atlas_proto::{
@@ -471,6 +471,9 @@ struct SearchArgs {
     /// path to the catalog/source-registry database for occurrence attribution (#3125 slice 7): with --shards, occurrence rows resolve their source locators to registered roots (root_id). Requires --shards.
     #[arg(long = "source-registry", env = "ATLAS_SOURCE_REGISTRY")]
     source_registry: Option<PathBuf>,
+    /// path to the staging registry database for the corpus watermark (#18630): with --shards, the response envelope reports the promote gate's current watermark as versions.corpus_watermark. Requires --shards.
+    #[arg(long = "stage-registry", env = "ATLAS_STAGE_REGISTRY")]
+    stage_registry: Option<PathBuf>,
     #[command(flatten)]
     backend: BackendArgs,
     #[command(flatten)]
@@ -1121,6 +1124,13 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
                 .to_string(),
         ));
     }
+    if args.stage_registry.is_some() && args.shards.is_none() {
+        return Err((
+            2,
+            "--stage-registry requires --shards: the corpus watermark rides the shard fan-out (#18630)"
+                .to_string(),
+        ));
+    }
     let mut note: Option<String> = None;
     // The shard fan-out is standalone-only: the service does not
     // honor it yet, so a via-service answer would silently come
@@ -1173,6 +1183,10 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             sharded = sharded.with_source_registry(conn);
         }
+        if let Some(path) = args.stage_registry.as_deref() {
+            let conn = atlas_core::stage::open_stage_registry(path).map_err(map_err)?;
+            sharded = sharded.with_stage_registry(conn);
+        }
         backend = Box::new(sharded);
     }
     let opts = SearchOptions {
@@ -1207,15 +1221,19 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
     // an atlas-query-trace/v1 record and returns its query_id in
     // the envelope; a trace write failure fails the search.
     let trace_sink = JsonlTraceSink::new(JsonlTraceSink::default_dir());
+    // Query-embed store (#18608): same directory as the trace
+    // sink, same fail-closed discipline.
+    let embed_store = QueryEmbedStore::new(QueryEmbedStore::default_dir());
     let mut trace_ctx = TraceContext::new("cli", "user", "cli");
     trace_ctx.retain_query_text = true;
-    let mut out = run_search_traced(
+    let mut out = run_search_traced_with_query_embeds(
         backend.as_ref(),
         &embedder,
         &filters,
         &opts,
         &trace_sink,
         trace_ctx,
+        &embed_store,
     )
     .map_err(map_err)?;
     if let Some(note) = note {
@@ -1306,6 +1324,10 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
         if let Some(path) = &settings.source_registry {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             backend = backend.with_source_registry(conn);
+        }
+        if let Some(path) = &settings.stage_registry {
+            let conn = atlas_core::stage::open_stage_registry(path).map_err(map_err)?;
+            backend = backend.with_stage_registry(conn);
         }
         let engine = std::sync::Arc::new(server::CoreSearchEngine::new(
             std::sync::Arc::new(backend),

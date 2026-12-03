@@ -29,6 +29,15 @@
 // 168h at the next Monday 00:00 (ISO week), 720h at the 1st of the next
 // month. Any other window length, a missing window, or a non-"calendar"
 // resetRule has no derivable end and is reported unknown, never guessed.
+// Policy override (#18656): an OpenAI-backed pool is the protected
+// final reserve — the reserve rule above spends it last regardless of
+// when its quota window ends. A measured burn-by-expiry mismatch
+// whose earlier-expiring pool is that reserve (reserve check passing,
+// reserve pool last in the pass) is therefore the reserve policy
+// working as decided, not a route-order defect: it is reported as a
+// note, never a finding. Every other measured mismatch stays a
+// finding.
+//
 // A pool's expiry is the earliest window end among the plans covering
 // any of its leaf providers; a plan with status present and not "active"
 // does not bind. Pool-to-plan matching normalises provider ids (drop a

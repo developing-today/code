@@ -118,6 +118,7 @@ fixtures recorded from the production Python module.
 | `eval`               | The offline retrieval evaluation harness: saved rankings from any signal scored against judged qrels (nDCG@10, Recall@100, Recall@1000, MRR@10), with dev/test split discipline                    |
 | `feedback`           | Feedback capture in the `atlas-feedback/v1` schema: votes attached to a query and chunk identity, the append-only JSONL sink, and the derived supersede view                                       |
 | `feedback_normalise` | The normalisation pass over raw feedback: categories, summaries, self-feedback detection and requester weighting, emitted as derived records — the raw store is never rewritten                    |
+| `query_embed`        | The query-embed store (`atlas-query-embed/v1`, #18608): persists the query vector the vector branch computed, once per distinct (query text hash, model), as daily JSONL in the trace sink's directory; the section 3.3 retention gate withholds the vector when the surface may not keep the query text |
 | `trace`              | Query-trace capture in the `atlas-query-trace/v1` schema. Every executed search mints a query id and persists one trace record before the response is released; a sink failure is a search failure |
 | `trace_stats`        | Trace statistics and the weekly report: windowed aggregation over traces and feedback votes, with the requester weights (the owner and users at 1.0, agents at 0.25, anonymous at 0.1)             |
 
@@ -228,7 +229,10 @@ What the call sites around that shape add:
   `TraceJob` carrying the trace sink, the trace context and the query id,
   and persist the trace before the envelope is released. The one-shot binary
   always searches traced, through a JSONL sink; a sink failure fails the
-  search.
+  search. The `*_with_query_embeds` forms additionally attach the G2
+  query-embed store (#18608): the query vector is persisted (or withheld
+  by the retention gate) before the trace record is built, and the record
+  carries the outcome in its `query_embed` key.
 - **Custom branch execution:** `run_search_with_executor` accepts any
   `BranchPoolExecutor` in place of the backend's own branch pools — the seam
   the shard fan-out composition uses, serving the vector branch from the

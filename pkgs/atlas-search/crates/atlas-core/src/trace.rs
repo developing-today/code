@@ -38,9 +38,10 @@
 //! sections 2, 5, 6.3): every record now also carries
 //! `disclosure_context`, `parameters_hash`, `served_set_hash`, a
 //! `provenance` block (one entry per tool in section 5),
-//! `query_embed` (null until G2 lands the query-embed store) and
-//! `archive` (`written: false` until G3 lands the query-archive
-//! writer). All keys are additive; the schema value stays
+//! `query_embed` (the G2 query-embed store's outcome, #18608;
+//! null when the search ran no vector branch or no store was
+//! attached) and `archive` (`written: false` until G3 lands the
+//! query-archive writer). All keys are additive; the schema value stays
 //! `atlas-query-trace/v1`. The search response envelope gains the
 //! `versions` short form (section 6.3) built from the same
 //! provenance, so a caller can cite versions without fetching the
@@ -58,6 +59,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
 use crate::filters::Filters;
+use crate::query_embed::QueryEmbedOutcome;
 use crate::fusion::FusedEntry;
 use crate::search::SearchOptions;
 use crate::types::{BranchPools, ChunkDetail, round6};
@@ -343,6 +345,16 @@ pub struct Provenance {
     pub query_parameters: ToolProvenance,
     pub metadata_schema: ToolProvenance,
     pub store_schemas: ToolProvenance,
+    /// The corpus watermark (#18630, design #9092 section 5.1):
+    /// the monotonic promotion count the fan-out read from the
+    /// stage registry, reported in the `versions` short form as
+    /// the integer `corpus_watermark`. Kept beside — not inside —
+    /// the corpus tool record: that record's `version` is a string
+    /// slot, while the watermark contract with the Worker is a
+    /// JSON number. `None` when the fan-out had no stage registry
+    /// attached; the short form then reports null (absence is not
+    /// an observation).
+    pub corpus_watermark: Option<i64>,
 }
 
 impl Provenance {
@@ -356,8 +368,10 @@ impl Provenance {
         };
         // corpus: the distinct candidate corpora recorded at
         // fan-out (#16880), hashed over the sorted list. The
-        // monotonic watermark itself is section A's (#9092) and
-        // has not landed, so `version` stays null.
+        // monotonic watermark itself is section A's (#9092),
+        // landed by #18630: it rides on the pools from the stage
+        // registry and is reported beside this record (see
+        // `corpus_watermark` below), so `version` stays null.
         let mut corpora: Vec<&String> = pools.candidate_corpora.values().collect();
         corpora.sort();
         corpora.dedup();
@@ -395,7 +409,7 @@ impl Provenance {
             corpus: ToolProvenance::readable(
                 None,
                 corpus_hash,
-                "atlas_manifest rows — candidate corpora recorded at fan-out (#16880); the section A watermark has not landed",
+                "atlas_manifest rows — candidate corpora recorded at fan-out (#16880); the section A watermark rides on the pools from the stage registry (#18630)",
             ),
             query_parameters: ToolProvenance::readable(
                 params_version,
@@ -412,6 +426,7 @@ impl Provenance {
                 None,
                 "registry — the atlas_versions digest (G5, #18611) has not landed",
             ),
+            corpus_watermark: pools.corpus_watermark,
         }
     }
 
@@ -450,7 +465,10 @@ impl Provenance {
         );
         out.insert(
             "corpus_watermark".into(),
-            self.corpus.version.clone().map_or(Json::Null, Json::String),
+            // The §5.1 contract is a JSON number (the Worker's
+            // keeper validates a safe integer, #18630) — never the
+            // corpus record's string version slot.
+            self.corpus_watermark.map_or(Json::Null, Json::from),
         );
         out.insert(
             "registry_digest".into(),
@@ -527,6 +545,7 @@ pub fn build_trace_record(
     details: &HashMap<i64, ChunkDetail>,
     served: &[i64],
     provenance: &Provenance,
+    query_embed: Option<&QueryEmbedOutcome>,
 ) -> Json {
     // Fusion rank and score per entrant. Without a rescore the
     // final order is the fusion order; with one, the snapshot
@@ -745,10 +764,16 @@ pub fn build_trace_record(
     );
     rec.insert("parameters".into(), parameters);
     rec.insert("provenance".into(), provenance.to_json());
-    // Null until G2 (#18608) lands the query-embed store; filling
-    // it later is a separate atlas-query-embed/v1 record, never an
-    // edit (design section 2).
-    rec.insert("query_embed".into(), Json::Null);
+    // The G2 query-embed store's outcome (#18608, design
+    // section 2): {embed_id, model, dims, stored} when the
+    // vector branch ran with a store attached — including the
+    // retention gate's `stored: false` — and null when it did
+    // not (FTS-only searches are filled later by the section
+    // 3.2 async path as a separate record, never an edit).
+    rec.insert(
+        "query_embed".into(),
+        query_embed.map_or(Json::Null, QueryEmbedOutcome::trace_ref),
+    );
     rec.insert(
         "served_set_hash".into(),
         Json::String(served_set_hash(&results, served)),
@@ -822,6 +847,7 @@ mod tests {
             ],
             candidate_models,
             candidate_corpora: Default::default(),
+            corpus_watermark: None,
         };
         let ranked = vec![
             crate::fusion::FusedEntry {
@@ -854,6 +880,7 @@ mod tests {
             &HashMap::new(),
             &[1, 2],
             &provenance,
+            None,
         )
     }
 
@@ -970,6 +997,7 @@ mod tests {
             vector: Vec::new(),
             candidate_models: Default::default(),
             candidate_corpora: Default::default(),
+            corpus_watermark: None,
         };
         let v = Provenance::gather(&opts, &pools).versions_short_form();
         assert_eq!(rec["schema"], json!(TRACE_SCHEMA));
@@ -978,6 +1006,26 @@ mod tests {
         assert_eq!(v["corpus_watermark"], Json::Null);
         assert_eq!(v["registry_digest"], Json::Null);
         assert!(v["search_build"].as_str().is_some_and(|s| !s.is_empty()));
+    }
+
+    #[test]
+    fn versions_short_form_reports_the_watermark_as_a_number() {
+        // Oracle (#18630, design #9092 section 5.1): when the
+        // fan-out read a watermark from the stage registry, the
+        // short form carries it as a JSON number — the Worker's
+        // keeper validates a safe integer and would reject a
+        // string. Without a registry (the test above) it is null.
+        let opts = SearchOptions::new("watermark query");
+        let pools = BranchPools {
+            fts: Vec::new(),
+            vector: Vec::new(),
+            candidate_models: Default::default(),
+            candidate_corpora: Default::default(),
+            corpus_watermark: Some(7),
+        };
+        let v = Provenance::gather(&opts, &pools).versions_short_form();
+        assert_eq!(v["corpus_watermark"], json!(7));
+        assert!(v["corpus_watermark"].is_number());
     }
 
     #[test]
