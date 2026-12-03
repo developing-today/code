@@ -1723,10 +1723,11 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
                 .next()
                 .await
                 .context("socket closed before the join snapshot")??;
-            if let Message::Text(text) = message
-                && text.contains("\"snapshot\"")
-            {
-                break;
+            if let Message::Text(text) = message {
+                eprintln!("bench-rt join frame: {}", &text[..text.len().min(200)]);
+                if text.contains("\"snapshot\"") {
+                    break;
+                }
             }
         }
         if rep == 0 {
@@ -1750,11 +1751,13 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
                     .next()
                     .await
                     .context("socket closed during a round trip")??;
-                if let Message::Text(frame) = message
-                    && frame.contains("\"event\"")
-                    && frame.contains(&text)
-                {
-                    break;
+                if let Message::Text(frame) = message {
+                    if round == 0 && rep == 0 {
+                        eprintln!("bench-rt round frame: {}", &frame[..frame.len().min(200)]);
+                    }
+                    if frame.contains("\"event\"") && frame.contains(&text) {
+                        break;
+                    }
                 }
             }
             samples.push(start.elapsed().as_micros() as f64);
