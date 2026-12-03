@@ -3,7 +3,7 @@
 - Slice: #19365 (lane 1322-I, delta PRESS 2026-12-03, programme-slices)
 - Tracker: #9204 — design(pm-orchestration): queue selection & bounded exploration (weighted sampling, density correction)
 - Baseline: triage of 2026-12-02 (queue task 26651, comment at 2026-12-02T19:58:33Z)
-- Reads: firsthand GraphQL reads this lane, 2026-12-03 ~19:37–20:35Z (tracker body + all 33 comments; native sub-issue roster with state + updated_at per child)
+- Reads: firsthand GraphQL reads this lane, 2026-12-03 ~19:37–19:47Z (tracker body + all 33 comments; native sub-issue roster with state + updated_at per child)
 
 ## Headline
 
