@@ -569,7 +569,8 @@ mod tests {
             ("burst-2", 2_005),
             ("burst-3", 2_010),
             ("burst-4", 2_030),
-            ("mid-run", 4_500),
+            ("trigger", 4_400),
+            ("mid-run", 4_501),
             ("late", 9_000),
             ("unhooked", 12_000),
         ]
@@ -609,10 +610,11 @@ mod tests {
                 }
             }
             let outcome = drain(&dir, t, &[], |_, _, _| {
-                // The mid-run object's hook fires while this drain's run is
-                // in flight; it must survive to the next drain.
-                if (t - DRAIN..t).contains(&4_500) || t == 4_500 {
-                    hook("mid-run", 4_500);
+                // The mid-run object becomes final, and its hook fires,
+                // after this run read its candidates; the nudge must
+                // survive to the next drain.
+                if t == 4_500 {
+                    hook("mid-run", 4_501);
                 }
                 nudged_runs += 1;
                 leg_run(&dir, &objects, t, &format!("n-{t}"))
@@ -638,6 +640,8 @@ mod tests {
         assert!(nudged_runs >= 3, "nudged runs {nudged_runs}");
         assert_eq!(schedule_runs, 4);
         assert_eq!(first_landed["addr-burst-1"], 2_700);
+        assert_eq!(first_landed["addr-mid-run"], 5_400);
+        assert_eq!(first_landed["addr-unhooked"], END);
         let _ = std::fs::remove_dir_all(&schedule_dir);
         let _ = std::fs::remove_dir_all(&dir);
     }
