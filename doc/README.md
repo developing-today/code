@@ -42,6 +42,14 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-03T19-50-54Z_verification_pmo-tracker-9209-frontier/` — #19361 slice of #9209: live frontier re-verification after the 2026-12-02 triage — roster 12 children (3 closed / 9 open) unchanged in count since the triage; seven children moved on their own records today (gate-checks and triage notes), none closed; the tracker remains a design-family home that closes when its children do, with the wake re-armed on any child closing.
+
+- `2026-12-03T19-51-22Z_verification_pmo-tracker-9201-frontier/` — #19362 slice of #9201: live frontier re-verification after the 2026-12-02 triage — roster 11 children — **#9470 closed since the baseline triage** (triage listed only #9467/#9468/#9472 closed), now 4 closed / 7 open; #9471 and #9473 also moved on their own records; the tracker remains a domain home that closes when its MOB slices do.
+
+- `2026-12-03T19-51-51Z_verification_pmo-tracker-9208-frontier/` — #19364 slice of #9208: live frontier re-verification after the 2026-12-02 triage — roster 16 children (7 closed / 9 open) unchanged in count since the triage; six children moved on their own records since (incl. #9465's still-blocked verdict and #9429's movement today); the DEP-04 importer slice #17636 stands closed in the roster; no child closed or re-labelled by this slice.
+
+- `2026-12-03T19-52-20Z_verification_pmo-tracker-9204-frontier/` — #19365 slice of #9204: live frontier re-verification after the 2026-12-02 triage — roster 7 children (2 closed / 5 open) unchanged in count since the triage; all five open children moved on their own records since (incl. #9492 and #9493 today); the track stays parked as a tracker while its children are drawn individually.
+
 - `2026-12-03T19-26-42Z_verification_mcpx-frontier-8993/` — #19355 slice of #8993: live frontier re-verification after slice #19163's parity completion today (PR #19215 — parity holds by construction: 98 /v1 operations → 87 generated tools + 9 covered-by; divergences all deliberate or already owned by #1990); the frontier is exactly two genuine stops — #8822 (Drew's submodule decision, re-confirmed 2026-12-02) and #8809 (Drew hands-only server logins, untouched since 2026-11-29) — and #10471's wake has not fired (PR #18420 still open; #18294 live today).
 
 - `2026-12-03T19-09-46Z_verification_hosted-editions-frontier-9078/` — #19340 slice of #9078: live frontier re-verification after the 2026-11-30 census — design roster unchanged (9 children, 7 closed / 2 open) but #9079's gating decision landed 2026-12-03 (D1 writer-of-record lease with fencing epoch ratified), unblocking #12831 in principle while its remaining slices verdict as having no code surface in this repo yet; #9086's design acceptance is met, its H-roster is 4 closed / 3 open on the H3 live-OAuth gate chain, and none of the seven H-issues are native sub-issues (roster reads 0).
