@@ -19,7 +19,9 @@
 //! `tools/list` and add the far side's tools as `<alias>_<tool>` (D6:
 //! aliases `id` and `mcpx`; a second registration of an alias in use
 //! gets `_1`, `_2`). An endpoint is a command that speaks MCP on its
-//! stdin and stdout (`mcpx serve`, say), started with `sh -c`. Refresh
+//! stdin and stdout (`mcpx serve`, say), started with `sh -c`, or an
+//! `http://` / `https://` URL of a server that speaks MCP Streamable
+//! HTTP (the `mcp-http` feature; see [`http`]). Refresh
 //! re-pulls `tools/list` from the attached upstreams only, on any of
 //! three triggers: an upstream's `notifications/tools/list_changed`,
 //! the `fleet_mcp_refresh` tool, and SIGHUP. The merged list is diffed
@@ -42,8 +44,8 @@
 //! `--standalone`; there is no silent fallback.
 //!
 //! Not built yet: the `socket`, `url` and `off` registration targets,
-//! registering fleet on an attached upstream, HTTP endpoints for
-//! `--attach-*`, and the loopback HTTP transport.
+//! registering fleet on an attached upstream, and the loopback HTTP
+//! transport.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
@@ -54,6 +56,9 @@ use std::time::{Duration, Instant};
 
 use fleet_registry::Domain;
 use serde_json::{Value, json};
+
+#[cfg(feature = "mcp-http")]
+pub mod http;
 
 const EXIT_OK: i32 = 0;
 const EXIT_USAGE: i32 = 2;
@@ -98,7 +103,8 @@ named fleet_<domain>_<verb>; each takes {\"args\": [string, ...]} and runs
 
 --attach-id / --attach-mcpx connect once at start to an MCP server and add
 its tools as id_<tool> / mcpx_<tool>. The endpoint is a command that speaks
-MCP on stdin/stdout (for example `mcpx serve`), run with sh -c. Each flag
+MCP on stdin/stdout (for example `mcpx serve`), run with sh -c, or an
+http:// or https:// URL of an MCP Streamable HTTP server. Each flag
 may repeat; a second attach under the same alias becomes mcpx_1, mcpx_2.
 With an attach, the fleet_mcp_refresh tool and SIGHUP re-read the attached
 upstreams, as does an upstream's tools/list_changed notification; the
@@ -221,12 +227,6 @@ fn parse_serve_args<'a>(mut rest: impl Iterator<Item = &'a str>) -> Result<Serve
                 if endpoint.trim().is_empty() {
                     return Err(format!("{flag} needs a non-empty endpoint"));
                 }
-                if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
-                    return Err(format!(
-                        "{flag} {endpoint}: HTTP endpoints are not built yet; pass a command \
-                         that speaks MCP on stdin and stdout, such as `mcpx serve`"
-                    ));
-                }
                 attach.push(AttachSpec { alias, endpoint });
             }
             other => {
@@ -301,14 +301,14 @@ pub fn run(args: &[String], tools: Vec<Tool>, invoked_as: &str, mcpx_setting: Op
     let mut taken: Vec<String> = Vec::new();
     for spec in &attach {
         let alias = free_alias(spec.alias, &taken);
-        match StdioUpstream::attach(&alias, &spec.endpoint, events.clone()) {
+        match attach_upstream(&alias, &spec.endpoint, events.clone()) {
             Ok(upstream) => {
                 eprintln!(
                     "fleet mcp serve: attached {} as {alias} (`{}`)",
                     spec.alias, spec.endpoint
                 );
                 taken.push(alias);
-                upstreams.push(Box::new(upstream));
+                upstreams.push(upstream);
             }
             Err(message) => {
                 eprintln!(
@@ -336,6 +336,41 @@ pub fn run(args: &[String], tools: Vec<Tool>, invoked_as: &str, mcpx_setting: Op
         move |argv: &[String]| run_child(&child_name, argv),
         events,
         inbox,
+    )
+}
+
+/// Attach one `--attach-*` endpoint: a URL over Streamable HTTP, any
+/// other text as a stdio command.
+fn attach_upstream(
+    alias: &str,
+    endpoint: &str,
+    events: mpsc::Sender<Event>,
+) -> Result<Box<dyn Upstream>, String> {
+    if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
+        return attach_http(alias, endpoint, events);
+    }
+    StdioUpstream::attach(alias, endpoint, events).map(|u| Box::new(u) as Box<dyn Upstream>)
+}
+
+#[cfg(feature = "mcp-http")]
+fn attach_http(
+    alias: &str,
+    endpoint: &str,
+    events: mpsc::Sender<Event>,
+) -> Result<Box<dyn Upstream>, String> {
+    http::HttpUpstream::attach(alias, endpoint, events).map(|u| Box::new(u) as Box<dyn Upstream>)
+}
+
+#[cfg(not(feature = "mcp-http"))]
+fn attach_http(
+    _alias: &str,
+    _endpoint: &str,
+    _events: mpsc::Sender<Event>,
+) -> Result<Box<dyn Upstream>, String> {
+    Err(
+        "this build has no HTTP MCP client (the mcp-http feature); pass a command \
+         that speaks MCP on stdin and stdout, such as `mcpx serve`"
+            .to_string(),
     )
 }
 
@@ -1327,6 +1362,40 @@ impl StdioUpstream {
     }
 }
 
+/// An upstream's full `tools/list`, pages joined: `page` sends one
+/// `tools/list` with the given params and returns its result.
+fn list_pages(
+    mut page: impl FnMut(Value) -> Result<Value, UpstreamError>,
+) -> Result<Vec<Value>, String> {
+    let mut tools = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..MAX_LIST_PAGES {
+        let params = match &cursor {
+            Some(cursor) => json!({ "cursor": cursor }),
+            None => json!({}),
+        };
+        let page = page(params).map_err(|e| match e {
+            UpstreamError::Rpc(object) => format!("tools/list refused: {object}"),
+            UpstreamError::Transport(message) => message,
+        })?;
+        match page.get("tools") {
+            Some(Value::Array(items)) => tools.extend(items.iter().cloned()),
+            _ => return Err("tools/list answered without a tools array".to_string()),
+        }
+        match page.get("nextCursor").and_then(Value::as_str) {
+            Some(next) if !next.is_empty() => {
+                if !seen.insert(next.to_string()) {
+                    return Err(format!("tools/list repeated the cursor {next}"));
+                }
+                cursor = Some(next.to_string());
+            }
+            _ => return Ok(tools),
+        }
+    }
+    Err(format!("tools/list ran past {MAX_LIST_PAGES} pages"))
+}
+
 impl Upstream for StdioUpstream {
     fn alias(&self) -> &str {
         &self.alias
@@ -1337,35 +1406,7 @@ impl Upstream for StdioUpstream {
     }
 
     fn list_tools(&self) -> Result<Vec<Value>, String> {
-        let mut tools = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut seen = std::collections::HashSet::new();
-        for _ in 0..MAX_LIST_PAGES {
-            let params = match &cursor {
-                Some(cursor) => json!({ "cursor": cursor }),
-                None => json!({}),
-            };
-            let page = self
-                .request("tools/list", params, LIST_TIMEOUT)
-                .map_err(|e| match e {
-                    UpstreamError::Rpc(object) => format!("tools/list refused: {object}"),
-                    UpstreamError::Transport(message) => message,
-                })?;
-            match page.get("tools") {
-                Some(Value::Array(items)) => tools.extend(items.iter().cloned()),
-                _ => return Err("tools/list answered without a tools array".to_string()),
-            }
-            match page.get("nextCursor").and_then(Value::as_str) {
-                Some(next) if !next.is_empty() => {
-                    if !seen.insert(next.to_string()) {
-                        return Err(format!("tools/list repeated the cursor {next}"));
-                    }
-                    cursor = Some(next.to_string());
-                }
-                _ => return Ok(tools),
-            }
-        }
-        Err(format!("tools/list ran past {MAX_LIST_PAGES} pages"))
+        list_pages(|params| self.request("tools/list", params, LIST_TIMEOUT))
     }
 
     fn call_tool(&self, name: &str, arguments: Value) -> Result<Value, UpstreamError> {
@@ -1713,10 +1754,16 @@ mod tests {
             })
         );
         assert!(parse_serve_args(["--attach-id"].into_iter()).is_err());
-        let http = parse_serve_args(["--attach-mcpx", "http://127.0.0.1:1/mcp"].into_iter());
-        assert!(
-            http.unwrap_err()
-                .contains("HTTP endpoints are not built yet")
+        assert_eq!(
+            parse_serve_args(
+                ["--standalone", "--attach-mcpx", "http://127.0.0.1:1/mcp"].into_iter()
+            ),
+            Ok(ServeArgs::Standalone {
+                attach: vec![AttachSpec {
+                    alias: "mcpx",
+                    endpoint: "http://127.0.0.1:1/mcp".to_string()
+                }],
+            })
         );
     }
 
