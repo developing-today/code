@@ -427,8 +427,9 @@ pub enum Import {
     Filed {
         /// The imported message, boxed to keep [`Import`] small.
         message: Box<BridgedMessage>,
-        /// The reply link, when the message replies to a known message.
-        reply: Option<ReplyOutcome>,
+        /// The reply link, when the message replies to a known message,
+        /// boxed for the same reason.
+        reply: Option<Box<ReplyOutcome>>,
     },
     /// The line was read and left alone.
     Ignored(Ignored),
@@ -651,16 +652,18 @@ impl Bridge {
             .find_map(|tag| line.tags.get(*tag))
             .and_then(|id| self.citation_of(id));
         let reply = reply_to.map(|target| {
-            match request(&self.declaration, REPLY_KIND, CreationAct::Link, &source)
-                .and_then(|req| ledger.authorize(cap, &req, received_at))
-            {
-                Ok(provenance) => ReplyOutcome::Linked(BridgedReply {
-                    target,
-                    citation: provenance.digest(),
-                    provenance,
-                }),
-                Err(denial) => ReplyOutcome::Refused(denial),
-            }
+            Box::new(
+                match request(&self.declaration, REPLY_KIND, CreationAct::Link, &source)
+                    .and_then(|req| ledger.authorize(cap, &req, received_at))
+                {
+                    Ok(provenance) => ReplyOutcome::Linked(BridgedReply {
+                        target,
+                        citation: provenance.digest(),
+                        provenance,
+                    }),
+                    Err(denial) => ReplyOutcome::Refused(denial),
+                },
+            )
         });
         self.remember(&message_id, citation);
         Ok(Import::Filed {

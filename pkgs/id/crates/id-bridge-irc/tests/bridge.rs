@@ -47,7 +47,7 @@ fn cap() -> CreationCap {
 
 fn filed(import: Import) -> (id_bridge_irc::bridge::BridgedMessage, Option<ReplyOutcome>) {
     match import {
-        Import::Filed { message, reply } => (*message, reply),
+        Import::Filed { message, reply } => (*message, reply.map(|reply| *reply)),
         Import::Ignored(why) => panic!("expected a filed message, got {why:?}"),
     }
 }
