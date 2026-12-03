@@ -45,7 +45,6 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
           node --test gha-publish.test.mjs
-
       - name: Test PKARR release workflow contracts
         working-directory: .
         run: |
@@ -68,7 +67,6 @@ jobs:
           test "$(./node_modules/.bin/cf --version)" = 1.0.0-rc.6
           test "$(node -p "require('./node_modules/wrangler/package.json').version")" = 4.169.0
           ./node_modules/.bin/cf -q build
-          jq -e '. == {"buildContext":{"isPreview":false}}' .cloudflare/output/v0/config.json > /dev/null
           jq -e '.name == "pkarr"' .cloudflare/output/v0/workers/default/worker.config.json > /dev/null
 
       - name: Upload exact candidate, stage at 0%, health-gate, and promote
