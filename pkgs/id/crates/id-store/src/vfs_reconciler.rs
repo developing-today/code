@@ -177,8 +177,15 @@ pub fn reconcile(
     // Step 1: missed snapshots, walked back from the chain head.
     let missed = missed_snapshots(store, bucket, &layout)?;
     if !missed.is_empty() {
-        let outcome = run(store, namespace, tenant_scope, &missed, missed.len(), dispatch)
-            .map_err(ReconcileError::Run)?;
+        let outcome = run(
+            store,
+            namespace,
+            tenant_scope,
+            &missed,
+            missed.len(),
+            dispatch,
+        )
+        .map_err(ReconcileError::Run)?;
         report.snapshots_folded = outcome.folded;
         report.signals += outcome.signals;
     }
@@ -204,10 +211,9 @@ pub fn reconcile(
     // Step 3: seal when the unsealed records reach the threshold.
     let unsealed = store.load().map_or(0, |state| state.unsealed().len());
     if unsealed >= config.seal_threshold.max(1) {
-        report.sealed =
-            seal_scope(store, bucket, signer, key)
-                .map_err(ReconcileError::Seal)?
-                .map(|sealed| sealed.epoch);
+        report.sealed = seal_scope(store, bucket, signer, key)
+            .map_err(ReconcileError::Seal)?
+            .map(|sealed| sealed.epoch);
     }
 
     // Step 4: audit against the latest sealed manifest.
@@ -243,7 +249,10 @@ fn missed_snapshots(
         };
         by_id.insert(id.content_id().to_string(), envelope);
     }
-    let Some(head) = by_id.values().max_by_key(|envelope| envelope.body.generation) else {
+    let Some(head) = by_id
+        .values()
+        .max_by_key(|envelope| envelope.body.generation)
+    else {
         return Ok(Vec::new());
     };
     if folded_generation.is_some_and(|folded| head.body.generation <= folded) {
@@ -284,9 +293,7 @@ fn missed_snapshots(
     missing.sort_by_key(|envelope| envelope.body.generation);
     Ok(missing
         .into_iter()
-        .filter(|envelope| {
-            folded_generation.is_none_or(|folded| envelope.body.generation > folded)
-        })
+        .filter(|envelope| folded_generation.is_none_or(|folded| envelope.body.generation > folded))
         .map(FoldRecord::Snapshot)
         .collect())
 }
@@ -368,7 +375,10 @@ fn audit_scope(
             return AuditOutcome::Divergence {
                 detail: format!(
                     "serving projection {} rows {} differs from the sealed manifest's {} rows {}",
-                    serving.digest, serving.rows, rebuilt.projection.digest, rebuilt.projection.rows
+                    serving.digest,
+                    serving.rows,
+                    rebuilt.projection.digest,
+                    rebuilt.projection.rows
                 ),
             };
         }

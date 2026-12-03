@@ -122,4 +122,6 @@
   - [Shared worlds before ID: history and prior art](research/research-history.md)
   - [Apps: kinds not yet built, a starter library, and fantasy consoles](research/research-apps.md)
   - [Data: store pluralism, graph access patterns, and namespaces](research/research-data.md)
+  - [Graph access, live query, and OCAP: who may ask the graph what](research/research-graph-access.md)
+  - [Scale, hosting shapes, and the long horizon](research/research-scale-hosting.md)
   - [Maintaining and publishing the ID book](research/landing.md)
