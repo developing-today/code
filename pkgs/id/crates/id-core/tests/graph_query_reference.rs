@@ -502,6 +502,81 @@ fn malformed_queries_reject() {
     }
 }
 
+/// A policy whose authority carries a generation (#18874, format v2).
+struct Generational {
+    readable: Readable,
+    generation: u64,
+}
+
+impl GraphReadPolicy for Generational {
+    fn may_read(&self, g: &LogicalGraphId) -> bool {
+        self.readable.may_read(g)
+    }
+
+    fn authority_generation(&self) -> u64 {
+        self.generation
+    }
+}
+
+#[test]
+fn resume_after_authority_generation_advances_is_refused() {
+    // Cursor format v2 (#18874): a cursor binds the authority generation
+    // it was issued under. Same graphs, same query, same frontier — but
+    // the resume-time policy speaks for a newer generation, so the
+    // resume is refused as expired instead of serving the next page
+    // under stale authority.
+    let snapshot = Snapshot::new(social());
+    let q = query(vec![TriplePattern::default()], &[], 1);
+    let issued = Generational {
+        readable: all_graphs(),
+        generation: 7,
+    };
+    let first = run(&q, &snapshot, &issued, &Profile::INITIAL).unwrap();
+    assert!(!first.complete);
+    let cursor = first.next_cursor.unwrap();
+
+    // Stable generation: the resume serves the next page.
+    let mut resumed = q.clone();
+    resumed.cursor = Some(cursor.clone());
+    let page = run(&resumed, &snapshot, &issued, &Profile::INITIAL).unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert!(!page.complete);
+
+    // Advanced generation: the same cursor is refused.
+    let advanced = Generational {
+        readable: all_graphs(),
+        generation: 8,
+    };
+    let mut stale = q;
+    stale.cursor = Some(cursor);
+    assert_eq!(
+        run(&stale, &snapshot, &advanced, &Profile::INITIAL),
+        Err(QueryError::CursorExpired)
+    );
+}
+
+#[test]
+fn version_1_cursor_bytes_are_refused() {
+    // Format v1 carried no generation; a v1 byte string is refused as a
+    // mismatch, never upgraded (cursors are single-frontier page tokens,
+    // so refuse-loudly costs nothing).
+    let snapshot = Snapshot::new(social());
+    let q = query(vec![TriplePattern::default()], &[], 1);
+    let v1 = canonical_cbor::encode_canonical(&canonical_cbor::Value::Array(vec![
+        canonical_cbor::Value::UInt(1),
+        canonical_cbor::Value::Bytes(snapshot.frontier().0.to_vec()),
+        canonical_cbor::Value::Bytes(q.digest().to_vec()),
+        canonical_cbor::Value::UInt(0),
+    ]))
+    .unwrap();
+    let mut forged = q;
+    forged.cursor = Some(Cursor::from_bytes(v1));
+    assert_eq!(
+        run(&forged, &snapshot, &all_graphs(), &Profile::INITIAL),
+        Err(QueryError::CursorMismatch)
+    );
+}
+
 #[test]
 fn cursors_are_bound_to_their_query_and_frontier() {
     let snapshot = Snapshot::new(social());
