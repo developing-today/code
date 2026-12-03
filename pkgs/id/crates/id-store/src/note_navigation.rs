@@ -44,9 +44,10 @@ pub enum NoteGraphError {
     Graph(GraphError),
 }
 
-/// One talk-page post on a note, as navigation projects it. The caller
-/// supplies only posts it has already judged valid on that note's talk page
-/// (verified, attributed to their signer, inside the note's group).
+/// One talk-page post on a note, as navigation projects it.
+///
+/// The caller supplies only posts it has already judged valid on that note's
+/// talk page: verified, attributed to their signer, inside the note's group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TalkPostRef {
     /// The event that carries the post. Its first receipt time orders the
@@ -77,10 +78,12 @@ pub fn project_note_subgraph(
     project_navigation_subgraph(notes, links, &[], receipt_at, can_read)
 }
 
-/// Builds the note, version, author and reference portion of one navigation
-/// snapshot, plus the talk-page threads on its notes. `receipt_at` resolves an event ID to its durable first-receipt
-/// timestamp; `can_read` filters the note set before any node or edge enters
-/// the returned graph.
+/// Builds one navigation snapshot: notes, versions, authors, references and
+/// the talk-page threads on the notes.
+///
+/// `receipt_at` resolves an event ID to its durable first-receipt timestamp;
+/// `can_read` filters the note set before any node or edge enters the
+/// returned graph.
 ///
 /// Oracle: #5831 decisions 1, 4, 6 and 7. The graph contains only typed note
 /// relationships, sorts from stable receipt timestamps, and omits links and

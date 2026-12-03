@@ -514,7 +514,7 @@ mod tests {
             &Bounds::default(),
         )
         .unwrap();
-        assert!(page.items.is_empty());
+        assert_eq!(page.items, Vec::new());
 
         // Each post takes the first receipt time of the event that carries it.
         let recorded = events
