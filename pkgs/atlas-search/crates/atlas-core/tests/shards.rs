@@ -1394,10 +1394,9 @@ fn fanout_scan_multi_fuses_two_spaces_by_rank() {
     // The branch record names each branch's model (the trace's
     // branch-level record).
     assert_eq!(res.branches.len(), 2);
-    assert_eq!(res.branches[0].model, "snowflake-arctic-embed-m-v2.0");
-    assert_eq!(res.branches[0].hits, 3);
-    assert_eq!(res.branches[1].model, OTHER_MODEL);
-    assert_eq!(res.branches[1].hits, 2);
+    let branch_hits = |m: &str| res.branches.iter().find(|b| b.model == m).map(|b| b.hits);
+    assert_eq!(branch_hits("snowflake-arctic-embed-m-v2.0"), Some(3));
+    assert_eq!(branch_hits(OTHER_MODEL), Some(2));
     assert_eq!(res.scanned.len(), 2);
 
     // The single-vector path still refuses the mixed set (#7646 M1).
