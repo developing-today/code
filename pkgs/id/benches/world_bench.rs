@@ -270,17 +270,16 @@ impl WorldOpener for DurableBenchOpener {
             }
 
             let blobs = self.blobs.clone();
-            let (service, _) = open_world(
-                &dir,
-                name,
-                self.limits.clone(),
-                self.runtime,
-                move |handle| {
+            let runtime = self.runtime;
+            let (service, _) =
+                open_world(&dir, name, self.limits.clone(), runtime, move |handle| {
+                    // The serve path hands the same limits to the service,
+                    // so installs run under the bench's burn bound too.
                     WorldService::new(handle, Some(MANY_WORLDS_ADMIN.to_owned()))
                         .with_blob_store(blobs)
-                },
-            )
-            .await?;
+                        .with_runtime_limits(runtime)
+                })
+                .await?;
 
             // Idle worlds need only durable headers. Active worlds run the
             // checked-in counter guest so inputs, records, checkpoints, and
