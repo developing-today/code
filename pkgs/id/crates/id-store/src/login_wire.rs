@@ -577,7 +577,7 @@ mod tests {
         let LoginResponse::Challenge(challenge) = call(
             &authorizer,
             &LoginRequest::IssueChallenge {
-                account: account.clone(),
+                account,
                 purpose: ChallengePurpose::DeviceEnrolment {
                     device_key: SigningKey::from_bytes(&[3; 32]).verifying_key().to_bytes(),
                     scope: vec!["world-a:read".to_owned()],
@@ -738,7 +738,7 @@ mod tests {
                 LoginRoute::OidcLoginFinish,
                 LoginResponse::OidcLoggedIn {
                     session: "s".to_owned(),
-                    account: account.clone(),
+                    account,
                 },
             ),
         ];
@@ -758,7 +758,7 @@ mod tests {
         assert!(decode_request(route, &body).is_ok());
 
         // Trailing bytes, a non-map body and an over-size body.
-        let mut trailing = body.clone();
+        let mut trailing = body;
         trailing.push(0);
         assert!(decode_request(route, &trailing).is_err());
         let array = encode_canonical(&Value::Array(Vec::new())).unwrap();
