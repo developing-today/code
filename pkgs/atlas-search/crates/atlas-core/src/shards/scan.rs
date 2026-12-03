@@ -847,9 +847,10 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
         };
         let set = self.current_set();
         let (set, topics) = (&*set, self.topics.as_deref());
+        let model_embedder = self.model_embedder.as_deref();
         std::thread::scope(|scope| {
             let vec_handle = q.query_vector.is_some().then(|| {
-                scope.spawn(|| vector_pool(set, topics, q, filters, self.model_embedder.as_deref()))
+                scope.spawn(move || vector_pool(set, topics, q, filters, model_embedder))
             });
             let mut pools = BranchPools::default();
             if q.match_expr.is_some() {
