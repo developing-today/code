@@ -938,8 +938,7 @@ impl WorldService {
         }
         *self.module_pin.lock().await = Some(pin);
         *self.module_hash.write().await = Some(module_hash.clone());
-        *self.module_provenance.write().await =
-            Some(crate::world::ModuleProvenance::Artifact);
+        *self.module_provenance.write().await = Some(crate::world::ModuleProvenance::Artifact);
         Ok((module_hash, installed.sequence))
     }
 

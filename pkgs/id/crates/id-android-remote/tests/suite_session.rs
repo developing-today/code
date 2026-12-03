@@ -96,7 +96,10 @@ async fn record_live_session() -> String {
         )
         .await
         .unwrap();
-    let (_, capability) = world.issue("android-poc", WorldScopes::GUEST).await.unwrap();
+    let (_, capability) = world
+        .issue("android-poc", WorldScopes::GUEST)
+        .await
+        .unwrap();
 
     let host = loopback_endpoint().await;
     let router = Router::builder(host.clone())
@@ -121,7 +124,10 @@ async fn record_live_session() -> String {
     .await
     .expect("Android bridge joins before the deadline")
     .expect("the capability-authorized Iroh session succeeds");
-    session.send_tap(1, 1, 100).await.expect("tap relayed to the host");
+    session
+        .send_tap(1, 1, 100)
+        .await
+        .expect("tap relayed to the host");
     tokio::time::timeout(TIMEOUT, session.next_view())
         .await
         .expect("the host answers the tap before the deadline")
@@ -197,7 +203,10 @@ async fn suite_fails_when_the_statement_claims_a_message_the_session_lacks() {
         "a statement claiming `chat` must fail: the recorded session never sends it"
     );
     assert!(
-        verdicts[0].failures.iter().any(|failure| failure.contains("chat")),
+        verdicts[0]
+            .failures
+            .iter()
+            .any(|failure| failure.contains("chat")),
         "the failure names the unexercised claim: {:?}",
         verdicts[0].failures
     );
