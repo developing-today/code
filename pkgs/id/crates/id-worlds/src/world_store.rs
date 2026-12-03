@@ -5984,7 +5984,7 @@ mod tests {
 }
 
 #[cfg(all(test, feature = "sandbox"))]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod offline_update_tests {
     use ed25519_dalek::SigningKey;
     use tempfile::TempDir;
