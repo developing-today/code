@@ -23,6 +23,7 @@ pub mod cap_notice;
 pub mod ceiling_audit;
 pub mod composition_purity;
 pub mod declaration;
+pub mod governance;
 pub mod http_fetch_url;
 pub mod library_attach;
 pub mod library_gate;
