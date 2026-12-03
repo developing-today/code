@@ -44,6 +44,7 @@ members = [
   "crates/id-pg",
   "crates/id-grants",
   "crates/id-bevy-bridge",
+  "firmware",
   "crates/id-bevy-presenter",
   "crates/id-platform-html",
   "crates/id-platform-gopher",

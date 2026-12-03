@@ -5459,6 +5459,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "id-firmware"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "id",
+ "id-caps",
+ "serde_json",
+]
+
+[[package]]
 name = "id-grants"
 version = "0.1.0"
 dependencies = [
