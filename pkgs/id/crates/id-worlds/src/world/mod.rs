@@ -144,7 +144,13 @@ impl SessionId {
 }
 
 /// A chat participant may send at most this many lines during the rolling window.
+///
+/// The runtime reads the cap from `id_caps::abuse_terms::AbuseTerms`
+/// (#18853); these names stay for the tests that exercise it, and a
+/// test pins them to the terms' defaults.
+#[cfg(test)]
 pub(crate) const CHAT_RATE_BURST: u8 = 50;
+#[cfg(test)]
 pub(crate) const CHAT_RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 /// Maximum host-authorized event history kept for fixture export.
 pub(crate) const MAX_ADMIN_HISTORY_EVENTS: usize = 4096;

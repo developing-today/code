@@ -258,21 +258,13 @@ pub struct WorldCore {
     pub(crate) replica_mode: bool,
 }
 
-/// The abuse-evaluator policy for world chat: the historical caps
-/// (`CHAT_RATE_BURST` lines per `CHAT_RATE_WINDOW`) expressed as a
-/// token bucket — same burst, same sustained rate.
+/// The abuse-evaluator policy for world chat, seeded from the world's
+/// abuse terms (#18853). The default terms are the historical caps
+/// (`CHAT_RATE_BURST` lines per `CHAT_RATE_WINDOW`) as a token bucket —
+/// same burst, same sustained rate — so behaviour is unchanged until a
+/// carrier for per-world terms lands.
 fn chat_abuse_policy() -> crate::abuse::AbusePolicy {
-    let limits = crate::abuse::BucketLimits {
-        frames_per_sec: u64::from(CHAT_RATE_BURST) / CHAT_RATE_WINDOW.as_secs().max(1),
-        frame_burst: u64::from(CHAT_RATE_BURST),
-        bytes_per_sec: 0,
-        byte_burst: 0,
-    };
-    crate::abuse::AbusePolicy {
-        authorized: limits,
-        pre_authorization: limits,
-        max_connections_per_peer: usize::MAX,
-    }
+    id_caps::abuse_terms::AbuseTerms::default().chat_policy()
 }
 
 /// The evaluator endpoint key for one chat participant: the participant

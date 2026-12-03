@@ -6776,6 +6776,18 @@ mod tests {
     }
 
     #[test]
+    fn chat_cap_constants_match_the_default_abuse_terms() {
+        // #18853: the runtime seeds chat from the abuse terms; the
+        // names the tests use must stay the same cap.
+        let terms = id_caps::abuse_terms::AbuseTerms::default();
+        assert_eq!(terms.chat.burst, u32::from(CHAT_RATE_BURST));
+        assert_eq!(
+            u64::from(terms.chat.window_secs),
+            CHAT_RATE_WINDOW.as_secs()
+        );
+    }
+
+    #[test]
     fn chat_is_rate_limited_per_participant_within_a_ten_second_window() {
         let mut core = world(64);
         let (_, token) = join(&mut core, "Guest");
