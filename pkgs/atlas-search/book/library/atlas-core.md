@@ -28,9 +28,9 @@ JSON shapes, field order, note placement and fatal messages mirror the
 Python, and the parity tests diff rendered envelopes and SQL strings against
 fixtures recorded from the production Python module.
 
-## The 75 public modules, grouped by job
+## The 77 public modules, grouped by job
 
-`lib.rs` declares 75 public modules. Grouped by the job they do:
+`lib.rs` declares 77 public modules. Grouped by the job they do:
 
 ### Retrieval
 
@@ -82,6 +82,7 @@ fixtures recorded from the production Python module.
 | `consumer_preset`    | The consumer view presets (#13766, #15227): three consumer-side selections over one pinned publication — `attested_only`, exactly the versions whose batch has a published `attestation.claim`, joined on `batch_id`; `heads_only`, each file's current head, the tip of its note chain, leaving out superseded heads and non-head backfills (a file with only backfills has no head); and `full_history`, every published version, heads, superseded heads and backfills alike. The three nest inside `full_history`. Any inconsistency refuses the whole selection rather than returning a partial one |
 | `sweep`              | The source sweep: candidate filtering, guardrails, headroom, state, locking and run reporting for periodic ingest scheduling                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `sweep_adapters`     | Filesystem-backed sweep discovery adapters (#7969): classify boot records, session logs, chat exports, statistics reports and final report files for the deterministic sweep filter, and stage accepted candidates by content address before sweep state persists their hashes                                                                                                                                                                                                                                                                                                                           |
+| `sweep_nudge`        | The nudge spool and drain coalescing for hook-started sweeps (E9, #18767): source hooks write content-free nudges ({class, host, stream, hint}) instead of Atlas data; the drain serves every pending nudge for a (class, host) pair with one sweep run, defers pairs inside the coalesce window, keeps mid-run arrivals for the next drain, and reports hook-silent legs whose schedule runs keep advancing                                                                                                                                                                                             |
 | `sweep_probe`        | Read-only host probes for sweep guardrail inputs (#7969): statvfs capacity/free-space samples at both run boundaries and Linux I/O wait across the run window; target usage deltas remain caller-supplied                                                                                                                                                                                                                                                                                                                                                                                                |
 | `github_comments`    | GitHub comments as a corpus source: comment documents, provenance marks and watermarks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `queue_leg`          | The fleet-queue leg of Atlas continuous ingestion (E1, #18759): the queue broker's Turso task history (`tasks`, `events`, `checkpoints`) converted to corpus documents beside a source registration, with a per-(queue, stream) cursor that makes every run delta-only (#6028)                                                                                                                                                                                                                                                                                                                             |
@@ -143,10 +144,13 @@ fixtures recorded from the production Python module.
 | `shingles`        | Token shingles and the Jaccard rescore signal: a third signal applied only at rescore time over the fused candidate union, never a retrieval scorer. Off by default in the shipped parameters                                                                                                        |
 | `version`         | The version strings for the Atlas CLI family (#13279 part 2): every Atlas binary reports `<package version>+g<source revision>` from `--version`, with the revision baked by atlas-core's build script (`ATLAS_SOURCE_REV`); a build with no git history reports `unknown` rather than inventing one |
 
-Six binaries live in this crate's `src/bin/` — `atlas-classify`,
-`atlas-cold-roundtrip-verify`, `atlas-eval`, `atlas-github-comments`,
+Nine binaries live in this crate's `src/bin/` — `atlas-chats`,
+`atlas-classify`, `atlas-cold-roundtrip-verify`, `atlas-eval`,
+`atlas-github-comments`, `atlas-github-objects`, `atlas-latency-bench`,
 `atlas-series-diff` and `atlas-sweep` — each a thin front end over the
-module of the same job. Four
+module of the same job (`atlas-chats` over `chats_sweep`,
+`atlas-github-objects` over `github_objects`); `atlas-latency-bench` is
+the local latency harness for the search benchmark protocol (#18632). Four
 examples (`live_smoke`, `remediation_inventory`, `retrieval_proof`,
 `shard_bench`) exercise the library against live stores.
 

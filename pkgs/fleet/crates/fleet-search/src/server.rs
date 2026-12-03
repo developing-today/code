@@ -3025,11 +3025,11 @@ mod tests {
             json!({"query": "secret canary", "ceiling": "secret-bearing"}),
         );
         assert_eq!(created.status, 202, "{}", created.body);
-        assert_eq!(created.body["effective_ceiling"], "personal");
+        assert_eq!(created.body["effective_ceiling"], "internal");
         let job_id = created.body["job_id"].as_str().unwrap().to_string();
         let job_token = created.body["job_token"].as_str().unwrap().to_string();
         let status = wait_done(addr, &job_id, &job_token);
-        assert_eq!(status["effective_ceiling"], "personal");
+        assert_eq!(status["effective_ceiling"], "internal");
 
         let page = http(
             addr,
@@ -3039,6 +3039,7 @@ mod tests {
             None,
         );
         assert_eq!(page.status, 200);
+        assert_eq!(page.body["effective_ceiling"], "internal");
         assert!(!result_ids(&page.body).contains(&3));
 
         // No token and a wrong token are rejected; another job's
@@ -3097,7 +3098,7 @@ mod tests {
             SECRET_TOKEN,
             json!({"query": "secret canary", "ceiling": "secret-bearing"}),
         );
-        assert_eq!(secret_job.body["effective_ceiling"], "secret-bearing");
+        assert_eq!(secret_job.body["effective_ceiling"], "sensitive");
         let secret_id = secret_job.body["job_id"].as_str().unwrap().to_string();
         let secret_token = secret_job.body["job_token"].as_str().unwrap().to_string();
         wait_done(addr, &secret_id, &secret_token);
@@ -3405,7 +3406,7 @@ mod tests {
         let summary = mine[0];
         assert_eq!(summary["status"], "done");
         assert_eq!(summary["query"], "alpha");
-        assert_eq!(summary["effective_ceiling"], "personal");
+        assert_eq!(summary["effective_ceiling"], "internal");
         assert!(
             summary.get("results").is_none(),
             "list must not carry results"
@@ -3537,7 +3538,7 @@ mod tests {
             SECRET_TOKEN,
             json!({"query": "secret canary", "ceiling": "secret-bearing", "context": "local-owner"}),
         );
-        assert_eq!(high.body["effective_ceiling"], "secret-bearing");
+        assert_eq!(high.body["effective_ceiling"], "sensitive");
         let high_id = high.body["job_id"].as_str().unwrap().to_string();
         let high_tok = high.body["job_token"].as_str().unwrap().to_string();
         wait_done(addr, &high_id, &high_tok);

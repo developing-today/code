@@ -462,9 +462,9 @@ mod tests {
     // for exactly that one capability — `players` for the two-player
     // games, `time.tick` for the real-time games — and nothing else:
     // no manifest over- or under-declares, and no scan is uncertified.
-    // A "Roc platform declaration" under which all twelve pass is
-    // #18876's remaining artefact (the roc-world platform), not this
-    // fixture's to invent.
+    // The companion fixture below runs the same twelve apps against
+    // the roc-world declaration, the platform these apps are actually
+    // written for, under which all twelve pass.
     #[test]
     fn starter_apps_fixture_acceptance() {
         use crate::declaration::ProviderIdentity;
@@ -519,6 +519,58 @@ mod tests {
                     assert_eq!(disagreement.present_on, Some(Side::Scanned), "{app}");
                 }
             }
+        }
+    }
+
+    // The roc-world half of the #18877 fixture acceptance: the twelve
+    // starter apps are roc-world programs (their `program/main.roc`
+    // headers name `examples/roc-world/platform.roc` as their
+    // platform, and their manifests list `roc-world` first among
+    // supported platforms), so against the roc-world platform
+    // declaration the acceptance sketch's outcome is a clean pass for
+    // every app: each manifest declares exactly what its scan finds,
+    // and the platform's runtime provider catalog (ABI.md) offers
+    // both subscription capabilities the apps use — `players` for the
+    // two-player games, `time.tick` for the real-time games — as well
+    // as every request capability. This test is what completed the
+    // declaration's offered set: the first transcription (PR #18913)
+    // carried only the `RocCap.roc` request builders, and chess,
+    // checkers, asteroids, space-invaders and pacifism were blocked
+    // here on exactly the missing subscription names until the
+    // declaration was completed against ABI.md's catalog.
+    #[test]
+    fn starter_apps_fixture_acceptance_roc_world() {
+        use crate::declaration::ProviderIdentity;
+        use crate::platform_declaration::roc_world_platform_declaration;
+        use crate::used_caps::{FsSources, derive_used_caps};
+        use ed25519_dalek::SigningKey;
+
+        let apps_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+        let key = SigningKey::from_bytes(&[7_u8; 32]);
+        let declaration = roc_world_platform_declaration(
+            ProviderIdentity::from_verifying_key(&key.verifying_key()),
+            1,
+            1_700_000_000,
+        );
+        let offered = OfferedSide::from(&declaration);
+        for app in STARTER_APPS {
+            let app_dir = apps_dir.join(app);
+            let entry = app_dir.join("program/main.roc");
+            let scan = derive_used_caps(&FsSources, &entry, None)
+                .unwrap_or_else(|error| panic!("{app}: scan failed: {error:?}"));
+            assert!(scan.certified(), "{app}: scan not certified");
+            let declared = starter_declared(&app_dir);
+            let scanned = ScannedSide::from_used_caps(&scan);
+            assert_eq!(
+                declared.capabilities, scanned.capabilities,
+                "{app}: manifest declares exactly what the scan finds"
+            );
+            let report = preflight(&declared, &scanned, &offered);
+            assert!(
+                report.passes() && report.disagreements.is_empty(),
+                "{app}: expected a clean pass against roc-world, got {:?}",
+                report.disagreements
+            );
         }
     }
 

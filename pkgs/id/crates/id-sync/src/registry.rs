@@ -504,6 +504,7 @@ mod tests {
             issued_at: NOW,
             expires_at: NOW + 3 * DAY,
             seq,
+        facts_hash: None,
         };
         SignedAnnouncement::sign(&key, announcement).unwrap()
     }
@@ -524,6 +525,7 @@ mod tests {
             issued_at: NOW,
             expires_at,
             seq,
+        facts_hash: None,
         };
         SignedAnnouncement::sign(&key, announcement).unwrap()
     }
