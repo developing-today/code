@@ -320,7 +320,7 @@ pub struct Principal {
 }
 
 impl Principal {
-    fn check(&self) -> Result<(), StoreError> {
+    const fn check(&self) -> Result<(), StoreError> {
         if self.tenant.is_empty() || self.id.is_empty() {
             Err(StoreError::Unauthorized)
         } else {
