@@ -1582,12 +1582,11 @@ mod tests {
             local_path: std::env::temp_dir()
                 .join(format!("atlas-replica-sync-{}-x.db", std::process::id())),
         };
-        let connector = TursoReplicaConnector;
         let started = std::time::Instant::now();
-        let err = connector
-            .open_with_timeout(&target, "token", Duration::from_secs(2))
-            .err()
-            .expect("unreachable remote must refuse");
+        let err =
+            TursoReplicaConnector::open_with_timeout(&target, "token", Duration::from_secs(2))
+                .err()
+                .expect("unreachable remote must refuse");
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "unreachable remote must return within the injected deadline plus scheduling margin"
