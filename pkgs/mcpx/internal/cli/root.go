@@ -111,6 +111,9 @@ func parseFlags(a *App, fs *flag.FlagSet, args []string) error {
 	if err := apply(); err != nil {
 		return err
 	}
+	if a != nil && cmd != "" {
+		a.reportLegacySpellings(cmd)
+	}
 	a.adoptSettings()
 	if err := a.adoptSpec(); err != nil {
 		return err

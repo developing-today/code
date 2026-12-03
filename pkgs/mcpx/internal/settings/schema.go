@@ -172,6 +172,13 @@ type Setting struct {
 	// resolve to this setting. Values are always stored under Path.
 	PathAliases []string
 
+	// AliasesAreLegacy marks every alias spelling above -- PathAliases,
+	// FlagAliases and EnvAliases -- as the setting's old name, kept only so
+	// existing configuration keeps working. A use of one is recorded on the
+	// Set (Set.LegacySpellings) and reported once, the way unknown keys are,
+	// so a person learns the new name without anything breaking.
+	AliasesAreLegacy bool
+
 	// Enum lists the permitted values when Kind is KindEnum.
 	Enum []string
 
