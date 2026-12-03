@@ -1366,8 +1366,8 @@ mod tests {
     /// #8546: the active-install query reports exactly the provenance the
     /// install recorded — nothing before an install, `Artifact` for a raw
     /// upload, the bundle record for a sideloaded bundle — and an adopted
-    /// (restored) module, whose install the service never observed,
-    /// honestly reports none.
+    /// (restored) module reports the record its world journaled, or none
+    /// when the world records no install for those bytes.
     #[cfg(feature = "sandbox")]
     #[tokio::test]
     async fn active_install_query_reports_the_recorded_provenance() {
@@ -1427,9 +1427,26 @@ mod tests {
             Some(bundle.provenance())
         );
 
-        service.adopt_module(wasm).await.unwrap();
-        assert_eq!(service.active_module_provenance().await, None);
-        assert_eq!(service.active_bundle_provenance().await, None);
+        // A service that did not observe the install (as after a restart)
+        // adopts the active bytes with the record the world journaled.
+        let restarted = WorldService::new(trusted.world().clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into());
+        restarted.adopt_module(wasm.clone()).await.unwrap();
+        assert_eq!(
+            restarted.active_bundle_provenance().await,
+            Some(bundle.provenance())
+        );
+
+        // Bytes the world does not record as its active install carry no
+        // record at all.
+        let fresh = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("fresh", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        )
+        .with_blob_store(MemStore::new().into());
+        fresh.adopt_module(wasm).await.unwrap();
+        assert_eq!(fresh.active_module_provenance().await, None);
+        assert_eq!(fresh.active_bundle_provenance().await, None);
     }
 
     #[tokio::test]
@@ -4525,6 +4542,7 @@ mod tests {
     #[cfg(feature = "sandbox")]
     async fn counted_bundle_world(
         author: &SigningKey,
+        policy: crate::world::InstallPolicy,
     ) -> (WorldService, WorldHandle, JoinCapability, String) {
         use iroh_blobs::store::mem::MemStore;
 
@@ -4534,10 +4552,11 @@ mod tests {
             .with_blob_store(MemStore::new().into())
             .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
         let (v1_hash, _) = service
-            .install_bundle(
+            .install_bundle_with_policy(
                 Some("admin"),
                 &counter_release(author, "counter", 1, wasm).to_bytes(),
                 5,
+                policy,
             )
             .await
             .expect("version 1 installs");
@@ -4578,7 +4597,8 @@ mod tests {
         use crate::program_update::BundleUpdate;
 
         let author = SigningKey::from_bytes(&[44; 32]);
-        let (service, world, guest, v1_hash) = counted_bundle_world(&author).await;
+        let (service, world, guest, v1_hash) =
+            counted_bundle_world(&author, crate::world::InstallPolicy::Pinned).await;
         let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
 
         match service
@@ -4635,15 +4655,8 @@ mod tests {
         use crate::program_update::BundleUpdate;
 
         let author = SigningKey::from_bytes(&[45; 32]);
-        let (service, world, guest, _) = counted_bundle_world(&author).await;
-        // No owner act sets the policy yet; the record is what the update
-        // flow reads.
-        {
-            let mut provenance = service.module_provenance.write().await;
-            if let Some(crate::world::ModuleProvenance::Bundle(record)) = provenance.as_mut() {
-                record.policy = crate::world::InstallPolicy::Tracking;
-            }
-        }
+        let (service, world, guest, _) =
+            counted_bundle_world(&author, crate::world::InstallPolicy::Tracking).await;
         let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
         assert!(matches!(
             service
@@ -4657,6 +4670,41 @@ mod tests {
         assert!(shows_count(&world, &guest, 2).await);
     }
 
+    /// #8546: the owner's policy chosen at install is journaled with the
+    /// install, so a service that adopts the module after a restart still
+    /// applies a tracked update without approval.
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn the_install_policy_survives_a_restart() {
+        use crate::program_update::BundleUpdate;
+        use iroh_blobs::store::mem::MemStore;
+
+        let author = SigningKey::from_bytes(&[47; 32]);
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let (_, world, guest, _) =
+            counted_bundle_world(&author, crate::world::InstallPolicy::Tracking).await;
+        let restarted = WorldService::new(world.clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
+        restarted.adopt_module(wasm).await.unwrap();
+        assert_eq!(
+            restarted
+                .active_bundle_provenance()
+                .await
+                .map(|record| record.policy),
+            Some(crate::world::InstallPolicy::Tracking)
+        );
+
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        assert!(matches!(
+            restarted
+                .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+                .await,
+            Ok(BundleUpdate::Applied { .. })
+        ));
+        assert!(shows_count(&world, &guest, 2).await);
+    }
+
     /// #8546 acceptance: every refused or failed update leaves the prior
     /// install, its state and its record untouched.
     #[cfg(feature = "sandbox")]
@@ -4665,7 +4713,8 @@ mod tests {
         use crate::program_update::{BundleUpdateError, UpdateRefusal};
 
         let author = SigningKey::from_bytes(&[46; 32]);
-        let (service, world, guest, v1_hash) = counted_bundle_world(&author).await;
+        let (service, world, guest, v1_hash) =
+            counted_bundle_world(&author, crate::world::InstallPolicy::Pinned).await;
         let before = service.active_bundle_provenance().await;
         let unchanged = async || {
             assert_eq!(service.active_module_hash().await, Some(v1_hash.clone()));

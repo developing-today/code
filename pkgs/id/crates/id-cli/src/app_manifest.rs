@@ -35,6 +35,7 @@
 //! | `interfaces.web.pages` | Gated (parse): exactly `multi` or `single` when present; absent means `multi`. |
 //! | `capabilities.request` | Gated (parse): the one entry rule. Vocabulary deliberately ungated: capability names are an open vocabulary; the gate guarantees only the exact-match shape (non-blank, unpadded, distinct). |
 //! | `resources.files` | Gated (parse): the one entry rule plus folder confinement: non-empty, relative, every component a plain name, no empty/`.`/`..` segment (`is_confined_relative_path`); glob segments are ordinary names. Empty `files = []` is deliberately legal (required disposition 2): the section is optional and packages nothing, and no consumer in this crate reads the list as a defect. |
+//! | `curator` | Carried only (#18845): an optional table of `namespace`, `kinds` and `quota`, unknown fields rejected. Its values are checked against the curator's kinds by `id_platform_gemini::curator::CuratorDeclaration`, not here. |
 //! | Unknown fields, any level | Gated (parse): `deny_unknown_fields` on every struct; missing required fields fail the TOML parse. |
 //! | Root read (discovery) | Gated: a root that cannot be canonicalized or read, missing included, is one named error entry naming the root, and zero apps; a readable empty root is zero apps and zero errors, so the three states stay distinguishable. |
 //! | Entry filtering (discovery) | Immediate children only, no recursion. Non-directories and folders without `app.toml` are skipped silently, deliberately: not every folder is an app. An entry that errors while iterating is a named error, not a silent skip. |
@@ -124,6 +125,25 @@ pub struct AppManifest {
     /// `pkgs/id/accessibility/gate.py`; the parser only carries it.
     #[serde(default)]
     pub accessibility: Option<Accessibility>,
+    /// Optional curator declaration (`[curator]`, IDEA-0487, #18845):
+    /// the creation grant a curator app asks for. Validated against the
+    /// curator's kinds by `id_platform_gemini::curator`; the parser only
+    /// carries it.
+    #[serde(default)]
+    pub curator: Option<Curator>,
+}
+
+/// Curator declaration (`[curator]` in `app.toml`, #18845): the one
+/// namespace a curator files into, the kinds it files, and its quota.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Curator {
+    /// The namespace filed objects land in.
+    pub namespace: String,
+    /// The object and link kinds the app files.
+    pub kinds: Vec<String>,
+    /// Most creations the app asks for under one grant.
+    pub quota: u64,
 }
 
 /// Accessibility declaration (`[accessibility]` in `app.toml`, #18854).
@@ -922,6 +942,34 @@ route = "/tic-tac-toe"
         );
         assert_eq!(accessibility.colour_dependence, Some("none".to_string()));
         assert_eq!(accessibility.text_alternatives, Some("full".to_string()));
+    }
+
+    #[test]
+    fn parses_and_carries_curator_section() {
+        let source = format!(
+            "{MANIFEST}\n[curator]\nnamespace = \"gemini/captures\"\nkinds = [\"gemini-page\", \"gemini-link\"]\nquota = 500\n"
+        );
+        let curator = parse_app_manifest(&source, "tic-tac-toe")
+            .unwrap()
+            .curator
+            .unwrap();
+        assert_eq!(curator.namespace, "gemini/captures");
+        assert_eq!(curator.kinds, ["gemini-page", "gemini-link"]);
+        assert_eq!(curator.quota, 500);
+        assert_eq!(
+            parse_app_manifest(MANIFEST, "tic-tac-toe").unwrap().curator,
+            None
+        );
+        let unknown = format!("{source}mandate = \"all\"\n");
+        assert!(parse_app_manifest(&unknown, "tic-tac-toe").is_err());
+    }
+
+    #[test]
+    fn checked_in_gemini_viewer_manifest_declares_its_curator_grant() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/gemini-viewer/app.toml");
+        let source = fs::read_to_string(path).unwrap();
+        let manifest = parse_app_manifest(&source, "gemini-viewer").unwrap();
+        assert!(manifest.curator.is_some());
     }
 
     #[test]
