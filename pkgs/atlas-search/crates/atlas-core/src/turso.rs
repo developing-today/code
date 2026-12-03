@@ -1546,14 +1546,19 @@ mod tests {
     /// #11213 item 3(a): opening a production replica against a
     /// remote that cannot be reached fails with a backend error, not
     /// a panic — the connector's failure shape at the seam. The URL
-    /// names the reserved `.invalid` TLD, so no real shard is touched.
+    /// is a closed loopback port, so no real shard is touched and
+    /// the refusal is immediate in any environment: a reserved
+    /// `.invalid` name instead left name resolution unbounded in
+    /// sandboxed runners, and the open never returned inside a
+    /// 420-second test window (lane 1811-B-KN staged run
+    /// 47139272294: COMPILE_EXIT=0, TWO_TEST_EXIT=124).
     #[cfg(feature = "replica-sync")]
     #[test]
     fn replica_sync_open_refuses_an_unreachable_remote() {
         let target = ReplicaTarget {
             tier: Tier::Public,
             database: "public_all_0".to_string(),
-            remote_url: "https://public_all_0.invalid".to_string(),
+            remote_url: "http://127.0.0.1:1".to_string(),
             local_path: std::env::temp_dir()
                 .join(format!("atlas-replica-sync-{}-x.db", std::process::id())),
         };
