@@ -808,3 +808,44 @@ test("a backend outside the vocabulary is refused before any row exists", async 
   assert.equal(res.body.error, "invalid_body");
   assert.equal(tenantRow(db), undefined);
 });
+
+// #15538: with the D1 provisioning bindings set and no injected
+// provider, TenantOpsDO builds the Cloudflare D1 provider itself. A
+// create whose response is lost (the database exists, the answer is a
+// 502) ends in adoption through the exact-name lookup, never a second
+// database.
+test("the D1 bindings build the Cloudflare provider; a lost create is adopted (#15538)", async () => {
+  const db = freshTenancyDb();
+  seedBinding(db);
+  const account = "0123456789abcdef0123456789abcdef";
+  const created: { uuid: string; name: string }[] = [];
+  const calls: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    calls.push(method);
+    if (method === "POST") {
+      const { name } = JSON.parse(String(init?.body)) as { name: string };
+      created.push({ uuid: "11111111-2222-3333-4444-555555555555", name });
+      return new Response("bad gateway", { status: 502 });
+    }
+    const q = new URL(String(input)).searchParams.get("name") ?? "";
+    return new Response(JSON.stringify({ success: true, result: created.filter((d) => d.name.includes(q)) }), {
+      status: 200,
+    });
+  }) as typeof fetch;
+  try {
+    const ops = makeOps(db, {
+      D1_PROVISIONING_ACCOUNT_ID: account,
+      D1_PROVISIONING_API_TOKEN: "test-token",
+    });
+    await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "us", backend: "d1", at: T0 });
+    const res = await post(ops, "/v1/tenant/provision", PLATFORM);
+    assert.equal(res.body.state, "db_ready");
+    assert.equal(res.body.database_id, "11111111-2222-3333-4444-555555555555");
+    assert.equal(created.length, 1, "one database, adopted after the lost answer");
+    assert.deepEqual(calls, ["GET", "POST", "GET"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
