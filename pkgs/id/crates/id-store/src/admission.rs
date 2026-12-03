@@ -1684,7 +1684,7 @@ impl FileOperationLedger {
         }
     }
 
-    fn read_failed(&self, error: &dyn std::fmt::Display) -> ! {
+    fn read_failed(&self, error: &dyn fmt::Display) -> ! {
         ledger_fail_closed(format!(
             "cannot read ledger record at {}: {error}",
             self.path.display()
