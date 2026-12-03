@@ -14,6 +14,8 @@
 // The server persists nothing here: a turn is a pure function of the
 // registered readers' current reads.
 
+import { esc } from "./esc.ts";
+
 export interface AskCitation {
   ref: string;
   title: string;
@@ -234,14 +236,6 @@ export class AskService {
       })),
     };
   }
-}
-
-function esc(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }
 
 /** The /ask page: a form plus, when a turn was run server-side, its

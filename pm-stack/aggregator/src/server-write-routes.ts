@@ -29,7 +29,7 @@ import { createAccessAuthorEnforcer, enforceAccessAuthor } from "./access-identi
 import { enforceIdpWriteRole } from "./idp-identity.ts";
 import { identityMappingAuditEvent, validateIdentityMapping } from "./identity-registry.ts";
 import { authorizeWithBreakGlassToken, presentedBreakGlassToken } from "./break-glass.ts";
-import { RULING_CLASS_ID, validateRulingInput } from "./conflict-rulings.ts";
+import { isRulingClassId, validateRulingInput } from "./conflict-rulings.ts";
 import { STACK_TOKEN_TTL_SECONDS, mintStackToken, type StackTokenRole } from "./stack-token.ts";
 import { resolveBwsSecretLookup } from "./secrets.ts";
 import { readJsonBody } from "./request-body.ts";
@@ -448,7 +448,7 @@ export async function handleWriteRoutes(
     if (!idp.ok) return json({ error: idp.error }, idp.status);
     try {
       const body = (await readJsonBody(req)) as { classId?: unknown };
-      if (body.classId !== RULING_CLASS_ID) return json({ error: "classId required" }, 400);
+      if (!isRulingClassId(body.classId)) return json({ error: "classId required" }, 400);
       const access = await enforceAccessAuthor(req, { kind: "drew", id: "drew", label: "Drew" });
       if (!access.ok) return json({ error: access.error }, access.status);
       const revoked = await conflictRulingsStore.revoke(body.classId);
