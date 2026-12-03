@@ -125,8 +125,8 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     expect(first.sent("join")[0]?.expected_module_hash).toBe("ab".repeat(32));
 
     // Rejoin. The click retires socket 1, creates socket 2; socket 1's
-    // close event lands afterwards, asynchronously. Unknown capabilities
-    // require a fresh explicit choice for each user initiated connection.
+    // close event lands afterwards, asynchronously. A verified release
+    // requires a fresh explicit choice for each user initiated connection.
     q<HTMLButtonElement>("[data-world-join]").click();
     expect(FakeSocket.all).toHaveLength(1);
     await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));

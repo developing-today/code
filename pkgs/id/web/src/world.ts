@@ -987,6 +987,8 @@ function initWorld(): void {
       return;
     }
     const world = selectedWorld();
+    pendingRelease = null;
+    if (connectOnceButton) connectOnceButton.disabled = true;
     setStatus("Verifying the current world release…");
     let release: VerifiedWorldRelease;
     try {
