@@ -27,6 +27,7 @@ SWITCH_STATUS=0
 SWITCH_CHANGES_GENERATION=yes
 ROLLBACK_STATUS=0
 FAILED_HEALTH_UNIT=
+INACTIVE_HEALTH_UNIT=
 CURRENT_SYSTEM=/nix/store/old-system
 OLD_SYSTEM=/nix/store/old-system
 
@@ -123,7 +124,8 @@ nixos-rebuild() {
 systemctl() {
   [[ $1 == is-active && $2 == --quiet ]] || return 2
   CALLS+=("health:$3")
-  [[ -z $FAILED_HEALTH_UNIT || $3 != "$FAILED_HEALTH_UNIT" ]]
+  [[ -z $FAILED_HEALTH_UNIT || $3 != "$FAILED_HEALTH_UNIT" ]] &&
+    [[ -z $INACTIVE_HEALTH_UNIT || $3 != "$INACTIVE_HEALTH_UNIT" ]]
 }
 
 reset_case() {
@@ -140,6 +142,7 @@ reset_case() {
   SWITCH_CHANGES_GENERATION=yes
   ROLLBACK_STATUS=0
   FAILED_HEALTH_UNIT=
+  INACTIVE_HEALTH_UNIT=
   CURRENT_SYSTEM=/nix/store/old-system
 }
 
@@ -230,6 +233,13 @@ has_call build && has_call dry-activate && has_call switch || fail 'healthy run 
 for ref in "${FLAKE_REFS[@]}"; do [[ $ref == "github:developing-today/code/$LOCKED_REV#amd" ]] || fail 'the run changed flake revisions between gates'; done
 has_call 'health:nix-daemon.service' && has_call 'health:dhcpcd.service' && has_call 'health:tailscaled.service' || fail 'healthy run skipped critical service probes'
 echo 'PASS: healthy build/check/switch passes critical service probes'
+
+reset_case
+INACTIVE_HEALTH_UNIT=user@1000.service
+agent_rebuild_run github:developing-today/code/main || fail 'an inactive non-lingering user manager should not fail system health'
+[[ $CURRENT_SYSTEM == /nix/store/new-system ]] || fail 'an inactive user manager rolled back the healthy system generation'
+! has_call 'health:user@1000.service' || fail 'the optional non-lingering user manager was probed as a required system service'
+echo 'PASS: optional user manager inactivity does not roll back a healthy system'
 
 reset_case
 FAILED_HEALTH_UNIT=dhcpcd.service
