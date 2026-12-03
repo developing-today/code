@@ -735,7 +735,11 @@ impl loadgen::Target<SustainedSession> for SustainedTarget {
             let (journal, recovered) =
                 FileJournal::open_with_ack_mode(&path, "bench-hot-world", ack_mode)
                     .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-            if !recovered.is_empty() {
+            // A fresh journal holds only its `Created` header.
+            if !recovered
+                .iter()
+                .all(|entry| matches!(entry, JournalEntry::Created { .. }))
+            {
                 return Err(loadgen::OpError::Failed(
                     "hot_world_sustained: journal was not fresh".to_owned(),
                 ));
