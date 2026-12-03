@@ -272,8 +272,9 @@ mod tests {
             None
         );
 
-        // Another route's answer is not a read.
-        let (base, _) = stub(encode_response(&LoginResponse::OpaqueRegistered).unwrap());
+        // A body shaped for another route is not a read.
+        let (base, _) =
+            stub(encode_response(&LoginResponse::OpaqueRegistrationResponse(vec![1])).unwrap());
         assert!(
             read_binding(&args(&base, Some("alice"), None))
                 .await
