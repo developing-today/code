@@ -224,6 +224,16 @@ def plan_actions(record, prior_sessions):
             actions.append({"session_id": sid, "kind": "observed", "task_id": None})
             continue
         prior = prior_sessions.get(sid) or {}
+        last_round = prior.get("last_round")
+        if (
+            isinstance(round_no, int)
+            and isinstance(last_round, int)
+            and round_no <= last_round
+        ):
+            # A replay of the same or an older confirmed record is
+            # not the next stall. In particular, it must not turn a
+            # delivered nudge into an immediate escalation.
+            continue
         sent = prior.get("nudges_sent")
         sent = sent if isinstance(sent, int) else 0
         if prior.get("escalated"):
