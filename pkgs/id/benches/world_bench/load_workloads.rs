@@ -1,0 +1,735 @@
+//! Loadgen-core workloads for the world bench harness (#5891):
+//! `journal_append_fsync`, `checkpoint_compaction`, `guest_replay`,
+//! `session_fanout`, and `hot_world_sustained` (#18847, cliff 1).
+//!
+//! Split from `world_bench.rs` for the production-line guard
+//! (#19013, slice S5), following the same pattern as
+//! `world_bench/stress.rs` (#13057). Each workload is a loadgen
+//! target implemented as direct core calls on the `InProcess`
+//! surface; the bench driver in the parent module calls the
+//! `bench_*` entry points below. Shared harness helpers (event
+//! constructors, the counting guest, the seed, histogram helpers)
+//! stay in the parent and are reached through `super::`.
+
+use super::*;
+
+/// The `journal_append_fsync` workload on the loadgen core (#5891
+/// step 1): one actor, a single-family journal-append mix, the
+/// `InProcess` surface as direct `FileJournal` calls.
+struct AppendTarget {
+    dir: PathBuf,
+    rep: usize,
+}
+
+struct AppendSession {
+    journal: FileJournal,
+    seq: u64,
+}
+
+impl loadgen::Target<AppendSession> for AppendTarget {
+    fn connect(
+        &mut self,
+        _seed: u64,
+        _actor: &loadgen::Actor,
+    ) -> Result<AppendSession, loadgen::OpError> {
+        let path = self.dir.join(format!("append-{}.jsonl", self.rep));
+        self.rep += 1;
+        let (journal, _) = FileJournal::open(&path, "bench-append")
+            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+        Ok(AppendSession { journal, seq: 0 })
+    }
+
+    fn execute(
+        &mut self,
+        session: &mut AppendSession,
+        op: loadgen::OpKind,
+        _payload: &[u8],
+    ) -> Result<Duration, loadgen::OpError> {
+        match op {
+            loadgen::OpKind::JournalAppend => {
+                session.seq += 1;
+                let start = Instant::now();
+                session
+                    .journal
+                    .append(&JournalEntry::Committed {
+                        event: chat_event(session.seq, "benchmark chat payload"),
+                    })
+                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+                Ok(start.elapsed())
+            }
+            other => Err(loadgen::OpError::Unsupported(other)),
+        }
+    }
+
+    fn disconnect(&mut self, session: AppendSession) -> Result<(), loadgen::OpError> {
+        black_box(session.journal);
+        Ok(())
+    }
+}
+
+pub fn bench_journal_append(dir: &PathBuf, entries: u64, reps: usize) -> Result<Vec<f64>> {
+    let mut target = AppendTarget {
+        dir: dir.clone(),
+        rep: 0,
+    };
+    let mut samples = Vec::new();
+    for _ in 0..reps {
+        let summary = loadgen::run(
+            &mut target,
+            &loadgen::RunSpec {
+                seed: BENCH_SEED,
+                workload: loadgen::Workload {
+                    name: "journal_append_fsync".to_owned(),
+                    mix: loadgen::MixTable::single(loadgen::OpKind::JournalAppend),
+                    ops_per_actor: entries,
+                    warm_up_ops: 0,
+                    payload_bytes: 0,
+                },
+                profile: loadgen::Profile::honest("bench"),
+                scale: "S0".to_owned(),
+                surface: loadgen::Surface::InProcess,
+                actors: 1,
+            },
+        )
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let stats = summary.stats(loadgen::OpKind::JournalAppend);
+        samples.push(stats.total().as_secs_f64() * 1e6 / entries as f64);
+    }
+    Ok(samples)
+}
+
+/// The `checkpoint_compaction` workload on the loadgen core: the
+/// journal fill is session setup (untimed, as before); the measured
+/// operation is the single compaction.
+struct CompactTarget {
+    dir: PathBuf,
+    entries: u64,
+    rep: usize,
+}
+
+struct CompactSession {
+    journal: FileJournal,
+    compacted: Vec<JournalEntry>,
+}
+
+impl loadgen::Target<CompactSession> for CompactTarget {
+    fn connect(
+        &mut self,
+        _seed: u64,
+        _actor: &loadgen::Actor,
+    ) -> Result<CompactSession, loadgen::OpError> {
+        let path = self.dir.join(format!("compact-{}.jsonl", self.rep));
+        self.rep += 1;
+        let (mut journal, _) = FileJournal::open(&path, "bench-compact")
+            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+        for seq in 1..=self.entries {
+            journal
+                .append(&JournalEntry::Committed {
+                    event: chat_event(seq, "benchmark chat payload"),
+                })
+                .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+        }
+        // The set a real compaction writes: header + participants +
+        // checkpoint, far smaller than the journal it replaces. 64
+        // stand-in entries keep the payload honest without building
+        // a full checkpoint state here.
+        let compacted: Vec<JournalEntry> = (1..=64)
+            .map(|seq| JournalEntry::Committed {
+                event: chat_event(seq, "checkpoint stand-in payload"),
+            })
+            .collect();
+        Ok(CompactSession { journal, compacted })
+    }
+
+    fn execute(
+        &mut self,
+        session: &mut CompactSession,
+        op: loadgen::OpKind,
+        _payload: &[u8],
+    ) -> Result<Duration, loadgen::OpError> {
+        match op {
+            loadgen::OpKind::JournalCompact => {
+                let start = Instant::now();
+                session
+                    .journal
+                    .compact(&session.compacted)
+                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+                Ok(start.elapsed())
+            }
+            other => Err(loadgen::OpError::Unsupported(other)),
+        }
+    }
+
+    fn disconnect(&mut self, session: CompactSession) -> Result<(), loadgen::OpError> {
+        black_box(session.journal);
+        Ok(())
+    }
+}
+
+pub fn bench_compaction(dir: &PathBuf, entries: u64, reps: usize) -> Result<Vec<f64>> {
+    let mut target = CompactTarget {
+        dir: dir.clone(),
+        entries,
+        rep: 0,
+    };
+    let mut samples = Vec::new();
+    for _ in 0..reps {
+        let summary = loadgen::run(
+            &mut target,
+            &loadgen::RunSpec {
+                seed: BENCH_SEED,
+                workload: loadgen::Workload {
+                    name: "checkpoint_compaction".to_owned(),
+                    mix: loadgen::MixTable::single(loadgen::OpKind::JournalCompact),
+                    ops_per_actor: 1,
+                    warm_up_ops: 0,
+                    payload_bytes: 0,
+                },
+                profile: loadgen::Profile::honest("bench"),
+                scale: "S0".to_owned(),
+                surface: loadgen::Surface::InProcess,
+                actors: 1,
+            },
+        )
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let stats = summary.stats(loadgen::OpKind::JournalCompact);
+        samples.push(stats.total().as_secs_f64() * 1e6);
+    }
+    Ok(samples)
+}
+
+/// The `guest_replay` workload on the loadgen core: building the
+/// journal is session setup; the measured operation is one
+/// restore + replay of the whole journal (a journal read).
+struct ReplayTarget {
+    events: u64,
+}
+
+struct ReplaySession {
+    journal: Vec<JournalEntry>,
+    events: u64,
+}
+
+impl loadgen::Target<ReplaySession> for ReplayTarget {
+    fn connect(
+        &mut self,
+        _seed: u64,
+        _actor: &loadgen::Actor,
+    ) -> Result<ReplaySession, loadgen::OpError> {
+        // Build the journal once: world created, one participant
+        // issued, then N committed input events — the committed
+        // kind restore() actually puts in the replay list after a
+        // restart. (Committed chat is applied to core state
+        // directly and never replayed, which is how the slice-2
+        // baseline came to measure an empty guest pass; #1403.)
+        let mut core = WorldCore::new("bench-replay", WorldLimits::default())
+            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+        let (participant, _token) = core
+            .issue_capability(
+                "bench",
+                WorldScopes::GUEST,
+                CapabilityBounds {
+                    expires_at: None,
+                    uses: None,
+                },
+            )
+            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+        let mut journal: Vec<JournalEntry> = vec![JournalEntry::Created {
+            world_id: "bench-replay".to_owned(),
+            version: 1,
+        }];
+        // Rebuild the Issued entry from the minted participant via
+        // restore's own expectations: committed events only need a
+        // participant id that exists, and restore validates the
+        // header + ordering + each event kind against the
+        // participant's scopes, so the participant is issued the
+        // guest set (JOIN|CHAT|INPUT): an INPUT-less Issued entry
+        // makes restore refuse the first committed input event
+        // (#8316). Issue the capability in the restored core's
+        // place by using participant 1 events after an Issued entry
+        // we construct from the scratch participant's public fields.
+        journal.push(JournalEntry::Issued {
+            participant,
+            digest: "0".repeat(64),
+            scopes: WorldScopes::GUEST.bits(),
+            parent: None,
+            expires_at: None,
+            uses: None,
+            used: 0,
+            subject: None,
+            issued_at: None,
+        });
+        for seq in 1..=self.events {
+            journal.push(JournalEntry::Committed {
+                event: input_event(seq, "replay me"),
+            });
+        }
+        Ok(ReplaySession {
+            journal,
+            events: self.events,
+        })
+    }
+
+    fn execute(
+        &mut self,
+        session: &mut ReplaySession,
+        op: loadgen::OpKind,
+        _payload: &[u8],
+    ) -> Result<Duration, loadgen::OpError> {
+        match op {
+            loadgen::OpKind::JournalRead => {
+                let start = Instant::now();
+                let restored = WorldCore::restore(
+                    "bench-replay",
+                    WorldLimits::default(),
+                    session.journal.clone(),
+                )
+                .map_err(|e| loadgen::OpError::Failed(format!("restore: {e:#}")))?;
+                let mut guest = CountingProgram::default();
+                for event in &restored.replay {
+                    guest
+                        .update(event)
+                        .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+                }
+                // The guest must have seen every committed event: an
+                // empty or short replay is a harness bug (#1403
+                // shipped a baseline whose guest saw zero events),
+                // never a timing to record.
+                if guest.seen != session.events {
+                    return Err(loadgen::OpError::Failed(format!(
+                        "guest replay saw {} of {} committed events",
+                        guest.seen, session.events
+                    )));
+                }
+                let elapsed = start.elapsed();
+                black_box(guest.seen);
+                black_box(restored.replay.len());
+                Ok(elapsed)
+            }
+            other => Err(loadgen::OpError::Unsupported(other)),
+        }
+    }
+
+    fn disconnect(&mut self, _session: ReplaySession) -> Result<(), loadgen::OpError> {
+        Ok(())
+    }
+}
+
+pub fn bench_guest_replay(events: u64, reps: usize) -> Result<Vec<f64>> {
+    let mut target = ReplayTarget { events };
+    let mut samples = Vec::new();
+    for _ in 0..reps {
+        let summary = loadgen::run(
+            &mut target,
+            &loadgen::RunSpec {
+                seed: BENCH_SEED,
+                workload: loadgen::Workload {
+                    name: "guest_replay".to_owned(),
+                    mix: loadgen::MixTable::single(loadgen::OpKind::JournalRead),
+                    ops_per_actor: 1,
+                    warm_up_ops: 0,
+                    payload_bytes: 0,
+                },
+                profile: loadgen::Profile::honest("bench"),
+                scale: "S0".to_owned(),
+                surface: loadgen::Surface::InProcess,
+                actors: 1,
+            },
+        )
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let stats = summary.stats(loadgen::OpKind::JournalRead);
+        samples.push(stats.total().as_secs_f64() * 1e6 / events as f64);
+    }
+    Ok(samples)
+}
+
+/// The `session_fanout` workload on the loadgen core: session setup
+/// spawns the world and subscribes every client; the measured
+/// operation is one chat round delivered to all of them (a sync
+/// round).
+struct FanoutTarget {
+    runtime: tokio::runtime::Runtime,
+    clients: usize,
+}
+
+struct FanoutSession {
+    handle: WorldHandle,
+    tokens: Vec<JoinCapability>,
+    receivers: Vec<tokio::sync::broadcast::Receiver<WorldEvent>>,
+    round: u64,
+}
+
+impl loadgen::Target<FanoutSession> for FanoutTarget {
+    fn connect(
+        &mut self,
+        _seed: u64,
+        _actor: &loadgen::Actor,
+    ) -> Result<FanoutSession, loadgen::OpError> {
+        // WorldHandle::spawn starts the world's task on the runtime,
+        // so session setup runs inside block_on, as the pre-core
+        // bench did for the whole workload.
+        let clients = self.clients;
+        self.runtime.block_on(async move {
+            let mut core = WorldCore::new("bench-fanout", WorldLimits::default())
+                .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+            // Rotate across several senders: the per-participant chat
+            // rate limit (50 messages / 10 s window) would otherwise
+            // refuse the full-size workload (100 rounds from one sender)
+            // partway through. Four senders x 25 rounds stay under the
+            // burst cap while measuring the same delivery path.
+            let mut tokens = Vec::new();
+            for sender in ["bench-0", "bench-1", "bench-2", "bench-3"] {
+                let (_participant, token) = core
+                    .issue_capability(
+                        sender,
+                        WorldScopes::JOIN.union(WorldScopes::CHAT),
+                        CapabilityBounds {
+                            expires_at: None,
+                            uses: None,
+                        },
+                    )
+                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+                tokens.push(token);
+            }
+            let handle = WorldHandle::spawn(core);
+            let receivers: Vec<_> = (0..clients).map(|_| handle.subscribe()).collect();
+            Ok(FanoutSession {
+                handle,
+                tokens,
+                receivers,
+                round: 0,
+            })
+        })
+    }
+
+    fn execute(
+        &mut self,
+        session: &mut FanoutSession,
+        op: loadgen::OpKind,
+        _payload: &[u8],
+    ) -> Result<Duration, loadgen::OpError> {
+        match op {
+            loadgen::OpKind::WorldSync => {
+                let round = session.round;
+                session.round += 1;
+                let start = Instant::now();
+                self.runtime.block_on(async {
+                    let token = session.tokens[(round as usize) % session.tokens.len()].clone();
+                    session
+                        .handle
+                        .chat(token, format!("fanout {round}"))
+                        .await
+                        .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+                    for receiver in &mut session.receivers {
+                        let event = receiver
+                            .recv()
+                            .await
+                            .map_err(|e| loadgen::OpError::Failed(format!("fanout recv: {e}")))?;
+                        black_box(event.sequence);
+                    }
+                    Ok::<(), loadgen::OpError>(())
+                })?;
+                Ok(start.elapsed())
+            }
+            other => Err(loadgen::OpError::Unsupported(other)),
+        }
+    }
+
+    fn disconnect(&mut self, _session: FanoutSession) -> Result<(), loadgen::OpError> {
+        Ok(())
+    }
+}
+
+pub fn bench_fanout(clients: usize, rounds: u64, reps: usize) -> Result<Vec<f64>> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut target = FanoutTarget { runtime, clients };
+    let mut samples = Vec::new();
+    for _ in 0..reps {
+        let summary = loadgen::run(
+            &mut target,
+            &loadgen::RunSpec {
+                seed: BENCH_SEED,
+                workload: loadgen::Workload {
+                    name: "session_fanout".to_owned(),
+                    mix: loadgen::MixTable::single(loadgen::OpKind::WorldSync),
+                    ops_per_actor: rounds,
+                    warm_up_ops: 0,
+                    payload_bytes: 0,
+                },
+                profile: loadgen::Profile::honest("bench"),
+                scale: "S0".to_owned(),
+                surface: loadgen::Surface::InProcess,
+                actors: 1,
+            },
+        )
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let stats = summary.stats(loadgen::OpKind::WorldSync);
+        samples.push(stats.total().as_secs_f64() * 1e6 / (rounds * clients as u64) as f64);
+    }
+    Ok(samples)
+}
+
+/// Sizes for the `hot_world_sustained` workload (#18847, cliff 1).
+/// The full size is one point of the chapter's 64 / 128 / 256 member
+/// sweep; the sweep itself is measurement runs of this workload at
+/// `ID_BENCH_HWS_MEMBERS` = 64, 128, 256, not separate code.
+struct HotWorldSustainedConfig {
+    members: usize,
+    senders: usize,
+    inputs_per_second: usize,
+    duration_secs: u64,
+}
+
+impl HotWorldSustainedConfig {
+    fn full() -> Self {
+        Self {
+            members: mw_env("ID_BENCH_HWS_MEMBERS", 64),
+            senders: mw_env("ID_BENCH_HWS_SENDERS", 8),
+            inputs_per_second: mw_env("ID_BENCH_HWS_INPUTS_PER_SECOND", 20),
+            duration_secs: mw_env("ID_BENCH_HWS_DURATION_SECS", 30) as u64,
+        }
+    }
+
+    fn quick() -> Self {
+        Self {
+            members: 4,
+            senders: 4,
+            inputs_per_second: 20,
+            duration_secs: 1,
+        }
+    }
+
+    fn requested_inputs(&self) -> u64 {
+        self.inputs_per_second as u64 * self.duration_secs
+    }
+}
+
+/// FNV-1a over one event, extending a running stream hash. The stream
+/// hash is the cliff-1 oracle's per-member state: two members with the
+/// same hash received the same events in the same order.
+fn sustained_stream_hash(mut hash: u64, event: &WorldEvent) -> u64 {
+    fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+    hash = fnv1a(hash, &event.sequence.to_le_bytes());
+    hash = fnv1a(hash, &event.participant_id.to_le_bytes());
+    if let Ok(bytes) = serde_json::to_vec(&event.kind) {
+        hash = fnv1a(hash, &bytes);
+    }
+    hash
+}
+
+const SUSTAINED_HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// What the `hot_world_sustained` target learned from its one session,
+/// read back by the bench driver after the run: the world's own
+/// journal-append histogram (the batched append path's cost over the
+/// sustained stream) and the per-member stream hashes.
+struct SustainedOutcome {
+    journal_append_latency: id::world::HistogramSnapshot,
+    member_hashes: Vec<u64>,
+    acked_hash: u64,
+}
+
+/// The `hot_world_sustained` workload on the loadgen core: session
+/// setup spawns one world, issues chat capabilities to the rotating
+/// senders, and subscribes every member; the measured operation is
+/// one sustained input delivered to all members.
+struct SustainedTarget {
+    runtime: tokio::runtime::Runtime,
+    members: usize,
+    senders: usize,
+    interval: Duration,
+    outcome: Option<SustainedOutcome>,
+}
+
+struct SustainedSession {
+    handle: WorldHandle,
+    tokens: Vec<JoinCapability>,
+    receivers: Vec<tokio::sync::broadcast::Receiver<WorldEvent>>,
+    member_hashes: Vec<u64>,
+    acked_hash: u64,
+    input: u64,
+    next_slot: Instant,
+}
+
+impl loadgen::Target<SustainedSession> for SustainedTarget {
+    fn connect(
+        &mut self,
+        _seed: u64,
+        _actor: &loadgen::Actor,
+    ) -> Result<SustainedSession, loadgen::OpError> {
+        let members = self.members;
+        let senders = self.senders;
+        self.runtime.block_on(async move {
+            let mut core = WorldCore::new("bench-hot-world", WorldLimits::default())
+                .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+            // Rotate inputs across the senders: the per-participant
+            // chat rate limit (50 messages / 10 s window) would
+            // otherwise refuse a sustained stream from one sender
+            // partway through. The rotation is sized so the default
+            // rate keeps every sender under the cap; the sender count
+            // is recorded in the profile line.
+            let mut tokens = Vec::new();
+            for sender in 0..senders {
+                let sender_name = format!("bench-hws-{sender}");
+                let (_participant, token) = core
+                    .issue_capability(
+                        &sender_name,
+                        WorldScopes::JOIN.union(WorldScopes::CHAT),
+                        CapabilityBounds {
+                            expires_at: None,
+                            uses: None,
+                        },
+                    )
+                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+                tokens.push(token);
+            }
+            let handle = WorldHandle::spawn(core);
+            let receivers: Vec<_> = (0..members).map(|_| handle.subscribe()).collect();
+            Ok(SustainedSession {
+                handle,
+                tokens,
+                member_hashes: vec![SUSTAINED_HASH_SEED; members],
+                receivers,
+                acked_hash: SUSTAINED_HASH_SEED,
+                input: 0,
+                next_slot: Instant::now(),
+            })
+        })
+    }
+
+    fn execute(
+        &mut self,
+        session: &mut SustainedSession,
+        op: loadgen::OpKind,
+        _payload: &[u8],
+    ) -> Result<Duration, loadgen::OpError> {
+        match op {
+            loadgen::OpKind::WorldSync => {
+                // Target-side pacing (see the header note): sleep to
+                // the next input slot, then measure only the send and
+                // its delivery to every member.
+                let now = Instant::now();
+                if session.next_slot > now {
+                    std::thread::sleep(session.next_slot - now);
+                }
+                let input = session.input;
+                session.input += 1;
+                let start = Instant::now();
+                let result = self.runtime.block_on(async {
+                    let token =
+                        session.tokens[(input as usize) % session.tokens.len()].clone();
+                    let event = session
+                        .handle
+                        .chat(token, format!("sustained {input}"))
+                        .await
+                        .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+                    session.acked_hash = sustained_stream_hash(session.acked_hash, &event);
+                    for (member, receiver) in session.receivers.iter_mut().enumerate() {
+                        let delivered = receiver.recv().await.map_err(|e| {
+                            loadgen::OpError::Failed(format!("sustained recv: {e}"))
+                        })?;
+                        session.member_hashes[member] =
+                            sustained_stream_hash(session.member_hashes[member], &delivered);
+                    }
+                    Ok::<(), loadgen::OpError>(())
+                });
+                session.next_slot = (start + self.interval).max(Instant::now());
+                result?;
+                Ok(start.elapsed())
+            }
+            other => Err(loadgen::OpError::Unsupported(other)),
+        }
+    }
+
+    fn disconnect(&mut self, session: SustainedSession) -> Result<(), loadgen::OpError> {
+        let metrics = self
+            .runtime
+            .block_on(async { session.handle.metrics().await })
+            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+        self.outcome = Some(SustainedOutcome {
+            journal_append_latency: metrics.journal_append_latency,
+            member_hashes: session.member_hashes,
+            acked_hash: session.acked_hash,
+        });
+        Ok(())
+    }
+}
+
+pub fn bench_hot_world_sustained(quick: bool) -> Result<()> {
+    let config = if quick {
+        HotWorldSustainedConfig::quick()
+    } else {
+        HotWorldSustainedConfig::full()
+    };
+    let requested = config.requested_inputs();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut target = SustainedTarget {
+        runtime,
+        members: config.members,
+        senders: config.senders,
+        interval: Duration::from_secs_f64(1.0 / config.inputs_per_second as f64),
+        outcome: None,
+    };
+    let run_started = Instant::now();
+    let summary = loadgen::run(
+        &mut target,
+        &loadgen::RunSpec {
+            seed: BENCH_SEED,
+            workload: loadgen::Workload {
+                name: "hot_world_sustained".to_owned(),
+                mix: loadgen::MixTable::single(loadgen::OpKind::WorldSync),
+                ops_per_actor: requested,
+                warm_up_ops: 0,
+                payload_bytes: 0,
+            },
+            profile: loadgen::Profile::honest("bench"),
+            scale: "S0".to_owned(),
+            surface: loadgen::Surface::InProcess,
+            actors: 1,
+        },
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let wall_secs = run_started.elapsed().as_secs_f64();
+    let stats = summary.stats(loadgen::OpKind::WorldSync);
+    let outcome = target
+        .outcome
+        .context("hot_world_sustained target produced no outcome")?;
+    let hash_equal = outcome
+        .member_hashes
+        .iter()
+        .all(|hash| *hash == outcome.acked_hash);
+    let journal = &outcome.journal_append_latency;
+    println!(
+        "profile hot_world_sustained members={} senders={} inputs={} fanout_p50_us={} fanout_p95_us={} fanout_p99_us={} journal_appends={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} appends_per_sec={:.1} requested={} attained={} errors={} hash_equal={}",
+        config.members,
+        config.senders,
+        stats.count,
+        stats.percentile_us(500).unwrap_or(0),
+        stats.percentile_us(950).unwrap_or(0),
+        stats.percentile_us(990).unwrap_or(0),
+        journal.count,
+        histogram_percentile_field(journal, 0.50),
+        histogram_percentile_field(journal, 0.95),
+        histogram_percentile_field(journal, 0.99),
+        journal.count as f64 / wall_secs,
+        requested,
+        stats.count,
+        summary.errors,
+        hash_equal,
+    );
+    ensure!(
+        hash_equal,
+        "hot_world_sustained: member event streams diverged from the acknowledged stream"
+    );
+    Ok(())
+}
