@@ -88,6 +88,7 @@ pub mod opencode_sweep;
 pub mod owner_inventory;
 pub mod pm_leg;
 pub mod query_embed;
+pub mod query_embed_fill;
 pub mod queue_leg;
 pub mod remediation;
 pub mod repo_docs;
