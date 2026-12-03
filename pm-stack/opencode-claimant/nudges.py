@@ -6,9 +6,8 @@ verdicts, one stall nudge then escalation"). babysitter.py (#1338)
 classifies; it deliberately drives nothing. This module consumes a
 round record's CONFIRMED stalls and acts on them:
 
-- a bound session in a confirmed stall gets a nudge - a prompt
-  injected through the claimant's verified delivery transport -
-  at most MAX_NUDGES times per stall episode;
+- a bound session in a confirmed stall gets one nudge - a prompt
+  injected through the claimant's verified delivery transport;
 - a bound terminal error is recorded as a one-shot retry action; the
   claimant's supervision step performs the delete + compare-clear,
   and the next fire relaunches through the task's route;
@@ -61,8 +60,8 @@ Delivery discipline, matching the claimant's house style:
 - a nudge counts only when the injected sender confirms delivery
   (claimant._send_prompt: a server read-back proving the prompt
   landed — a 2xx POST alone confirms nothing, #16992). A failed send consumes no budget and retries
-  next round - a nudge that never arrived must not burn one of
-  the session's two;
+  next round - a nudge that never arrived must not burn the
+  episode's single nudge;
 - escalation is the note: when the note post fails, the episode
   is not marked escalated and the escalation retries next round.
   When the binding carries no addressable issue (no repo/issue
@@ -83,8 +82,9 @@ import json
 import os
 from pathlib import Path
 
-# #1338's nudge budget: "Nudge at most twice ... then escalate."
-MAX_NUDGES = 2
+# #1187 acceptance criterion 3: one delivered nudge, then escalate
+# on the next confirmed stalled round.
+MAX_NUDGES = 1
 
 # #1656 AC4: the per-round budget for queue-class interventions
 # (nudges + escalations on queue-bound sessions). Planned queue
@@ -224,6 +224,16 @@ def plan_actions(record, prior_sessions):
             actions.append({"session_id": sid, "kind": "observed", "task_id": None})
             continue
         prior = prior_sessions.get(sid) or {}
+        last_round = prior.get("last_round")
+        if (
+            isinstance(round_no, int)
+            and isinstance(last_round, int)
+            and round_no <= last_round
+        ):
+            # A replay of the same or an older confirmed record is
+            # not the next stall. In particular, it must not turn a
+            # delivered nudge into an immediate escalation.
+            continue
         sent = prior.get("nudges_sent")
         sent = sent if isinstance(sent, int) else 0
         if prior.get("escalated"):
