@@ -101,7 +101,7 @@ fn write_shard(dir: &Path, name: &str, chunks: &[(i64, Vec<f32>)], model: &str) 
     for (id, vec) in chunks {
         con.execute(
             "INSERT INTO chunks VALUES (?, ?, 0, 't', ?, 'personal')",
-            rusqlite::params![id, format!("h{id}")],
+            rusqlite::params![id, format!("m{id}"), format!("h{id}")],
         )
         .expect("chunk");
         let blob: Vec<u8> = vec.iter().flat_map(|x| x.to_le_bytes()).collect();
