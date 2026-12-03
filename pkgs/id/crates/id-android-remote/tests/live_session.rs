@@ -88,7 +88,8 @@ async fn client_joins_live_world_and_receives_shell_contract_view() {
         "the host view has a non-empty text projection"
     );
     client_endpoint.close().await;
-    host.close().await;
+    // The router owns the host endpoint and closes it on shutdown;
+    // closing the endpoint first makes shutdown report an error.
     router.shutdown().await.unwrap();
 }
 
@@ -202,6 +203,7 @@ async fn translated_drag_and_tap_reach_the_live_host() {
         "the drag plays nothing and the tap plays the centre cell"
     );
     client_endpoint.close().await;
-    host.close().await;
+    // The router owns the host endpoint and closes it on shutdown;
+    // closing the endpoint first makes shutdown report an error.
     router.shutdown().await.unwrap();
 }
