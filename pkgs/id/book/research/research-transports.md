@@ -1,16 +1,16 @@
 # What an outside agent can reach: REST, WebSocket, GraphQL and the long tail of transports
 
-_Track E of the ID research fan-out ([#18437](https://github.com/developing-today/code/issues/18437)), written 2026-12-02 against `main` at `222aabceb2`. The commissioning prompt is [`doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md). Code observations name files under `pkgs/id/` and were read at that revision; nothing here was built or run. Where a statement is an inference rather than a reading, it says so._
+_Track E of the ID research fan-out ([#18437](https://github.com/developing-today/code/issues/18437)), written 2026-12-02 against `main` at `222aabceb2`. The commissioning prompt is [`doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md`](https://github.com/developing-today/code/blob/main/doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md). The audit's code observations name files under `pkgs/id/` read at that revision; the dated updates below carry later measurements. Where a statement is an inference rather than a reading, it says so._
 
 ## The answer first
 
-ID has one world-session protocol, and it really is independent of the wire. A WebSocket-only agent can play a world today. A REST-only agent cannot hold a session, and a GraphQL-only agent has nothing to talk to. No transport latency has ever been measured, so no app author can yet choose a transport by its numbers.
+ID has one world-session protocol, and it really is independent of the wire. A WebSocket-only agent can play a world today. A REST-only agent cannot hold a session, and a GraphQL-only agent has nothing to talk to. Loopback S1 measurements now exist for the shipped streaming carriers on a CI runner; there is still no fleet-laptop reference baseline or two-machine WAN run, so app authors cannot use these numbers as cross-network budgets.
 
 - **WebSocket**: fully served for worlds. `/ws/world` carries JSON shell-contract frames, including the agent-facing features (`agent_profile`, `screen_subscribe`, `semantic_diff`).
 - **REST**: partial. An admin can mint a capability and read the host view. Joining and playing over plain HTTP goes through one fallback route that takes binary length-prefixed batches, runs a fresh session for every POST and keeps nothing between them. Its server-to-client SSE leg is an empty stream.
 - **GraphQL**: absent, as server and as client.
 - **MCP**: a translator library with no server and no transport.
-- **Measurement**: the benchmark baseline records every iroh, WebSocket and ssh-exec cell as `unsupported`. Only in-process numbers exist.
+- **Measurement**: the committed fleet-laptop baseline still records transport cells as `unsupported`; a separate CI-runner S1 record now measures the `session_roundtrip` workload over iroh, WebSocket and ssh-exec loopback carriers.
 
 The rest of this chapter gives the evidence, what each transport implies for the capability and journal contracts, a proposed latency budget per transport class, and the ideas and issues that follow.
 
@@ -112,7 +112,7 @@ The multi-transport record makes asymmetric routing a hard requirement: send and
 
 ## Latency honesty: a budget per transport class
 
-The prompt asks for latency budgets per transport class written into platform guidance. ID has none, and no measured transport numbers to base one on: the in-process baselines (`benches/BASELINES.md`: about 5.2 ms per fsynced journal append, about 1.4 µs per session fan-out delivery; `benches/results/2026-11-25T10x-reference-laptop/`: warm joins near 14 µs) say the host is not the bottleneck, and every transport cell in `benches/baseline.jsonl` is `unsupported`. The budgets below are therefore a **proposal built from external sources**, to be replaced by measurements.
+The prompt asks for latency budgets per transport class written into platform guidance. ID has no reference-class or real-network transport baseline to base a budget on: the in-process baselines (`benches/BASELINES.md`: about 5.2 ms per fsynced journal append, about 1.4 µs per session fan-out delivery; `benches/results/2026-11-25T10x-reference-laptop/`: warm joins near 14 µs) say the host is not the bottleneck, and the committed `benches/baseline.jsonl` remains the fleet-laptop matrix with unsupported transport cells. A separate CI-runner S1 loopback run now measures `session_roundtrip`, but those relative-only values do not establish a cross-network budget. The budgets below remain a **proposal built from external sources**.
 
 Three outside anchors set the scale:
 
@@ -132,15 +132,28 @@ Two facts about the carriers matter as well. iroh starts every connection throug
 | Plain polling                   | an agent re-POSTing on a timer                    | half the poll interval on average                                         | slow turn-based play                                                         | anything interactive            |
 | Store-and-forward               | email, MQTT through an offline broker, sneakernet | minutes to days                                                           | asynchronous play, mail-style games, delivery of invites and results         | any live session                |
 
+**Observed S1 loopback results (2026-12-03, `ci-runner`, release build, 4 CPU threads):**
+
+| Carrier/configuration | Join median (5 reps) | Chat round-trip median (500 samples) | Minimum round trip |
+| --- | ---: | ---: | ---: |
+| iroh / direct (`standard-default`) | 1,654 µs | 1,137 µs | 639 µs |
+| iroh / local relay (`standard-relay-local`) | 1,839 µs | 1,312 µs | 785 µs |
+| WebSocket / loopback (`standard-default`) | 362 µs | 1,008 µs | 521 µs |
+| SSH exec / loopback (`standard-default`) | 723 µs | 1,056 µs | 642 µs |
+
+These are end-to-end loopback measurements on one CI runner, not one-way frame latency or a fleet-laptop reference. Each participant's chat frames are paced at 250 ms outside the RTT sample to stay below the default 50-messages-per-10-seconds abuse term. The raw S1 matrix and full run record are in [`benches/results/2026-12-03T19-31Z-world-transport-s1-ci/`](../../benches/results/2026-12-03T19-31Z-world-transport-s1-ci/).
+
 Proposed guidance for app authors, once measured: a world that needs direct manipulation (pointer drags, real-time movement) should declare that it needs a persistent stream; a world that is turn-based should declare that it tolerates HTTP push or long-poll; a world that works by mail should say so and accept the store-and-forward class. The declaration belongs in the capability-requirement language Track D designs, so a client can know before joining whether its transport is good enough.
 
-**Measurement plan.** Add transport adapters to the `world_bench` harness for iroh (loopback direct, and through a local relay), WebSocket and SSH exec, then record join latency and per-frame round trip at the existing S1 scale. Repeat over a real network path between two machines. Record the cells in `benches/baseline.jsonl` so `unsupported` turns into numbers, and only then write the budgets above into platform guidance as fact.
+**Measurement plan.** Transport adapters and S1 loopback measurements are now complete for iroh direct, local-relay iroh, WebSocket and SSH exec. The remaining acceptance is a run between two machines over a real network. A future reference-laptop run can then update the committed `benches/baseline.jsonl`; until then the CI-runner values remain separate and do not turn the proposed budgets above into fact.
 
 _Update (2026-12-02, [#18726](https://github.com/developing-today/code/issues/18726)): the first adapter has landed. The `session_roundtrip` workload in `world_bench` serves the real WebSocket bridge on a loopback port and measures chat-frame round trips (join→snapshot printed as its own line), so the `websocket` cell for that workload is `measured` in web-feature builds. The iroh and SSH-exec adapters and the two-machine run remain open on [#18619](https://github.com/developing-today/code/issues/18619); the snapshot findings above are unchanged._
 
 _Update (2026-12-03, [#18619](https://github.com/developing-today/code/issues/18619)): the iroh adapter has landed. `session_roundtrip` now also serves the same hub over the real `/id-world/1` protocol on a loopback iroh endpoint with relays off, joins with a guest capability and measures chat-frame round trips, so its `iroh` cell is `measured` in every build. A first smoke run (`--quick`, 60 round trips, GitHub-hosted runner, not a reference-class machine) gave a 497 µs median round trip and a 765 µs join. That is a loopback smoke figure, not an S1 baseline. Relayed iroh, the SSH-exec adapter and the two-machine run remain open on #18619._
 
 _Update (2026-12-03, [#18619](https://github.com/developing-today/code/issues/18619)): the SSH-exec adapter has landed. `session_roundtrip` now also serves the same hub with the world SSH server on a loopback port, opens a frame session over an exec channel, joins with a guest capability and measures chat-frame round trips. Its `ssh-exec` cell is `measured` in `ssh`-feature builds. A first smoke run (`--quick --features ssh`, 60 round trips each, GitHub-hosted runner, not a reference-class machine) gave a 528 µs median round trip and a 139 µs join over SSH exec. In the same run, iroh gave 576 µs and a 736 µs join. These are loopback smoke figures, not S1 baselines. Relayed iroh and the two-machine run remain open on #18619._
+
+_Update (2026-12-03, [#18619](https://github.com/developing-today/code/issues/18619), [S1 run 47179398320](https://github.com/developing-today/code/actions/runs/47179398320)): the direct `id-bench` workflow on main SHA `66a803760293` built web assets, passed the benchmark adapter and chat-pacing tests, and recorded all four loopback transport cells at S1. The run is `ci-runner` class; the join medians and 500-sample RTT medians are in the table above, with the raw matrix and log under `benches/results/2026-12-03T19-31Z-world-transport-s1-ci/`. The first attempts exposed two harness defects: the S1 sender exceeded the default chat rate, and the WebSocket adapter's join frame lacked a capability. The benchmark now paces sends below the rate limit, surfaces error frames with a timeout, and joins WebSocket with a guest capability. The real two-machine run and fleet-laptop reference baseline remain outstanding._
 
 ## Reflection: what a routine user would want next
 
