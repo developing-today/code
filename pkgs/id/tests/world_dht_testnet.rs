@@ -19,6 +19,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeSet;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::{Duration, Instant};
 
 use id::dht::DhtPolicy;
@@ -26,6 +27,7 @@ use id::world_dht::{WorldAnnouncer, WorldResolver, world_infohash};
 use iroh_base::SecretKey;
 use iroh_mainline_endpoint_discovery::AddrIndex;
 use n0_mainline::{Dht, Testnet};
+use udp_addr_index::{Limits, Server, UdpHandle};
 
 const RESOLVE_LIMIT: Duration = Duration::from_secs(30);
 
@@ -39,6 +41,20 @@ async fn testnet_announcer(testnet: &Testnet) -> WorldAnnouncer {
         .await
         .unwrap();
     WorldAnnouncer::new(SecretKey::generate(), dht, index)
+}
+
+/// An address-index service attached to its own DHT node in the local
+/// testnet. Keeping it separate from publisher and reader DHT nodes mirrors
+/// the real UDP service and gives both clients one stable loopback address.
+async fn testnet_address_index(testnet: &Testnet) -> (SocketAddrV4, UdpHandle) {
+    let mut builder = Dht::builder();
+    builder.bootstrap(&testnet.bootstrap).port(0);
+    let dht = builder.build().unwrap();
+    let bound = dht.info().await.unwrap().local_addr();
+    let server_addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, bound.port());
+    let server = Server::new(Limits::for_tests());
+    let handle = server.attach_with_rendezvous(dht, None).await.unwrap();
+    (server_addr, handle)
 }
 
 #[tokio::test]
@@ -90,33 +106,31 @@ async fn opt_out_and_turning_private_stop_the_announcement() {
 #[tokio::test]
 async fn world_resolver_returns_the_public_publisher_endpoint_id() {
     let testnet = Testnet::new(3).await.unwrap();
+    let (index_addr, _index_server) = testnet_address_index(&testnet).await;
 
     let mut publisher_builder = Dht::builder();
     publisher_builder.bootstrap(&testnet.bootstrap);
     let publisher_dht = publisher_builder.build().unwrap();
-    let publisher_index = AddrIndex::udp(
-        publisher_dht.clone(),
-        "127.0.0.1:9".parse().unwrap(),
-    )
-    .await
-    .unwrap();
-    let mut announcer = WorldAnnouncer::new(
-        SecretKey::generate(),
-        publisher_dht,
-        publisher_index,
-    );
+    let publisher_index = AddrIndex::udp(publisher_dht.clone(), index_addr)
+        .await
+        .unwrap();
+    let mut announcer = WorldAnnouncer::new(SecretKey::generate(), publisher_dht, publisher_index);
     let publisher = announcer.endpoint_id();
-    announcer.sync(&DhtPolicy::from_worlds(["world-a"]), &BTreeSet::new(), |_| true);
+    announcer.sync(
+        &DhtPolicy::from_worlds(["world-a"]),
+        &BTreeSet::new(),
+        |_| true,
+    );
+    tokio::time::timeout(RESOLVE_LIMIT, announcer.sink().wait_published())
+        .await
+        .expect("publisher did not publish its address-index record and infohash");
 
     let mut reader_builder = Dht::builder();
     reader_builder.bootstrap(&testnet.bootstrap);
     let reader_dht = reader_builder.build().unwrap();
-    let reader_index = AddrIndex::udp(
-        reader_dht.clone(),
-        "127.0.0.1:9".parse().unwrap(),
-    )
-    .await
-    .unwrap();
+    let reader_index = AddrIndex::udp(reader_dht.clone(), index_addr)
+        .await
+        .unwrap();
     let resolver = WorldResolver::new(reader_dht, reader_index);
 
     let started = Instant::now();

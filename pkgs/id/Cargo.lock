@@ -5207,6 +5207,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "udp-addr-index",
  "unicode-normalization",
  "unicode-segmentation",
  "unicode-width",
@@ -11560,6 +11561,23 @@ name = "typewit"
 version = "1.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "214ca0b2191785cbc06209b9ca1861e048e39b5ba33574b3cedd58363d5bb5f6"
+
+[[package]]
+name = "udp-addr-index"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e2da1d061f45dbe9c75bbe8773f0aa73cc1bd30f5078b31a7531c488fab935a"
+dependencies = [
+ "blake3",
+ "iroh-metrics",
+ "n0-error",
+ "n0-mainline 0.8.0",
+ "postcard",
+ "rand 0.10.4",
+ "tokio",
+ "tracing",
+ "udp-addr-index-proto",
+]
 
 [[package]]
 name = "udp-addr-index-proto"
