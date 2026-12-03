@@ -1758,8 +1758,11 @@ mod tests {
         // version 20 (#13938 item 2) records mirror position receipts.
         // Version 21 (#18887) records the declared `http.fetch` source
         // set.
-        // Version 22 (#8546, carried program state) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_PROGRAM_UPGRADE);
+        // Version 22 (#8546, carried program state) and version 23
+        // (#18993, `http.fetch` captures) have since landed; version 24
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1857,11 +1860,11 @@ mod tests {
             JOURNAL_VERSION_APPEND_STAMP
         );
         assert_eq!(JOURNAL_VERSION_APPEND_STAMP, 19);
-        // Version 20 (#13938 item 2) and then version 21 (#18887, the
-        // declared `http.fetch` source set) have since superseded it
-        // as the newest.
-        // Version 22 (#8546, carried program state) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_PROGRAM_UPGRADE);
+        // Version 22 (#8546, carried program state) and version 23
+        // (#18993, `http.fetch` captures) have since landed; version 24
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2073,9 +2076,11 @@ mod tests {
         );
         assert_eq!(JOURNAL_VERSION_MIRROR_RECEIPT, 20);
         // Version 21 (#18887, the declared `http.fetch` source set)
-        // has since superseded it as the newest.
-        // Version 22 (#8546, carried program state) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_PROGRAM_UPGRADE);
+        // Version 22 (#8546, carried program state) and version 23
+        // (#18993, `http.fetch` captures) have since landed; version 24
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -6804,6 +6809,127 @@ mod tests {
         }
         assert!(core.chat(&token, "one too many").is_err());
         assert_eq!(core.current_sequence(), u64::from(CHAT_RATE_BURST));
+    }
+
+    #[test]
+    fn chat_refusal_is_stashed_once_per_window_for_journaling() {
+        // Oracle (#18853): the acceptance sketch — exceeding the grant's
+        // rate term is a journaled refusal. The core stashes exactly one
+        // ChatRefused entry per participant per refill window for the
+        // actor to journal; further refusals inside the window stash
+        // nothing, and a refusal in a later window stashes a fresh entry.
+        let clock = Arc::new(SplitClock {
+            wall_ms: AtomicU64::new(100_000),
+            monotonic_ms: AtomicU64::new(0),
+            monotonic_origin: Instant::now(),
+        });
+        let mut core =
+            WorldCore::new_with_clock("test-world", WorldLimits::default(), clock.clone()).unwrap();
+        let (participant, token) = join(&mut core, "Guest");
+        for index in 0..CHAT_RATE_BURST {
+            core.chat(&token, &format!("message {index}")).unwrap();
+        }
+        assert!(core.chat(&token, "one too many").is_err());
+        let JournalEntry::ChatRefused {
+            participant_id: refused_participant,
+            reason,
+            retry_after_ms,
+            at_ms,
+        } = core.take_chat_refusal_entry().unwrap()
+        else {
+            panic!("expected a chat refusal entry");
+        };
+        assert_eq!(refused_participant, participant.id);
+        assert_eq!(reason, "RateLimited");
+        assert_eq!(at_ms, 100_000);
+        // The evaluator's retry hint is clamped to its 1s..=60s bounds.
+        assert!(retry_after_ms.is_some_and(|ms| (1_000..=60_000).contains(&ms)));
+        assert!(core.take_chat_refusal_entry().is_none());
+
+        // Still inside the window: refused again, nothing new stashed.
+        assert!(core.chat(&token, "and again").is_err());
+        assert!(core.take_chat_refusal_entry().is_none());
+
+        // A later window: the bucket refills, a fresh burst is admitted,
+        // and the next refusal is stashed with the new wall time.
+        clock.wall_ms.store(110_000, Ordering::SeqCst);
+        clock.monotonic_ms.store(10_000, Ordering::SeqCst);
+        for index in 0..CHAT_RATE_BURST {
+            core.chat(&token, &format!("second burst {index}")).unwrap();
+        }
+        assert!(core.chat(&token, "one too many again").is_err());
+        let JournalEntry::ChatRefused {
+            participant_id: refused_participant,
+            reason,
+            at_ms,
+            ..
+        } = core.take_chat_refusal_entry().unwrap()
+        else {
+            panic!("expected a chat refusal entry");
+        };
+        assert_eq!(refused_participant, participant.id);
+        assert_eq!(reason, "RateLimited");
+        assert_eq!(at_ms, 110_000);
+    }
+
+    fn header(version: u32) -> JournalEntry {
+        JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version,
+        }
+    }
+
+    #[test]
+    fn chat_refused_entry_requires_version_24_and_replay_ignores_it() {
+        // Oracle (#18853 + the #227 journal contract): the entry kind is
+        // unreadable by older binaries, so it requires its own header
+        // version — 24, the newest — and restore treats it as audit
+        // only: no sequence, participant or bucket state is rebuilt.
+        let entry = JournalEntry::ChatRefused {
+            participant_id: 7,
+            reason: "RateLimited".to_owned(),
+            retry_after_ms: Some(1_000),
+            at_ms: 100_000,
+        };
+        assert_eq!(JOURNAL_VERSION_CHAT_REFUSAL, 24);
+        assert_eq!(
+            journal_version_required_by(&entry),
+            JOURNAL_VERSION_CHAT_REFUSAL
+        );
+        // Version 25 (#18853, safety reports and operator blocks)
+        // has since landed and is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
+
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["entry"], "chat_refused");
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, entry);
+
+        let restored = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [header(JOURNAL_VERSION_CHAT_REFUSAL), entry],
+        )
+        .unwrap();
+        assert_eq!(restored.core.current_sequence(), 0);
+
+        // Under an older header the same entry is refused whole.
+        assert!(
+            WorldCore::restore(
+                "w",
+                WorldLimits::default(),
+                [
+                    header(JOURNAL_VERSION_HTTP_FETCH_SOURCES),
+                    JournalEntry::ChatRefused {
+                        participant_id: 7,
+                        reason: "RateLimited".to_owned(),
+                        retry_after_ms: Some(1_000),
+                        at_ms: 100_000,
+                    },
+                ],
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -13764,6 +13890,90 @@ mod schedule_tests {
         );
     }
 
+    #[test]
+    fn http_fetch_capture_lifetime_is_enforced_at_use() {
+        // #18888's oracle: a standing capture (#18993) bounds how
+        // long its URL may keep being fetched under it. Within the
+        // declared lifetime a fetch is admitted; past it the fetch
+        // is refused with `http_fetch_capture_expired`, a code
+        // distinct from the allowlist and declared-set codes; a
+        // capture with no declared lifetime never expires; and
+        // re-declaring the source set retires the standing capture,
+        // so the URL may be fetched (and captured) afresh.
+        let clock: Arc<ManualClock> = Arc::new(ManualClock::new(EPOCH_MS));
+        let mut limits = WorldLimits::default();
+        limits.http_fetch_hosts = ["example.com"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let mut core = WorldCore::new_with_clock("w", limits, clock.clone()).unwrap();
+        let with_lifetime = |entry: &str, lifetime: u64| crate::world_caps::HttpFetchSource {
+            entry: entry.to_owned(),
+            capture_lifetime_ms: Some(lifetime),
+        };
+        core.set_http_fetch_sources(Some(vec![with_lifetime("example.com", 60_000)]))
+            .unwrap();
+
+        // A capture taken at the epoch, under a 60 s lifetime.
+        core.record_http_fetch_capture("https://example.com/a", EPOCH_MS, Some(60_000));
+        // Within the lifetime: admitted (this is the replay/use the
+        // lifetime admits).
+        clock.advance(59_999);
+        assert!(core.check_http_fetch("https://example.com/a").is_ok());
+        // At the bound exactly: still admitted (the lifetime has
+        // not yet elapsed).
+        clock.advance(1);
+        assert!(core.check_http_fetch("https://example.com/a").is_ok());
+        // Past the bound: refused, with the expiry code — and not
+        // either of the two older codes.
+        clock.advance(1);
+        let error = core.check_http_fetch("https://example.com/a").unwrap_err();
+        assert!(
+            error.to_string().contains("http_fetch_capture_expired"),
+            "{error}"
+        );
+        assert!(
+            !error.to_string().contains("http_fetch_not_allowlisted"),
+            "{error}"
+        );
+        assert!(
+            !error.to_string().contains("http_fetch_undeclared_source"),
+            "{error}"
+        );
+        // A different URL on the same source has no standing
+        // capture and is unaffected.
+        assert!(core.check_http_fetch("https://example.com/b").is_ok());
+
+        // Re-declaring the source set retires the standing capture:
+        // the URL may be fetched again, and a fresh capture taken
+        // then is itself enforced from its own capture time.
+        core.set_http_fetch_sources(Some(vec![with_lifetime("example.com", 30_000)]))
+            .unwrap();
+        assert!(core.check_http_fetch("https://example.com/a").is_ok());
+        core.record_http_fetch_capture(
+            "https://example.com/a",
+            clock.now_ms(),
+            Some(30_000),
+        );
+        clock.advance(30_001);
+        let error = core.check_http_fetch("https://example.com/a").unwrap_err();
+        assert!(
+            error.to_string().contains("http_fetch_capture_expired"),
+            "{error}"
+        );
+
+        // No declared lifetime: the capture never expires, however
+        // far the clock runs.
+        core.set_http_fetch_sources(Some(vec![crate::world_caps::HttpFetchSource {
+            entry: "example.com".to_owned(),
+            capture_lifetime_ms: None,
+        }]))
+        .unwrap();
+        core.record_http_fetch_capture("https://example.com/a", clock.now_ms(), None);
+        clock.advance(1_000_000_000);
+        assert!(core.check_http_fetch("https://example.com/a").is_ok());
+    }
+
     #[tokio::test]
     async fn http_fetch_is_off_by_default() {
         let server = fetch_server();
@@ -13983,7 +14193,7 @@ mod schedule_tests {
     }
 
     #[tokio::test]
-    async fn http_fetches_journal_nothing_and_replay_is_unaffected() {
+    async fn http_fetches_journal_a_capture_and_replay_restores_it() {
         let server = fetch_server();
         let (mut actor, _clock, token, journal) = http_fetch_actor(
             "fetch-replay",
@@ -14013,12 +14223,13 @@ mod schedule_tests {
             true,
             "the fetch itself succeeded"
         );
-        // The fetch ask adds only the entries every request adds:
-        // the input's committed event and the result's system
-        // event (the delivery replay feeds the program, as for a
+        // The fetch ask adds the entries every request adds — the
+        // input's committed event and the result's system event
+        // (the delivery replay feeds the program, as for a
         // `kv.get`), each preceded by its append stamp (#13938
-        // item 1). No entry describes the fetch as state for
-        // replay to apply — there is no fetch entry kind at all.
+        // item 1) — plus exactly one state entry of its own: the
+        // capture record (#18993). Before #18993 there was no fetch
+        // entry kind at all; the capture is the one addition.
         let after = journal.entries();
         let added = &after[before.len()..];
         assert!(
@@ -14027,14 +14238,36 @@ mod schedule_tests {
                 JournalEntry::AppendStamp { .. }
                     | JournalEntry::Committed { .. }
                     | JournalEntry::System { .. }
+                    | JournalEntry::HttpFetchCapture { .. }
             )),
-            "a fetch journals no state of its own: {added:?}"
+            "a fetch journals only its capture beyond the request entries: {added:?}"
         );
+        let captures: Vec<&JournalEntry> = added
+            .iter()
+            .filter(|entry| matches!(entry, JournalEntry::HttpFetchCapture { .. }))
+            .collect();
+        assert_eq!(captures.len(), 1, "exactly one capture: {added:?}");
+        let JournalEntry::HttpFetchCapture {
+            url,
+            captured_at_ms,
+            capture_lifetime_ms,
+        } = captures[0]
+        else {
+            unreachable!()
+        };
+        assert_eq!(url, &server.url("/hello"));
+        assert_eq!(*captured_at_ms, EPOCH_MS);
+        // No declared source set in this actor, so no lifetime was
+        // in force for the capture.
+        assert_eq!(*capture_lifetime_ms, None);
         // And the journal — written across the fetch — restores
-        // exactly the state the journaled writes describe.
+        // exactly the state the journaled writes describe, capture
+        // record included.
         let restored = WorldCore::restore("fetch-replay", WorldLimits::default(), after).unwrap();
         assert_eq!(restored.core.kv["a"], "1");
         assert!(restored.core.blobs.is_empty());
+        assert_eq!(restored.core.http_fetch_captures.len(), 1);
+        assert_eq!(restored.core.http_fetch_captures[0].url, server.url("/hello"));
     }
 
     /// An actor for `notify` tests, on `http_fetch_actor`'s
@@ -14344,8 +14577,11 @@ mod schedule_tests {
         // the declared `http.fetch` source set) is the newest version
         // this binary reads.
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        // Version 22 (#8546, carried program state) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_PROGRAM_UPGRADE);
+        // Version 22 (#8546, carried program state) and version 23
+        // (#18993, `http.fetch` captures) have since landed; version 24
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
     }
 
     #[tokio::test]
@@ -17170,8 +17406,11 @@ mod template_roles_tests {
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
         // Version 21 (#18887, the declared `http.fetch` source set) is
         // the newest; versions 19 and 20 (#13938) precede it.
-        // Version 22 (#8546, carried program state) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_PROGRAM_UPGRADE);
+        // Version 22 (#8546, carried program state) and version 23
+        // (#18993, `http.fetch` captures) have since landed; version 24
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
     }
 
     #[test]
@@ -17319,8 +17558,11 @@ mod http_fetch_sources_journal_tests {
                 JOURNAL_VERSION_HTTP_FETCH_SOURCES
             );
         }
-        // Version 22 (#8546, carried program state) is the newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_PROGRAM_UPGRADE);
+        // Version 22 (#8546, carried program state) and version 23
+        // (#18993, `http.fetch` captures) have since landed; version 24
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
     }
 
     #[test]
@@ -17472,6 +17714,140 @@ mod http_fetch_sources_journal_tests {
         assert!(*version < JOURNAL_VERSION_HTTP_FETCH_SOURCES);
     }
 
+    #[test]
+    fn capture_entry_requires_version_23() {
+        assert_eq!(JOURNAL_VERSION_HTTP_FETCH_CAPTURE, 23);
+        let entry = JournalEntry::HttpFetchCapture {
+            url: "https://example.com/a".to_owned(),
+            captured_at_ms: 42,
+            capture_lifetime_ms: Some(60_000),
+        };
+        assert_eq!(
+            journal_version_required_by(&entry),
+            JOURNAL_VERSION_HTTP_FETCH_CAPTURE
+        );
+        // The newest-version pin now lives with the version-25
+        // safety-records tests (versions 24 and 25 superseded 23).
+        // Wire shape round-trips.
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["entry"], "http_fetch_capture");
+        assert_eq!(json["url"], "https://example.com/a");
+        assert_eq!(json["captured_at_ms"], 42);
+        assert_eq!(json["capture_lifetime_ms"], 60_000);
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, entry);
+    }
+
+    #[test]
+    fn restore_collects_captures_in_order() {
+        let entries = vec![
+            header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),
+            JournalEntry::HttpFetchCapture {
+                url: "https://example.com/a".to_owned(),
+                captured_at_ms: 42,
+                capture_lifetime_ms: Some(60_000),
+            },
+            JournalEntry::HttpFetchCapture {
+                url: "https://other.example/b".to_owned(),
+                captured_at_ms: 43,
+                capture_lifetime_ms: None,
+            },
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.http_fetch_captures.len(), 2);
+        assert_eq!(
+            restored.core.http_fetch_captures[0].url,
+            "https://example.com/a"
+        );
+        assert_eq!(restored.core.http_fetch_captures[0].captured_at_ms, 42);
+        assert_eq!(
+            restored.core.http_fetch_captures[0].capture_lifetime_ms,
+            Some(60_000)
+        );
+        assert_eq!(restored.core.http_fetch_captures[1].captured_at_ms, 43);
+        assert_eq!(
+            restored.core.http_fetch_captures[1].capture_lifetime_ms,
+            None
+        );
+    }
+
+    #[test]
+    fn restore_refuses_a_capture_under_an_older_header() {
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_SOURCES),
+            JournalEntry::HttpFetchCapture {
+                url: "https://example.com/a".to_owned(),
+                captured_at_ms: 42,
+                capture_lifetime_ms: None,
+            },
+        ];
+        assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
+    }
+
+    #[test]
+    fn an_older_journal_without_captures_restores_with_no_captures() {
+        // Back-compat replay: a version-21 journal written before the
+        // entry existed restores, and the capture record is empty.
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_SOURCES),
+            JournalEntry::HttpFetchSources {
+                sources: Some(vec![declared("example.com")]),
+            },
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert!(restored.core.http_fetch_captures.is_empty());
+    }
+
+    #[test]
+    fn compaction_reemits_captures_and_raises_the_header() {
+        let mut core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        core.record_http_fetch_capture("https://example.com/a", 42, Some(60_000));
+        core.record_http_fetch_capture("https://other.example/b", 43, None);
+        core.active_module_hash = Some("h".to_owned());
+        let entries = core.checkpoint_entries("state".to_owned()).unwrap();
+        assert!(matches!(
+            entries[0],
+            JournalEntry::Created {
+                version: JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
+                ..
+            }
+        ));
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| matches!(entry, JournalEntry::HttpFetchCapture { .. }))
+                .count(),
+            2
+        );
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.http_fetch_captures, core.http_fetch_captures);
+    }
+
+    #[test]
+    fn capture_lifetime_comes_from_the_admitting_declared_source() {
+        let mut core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        assert_eq!(
+            core.http_fetch_capture_lifetime("https://example.com/a"),
+            None
+        );
+        core.set_http_fetch_sources(Some(vec![
+            HttpFetchSource {
+                entry: "example.com".to_owned(),
+                capture_lifetime_ms: Some(30_000),
+            },
+            declared("other.example"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            core.http_fetch_capture_lifetime("https://example.com/a"),
+            Some(30_000)
+        );
+        assert_eq!(
+            core.http_fetch_capture_lifetime("https://other.example/a"),
+            None
+        );
+    }
+
     #[tokio::test]
     async fn the_actor_journals_a_change_once_and_restore_reproduces_it() {
         let journal = RecordingJournal::default();
@@ -17541,5 +17917,106 @@ mod http_fetch_sources_journal_tests {
         assert_eq!(journal.source_entries(), 2);
         let restored = WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
         assert_eq!(restored.core.http_fetch_sources, None);
+    }
+}
+
+#[cfg(test)]
+mod safety_records_journal_tests {
+    //! Reports and blocks are world-journal records (#18853): the two
+    //! audit entry kinds, their version requirement, replay-inert
+    //! restore, and back-compat replay of older journals. The oracle
+    //! is the journal contract itself: an entry journals the fact
+    //! (signed identity / digested value), never the content.
+    use super::*;
+
+    fn header(version: u32) -> JournalEntry {
+        JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version,
+        }
+    }
+
+    fn report_entry() -> JournalEntry {
+        JournalEntry::safety_report_filed(
+            "report-id-1",
+            "reporter-key",
+            "hosted world \"w\"",
+            b"signed report document",
+            42,
+        )
+    }
+
+    #[test]
+    fn safety_record_entries_require_version_25_and_it_is_the_newest() {
+        assert_eq!(JOURNAL_VERSION_SAFETY_RECORDS, 25);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
+        let report = report_entry();
+        assert_eq!(
+            journal_version_required_by(&report),
+            JOURNAL_VERSION_SAFETY_RECORDS
+        );
+        let block = JournalEntry::block_recorded("peer_key", &[7u8; 32], true, 43);
+        assert_eq!(
+            journal_version_required_by(&block),
+            JOURNAL_VERSION_SAFETY_RECORDS
+        );
+        // Wire shapes round-trip, and the constructors journal digests,
+        // never the signed document or the blocked value itself.
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["entry"], "safety_report_filed");
+        assert_eq!(json["report_id"], "report-id-1");
+        assert_eq!(json["reporter"], "reporter-key");
+        let digest = json["report_digest"].as_str().unwrap().to_owned();
+        assert_eq!(digest.len(), 64);
+        assert!(!digest.contains("signed"));
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, report);
+        let json = serde_json::to_value(&block).unwrap();
+        assert_eq!(json["entry"], "block_recorded");
+        assert_eq!(json["kind"], "peer_key");
+        assert_eq!(json["blocked"], true);
+        assert_eq!(json["value_digest"].as_str().unwrap().len(), 64);
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, block);
+    }
+
+    #[test]
+    fn restore_accepts_safety_records_and_changes_no_state() {
+        // Replay-inert: a journal carrying both audit kinds under the
+        // version-25 header restores to the same core state as the
+        // header alone — no captures, no sources, no participants.
+        let entries = vec![
+            header(JOURNAL_VERSION_SAFETY_RECORDS),
+            report_entry(),
+            JournalEntry::block_recorded("topic_tag", b"spam", true, 43),
+            JournalEntry::block_recorded("topic_tag", b"spam", false, 44),
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert!(restored.core.http_fetch_captures.is_empty());
+        assert_eq!(restored.core.http_fetch_sources, None);
+        assert_eq!(restored.core.sequence, 0);
+    }
+
+    #[test]
+    fn restore_refuses_safety_records_under_an_older_header() {
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),
+            report_entry(),
+        ];
+        assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),
+            JournalEntry::block_recorded("ip", &[127, 0, 0, 1], true, 43),
+        ];
+        assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
+    }
+
+    #[test]
+    fn an_older_journal_without_safety_records_restores() {
+        // Back-compat replay: a version-23 journal written before the
+        // entry kinds existed restores unchanged.
+        let entries = [header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE)];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.sequence, 0);
     }
 }

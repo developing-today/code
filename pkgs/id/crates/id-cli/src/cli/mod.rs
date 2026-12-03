@@ -1949,6 +1949,21 @@ pub enum KeysetCommand {
         #[arg(long)]
         client: bool,
     },
+    /// Explain the keyset in plain terms (#18852): who can act for
+    /// this identity, how that changed over time, and — with
+    /// `--key` — what one key may do. Read-only: every answer is
+    /// derived from the folded chain and cites the record it comes
+    /// from. Permissions are answered at role level only; the
+    /// fine-grained scopes live in other crates and are not keyed
+    /// back to keyset keys.
+    Explain {
+        /// Also answer what this key (hex public key) may do.
+        #[arg(long)]
+        key: Option<String>,
+        /// Explain the client identity's keyset instead of the server's.
+        #[arg(long)]
+        client: bool,
+    },
     /// Enrol another device key. The device's 32-byte key file is read
     /// to countersign the enrolment, proving the device holds the key.
     /// Prefer the `enrol-offer` / `enrol-accept` / `enrol-complete`

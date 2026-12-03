@@ -85,6 +85,21 @@ pub(super) fn validate_entity_ref(entity_ref: &str) -> Result<()> {
     Ok(())
 }
 
+/// One captured `http.fetch` response (#18993): the metadata record a
+/// `JournalEntry::HttpFetchCapture` entry carries into core state. The
+/// response body is deliberately not part of the record — it reaches
+/// the journal once, through the request's `System` delivery event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HttpFetchCapture {
+    /// The fetched URL, exactly as requested.
+    pub url: String,
+    /// World-clock milliseconds at capture.
+    pub captured_at_ms: u64,
+    /// The declared capture lifetime in force for the fetched source,
+    /// in world-clock milliseconds, when one was stated.
+    pub capture_lifetime_ms: Option<u64>,
+}
+
 /// Mutable world state. Keep it behind one actor/mutex so event sequencing is serialized.
 #[derive(Debug)]
 pub struct WorldCore {
@@ -143,6 +158,12 @@ pub struct WorldCore {
     /// source AND by the allowlist — and an empty `Some` refuses
     /// every fetch as undeclared.
     pub(crate) http_fetch_sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    /// Captured `http.fetch` responses (#18993), oldest first: the
+    /// metadata record #18888's lifetime enforcement reads. Journaled
+    /// state (unlike the ephemeral attempt window below): restored
+    /// from `JournalEntry::HttpFetchCapture` entries and re-emitted
+    /// by compaction, so the record survives restart and checkpoint.
+    pub(crate) http_fetch_captures: Vec<HttpFetchCapture>,
     pub(crate) http_fetch_attempts: VecDeque<u64>,
     /// `notify` attempt timestamps (#1062), world-clock
     /// milliseconds, oldest first: the rolling rate window
@@ -182,6 +203,19 @@ pub struct WorldCore {
     pub(crate) chat_abuse: crate::abuse::AbuseEvaluator,
     /// Monotonic origin used for chat bucket refill timestamps.
     pub(crate) chat_epoch: std::time::Instant,
+    /// Wall-clock time (unix ms) of the last journaled chat refusal per
+    /// participant (#18853): the coalescing state for
+    /// [`JournalEntry::ChatRefused`], so at most one refusal entry per
+    /// participant per refill window reaches the journal. Runtime
+    /// state only — rebuilt empty on restore, like the evaluator's
+    /// buckets.
+    pub(crate) chat_refusal_journaled: HashMap<u64, u64>,
+    /// A chat-refusal audit entry produced by `prepare_chat` that the
+    /// caller has not yet journaled (#18853). The actor drains it via
+    /// `take_chat_refusal_entry` and persists it; a caller that never
+    /// drains it simply leaves the refusal unjournaled, exactly the
+    /// pre-#18853 behaviour.
+    pub(crate) pending_chat_refusal: Option<JournalEntry>,
     pub(crate) events: VecDeque<WorldEvent>,
     /// Bounded journal-order history for admin-authorized fixture export.
     pub(crate) admin_history: VecDeque<WorldEvent>,
@@ -472,6 +506,7 @@ impl WorldCore {
             template_roles: Vec::new(),
             blobs: BTreeMap::new(),
             http_fetch_sources: None,
+            http_fetch_captures: Vec::new(),
             http_fetch_attempts: VecDeque::new(),
             notify_attempts: VecDeque::new(),
             schedule_grants: BTreeMap::new(),
@@ -487,6 +522,8 @@ impl WorldCore {
             capabilities: HashMap::new(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
+            chat_refusal_journaled: HashMap::new(),
+            pending_chat_refusal: None,
             events: VecDeque::new(),
             admin_history: VecDeque::new(),
             admin_history_complete: true,
@@ -760,6 +797,13 @@ impl WorldCore {
                 // persist funnel, so it can never carry funnel
                 // coverage; it is audit-only and changes no state.
                 | JournalEntry::Forked { .. }
+                // The safety-report and block audit entries (#18853)
+                // are appended by the operator-side filing/block
+                // paths, outside the persist funnel, so they can
+                // never carry funnel coverage either; they are
+                // audit-only and change no state.
+                | JournalEntry::SafetyReportFiled { .. }
+                | JournalEntry::BlockRecorded { .. }
                 | JournalEntry::Checkpoint { .. }
                 | JournalEntry::CheckpointSnapshotPart { .. }
                 | JournalEntry::CheckpointEventsPart { .. }
@@ -1098,6 +1142,17 @@ impl WorldCore {
                 JournalEntry::HttpFetchSources { sources } => {
                     core.set_http_fetch_sources(sources)
                         .context("invalid http fetch source set in journal")?;
+                }
+                JournalEntry::HttpFetchCapture {
+                    url,
+                    captured_at_ms,
+                    capture_lifetime_ms,
+                } => {
+                    core.http_fetch_captures.push(HttpFetchCapture {
+                        url,
+                        captured_at_ms,
+                        capture_lifetime_ms,
+                    });
                 }
                 JournalEntry::TemplateRolesSet { roles } => {
                     let mut names = BTreeSet::new();
@@ -1574,6 +1629,15 @@ impl WorldCore {
                 }
                 // Audit-only: the copied entries already reproduce the parent.
                 JournalEntry::Forked { .. } => {}
+                // Audit-only (#18853): the refusal record changes no
+                // restored state; the evaluator's buckets are runtime
+                // state and are never rebuilt from the journal.
+                JournalEntry::ChatRefused { .. } => {}
+                // Audit-only (#18853): a filed report stays in the
+                // operator's report log and a block stays behind the
+                // `BlockList` seam; both entries record the fact for
+                // the chain and change no restored state.
+                JournalEntry::SafetyReportFiled { .. } | JournalEntry::BlockRecorded { .. } => {}
                 JournalEntry::System { event } => {
                     ensure!(
                         event.sequence == 0 && event.participant_id == 0,
@@ -2122,6 +2186,16 @@ impl WorldCore {
         if let Some(sources) = &self.http_fetch_sources {
             entries.push(JournalEntry::HttpFetchSources {
                 sources: Some(sources.clone()),
+            });
+        }
+        // The fetch capture records (#18993) ride along the same way:
+        // without them compaction would drop the record #18888's
+        // lifetime enforcement reads. No captures writes nothing.
+        for capture in &self.http_fetch_captures {
+            entries.push(JournalEntry::HttpFetchCapture {
+                url: capture.url.clone(),
+                captured_at_ms: capture.captured_at_ms,
+                capture_lifetime_ms: capture.capture_lifetime_ms,
             });
         }
         if !self.template_roles.is_empty() {

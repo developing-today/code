@@ -894,6 +894,27 @@ $ id keyset show
 
 Failures: none specific to this subcommand beyond the common exit behaviour, apart from the first-use migration described above, which is not a failure.
 
+### `keyset explain`
+
+Explains the keyset in plain terms (#18852): who can act for this identity now, how that changed over time, and — with `--key` — what one key may do. Read-only: every answer is derived from the folded chain, and every line cites the record (hash and lamport position) it derives from. The `--key` answer is at role level only (admin / device / guardian); the fine-grained scopes live in other crates and are not keyed back to keyset keys, and the output says so rather than inventing a mapping.
+
+```
+id keyset explain [--key <HEX>] [--client]
+```
+
+| Flag       | Argument | Default | Meaning                                                                     |
+| ---------- | -------- | ------- | --------------------------------------------------------------------------- |
+| `--key`    | string   | none    | Also answer what this key (hex public key) may do, at role level.           |
+| `--client` | switch   | off     | Explain the client identity's keyset instead of the server's.               |
+
+Example:
+
+```
+$ id keyset explain --key ab12…
+```
+
+Failures: none specific to this subcommand beyond the common exit behaviour, apart from the first-use migration described above, which is not a failure.
+
 ### `keyset enrol`
 
 Enrols another device key. The device's 32-byte key file is read to countersign the enrolment, proving the device holds the key. Prefer the `enrol-offer` / `enrol-accept` / `enrol-complete` pairing flow below when the secret must not travel: same record, but the new device only reveals a countersignature over a scanned offer.
