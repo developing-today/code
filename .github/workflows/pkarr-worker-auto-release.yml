@@ -46,8 +46,8 @@ jobs:
           npm run typecheck
           npm test
           node --test gha-publish.test.mjs
-          python3 scripts/tests/test_pkarr_auto_release.py
-          python3 scripts/tests/test_cf_worker_version_release.py
+          python3 "$GITHUB_WORKSPACE/scripts/tests/test_pkarr_auto_release.py"
+          python3 "$GITHUB_WORKSPACE/scripts/tests/test_cf_worker_version_release.py"
 
       - name: Stage the pinned cf toolchain and build the exact source
         env:
