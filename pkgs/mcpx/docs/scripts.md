@@ -118,10 +118,7 @@ writer hits first:
   `off`, so it is always asked for.
 - **Typechecking is Deno-only.** `--typecheck` / `script.typecheck`
   remain accepted as legacy spellings for `--script-check` /
-  `script.check`. A `run` or `exec` given an old spelling (the
-  `script.typecheck` key, `MCPX_SCRIPT_TYPECHECK`, `--script-typecheck`
-  or `--typecheck`) prints one notice naming `script.check`, however
-  many old spellings it saw, and `mcpx doctor` lists them. `types` resolves imports and checks types with `deno check`,
+  `script.check`. `types` resolves imports and checks types with `deno check`,
   and `strict` also checks declaration files. The old value `on` means `types`.
   `run` defaults the check on when no value is given; `exec` defaults it off.
   Non-Deno runtimes warn and continue because they strip types rather than

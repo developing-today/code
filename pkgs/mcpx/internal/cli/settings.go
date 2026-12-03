@@ -404,48 +404,4 @@ type settingsState struct {
 	settings       *settings.Set
 	settingsSchema *settings.Schema
 	settingsErr    error
-
-	// legacyMu guards legacyReported, the settings whose old-spelling
-	// notice this process has already printed.
-	legacyMu       sync.Mutex
-	legacyReported map[string]bool
-}
-
-// reportLegacySpellings prints the notice for each setting cmd accepts
-// that was given under an old name (settings.Setting.AliasesAreLegacy),
-// once per setting per process, however many old spellings it came in
-// under. It runs after the command's own flags are folded in, so a flag
-// spelling is seen with the file and environment ones.
-func (a *App) reportLegacySpellings(cmd string) {
-	if a.SettingsErr() != nil {
-		return
-	}
-	set := a.Settings()
-	a.legacyMu.Lock()
-	defer a.legacyMu.Unlock()
-	for _, l := range set.LegacySpellings() {
-		decl, ok := set.Schema().Lookup(l.Path)
-		if !ok || a.legacyReported[l.Path] || !acceptsCommand(*decl, cmd) {
-			continue
-		}
-		if a.legacyReported == nil {
-			a.legacyReported = map[string]bool{}
-		}
-		a.legacyReported[l.Path] = true
-		fmt.Fprintln(os.Stderr, "mcpx:", l.String())
-	}
-}
-
-// acceptsCommand reports whether a setting is one cmd reads: a setting
-// that names no command belongs to every one.
-func acceptsCommand(decl settings.Setting, cmd string) bool {
-	if len(decl.Commands) == 0 {
-		return true
-	}
-	for _, c := range decl.Commands {
-		if c == cmd {
-			return true
-		}
-	}
-	return false
 }

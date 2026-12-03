@@ -364,8 +364,7 @@ func scriptSettings() []Setting {
 		},
 		{
 			Path: "script.check", PathAliases: []string{"script.typecheck"},
-			AliasesAreLegacy: true,
-			Commands:         runCommands, Kind: KindEnum, Default: "off",
+			Commands: runCommands, Kind: KindEnum, Default: "off",
 			Scope:       ScopeClient,
 			Enum:        []string{"off", "syntax", "types", "strict"},
 			EnumAliases: map[string][]string{"types": {"on"}},
@@ -383,8 +382,7 @@ func scriptSettings() []Setting {
 				"runtime that cannot check. Type checking is " +
 				"currently supported by Deno; syntax checking by all three. The old " +
 				"script.typecheck path, MCPX_SCRIPT_TYPECHECK variable, --script-typecheck " +
-				"flag and --typecheck flag remain accepted, with a one-time notice " +
-				"naming script.check; the old value on means types.",
+				"flag and --typecheck flag remain accepted; the old value on means types.",
 		},
 		{
 			Path: "script.checkOnError", Commands: runCommands, Kind: KindEnum, Default: "fail",

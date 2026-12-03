@@ -109,9 +109,6 @@ type Set struct {
 	override map[string]string
 	// overrideDetail describes where the overrides came from, for provenance.
 	overrideDetail string
-	// legacy records, per canonical path, the old spellings a value was
-	// given under (Setting.AliasesAreLegacy), in the order first seen.
-	legacy map[string][]string
 }
 
 // NewSet starts from the schema's declared defaults.
@@ -151,7 +148,6 @@ func (s *Set) WithOverrides(ov map[string]string, detail string) *Set {
 // that skips the parser is the one way to get an invalid value into a running
 // process.
 func (s *Set) SetRuntime(path, raw string) error {
-	asked := path
 	path = s.schema.canonicalPath(path)
 	set, ok := s.schema.Lookup(path)
 	if !ok {
@@ -163,7 +159,6 @@ func (s *Set) SetRuntime(path, raw string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.noteLegacy(set, legacySpelling(set, asked, Origin{Layer: LayerRuntime}))
 	if s.override == nil {
 		s.override = map[string]string{}
 	}
@@ -211,7 +206,6 @@ func (s *Set) RuntimeOverrides() map[string]string {
 // twice in one file. Across layers there is no conflict, only precedence, and
 // treating that as an error would make configuration files useless.
 func (s *Set) Apply(path, raw string, origin Origin) error {
-	asked := path
 	path = s.schema.canonicalPath(path)
 	set, ok := s.schema.Lookup(path)
 	if !ok {
@@ -223,10 +217,6 @@ func (s *Set) Apply(path, raw string, origin Origin) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Every layer reaches this one function, so this is where a legacy
-	// spelling is seen whichever way it came in: a config key, a variable,
-	// a flag, or a flag inside a preset.
-	s.noteLegacy(set, legacySpelling(set, asked, origin))
 	cur, seen := s.values[path]
 	if !seen {
 		s.values[path] = &Value{Path: path, Raw: raw, Origin: origin}
@@ -621,96 +611,3 @@ var (
 	registrySchema *Schema
 	registryErr    error
 )
-
-// legacySpelling returns the old spelling a value was given under, or ""
-// when it came in under a current one. asked is the path as the caller
-// spelled it, before an alias was resolved.
-func legacySpelling(set *Setting, asked string, origin Origin) string {
-	if !set.AliasesAreLegacy {
-		return ""
-	}
-	if asked != set.Path {
-		for _, alias := range set.PathAliases {
-			if asked == alias {
-				return alias
-			}
-		}
-	}
-	switch origin.Layer {
-	case LayerEnv:
-		for _, alias := range set.EnvAliases {
-			if origin.Detail == alias {
-				return alias
-			}
-		}
-	case LayerFlag, LayerPreset:
-		// A flag's detail is "--name", or "preset (--name)" from a preset.
-		name := origin.Detail
-		if i := strings.LastIndex(name, "--"); i >= 0 {
-			name = name[i+2:]
-		}
-		name = strings.TrimSuffix(name, ")")
-		for _, alias := range set.FlagAliases {
-			if name == alias {
-				return "--" + alias
-			}
-		}
-	}
-	return ""
-}
-
-// noteLegacy records one use of an old spelling. The caller holds s.mu.
-func (s *Set) noteLegacy(set *Setting, spelling string) {
-	if spelling == "" {
-		return
-	}
-	if s.legacy == nil {
-		s.legacy = map[string][]string{}
-	}
-	for _, seen := range s.legacy[set.Path] {
-		if seen == spelling {
-			return
-		}
-	}
-	s.legacy[set.Path] = append(s.legacy[set.Path], spelling)
-}
-
-// LegacySpelling is one setting that was given under an old name.
-type LegacySpelling struct {
-	// Path is the setting's current name.
-	Path string `json:"path"`
-	// Spellings are the old names it was given under, in the order seen.
-	Spellings []string `json:"spellings"`
-	// Flag and Env are the current command-line and environment spellings,
-	// so the notice can say what to write instead wherever it was written.
-	Flag string `json:"flag"`
-	Env  string `json:"env"`
-}
-
-// String is the notice: one line per setting, however many old spellings
-// it was given under.
-func (l LegacySpelling) String() string {
-	return fmt.Sprintf("%s is the old name of %s and still works; write %s in a "+
-		"config file, %s in the environment, or --%s on the command line",
-		strings.Join(l.Spellings, " and "), l.Path, l.Path, l.Env, l.Flag)
-}
-
-// LegacySpellings lists the settings that were given under an old name
-// (Setting.AliasesAreLegacy), one entry per setting, path-ordered. A view
-// reports what its root saw.
-func (s *Set) LegacySpellings() []LegacySpelling {
-	if s.base != nil {
-		return s.base.LegacySpellings()
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]LegacySpelling, 0, len(s.legacy))
-	for path, spellings := range s.legacy {
-		set, _ := s.schema.Lookup(path)
-		out = append(out, LegacySpelling{Path: path,
-			Spellings: append([]string(nil), spellings...),
-			Flag:      set.FlagName(), Env: set.EnvName()})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	return out
-}
