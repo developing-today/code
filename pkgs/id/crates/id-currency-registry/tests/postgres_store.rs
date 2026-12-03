@@ -42,10 +42,13 @@ fn fresh_database(name: &str) -> Config {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut admin = admin_config().connect(NoTls).expect("admin connect");
+    // One statement per call: a multi-statement batch runs as one
+    // implicit transaction, which DROP/CREATE DATABASE refuse.
     admin
-        .batch_execute(&format!(
-            "DROP DATABASE IF EXISTS {name}; CREATE DATABASE {name}"
-        ))
+        .batch_execute(&format!("DROP DATABASE IF EXISTS {name}"))
+        .expect("drop database");
+    admin
+        .batch_execute(&format!("CREATE DATABASE {name}"))
         .expect("create database");
     let mut config = admin_config();
     config.dbname(name);
