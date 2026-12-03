@@ -50,9 +50,10 @@ pub enum ClientError {
     UnresolvedFork,
 }
 
-/// Result of a signed mutation. A graph intent is returned even if the local
-/// fold says it is void or pending; those are state outcomes, not signing
-/// errors. `Applied` means only that the current in-memory event set folds it
+/// Result of a signed mutation.
+///
+/// A graph intent is returned even if the local fold says it is void or
+/// pending; those are state outcomes, not signing errors. `Applied` means only that the current in-memory event set folds it
 /// as applied; it is not durable acceptance, a receipt, or authorization for
 /// an external side effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,7 +81,7 @@ pub struct GraphCurrencyClient {
 impl GraphCurrencyClient {
     /// Start with an empty local graph and the given signing key.
     #[must_use]
-    pub fn new(key: SigningKey) -> Self {
+    pub const fn new(key: SigningKey) -> Self {
         Self {
             key,
             events: Vec::new(),
@@ -93,10 +94,10 @@ impl GraphCurrencyClient {
     /// Signature and chain verification are the ingest layer's responsibility;
     /// the fold still checks body hashes before using the supplied body.
     pub fn observe(&mut self, event: Event, body: Option<Vec<u8>>) {
-        if let Some(body) = body {
-            if event.header.payload_hash == Some(Hash::digest(&body)) {
-                self.bodies.entry(event.id).or_insert(body);
-            }
+        if let Some(body) = body
+            && event.header.payload_hash == Some(Hash::digest(&body))
+        {
+            self.bodies.entry(event.id).or_insert(body);
         }
         if !self.events.iter().any(|held| held.id == event.id) {
             self.events.push(event);
@@ -111,7 +112,7 @@ impl GraphCurrencyClient {
 
     /// Bodies keyed by their signed event IDs, suitable for [`fold_events`].
     #[must_use]
-    pub fn bodies(&self) -> &BTreeMap<Hash, Vec<u8>> {
+    pub const fn bodies(&self) -> &BTreeMap<Hash, Vec<u8>> {
         &self.bodies
     }
 
@@ -361,7 +362,7 @@ impl GraphCurrencyClient {
             .iter()
             .filter(|event| event.header.verifying_key.as_bytes() == &author)
         {
-            let seq = u32::from(event.header.seq_num);
+            let seq = event.header.seq_num;
             if by_seq
                 .insert(seq, event.id)
                 .is_some_and(|held| held != event.id)
@@ -375,7 +376,9 @@ impl GraphCurrencyClient {
             .filter(|event| event.header.verifying_key.as_bytes() == &author)
             .max_by_key(|event| event.header.seq_num);
         latest.map_or(Ok(0), |event| {
-            u32::from(event.header.seq_num)
+            event
+                .header
+                .seq_num
                 .checked_add(1)
                 .ok_or(ClientError::SequenceExhausted)
         })
@@ -396,7 +399,7 @@ impl GraphCurrencyClient {
         let mut seen_seq = BTreeMap::<(IssuerId, u32), Hash>::new();
         for event in &self.events {
             let key: IssuerId = *event.header.verifying_key.as_bytes();
-            let seq = u32::from(event.header.seq_num);
+            let seq = event.header.seq_num;
             if key != author
                 && seen_seq
                     .insert((key, seq), event.id)
@@ -603,7 +606,7 @@ mod tests {
             memo: None,
         };
         let (_, fork) = sign_definition(&key(7), 0, None, &fork_definition, vec![]).unwrap();
-        client.observe(fork.clone(), Some(fork_definition.body().unwrap()));
+        client.observe(fork, Some(fork_definition.body().unwrap()));
 
         assert!(matches!(
             client.issue(&currency, issuer_id(&key(9)), 1, None),
