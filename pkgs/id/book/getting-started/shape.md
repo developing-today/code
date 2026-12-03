@@ -48,8 +48,8 @@ Five binaries exist in the workspace: three by Cargo's implicit
 declared by explicit `[[bin]]` sections in their `Cargo.toml`
 (`id-bevy-presenter`, `id-import-atproto`).
 
-- **The CLI** (`id`, from the root package). 38 top-level commands and
-  156 leaf commands with 213 distinct long flags (recounted 2026-11-30).
+- **The CLI** (`id`, from the root package). 39 top-level commands and
+  157 leaf commands with 213 distinct long flags (recounted 2026-12-03).
   `id serve` is the only command that hosts: blobs, optionally a world,
   and optionally the web UI. Every other command is a client or a local
   operation. Running `id` with no subcommand starts the REPL.
@@ -94,7 +94,7 @@ declared by explicit `[[bin]]` sections in their `Cargo.toml`
 
 Agents reach worlds through one more surface, the MCP bridge: a library
 translator in `id-caps` (8 pinned MCP v1 tools) plus its policy point.
-There is no MCP server binary; see [The MCP bridge](../reference/mcp.md).
+The general MCP gateway has a stdio host; graph publication resolution and endpoint forwarding remain pending. See [The MCP bridge](../reference/mcp.md).
 
 ## How a file moves
 
