@@ -74,8 +74,11 @@ sweeps do not read, and the way to reset that check.
     `du -sh /var/lib/private/id-primary; ls -la /var/lib/private/id-primary`,
     then the event count from the store's chain rows (sum of each author's
     next sequence number).
-11. **Census row.** Once E10 (#18768) lands, write the step 1 result as a
-    census row with `kind=manual`. That resets the stale-census check.
+11. **Census row.** Write the step 1 result as a census row with
+    `kind=manual` (`Registry::record_manual_census` in atlas-core,
+    #18768). That resets the stale-census check
+    (`Registry::check_census_freshness`, failing with
+    `runbook/census-stale`).
 
 ## When to run
 
