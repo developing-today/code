@@ -261,6 +261,48 @@ pub fn integrate_levels(a: &AppLevel, b: &AppLevel) -> AppLevel {
     a.union(b)
 }
 
+/// The level outcome of embedding apps in a host (#18744, criterion
+/// 4): the host's own level and one level per slot, reported as a
+/// vector. Embedding keeps the parts separate — nothing is folded
+/// across the boundary, so a fetching slot does not raise the host's
+/// level and a pure host does not launder a gathering slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmbedLevelReport {
+    /// The host's own level, exactly as derived for the host alone.
+    pub host: AppLevel,
+    /// One level per embedded slot, in slot order.
+    pub slots: Vec<AppLevel>,
+}
+
+impl EmbedLevelReport {
+    /// Whether every part is certified: the host and every slot. An
+    /// uncertified part is reported as-is in the vector; this is the
+    /// roll-up a caller checks before trusting any part's level.
+    #[must_use]
+    pub fn is_certified(&self) -> bool {
+        self.host.certified && self.slots.iter().all(|slot| slot.certified)
+    }
+}
+
+/// Report the levels of an embed composition: `host` and each of
+/// `slots`, verbatim and in order.
+#[must_use]
+pub fn embed_levels(host: AppLevel, slots: Vec<AppLevel>) -> EmbedLevelReport {
+    EmbedLevelReport { host, slots }
+}
+
+/// Report the level of an integrate composition (#18744, criterion
+/// 4): the union of the parts' levels. The integrated app needs every
+/// input class any part needs and has outward effects if any part
+/// does; an uncertified part makes the union uncertified. Integrating
+/// no parts is the pure level.
+#[must_use]
+pub fn integrate_levels(parts: &[AppLevel]) -> AppLevel {
+    parts
+        .iter()
+        .fold(AppLevel::pure(), |level, part| level.union(part))
+}
+
 /// Wire reason code for a declared level that does not cover the level
 /// derived from the app's code.
 pub const DECLARED_LEVEL_UNCOVERED: &str = "declared_level_uncovered";
@@ -525,6 +567,62 @@ mod tests {
         let derived = level(&[InputClass::Journal], true);
         assert!(!level(&[InputClass::Journal], false).covers(&derived));
         assert!(level(&[InputClass::Journal], true).covers(&derived));
+    }
+
+    #[test]
+    fn embed_reports_the_host_and_each_slot_verbatim() {
+        // Oracle (criterion 4): the embed outcome is a vector — the
+        // host's own level and one level per slot, unfolded. A
+        // fetching slot does not raise the host, and a pure host does
+        // not lower the slot.
+        let host = level(&[InputClass::Journal], false);
+        let slots = vec![
+            AppLevel::pure(),
+            level(&[InputClass::ExternalCaptures], true),
+        ];
+        let report = embed_levels(host.clone(), slots.clone());
+        assert_eq!(report.host, host);
+        assert_eq!(report.slots, slots);
+        assert_eq!(report.host.rank(), Some(2));
+        assert_eq!(report.slots[1].rank(), Some(4));
+        assert!(report.is_certified());
+
+        // An uncertified slot is reported as-is and poisons only the
+        // roll-up, not the other parts' levels.
+        let uncertified = AppLevel {
+            certified: false,
+            ..level(&[InputClass::Journal], false)
+        };
+        let report = embed_levels(AppLevel::pure(), vec![uncertified]);
+        assert!(!report.is_certified());
+        assert_eq!(report.host, AppLevel::pure());
+        assert!(!report.slots[0].certified);
+    }
+
+    #[test]
+    fn integrate_reports_the_union() {
+        // Oracle (criterion 4): the integrate outcome is the union —
+        // every class any part needs, outward if any part is outward,
+        // certified only if every part is.
+        let parts = [
+            level(&[InputClass::Journal], false),
+            level(&[InputClass::ExternalCaptures], true),
+            AppLevel::pure(),
+        ];
+        let integrated = integrate_levels(&parts);
+        assert_eq!(
+            integrated,
+            level(
+                &[InputClass::Journal, InputClass::ExternalCaptures],
+                true
+            )
+        );
+        assert_eq!(integrate_levels(&[]), AppLevel::pure());
+        let uncertified = AppLevel {
+            certified: false,
+            ..AppLevel::pure()
+        };
+        assert!(!integrate_levels(&[AppLevel::pure(), uncertified]).certified);
     }
 
     #[test]

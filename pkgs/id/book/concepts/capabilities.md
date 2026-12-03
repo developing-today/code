@@ -27,7 +27,7 @@ An uncertified scan — one that reached an unregistered or dynamically computed
 
 Declarations live in two places, with one check. A world manifest's `[level]` table and a program bundle manifest's `level` field both carry a `DeclaredLevel` (the classes the app claims, and whether it claims outward effects). `app_level::check_declared` compares a declaration with the derived level and refuses with the stable reason `declared_level_uncovered`, naming the classes the declaration omits and whether outward effects are undeclared. The bundle install path applies the same check as `check_declared_level` in `id-worlds`: a bundle whose declaration does not cover its scan-derived level is refused at install with the `declared_level` check. A manifest with no declaration is admitted on this check, as before #18744; the declaration is a promise an author opts into, and the check is what makes the promise load-bearing.
 
-Composition follows the set reading. Integrating two apps unions their levels: the integrated app needs every input class either part needs, and has outward effects if either part does. An uncertified part makes the union uncertified.
+Composition follows the set reading, and the composition outcome reports it in the same shape. Integrating apps reports the union of their levels: the integrated app needs every input class any part needs, and has outward effects if any part does; an uncertified part makes the union uncertified (`app_level::integrate_levels`). Embedding reports a vector instead — the host's own level and one level per slot, unfolded (`app_level::embed_levels`): a fetching slot does not raise the host's level, and a pure host does not launder a gathering slot.
 
 ## The catalog
 
