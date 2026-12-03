@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import os
 import random
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -162,9 +163,19 @@ class ChatGptUsageExportTests(unittest.TestCase):
             self.assertEqual(raised.exception.status, "mapping-invalid")
 
     def test_cli_rejects_unaccounted_flags_before_creating_outputs(self) -> None:
-        with self.assertRaises(SystemExit) as raised:
-            exporter.parser().parse_args(["--unexpected"])
-        self.assertEqual(raised.exception.code, 2)
+        with tempfile.TemporaryDirectory(prefix="chatgpt-r3-args-") as temp:
+            out_dir = Path(temp) / "out"
+            script = Path(exporter.__file__).resolve()
+            result = subprocess.run(
+                [sys.executable, str(script), "--out-dir", str(out_dir), "--unexpected"],
+                env={**os.environ, "HOME": temp},
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertFalse(out_dir.exists(), "invalid arguments must fail before output creation")
 
 
 if __name__ == "__main__":
