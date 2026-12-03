@@ -686,7 +686,8 @@ pub fn validate_blob_hash(hash: &str) -> Result<()> {
 }
 
 pub use crate::http_fetch_url::{
-    http_fetch_entry_admits, normalize_http_fetch_host, validate_http_fetch_url,
+    HttpFetchSource, MAX_HTTP_FETCH_SOURCES, http_fetch_entry_admits, http_fetch_source_admits,
+    normalize_http_fetch_host, validate_http_fetch_entry, validate_http_fetch_url,
 };
 
 /// Whether `name` is a capability the server can provide.
@@ -2127,6 +2128,50 @@ mod tests {
             "example.com",
             "allowlist entries normalize the same way"
         );
+    }
+
+    #[test]
+    fn http_fetch_declared_sources_validate_and_admit_like_allowlist_entries() {
+        // Oracle (#18746): a declared entry canonicalizes to the
+        // normalized host (plus its port when named), refuses
+        // URL-shaped or wildcard spellings, and admits exactly the
+        // URLs the same spelling would admit as an allowlist entry.
+        assert_eq!(
+            validate_http_fetch_entry("EXAMPLE.com.").unwrap(),
+            "example.com"
+        );
+        assert_eq!(
+            validate_http_fetch_entry("api.example.com:8443").unwrap(),
+            "api.example.com:8443"
+        );
+        assert_eq!(
+            validate_http_fetch_entry("[2001:db8::1]:8443").unwrap(),
+            "[2001:db8::1]:8443"
+        );
+        for bad in [
+            "",
+            "https://example.com/",
+            "example.com/path",
+            "user@example.com",
+            "*.example.com",
+            "example.com:99999",
+            "exa mple.com",
+        ] {
+            assert!(validate_http_fetch_entry(bad).is_err(), "{bad:?}");
+        }
+        let source = HttpFetchSource {
+            entry: "example.com".to_owned(),
+            capture_lifetime_ms: Some(60_000),
+        };
+        assert!(http_fetch_source_admits(&source, "https://example.com/"));
+        assert!(!http_fetch_source_admits(
+            &source,
+            "https://example.com:8443/"
+        ));
+        assert!(!http_fetch_source_admits(
+            &source,
+            "https://api.example.com/"
+        ));
     }
 
     #[test]
