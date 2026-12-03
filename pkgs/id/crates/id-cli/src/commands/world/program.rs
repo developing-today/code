@@ -24,6 +24,7 @@ pub(super) async fn run(action: ProgramCommand) -> Result<()> {
             json,
         } => update(&dir, &bundle, &trust_keys, seed, approve, json).await,
         ProgramCommand::Policy { dir, policy, json } => set_policy(&dir, policy, json).await,
+        ProgramCommand::History { dir, json } => history(&dir, json),
     }
 }
 
@@ -243,6 +244,52 @@ async fn set_policy(dir: &Path, policy: ProgramPolicyArg, json: bool) -> Result<
         println!("policy: {}", policy_name(policy));
     } else {
         println!("policy: {} (unchanged)", policy_name(policy));
+    }
+    Ok(())
+}
+
+/// `id world program history`: the bundle installs the journal records.
+fn history(dir: &Path, json: bool) -> Result<()> {
+    let history = id_worlds::world_store::world_bundle_install_history(dir)?;
+    if json {
+        let installs: Vec<_> = history
+            .installs
+            .iter()
+            .map(|install| {
+                serde_json::json!({
+                    "sequence": install.sequence,
+                    "identity": install.provenance.program,
+                    "policy": policy_name(install.provenance.policy),
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "dir": dir.display().to_string(),
+                "installs": installs,
+                "complete": history.complete,
+            }))?
+        );
+    } else {
+        for install in &history.installs {
+            let at = install.sequence.map_or_else(
+                || "before the last checkpoint".to_owned(),
+                |s| format!("at {s}"),
+            );
+            println!(
+                "install: {} {} ({})",
+                identity_line(&install.provenance.program),
+                at,
+                policy_name(install.provenance.policy)
+            );
+        }
+        if history.installs.is_empty() {
+            println!("no bundle installs recorded");
+        }
+        if !history.complete {
+            println!("earlier installs were compacted out of the journal");
+        }
     }
     Ok(())
 }
