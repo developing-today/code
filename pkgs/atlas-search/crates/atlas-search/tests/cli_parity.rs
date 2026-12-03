@@ -81,13 +81,15 @@ fn canonical_sensitivity(want: &Json) -> Json {
     }
 }
 
-/// The text form's session line ends in ` · <sensitivity>`; map a
-/// recorded legacy label there the same way.
+/// The text form's session line (title · client · created · kind ·
+/// topics · sensitivity, indented under a search hit, flush left in
+/// get-chunk) ends in ` · <sensitivity>`; map a recorded legacy label
+/// there the same way.
 fn canonical_text_golden(golden: &str) -> String {
     let mut out: Vec<String> = golden
         .lines()
         .map(|line| match line.rsplit_once(" · ") {
-            Some((head, label)) if line.starts_with("    ") => canonical_label(label)
+            Some((head, label)) if line.matches(" · ").count() >= 5 => canonical_label(label)
                 .map_or_else(|| line.to_owned(), |name| format!("{head} · {name}")),
             _ => line.to_owned(),
         })
