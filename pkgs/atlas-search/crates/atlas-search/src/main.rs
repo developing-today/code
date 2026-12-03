@@ -40,12 +40,12 @@ use atlas_core::turso::{TURSO_HOST, resolve_turso_token};
 use atlas_core::{
     AtlasEmbedder, CachingEmbedder, DisclosureContext, Error as CoreError, FeedbackInput,
     FixedEmbedder, JsonlFeedbackSink, JsonlTraceSink, LocalBackend, QueryEmbedder,
-    QueryEmbeddingCache, SearchBackend, SearchMode, SearchOptions, TraceContext, TraceDocument,
-    TursoBackend, VectorBackend, Vote, aggregate_traces, feedback_for, ingest_traces,
-    load_feedback_dir, load_feedback_refs, load_feedback_votes, load_query_feedback_votes,
-    load_query_requesters, normalise_records, record_feedback, run_get_chunk_with_context,
-    run_retention, run_search_traced, search_traces, valid_civil_date, weekly_report,
-    write_normalised, write_report,
+    QueryEmbedStore, QueryEmbeddingCache, SearchBackend, SearchMode, SearchOptions, TraceContext,
+    TraceDocument, TursoBackend, VectorBackend, Vote, aggregate_traces, feedback_for,
+    ingest_traces, load_feedback_dir, load_feedback_refs, load_feedback_votes,
+    load_query_feedback_votes, load_query_requesters, normalise_records, record_feedback,
+    run_get_chunk_with_context, run_retention, run_search_traced_with_query_embeds, search_traces,
+    valid_civil_date, weekly_report, write_normalised, write_report,
 };
 use atlas_proto::{
     FilterSpec, MAX_POOL_ENTRIES, QueryVariant, SearchMode as ProtoSearchMode,
@@ -1193,15 +1193,19 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
     // an atlas-query-trace/v1 record and returns its query_id in
     // the envelope; a trace write failure fails the search.
     let trace_sink = JsonlTraceSink::new(JsonlTraceSink::default_dir());
+    // Query-embed store (#18608): same directory as the trace
+    // sink, same fail-closed discipline.
+    let embed_store = QueryEmbedStore::new(QueryEmbedStore::default_dir());
     let mut trace_ctx = TraceContext::new("cli", "user", "cli");
     trace_ctx.retain_query_text = true;
-    let mut out = run_search_traced(
+    let mut out = run_search_traced_with_query_embeds(
         backend.as_ref(),
         &embedder,
         &filters,
         &opts,
         &trace_sink,
         trace_ctx,
+        &embed_store,
     )
     .map_err(map_err)?;
     if let Some(note) = note {

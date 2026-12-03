@@ -29,11 +29,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use atlas_core::types::BranchPools;
 use atlas_core::{
     BranchPoolExecutor, BranchQuery, DisclosureContext, Error as CoreError, Filters,
-    JsonlFeedbackSink, JsonlTraceSink, Manifest, QueryEmbedder, SearchBackend,
+    JsonlFeedbackSink, JsonlTraceSink, Manifest, QueryEmbedder, QueryEmbedStore, SearchBackend,
     SearchMode as CoreSearchMode, SearchOptions, Sensitivity as CoreSensitivity, TraceContext,
     VectorBackend as CoreVectorBackend, builtin_manifest, chunk_classification, feedback_for,
     load_feedback_dir, record_feedback, run_get_chunk_with_context,
-    run_search_with_executor_traced,
+    run_search_with_executor_traced_with_query_embeds,
 };
 use atlas_proto::{
     BranchState, BranchStates, EmbedRequest, EmbedResponse, ErrorResponse, HealthResponse,
@@ -429,8 +429,13 @@ where
         // write failure fails the search. The service surface
         // does not retain raw query text (hash only).
         let trace_sink = JsonlTraceSink::new(JsonlTraceSink::default_dir());
+        // Query-embed store (#18608): same directory as the
+        // trace sink. This surface does not retain raw query
+        // text, so the section 3.3 gate withholds the vector
+        // too — the trace records `query_embed.stored = false`.
+        let embed_store = QueryEmbedStore::new(QueryEmbedStore::default_dir());
         let trace_ctx = TraceContext::new("service-api", "agent", "atlas-service");
-        run_search_with_executor_traced(
+        run_search_with_executor_traced_with_query_embeds(
             self.backend.as_ref(),
             self.embedder.as_ref(),
             filters,
@@ -438,6 +443,7 @@ where
             &executor,
             &trace_sink,
             trace_ctx,
+            &embed_store,
         )
         .map_err(|e| ServerError::from_core(&e))
     }

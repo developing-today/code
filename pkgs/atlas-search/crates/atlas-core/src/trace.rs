@@ -38,9 +38,10 @@
 //! sections 2, 5, 6.3): every record now also carries
 //! `disclosure_context`, `parameters_hash`, `served_set_hash`, a
 //! `provenance` block (one entry per tool in section 5),
-//! `query_embed` (null until G2 lands the query-embed store) and
-//! `archive` (`written: false` until G3 lands the query-archive
-//! writer). All keys are additive; the schema value stays
+//! `query_embed` (the G2 query-embed store's outcome, #18608;
+//! null when the search ran no vector branch or no store was
+//! attached) and `archive` (`written: false` until G3 lands the
+//! query-archive writer). All keys are additive; the schema value stays
 //! `atlas-query-trace/v1`. The search response envelope gains the
 //! `versions` short form (section 6.3) built from the same
 //! provenance, so a caller can cite versions without fetching the
@@ -58,6 +59,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
 use crate::filters::Filters;
+use crate::query_embed::QueryEmbedOutcome;
 use crate::fusion::FusedEntry;
 use crate::search::SearchOptions;
 use crate::types::{BranchPools, ChunkDetail, round6};
@@ -527,6 +529,7 @@ pub fn build_trace_record(
     details: &HashMap<i64, ChunkDetail>,
     served: &[i64],
     provenance: &Provenance,
+    query_embed: Option<&QueryEmbedOutcome>,
 ) -> Json {
     // Fusion rank and score per entrant. Without a rescore the
     // final order is the fusion order; with one, the snapshot
@@ -745,10 +748,16 @@ pub fn build_trace_record(
     );
     rec.insert("parameters".into(), parameters);
     rec.insert("provenance".into(), provenance.to_json());
-    // Null until G2 (#18608) lands the query-embed store; filling
-    // it later is a separate atlas-query-embed/v1 record, never an
-    // edit (design section 2).
-    rec.insert("query_embed".into(), Json::Null);
+    // The G2 query-embed store's outcome (#18608, design
+    // section 2): {embed_id, model, dims, stored} when the
+    // vector branch ran with a store attached — including the
+    // retention gate's `stored: false` — and null when it did
+    // not (FTS-only searches are filled later by the section
+    // 3.2 async path as a separate record, never an edit).
+    rec.insert(
+        "query_embed".into(),
+        query_embed.map_or(Json::Null, QueryEmbedOutcome::trace_ref),
+    );
     rec.insert(
         "served_set_hash".into(),
         Json::String(served_set_hash(&results, served)),
@@ -854,6 +863,7 @@ mod tests {
             &HashMap::new(),
             &[1, 2],
             &provenance,
+            None,
         )
     }
 

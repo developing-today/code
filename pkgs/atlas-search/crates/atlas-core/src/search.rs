@@ -17,7 +17,10 @@ use crate::embed::QueryEmbedder;
 use crate::error::{Error, Result};
 use crate::filters::{Filters, Sensitivity};
 use crate::fusion::{FusedEntry, fts_match_expr, fuse_with_parameters};
-use crate::trace::{Provenance, TraceContext, TraceSink, build_trace_record, new_query_id};
+use crate::query_embed::{QueryEmbedInput, QueryEmbedStore};
+use crate::trace::{
+    Provenance, TraceContext, TraceSink, build_trace_record, new_query_id, rfc3339_utc,
+};
 use crate::types::{
     BranchPools, BranchQuery, ChunkDetail, DEFAULT_MODEL, NeighborRow, VectorBackend, round6,
 };
@@ -176,6 +179,11 @@ pub struct TraceJob<'a> {
     pub sink: &'a dyn TraceSink,
     pub ctx: TraceContext,
     pub query_id: String,
+    /// The G2 query-embed store (#18608), when the front-end
+    /// attached one: the query vector the vector branch computed
+    /// is persisted through it before the trace record is built,
+    /// behind the same fail-closed discipline.
+    pub embed_store: Option<&'a QueryEmbedStore>,
 }
 
 /// [`run_search`] with query-trace capture (issue #9973, design
@@ -198,6 +206,33 @@ pub fn run_search_traced(
         &BackendBranchExecutor::new(backend),
         sink,
         ctx,
+    )
+}
+
+/// [`run_search_traced`] with the G2 query-embed store attached
+/// (#18608): the query vector is persisted as
+/// `atlas-query-embed/v1` (or withheld by the section 3.3
+/// retention gate) and the trace record carries the outcome in
+/// its `query_embed` key.
+#[allow(clippy::too_many_arguments)]
+pub fn run_search_traced_with_query_embeds(
+    backend: &dyn SearchBackend,
+    embedder: &dyn QueryEmbedder,
+    filters: &Filters,
+    opts: &SearchOptions,
+    sink: &dyn TraceSink,
+    ctx: TraceContext,
+    embed_store: &QueryEmbedStore,
+) -> Result<Json> {
+    run_search_with_executor_traced_impl(
+        backend,
+        embedder,
+        filters,
+        opts,
+        &BackendBranchExecutor::new(backend),
+        sink,
+        ctx,
+        Some(embed_store),
     )
 }
 
@@ -227,10 +262,53 @@ pub fn run_search_with_executor_traced(
     sink: &dyn TraceSink,
     ctx: TraceContext,
 ) -> Result<Json> {
+    run_search_with_executor_traced_impl(
+        backend, embedder, filters, opts, executor, sink, ctx, None,
+    )
+}
+
+/// [`run_search_with_executor_traced`] with the G2 query-embed
+/// store attached (#18608); see
+/// [`run_search_traced_with_query_embeds`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_search_with_executor_traced_with_query_embeds(
+    backend: &dyn SearchBackend,
+    embedder: &dyn QueryEmbedder,
+    filters: &Filters,
+    opts: &SearchOptions,
+    executor: &dyn BranchPoolExecutor,
+    sink: &dyn TraceSink,
+    ctx: TraceContext,
+    embed_store: &QueryEmbedStore,
+) -> Result<Json> {
+    run_search_with_executor_traced_impl(
+        backend,
+        embedder,
+        filters,
+        opts,
+        executor,
+        sink,
+        ctx,
+        Some(embed_store),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_search_with_executor_traced_impl(
+    backend: &dyn SearchBackend,
+    embedder: &dyn QueryEmbedder,
+    filters: &Filters,
+    opts: &SearchOptions,
+    executor: &dyn BranchPoolExecutor,
+    sink: &dyn TraceSink,
+    ctx: TraceContext,
+    embed_store: Option<&QueryEmbedStore>,
+) -> Result<Json> {
     let job = TraceJob {
         sink,
         ctx,
         query_id: new_query_id(),
+        embed_store,
     };
     run_search_impl(backend, embedder, filters, opts, executor, Some(&job))
 }
@@ -309,7 +387,9 @@ fn run_search_impl(
     let pools = executor.branch_pools(
         &BranchQuery {
             match_expr,
-            query_vector: qvec,
+            // The traced path keeps its own handle on the vector
+            // for the G2 query-embed store (#18608).
+            query_vector: qvec.clone(),
             pool: opts.pool,
             shard_top_k: opts.parameters.shard_top_k,
             global_top_k: opts.parameters.global_top_k,
@@ -566,6 +646,26 @@ fn run_search_impl(
         let details = &all_details;
         let mut served: Vec<i64> = Vec::new();
         collect_served(out.get("results"), &mut served);
+        // Query-embed store (#18608, design section 3.1): the
+        // vector the vector branch computed is persisted once
+        // per distinct query — or withheld by the section 3.3
+        // retention gate — before the trace record carries its
+        // outcome. Behind the same fail-closed discipline as
+        // the trace: a store failure fails the search. FTS-only
+        // searches computed no vector; their embeds arrive via
+        // the section 3.2 async path, so the key stays null.
+        let query_embed = match (job.embed_store, &qvec) {
+            (Some(store), Some(vector)) => Some(store.record(&QueryEmbedInput {
+                query: &opts.query,
+                model: &opts.model,
+                vector,
+                first_query_id: &job.query_id,
+                ts: &rfc3339_utc(started_ms),
+                context: opts.context,
+                retain_query_text: job.ctx.retain_query_text,
+            })?),
+            _ => None,
+        };
         let record = build_trace_record(
             &job.query_id,
             &job.ctx,
@@ -581,6 +681,7 @@ fn run_search_impl(
             details,
             &served,
             &provenance,
+            query_embed.as_ref(),
         );
         job.sink.write_trace(&record)?;
         out.as_object_mut()
@@ -1389,6 +1490,94 @@ mod trace_tests {
         let mut stripped = out.clone();
         stripped.as_object_mut().unwrap().remove("query_id");
         assert_eq!(stripped, plain);
+    }
+
+    #[test]
+    fn traced_search_with_query_embed_store_persists_the_query_vector() {
+        // Oracle (#18608, design section 3): a vector search
+        // with the store attached persists its query vector as
+        // atlas-query-embed/v1, the trace carries the outcome,
+        // a repeat reuses the embed_id without a second line,
+        // and the section 3.3 retention gate withholds the
+        // vector (stored: false) when the surface may not keep
+        // the query text.
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-search-embed-store-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = QueryEmbedStore::new(dir.clone());
+        let sink = VecSink::default();
+        let opts = SearchOptions {
+            mode: SearchMode::Vector,
+            context: DisclosureContext::LocalOwner,
+            ..SearchOptions::new("backup database")
+        };
+        let mut ctx = TraceContext::new("cli", "user", "test");
+        ctx.retain_query_text = true;
+        for _ in 0..2 {
+            run_search_traced_with_query_embeds(
+                &StubBackend,
+                &StubEmbedder,
+                &local_filters(),
+                &opts,
+                &sink,
+                ctx.clone(),
+                &store,
+            )
+            .unwrap();
+        }
+        let embed_lines: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("atlas-query-embeds-")
+            })
+            .flat_map(|e| {
+                std::fs::read_to_string(e.path())
+                    .unwrap()
+                    .lines()
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(embed_lines.len(), 1, "one line per distinct query");
+        let embed_rec: Json = serde_json::from_str(&embed_lines[0]).unwrap();
+        assert_eq!(embed_rec["schema"], "atlas-query-embed/v1");
+        assert_eq!(embed_rec["dims"], 2);
+        assert_eq!(embed_rec["classification"], "secret-bearing");
+        let records = sink.records.lock().unwrap();
+        assert_eq!(records.len(), 2);
+        for rec in records.iter() {
+            assert_eq!(rec["query_embed"]["stored"], true);
+            assert_eq!(
+                rec["query_embed"]["embed_id"],
+                embed_rec["embed_id"],
+                "repeat queries reuse the embed_id"
+            );
+            assert_eq!(rec["query_embed"]["model"], rec["query_embedding_model"]);
+        }
+        drop(records);
+        // Retention gate: retain_query_text = false stores no
+        // vector and the trace says so.
+        let gated_ctx = TraceContext::new("service-api", "agent", "test");
+        run_search_traced_with_query_embeds(
+            &StubBackend,
+            &StubEmbedder,
+            &local_filters(),
+            &opts,
+            &sink,
+            gated_ctx,
+            &store,
+        )
+        .unwrap();
+        let records = sink.records.lock().unwrap();
+        let gated = records.last().unwrap();
+        assert_eq!(gated["query_embed"]["stored"], false);
+        assert_eq!(gated["query_embed"]["embed_id"], Json::Null);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
