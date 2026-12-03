@@ -1819,11 +1819,7 @@ fn phase2_pairing_log_line(
     ))
 }
 
-fn log_phase2_pairing(
-    request: &crate::uds_http::HttpRequest,
-    enabled: bool,
-    precheck: &str,
-) {
+fn log_phase2_pairing(request: &crate::uds_http::HttpRequest, enabled: bool, precheck: &str) {
     if enabled {
         if let Some(line) = phase2_pairing_log_line(request, precheck) {
             crate::log::info("secrets-broker", &line);
@@ -1899,9 +1895,9 @@ mod tests {
         apply_delta_refresh, apply_list_refresh, begin_refresh_progress, end_refresh_progress,
         entry_revision_unix, fetch_through_with, handle_request, handle_request_with_body,
         hmac_sha256, install_list_refresh, keyed_set_hash, load_watermark, note_refresh_fetch,
-        now_unix, parse_delta_entries,
-        parse_list_entries, parse_peer_secrets, parse_rfc3339_unix, parse_ttl_s, persist_watermark,
-        pre_body_refusal, resolve_list_id, secrets_list_prefix, secrets_list_project, url_decode,
+        now_unix, parse_delta_entries, parse_list_entries, parse_peer_secrets, parse_rfc3339_unix,
+        parse_ttl_s, persist_watermark, pre_body_refusal, resolve_list_id, secrets_list_prefix,
+        secrets_list_project, url_decode,
     };
     use serde_json::{Value, json};
     use std::time::Duration;
@@ -1931,12 +1927,11 @@ mod tests {
 
     #[test]
     fn phase2_optional_client_certificate_logs_pairing_and_keeps_token_auth() {
+        use super::phase2_pairing_log_line;
         use crate::broker_tls::BrokerTlsServer;
         use crate::uds_http::RequestTransport;
-        use super::phase2_pairing_log_line;
         use rcgen::{
-            BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair,
-            SanType,
+            BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair, SanType,
         };
         use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
         use sha2::{Digest, Sha256};
@@ -1962,9 +1957,7 @@ mod tests {
         client_params.subject_alt_names.push(SanType::IpAddress(
             "100.99.113.50".parse::<IpAddr>().unwrap(),
         ));
-        let client_leaf = client_params
-            .signed_by(&client_key, &issuer)
-            .unwrap();
+        let client_leaf = client_params.signed_by(&client_key, &issuer).unwrap();
         let client_chain_pem = format!("{}{}", client_leaf.pem(), root.pem());
         let expected_fingerprint: [u8; 32] = Sha256::digest(client_leaf.der().as_ref()).into();
         let client_key_pem = client_key.serialize_pem();
@@ -1980,11 +1973,10 @@ mod tests {
         );
         let mut server_roots = rustls::RootCertStore::empty();
         server_roots.add(server_cert.cert.der().clone()).unwrap();
-        let client_certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(
-            client_chain_pem.as_bytes(),
-        )
-        .collect::<Result<_, _>>()
-        .unwrap();
+        let client_certs: Vec<CertificateDer<'static>> =
+            CertificateDer::pem_slice_iter(client_chain_pem.as_bytes())
+                .collect::<Result<_, _>>()
+                .unwrap();
         let client_key = PrivateKeyDer::from_pem_slice(client_key_pem.as_bytes()).unwrap();
         let client_config = Arc::new(
             rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -2013,7 +2005,9 @@ mod tests {
                         &request.target,
                         request.header("X-Agent-Token"),
                         "secrets-token",
-                        request.header("Content-Length").and_then(|v| v.parse().ok()),
+                        request
+                            .header("Content-Length")
+                            .and_then(|v| v.parse().ok()),
                     );
                     let outcome = match refusal.as_ref().map(|(status, _)| *status) {
                         None => "passed",
@@ -2059,9 +2053,7 @@ mod tests {
         };
 
         let mut anonymous_roots = rustls::RootCertStore::empty();
-        anonymous_roots
-            .add(server_cert.cert.der().clone())
-            .unwrap();
+        anonymous_roots.add(server_cert.cert.der().clone()).unwrap();
         let anonymous_config = Arc::new(
             rustls::ClientConfig::builder_with_provider(Arc::new(
                 rustls::crypto::ring::default_provider(),
@@ -2078,7 +2070,10 @@ mod tests {
         let anonymous_log = logs_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("TLS request should emit a Phase 2 identity log");
-        assert!(anonymous_log.contains("cert_sha256=none"), "{anonymous_log}");
+        assert!(
+            anonymous_log.contains("cert_sha256=none"),
+            "{anonymous_log}"
+        );
 
         let accepted = send_request(Arc::clone(&client_config), "secrets-token");
         assert!(accepted.starts_with("HTTP/1.1 200"), "{accepted}");
@@ -2105,7 +2100,10 @@ mod tests {
         assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
         let refused_log = logs_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(refused_log.contains(&cert_hash), "{refused_log}");
-        assert!(refused_log.contains("precheck=unauthorized"), "{refused_log}");
+        assert!(
+            refused_log.contains("precheck=unauthorized"),
+            "{refused_log}"
+        );
     }
 
     /// A fake put writer for the #18693 route tests: records every
