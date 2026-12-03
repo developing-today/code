@@ -343,6 +343,12 @@ pub enum OfferError {
     /// A conversion's two legs must be distinct objects.
     #[error("conversion receipt names the same leg twice")]
     SameLegs,
+    /// A swap agreement needs two distinct parties.
+    #[error("swap agreement names the same party on both sides")]
+    SelfSwap,
+    /// Only the offerer or the taker may sign a swap agreement.
+    #[error("signer is not a party to the swap agreement")]
+    NotAParty,
 }
 
 /// Sign a rate offer. Signing does not check the offerer's balance.

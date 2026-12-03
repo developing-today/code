@@ -675,3 +675,20 @@ silently. #2043 remains gated on #2042 (tokens for real services) as well.
 - No refund/revocation policy (#2042 owns it), no currencies-v1 synthesis
   decisions (#2043 owns them, gated), no changes to TigerBeetle findings
   (#2040 stands as the ledger-side input).
+
+## 2026-12-03T19:00:00Z Implementation note: graph-native swap legs (#2803)
+
+§5 step 5 says each graph-native leg is "a transfer citing the agreement", but
+§1.3 gave `token.transfer` no field to cite it with. The implementation adds one
+optional key to `token.transfer`: `agreement` (hash), the swap agreement this
+transfer is a leg of. It is absent for an ordinary payment, so ordinary transfers
+keep their existing encoding and IDs.
+
+The swap agreement itself is `token.swap_agreement`: both parties sign the
+identical body `{offer, offerer, taker, from, to, from_amount, to_amount,
+window_ends}` (the #2037 pattern), and the agreement ID is the hash of that
+body. It folds nothing. A graph-native agreement carries no spread leg in this
+first cut: with the offerer as liquidity provider the spread credit nets against
+its own debit (§2). A third-party spread destination and a mutually signed
+cancellation are not implemented yet. Code: `pkgs/id/src/currency/offer.rs` and
+`pkgs/id/src/currency/swap.rs`.

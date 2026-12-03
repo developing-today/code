@@ -44,6 +44,10 @@ pub mod graph;
 /// exact output arithmetic (#2803, format spec §1.5, §1.6).
 pub mod offer;
 
+/// Graph-native conversion execution: the §5 pre-execution checks, swap
+/// agreements, cited legs and recovery state (#2803, format spec §5).
+pub mod swap;
+
 /// Deterministic graph-native currency fold over the graph contracts.
 pub mod fold;
 

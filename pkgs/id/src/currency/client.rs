@@ -576,6 +576,7 @@ impl GraphCurrencyClient {
             to,
             seq_ref: u64::from(seq),
             memo,
+            agreement: None,
         };
         let encoded = body.body()?;
         let event = sign_transfer(&self.key, seq, self.backlink(), &body, self.frontier()?)?;
