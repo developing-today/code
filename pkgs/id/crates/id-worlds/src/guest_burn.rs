@@ -86,9 +86,10 @@ use std::time::{Duration, Instant};
 /// stay ordered behind the light ones.
 const ATTAINED_HALF_LIFE: Duration = Duration::from_secs(1);
 
-/// Default concurrency bound for the shared budget. Reserve half of
-/// the logical CPUs for async actors, input drivers, journal work and
-/// the OS; the guest pool remains work-conserving within its half.
+/// Default concurrency bound for the shared budget. Reserve most
+/// logical CPUs for async actors, input drivers, journal work and the
+/// OS; the guest pool remains work-conserving within its quarter-sized
+/// share.
 pub fn default_max_concurrent() -> usize {
     let logical_cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     default_max_concurrent_for(logical_cpus)
@@ -98,7 +99,7 @@ pub fn default_max_concurrent() -> usize {
 /// Keep this pure so the reserved-capacity invariant can be tested across
 /// small and large machines without depending on the CI host's CPU count.
 fn default_max_concurrent_for(logical_cpus: usize) -> usize {
-    (logical_cpus / 2).max(1)
+    (logical_cpus / 4).max(1)
 }
 
 /// Per-key charge counters, as read by [`GuestBurnBudget::snapshot`].
