@@ -91,6 +91,7 @@ pub mod repo_docs;
 pub mod reports;
 pub mod search;
 pub mod series_diff;
+pub mod slack_leg;
 pub mod session_stage;
 pub mod shards;
 pub mod shingles;
