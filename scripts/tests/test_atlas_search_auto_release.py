@@ -7,6 +7,7 @@ before the exact candidate commit passes its open /version health probe.
 """
 
 from pathlib import Path
+import json
 import unittest
 
 
@@ -20,7 +21,7 @@ class AtlasAutoReleaseContract(unittest.TestCase):
         wrangler_config = (ROOT / "pkgs/atlas-search/worker/wrangler.toml").read_text()
         shared_gate = (ROOT / ".github/scripts/cf-worker-version-release.sh").read_text()
         deploy_recorder = (ROOT / "pkgs/atlas-search/worker/scripts/record-deploy.mjs").read_text()
-        registry = (ROOT / "pm-stack/platform/workers.json").read_text()
+        registry = json.loads((ROOT / "pm-stack/platform/workers.json").read_text())
 
         self.assertIn('branches: [main]', workflow)
         self.assertIn('"pkgs/atlas-search/worker/**"', workflow)
@@ -33,7 +34,9 @@ class AtlasAutoReleaseContract(unittest.TestCase):
         self.assertIn('record-deploy.mjs', workflow)
         self.assertIn('atlas_versions', deploy_recorder)
         self.assertIn('scripts/record-deploy.check.mjs', workflow)
-        self.assertIn('"workflow": "atlas-search-worker-deploy.yml"', registry)
+        atlas = next(worker for worker in registry["workers"] if worker["name"] == "atlas-search")
+        self.assertEqual(atlas["deploy"], "actions")
+        self.assertEqual(atlas["workflow"], "atlas-search-worker-deploy.yml")
         self.assertIn('HOT_CACHE_DATABASE_ID', worker_config)
         self.assertIn('38a3e95d-163b-49f9-abf4-eeea4cf77cbb', worker_config)
         self.assertIn('38a3e95d-163b-49f9-abf4-eeea4cf77cbb', wrangler_config)
