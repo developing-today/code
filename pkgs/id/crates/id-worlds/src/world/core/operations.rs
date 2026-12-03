@@ -402,6 +402,38 @@ impl WorldCore {
         Ok(host)
     }
 
+    /// The declared capture lifetime in force for `url` (#18993): the
+    /// `capture_lifetime_ms` of the declared source that admits it, or
+    /// `None` when no source set is declared or the admitting source
+    /// states no lifetime. The executor reads this after
+    /// [`check_http_fetch`](Self::check_http_fetch) has passed, so an
+    /// admitting source exists whenever a set is declared.
+    pub(crate) fn http_fetch_capture_lifetime(&self, url: &str) -> Option<u64> {
+        self.http_fetch_sources.as_ref()?.iter().find_map(|source| {
+            crate::world_caps::http_fetch_source_admits(source, url)
+                .then_some(source.capture_lifetime_ms)
+                .flatten()
+        })
+    }
+
+    /// Record one successful `http.fetch` capture (#18993) in core
+    /// state. Called by the executor after the matching
+    /// `JournalEntry::HttpFetchCapture` is durable, in the
+    /// journaled-before-delivery discipline, so state and journal
+    /// never disagree about a delivered capture.
+    pub(crate) fn record_http_fetch_capture(
+        &mut self,
+        url: &str,
+        captured_at_ms: u64,
+        capture_lifetime_ms: Option<u64>,
+    ) {
+        self.http_fetch_captures.push(HttpFetchCapture {
+            url: url.to_owned(),
+            captured_at_ms,
+            capture_lifetime_ms,
+        });
+    }
+
     /// Record one `http.fetch` attempt against the rate window,
     /// pruning attempts the window has aged out. Called by the
     /// executor after [`check_http_fetch`](Self::check_http_fetch)
