@@ -1153,7 +1153,7 @@ async fn https_session_sse_handler(
                     let event = Event::default()
                         .id((next + 1).to_string())
                         .data(frame);
-                    return Some((Ok(event), (session, next + 1, watcher)));
+                    return Some((Ok::<Event, axum::Error>(event), (session, next + 1, watcher)));
                 }
                 if session.is_finished() {
                     return None;
@@ -1163,7 +1163,7 @@ async fn https_session_sse_handler(
                     Ok(Err(_)) => return None,
                     Err(_) => {
                         let event = Event::default().comment("keepalive");
-                        return Some((Ok(event), (session, next, watcher)));
+                        return Some((Ok::<Event, axum::Error>(event), (session, next, watcher)));
                     }
                 }
             }
