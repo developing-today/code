@@ -5,12 +5,14 @@
 //! The command hands the request to [`navigation_wire::execute`] and
 //! prints the answer. It holds no query code of its own: the record's
 //! parity rule (#5831 Decision 3) is that every surface runs the one
-//! executor.
+//! executor. `id mcp serve --nav` serves the same answers as the
+//! agent surface ([`EventStoreNav`]).
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 
+use id_caps::mcp_gateway::McpNavSource;
 use id_core::graph::navigation::{Bounds, NavGraph};
 use id_core::graph::navigation_wire::{self, WireGraph, WireResponse};
 use id_events::local_events::LocalEvents;
@@ -60,6 +62,35 @@ pub fn store_answer(events: &LocalEvents, args: &NavArgs) -> anyhow::Result<Wire
         &|_| true,
         &Bounds::default(),
     ))
+}
+
+/// The agent surface's graph (#7612): this node's note graph, projected
+/// fresh for every tool call, so an agent walks exactly what `id nav`
+/// walks over the same store.
+pub struct EventStoreNav {
+    events: LocalEvents,
+}
+
+impl EventStoreNav {
+    /// Serve the note graph of `events`.
+    #[must_use]
+    pub const fn new(events: LocalEvents) -> Self {
+        Self { events }
+    }
+}
+
+impl std::fmt::Debug for EventStoreNav {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EventStoreNav").finish_non_exhaustive()
+    }
+}
+
+impl McpNavSource for EventStoreNav {
+    fn graph(&self) -> Result<NavGraph, String> {
+        self.events
+            .note_navigation()
+            .map_err(|e| format!("projecting the note graph: {e:#}"))
+    }
 }
 
 /// Runs `id nav`.
@@ -209,6 +240,65 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(via_cli, via_api);
+    }
+
+    /// Oracle: the #5831 record, Decision 3. Over one event store, the
+    /// agent surface (`id mcp serve --nav`) answers every request with
+    /// the JSON `id nav --json` prints.
+    #[test]
+    fn the_agent_surface_answers_as_the_cli_does_over_the_store() {
+        use id_caps::mcp_attach::{McpAttachRegistry, RemovabilityPolicy};
+        use id_caps::mcp_gateway::{McpGateway, NAV_TOOL};
+        use serde_json::{Value, json};
+
+        use crate::commands::mcp::stdio::{StdioEndpointClient, StdioEndpoints};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut events =
+            LocalEvents::open(dir.path(), p2panda_core::SigningKey::from_bytes(&[5; 32])).unwrap();
+        let source = events.create_note("text/markdown", b"source").unwrap();
+        let target = events.create_note("text/markdown", b"target").unwrap();
+        events
+            .link_note(source, source, target, "[[target]]", None)
+            .unwrap();
+        let (source, target) = (source.to_hex(), target.to_hex());
+        let suite: [Vec<&str>; 5] = [
+            vec!["backlinks", &target],
+            vec!["neighbors", &source],
+            vec!["neighbors", &source, "--page-size", "1"],
+            vec!["history", &source],
+            vec!["neighbors", "nowhere"],
+        ];
+        let expected: Vec<(Value, String)> = suite
+            .iter()
+            .map(|argv| {
+                let args = parse_store(argv);
+                let request = serde_json::to_value(args.to_request()).unwrap();
+                let via_cli = navigation_wire::to_json(&store_answer(&events, &args).unwrap());
+                (request, via_cli)
+            })
+            .collect();
+
+        let endpoints = StdioEndpoints::parse(Vec::<String>::new()).unwrap();
+        let mut gateway = McpGateway::new(
+            McpAttachRegistry::new(RemovabilityPolicy::default()),
+            Box::new(endpoints.clone()),
+            Box::new(StdioEndpointClient::new(endpoints)),
+            false,
+        )
+        .with_navigation(Box::new(EventStoreNav::new(events)));
+        for (request, via_cli) in expected {
+            let line = json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": NAV_TOOL, "arguments": request },
+            });
+            let reply = gateway.handle_line(&line.to_string()).unwrap();
+            assert_eq!(
+                reply["result"]["content"][0]["text"].as_str(),
+                Some(via_cli.as_str()),
+                "{request}"
+            );
+        }
     }
 
     #[test]
