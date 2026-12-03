@@ -76,6 +76,9 @@ function fakeTenancyDb(db: DatabaseSync) {
         async first<T extends Record<string, unknown>>(): Promise<T | null> {
           return (db.prepare(query).get(...(params as never[])) as T | undefined) ?? null;
         },
+        async run(): Promise<unknown> {
+          return db.prepare(query).run(...(params as never[]));
+        },
       };
     },
   };
@@ -212,11 +215,13 @@ test("the §4 lifecycle, end to end, with two-phase deletion", async () => {
   assert.equal(res.status, 200);
   assert.equal(res.body.state, "requested");
   assert.equal(res.body.jurisdiction, "eu");
-  assert.equal(res.body.turso_db_id, null);
+  assert.equal(res.body.backend, "d1", "d1 is the default backend (#15538)");
+  assert.equal(res.body.database_id, null);
 
   res = await post(ops, "/v1/tenant/provision", PLATFORM);
   assert.equal(res.body.state, "db_ready");
-  assert.equal(res.body.turso_db_id, "db-1");
+  assert.equal(res.body.database_id, "db-1");
+  assert.equal(res.body.turso_db_id, null);
   assert.equal(provider.createCalls, 1);
 
   res = await post(ops, "/v1/tenant/bootstrap-observed", PLATFORM, { schemaVersion: 3 });
@@ -334,7 +339,7 @@ test("concurrent sign-ups create exactly one database (§11 item 2)", async () =
   ]);
   assert.equal(p1.body.state, "db_ready");
   assert.equal(p2.body.state, "db_ready");
-  assert.equal(p1.body.turso_db_id, p2.body.turso_db_id);
+  assert.equal(p1.body.database_id, p2.body.database_id);
   assert.equal(provider.createCalls, 1, "one binding, one database, however the sign-ups race");
   const count = db.prepare("SELECT COUNT(*) AS n FROM tenant_db").get() as { n: number };
   assert.equal(count.n, 1);
@@ -433,7 +438,7 @@ test("a permanent provider refusal fails the tenant and leaves no database", asy
   const res = await post(ops, "/v1/tenant/provision", PLATFORM);
   assert.equal(res.body.state, "failed");
   assert.equal(await provider.findDatabase(provisioningRequestId(BINDING)), null);
-  assert.equal(tenantRow(db)?.turso_db_id, null);
+  assert.equal(tenantRow(db)?.database_id, null);
 });
 
 test("validation: no database before a binding exists (§4)", async () => {
@@ -807,4 +812,130 @@ test("a backend outside the vocabulary is refused before any row exists", async 
   assert.equal(res.status, 400);
   assert.equal(res.body.error, "invalid_body");
   assert.equal(tenantRow(db), undefined);
+});
+
+// #15538: with the D1 provisioning bindings set and no injected
+// provider, TenantOpsDO builds the Cloudflare D1 provider itself. A
+// create whose response is lost (the database exists, the answer is a
+// 502) ends in adoption through the exact-name lookup, never a second
+// database.
+test("the D1 bindings build the Cloudflare provider; a lost create is adopted (#15538)", async () => {
+  const db = freshTenancyDb();
+  seedBinding(db);
+  const account = "0123456789abcdef0123456789abcdef";
+  const created: { uuid: string; name: string }[] = [];
+  const calls: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    calls.push(method);
+    if (method === "POST") {
+      const { name } = JSON.parse(String(init?.body)) as { name: string };
+      created.push({ uuid: "11111111-2222-3333-4444-555555555555", name });
+      return new Response("bad gateway", { status: 502 });
+    }
+    const q = new URL(String(input)).searchParams.get("name") ?? "";
+    return new Response(JSON.stringify({ success: true, result: created.filter((d) => d.name.includes(q)) }), {
+      status: 200,
+    });
+  }) as typeof fetch;
+  try {
+    const ops = makeOps(db, {
+      D1_PROVISIONING_ACCOUNT_ID: account,
+      D1_PROVISIONING_API_TOKEN: "test-token",
+    });
+    await post(ops, "/v1/tenant/request", OWNER, { jurisdiction: "us", backend: "d1", at: T0 });
+    const res = await post(ops, "/v1/tenant/provision", PLATFORM);
+    assert.equal(res.body.state, "db_ready");
+    assert.equal(res.body.database_id, "11111111-2222-3333-4444-555555555555");
+    assert.equal(created.length, 1, "one database, adopted after the lost answer");
+    assert.deepEqual(calls, ["GET", "POST", "GET"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+function centralState(db: DatabaseSync, binding: string = BINDING): string | undefined {
+  return (db.prepare("SELECT state FROM tenant_db WHERE tenant_id = ?").get(binding) as { state: string } | undefined)
+    ?.state;
+}
+
+test("each lifecycle transition publishes its state to the central registry the front door reads (#15538)", async () => {
+  const tenantStorage = freshTenancyDb();
+  const central = freshTenancyDb();
+  seedBinding(central);
+  const ops = makeOps(tenantStorage, {
+    TENANCY_DB: fakeTenancyDb(central),
+    TENANT_DB_PROVIDER: new FakeProvider(),
+    TENANT_DELETION_COOLING_OFF_MS: "0",
+  });
+
+  await provisionedToActive(tenantStorage, ops);
+  assert.equal(centralState(central), "active", "activation publishes");
+  assert.equal((await post(ops, "/v1/tenant/suspend", OPERATOR)).body.state, "suspended");
+  assert.equal(centralState(central), "suspended");
+  await post(ops, "/v1/tenant/resume", OPERATOR);
+  assert.equal(centralState(central), "active");
+  await post(ops, "/v1/tenant/export-only", OWNER);
+  assert.equal(centralState(central), "export_only");
+  await post(ops, "/v1/tenant/delete", OWNER, { at: T0 });
+  assert.equal(centralState(central), "deleting");
+  const done = await post(ops, "/v1/tenant/delete", OWNER, { at: "2026-12-01T00:00:00.000Z" });
+  assert.equal(done.body.state, "deleted");
+  assert.equal(centralState(central), "deleted");
+  const row = central.prepare("SELECT deleted_at, turso_db_id FROM tenant_db WHERE tenant_id = ?").get(BINDING) as {
+    deleted_at: string;
+    turso_db_id: string | null;
+  };
+  assert.equal(row.deleted_at, "2026-12-01T00:00:00.000Z");
+  assert.equal(row.turso_db_id, null, "provider handles stay in the tenant's own record");
+});
+
+test("a restricting transition the registry cannot record changes nothing; a lifting one heals on retry (#15538)", async () => {
+  const tenantStorage = freshTenancyDb();
+  const central = freshTenancyDb();
+  seedBinding(central);
+  let refuseWrites = false;
+  const base = fakeTenancyDb(central);
+  const flaky = {
+    prepare(query: string) {
+      const stmt = base.prepare(query);
+      return {
+        bind(...values: Array<string | number | null>) {
+          stmt.bind(...values);
+          return this;
+        },
+        first: stmt.first.bind(stmt),
+        async run(): Promise<unknown> {
+          if (refuseWrites) throw new Error("registry offline");
+          return stmt.run();
+        },
+      };
+    },
+  };
+  const ops = makeOps(tenantStorage, { TENANCY_DB: flaky, TENANT_DB_PROVIDER: new FakeProvider() });
+  await provisionedToActive(tenantStorage, ops);
+
+  refuseWrites = true;
+  let res = await post(ops, "/v1/tenant/suspend", OPERATOR);
+  assert.equal(res.status, 503);
+  assert.equal(res.body.error, "tenancy_registry_unavailable");
+  assert.equal(tenantRow(tenantStorage)?.state, "active", "the suspension was not recorded");
+  assert.equal(centralState(central), "active");
+
+  refuseWrites = false;
+  res = await post(ops, "/v1/tenant/suspend", OPERATOR);
+  assert.equal(res.body.state, "suspended");
+  assert.equal(centralState(central), "suspended");
+
+  refuseWrites = true;
+  res = await post(ops, "/v1/tenant/resume", OPERATOR);
+  assert.equal(res.status, 503);
+  assert.equal(tenantRow(tenantStorage)?.state, "active", "resume is recorded here first");
+  assert.equal(centralState(central), "suspended", "the door still refuses: the safe side");
+
+  refuseWrites = false;
+  res = await post(ops, "/v1/tenant/resume", OPERATOR);
+  assert.equal(res.status, 200);
+  assert.equal(centralState(central), "active", "the idempotent retry publishes");
 });

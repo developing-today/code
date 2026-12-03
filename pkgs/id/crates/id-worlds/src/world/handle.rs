@@ -736,6 +736,49 @@ impl WorldHandle {
             .context("world actor dropped presentation policy")
     }
 
+    /// Replace the active program's declared `http.fetch` source set
+    /// (#18746) and journal it when it changes (#18887). `None` clears
+    /// the declaration. Returns whether the stored set changed; an
+    /// unchanged declaration journals nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a source entry that is not a host with an optional
+    /// port, a set over the source limit, a read-only world, or world
+    /// storage failure.
+    pub async fn set_http_fetch_sources(
+        &self,
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    ) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::SetHttpFetchSources { sources, reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped http fetch sources response")?
+    }
+
+    /// Read the active program's declared `http.fetch` source set:
+    /// `None` when no declaration is in force.
+    ///
+    /// # Errors
+    ///
+    /// Fails only when the world actor is closed.
+    pub async fn http_fetch_sources(
+        &self,
+    ) -> Result<Option<Vec<crate::world_caps::HttpFetchSource>>> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::HttpFetchSourcesInfo { reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped http fetch sources")
+    }
+
     /// Read this world's currently requested resource profile.
     pub async fn execution_profile(&self) -> Result<crate::world_limits::WorldExecutionProfile> {
         let (reply, response) = oneshot::channel();

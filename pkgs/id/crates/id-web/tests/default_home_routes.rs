@@ -3160,3 +3160,104 @@ async fn d5_frame_is_built_over_the_core_graph_and_respects_read_authority() {
         "x\u{FFFD}y\u{FFFD}[2J\u{FFFD}z"
     );
 }
+
+#[tokio::test]
+async fn graph_app_page_serves_the_shared_renderer_under_a_strict_csp() {
+    let (router, _dir) = make_router().await;
+
+    let (s, headers, body) = get_req(
+        &router,
+        "/apps/graph?focus=%3C%2Fscript%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E&viewer=ana",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(csp.contains("script-src 'self'"), "{csp}");
+    let html = String::from_utf8(body).unwrap();
+    assert!(html.contains(r#"<script src="/apps/graph/renderer.js"></script>"#));
+    assert!(html.contains(r#"<script src="/apps/graph/boot.js"></script>"#));
+    // The focus is data: it never closes the JSON block or opens a script.
+    assert!(!html.contains("<script>alert"));
+    assert_eq!(html.matches("</script>").count(), 3);
+    assert!(html.contains(r"</script>"));
+
+    let (s, headers, body) = get_req(&router, "/apps/graph/renderer.js").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/javascript")
+    );
+    let js = String::from_utf8(body).unwrap();
+    assert!(js.contains("IdGraphRenderer") && js.contains("function mount(doc, data, load)"));
+
+    let (s, _, body) = get_req(&router, "/apps/graph/boot.js").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(String::from_utf8(body).unwrap().contains("/api/d5/frame"));
+}
+
+#[tokio::test]
+async fn d5_frame_shows_collections_as_nests_without_leaking_members() {
+    let (router, _dir) = make_router().await;
+
+    let frame_ids = |j: &Value| -> Vec<String> {
+        j["frame"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // An outsider sees the collection and only the member they may read.
+    let (s, j, _) = post_json(
+        &router,
+        "/api/d5/frame",
+        json!({ "focus": "col-mixed", "viewer": "outsider" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(frame_ids(&j), ["col-mixed", "pub-item"]);
+    assert_eq!(
+        j["floor"],
+        json!(["col-mixed [collection]", "  <- nest: Public Item [note]"])
+    );
+
+    // The private member's owner sees both members.
+    let (s, j, _) = post_json(
+        &router,
+        "/api/d5/frame",
+        json!({ "focus": "col-mixed", "viewer": "bob" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let mut ids = frame_ids(&j);
+    ids.sort();
+    assert_eq!(ids, ["col-mixed", "priv-doc", "pub-item"]);
+
+    // A member added later appears, and `within` scopes to the collection.
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/collection/add",
+        json!({ "id": "col-mixed", "member_id": "pub-focus" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, j, _) = post_json(
+        &router,
+        "/api/d5/frame",
+        json!({ "focus": "pub-focus", "viewer": "outsider", "within": "col-mixed" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(frame_ids(&j).contains(&"col-mixed".to_owned()));
+    let (s, j, _) = post_json(
+        &router,
+        "/api/d5/frame",
+        json!({ "focus": "public-note-1", "viewer": "outsider", "within": "col-mixed" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(j["error"], "focus_outside_within");
+}
