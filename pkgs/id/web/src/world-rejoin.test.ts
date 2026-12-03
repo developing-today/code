@@ -3,6 +3,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { installVerifiedWorldReleaseMock, restoreWorldReleaseMock, TEST_RELEASE_IDENTITY } from "./world-test-connect";
+import * as worldHttp from "./world-http";
+import type { VerifiedWorldRelease } from "./world-http";
 
 /**
  * #1461 regression tests: the world page's rejoin path.
@@ -196,6 +198,43 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
       `id-world-accepted-publisher:${window.location.host}:default`,
       "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
     );
+  });
+
+  it("requests new consent when the signed declaration changes but the module hash does not", async () => {
+    FakeSocket.all.length = 0;
+    const first: VerifiedWorldRelease = {
+      moduleHash: "ab".repeat(32),
+      releaseIdentity: TEST_RELEASE_IDENTITY,
+      publisher: "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+      messageSet: ["chat.read"],
+      tableVersion: 3,
+    };
+    const changed: VerifiedWorldRelease = {
+      ...first,
+      releaseIdentity: "cd".repeat(32),
+      messageSet: ["chat.write"],
+    };
+    let resolutions = 0;
+    const resolver = vi
+      .spyOn(worldHttp, "resolveCurrentWorldRelease")
+      .mockImplementation(async () => (resolutions++ === 0 ? first : changed));
+    try {
+      q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
+      q<HTMLButtonElement>("[data-world-join]").click();
+      await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
+      q<HTMLButtonElement>("[data-world-connect-once]").click();
+
+      // The first click consented to the initial declaration. Preflight then
+      // returned a new signed manifest over identical bytes; the old consent
+      // must be discarded before any WebSocket is constructed.
+      await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
+      expect(resolutions).toBe(2);
+      expect(q("[data-world-release-summary]").textContent).toContain("message set: chat.write");
+      expect(FakeSocket.all).toHaveLength(0);
+      q<HTMLButtonElement>("[data-world-connect-decline]").click();
+    } finally {
+      resolver.mockRestore();
+    }
   });
 
   it("holds the join socket until a verified release is explicitly accepted", async () => {
