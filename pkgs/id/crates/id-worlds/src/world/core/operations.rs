@@ -1302,6 +1302,79 @@ impl WorldCore {
         })
     }
 
+    /// Record a filed safety report for journaling (#18853): stashes a
+    /// [`JournalEntry::SafetyReportFiled`] for the caller to persist via
+    /// [`WorldCore::take_governance_audit_entry`], so the report's
+    /// existence joins the world's governance record beside the caps
+    /// and revocation entries. Only world-scoped targets journal here:
+    /// a `HostedWorld` report names this world directly and a
+    /// `HostedProgram` report names its hosting world; a
+    /// `ListedProgram` report names no world and returns `false` with
+    /// nothing stashed. The entry carries the report's signed identity
+    /// (content address, reporter, reason class, signed filing time);
+    /// the signed document itself stays in the operator's
+    /// `ReportLog`. Callers invoke this once per newly accepted report
+    /// — re-filing an already-logged report appends nothing there and
+    /// must journal nothing here.
+    pub fn record_safety_report(
+        &mut self,
+        report_id: &str,
+        report: &crate::safety_report::Report,
+    ) -> bool {
+        let subject_world = match &report.target {
+            crate::safety_report::ReportTarget::HostedWorld { world_id }
+            | crate::safety_report::ReportTarget::HostedProgram { world_id, .. } => {
+                world_id.clone()
+            }
+            crate::safety_report::ReportTarget::ListedProgram { .. } => return false,
+        };
+        self.pending_governance_audit = Some(JournalEntry::SafetyReportFiled {
+            report_id: report_id.to_owned(),
+            reporter: report.reporter.clone(),
+            subject_world,
+            reason: report.reason.as_str().to_owned(),
+            filed_at_ms: report.filed_at_ms,
+        });
+        true
+    }
+
+    /// Record a block-list action for journaling (#18853): stashes a
+    /// [`JournalEntry::BlockActionRecorded`] for the caller to persist
+    /// via [`WorldCore::take_governance_audit_entry`], so a block or
+    /// unblock taken through the `BlockList` holder is auditable from
+    /// this world's journal — who acted, on what, and when. The
+    /// blocked value is digested, never journaled in the clear; block
+    /// state itself stays behind the `BlockList` seam and is neither
+    /// read nor changed here.
+    pub fn record_block_action(
+        &mut self,
+        kind: id_core::block_list::BlockKind,
+        value: &[u8],
+        blocked: bool,
+        actor: &str,
+    ) {
+        let kind = match kind {
+            id_core::block_list::BlockKind::PeerKey => "peer_key",
+            id_core::block_list::BlockKind::Ip => "ip",
+            id_core::block_list::BlockKind::TopicTag => "topic_tag",
+        };
+        self.pending_governance_audit = Some(JournalEntry::BlockActionRecorded {
+            kind: kind.to_owned(),
+            value_digest: hex_encode(blake3::hash(value).as_bytes()),
+            blocked,
+            actor: actor.to_owned(),
+            at_ms: self.clock().now_ms(),
+        });
+    }
+
+    /// Take the pending governance audit entry, if `record_safety_report`
+    /// or `record_block_action` produced one since the last take
+    /// (#18853). The caller persists it through the journal funnel; a
+    /// caller that never takes it leaves the action unjournaled.
+    pub(crate) fn take_governance_audit_entry(&mut self) -> Option<JournalEntry> {
+        self.pending_governance_audit.take()
+    }
+
     /// Commit an opaque game input after validating capability and bounds.
     pub fn input(&mut self, token: &JoinCapability, input: &[u8]) -> Result<WorldEvent> {
         let event = self.prepare_input(token, input)?;

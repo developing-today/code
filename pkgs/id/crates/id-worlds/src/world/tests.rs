@@ -1759,7 +1759,7 @@ mod tests {
         // Version 21 (#18887) records the declared `http.fetch` source
         // set. Version 22 (#8546) records carried program state, and
         // version 23 (#18993) records `http.fetch` captures.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_BLOCK_ACTION);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1863,7 +1863,7 @@ mod tests {
         // `http.fetch` captures) have since superseded it as the newest.
         // Version 22 (#8546, carried program state) followed, and
         // version 23 (#18993, `http.fetch` captures) is the newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_BLOCK_ACTION);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2078,7 +2078,7 @@ mod tests {
         // and then version 22 (#8546, carried program state) and
         // version 23 (#18993, `http.fetch` captures) have since
         // superseded it as the newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_BLOCK_ACTION);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -14456,7 +14456,7 @@ mod schedule_tests {
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
         // Version 22 (#8546, carried program state) is newer still,
         // and version 23 (#18993, `http.fetch` captures) is newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_BLOCK_ACTION);
     }
 
     #[tokio::test]
@@ -17283,7 +17283,7 @@ mod template_roles_tests {
         // the newest; versions 19 and 20 (#13938) precede it.
         // Version 22 (#8546, carried program state) is newer still,
         // and version 23 (#18993, `http.fetch` captures) is newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_BLOCK_ACTION);
     }
 
     #[test]
@@ -17433,7 +17433,7 @@ mod http_fetch_sources_journal_tests {
         }
         // Version 22 (#8546, carried program state) followed, and
         // version 23 (#18993, `http.fetch` captures) is the newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_BLOCK_ACTION);
     }
 
     #[test]
@@ -17586,7 +17586,7 @@ mod http_fetch_sources_journal_tests {
     }
 
     #[test]
-    fn capture_entry_requires_version_23_and_it_is_the_newest() {
+    fn capture_entry_requires_version_23() {
         assert_eq!(JOURNAL_VERSION_HTTP_FETCH_CAPTURE, 23);
         let entry = JournalEntry::HttpFetchCapture {
             url: "https://example.com/a".to_owned(),
@@ -17597,7 +17597,7 @@ mod http_fetch_sources_journal_tests {
             journal_version_required_by(&entry),
             JOURNAL_VERSION_HTTP_FETCH_CAPTURE
         );
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_CAPTURE);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_BLOCK_ACTION);
         // Wire shape round-trips.
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["entry"], "http_fetch_capture");
@@ -17606,6 +17606,169 @@ mod http_fetch_sources_journal_tests {
         assert_eq!(json["capture_lifetime_ms"], 60_000);
         let back: JournalEntry = serde_json::from_value(json).unwrap();
         assert_eq!(back, entry);
+    }
+
+    #[test]
+    fn safety_report_entry_requires_version_25_and_replay_ignores_it() {
+        // Oracle (#18853 + the #227 journal contract): the report kind
+        // is unreadable by older binaries, so it requires its own
+        // header version — 25 (24 is reserved in landing order for the
+        // sibling chat-refusal kind, PR #19005) — and restore treats
+        // it as audit only: no sequence or participant state is
+        // rebuilt from it.
+        assert_eq!(JOURNAL_VERSION_SAFETY_REPORT, 25);
+        let entry = JournalEntry::SafetyReportFiled {
+            report_id: "ab".repeat(32),
+            reporter: "cd".repeat(32),
+            subject_world: "w".to_owned(),
+            reason: "abuse".to_owned(),
+            filed_at_ms: 100_000,
+        };
+        assert_eq!(
+            journal_version_required_by(&entry),
+            JOURNAL_VERSION_SAFETY_REPORT
+        );
+        // Wire shape round-trips.
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["entry"], "safety_report_filed");
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, entry);
+
+        let restored = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [header(JOURNAL_VERSION_SAFETY_REPORT), entry],
+        )
+        .unwrap();
+        assert_eq!(restored.core.current_sequence(), 0);
+
+        // Under an older header the same entry is refused whole.
+        assert!(
+            WorldCore::restore(
+                "w",
+                WorldLimits::default(),
+                [
+                    header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),
+                    JournalEntry::SafetyReportFiled {
+                        report_id: "ab".repeat(32),
+                        reporter: "cd".repeat(32),
+                        subject_world: "w".to_owned(),
+                        reason: "abuse".to_owned(),
+                        filed_at_ms: 100_000,
+                    },
+                ],
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn block_action_entry_requires_version_26_and_it_is_the_newest() {
+        // Oracle (#18853 + the #227 journal contract): the
+        // block-action kind requires header version 26, the newest
+        // this binary reads, and restore treats it as audit only.
+        assert_eq!(JOURNAL_VERSION_BLOCK_ACTION, 26);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_BLOCK_ACTION);
+        let entry = JournalEntry::BlockActionRecorded {
+            kind: "peer_key".to_owned(),
+            value_digest: "ef".repeat(32),
+            blocked: true,
+            actor: "operator".to_owned(),
+            at_ms: 100_000,
+        };
+        assert_eq!(
+            journal_version_required_by(&entry),
+            JOURNAL_VERSION_BLOCK_ACTION
+        );
+        // Wire shape round-trips.
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["entry"], "block_action_recorded");
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, entry);
+
+        let restored = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [header(JOURNAL_VERSION_BLOCK_ACTION), entry],
+        )
+        .unwrap();
+        assert_eq!(restored.core.current_sequence(), 0);
+    }
+
+    #[test]
+    fn record_safety_report_stashes_one_entry_for_world_targets_only() {
+        // Oracle (#18853): filing a report against a world appends
+        // exactly one journal entry carrying the report's signed
+        // identity; a report naming no world journals nothing.
+        let mut core = WorldCore::new("test-world", WorldLimits::default()).unwrap();
+        let report = crate::safety_report::Report {
+            reporter: "cd".repeat(32),
+            target: crate::safety_report::ReportTarget::HostedWorld {
+                world_id: "test-world".to_owned(),
+            },
+            reason: crate::safety_report::ReportReason::Abuse,
+            detail: String::new(),
+            filed_at_ms: 100_000,
+        };
+        assert!(core.record_safety_report(&"ab".repeat(32), &report));
+        let JournalEntry::SafetyReportFiled {
+            report_id,
+            reporter,
+            subject_world,
+            reason,
+            filed_at_ms,
+        } = core.take_governance_audit_entry().unwrap()
+        else {
+            panic!("expected a safety report entry");
+        };
+        assert_eq!(report_id, "ab".repeat(32));
+        assert_eq!(reporter, "cd".repeat(32));
+        assert_eq!(subject_world, "test-world");
+        assert_eq!(reason, "abuse");
+        assert_eq!(filed_at_ms, 100_000);
+        assert!(core.take_governance_audit_entry().is_none());
+
+        let listed = crate::safety_report::Report {
+            target: crate::safety_report::ReportTarget::ListedProgram {
+                content_hash: "ab".repeat(32),
+            },
+            ..report
+        };
+        assert!(!core.record_safety_report(&"ab".repeat(32), &listed));
+        assert!(core.take_governance_audit_entry().is_none());
+    }
+
+    #[test]
+    fn record_block_action_stashes_a_digested_entry() {
+        // Oracle (#18853): a block action appends exactly one journal
+        // entry naming the actor and the action, with the blocked
+        // value present only as its BLAKE3 digest.
+        let mut core = WorldCore::new("test-world", WorldLimits::default()).unwrap();
+        core.record_block_action(
+            id_core::block_list::BlockKind::PeerKey,
+            &[7_u8; 32],
+            true,
+            "operator",
+        );
+        let JournalEntry::BlockActionRecorded {
+            kind,
+            value_digest,
+            blocked,
+            actor,
+            at_ms,
+        } = core.take_governance_audit_entry().unwrap()
+        else {
+            panic!("expected a block action entry");
+        };
+        assert_eq!(kind, "peer_key");
+        assert_eq!(
+            value_digest,
+            hex_encode(blake3::hash(&[7_u8; 32]).as_bytes())
+        );
+        assert!(blocked);
+        assert_eq!(actor, "operator");
+        assert!(at_ms > 0);
+        assert!(core.take_governance_audit_entry().is_none());
     }
 
     #[test]

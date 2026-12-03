@@ -203,6 +203,13 @@ pub struct WorldCore {
     pub(crate) chat_abuse: crate::abuse::AbuseEvaluator,
     /// Monotonic origin used for chat bucket refill timestamps.
     pub(crate) chat_epoch: std::time::Instant,
+    /// A governance audit entry produced by `record_safety_report` or
+    /// `record_block_action` that the caller has not yet journaled
+    /// (#18853). The caller drains it via
+    /// `take_governance_audit_entry` and persists it; a caller that
+    /// never drains it simply leaves the action unjournaled, exactly
+    /// the pre-#18853 behaviour.
+    pub(crate) pending_governance_audit: Option<JournalEntry>,
     pub(crate) events: VecDeque<WorldEvent>,
     /// Bounded journal-order history for admin-authorized fixture export.
     pub(crate) admin_history: VecDeque<WorldEvent>,
@@ -509,6 +516,7 @@ impl WorldCore {
             capabilities: HashMap::new(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
+            pending_governance_audit: None,
             events: VecDeque::new(),
             admin_history: VecDeque::new(),
             admin_history_complete: true,
@@ -1607,6 +1615,13 @@ impl WorldCore {
                 }
                 // Audit-only: the copied entries already reproduce the parent.
                 JournalEntry::Forked { .. } => {}
+                // Audit-only (#18853): the report and block-action
+                // records change no restored state; the report stays
+                // in the operator's report log and block state stays
+                // behind the `BlockList` seam, neither is rebuilt
+                // from the journal.
+                JournalEntry::SafetyReportFiled { .. }
+                | JournalEntry::BlockActionRecorded { .. } => {}
                 JournalEntry::System { event } => {
                     ensure!(
                         event.sequence == 0 && event.participant_id == 0,
