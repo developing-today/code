@@ -118,6 +118,30 @@ pub struct AppManifest {
     /// Optional multi-platform support and purity declarations (`[platforms]`).
     #[serde(default)]
     pub platforms: Option<Platforms>,
+    /// Optional accessibility declaration (`[accessibility]`, IDEA-0511):
+    /// what the app requires of its participant, disclosed before they
+    /// join. Audited against the app's sources by
+    /// `pkgs/id/accessibility/gate.py`; the parser only carries it.
+    #[serde(default)]
+    pub accessibility: Option<Accessibility>,
+}
+
+/// Accessibility declaration (`[accessibility]` in `app.toml`, #18854).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Accessibility {
+    /// Input modalities the app requires (e.g. `keypad`, `pointer`).
+    #[serde(default)]
+    pub input_modalities: Vec<String>,
+    /// How time pressure works in the app (e.g. `blocking-wait`, `none`).
+    #[serde(default)]
+    pub timing_pressure: Option<String>,
+    /// Whether information is carried by colour (`none`, …).
+    #[serde(default)]
+    pub colour_dependence: Option<String>,
+    /// Availability of text alternatives for non-text content (`full`, …).
+    #[serde(default)]
+    pub text_alternatives: Option<String>,
 }
 
 /// Multi-platform support declaration (`[platforms]` in `app.toml`).
@@ -879,6 +903,31 @@ route = "/tic-tac-toe"
             manifest.program.unwrap().source,
             Some(PathBuf::from("program/"))
         );
+        // No [accessibility] section: the declaration stays absent.
+        assert_eq!(manifest.accessibility, None);
+    }
+
+    #[test]
+    fn parses_accessibility_section() {
+        // The chip8 declaration (#18854), verbatim field values.
+        let source = format!(
+            "{MANIFEST}\n[accessibility]\ninput_modalities = [\"keypad\"]\ntiming_pressure = \"blocking-wait\"\ncolour_dependence = \"none\"\ntext_alternatives = \"full\"\n"
+        );
+        let manifest = parse_app_manifest(&source, "tic-tac-toe").unwrap();
+        let accessibility = manifest.accessibility.unwrap();
+        assert_eq!(accessibility.input_modalities, ["keypad"]);
+        assert_eq!(
+            accessibility.timing_pressure,
+            Some("blocking-wait".to_string())
+        );
+        assert_eq!(accessibility.colour_dependence, Some("none".to_string()));
+        assert_eq!(accessibility.text_alternatives, Some("full".to_string()));
+    }
+
+    #[test]
+    fn accessibility_section_rejects_unknown_fields() {
+        let source = format!("{MANIFEST}\n[accessibility]\nhearing_loop = true\n");
+        assert!(parse_app_manifest(&source, "tic-tac-toe").is_err());
     }
 
     #[test]
