@@ -57,8 +57,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use id_core::hash_profile::HashProfile;
-use id_core::id_shape::ContentId;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::location_ref::TypedLocator;
 use id_core::signed_envelope::EnvelopeId;
 use id_core::vfs_location::{self, ArchiveMember};
