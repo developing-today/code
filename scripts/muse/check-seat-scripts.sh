@@ -11,6 +11,7 @@
 #   (b) broker proxy env invariant leg        — init-ensure.sh BROKER_PROXY_ENV
 #   (c) secrets-broker leg (socket gate)      — init-ensure.sh secrets-broker
 #   (d) gh -> fleet-gh shim repointing leg    — init-ensure.sh gh-shim.sh
+#   (e) secrets-broker heal proxy-env drift    — the focused oracle below
 #
 # Disposition of the other names from the #14127 audit:
 #   felix-ensure.sh, fleet-routes-ensure.sh, fleet-proxy-ensure.sh —
@@ -145,8 +146,10 @@ EOF
     return 1
   fi
   if ! grep -Fq 'if [ ! -S "$SB_SOCK" ] || ! pgrep -f' "$TRACKED_DIR/init-ensure.sh" ||
-    ! grep -Fq '"$FLEET_BIN_OK" serve secrets-broker' "$TRACKED_DIR/init-ensure.sh"; then
-    echo "TEST FAIL (#19390): dead-broker start gate was removed"
+    ! grep -Fq '"$FLEET_BIN_OK" serve secrets-broker' "$TRACKED_DIR/init-ensure.sh" ||
+    ! grep -Fq 'SB_HEALTHY_PID="$SB_PID"' "$TRACKED_DIR/init-ensure.sh" ||
+    ! grep -Fq 'run_laptop_channel_heal "$LAPTOP_CHANNEL_HEAL" "$SB_HEALTHY_PID"' "$TRACKED_DIR/init-ensure.sh"; then
+    echo "TEST FAIL (#19390): healthy-broker heal wiring or dead-broker start gate was removed"
     _proxy_env_drift_cleanup
     return 1
   fi
