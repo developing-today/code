@@ -387,8 +387,8 @@ struct SearchArgs {
     /// YYYY-MM-DD, on sessions.created_at (inclusive)
     #[arg(long)]
     until: Option<String>,
-    /// ceiling in shareable<personal<local-only<secret-bearing, or the canonical public<internal<private<sensitive (default personal; the top rung must be spelled out)
-    #[arg(long, default_value = "personal")]
+    /// sensitivity ceiling: public < internal < private < sensitive; legacy aliases: shareable, personal, local-only, secret-bearing (the sensitive top rung must be spelled out)
+    #[arg(long, default_value = "internal")]
     max_sensitivity: String,
     /// disclosure context of the destination surface (#12404): fleet-internal (default; this CLI serves fleet surfaces), hosted-per-user, public-surface, or local-owner. The context ceiling intersects --max-sensitivity; neither widens the other, and excluded content is never served
     #[arg(long, default_value = "fleet-internal")]
@@ -1704,6 +1704,116 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn max_sensitivity_defaults_to_internal_and_help_lists_canonical_rungs() {
+        // Oracle: #13506's four-rung golden order and alias mapping. The
+        // public CLI must display the canonical order, name every accepted
+        // legacy alias, and default to the same effective rung as `personal`.
+        const CANONICAL_ORDER: &str = "public < internal < private < sensitive";
+        const LEGACY_ALIASES: &str =
+            "legacy aliases: shareable, personal, local-only, secret-bearing";
+
+        let mut command = Cli::command();
+        let search = command
+            .find_subcommand_mut("search")
+            .expect("Cli declares the search subcommand");
+        let help = search
+            .render_long_help()
+            .to_string()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            help.contains(CANONICAL_ORDER),
+            "help must show the canonical order: {help}"
+        );
+        assert!(
+            help.contains(LEGACY_ALIASES),
+            "help must identify accepted aliases: {help}"
+        );
+        assert!(
+            help.contains("default: internal"),
+            "help must show the canonical default: {help}"
+        );
+
+        let default = Cli::try_parse_from(["atlas-search", "search", "atlas"]).unwrap();
+        let Cmd::Search(default_args) = default.cmd else {
+            panic!("expected search command")
+        };
+        assert_eq!(default_args.max_sensitivity, "internal");
+        assert_eq!(
+            ProtoSensitivity::from_ceiling_name(&default_args.max_sensitivity)
+                .unwrap()
+                .canonical_name(),
+            "internal"
+        );
+
+        for (legacy, canonical) in [
+            ("shareable", "public"),
+            ("personal", "internal"),
+            ("local-only", "private"),
+            ("secret-bearing", "sensitive"),
+        ] {
+            let legacy_cli = Cli::try_parse_from([
+                "atlas-search",
+                "search",
+                "atlas",
+                "--max-sensitivity",
+                legacy,
+            ])
+            .unwrap();
+            let Cmd::Search(legacy_args) = legacy_cli.cmd else {
+                panic!("expected search command")
+            };
+            let canonical_cli = Cli::try_parse_from([
+                "atlas-search",
+                "search",
+                "atlas",
+                "--max-sensitivity",
+                canonical,
+            ])
+            .unwrap();
+            let Cmd::Search(canonical_args) = canonical_cli.cmd else {
+                panic!("expected search command")
+            };
+
+            assert_eq!(legacy_args.max_sensitivity, legacy);
+            assert_eq!(canonical_args.max_sensitivity, canonical);
+            let legacy_rung = ProtoSensitivity::from_ceiling_name(&legacy_args.max_sensitivity)
+                .expect("legacy spelling remains accepted");
+            let canonical_rung =
+                ProtoSensitivity::from_ceiling_name(&canonical_args.max_sensitivity)
+                    .expect("canonical spelling is accepted");
+            assert_eq!(legacy_rung, canonical_rung, "alias {legacy} -> {canonical}");
+            assert_eq!(legacy_rung.canonical_name(), canonical);
+        }
+
+        let unknown = Cli::try_parse_from([
+            "atlas-search",
+            "search",
+            "atlas",
+            "--max-sensitivity",
+            "unknown",
+        ])
+        .unwrap();
+        let Cmd::Search(unknown_args) = unknown.cmd else {
+            panic!("expected search command")
+        };
+        assert!(
+            Filters::new(
+                split_csv(None),
+                split_csv(None),
+                split_csv(None),
+                split_csv(None),
+                &unknown_args.max_sensitivity,
+                None,
+                None,
+            )
+            .is_err(),
+            "unknown ceiling names remain rejected"
+        );
+    }
 
     #[test]
     fn manifest_cli_filters_round_trip_into_generic_dimensions() {

@@ -1178,6 +1178,87 @@ mod tests {
         assert!(!file.worlds.contains_key("w"), "the host file stays clean");
     }
 
+    // Oracle (#18856 contract §3, proof obligation — slice (iv), the
+    // fixture): the full cycle in one test. Archive a world (a signed
+    // export the owner holds outside the data root), show the same
+    // restore succeeding before deletion, delete the world everywhere
+    // with `delete_world`, and show the restore of that very archive
+    // now failing loudly against the tombstone the deletion recorded —
+    // nothing restored, the host file clean, drill-status reporting
+    // the world as deleted. Slices (ii) and (iii) are covered alone by
+    // `delete_world_removes_everything_and_reports_deleted` and
+    // `import_into_root_refuses_a_tombstoned_export` (the latter with a
+    // hand-built tombstone); this fixture is the end-to-end proof the
+    // contract's §3 proof obligation names.
+    #[tokio::test]
+    async fn archive_delete_restore_refused_full_cycle() {
+        use crate::host::import_into_root;
+        use crate::world::WorldScopes;
+
+        // The world, live in its data root.
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = root.path().join("w");
+        let (service, _) = open_world(
+            &dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann, "hello").await.unwrap();
+
+        // Archive: a signed export, held outside the data root (the
+        // owner's copy §3.2 puts beyond the host's reach).
+        let archive = tempfile::TempDir::new().unwrap();
+        let export_path = archive.path().join("w.idexport");
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let manifest = export_world_to_file(&service, &key, &export_path)
+            .await
+            .unwrap();
+        service.world().shutdown().await.unwrap();
+        let pinned = *key.verifying_key().as_bytes();
+
+        // Before deletion, the same restore succeeds.
+        let clean = tempfile::TempDir::new().unwrap();
+        import_into_root(clean.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap();
+        assert!(clean.path().join("w").is_dir(), "the archive restores");
+
+        // Delete the world everywhere.
+        let deletion = delete_world(root.path(), "w", &key, 1_700_000_100)
+            .await
+            .unwrap();
+        assert!(deletion.live_state_removed);
+        assert!(deletion.tombstone.covers_export_head(manifest.entries));
+        assert!(!dir.exists(), "live state is gone");
+
+        // After deletion, restoring that very archive fails loudly.
+        let error = import_into_root(root.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("was deleted from this data root"),
+            "{error:#}"
+        );
+        assert!(!dir.exists(), "nothing is restored");
+        let file = HostFile::read_or_rebuild(root.path()).unwrap();
+        assert!(!file.worlds.contains_key("w"), "the host file stays clean");
+
+        // And the deletion is the standing report (§3.5).
+        let named = drill_status(root.path(), Some("w"), 1_700_000_200, 3_600).unwrap();
+        assert_eq!(named.len(), 1);
+        assert!(named[0].deleted);
+        assert_eq!(named[0].tombstone_at_secs, Some(1_700_000_100));
+    }
+
         // Oracle (#18856 contract §3.1–§3.3, §3.5): deleting a world
     // removes its live state, its host-file record and its snapshot
     // sets; the tombstone recorded first binds the live journal's

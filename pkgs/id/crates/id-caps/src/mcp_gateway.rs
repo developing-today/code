@@ -15,11 +15,21 @@
 //! calls concurrently takes a [`McpRoute`] first, so a call keeps the
 //! endpoint it started with even if a later tick detaches it.
 //!
+//! An endpoint can change its own tools. A host whose transport hears an
+//! endpoint's `notifications/tools/list_changed` feeds
+//! [`GatewayInput::UpstreamChanged`] to [`McpGateway::serve_events`],
+//! which runs a tick and relays the change to the client only when the
+//! merged list really changed. Upstream-driven ticks are spaced at least
+//! [`UPSTREAM_TICK_GAP`] apart, so a noisy endpoint cannot keep the
+//! gateway re-reading tool lists.
+//!
 //! This surface is separate from the agent-in-worlds bridge in
 //! [`crate::mcp_bridge`], which keeps its pinned v1 tool list.
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -36,6 +46,42 @@ pub const DETACH_TOOL: &str = "id_mcp_detach";
 pub const STATUS_TOOL: &str = "id_mcp_status";
 
 const ALIAS_MAX: usize = 24;
+
+/// The least time between two ticks that endpoint changes start.
+pub const UPSTREAM_TICK_GAP: Duration = Duration::from_millis(500);
+
+/// One input to [`McpGateway::serve_events`].
+#[derive(Debug)]
+pub enum GatewayInput {
+    /// One JSON-RPC line from the client.
+    Line(String),
+    /// An attached endpoint said its tool list changed.
+    UpstreamChanged,
+    /// The client closed its side.
+    Eof,
+    /// Reading from the client failed.
+    ReadFailed(io::Error),
+}
+
+/// Read newline-delimited JSON-RPC from `input` into `inputs` until EOF,
+/// ending with [`GatewayInput::Eof`] or [`GatewayInput::ReadFailed`]. A
+/// host runs this on its own thread next to [`McpGateway::serve_events`].
+/// It stops early when the gateway has gone.
+pub fn read_client_lines<R: BufRead>(mut input: R, inputs: &mpsc::Sender<GatewayInput>) {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let next = match input.read_line(&mut line) {
+            Ok(0) => GatewayInput::Eof,
+            Ok(_) => GatewayInput::Line(std::mem::take(&mut line)),
+            Err(e) => GatewayInput::ReadFailed(e),
+        };
+        let last = !matches!(next, GatewayInput::Line(_));
+        if inputs.send(next).is_err() || last {
+            return;
+        }
+    }
+}
 
 /// Why a forwarded call produced no result.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -309,27 +355,107 @@ impl McpGateway {
             if input.read_line(&mut line)? == 0 {
                 return Ok(());
             }
-
-            let changes_attachments =
-                serde_json::from_str::<Value>(&line)
-                    .ok()
-                    .is_some_and(|message| {
-                        message["method"].as_str() == Some("tools/call")
-                            && (message["params"]["name"].as_str() == Some(ATTACH_TOOL)
-                                || message["params"]["name"].as_str() == Some(DETACH_TOOL))
-                    });
-
-            if let Some(response) = self.handle_line(&line) {
-                writeln!(output, "{response}")?;
-            }
-            if changes_attachments {
-                let _ = self.tick();
-            }
-            if let Some(notification) = self.take_notification() {
-                writeln!(output, "{notification}")?;
-            }
-            output.flush()?;
+            self.answer_line(&line, &mut output)?;
         }
+    }
+
+    /// Serve the gateway from `inputs` until [`GatewayInput::Eof`].
+    ///
+    /// Client lines are answered as [`Self::serve_stdio`] answers them.
+    /// [`GatewayInput::UpstreamChanged`] runs a tick, at most once per
+    /// [`UPSTREAM_TICK_GAP`]; changes that arrive closer together share
+    /// one tick. A tick that changed the merged list queues
+    /// `tools/list_changed`, sent once the client is initialized. The
+    /// gateway also stops when every sender is gone.
+    ///
+    /// # Errors
+    ///
+    /// [`GatewayInput::ReadFailed`]'s error, or an I/O error writing to
+    /// `output`.
+    pub fn serve_events<W: Write>(
+        &mut self,
+        inputs: &mpsc::Receiver<GatewayInput>,
+        mut output: W,
+    ) -> io::Result<()> {
+        let mut upstream_pending = false;
+        let mut last_upstream_tick: Option<Instant> = None;
+        loop {
+            if upstream_pending {
+                let due = last_upstream_tick.map_or(Duration::ZERO, |at| {
+                    UPSTREAM_TICK_GAP.saturating_sub(at.elapsed())
+                });
+                if due.is_zero() {
+                    upstream_pending = false;
+                    last_upstream_tick = Some(Instant::now());
+                    let _ = self.tick();
+                    if let Some(notification) = self.take_notification() {
+                        writeln!(output, "{notification}")?;
+                        output.flush()?;
+                    }
+                    continue;
+                }
+                match inputs.recv_timeout(due) {
+                    Ok(input) => {
+                        if self.take_input(input, &mut upstream_pending, &mut output)? {
+                            return Ok(());
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+                }
+            } else {
+                let Ok(input) = inputs.recv() else {
+                    return Ok(());
+                };
+                if self.take_input(input, &mut upstream_pending, &mut output)? {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    /// Act on one input. `Ok(true)` ends the session.
+    fn take_input<W: Write>(
+        &mut self,
+        input: GatewayInput,
+        upstream_pending: &mut bool,
+        output: &mut W,
+    ) -> io::Result<bool> {
+        match input {
+            GatewayInput::Line(line) => {
+                self.answer_line(&line, output)?;
+                Ok(false)
+            }
+            GatewayInput::UpstreamChanged => {
+                *upstream_pending = true;
+                Ok(false)
+            }
+            GatewayInput::Eof => Ok(true),
+            GatewayInput::ReadFailed(e) => Err(e),
+        }
+    }
+
+    /// Answer one client line, tick after an attach or detach, and send
+    /// any queued `tools/list_changed`.
+    fn answer_line<W: Write>(&mut self, line: &str, output: &mut W) -> io::Result<()> {
+        let changes_attachments = serde_json::from_str::<Value>(line)
+            .ok()
+            .is_some_and(|message| {
+                message["method"].as_str() == Some("tools/call")
+                    && (message["params"]["name"].as_str() == Some(ATTACH_TOOL)
+                        || message["params"]["name"].as_str() == Some(DETACH_TOOL))
+            });
+
+        if let Some(response) = self.handle_line(line) {
+            writeln!(output, "{response}")?;
+        }
+        if changes_attachments {
+            let _ = self.tick();
+        }
+        if let Some(notification) = self.take_notification() {
+            writeln!(output, "{notification}")?;
+        }
+        output.flush()
     }
 
     /// Answer one JSON-RPC line. `None` for notifications and for
@@ -558,7 +684,7 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -747,6 +873,158 @@ mod tests {
         client.serve("iroh://ns/a", &["one", "two"]);
         assert!(gw.tick());
         assert_eq!(names(&mut gw), ["a_one", "a_two"]);
+    }
+
+    fn sent(output: &[u8]) -> Vec<Value> {
+        String::from_utf8_lossy(output)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn list_changed_count(messages: &[Value]) -> usize {
+        messages
+            .iter()
+            .filter(|m| m["method"] == "notifications/tools/list_changed")
+            .count()
+    }
+
+    fn line(value: &Value) -> GatewayInput {
+        GatewayInput::Line(format!("{value}\n"))
+    }
+
+    fn initialized() -> GatewayInput {
+        line(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+    }
+
+    fn attach_line(target: &str) -> GatewayInput {
+        line(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": ATTACH_TOOL, "arguments": { "targets": [target] } },
+        }))
+    }
+
+    #[test]
+    fn read_client_lines_sends_each_line_then_eof() {
+        let (tx, rx) = mpsc::channel();
+        read_client_lines(io::Cursor::new("a\nb\n"), &tx);
+        let got: Vec<String> = rx
+            .try_iter()
+            .map(|input| match input {
+                GatewayInput::Line(l) => l,
+                GatewayInput::Eof => "EOF".to_owned(),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(got, ["a\n", "b\n", "EOF"]);
+    }
+
+    #[test]
+    fn upstream_signal_without_a_real_change_sends_nothing() {
+        let client = Client::default();
+        client.serve("iroh://ns/a", &["one"]);
+        let mut gw = gateway(&client);
+        let (tx, rx) = mpsc::channel();
+        for input in [
+            initialized(),
+            attach_line("ns/a"),
+            GatewayInput::UpstreamChanged,
+            GatewayInput::Eof,
+        ] {
+            tx.send(input).unwrap();
+        }
+        let mut output = Vec::new();
+        gw.serve_events(&rx, &mut output).unwrap();
+        let messages = sent(&output);
+        // The attach answers and announces once; the endpoint's signal
+        // re-reads the same list, so nothing more is sent.
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(list_changed_count(&messages), 1);
+    }
+
+    /// Every read of its one endpoint returns a new tool name.
+    #[derive(Clone, Default)]
+    struct Shifting {
+        reads: Rc<std::cell::Cell<usize>>,
+    }
+
+    impl McpEndpointClient for Shifting {
+        fn list_tools(&self, _endpoint: &str) -> Result<Vec<Value>, String> {
+            let n = self.reads.get() + 1;
+            self.reads.set(n);
+            Ok(vec![json!({ "name": format!("v{n}") })])
+        }
+
+        fn call_tool(
+            &self,
+            _endpoint: &str,
+            _tool: &str,
+            _arguments: Value,
+        ) -> Result<Value, McpUpstreamError> {
+            Ok(text_result("ok", false))
+        }
+    }
+
+    #[test]
+    fn upstream_changes_are_relayed_and_close_ones_share_a_tick() {
+        let client = Shifting::default();
+        let mut gw = McpGateway::new(
+            McpAttachRegistry::new(RemovabilityPolicy::default()),
+            Box::new(Resolver),
+            Box::new(client.clone()),
+            true,
+        );
+        let (tx, rx) = mpsc::channel();
+        let sender = std::thread::spawn(move || {
+            for input in [
+                initialized(),
+                attach_line("ns/a"),
+                GatewayInput::UpstreamChanged,
+                GatewayInput::UpstreamChanged,
+                GatewayInput::UpstreamChanged,
+            ] {
+                tx.send(input).unwrap();
+            }
+            std::thread::sleep(UPSTREAM_TICK_GAP * 3);
+            tx.send(GatewayInput::Eof).unwrap();
+        });
+        let started = Instant::now();
+        let mut output = Vec::new();
+        gw.serve_events(&rx, &mut output).unwrap();
+        sender.join().unwrap();
+        let messages = sent(&output);
+        // One announcement for the attach, one for the first signal and one
+        // shared by the two that came within the gap.
+        assert_eq!(list_changed_count(&messages), 3, "{messages:?}");
+        assert_eq!(client.reads.get(), 3);
+        assert!(started.elapsed() >= UPSTREAM_TICK_GAP);
+    }
+
+    #[test]
+    fn a_change_before_initialized_waits_for_the_client() {
+        let client = Shifting::default();
+        let mut gw = McpGateway::new(
+            McpAttachRegistry::new(RemovabilityPolicy::default()),
+            Box::new(Resolver),
+            Box::new(client),
+            true,
+        );
+        let (tx, rx) = mpsc::channel();
+        for input in [
+            attach_line("ns/a"),
+            GatewayInput::UpstreamChanged,
+            initialized(),
+            GatewayInput::Eof,
+        ] {
+            tx.send(input).unwrap();
+        }
+        let mut output = Vec::new();
+        gw.serve_events(&rx, &mut output).unwrap();
+        let messages = sent(&output);
+        // The attach answer, then one notification after initialized.
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(list_changed_count(&messages), 1);
+        assert_eq!(messages[1]["method"], "notifications/tools/list_changed");
     }
 
     #[test]

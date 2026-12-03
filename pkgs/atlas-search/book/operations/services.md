@@ -113,7 +113,9 @@ Routine releases use `.github/workflows/atlas-search-worker-deploy.yml`, through
 4. Keep the serving version at 100%, stage the candidate at 0%, and require its `/version` endpoint to answer the merge SHA through a version override before promotion.
 5. Promote to 100% and verify `/health`, normal `/version`, the `atlas_versions` rows, and `workers.json`.
 
-Rollback is a new deployment at the previous version id — no upload needed. Manual `cf workers versions` commands remain for operator recovery. Local development is `wrangler dev`; the test suite is `vitest run` (the package's `test` script), and `tsc --noEmit` is its `typecheck` script.
+Every deploy is recorded in that registry (G4, #18610): the deploy step runs the Worker's `record-deploy` script (`bun run record-deploy -- --version-id <id> --commit <sha> --event upload --tag git-<sha12>` after the upload, and again with `--event promotion` after the promotion) once per upload, promotion and rollback, appending one `worker` row per event — kind `worker`, name `atlas-search`, version the Cloudflare version id, digest the SHA-256 of `worker<TAB>atlas-search<TAB><version-id><TAB><commit>`, and the commit, tag, event and rollback-of detail as JSON in `source`. The script inserts through `wrangler d1 execute` against `atlas-hot-cache`; the row it appends is the one `VersionRegistry.recordWorkerDeploy` builds in `src/version_registry.ts`.
+
+Rollback is a new deployment at the previous version id — no upload needed — and the rollback itself is recorded the same way, with `--event rollback --rollback-of <version rolled back from>` (the script rejects a rollback recording without `--rollback-of`). Manual `cf workers versions` commands remain for operator recovery. Local development is `wrangler dev`; the test suite is `vitest run` (the package's `test` script), and `tsc --noEmit` is its `typecheck` script.
 
 ## Restarts: what is lost, what survives
 
