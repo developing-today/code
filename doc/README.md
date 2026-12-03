@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-03T22-30-23Z_verification_fleet-orchestration-frontier-12950/` — #19399 slice of #12950: live frontier re-verification after the 2026-12-03T19:07:50Z census — tracker unchanged across two agreeing passes, but its wake fired: children #2179 (PR #19374 opened for Codex machine placement records, verified OPEN at head 5b92143d1ca9) and #1334 (ledger source-review slice landed via hatch-personal PR #333) moved on their own records; roster stays 10 children (2 closed / 8 open), both movers owned by live queue-lane work, neither drawn. Author: Archer lane 1607-J.
+
 - `2026-12-03T19-50-54Z_verification_pmo-tracker-9209-frontier/` — #19361 slice of #9209: live frontier re-verification after the 2026-12-02 triage — roster 12 children (3 closed / 9 open) unchanged in count since the triage; seven children moved on their own records today (gate-checks and triage notes), none closed; the tracker remains a design-family home that closes when its children do, with the wake re-armed on any child closing.
 
 - `2026-12-03T19-51-22Z_verification_pmo-tracker-9201-frontier/` — #19362 slice of #9201: live frontier re-verification after the 2026-12-02 triage — roster 11 children — **#9470 closed since the baseline triage** (triage listed only #9467/#9468/#9472 closed), now 4 closed / 7 open; #9471 and #9473 also moved on their own records; the tracker remains a domain home that closes when its MOB slices do.
