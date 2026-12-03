@@ -5320,6 +5320,7 @@ dependencies = [
  "postcard",
  "proptest",
  "rand 0.10.4",
+ "redb 5.0.0",
  "rpassword",
  "rustyline",
  "serde",
