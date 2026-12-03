@@ -8,6 +8,7 @@ import { CommentsStore } from "./comments.ts";
 import { PromptsStore } from "./prompts.ts";
 import { fleetPromptEnqueuer } from "./prompt-queue.ts";
 import { ViewsStore } from "./views.ts";
+import { esc } from "./esc.ts";
 import { EventsStore, emitEvent } from "./events.ts";
 import { FreshnessStore, type FreshnessInput } from "./freshness.ts";
 import { fleetFeedRevisionReader, FreshnessReconciler } from "./freshness-reconcile.ts";
@@ -43,7 +44,7 @@ import { createTursoRemotes } from "./remote-stores.ts";
 import { conflictInbox, type ConflictInbox } from "./conflicts.ts";
 import { ConflictRulingsStore } from "./conflict-rulings.ts";
 import { watchdogTierItems } from "./watchdog.ts";
-import { buildAttention } from "./derive.ts";
+import { allRefs, buildAttention } from "./derive.ts";
 import type { Comment, GhItem, ProjectPoolItem, QuotaView, RefKey, UsageView } from "./model.ts";
 import { SpendRollupStore } from "./spend-rollups.ts";
 import { costAnomalyCensusSeams, productionCostAnomalyEvidence } from "./cost-anomaly-activation.ts";
@@ -286,13 +287,11 @@ export function activitySourceStatusHtml(status: ActivitySourceStatus): string {
   const checkpointText = status.checkpointCursor === null ? "not checkpointed" : String(status.checkpointCursor);
   const highWaterText = status.highWater === null ? "unknown" : String(status.highWater);
   const lagText = cursorDistance === null ? "unknown" : String(cursorDistance);
-  const escapeHtml = (value: string) =>
-    value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  const error = status.error ? `; detail: ${escapeHtml(status.error)}` : "";
+  const error = status.error ? `; detail: ${esc(status.error)}` : "";
   return (
     `<p>GitHub hot-list consumer: <strong>${status.state}</strong>; processed cursor ${cursorText}; ` +
     `acknowledged cursor ${checkpointText}; high-water ${highWaterText}; unacknowledged cursor distance ${lagText}; ` +
-    `last successful sweep ${escapeHtml(status.lastSuccessAt ?? "never")}${error}. ` +
+    `last successful sweep ${esc(status.lastSuccessAt ?? "never")}${error}. ` +
     `Current means caught up to the hot-list high-water, not complete GitHub history.</p>`
   );
 }
@@ -405,13 +404,17 @@ export const briefCommentsFor = async (refs: RefKey[]): Promise<Comment[]> =>
  * facets already report, and no render changes because of it.
  */
 export async function assembleConflicts(): Promise<ConflictInbox> {
-  const [pool, orchestration, usage, rulings] = await Promise.all([
+  const [pool, orchestration, usage, rulings, board] = await Promise.all([
     source.projects().catch(() => []),
     source.orchestration().catch(() => null),
     source.usage().catch(() => emptyUsageView()),
     conflictRulingsStore.all().catch(() => []),
+    source.board().catch(() => []),
   ]);
-  return conflictInbox({ pool, orchestration, services: usage.services, rulings });
+  // #1282 slice 3: the Kaneo-vs-GitHub facet reads each Kaneo card's
+  // linked GitHub items, the same read the Today view's status note uses.
+  const items = await source.items(allRefs(board)).catch(() => new Map<RefKey, GhItem>());
+  return conflictInbox({ pool, orchestration, services: usage.services, rulings, board, items });
 }
 
 /** The identities half of the comment form options, behind a
