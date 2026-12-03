@@ -11,6 +11,9 @@
 #
 # Run from the repository root on a host with Nix and flakes enabled.
 # Prints a markdown report on stdout; build output goes to stderr.
+# ID comes from the root id-web runtime package (which skips duplicate checks);
+# mcpx comes from the NixOS runtime package (doCheck=false), not the standalone
+# package target that CI owns.
 set -euo pipefail
 
 runs=${RUNS:-200}
@@ -44,6 +47,23 @@ build() {
   return 1
 }
 
+# Build an arbitrary derivation expression when the intended artifact is a
+# production runtime package rather than the standalone package's check
+# derivation. The NixOS runtime package uses the same source and toolchain,
+# with duplicate package checks owned by CI instead of the runtime build.
+build_expr() {
+  local name=$1 expr=$2 start end out
+  start=$(date +%s)
+  if ! out=$(nix build --impure --no-link --print-out-paths --expr "$expr" | tail -n1); then
+    echo "$name: expression build failed" >&2
+    return 1
+  fi
+  [ -n "$out" ] || { echo "$name: expression produced no path" >&2; return 1; }
+  end=$(date +%s)
+  echo "$name: NixOS runtime package built in $((end - start)) s: $out" >&2
+  printf '%s\n' "$out"
+}
+
 id_bin=
 id_status=not-built
 if [ "${SKIP_ID:-0}" = 1 ]; then
@@ -58,7 +78,12 @@ fi
 
 mcpx_bin=
 mcpx_status=build-failed
-if mcpx_out=$(build mcpx ".#packages.$system.mcpx" "./pkgs/mcpx#packages.$system.default"); then
+mcpx_expr='let
+  flake = builtins.getFlake (toString ./.);
+  packages = flake.nixosConfigurations.amd.config.environment.systemPackages;
+  matches = builtins.filter (package: (package.pname or null) == "mcpx") packages;
+in builtins.head matches'
+if mcpx_out=$(build_expr mcpx "$mcpx_expr"); then
   mcpx_bin="$mcpx_out/bin/mcpx"
   [ -x "$mcpx_bin" ] || { echo "missing $mcpx_bin; bin/ holds: $(ls "$(dirname "$mcpx_bin")")" >&2; exit 1; }
   mcpx_status=built
