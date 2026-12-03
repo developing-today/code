@@ -120,4 +120,5 @@
   - [What an outside agent can reach: REST, WebSocket, GraphQL and the long tail of transports](research/research-transports.md)
   - [Purity levels: what an app may depend on, and what a re-run needs](research/research-purity.md)
   - [Shared worlds before ID: history and prior art](research/research-history.md)
+  - [Apps: kinds not yet built, a starter library, and fantasy consoles](research/research-apps.md)
   - [Maintaining and publishing the ID book](research/landing.md)
