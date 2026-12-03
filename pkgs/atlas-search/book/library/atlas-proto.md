@@ -111,7 +111,7 @@ A toy submission and its created response, in shape only:
 ```
 
 ```json
-{ "job_id": "toy-job-0001", "job_token": "&lt;per-job token&gt;", "status": "queued", "effective_ceiling": "personal", "queue_depth": 0, "queue_position": 0, "submitted_at_ms": 0, "expires_at_ms": 0 }
+{ "job_id": "toy-job-0001", "job_token": "&lt;per-job token&gt;", "status": "queued", "effective_ceiling": "internal", "queue_depth": 0, "queue_position": 0, "submitted_at_ms": 0, "expires_at_ms": 0 }
 ```
 
 ## Versioning posture
