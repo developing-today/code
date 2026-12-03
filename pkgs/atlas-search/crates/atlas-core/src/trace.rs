@@ -322,13 +322,36 @@ impl ToolProvenance {
 /// (design section 5: hashes are computed once, never per query).
 /// Null where the executable cannot be read (non-Linux hosts, a
 /// deleted binary); the caller records the null with its source.
-fn executable_hash() -> Option<&'static str> {
-    static HASH: OnceLock<Option<String>> = OnceLock::new();
-    HASH.get_or_init(|| {
-        let bytes = std::fs::read("/proc/self/exe").ok()?;
-        Some(sha256_hex(&bytes))
-    })
-    .as_deref()
+///
+/// Never blocks the caller (#18718): reading and hashing the whole
+/// executable — a large debug binary in tests — inside a
+/// `OnceLock::get_or_init` made every concurrent first search wait
+/// behind it, blowing the server tests' job-completion window. The
+/// hash is computed on a background thread spawned by the first
+/// call; until it lands, this returns null (recorded with its
+/// source, as the design allows for unreadable values), and later
+/// searches pick the finished hash up.
+fn executable_hash() -> Option<String> {
+    static CACHE: OnceLock<std::sync::Mutex<Option<Option<String>>>> = OnceLock::new();
+    static SPAWNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = cache.lock()
+        && let Some(value) = &*guard
+    {
+        return value.clone();
+    }
+    if !SPAWNED.swap(true, Ordering::SeqCst) {
+        std::thread::spawn(|| {
+            let value = std::fs::read("/proc/self/exe")
+                .ok()
+                .map(|bytes| sha256_hex(&bytes));
+            let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+            if let Ok(mut guard) = cache.lock() {
+                *guard = Some(value);
+            }
+        });
+    }
+    None
 }
 
 /// The `provenance` block (design section 5): one entry per tool
@@ -393,7 +416,7 @@ impl Provenance {
         Provenance {
             search_build: ToolProvenance::readable(
                 Some(build_version),
-                executable_hash().map(str::to_string),
+                executable_hash(),
                 "build stamp; /proc/self/exe",
             ),
             worker: ToolProvenance::readable(
@@ -1026,6 +1049,30 @@ mod tests {
         let v = Provenance::gather(&opts, &pools).versions_short_form();
         assert_eq!(v["corpus_watermark"], json!(7));
         assert!(v["corpus_watermark"].is_number());
+    }
+
+    #[test]
+    fn executable_hash_never_blocks_and_eventually_lands() {
+        // Oracle (#18718): gather-path callers must not wait on the
+        // /proc/self/exe read+hash. The call returns immediately
+        // (null until the background thread lands, or the finished
+        // hash if another caller already spawned it), and on Linux
+        // the hash eventually becomes available as 64 hex chars.
+        let first = executable_hash();
+        assert!(first.as_ref().is_none_or(|h| h.len() == 64));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            if let Some(hash) = executable_hash() {
+                assert_eq!(hash.len(), 64);
+                assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "background executable hash never landed"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]
