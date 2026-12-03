@@ -201,7 +201,11 @@ pub(super) async fn bench_session_roundtrip_iroh(
 /// is outside the measured interval. Join→snapshot latency is printed
 /// as a bench line, not a cell.
 #[cfg(feature = "ssh")]
-pub(super) async fn bench_session_roundtrip_ssh(root: &Path, rounds: u64, reps: usize) -> Result<Vec<f64>> {
+pub(super) async fn bench_session_roundtrip_ssh(
+    root: &Path,
+    rounds: u64,
+    reps: usize,
+) -> Result<Vec<f64>> {
     use id::frames::{read_frame_from, write_frame_to};
     use id::world_ssh::{
         HostKeyCheck, SshTarget, connect_frames, host_key_fingerprint, load_or_create_host_key,
@@ -326,7 +330,11 @@ pub(super) async fn bench_session_roundtrip_ssh(root: &Path, rounds: u64, reps: 
 /// latency is printed as a bench line, not a cell (the matrix metric
 /// is the round trip).
 #[cfg(feature = "web")]
-pub(super) async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Result<Vec<f64>> {
+pub(super) async fn bench_session_roundtrip_ws(
+    root: &Path,
+    rounds: u64,
+    reps: usize,
+) -> Result<Vec<f64>> {
     use futures_util::{SinkExt, StreamExt};
     use id::web::world_ws::{HeldHttpsSessions, WorldWebState, world_routes};
     use tokio_tungstenite::tungstenite::Message;
