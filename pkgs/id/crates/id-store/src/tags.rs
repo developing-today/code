@@ -865,13 +865,14 @@ impl TagStore {
     ) -> Result<()> {
         let alpha_key = encode_alpha_key(subject, key, value);
         let omega_key = encode_omega_key(subject, key, value);
+        let docs_hash = iroh_blobs_103::Hash::from_bytes(*hash.as_bytes());
 
         ns.alpha
-            .set_hash(self.author, alpha_key, hash, size)
+            .set_hash(self.author, alpha_key, docs_hash, size)
             .await
             .context("writing α entry")?;
         ns.omega
-            .set_hash(self.author, omega_key, hash, size)
+            .set_hash(self.author, omega_key, docs_hash, size)
             .await
             .context("writing Ω entry")?;
 
@@ -1484,7 +1485,7 @@ fn entry_to_tag_alpha(entry: &iroh_docs::Entry) -> Result<Tag> {
         subject,
         key,
         value,
-        hash: entry.content_hash(),
+        hash: Hash::from_bytes(*entry.content_hash().as_bytes()),
         len: entry.content_len(),
         timestamp: entry.timestamp(),
         author: entry.author(),
@@ -1498,7 +1499,7 @@ fn entry_to_tag_omega(entry: &iroh_docs::Entry) -> Result<Tag> {
         subject,
         key,
         value,
-        hash: entry.content_hash(),
+        hash: Hash::from_bytes(*entry.content_hash().as_bytes()),
         len: entry.content_len(),
         timestamp: entry.timestamp(),
         author: entry.author(),
