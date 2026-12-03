@@ -66,7 +66,9 @@ export function installVerifiedWorldReleaseMock(): void {
   const wrapped: typeof fetch = async (input, init) => {
     const url = String(input);
     if (url.startsWith("/api/world/current-release/module")) {
-      return new Response(moduleBytes, { headers: { "content-type": "application/wasm" } });
+      const body = new ArrayBuffer(moduleBytes.byteLength);
+      new Uint8Array(body).set(moduleBytes);
+      return new Response(body, { headers: { "content-type": "application/wasm" } });
     }
     if (url.startsWith("/api/world/current-release")) {
       return new Response(JSON.stringify(proof), { headers: { "content-type": "application/json" } });
