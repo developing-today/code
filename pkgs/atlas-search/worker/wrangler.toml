@@ -30,6 +30,12 @@ HOT_CACHE_ENABLED = "false"
 # the test suite honest.
 VERSION = "unknown"
 
+# The deployed version's Cloudflare metadata (#18610, design #9099
+# §6.1): GET /version reports its id and tag beside the stamped commit,
+# as conductor-hosted, dispatch-hosted and d1-gateway already do.
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
 # Retention cycle (#9140 slice 7): every six hours, store a scheduled
 # retention report and retire what it lists in classes an admin promoted
 # to live-cold. With no RETAINED binding the handler does nothing.

@@ -12,7 +12,7 @@
  *
  * Routes:
  *   GET  /health                    (open; liveness only)
- *   GET  /version                   (open; deployed commit, #15793)
+ *   GET  /version                   (open; deployed commit + Cloudflare version, #15793, #18610)
  *   POST /v1/search  {query, k?, session?} (gated) -> miss or hit envelope
  *   GET  /v1/cache/inspect?query=&k= (gated) -> DO metadata readback
  *   POST /v1/cache/purge {query, k?} (gated) -> delete one cached query
@@ -37,7 +37,7 @@ import { RetainedObjectError } from "./retained_object";
 import { promoteClass, RetentionReportError, runRetentionReport, runScheduledCycle } from "./retention_report";
 import { recordSearch, validSession } from "./search_history";
 import { CEILING, CONTEXT } from "./space";
-import { versionAnswer } from "./version";
+import { versionAnswer, type WorkerVersionMetadata } from "./version";
 
 export { QueryCache };
 
@@ -65,6 +65,10 @@ export interface Env {
    * blank when the deploy was unstamped, in which case /version
    * answers "unknown". */
   VERSION?: string;
+  /** The deployed version's Cloudflare metadata (version_metadata
+   * binding, #18610); absent where the binding is not configured, in
+   * which case /version reports no Cloudflare version. */
+  CF_VERSION_METADATA?: WorkerVersionMetadata;
   SERVICE_BASE: string;
   SERVICE_TOKEN: string;
   ACCESS_CLIENT_ID: string;
