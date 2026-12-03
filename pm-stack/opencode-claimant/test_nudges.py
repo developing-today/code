@@ -332,9 +332,12 @@ class TestNudgeStep(unittest.TestCase):
         fx = FakeEffects()
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp)
-            rec = record(verdicts={"ses_stuck": stalled()})
-            self._step(fx, rec, state_dir)
-            out2 = self._step(fx, rec, state_dir)
+            first = record(round_no=3, verdicts={"ses_stuck": stalled()})
+            next_round = record(round_no=4, verdicts={"ses_stuck": stalled()})
+            self._step(fx, first, state_dir)
+            repeated = self._step(fx, first, state_dir)
+            self.assertEqual(repeated["actions"], [])
+            out2 = self._step(fx, next_round, state_dir)
             self.assertEqual(len(fx.sent), 1)
             self.assertEqual(len(fx.notes), 1)
             note = fx.notes[0]
@@ -344,7 +347,9 @@ class TestNudgeStep(unittest.TestCase):
             self.assertEqual(note["issue_number"], 4242)
             self.assertEqual(note["nudges_sent"], 1)
             self.assertEqual(out2["actions"][0]["detail"], "noted")
-            out3 = self._step(fx, rec, state_dir)
+            out3 = self._step(
+                fx, record(round_no=5, verdicts={"ses_stuck": stalled()}), state_dir
+            )
             self.assertEqual(out3["actions"], [])
             self.assertEqual(len(fx.sent), 1)
             self.assertEqual(len(fx.notes), 1)
@@ -379,13 +384,17 @@ class TestNudgeStep(unittest.TestCase):
                     }
                 )
             )
-            out = self._step(fx, record(verdicts={"ses_stuck": stalled()}), state_dir)
+            out = self._step(
+                fx, record(round_no=3, verdicts={"ses_stuck": stalled()}), state_dir
+            )
             self.assertEqual(out["actions"][0]["detail"], "note_failed")
             self.assertEqual(
                 self._state(state_dir)["sessions"]["ses_stuck"]["escalated"], False
             )
             fx.note_ok = True
-            out = self._step(fx, record(verdicts={"ses_stuck": stalled()}), state_dir)
+            out = self._step(
+                fx, record(round_no=4, verdicts={"ses_stuck": stalled()}), state_dir
+            )
             self.assertEqual(out["actions"][0]["detail"], "noted")
             self.assertEqual(len(fx.notes), 2)
 
@@ -413,7 +422,7 @@ class TestNudgeStep(unittest.TestCase):
             }
             out = self._step(
                 fx,
-                record(verdicts={"ses_stuck": stalled()}),
+                record(round_no=3, verdicts={"ses_stuck": stalled()}),
                 state_dir,
                 bindings=bindings,
             )
@@ -421,7 +430,7 @@ class TestNudgeStep(unittest.TestCase):
             self.assertEqual(fx.notes, [])
             out = self._step(
                 fx,
-                record(verdicts={"ses_stuck": stalled()}),
+                record(round_no=4, verdicts={"ses_stuck": stalled()}),
                 state_dir,
                 bindings=bindings,
             )
@@ -584,9 +593,10 @@ class TestInterventionAccounting(unittest.TestCase):
         fx = FakeEffects()
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp)
-            rec = record(verdicts={"ses_stuck": stalled()})
-            self._step(fx, rec, state_dir)
-            out2 = self._step(fx, rec, state_dir)  # escalates
+            first = record(round_no=3, verdicts={"ses_stuck": stalled()})
+            next_round = record(round_no=4, verdicts={"ses_stuck": stalled()})
+            self._step(fx, first, state_dir)
+            out2 = self._step(fx, next_round, state_dir)  # escalates
             self.assertEqual(
                 out2["interventions"]["cumulative"]["queue"],
                 {"retries": 0, "nudges": 1, "escalations": 1},
