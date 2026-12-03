@@ -552,14 +552,14 @@ pub(super) fn sign_body(
     )?)
 }
 
-fn validate_effect(effect: &str) -> Result<(), TokenError> {
+const fn validate_effect(effect: &str) -> Result<(), TokenError> {
     if effect.is_empty() {
         return Err(TokenError::EmptyEffect);
     }
     Ok(())
 }
 
-fn validate_amount(amount: u128) -> Result<(), TokenError> {
+const fn validate_amount(amount: u128) -> Result<(), TokenError> {
     if amount == 0 {
         return Err(TokenError::ZeroAmount);
     }
