@@ -2,13 +2,14 @@ import { test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
   aaPayloadSql,
-  AA_BATCH_INDEX_SQL,
+  AA_INGEST_BATCH_METADATA_SQL,
   AA_MEASUREMENTS_SQL,
   AA_PRICES_SQL,
   assertAaNumericInputs,
   aaRankingValuesSql,
   rankAaValues,
   aaSectionQueries,
+  batchExpression,
 } from "../src/aa-turso-sql.ts";
 import { storeStatement } from "../src/turso-stores.ts";
 // Oracle: explicit workbook arithmetic and as-of selection, executed by SQLite.
@@ -128,7 +129,7 @@ test("Turso AA preserves workbook metrics, boolean JSON and historical batches",
     return JSON.parse(Object.values(r)[0] as string);
   };
   const a = run(aaPayloadSql(old)),
-    b = run(aaPayloadSql(null)),
+    b = run(aaPayloadSql(latest, false, [old, latest])),
     current = run(aaPayloadSql(latest, true));
   for (const key of ["sources", "rankings", "thresholds", "configs", "testRunRows", "cai", "prices"])
     expect(Array.isArray(a[key])).toBe(true);
@@ -149,6 +150,11 @@ test("Turso AA preserves workbook metrics, boolean JSON and historical batches",
   expect(JSON.parse(measurementRow.cai)[0].score).toBe(75);
   expect(rankAaValues(db.query(aaRankingValuesSql(old)).all() as any[])).toEqual(a.rankings);
   expect(Object.keys(aaSectionQueries(old))).toHaveLength(8);
+  const historicalQueries = aaSectionQueries(latest, false, [old, latest]);
+  expect(Object.keys(historicalQueries)).toHaveLength(8);
+  expect(historicalQueries.configs).toContain(old);
+  expect(historicalQueries.configs).toContain(latest);
+  expect(historicalQueries.configs).not.toContain("ainventory_sources");
   expect(Object.keys(aaSectionQueries(latest, true))).toHaveLength(8);
   expect(a.batch).toBe(old);
   expect(b.batch).toBe(latest);
@@ -159,7 +165,9 @@ test("Turso AA preserves workbook metrics, boolean JSON and historical batches",
   expect(a.rankings[0].pointsPerDollar).toBe(25);
   expect(a.thresholds[0].usable).toBe(true);
   expect(a.thresholds[0].usdPerUsablePoint).toBeCloseTo(2 / 11);
-  expect(run(AA_BATCH_INDEX_SQL)[0].insertedCounts).toEqual({ rows: 3 });
+  const ingestMetadata = db.query(AA_INGEST_BATCH_METADATA_SQL).all() as { importBatch: string; insertedCounts: string }[];
+  expect(ingestMetadata.find((row) => row.importBatch === latest)?.insertedCounts).toBe('{"rows":3}');
+  expect(AA_INGEST_BATCH_METADATA_SQL).not.toContain("ainventory_sources");
   expect(run(AA_PRICES_SQL)[0].inputPer1M).toBe(2);
   db.close();
 });
@@ -169,6 +177,10 @@ test("malformed workbook numbers fail closed instead of SQLite casting to zero",
   expect(() => assertAaNumericInputs([{ cell: "Infinity" }])).toThrow("malformed");
   expect(() => assertAaNumericInputs([{ cell: "2cats" }])).toThrow("malformed");
   expect(() => assertAaNumericInputs([{ cell: "" }, { cell: null }, { cell: "2.5e-3" }, { cell: 42 }])).not.toThrow();
+});
+
+test("Turso AA payload SQL requires a batch selected from fleet-config D1", () => {
+  expect(() => batchExpression(null)).toThrow("select a batch from fleet-config D1");
 });
 
 test("ranking rejects ambiguous row ids and nonfinite sorting values", () => {

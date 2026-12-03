@@ -12,6 +12,7 @@ import {
   batchLabel,
   canonicalJson,
   isAaBatchCacheEntry,
+  mergeAinventoryBatchIndex,
   parseBatchIndex,
   summarizeBatches,
 } from "../src/aa-batches.ts";
@@ -49,6 +50,19 @@ describe("batch index", () => {
     expect(rows[0].insertedCounts).toEqual({ sheet_rows: 4493 });
     expect(rows[1].ranAt).toBeNull();
     expect(rows[1].insertedCounts).toBeNull();
+  });
+
+  test("uses the D1 source register as authority and joins only optional Turso metadata", () => {
+    const rows = mergeAinventoryBatchIndex(
+      [
+        { importBatch: B2, name: "new", importedAt: "2026-10-31T15:00:00Z", driveModifiedAt: null },
+        { importBatch: B1, name: "old", importedAt: "2026-10-31T14:00:00Z", driveModifiedAt: "2026-10-30" },
+      ],
+      [{ importBatch: B1, ranAt: "2026-10-31T13:55:00Z", insertedCounts: '{"sheet_rows":4493}' }],
+    );
+    expect(rows.map((row) => row.importBatch)).toEqual([B2, B1]);
+    expect(rows[0].ranAt).toBeNull();
+    expect(rows[1].insertedCounts).toEqual({ sheet_rows: 4493 });
   });
 
   test("index SQL reads sources and only left-joins ingest_batches", () => {
