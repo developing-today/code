@@ -7,6 +7,9 @@ name: id shell release
 # Q3 ruling on #6297 is per-platform releases with granular tags per app
 # and platform, so one dispatch covers one shell on one platform:
 #   tag scheme <app>/<platform>/v<version>, e.g. id-native-shell/linux-x86_64/v0.1.0
+# Pairs: id-native-shell/linux-x86_64, id-android-shell/android and
+# id-web-shell/web (the browser shell, shipped in the id-web package that
+# `id serve --web` runs); the script refuses any other pair.
 #
 # .github/scripts/id-shell-release.sh does the work: the shell's gate (its
 # test check and the shell conformance suite), the flake package build, and
@@ -26,6 +29,7 @@ on:
         options:
           - id-native-shell
           - id-android-shell
+          - id-web-shell
       platform:
         description: "Target platform"
         required: true
@@ -34,6 +38,7 @@ on:
         options:
           - linux-x86_64
           - android
+          - web
 
 permissions:
   contents: read
