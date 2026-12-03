@@ -189,6 +189,13 @@ export class BridgeStore {
       });
   }
 
+  /** Events currently in the waiting pool (delivery pending: their
+   * dependencies are unmet). Read by the custody surface (#19097). */
+  waitingCount(): number {
+    const rows = this.sql.exec("SELECT COUNT(*) AS n FROM bridge_waiting").toArray();
+    return rows.length === 0 ? 0 : Number(rows[0].n);
+  }
+
   knownAuthors(): string[] {
     const rows = this.sql
       .exec(
