@@ -6479,3 +6479,107 @@ status = "recorded"
 sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
 depends_on = "IDEA-0453; Track D declaration format"
 unblocks = "declaration-format proof; console platforms"
+
+[[idea]]
+id = "IDEA-0492"
+title = "Declared store profile per namespace"
+statement = "The namespace registry records a store profile per namespace — engine (redb / libSQL / SQLite / IndexedDB projection), durability, and replication shape — checked at open time, so store choice is declared once per namespace instead of re-decided per surface."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "namespace_registry.rs; record-store port profiles"
+unblocks = "hub-and-spoke replication contract; per-namespace backup/snapshot rules"
+
+[[idea]]
+id = "IDEA-0493"
+title = "Journal-rebuild conformance test for every store profile"
+statement = "Admission of any store profile requires a rebuild proof: the profile's full state is reconstructed from journal + content-addressed blobs and compared, extending the existing shared conformance fixture — a store that cannot be rebuilt is a fork, not a profile."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "IDEA-0492; the 25-step port conformance fixture"
+unblocks = "safe store pluralism; 5-year readability of namespaces"
+
+[[idea]]
+id = "IDEA-0494"
+title = "S3-compatible blob tier behind the content store"
+statement = "Content-addressed blobs gain an S3-compatible tier behind content_store.rs, keyed by hash, with journal hash-verified replay as the integrity check; local disk remains the first tier."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "IDEA-0493"
+unblocks = "hosted blob durability; Track I backup slice"
+
+[[idea]]
+id = "IDEA-0495"
+title = "Parquet snapshot export per namespace"
+statement = "Each namespace can emit a Parquet snapshot (rows + journal head sequence) rebuildable from the journal, as the export and measurement format — never a write path."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "IDEA-0492"
+unblocks = "external verification of scale claims; archival interchange"
+
+[[idea]]
+id = "IDEA-0496"
+title = "Journal fan-out projection, evaluated against broker-class logs"
+statement = "Hosted fan-out readers consume a projection of the journal with consumer-group-style cursors; Redpanda/NATS-class brokers are evaluated as that projection's transport only, never as a second event truth beside the journal."
+area = "data"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "envelope outbox cursors (Atlas sweep legs)"
+unblocks = "hosted multi-reader scale without journal forks"
+
+[[idea]]
+id = "IDEA-0497"
+title = "GraphBLAS experiment: backlinks as a sparse-matrix product"
+statement = "Recompute the note-link/backlink projection as a sparse-matrix product behind the id-pg translation/refusal boundary and compare against graph_index.rs on the measurement harness, to learn which ID graph shapes are traversal-bound."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "IDEA-0003 (SQL/PGQ capability boundary); measurement harness"
+unblocks = "evidence for or against a graph kernel behind the boundary"
+
+[[idea]]
+id = "IDEA-0498"
+title = "Falcor-style path-set graph reads across hosts"
+statement = "Graph reads use a path-set request shape (Falcor's pattern, not its library): a client asks for paths, each host resolves against its own stores, failure is per-path, and staleness is answered by journal sequence — the access pattern for disconnected and federated reads."
+area = "data"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "research-graph.md (what a disconnected node can say)"
+unblocks = "federated graph reads; Track C graph-access design"
+
+[[idea]]
+id = "IDEA-0499"
+title = "Cross-namespace content-addressed blob store with reachability GC"
+statement = "Blobs from all namespaces share one content-addressed store; garbage collection follows journal reachability, generalising graph_gc.rs to bytes, so dedupe is global and no namespace can collect another's live blob."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-data.md (Track B, 2026-12-03)"]
+depends_on = "IDEA-0494"
+unblocks = "media/document dedupe across worlds; bounded hosted storage"
