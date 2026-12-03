@@ -56,6 +56,7 @@ pub(crate) fn verb_lane_share_rows(t: &TursoBackend, req: &Value) -> Value {
     }
 
     let sql = "SELECT t.id AS task_id, t.queue, t.status, \
+        COALESCE(NULLIF(t.completed_at, ''), NULLIF(t.resolved_at, ''), t.updated_at) AS completed_at, \
         substr(COALESCE(NULLIF(t.completed_at, ''), NULLIF(t.resolved_at, ''), t.updated_at), 1, 10) AS completed_on, \
         CASE WHEN t.status = 'done' THEN l.executed_lane ELSE NULL END AS executed_lane, \
         CASE WHEN t.status IN ('cancelled', 'failed') THEN 'terminal-' || t.status \

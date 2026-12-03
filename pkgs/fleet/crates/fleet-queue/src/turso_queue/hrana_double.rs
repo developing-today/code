@@ -311,6 +311,7 @@ fn lane_share_rows_include_terminal_tasks_without_ledger_records() {
     assert_eq!(response["ok"], true);
     let rows = response["rows"].as_array().expect("rows array");
     assert_eq!(rows.len(), 3, "all and only terminal tasks in range");
+    assert_eq!(rows[0]["completed_at"], "2026-11-28T12:00:00Z");
     assert_eq!(rows[0]["executed_lane"], "opencode");
     assert_eq!(rows[1]["exclusion_reason"], "unrecorded");
     assert_eq!(rows[2]["executed_lane"], Value::Null);
