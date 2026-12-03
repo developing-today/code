@@ -56,6 +56,7 @@
 - [Design: capabilities and providers](design/capabilities-providers.md)
 - [Design: identity, directory, groups and delegation](design/identity-directory-groups.md)
 - [Design: sync, replication and FileOps](design/sync-fileops.md)
+- [Design: the world-archive contract](design/world-archive-contract.md)
 - [Design: residency, jurisdiction and boundaries](design/residency-jurisdiction.md)
 - [Design: hosted and serverless editions](design/hosted-editions.md)
 - [Design: the hosting-shape contract](design/hosting-shapes.md)
