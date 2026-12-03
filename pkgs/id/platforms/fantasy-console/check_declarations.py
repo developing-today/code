@@ -118,7 +118,7 @@ def main(argv):
     game_src = (ID_ROOT / "apps" / "chip8" / "game" / "Game.roc").read_text()
 
     def roc_const(name):
-        m = re.search(rf"^{name} = (\d+)$", game_src, re.MULTILINE)
+        m = re.search(rf"^{name} = (\d+)(?:\s|#|$)", game_src, re.MULTILINE)
         return int(m.group(1)) if m else None
 
     mem = chip8["components"]["memory"]

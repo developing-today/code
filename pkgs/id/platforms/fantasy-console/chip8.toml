@@ -17,6 +17,11 @@ version = 1
 epoch = 1
 provenance = "host-attested-catalogue"
 
+# Companion processes: none. The interpreter is a pure Roc world;
+# its surfaces (roc-world, roc-web-wasm, roc-stdio) are adapters
+# over the same program, not companions.
+companions = []
+
 [components.display]
 kind = "framebuffer"
 width = 64
@@ -78,11 +83,6 @@ optional = []
 
 [specializations]
 optional = []
-
-# Companion processes: none. The interpreter is a pure Roc world;
-# its surfaces (roc-world, roc-web-wasm, roc-stdio) are adapters
-# over the same program, not companions.
-companions = []
 
 # Performance class: a single-threaded interpreter loop over a
 # 4 KiB machine — the smallest ECS-shaped workload there is; the

@@ -25,6 +25,10 @@ version = 1
 epoch = 1
 provenance = "host-attested-catalogue"
 
+# Companion processes: none. The console is one runtime; there is no
+# host program, protocol bridge, or converter process in its shape.
+companions = []
+
 [components.display]
 kind = "framebuffer"
 width = 160
@@ -90,10 +94,6 @@ optional = [
 # host does not offer it.
 [specializations]
 optional = ["input.pointer", "netplay.rollback"]
-
-# Companion processes: none. The console is one runtime; there is no
-# host program, protocol bridge, or converter process in its shape.
-companions = []
 
 # Performance class for ECS-shaped workloads: the console is a
 # frame-locked workload — every system runs once per 60 Hz frame
