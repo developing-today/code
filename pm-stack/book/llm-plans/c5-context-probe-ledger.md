@@ -351,8 +351,8 @@ What this point shows:
 - `kilo-auto/free` routed to a different model than the earlier smokes
   recorded. Results are keyed by the actual serving leaf, so this point
   belongs to `kilo/reflection/beam-contributor`, not to the auto route.
-- The rough chars/4 estimate undercounted the server's tokens by about
-  45% on this payload. Guards set from the estimate leave less headroom
+- The server counted about 45% more input tokens than the rough
+  chars/4 estimate on this payload. Guards set from the estimate leave less headroom
   than they appear to.
 
 This is one point, not a tested ceiling. `contextSource` stays
