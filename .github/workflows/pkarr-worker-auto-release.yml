@@ -23,6 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: pkarr-worker-auto-production
+    env:
+      CLOUDFLARE_CI_OVERRIDE_WORKER_NAME: ""
     outputs:
       deployed_commit: ${{ steps.release.outputs.deployed_commit }}
     defaults:

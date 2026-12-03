@@ -24,6 +24,7 @@ class PkarrAutoReleaseContract(unittest.TestCase):
         self.assertIn('branches: [main]', workflow)
         self.assertIn('"pkgs/pkarr-worker/**"', workflow)
         self.assertIn('environment: pkarr-worker-auto-production', workflow)
+        self.assertIn('CLOUDFLARE_CI_OVERRIDE_WORKER_NAME: ""', workflow)
         self.assertIn('group: pkarr-worker-production', workflow)
         self.assertIn('PKARR_WORKER_CLOUDFLARE_API_TOKEN', workflow)
         self.assertIn('cf -q workers versions create', workflow)
