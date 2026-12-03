@@ -61,7 +61,10 @@ pub(crate) fn check_confined_write_target(
 }
 
 /// Read a single regular (non-symlink) file strictly confined inside `dir`.
-pub(crate) fn read_confined_regular_file(dir: &FsPath, filename: &str) -> Result<String, &'static str> {
+pub(crate) fn read_confined_regular_file(
+    dir: &FsPath,
+    filename: &str,
+) -> Result<String, &'static str> {
     if !is_safe_single_filename(filename) {
         return Err("invalid_entry_path");
     }
@@ -114,7 +117,8 @@ pub(crate) fn write_confined_batch(
 
     let mut verified_files = Vec::with_capacity(files.len());
     for (filename, bytes) in files {
-        let target = check_confined_write_target(&canon_out_dir, filename).map_err(map_write_err)?;
+        let target =
+            check_confined_write_target(&canon_out_dir, filename).map_err(map_write_err)?;
         verified_files.push((target, bytes.as_slice()));
     }
 

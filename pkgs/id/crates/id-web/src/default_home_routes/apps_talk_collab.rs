@@ -6,15 +6,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{PoisonError, RwLock};
 
-use axum::{Json, Router};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use ed25519_dalek::{Signature, Signer as _};
+use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
+use ed25519_dalek::{Signature, Signer as _};
 use id_core::graph::link_display::{
     FrameError, Graph, MAX_RADIUS, QueryIn, build_frame, floor_lines, sanitise,
 };
@@ -56,9 +56,7 @@ impl ClientTalkPost {
         let carried_from = viewing_version
             .filter(|v| *v != self.pinned_version)
             .map(|_| self.pinned_version.clone());
-        let attribution_badge = carried_from
-            .as_deref()
-            .map(|pv| format!("Pinned to {pv}"));
+        let attribution_badge = carried_from.as_deref().map(|pv| format!("Pinned to {pv}"));
         json!({
             "post_id": self.post_id,
             "domain": TALK_POST_DOMAIN,
@@ -517,10 +515,7 @@ async fn api_talk_page_verify_chain(
 ) -> Response {
     if let Some(list) = req.changelog {
         return match verify_client_chain_slice(&list) {
-            Ok(n) => json_nosniff(
-                StatusCode::OK,
-                json!({ "ok": true, "verified_entries": n }),
-            ),
+            Ok(n) => json_nosniff(StatusCode::OK, json!({ "ok": true, "verified_entries": n })),
             Err((idx, reason)) => json_nosniff(
                 StatusCode::OK,
                 json!({ "ok": false, "broken_index": idx, "reason": reason }),
@@ -571,7 +566,9 @@ fn server_talk_canonical(
     body_hash: &str,
     prev_hash: &str,
 ) -> String {
-    format!("{TALK_POST_DOMAIN}\0{id}\0{object_id}\0{pinned_version}\0{author}\0{body_hash}\0{prev_hash}")
+    format!(
+        "{TALK_POST_DOMAIN}\0{id}\0{object_id}\0{pinned_version}\0{author}\0{body_hash}\0{prev_hash}"
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -619,8 +616,14 @@ async fn api_talk_post(
         .and_then(|chain| chain.last())
         .map_or_else(|| "0".repeat(64), |last| last.entry_hash.clone());
 
-    let canonical =
-        server_talk_canonical(&id, &object_id, &pinned_version, &author, &body_hash, &prev_hash);
+    let canonical = server_talk_canonical(
+        &id,
+        &object_id,
+        &pinned_version,
+        &author,
+        &body_hash,
+        &prev_hash,
+    );
     let sig = state
         .default_home
         .carrier_signing_key()
@@ -695,11 +698,7 @@ async fn api_talk_supersede(
         .talk_engine
         .read()
         .unwrap_or_else(PoisonError::into_inner);
-    let Some(orig) = eng
-        .server_posts
-        .iter()
-        .find(|p| p.id == req.target_post_id)
-    else {
+    let Some(orig) = eng.server_posts.iter().find(|p| p.id == req.target_post_id) else {
         return json_nosniff(
             StatusCode::NOT_FOUND,
             json!({ "ok": false, "error": "post_not_found" }),
@@ -711,10 +710,7 @@ async fn api_talk_supersede(
             json!({ "ok": false, "error": "supersede_forbidden" }),
         );
     }
-    json_nosniff(
-        StatusCode::OK,
-        json!({ "ok": true, "superseded": orig.id }),
-    )
+    json_nosniff(StatusCode::OK, json!({ "ok": true, "superseded": orig.id }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -731,11 +727,7 @@ async fn api_talk_redact(
         .talk_engine
         .write()
         .unwrap_or_else(PoisonError::into_inner);
-    let Some(post) = eng
-        .server_posts
-        .iter_mut()
-        .find(|p| p.id == req.post_id)
-    else {
+    let Some(post) = eng.server_posts.iter_mut().find(|p| p.id == req.post_id) else {
         return json_nosniff(
             StatusCode::NOT_FOUND,
             json!({ "ok": false, "error": "post_not_found" }),
@@ -861,26 +853,28 @@ struct CollabObsidianReq {
 
 async fn api_collab_obsidian(Json(req): Json<CollabObsidianReq>) -> Response {
     let lines: Vec<&str> = req.markdown.split('\n').collect();
-    let (has_frontmatter, frontmatter, body) =
-        if lines.first().is_some_and(|l| l.trim_end_matches('\r') == "---") {
-            let closing = lines
-                .iter()
-                .enumerate()
-                .skip(1)
-                .find(|(_, l)| l.trim_end_matches('\r') == "---")
-                .map(|(i, _)| i);
-            if let Some(end_idx) = closing {
-                (
-                    true,
-                    Some(lines[1..end_idx].join("\n")),
-                    lines[end_idx + 1..].join("\n"),
-                )
-            } else {
-                (false, None, req.markdown.clone())
-            }
+    let (has_frontmatter, frontmatter, body) = if lines
+        .first()
+        .is_some_and(|l| l.trim_end_matches('\r') == "---")
+    {
+        let closing = lines
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, l)| l.trim_end_matches('\r') == "---")
+            .map(|(i, _)| i);
+        if let Some(end_idx) = closing {
+            (
+                true,
+                Some(lines[1..end_idx].join("\n")),
+                lines[end_idx + 1..].join("\n"),
+            )
         } else {
             (false, None, req.markdown.clone())
-        };
+        }
+    } else {
+        (false, None, req.markdown.clone())
+    };
     let wikilinks = extract_wikilinks(&body);
     json_nosniff(
         StatusCode::OK,
@@ -968,10 +962,7 @@ async fn api_collab_mindmap_reparent(
         if !visited.insert(cur) {
             break;
         }
-        cursor = collab
-            .mindmap_parent
-            .get(cur)
-            .and_then(Option::as_deref);
+        cursor = collab.mindmap_parent.get(cur).and_then(Option::as_deref);
     }
     collab
         .mindmap_parent
@@ -1279,8 +1270,7 @@ async fn api_d5_graph_query(
                 if denied_ids.contains(&edge.src) || denied_ids.contains(&edge.dst) {
                     continue;
                 }
-                if enforce_kept
-                    && (!kept_ids.contains(&edge.src) || !kept_ids.contains(&edge.dst))
+                if enforce_kept && (!kept_ids.contains(&edge.src) || !kept_ids.contains(&edge.dst))
                 {
                     continue;
                 }
