@@ -269,7 +269,8 @@ impl FunctionTickDriver {
             }
         }
         let mut order: Vec<(String, String)> = self.bindings.keys().cloned().collect();
-        order.rotate_left(rotation_start(tick, order.len()));
+        let start = rotation_start(tick, order.len());
+        order.rotate_left(start);
         let bindings = order
             .into_iter()
             .map(|(user, name)| self.turn(user, name, &mut view))
