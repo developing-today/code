@@ -20,6 +20,12 @@
       "command": "id-world/1",
       "envelope": "u32be-length-prefix",
       "session": "one SSH session channel running the exec command"
+    },
+    "https": {
+      "post": "/id/session/{id}",
+      "stream": "/id/session/{id}/stream",
+      "envelope": "u32be-length-prefix frame batches or the JSON frame form (POST); SSE data frames, one per session frame, each with its sequence as the event id (stream)",
+      "session": "one world session held on the server under the session id: it survives individual requests, POST batches feed it, the SSE stream follows it, and Last-Event-ID resumes it without renumbering"
     }
   },
   "phases": {

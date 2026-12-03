@@ -111,8 +111,8 @@ The 10 HTTP paths in this table are merged into the main router always. The WebS
 | POST      | `/explore/login`             | Explorer login: an admin token is exchanged for the `id_explore` session cookie, scoped to path `/explore`.                     |
 | POST      | `/explore/act`               | Explorer directory action.                                                                                                      |
 | GET       | `/invite`                    | Invite landing page.                                                                                                            |
-| POST      | `/id/session/{id}`           | HTTPS fallback carrier (#5811 §3.2, #8215): batched client-to-server session frames, the same frames as the WebSocket bridge.    |
-| GET       | `/id/session/{id}/stream`    | HTTPS fallback carrier: meant to be the server-to-client session frame stream (SSE). Not implemented yet: it answers an empty stream that ends at once, and each `POST /id/session/{id}` runs and ends its own session. |
+| POST      | `/id/session/{id}`           | HTTPS fallback carrier (#5811 §3.2, #8215): batched client-to-server session frames, the same frames as the WebSocket bridge. The session is held on the server under `{id}` (#18618): the batch feeds it — binary length-prefixed frames, or the JSON form (`application/json`: a frame array, a `{"frames": [...]}` object, or one frame object) — and the response carries the frames it produced. An empty batch ends the held session. |
+| GET       | `/id/session/{id}/stream`    | HTTPS fallback carrier: the held session's server-to-client frame stream (SSE). Each frame is one event with its sequence as the event `id`; `Last-Event-ID` resumes without renumbering, and a keepalive comment is sent about every 15 seconds. 404 when no session is held under `{id}`. |
 | WS        | `/ws/world` (default socket) | World session bridge; the frame protocol is in [WebSocket protocols](websockets.md).                                            |
 
 ## Program gallery routes

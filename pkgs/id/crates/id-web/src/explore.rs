@@ -666,6 +666,7 @@ mod tests {
         explore_routes().with_state(WorldWebState {
             hub: Some(hub),
             cookie_secure,
+            ..Default::default()
         })
     }
 
@@ -687,6 +688,7 @@ mod tests {
         let app = explore_routes().with_state(WorldWebState {
             hub: Some(hub),
             cookie_secure: false,
+            ..Default::default()
         });
         (app, bo)
     }

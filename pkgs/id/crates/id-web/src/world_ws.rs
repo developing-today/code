@@ -11,7 +11,7 @@ use axum::{
         ws::{Message, WebSocket},
     },
     http::{HeaderMap, Method, StatusCode, Uri, header},
-    response::{IntoResponse, Response, Sse, sse::Event},
+    response::{IntoResponse, Response},
 };
 use futures::{
     SinkExt, StreamExt,
@@ -66,6 +66,10 @@ pub struct WorldWebState {
     pub hub: Option<WorldHub>,
     /// Mark the directory explorer's session cookies `Secure`.
     pub cookie_secure: bool,
+    /// World sessions held between HTTPS fallback requests (#18618):
+    /// a `POST /id/session/{id}` batch feeds the session held under
+    /// `{id}` and `GET /id/session/{id}/stream` streams its frames.
+    pub https_sessions: Arc<super::wss_https::HeldSessions>,
 }
 
 /// Routes for the world session bridge; merge into any `Router<S>` with
@@ -702,91 +706,59 @@ async fn handler(State(state): State<WorldWebState>, ws: WebSocketUpgrade) -> Re
         })
 }
 
-/// One decoded carrier payload as an inbound unit: UTF-8 JSON stays text
-/// (the driver's protocol unit); non-UTF-8 is reported as unsupported so
-/// the driver fails it safely, exactly like a malformed client frame.
-fn carrier_payload_to_inbound(payload: Vec<u8>) -> Inbound {
-    match String::from_utf8(payload) {
-        Ok(text) if text.len() <= MAX_FRAME_BYTES => Inbound::Text(text),
-        Ok(_) => Inbound::Oversized,
-        Err(_) => Inbound::Unsupported,
-    }
-}
-
-/// `POST /id/session/{id}` — HTTPS fallback carrier, client→server batch
-/// (#5811 §3.2, #8215). The body is one or more length-prefixed frames
-/// (same bytes as the WSS binary messages); the response is a JSON object
-/// with the server→client `frames` for the long-poll mode. Auth is the ID
-/// session header in the first application frame — no TLS client cert,
-/// proxy header, or hostname is read here (invariant 2: TLS is transport
-/// encryption only).
+/// `POST /id/session/{id}` — HTTPS fallback carrier, client→server
+/// batch (#5811 §3.2, #8215; held sessions #18618). The body is one or
+/// more length-prefixed frames (same bytes as the WSS binary messages),
+/// or — with an `application/json` content type — the JSON form (an
+/// array of frames, a `{"frames": [...]}` object, or one frame object).
+/// The frames feed the world session held on the server under `{id}` —
+/// created by this POST when none is held — and the response is a JSON
+/// object with the server→client `frames` the batch produced (the
+/// long-poll mode). An empty batch ends the held session. Auth is the
+/// ID session header in the first application frame — no TLS client
+/// cert, proxy header, or hostname is read here (invariant 2: TLS is
+/// transport encryption only).
 async fn https_session_post_handler(
     State(state): State<WorldWebState>,
-    Path(_session_id): Path<String>,
+    Path(session_id): Path<String>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    use super::wss_https::split_post_batch;
-    use tokio::sync::mpsc;
     let Some(hub) = state.hub else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some(payloads) = split_post_batch(&body) else {
-        return (
-            StatusCode::PAYLOAD_TOO_LARGE,
-            Json(serde_json::json!({"error": "oversized or malformed batch"})),
-        )
-            .into_response();
-    };
-    struct BatchIo {
-        inbound: mpsc::Receiver<Inbound>,
-        outbound: mpsc::Sender<String>,
-    }
-    impl SessionIo for BatchIo {
-        async fn recv(&mut self) -> Inbound {
-            self.inbound.recv().await.unwrap_or(Inbound::Closed)
-        }
-        async fn send(&mut self, frame: String) -> bool {
-            self.outbound.send(frame).await.is_ok()
-        }
-    }
-    let (inbound_tx, inbound_rx) = mpsc::channel(payloads.len().max(1));
-    let (outbound_tx, mut outbound_rx) = mpsc::channel::<String>(64);
-    for payload in payloads {
-        if inbound_tx
-            .send(carrier_payload_to_inbound(payload))
-            .await
-            .is_err()
-        {
-            break;
-        }
-    }
-    drop(inbound_tx);
-    let mut io = BatchIo {
-        inbound: inbound_rx,
-        outbound: outbound_tx,
-    };
-    run_session(&hub, &mut io).await;
-    drop(io);
-    let mut frames = Vec::new();
-    while let Ok(frame) = outbound_rx.try_recv() {
-        frames.push(frame);
-    }
-    (StatusCode::OK, Json(serde_json::json!({"frames": frames}))).into_response()
+    super::wss_https::held_post(
+        &state.https_sessions,
+        &session_id,
+        &headers,
+        &body,
+        |io| async move {
+            let mut io = io;
+            run_session(&hub, &mut io).await;
+        },
+    )
+    .await
 }
 
 /// `GET /id/session/{id}/stream` — HTTPS fallback carrier, server→client
 /// SSE stream (#5811 §4.1: SSE is one-way streaming; client→server stays
-/// POST). The session outlives the carrier: the client resumes with the
-/// same session ID and last-seen sequence, never a renumbered session.
+/// POST). The session outlives the carrier: it is held on the server
+/// under `{id}`, its frames carry an `id` per frame, and the client
+/// resumes with the same session ID and `Last-Event-ID`, never a
+/// renumbered session. A stream for an id with no held session is a
+/// 404 — the client POSTs its first batch to open one.
 async fn https_session_sse_handler(
     State(state): State<WorldWebState>,
-    Path(_session_id): Path<String>,
+    Path(session_id): Path<String>,
+    headers: HeaderMap,
 ) -> Response {
     if state.hub.is_none() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let stream = futures::stream::empty::<Result<Event, axum::Error>>();
-    Sse::new(stream).into_response()
+    let Some(session) = state.https_sessions.get(&session_id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    super::wss_https::sse_response(session, super::wss_https::last_event_id(&headers))
 }
 
 struct WsIo {
@@ -820,9 +792,10 @@ impl SessionIo for WsIo {
                         Some(mut payloads) if !payloads.is_empty() => {
                             let first = payloads.remove(0);
                             for payload in payloads {
-                                self.pending.push_back(carrier_payload_to_inbound(payload));
+                                self.pending
+                                    .push_back(super::wss_https::payload_to_inbound(payload));
                             }
-                            return carrier_payload_to_inbound(first);
+                            return super::wss_https::payload_to_inbound(first);
                         }
                         _ => return Inbound::Oversized,
                     }
@@ -881,6 +854,7 @@ mod tests {
                 WorldHub::single(WorldService::new(world, admin_token.map(str::to_owned)))
             }),
             cookie_secure: false,
+        ..Default::default()
         })
     }
 
@@ -1453,6 +1427,7 @@ mod tests {
         let router = world_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(service)),
             cookie_secure: false,
+        ..Default::default()
         });
 
         let signed = body_json(
@@ -1606,6 +1581,372 @@ mod tests {
         assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
     }
 
+    fn batch_body(frames: &[String]) -> Vec<u8> {
+        use crate::wss_https::encode_carrier_frame;
+        let mut body = Vec::new();
+        for frame in frames {
+            body.extend(encode_carrier_frame(frame.as_bytes()).unwrap());
+        }
+        body
+    }
+
+    async fn post_session(
+        router: &axum::Router,
+        id: &str,
+        content_type: &str,
+        body: Vec<u8>,
+    ) -> (StatusCode, serde_json::Value) {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/id/session/{id}"))
+                    .header("content-type", content_type)
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 16 << 20)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        )
+    }
+
+    async fn post_frames(
+        router: &axum::Router,
+        id: &str,
+        frames: &[String],
+    ) -> Vec<String> {
+        let (status, value) = post_session(
+            router,
+            id,
+            "application/octet-stream",
+            batch_body(frames),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        value["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|frame| frame.as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// Read an SSE stream's bytes for a bounded window: the stream
+    /// stays open (keepalive), so collect what arrives, then stop.
+    async fn read_sse_for(
+        router: &axum::Router,
+        id: &str,
+        last_event_id: Option<u64>,
+        window: std::time::Duration,
+    ) -> String {
+        use futures::StreamExt as _;
+        let mut builder = Request::builder().method("GET").uri(format!("/id/session/{id}/stream"));
+        if let Some(last) = last_event_id {
+            builder = builder.header("last-event-id", last.to_string());
+        }
+        let response = router.clone().oneshot(builder.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let collected = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&collected);
+        let mut stream = response.into_body().into_data_stream();
+        let reader = tokio::spawn(async move {
+            while let Some(chunk) = stream.next().await {
+                if let Ok(bytes) = chunk {
+                    sink.lock().unwrap().extend_from_slice(&bytes);
+                }
+            }
+        });
+        tokio::time::sleep(window).await;
+        reader.abort();
+        String::from_utf8_lossy(&collected.lock().unwrap()).into_owned()
+    }
+
+    /// Oracle (#18618 acceptance 1–3): a session is held on the server
+    /// across requests — the join POST opens it, a later POST feeds it,
+    /// the SSE leg streams its frames with per-frame ids, and a resume
+    /// with `Last-Event-ID` replays nothing already seen. An empty POST
+    /// batch is the hang-up: the session ends and the stream 404s.
+    #[tokio::test]
+    async fn https_sessions_are_held_and_stream_over_sse() {
+        let world = lobby();
+        let (_, alice) = world
+            .issue("alice".to_owned(), id_worlds::world::WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let router = app(Some(world), Some("admin"));
+
+        // No session held yet: the stream has nothing to follow.
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/id/session/sess.held/stream")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        let joined = post_frames(
+            &router,
+            "sess.held",
+            &[join(&alice, None).to_string()],
+        )
+        .await;
+        assert!(
+            joined.iter().any(|frame| frame.contains("\"snapshot\"")),
+            "join answers a snapshot: {joined:?}"
+        );
+
+        // A second, separate POST feeds the same held session: the
+        // chat commits and its event comes back on this POST and on
+        // the SSE leg — presence survived the end of the join request.
+        let chatted = post_frames(
+            &router,
+            "sess.held",
+            &[r#"{"type":"chat","text":"hello held"}"#.to_owned()],
+        )
+        .await;
+        assert!(
+            chatted
+                .iter()
+                .any(|frame| frame.contains("hello held")),
+            "chat event answers on the held session: {chatted:?}"
+        );
+
+        let streamed = read_sse_for(
+            &router,
+            "sess.held",
+            None,
+            std::time::Duration::from_millis(700),
+        )
+        .await;
+        assert!(streamed.contains("id: 1"), "frames carry ids: {streamed}");
+        assert!(
+            streamed.contains("\"snapshot\""),
+            "SSE replays the snapshot: {streamed}"
+        );
+        assert!(
+            streamed.contains("hello held"),
+            "SSE replays the chat event: {streamed}"
+        );
+
+        // Resume from the newest id: nothing already seen replays.
+        let last: u64 = streamed
+            .lines()
+            .filter_map(|line| line.strip_prefix("id: "))
+            .filter_map(|id| id.parse().ok())
+            .max()
+            .unwrap();
+        let resumed = read_sse_for(
+            &router,
+            "sess.held",
+            Some(last),
+            std::time::Duration::from_millis(400),
+        )
+        .await;
+        assert!(
+            !resumed.contains("data:"),
+            "resume replays nothing already seen: {resumed}"
+        );
+
+        // The hang-up: an empty batch ends the held session.
+        let (status, _) = post_session(
+            &router,
+            "sess.held",
+            "application/octet-stream",
+            Vec::new(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/id/session/sess.held/stream")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// Oracle (#18618 acceptance 2): the JSON body form is accepted
+    /// beside the binary batch — a `{"frames": [...]}` object, a bare
+    /// frame array, and a single frame object all feed the session;
+    /// malformed JSON is a 400, never a session.
+    #[tokio::test]
+    async fn https_post_accepts_the_json_form_beside_the_binary_batch() {
+        let router = app(Some(lobby()), Some("s3cret"));
+        let bad_join = r#"{"type":"join","capability":"bad"}"#;
+        for (id, body) in [
+            (
+                "sess.json-object",
+                serde_json::json!({"frames": [bad_join]}).to_string(),
+            ),
+            (
+                "sess.json-array",
+                serde_json::json!([bad_join]).to_string(),
+            ),
+            ("sess.json-single", bad_join.to_owned()),
+        ] {
+            let (status, value) =
+                post_session(&router, id, "application/json", body.into_bytes()).await;
+            assert_eq!(status, StatusCode::OK, "{id}");
+            assert!(
+                value["frames"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|frame| frame.as_str().unwrap().contains("join denied")),
+                "{id} drives the shared session driver: {value}"
+            );
+        }
+        let (status, _) = post_session(
+            &router,
+            "sess.json-broken",
+            "application/json",
+            b"{not json".to_vec(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    /// Oracle (#18618 acceptance 4, stall half): a join that replays
+    /// more than 64 events must not stall. The one-shot drain read its
+    /// replies from a capacity-64 channel after the driver finished, so
+    /// reply 65 waited for a drain that only started once the driver
+    /// ended — a deadlock the 30 s send deadline had to break. The held
+    /// session's send only appends to its log, so every replayed event
+    /// lands.
+    #[tokio::test]
+    async fn https_held_session_replays_more_than_64_frames_without_stalling() {
+        let world = lobby();
+        let (_, alice) = world
+            .issue("alice".to_owned(), id_worlds::world::WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let (_, bob) = world
+            .issue("bob".to_owned(), id_worlds::world::WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let sessions = Arc::new(crate::wss_https::HeldSessions::new());
+        let router = world_routes().with_state(WorldWebState {
+            hub: Some(WorldHub::single(WorldService::new(
+                world,
+                Some("admin".to_owned()),
+            ))),
+            cookie_secure: false,
+            https_sessions: Arc::clone(&sessions),
+        });
+
+        post_frames(&router, "sess.alice", &[join(&alice, None).to_string()]).await;
+        // 80 chats in five max-size batches.
+        for batch in 0..5 {
+            let frames: Vec<String> = (0..16)
+                .map(|index| {
+                    format!(
+                        r#"{{"type":"chat","text":"msg {}"}}"#,
+                        batch * 16 + index
+                    )
+                })
+                .collect();
+            post_frames(&router, "sess.alice", &frames).await;
+        }
+        // Alice's log proves all 80 chats committed (snapshot + events).
+        let alice = sessions.get("sess.alice").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while alice.outbound.frames_after(0).len() < 81 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "alice's chats did not all commit: {} frames",
+                alice.outbound.frames_after(0).len()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+
+        // Bob joins from sequence 0: the replay is 80 event frames.
+        post_frames(&router, "sess.bob", &[join(&bob, Some(0)).to_string()]).await;
+        let bob = sessions.get("sess.bob").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let events = bob
+                .outbound
+                .frames_after(0)
+                .iter()
+                .filter(|(_, frame)| frame.contains("\"type\":\"event\""))
+                .count();
+            if events >= 65 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "replay stalled at {events} event frames (the old ceiling was 64)"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+
+    /// Oracle (#18618 acceptance 5): the shell contract lists the
+    /// HTTPS carrier, and a recorded-style transcript — the client
+    /// frames a shell sends, the server frames this carrier answers —
+    /// replays over POST + the held session log with no contract
+    /// violations.
+    #[tokio::test]
+    async fn https_carrier_is_in_the_shell_contract_and_replays_a_transcript() {
+        let contract = id_worlds::shell_contract::ShellContract::embedded().unwrap();
+        assert!(contract.transports.contains_key("https"));
+
+        let world = lobby();
+        let (_, alice) = world
+            .issue("alice".to_owned(), id_worlds::world::WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let sessions = Arc::new(crate::wss_https::HeldSessions::new());
+        let router = world_routes().with_state(WorldWebState {
+            hub: Some(WorldHub::single(WorldService::new(
+                world,
+                Some("admin".to_owned()),
+            ))),
+            cookie_secure: false,
+            https_sessions: Arc::clone(&sessions),
+        });
+
+        let join_frame = join(&alice, None);
+        post_frames(&router, "sess.transcript", &[join_frame.to_string()]).await;
+        let session = sessions.get("sess.transcript").unwrap();
+        let after_join = session.outbound.frames_after(0);
+        assert!(!after_join.is_empty(), "the join is answered");
+        let chat_frame = serde_json::json!({"type": "chat", "text": "hello from the transcript"});
+        post_frames(&router, "sess.transcript", &[chat_frame.to_string()]).await;
+        let all = session.outbound.frames_after(0);
+        assert!(all.len() > after_join.len(), "the chat is answered");
+
+        let mut lines = vec![format!(
+            "{{\"from\":\"client\",\"frame\":{join_frame}}}"
+        )];
+        for (_, frame) in &all[..after_join.len()] {
+            lines.push(format!("{{\"from\":\"server\",\"frame\":{frame}}}"));
+        }
+        lines.push(format!("{{\"from\":\"client\",\"frame\":{chat_frame}}}"));
+        for (_, frame) in &all[after_join.len()..] {
+            lines.push(format!("{{\"from\":\"server\",\"frame\":{frame}}}"));
+        }
+        let transcript = lines.join("\n");
+        let violations =
+            id_worlds::shell_contract::check_transcript(contract, &transcript).unwrap();
+        assert!(violations.is_empty(), "{violations:#?}\n{transcript}");
+    }
+
     #[tokio::test]
     async fn admin_secret_is_redacted_from_world_service_debug() {
         let service = WorldService::new(lobby(), Some("never-print-me".to_owned()));
@@ -1711,6 +2052,7 @@ mod tests {
         let router = world_routes().with_state(WorldWebState {
             hub: Some(hub),
             cookie_secure: false,
+        ..Default::default()
         });
 
         let invite = |world: Option<&str>, auth: &str| {
@@ -1788,6 +2130,7 @@ mod tests {
         let router = world_routes().with_state(WorldWebState {
             hub: Some(hub.pinned_to("arena")),
             cookie_secure: false,
+        ..Default::default()
         });
 
         // Mint an invite on the pinned world through the bridge.
@@ -1898,6 +2241,7 @@ mod tests {
         let addr = serve(world_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(service)),
             cookie_secure: false,
+        ..Default::default()
         }))
         .await;
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm");
@@ -2014,6 +2358,7 @@ mod tests {
         let addr = serve(world_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(service)),
             cookie_secure: false,
+        ..Default::default()
         }))
         .await;
         let (mut uploader, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world"))
@@ -2066,6 +2411,7 @@ mod tests {
         let addr = serve(world_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(service)),
             cookie_secure: false,
+        ..Default::default()
         }))
         .await;
         let wasm = include_bytes!("../../../examples/roc-text-counter/text-counter.wasm");
@@ -2183,6 +2529,7 @@ mod tests {
         let addr = serve(world_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(service)),
             cookie_secure: false,
+        ..Default::default()
         }))
         .await;
         let (mut uploader, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world"))
@@ -2281,11 +2628,13 @@ mod tests {
         let addr_a = serve(world_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(WorldService::new(lobby(), None))),
             cookie_secure: false,
+        ..Default::default()
         }))
         .await;
         let addr_b = serve(world_routes_at("/ws/arena").with_state(WorldWebState {
             hub: Some(WorldHub::single(WorldService::new(lobby(), None))),
             cookie_secure: false,
+        ..Default::default()
         }))
         .await;
 
@@ -2321,6 +2670,7 @@ mod tests {
         let router = world_http_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(WorldService::new(lobby(), None))),
             cookie_secure: false,
+        ..Default::default()
         });
         let metrics = router
             .clone()

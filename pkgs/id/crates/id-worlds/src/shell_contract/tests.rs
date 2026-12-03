@@ -119,6 +119,14 @@ fn the_embedded_contract_is_version_one_and_matches_the_host_limits() {
         contract.transports["iroh"]["alpn"].as_str().unwrap(),
         format!("/id-world/{SHELL_CONTRACT_VERSION}")
     );
+    // The HTTPS fallback carrier is a listed transport (#18618): the
+    // same frames, held on the server under the session id, POST in and
+    // SSE out.
+    assert_eq!(contract.transports["https"]["post"], "/id/session/{id}");
+    assert_eq!(
+        contract.transports["https"]["stream"],
+        "/id/session/{id}/stream"
+    );
     let join = &contract.client_frames["join"].fields["capability"];
     assert_eq!(
         join.max_bytes,
