@@ -5,10 +5,27 @@
 //! the current note-link projection. The caller supplies the EventStore's
 //! first-receipt time by event ID (decision #7612 comment 7260915351), so
 //! this layer does not substitute signed content time or the current clock.
+//!
+//! Talk-page discussions on notes (#5834) join the same graph through
+//! relationships the #5831 record already allows, so no amendment is needed:
+//!
+//! - A top-level post on a note's talk page is a `post` node that `mentions`
+//!   the note. It is the thread's root, so `threads-for-object` on the note
+//!   returns it and `backlinks` on the note lists it.
+//! - A reply is a `reply` node that its thread's root post `contains`. A
+//!   reply's root is found by following parent posts on the same talk page.
+//!   A reply whose chain does not reach a top-level post on that page (its
+//!   parent never arrived here) is projected as a root post of its own, so it
+//!   is never silently dropped and never grafted onto the wrong thread.
+//! - Every post is `authored-by` the key that signed it.
+//!
+//! A post on a note this reader may not read never enters the graph. A
+//! superseded post stays a node: the talk record keeps the original listed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use id_core::graph::navigation::{Edge, EdgeKind, GraphError, NavGraph, Node, NodeId, NodeKind};
+use id_core::id_shape::ContentId;
 use id_core::waiting::AuthorKey;
 use p2panda_core::Hash;
 
@@ -27,17 +44,57 @@ pub enum NoteGraphError {
     Graph(GraphError),
 }
 
+/// One talk-page post on a note, as navigation projects it. The caller
+/// supplies only posts it has already judged valid on that note's talk page
+/// (verified, attributed to their signer, inside the note's group).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TalkPostRef {
+    /// The event that carries the post. Its first receipt time orders the
+    /// post's node and edges.
+    pub event: Hash,
+    /// The note whose talk page holds the post.
+    pub note: Hash,
+    /// The post's content ID.
+    pub post_id: ContentId,
+    /// The post this one replies to, if any.
+    pub parent: Option<ContentId>,
+    /// The key that signed the post.
+    pub author: AuthorKey,
+}
+
 /// Builds the note, version, author and reference portion of one navigation
-/// snapshot. `receipt_at` resolves an event ID to its durable first-receipt
+/// snapshot, with no talk-page posts. See [`project_navigation_subgraph`].
+///
+/// # Errors
+///
+/// As [`project_navigation_subgraph`].
+pub fn project_note_subgraph(
+    notes: &[NoteRecord],
+    links: &LinkProjection,
+    receipt_at: &dyn Fn(&Hash) -> Option<u64>,
+    can_read: &CanRead<'_>,
+) -> Result<NavGraph, NoteGraphError> {
+    project_navigation_subgraph(notes, links, &[], receipt_at, can_read)
+}
+
+/// Builds the note, version, author and reference portion of one navigation
+/// snapshot, plus the talk-page threads on its notes. `receipt_at` resolves an event ID to its durable first-receipt
 /// timestamp; `can_read` filters the note set before any node or edge enters
 /// the returned graph.
 ///
 /// Oracle: #5831 decisions 1, 4, 6 and 7. The graph contains only typed note
-/// relationships, sorts from stable receipt timestamps, and omits links whose
-/// source or target is hidden from this reader.
-pub fn project_note_subgraph(
+/// relationships, sorts from stable receipt timestamps, and omits links and
+/// talk posts whose note is hidden from this reader.
+///
+/// # Errors
+///
+/// [`NoteGraphError::MissingReceiptTime`] when a visible event has no
+/// first-receipt time, and [`NoteGraphError::Graph`] when the canonical graph
+/// refuses a projected relation.
+pub fn project_navigation_subgraph(
     notes: &[NoteRecord],
     links: &LinkProjection,
+    talk: &[TalkPostRef],
     receipt_at: &dyn Fn(&Hash) -> Option<u64>,
     can_read: &CanRead<'_>,
 ) -> Result<NavGraph, NoteGraphError> {
@@ -61,6 +118,25 @@ pub fn project_note_subgraph(
         if visible_notes.contains_key(&link.source) && visible_notes.contains_key(&link.target) {
             remember_receipt_time(&mut receipt_times, link.id, receipt_at)?;
         }
+    }
+    // One post per (note, post ID): the same signed post carried twice is one
+    // post, and the earliest carrier by event ID stands, whatever the input order.
+    let mut visible_posts = BTreeMap::<(Hash, String), &TalkPostRef>::new();
+    for post in talk
+        .iter()
+        .filter(|post| visible_notes.contains_key(&post.note))
+    {
+        visible_posts
+            .entry((post.note, post.post_id.to_string()))
+            .and_modify(|held| {
+                if post.event < held.event {
+                    *held = post;
+                }
+            })
+            .or_insert(post);
+    }
+    for post in visible_posts.values() {
+        remember_receipt_time(&mut receipt_times, post.event, receipt_at)?;
     }
 
     let mut graph = NavGraph::new();
@@ -93,6 +169,14 @@ pub fn project_note_subgraph(
                 })
                 .map_err(NoteGraphError::Graph)?;
         }
+    }
+
+    for post in visible_posts.values() {
+        let created_at = receipt_times[&post.event];
+        actor_times
+            .entry(post.author)
+            .and_modify(|earliest| *earliest = (*earliest).min(created_at))
+            .or_insert(created_at);
     }
 
     for (author, created_at) in actor_times {
@@ -153,7 +237,83 @@ pub fn project_note_subgraph(
     for edge in reference_edges.into_values() {
         graph.insert_edge(edge).map_err(NoteGraphError::Graph)?;
     }
+    project_talk_threads(&mut graph, &visible_posts, &receipt_times)?;
     Ok(graph)
+}
+
+/// Adds the talk-page threads to `graph` (see the module documentation).
+fn project_talk_threads(
+    graph: &mut NavGraph,
+    posts: &BTreeMap<(Hash, String), &TalkPostRef>,
+    receipt_times: &BTreeMap<Hash, u64>,
+) -> Result<(), NoteGraphError> {
+    let roots: BTreeMap<&(Hash, String), Option<&(Hash, String)>> = posts
+        .keys()
+        .map(|key| (key, thread_root(posts, key)))
+        .collect();
+
+    for (key, post) in posts {
+        let kind = if roots[key].is_some() {
+            NodeKind::Reply
+        } else {
+            NodeKind::Post
+        };
+        graph
+            .insert_node(Node {
+                id: talk_id(&key.1),
+                kind,
+                created_at: receipt_times[&post.event],
+            })
+            .map_err(NoteGraphError::Graph)?;
+    }
+    for (key, post) in posts {
+        let created_at = receipt_times[&post.event];
+        let edge = match roots[key] {
+            None => Edge {
+                kind: EdgeKind::Mentions,
+                from: talk_id(&key.1),
+                to: note_id(post.note),
+                created_at,
+            },
+            Some(root) => Edge {
+                kind: EdgeKind::Contains,
+                from: talk_id(&root.1),
+                to: talk_id(&key.1),
+                created_at,
+            },
+        };
+        graph.insert_edge(edge).map_err(NoteGraphError::Graph)?;
+        graph
+            .insert_edge(Edge {
+                kind: EdgeKind::AuthoredBy,
+                from: talk_id(&key.1),
+                to: actor_id(&post.author),
+                created_at,
+            })
+            .map_err(NoteGraphError::Graph)?;
+    }
+    Ok(())
+}
+
+/// The top-level post whose thread holds the post at `key`, or `None` when
+/// that post is itself a thread root: a top-level post, or a reply whose
+/// parent chain leaves the talk page or loops before reaching one.
+fn thread_root<'k>(
+    posts: &'k BTreeMap<(Hash, String), &TalkPostRef>,
+    key: &(Hash, String),
+) -> Option<&'k (Hash, String)> {
+    let mut seen = BTreeSet::from([key.1.clone()]);
+    let mut parent = posts.get(key)?.parent?;
+    loop {
+        let (parent_key, parent_post) = posts.get_key_value(&(key.0, parent.to_string()))?;
+        if !seen.insert(parent_key.1.clone()) {
+            return None;
+        }
+        match parent_post.parent {
+            None => return Some(parent_key),
+            Some(next) => parent = next,
+        }
+    }
 }
 
 fn remember_receipt_time(
@@ -180,14 +340,19 @@ fn actor_id(author: &[u8; 32]) -> NodeId {
     NodeId::new(format!("actor:{}", hex::encode(author)))
 }
 
+fn talk_id(post_id: &str) -> NodeId {
+    NodeId::new(format!("talk:{post_id}"))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use std::collections::BTreeMap;
 
     use id_core::graph::navigation::{
-        Bounds, Direction, Request, backlinks, history_for_object, neighbors,
+        Bounds, Direction, Request, backlinks, history_for_object, neighbors, threads_for_object,
     };
+    use id_core::id_shape::HashProfile;
     use id_core::waiting::AuthorKey;
     use proptest::prelude::*;
 
@@ -389,5 +554,178 @@ mod tests {
         let can_read = |_id: &Hash| true;
         let error = project_note_subgraph(&notes, &links, &receipt_at, &can_read).unwrap_err();
         assert_eq!(error, NoteGraphError::MissingReceiptTime(hash(21)));
+    }
+
+    fn post_id(byte: u8) -> ContentId {
+        ContentId::new(HashProfile::RawBlake3_256, [byte; 32])
+    }
+
+    fn talk(event: u8, note: u8, post: u8, parent: Option<u8>, signer: u8) -> TalkPostRef {
+        TalkPostRef {
+            event: hash(event),
+            note: hash(note),
+            post_id: post_id(post),
+            parent: parent.map(post_id),
+            author: author(signer),
+        }
+    }
+
+    fn talk_node(post: u8) -> NodeId {
+        talk_id(&post_id(post).to_string())
+    }
+
+    /// Two threads on note 1 (a reply under the first, a reply to that reply, and an orphan
+    /// whose parent never arrived) and one thread on the unreadable-in-some-tests note 10.
+    fn talk_fixture() -> (Vec<TalkPostRef>, BTreeMap<Hash, u64>) {
+        let posts = vec![
+            talk(60, 1, 1, None, 4),
+            talk(61, 1, 2, Some(1), 5),
+            talk(62, 1, 3, Some(2), 4),
+            talk(63, 1, 4, None, 5),
+            talk(64, 1, 5, Some(99), 4),
+            talk(65, 10, 6, None, 4),
+        ];
+        let (_, _, mut times) = fixture();
+        times.extend([
+            (hash(60), 60),
+            (hash(61), 61),
+            (hash(62), 62),
+            (hash(63), 63),
+            (hash(64), 64),
+            (hash(65), 65),
+        ]);
+        (posts, times)
+    }
+
+    #[test]
+    fn talk_threads_on_a_note_are_its_threads() {
+        let (notes, links, _) = fixture();
+        let (posts, times) = talk_fixture();
+        let receipt_at = |id: &Hash| times.get(id).copied();
+        let can_read = |_id: &Hash| true;
+        let graph =
+            project_navigation_subgraph(&notes, &links, &posts, &receipt_at, &can_read).unwrap();
+
+        // Oracle: #5831 decision 1 types. A top-level post is a post, a reply is a reply,
+        // and every edge used is one the record's table allows (insert would refuse it).
+        assert_eq!(graph.node(&talk_node(1)).unwrap().kind, NodeKind::Post);
+        assert_eq!(graph.node(&talk_node(2)).unwrap().kind, NodeKind::Reply);
+        assert_eq!(graph.node(&talk_node(3)).unwrap().kind, NodeKind::Reply);
+        assert_eq!(graph.node(&talk_node(4)).unwrap().kind, NodeKind::Post);
+        // The orphan is a root of its own, never dropped and never grafted.
+        assert_eq!(graph.node(&talk_node(5)).unwrap().kind, NodeKind::Post);
+
+        // Oracle: #5831 threads-for-object. The note's threads are its root posts in
+        // (created_at, id) order.
+        let threads = threads_for_object(
+            &graph,
+            &Request::new(note_id(hash(1)), 10),
+            &|_id| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        let roots: Vec<_> = threads.items.iter().map(|node| node.id.clone()).collect();
+        assert_eq!(roots, vec![talk_node(1), talk_node(4), talk_node(5)]);
+
+        // A reply's thread is its root post, through a reply to a reply.
+        let threads = threads_for_object(
+            &graph,
+            &Request::new(talk_node(3), 10),
+            &|_id| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        assert_eq!(threads.items.len(), 1);
+        assert_eq!(threads.items[0].id, talk_node(1));
+
+        // The root post contains both replies, and each post is authored by its signer.
+        let contained = neighbors(
+            &graph,
+            &Request::new(talk_node(1), 10)
+                .with_edge_kinds([EdgeKind::Contains])
+                .with_direction(Direction::Out),
+            &|_id| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        let replies: Vec<_> = contained
+            .items
+            .iter()
+            .map(|step| step.node.id.clone())
+            .collect();
+        assert_eq!(replies, vec![talk_node(2), talk_node(3)]);
+        let authors = neighbors(
+            &graph,
+            &Request::new(talk_node(2), 10)
+                .with_edge_kinds([EdgeKind::AuthoredBy])
+                .with_direction(Direction::Out),
+            &|_id| true,
+            &Bounds::default(),
+        )
+        .unwrap();
+        assert_eq!(authors.items[0].node.id, actor_id(&author(5)));
+    }
+
+    #[test]
+    fn talk_posts_on_unreadable_notes_never_enter_the_graph() {
+        let (notes, links, _) = fixture();
+        let (posts, times) = talk_fixture();
+        let receipt_at = |id: &Hash| times.get(id).copied();
+        let can_read = |id: &Hash| *id != hash(10);
+        let graph =
+            project_navigation_subgraph(&notes, &links, &posts, &receipt_at, &can_read).unwrap();
+        // Oracle: #5831 decision 7 (visibility). The post on note 10 is absent, and its
+        // event needs no receipt time because it is never projected.
+        assert!(graph.node(&talk_node(6)).is_none());
+        let receipt_at = |id: &Hash| times.get(id).copied().filter(|_| *id != hash(65));
+        assert!(
+            project_navigation_subgraph(&notes, &links, &posts, &receipt_at, &can_read).is_ok()
+        );
+    }
+
+    #[test]
+    fn talk_posts_need_a_receipt_time_and_dedupe_by_post() {
+        let (notes, links, _) = fixture();
+        let (mut posts, mut times) = talk_fixture();
+        let receipt_at = |id: &Hash| times.get(id).copied().filter(|_| *id != hash(61));
+        let can_read = |_id: &Hash| true;
+        let error = project_navigation_subgraph(&notes, &links, &posts, &receipt_at, &can_read)
+            .unwrap_err();
+        assert_eq!(error, NoteGraphError::MissingReceiptTime(hash(61)));
+
+        // The same post carried by a second event is one node, ordered by the earlier carrier.
+        posts.push(talk(59, 1, 1, None, 4));
+        times.insert(hash(59), 59);
+        let receipt_at = |id: &Hash| times.get(id).copied();
+        let graph =
+            project_navigation_subgraph(&notes, &links, &posts, &receipt_at, &can_read).unwrap();
+        assert_eq!(graph.node(&talk_node(1)).unwrap().created_at, 59);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn talk_threads_are_permutation_invariant(seed: u64) {
+            let (notes, links, _) = fixture();
+            let (mut posts, times) = talk_fixture();
+            let shift = usize::try_from(seed % posts.len() as u64).unwrap();
+            posts.rotate_left(shift);
+            if seed & 1 == 1 {
+                posts.reverse();
+            }
+            let receipt_at = |id: &Hash| times.get(id).copied();
+            let can_read = |_id: &Hash| true;
+            let graph =
+                project_navigation_subgraph(&notes, &links, &posts, &receipt_at, &can_read).unwrap();
+            let threads = threads_for_object(
+                &graph,
+                &Request::new(note_id(hash(1)), 10),
+                &|_id| true,
+                &Bounds::default(),
+            )
+            .unwrap();
+            let roots: Vec<_> = threads.items.iter().map(|node| node.id.clone()).collect();
+            prop_assert_eq!(roots, vec![talk_node(1), talk_node(4), talk_node(5)]);
+            prop_assert_eq!(graph.node(&talk_node(3)).unwrap().kind, NodeKind::Reply);
+        }
     }
 }
