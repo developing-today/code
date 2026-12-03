@@ -970,36 +970,52 @@ mod tests {
     #[test]
     fn lru_evicts_the_least_recently_used_value() {
         // Oracle: the compile cache's eviction rule — over budget,
-        // the least recently used entry goes first.
-        let (_dir, memo) = memo(24);
+        // the least recently used entry goes first (the just-stored
+        // entry is exempt from its own pass). Three 16-byte values
+        // under a 40-byte budget: storing the third must evict
+        // exactly one, and touching the first beforehand makes the
+        // second the victim.
+        let (_dir, memo) = memo(40);
         let first = input(b"state-0", b"event-1");
         let second = input(b"state-0", b"event-2");
-        memo.store(
-            &first,
-            "alice",
-            CacheScope::Author,
-            &eligible(),
-            &stored_value(b"view-1111", b"state-11"),
-        )
-        .unwrap();
-        // Touch the first entry so the second store evicts the
-        // second-oldest, not the first.
+        let third = input(b"state-0", b"event-3");
+        for (key_input, view) in [
+            (&first, b"view-1111".as_slice()),
+            (&second, b"view-2222".as_slice()),
+        ] {
+            memo.store(
+                key_input,
+                "alice",
+                CacheScope::Author,
+                &eligible(),
+                &stored_value(view, b"state-11"),
+            )
+            .unwrap();
+        }
         assert!(matches!(
             memo.lookup(&first, "alice", &eligible()).unwrap(),
             MemoLookup::Hit { .. }
         ));
         memo.store(
-            &second,
+            &third,
             "alice",
             CacheScope::Author,
             &eligible(),
-            &stored_value(b"view-2222", b"state-22"),
+            &stored_value(b"view-3333", b"state-33"),
         )
         .unwrap();
         assert_eq!(memo.stats().lru_evictions, 1);
-        assert_eq!(memo.entry_count(), 1);
+        assert_eq!(memo.entry_count(), 2);
+        assert!(matches!(
+            memo.lookup(&second, "alice", &eligible()).unwrap(),
+            MemoLookup::Miss
+        ));
         assert!(matches!(
             memo.lookup(&first, "alice", &eligible()).unwrap(),
+            MemoLookup::Hit { .. }
+        ));
+        assert!(matches!(
+            memo.lookup(&third, "alice", &eligible()).unwrap(),
             MemoLookup::Hit { .. }
         ));
     }
