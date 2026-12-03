@@ -4,9 +4,8 @@
 #10393 D3, slice S2). It is in the full build only; `fleet-serve` and
 `fleet-connect` answer with the usual stub (exit 69).
 
-Running any fleet subcommand on remotes (`fleet --on <selector> ...`) is a
-later slice (S3). This slice records remotes and holds the dial that slice
-uses.
+`fleet remote` records remotes and holds the dial; `fleet --on` (slice S3)
+runs any fleet subcommand on one or more of them.
 
 ## The record
 
@@ -48,7 +47,7 @@ fleet remote stats [<alias>] [--json]
 - `list` prints every remote: alias, endpoint, auth route (or `none`),
   whether an identity is pinned, and `promotable` when set.
 - `show` prints one remote's record, its endpoint kind and its counters.
-- `stats` prints calls, `ok`, `failed` and `unreachable` counts, when the
+- `stats` prints calls, `ok`, `failed`, `unreachable` and `cancelled` counts, when the
   peer last answered, and the last latency, for one remote or all.
 
 A usage error exits 2; any other refusal exits 1.
@@ -75,3 +74,46 @@ Each dial runs remote `fleet` with the caller's argv, once:
 - **Outcomes.** Exit 0 is `ok`; ssh's own failure (exit 255) is
   `unreachable`; any other exit is `failed`. Each dial adds to the remote's
   stats, and its receipt names the auth route and never its value.
+
+## Running on remotes (`--on`)
+
+```
+fleet --on <selector> [--mode map|collect|any|some|first] [--only ok|failed] [--tee FILE] <subcommand> [args]
+```
+
+`--on` comes first. The other fan-out flags may sit beside it or at the end
+of the line (`fleet --on all sessions list --only failed`). After `--`,
+everything is passed to the remote verbatim.
+
+- **Selector.** `all`, an alias, a glob over aliases (`*` and `?`), or a
+  comma list of these. Matches are deduplicated in order. An unknown alias,
+  an empty part or a selector that matches nothing is a usage error (exit 2).
+- **Dial.** Each target is dialled once, as described above. Secrets resolve
+  before any connection opens; the dials then run in parallel.
+- **Output.** One NDJSON line per target, as it finishes, on stdout:
+
+  ```json
+  {"schema_version":"fleet.result/v1","remote":"box-a","path":["box-a"],"depth":1,
+   "outcome":"ok","exit":0,"latency_ms":41,"detail":null,"data":{...},"stderr":""}
+  ```
+
+  `data` is the remote's stdout parsed as JSON, or the raw text when it is
+  not JSON, or `null` when it is empty. `outcome` is `ok`, `failed`,
+  `unreachable` or `cancelled`.
+- **`--only ok|failed`** keeps only those lines; `failed` keeps every
+  outcome other than `ok`.
+- **`--tee FILE`** writes the same lines to FILE as well.
+
+| Mode | Prints | Stops early | Exit |
+| --- | --- | --- | --- |
+| `map` (default) | each line as it arrives | never | 0 when every target is `ok`, else the first non-zero code |
+| `collect` | one JSON array of all lines at the end | never | as `map` |
+| `any` / `some` | the first `ok` line; every line if none is `ok` | on the first `ok`, cancelling the rest | 0 when one target is `ok`, else the first non-zero code |
+| `first` | each line as it arrives | on the first failed or unreachable target, cancelling the rest | as `map` |
+
+"First non-zero code" means in arrival order: a `failed` target gives the
+remote's exit code, `unreachable` gives 69 and `cancelled` gives 1. A
+cancelled dial kills its ssh process and counts as `cancelled` in the stats.
+
+`--select` (a jq filter over each line) is not built yet: it answers
+"not built yet" with exit 69 until slice S3b.
