@@ -461,38 +461,64 @@ fn atlas_value(v: turso::Value) -> Value {
 /// ["sync"]`; scripts/atlas-replica-stage1). The SDK is async and the
 /// seam is sync, so the handle owns a tokio runtime and `block_on`s
 /// every call — the same shape stage 1's `main` used. The replica is
-/// only ever opened through the SDK: a synced database's file must
-/// not be inspected with SQLite or rusqlite (stage-1's warning), so
-/// `query` runs on the SDK connection, never on the file.
+/// Initial open and connection have a finite five-minute deadline:
+/// enough for a normal remote bootstrap, while bounding SDK retry loops.
+/// The connector can inject a shorter deadline in seam tests.
+/// The replica is only ever opened through the SDK: a synced
+/// database's file must not be inspected with SQLite or rusqlite
+/// (stage-1's warning), so `query` runs on the SDK connection, never
+/// on the file.
 #[cfg(feature = "replica-sync")]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TursoReplicaConnector;
+
+#[cfg(feature = "replica-sync")]
+const REPLICA_OPEN_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[cfg(feature = "replica-sync")]
 impl ReplicaConnector for TursoReplicaConnector {
     type Replica = TursoReplica;
 
     fn open(&self, target: &ReplicaTarget, token: &str) -> Result<TursoReplica> {
+        Self::open_with_timeout(target, token, REPLICA_OPEN_TIMEOUT)
+    }
+}
+
+#[cfg(feature = "replica-sync")]
+impl TursoReplicaConnector {
+    fn open_with_timeout(
+        target: &ReplicaTarget,
+        token: &str,
+        timeout: Duration,
+    ) -> Result<TursoReplica> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
-            .map_err(|e| {
-                Error::backend(format!("replica {}: runtime: {e}", target.database))
-            })?;
+            .map_err(|e| Error::backend(format!("replica {}: runtime: {e}", target.database)))?;
         let database = runtime.block_on(async {
-            let db = turso::sync::Builder::new_remote(&target.local_path.to_string_lossy())
-                .with_remote_url(target.remote_url.clone())
-                .with_auth_token(token.to_string())
-                .with_client_name("atlas-core-replica")
-                .build()
-                .await
-                .map_err(|e| {
-                    Error::backend(format!("replica {}: open: {e}", target.database))
+            tokio::time::timeout(timeout, async {
+                let db = turso::sync::Builder::new_remote(&target.local_path.to_string_lossy())
+                    .with_remote_url(target.remote_url.clone())
+                    .with_auth_token(token.to_string())
+                    .with_client_name("atlas-core-replica")
+                    .build()
+                    .await
+                    .map_err(|e| {
+                        Error::backend(format!("replica {}: open: {e}", target.database))
+                    })?;
+                let connection = db.connect().await.map_err(|e| {
+                    Error::backend(format!("replica {}: connect: {e}", target.database))
                 })?;
-            let connection = db.connect().await.map_err(|e| {
-                Error::backend(format!("replica {}: connect: {e}", target.database))
-            })?;
-            Ok::<_, Error>((db, connection))
+                Ok::<_, Error>((db, connection))
+            })
+            .await
+            .map_err(|_| {
+                Error::backend(format!(
+                    "replica {}: open timed out after {} seconds",
+                    target.database,
+                    timeout.as_secs()
+                ))
+            })?
         })?;
         Ok(TursoReplica {
             database_name: target.database.clone(),
@@ -548,9 +574,9 @@ impl ReplicaHandle for TursoReplica {
             {
                 let mut cols = Vec::with_capacity(count.max(0) as usize);
                 for idx in 0..count {
-                    let value = row.get_value(idx).map_err(|e| {
-                        Error::backend(format!("replica {name}: value: {e}"))
-                    })?;
+                    let value = row
+                        .get_value(idx)
+                        .map_err(|e| Error::backend(format!("replica {name}: value: {e}")))?;
                     cols.push((
                         rows.column_name(idx).unwrap_or_default().to_string(),
                         atlas_value(value),
@@ -1541,14 +1567,11 @@ mod tests {
     }
 
     /// #11213 item 3(a): opening a production replica against a
-    /// remote that cannot be reached fails with a backend error, not
-    /// a panic — the connector's failure shape at the seam. The URL
-    /// is a closed loopback port, so no real shard is touched and
-    /// the refusal is immediate in any environment: a reserved
-    /// `.invalid` name instead left name resolution unbounded in
-    /// sandboxed runners, and the open never returned inside a
-    /// 420-second test window (lane 1811-B-KN staged run
-    /// 47139272294: COMPILE_EXIT=0, TWO_TEST_EXIT=124).
+    /// remote that cannot be reached returns a backend error within
+    /// the injected deadline, not a panic or an unbounded retry. The
+    /// URL is a closed loopback port, so no real shard is touched. A
+    /// prior attempt without a deadline did not return within 420
+    /// seconds (lane 1811-B-KN staged run 47139272294).
     #[cfg(feature = "replica-sync")]
     #[test]
     fn replica_sync_open_refuses_an_unreachable_remote() {
@@ -1560,10 +1583,15 @@ mod tests {
                 .join(format!("atlas-replica-sync-{}-x.db", std::process::id())),
         };
         let connector = TursoReplicaConnector;
+        let started = std::time::Instant::now();
         let err = connector
-            .open(&target, "token")
+            .open_with_timeout(&target, "token", Duration::from_secs(2))
             .err()
             .expect("unreachable remote must refuse");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "unreachable remote must return within the injected deadline plus scheduling margin"
+        );
         assert!(err.to_string().contains("replica"), "{err}");
     }
 }
