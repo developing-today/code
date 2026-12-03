@@ -106,8 +106,16 @@ fn setup() -> Env {
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     }
     let repo = "developing-today/demo";
-    fixture(&dir, "rate_limit", &json!({"resources": {"core": {"remaining": 4999, "reset": 0}}}));
-    fixture(&dir, &format!("repos/{repo}"), &json!({"full_name": repo, "default_branch": "main"}));
+    fixture(
+        &dir,
+        "rate_limit",
+        &json!({"resources": {"core": {"remaining": 4999, "reset": 0}}}),
+    );
+    fixture(
+        &dir,
+        &format!("repos/{repo}"),
+        &json!({"full_name": repo, "default_branch": "main"}),
+    );
     fixture(
         &dir,
         &format!("repos/{repo}/issues"),
@@ -168,10 +176,26 @@ fn github_objects_leg_plans_commits_and_replays() {
         args.extend(extra.iter().map(|s| s.to_string()));
         args
     };
-    let repos = ["--repo", "developing-today/demo", "--repo", "dezren39/blocked"];
+    let repos = [
+        "--repo",
+        "developing-today/demo",
+        "--repo",
+        "dezren39/blocked",
+    ];
 
     // External repositories are refused before anything is read.
-    let refused = env.run(&["plan", "--dry-run", "--repo", "rust-lang/rust", "--cursors", "c", "--sweep-state", "s", "--plan", "p"]);
+    let refused = env.run(&[
+        "plan",
+        "--dry-run",
+        "--repo",
+        "rust-lang/rust",
+        "--cursors",
+        "c",
+        "--sweep-state",
+        "s",
+        "--plan",
+        "p",
+    ]);
     assert_eq!(refused.status.code(), Some(2));
     assert!(env.calls().is_empty());
 
@@ -199,13 +223,22 @@ fn github_objects_leg_plans_commits_and_replays() {
     // Plan for real: the request is the sweep's run-once input.
     let mut args = vec!["plan".to_string()];
     args.extend(common(&repos));
-    args.extend(["--request".to_string(), env.p("request.json"), "--batch-id".into(), "b1".into()]);
+    args.extend([
+        "--request".to_string(),
+        env.p("request.json"),
+        "--batch-id".into(),
+        "b1".into(),
+    ]);
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = stdout(&env.run(&refs));
-    assert!(out.contains("planned batch b1: 6 candidates in 1 repos, 1 skipped"), "{out}");
-    let mut request: RunRequest =
-        serde_json::from_str(&std::fs::read_to_string(env.dir.join("request.json")).expect("request"))
-            .expect("parse request");
+    assert!(
+        out.contains("planned batch b1: 6 candidates in 1 repos, 1 skipped"),
+        "{out}"
+    );
+    let mut request: RunRequest = serde_json::from_str(
+        &std::fs::read_to_string(env.dir.join("request.json")).expect("request"),
+    )
+    .expect("parse request");
     assert_eq!(request.candidates.len(), 6);
 
     // Before the sweep runs, nothing is durable: the cursor stays put.
@@ -214,9 +247,10 @@ fn github_objects_leg_plans_commits_and_replays() {
     let commit: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = stdout(&env.run(&commit));
     assert!(out.contains("developing-today/demo: pending"), "{out}");
-    let cursors: Value =
-        serde_json::from_str(&std::fs::read_to_string(env.dir.join("state/cursors.json")).expect("cursors"))
-            .expect("parse cursors");
+    let cursors: Value = serde_json::from_str(
+        &std::fs::read_to_string(env.dir.join("state/cursors.json")).expect("cursors"),
+    )
+    .expect("parse cursors");
     assert!(cursors["repos"].as_object().expect("repos").is_empty());
     assert_eq!(cursors["skipped"]["dezren39/blocked"], "access-blocked");
 
@@ -233,24 +267,45 @@ fn github_objects_leg_plans_commits_and_replays() {
     let decisions: Vec<(String, String, Option<String>)> = outcome
         .records
         .iter()
-        .map(|r| (r.source_ref.clone(), r.outcome.clone(), r.reason_code.clone()))
+        .map(|r| {
+            (
+                r.source_ref.clone(),
+                r.outcome.clone(),
+                r.reason_code.clone(),
+            )
+        })
         .collect();
-    assert!(decisions.contains(&("github:developing-today/demo/pull/2".into(), "held".into(), None)));
+    assert!(decisions.contains(&(
+        "github:developing-today/demo/pull/2".into(),
+        "held".into(),
+        None
+    )));
     assert!(decisions.contains(&(
         "github:developing-today/demo/blob/t1/logo.bin".into(),
         "rejected".into(),
         Some("no-question".into())
     )));
-    assert_eq!(outcome.records.iter().filter(|r| r.outcome == "accepted").count(), 4);
+    assert_eq!(
+        outcome
+            .records
+            .iter()
+            .filter(|r| r.outcome == "accepted")
+            .count(),
+        4
+    );
 
     // Now durable: the cursor advances and the plan is retired.
     let out = stdout(&env.run(&commit));
-    assert!(out.contains("developing-today/demo: cursor advanced"), "{out}");
+    assert!(
+        out.contains("developing-today/demo: cursor advanced"),
+        "{out}"
+    );
     assert!(out.contains("batch b1 committed"), "{out}");
     assert!(!env.dir.join("plan.json").exists());
-    let cursors: Value =
-        serde_json::from_str(&std::fs::read_to_string(env.dir.join("state/cursors.json")).expect("cursors"))
-            .expect("parse cursors");
+    let cursors: Value = serde_json::from_str(
+        &std::fs::read_to_string(env.dir.join("state/cursors.json")).expect("cursors"),
+    )
+    .expect("parse cursors");
     let demo = &cursors["repos"]["developing-today/demo"];
     assert_eq!(demo["issues_updated_at"], "2026-12-01T00:00:00Z");
     assert_eq!(demo["pulls_updated_at"], "2026-12-02T00:00:00Z");

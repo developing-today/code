@@ -205,7 +205,9 @@ pub fn parse_issue(row: &Json) -> Result<IssueObject> {
         .ok_or_else(|| Error::backend("issue row: missing number"))?;
     let state = str_field(row, "state", "issue row")?;
     if !matches!(state, "open" | "closed") {
-        return Err(Error::backend(format!("issue row: unknown state {state:?}")));
+        return Err(Error::backend(format!(
+            "issue row: unknown state {state:?}"
+        )));
     }
     Ok(IssueObject {
         number,
@@ -291,7 +293,10 @@ pub fn parse_tree(value: &Json) -> Result<TreeListing> {
 /// is still selected: the sweep records it as held, and when it closes its
 /// `updated_at` moves past the cursor, so it is offered again.
 #[must_use]
-pub fn select_issue_delta<'a>(cursor: &RepoCursor, rows: &'a [IssueObject]) -> Vec<&'a IssueObject> {
+pub fn select_issue_delta<'a>(
+    cursor: &RepoCursor,
+    rows: &'a [IssueObject],
+) -> Vec<&'a IssueObject> {
     rows.iter()
         .filter(|row| {
             let mark = if row.pull_request {
@@ -309,7 +314,10 @@ pub fn select_issue_delta<'a>(cursor: &RepoCursor, rows: &'a [IssueObject]) -> V
 /// rewritten past it) every supplied commit is new; the caller pages
 /// until it finds the head or exhausts the history.
 #[must_use]
-pub fn select_commit_delta<'a>(cursor: &RepoCursor, rows: &'a [CommitObject]) -> Vec<&'a CommitObject> {
+pub fn select_commit_delta<'a>(
+    cursor: &RepoCursor,
+    rows: &'a [CommitObject],
+) -> Vec<&'a CommitObject> {
     rows.iter()
         .take_while(|row| cursor.commit_head.as_deref() != Some(row.sha.as_str()))
         .collect()
@@ -320,7 +328,11 @@ pub fn select_commit_delta<'a>(cursor: &RepoCursor, rows: &'a [CommitObject]) ->
 /// unchanged body must hash to the same address (a duplicate reject).
 #[must_use]
 pub fn issue_text(repo: &str, issue: &IssueObject) -> String {
-    let kind = if issue.pull_request { "pull request" } else { "issue" };
+    let kind = if issue.pull_request {
+        "pull request"
+    } else {
+        "issue"
+    };
     format!(
         "{kind} {repo}#{}: {}\nauthor: {}\n\n{}",
         issue.number, issue.title, issue.author, issue.body
@@ -373,7 +385,11 @@ fn text_facts(source_ref: String, text: &str, terminal: bool) -> CandidateFacts 
 /// Sweep facts for an issue or PR: final once closed, held while open.
 #[must_use]
 pub fn issue_facts(repo: &str, issue: &IssueObject) -> CandidateFacts {
-    text_facts(issue_ref(repo, issue), &issue_text(repo, issue), !issue.open)
+    text_facts(
+        issue_ref(repo, issue),
+        &issue_text(repo, issue),
+        !issue.open,
+    )
 }
 
 /// Sweep facts for a default-branch commit (always final).
@@ -411,7 +427,12 @@ pub fn blob_needs_read(blob: &TreeBlob, landed: &HashSet<String>) -> bool {
 /// final. Oversize files carry no address and are rejected unread; landed
 /// blobs are duplicate rejects; binary files have no substance.
 #[must_use]
-pub fn file_facts(repo: &str, tree: &str, blob: &TreeBlob, content: &FileContent) -> CandidateFacts {
+pub fn file_facts(
+    repo: &str,
+    tree: &str,
+    blob: &TreeBlob,
+    content: &FileContent,
+) -> CandidateFacts {
     let mut facts = CandidateFacts {
         source_ref: file_ref(repo, tree, &blob.path),
         bytes: blob.size,
@@ -531,7 +552,10 @@ impl LegPlan {
 #[must_use]
 pub fn repo_is_durable(state: &SweepState, batch_id: &str, plan: &RepoPlan) -> bool {
     if plan.candidates.is_empty() {
-        return state.last_reports.iter().any(|row| row.batch_id == batch_id);
+        return state
+            .last_reports
+            .iter()
+            .any(|row| row.batch_id == batch_id);
     }
     let recorded: HashSet<&str> = state
         .manifest
@@ -564,7 +588,9 @@ pub fn commit_cursors(
     let mut outcome = CommitOutcome::default();
     for (repo, repo_plan) in &plan.repos {
         if repo_is_durable(state, &plan.batch_id, repo_plan) {
-            cursors.repos.insert(repo.clone(), repo_plan.proposed.clone());
+            cursors
+                .repos
+                .insert(repo.clone(), repo_plan.proposed.clone());
             cursors.skipped.remove(repo);
             outcome.advanced.push(repo.clone());
         } else {
@@ -604,7 +630,10 @@ pub fn plan_repo(
             plan.counts.issues += 1;
             &mut plan.proposed.issues_updated_at
         };
-        if mark.as_deref().is_none_or(|m| issue.updated_at.as_str() > m) {
+        if mark
+            .as_deref()
+            .is_none_or(|m| issue.updated_at.as_str() > m)
+        {
             *mark = Some(issue.updated_at.clone());
         }
     }
@@ -690,7 +719,13 @@ mod tests {
         ] {
             assert!(in_estate(repo), "{repo}");
         }
-        for repo in ["rust-lang/rust", "developing-today", "dezren39/", "dezren39/..", "a/b/c"] {
+        for repo in [
+            "rust-lang/rust",
+            "developing-today",
+            "dezren39/",
+            "dezren39/..",
+            "a/b/c",
+        ] {
             assert!(!in_estate(repo), "{repo}");
         }
     }
@@ -744,13 +779,24 @@ mod tests {
             plan.proposed.pulls_updated_at.as_deref(),
             Some("2026-12-01T12:00:00Z")
         );
-        assert_eq!(plan.counts, RepoCounts { issues: 1, pulls: 1, ..RepoCounts::default() });
+        assert_eq!(
+            plan.counts,
+            RepoCounts {
+                issues: 1,
+                pulls: 1,
+                ..RepoCounts::default()
+            }
+        );
         assert_eq!(RepoCursor::default().issues_since(), None);
     }
 
     #[test]
     fn commit_delta_stops_at_the_stored_head() {
-        let rows = vec![commit("c3", "three"), commit("c2", "two"), commit("c1", "one")];
+        let rows = vec![
+            commit("c3", "three"),
+            commit("c2", "two"),
+            commit("c1", "one"),
+        ];
         let cursor = RepoCursor {
             commit_head: Some("c2".into()),
             ..RepoCursor::default()
@@ -792,7 +838,10 @@ mod tests {
         let plan = plan_repo(REPO, &complete, &[], &[], Some((&listing, &contents)));
         assert!(plan.tree_truncated);
         assert_eq!(plan.proposed.tree_id.as_deref(), Some("t2"));
-        assert!(!plan.proposed.tree_complete, "a truncated tree stays incomplete");
+        assert!(
+            !plan.proposed.tree_complete,
+            "a truncated tree stays incomplete"
+        );
         assert_eq!(plan.counts.files, 2);
         assert_eq!(
             plan.candidates[0].source_ref,
@@ -805,10 +854,16 @@ mod tests {
         let landed = HashSet::new();
         let open = issue_facts(REPO, &issue(7, true, "open", "2026-12-03T00:00:00Z", "wip"));
         assert_eq!(outcome(&open, &landed), FilterOutcome::Hold(None));
-        let closed = issue_facts(REPO, &issue(8, false, "closed", "2026-12-03T00:00:00Z", "done"));
+        let closed = issue_facts(
+            REPO,
+            &issue(8, false, "closed", "2026-12-03T00:00:00Z", "done"),
+        );
         assert_eq!(outcome(&closed, &landed), FilterOutcome::Accept);
         assert_eq!(closed.source_ref, "github:developing-today/code/issues/8");
-        assert_eq!(outcome(&commit_facts(REPO, &commit("c1", "msg")), &landed), FilterOutcome::Accept);
+        assert_eq!(
+            outcome(&commit_facts(REPO, &commit("c1", "msg")), &landed),
+            FilterOutcome::Accept
+        );
         assert_eq!(
             outcome(&commit_facts(REPO, &commit("c2", "  ")), &landed),
             FilterOutcome::Reject(crate::sweep::ReasonCode::NoQuestion)
@@ -843,32 +898,56 @@ mod tests {
         let seen = blob("seen", 10);
         assert!(!blob_needs_read(&seen, &landed));
         assert_eq!(
-            outcome(&file_facts(REPO, "t", &seen, &FileContent::NotRead), &landed),
+            outcome(
+                &file_facts(REPO, "t", &seen, &FileContent::NotRead),
+                &landed
+            ),
             FilterOutcome::Reject(ReasonCode::DuplicateContent)
         );
         assert_eq!(
-            outcome(&file_facts(REPO, "t", &blob("bin", 4), &FileContent::Binary), &landed),
+            outcome(
+                &file_facts(REPO, "t", &blob("bin", 4), &FileContent::Binary),
+                &landed
+            ),
             FilterOutcome::Reject(ReasonCode::NoQuestion)
         );
         let text = blob("new", 4);
         assert!(blob_needs_read(&text, &landed));
         assert_eq!(
-            outcome(&file_facts(REPO, "t", &text, &FileContent::Text("text".into())), &landed),
+            outcome(
+                &file_facts(REPO, "t", &text, &FileContent::Text("text".into())),
+                &landed
+            ),
             FilterOutcome::Accept
         );
         let secret_issue = issue_facts(
             REPO,
-            &issue(9, false, "closed", "2026-12-03T00:00:00Z", "AKIAABCDEFGHIJKLMNOP"),
+            &issue(
+                9,
+                false,
+                "closed",
+                "2026-12-03T00:00:00Z",
+                "AKIAABCDEFGHIJKLMNOP",
+            ),
         );
         assert!(secret_issue.secret_tier);
     }
 
     #[test]
     fn unchanged_body_hashes_the_same_after_an_update() {
-        let a = issue_facts(REPO, &issue(1, false, "closed", "2026-12-01T00:00:00Z", "body"));
-        let b = issue_facts(REPO, &issue(1, false, "closed", "2026-12-02T00:00:00Z", "body"));
+        let a = issue_facts(
+            REPO,
+            &issue(1, false, "closed", "2026-12-01T00:00:00Z", "body"),
+        );
+        let b = issue_facts(
+            REPO,
+            &issue(1, false, "closed", "2026-12-02T00:00:00Z", "body"),
+        );
         assert_eq!(a.content_address, b.content_address);
-        let c = issue_facts(REPO, &issue(1, false, "closed", "2026-12-02T00:00:00Z", "edited"));
+        let c = issue_facts(
+            REPO,
+            &issue(1, false, "closed", "2026-12-02T00:00:00Z", "edited"),
+        );
         assert_ne!(a.content_address, c.content_address);
     }
 
@@ -893,7 +972,13 @@ mod tests {
         };
         plan.repos.insert(
             "developing-today/code".into(),
-            plan_repo("developing-today/code", &RepoCursor::default(), &rows, &[], None),
+            plan_repo(
+                "developing-today/code",
+                &RepoCursor::default(),
+                &rows,
+                &[],
+                None,
+            ),
         );
         plan.repos.insert(
             "dezren39/quiet".into(),
@@ -914,7 +999,11 @@ mod tests {
         state
             .manifest
             .push(record("b0", "github:developing-today/code/issues/1"));
-        assert!(commit_cursors(&mut cursors, &plan, &state).advanced.is_empty());
+        assert!(
+            commit_cursors(&mut cursors, &plan, &state)
+                .advanced
+                .is_empty()
+        );
 
         // The batch's report row and records make both repos durable.
         state
@@ -925,9 +1014,15 @@ mod tests {
             ..RunReportRow::default()
         });
         let outcome = commit_cursors(&mut cursors, &plan, &state);
-        assert_eq!(outcome.advanced, ["developing-today/code", "dezren39/quiet"]);
         assert_eq!(
-            cursors.cursor("developing-today/code").issues_updated_at.as_deref(),
+            outcome.advanced,
+            ["developing-today/code", "dezren39/quiet"]
+        );
+        assert_eq!(
+            cursors
+                .cursor("developing-today/code")
+                .issues_updated_at
+                .as_deref(),
             Some("2026-12-03T00:00:00Z")
         );
     }
@@ -964,10 +1059,8 @@ mod tests {
 
     #[test]
     fn plan_round_trips_and_builds_a_runnable_request() {
-        let dir = std::env::temp_dir().join(format!(
-            "atlas-github-objects-plan-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("atlas-github-objects-plan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let rows = vec![issue(1, false, "closed", "2026-12-03T00:00:00Z", "done")];
         let mut plan = LegPlan {
@@ -978,8 +1071,10 @@ mod tests {
             now_unix: 1,
             ..LegPlan::default()
         };
-        plan.repos
-            .insert(REPO.into(), plan_repo(REPO, &RepoCursor::default(), &rows, &[], None));
+        plan.repos.insert(
+            REPO.into(),
+            plan_repo(REPO, &RepoCursor::default(), &rows, &[], None),
+        );
         let path = dir.join("plan.json");
         plan.save(&path).expect("save");
         let loaded = LegPlan::load(&path).expect("load");
@@ -990,7 +1085,10 @@ mod tests {
         assert_eq!(loaded.projected_bytes(), req.candidates[0].bytes);
         // Cursor files are strict: a malformed file is an error, never a reset.
         let cursor_path = dir.join("cursors.json");
-        assert_eq!(ObjectCursors::load(&cursor_path).expect("absent"), ObjectCursors::default());
+        assert_eq!(
+            ObjectCursors::load(&cursor_path).expect("absent"),
+            ObjectCursors::default()
+        );
         std::fs::write(&cursor_path, "{not json").expect("write");
         assert!(ObjectCursors::load(&cursor_path).is_err());
         let _ = std::fs::remove_dir_all(&dir);

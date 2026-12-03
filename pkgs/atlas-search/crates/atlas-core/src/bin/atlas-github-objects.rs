@@ -195,7 +195,11 @@ fn encode(value: &str) -> String {
 
 fn enumerate_estate() -> Result<Vec<String>, String> {
     let mut repos = BTreeSet::new();
-    for org in ["developing-today", "developing-today-forks", "Clustered-Computing"] {
+    for org in [
+        "developing-today",
+        "developing-today-forks",
+        "Clustered-Computing",
+    ] {
         for row in gh_rows(&format!("orgs/{org}/repos?type=all&per_page=100"))? {
             if let Some(name) = row.get("full_name").and_then(Json::as_str) {
                 repos.insert(name.to_string());
@@ -259,7 +263,8 @@ fn fetch_repo(
         .ok_or("repository has no default branch")?
         .to_string();
 
-    let mut issues_path = format!("repos/{repo}/issues?state=all&sort=updated&direction=asc&per_page=100");
+    let mut issues_path =
+        format!("repos/{repo}/issues?state=all&sort=updated&direction=asc&per_page=100");
     if let Some(since) = cursor.issues_since() {
         issues_path.push_str(&format!("&since={}", encode(since)));
     }
@@ -303,9 +308,10 @@ fn fetch_repo(
     if let Some(tree_sha) = head_tree
         && cursor.tree_needs_walk(&tree_sha)
     {
-        let mut listing =
-            parse_tree(&gh_json(&format!("repos/{repo}/git/trees/{tree_sha}?recursive=1"))?)
-                .map_err(|e| e.to_string())?;
+        let mut listing = parse_tree(&gh_json(&format!(
+            "repos/{repo}/git/trees/{tree_sha}?recursive=1"
+        ))?)
+        .map_err(|e| e.to_string())?;
         let mut contents = Vec::with_capacity(listing.blobs.len());
         let mut kept: Vec<TreeBlob> = Vec::with_capacity(listing.blobs.len());
         for blob in std::mem::take(&mut listing.blobs) {
@@ -361,7 +367,10 @@ fn print_dry_run(plan: &atlas_core::github_objects::RepoPlan, landed: &mut HashS
             FilterOutcome::Hold(None) => "hold".to_string(),
             FilterOutcome::Skip => "skip".to_string(),
         };
-        println!("  would {what} {} ({} bytes)", facts.source_ref, facts.bytes);
+        println!(
+            "  would {what} {} ({} bytes)",
+            facts.source_ref, facts.bytes
+        );
     }
 }
 
@@ -380,7 +389,11 @@ fn run_plan(args: &Args) -> Result<(), String> {
         .unwrap_or_else(|| format!("github-objects-{now}"));
     let mut plan = if !args.dry_run && plan_path.exists() {
         let existing = LegPlan::load(plan_path).map_err(|e| e.to_string())?;
-        if args.batch_id.as_deref().is_some_and(|b| b != existing.batch_id) {
+        if args
+            .batch_id
+            .as_deref()
+            .is_some_and(|b| b != existing.batch_id)
+        {
             return Err(format!(
                 "{} holds uncommitted batch {}; commit it before planning another",
                 plan_path.display(),
@@ -504,7 +517,8 @@ fn run_commit(args: &Args) -> Result<(), String> {
     let cursors_path = args.cursors.as_deref().expect("checked");
     let plan_path = args.plan.as_deref().expect("checked");
     let plan = LegPlan::load(plan_path).map_err(|e| e.to_string())?;
-    let state = load_state(args.sweep_state.as_deref().expect("checked")).map_err(|e| e.to_string())?;
+    let state =
+        load_state(args.sweep_state.as_deref().expect("checked")).map_err(|e| e.to_string())?;
     let mut cursors = ObjectCursors::load(cursors_path).map_err(|e| e.to_string())?;
     let outcome = commit_cursors(&mut cursors, &plan, &state);
     cursors.save(cursors_path).map_err(|e| e.to_string())?;
@@ -512,7 +526,10 @@ fn run_commit(args: &Args) -> Result<(), String> {
         println!("{repo}: cursor advanced");
     }
     for repo in &outcome.pending {
-        println!("{repo}: pending (batch {} not durable in the sweep state)", plan.batch_id);
+        println!(
+            "{repo}: pending (batch {} not durable in the sweep state)",
+            plan.batch_id
+        );
     }
     if outcome.pending.is_empty() {
         std::fs::remove_file(plan_path)
