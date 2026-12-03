@@ -458,7 +458,8 @@ impl LocalEvents {
             payload_id,
             payload_length,
         };
-        let envelope = Envelope::sign(envelope_body, event.bytes.clone(), &self.key)?;
+        let carrier_key = ed25519_dalek::SigningKey::from_bytes(self.key.as_bytes());
+        let envelope = Envelope::sign(envelope_body, event.bytes.clone(), &carrier_key)?;
         let operation_id = OperationId::new(format!("local-event-{}", event.id.to_hex()))?;
 
         let mut rejection = None;
