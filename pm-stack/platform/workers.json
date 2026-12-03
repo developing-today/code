@@ -179,10 +179,10 @@
       "path": "pkgs/atlas-search/worker",
       "does": "The search surface across the Atlas databases, with each query kept in a Durable Object.",
       "state": "in service",
-      "deploy": "by hand",
-      "workflow": null,
+      "deploy": "actions",
+      "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
-      "next": "Stays deployed by hand on purpose: the Atlas project is a named exception to the Cloudflare-first move (issue 14866), so its deploys belong to the Atlas programme, not the shared versions release.",
+      "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
       "lastDeployedCommit": null
     },
     {
