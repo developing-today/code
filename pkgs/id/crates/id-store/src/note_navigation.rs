@@ -7,6 +7,7 @@
 //! this layer does not substitute signed content time or the current clock.
 
 use id_core::graph::navigation::{Edge, EdgeKind, GraphError, NavGraph, Node, NodeId, NodeKind};
+use id_core::waiting::AuthorKey;
 use p2panda_core::Hash;
 
 use crate::note_links::LinkProjection;
@@ -38,20 +39,139 @@ pub fn project_note_subgraph(
     receipt_at: &dyn Fn(&Hash) -> Option<u64>,
     can_read: &CanRead<'_>,
 ) -> Result<NavGraph, NoteGraphError> {
-    let _ = (notes, links, receipt_at, can_read);
-    Ok(NavGraph::new())
+    let visible_notes: BTreeMap<Hash, &NoteRecord> = notes
+        .iter()
+        .filter(|note| can_read(&note.id))
+        .map(|note| (note.id, note))
+        .collect();
+
+    // Resolve each signed event once. The resolver is expected to read one
+    // EventStore snapshot, and caching keeps the graph internally consistent
+    // even if a caller supplies a stateful closure.
+    let mut receipt_times = BTreeMap::new();
+    for note in visible_notes.values() {
+        remember_receipt_time(&mut receipt_times, note.id, receipt_at)?;
+        for revision in &note.revisions {
+            remember_receipt_time(&mut receipt_times, revision.id, receipt_at)?;
+        }
+    }
+    for link in links.edges() {
+        if visible_notes.contains_key(&link.source) && visible_notes.contains_key(&link.target) {
+            remember_receipt_time(&mut receipt_times, link.id, receipt_at)?;
+        }
+    }
+
+    let mut graph = NavGraph::new();
+    let mut actor_times = BTreeMap::<AuthorKey, u64>::new();
+    let mut revisions = Vec::new();
+
+    for note in visible_notes.values() {
+        graph
+            .insert_node(Node {
+                id: note_id(note.id),
+                kind: NodeKind::Note,
+                created_at: receipt_times[&note.id],
+            })
+            .map_err(NoteGraphError::Graph)?;
+
+        let mut note_revisions: Vec<_> = note.revisions.iter().collect();
+        note_revisions.sort_by_key(|revision| revision.id);
+        for revision in note_revisions {
+            let created_at = receipt_times[&revision.id];
+            actor_times
+                .entry(revision.author)
+                .and_modify(|earliest| *earliest = (*earliest).min(created_at))
+                .or_insert(created_at);
+            revisions.push((note.id, revision.id, revision.author, created_at));
+            graph
+                .insert_node(Node {
+                    id: version_id(revision.id),
+                    kind: NodeKind::Version,
+                    created_at,
+                })
+                .map_err(NoteGraphError::Graph)?;
+        }
+    }
+
+    for (author, created_at) in actor_times {
+        graph
+            .insert_node(Node {
+                id: actor_id(&author),
+                kind: NodeKind::Actor,
+                created_at,
+            })
+            .map_err(NoteGraphError::Graph)?;
+    }
+
+    for (note, revision, author, created_at) in revisions {
+        let version = version_id(revision);
+        graph
+            .insert_edge(Edge {
+                kind: EdgeKind::EditedAs,
+                from: note_id(note),
+                to: version.clone(),
+                created_at,
+            })
+            .map_err(NoteGraphError::Graph)?;
+        graph
+            .insert_edge(Edge {
+                kind: EdgeKind::AuthoredBy,
+                from: version,
+                to: actor_id(&author),
+                created_at,
+            })
+            .map_err(NoteGraphError::Graph)?;
+    }
+
+    // The v1 graph models a relationship, not every authored occurrence.
+    // Multiple active note.link events with the same typed endpoints collapse
+    // to one reference, ordered at the first current assertion.
+    let mut reference_edges = BTreeMap::<(NodeId, NodeId), Edge>::new();
+    for link in links.edges() {
+        if !visible_notes.contains_key(&link.source) || !visible_notes.contains_key(&link.target) {
+            continue;
+        }
+        let from = note_id(link.source);
+        let to = link.pin.map_or_else(|| note_id(link.target), version_id);
+        let candidate = Edge {
+            kind: EdgeKind::References,
+            from: from.clone(),
+            to: to.clone(),
+            created_at: receipt_times[&link.id],
+        };
+        reference_edges
+            .entry((from, to))
+            .and_modify(|held| {
+                if candidate.created_at < held.created_at {
+                    *held = candidate.clone();
+                }
+            })
+            .or_insert(candidate);
+    }
+    for edge in reference_edges.into_values() {
+        graph.insert_edge(edge).map_err(NoteGraphError::Graph)?;
+    }
+    Ok(graph)
+}
+
+fn remember_receipt_time(
+    times: &mut BTreeMap<Hash, u64>,
+    event: Hash,
+    receipt_at: &dyn Fn(&Hash) -> Option<u64>,
+) -> Result<(), NoteGraphError> {
+    if let std::collections::btree_map::Entry::Vacant(entry) = times.entry(event) {
+        let received_at = receipt_at(&event).ok_or(NoteGraphError::MissingReceiptTime(event))?;
+        entry.insert(received_at);
+    }
+    Ok(())
 }
 
 fn note_id(hash: Hash) -> NodeId {
-    NodeId::new(format!("note:{}", hex::encode(hash.as_bytes())))
+    NodeId::new(hash.to_hex())
 }
 
-fn version_id(note: Hash, revision: Hash) -> NodeId {
-    NodeId::new(format!(
-        "version:{}:{}",
-        hex::encode(note.as_bytes()),
-        hex::encode(revision.as_bytes())
-    ))
+fn version_id(revision: Hash) -> NodeId {
+    NodeId::new(format!("version:{}", revision.to_hex()))
 }
 
 fn actor_id(author: &[u8; 32]) -> NodeId {
@@ -61,16 +181,18 @@ fn actor_id(author: &[u8; 32]) -> NodeId {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::*;
     use std::collections::BTreeMap;
 
-    use crate::documents::DocumentRef;
-    use crate::note_links::{AppliedLink, NoteLinkOp, project_links};
-    use crate::notes::{AppliedNote, NoteOp, fold_notes};
     use id_core::graph::navigation::{
         Bounds, Direction, Request, backlinks, history_for_object, neighbors,
     };
     use id_core::waiting::AuthorKey;
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::documents::DocumentRef;
+    use crate::note_links::{AppliedLink, NoteLinkOp, project_links};
+    use crate::notes::{AppliedNote, NoteOp, fold_notes};
 
     fn hash(byte: u8) -> Hash {
         Hash::from_bytes([byte; 32])
@@ -156,8 +278,8 @@ mod tests {
         assert_eq!(history.items.len(), 2);
         assert_eq!(history.items[0].edge.created_at, 10);
         assert_eq!(history.items[1].edge.created_at, 30);
-        assert_eq!(history.items[0].node.id, version_id(hash(1), hash(1)));
-        assert_eq!(history.items[1].node.id, version_id(hash(1), hash(2)));
+        assert_eq!(history.items[0].node.id, version_id(hash(1)));
+        assert_eq!(history.items[1].node.id, version_id(hash(2)));
 
         let note_backlinks = backlinks(
             &graph,
@@ -172,7 +294,7 @@ mod tests {
 
         let pinned_backlinks = backlinks(
             &graph,
-            &Request::new(version_id(hash(10), hash(10)), 10),
+            &Request::new(version_id(hash(10)), 10),
             &|_id| true,
             &Bounds::default(),
         )
@@ -209,6 +331,53 @@ mod tests {
         .unwrap();
         assert!(references.items.is_empty());
         assert_eq!(graph.node_count(), 5);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn note_subgraph_is_permutation_invariant(reverse_notes: bool, reverse_links: bool) {
+            let mut note_events = vec![create(1, 1), revise(2, 1, 2, 1), create(10, 3)];
+            let mut link_events = vec![link(20, 2, None), link(21, 2, Some(10))];
+            if reverse_notes {
+                note_events.reverse();
+            }
+            if reverse_links {
+                link_events.reverse();
+            }
+            let notes = fold_notes(&note_events).unwrap();
+            let links = project_links(&notes, &link_events).unwrap();
+            let times = BTreeMap::from([
+                (hash(1), 10),
+                (hash(2), 30),
+                (hash(10), 20),
+                (hash(20), 40),
+                (hash(21), 50),
+            ]);
+            let receipt_at = |id: &Hash| times.get(id).copied();
+            let can_read = |_id: &Hash| true;
+            let graph = project_note_subgraph(&notes, &links, &receipt_at, &can_read).unwrap();
+
+            let history = history_for_object(
+                &graph,
+                &Request::new(note_id(hash(1)), 10),
+                &|_id| true,
+                &Bounds::default(),
+            )
+            .unwrap();
+            let backlinks = backlinks(
+                &graph,
+                &Request::new(note_id(hash(10)), 10),
+                &|_id| true,
+                &Bounds::default(),
+            )
+            .unwrap();
+            prop_assert_eq!(history.items.len(), 2);
+            prop_assert_eq!(history.items[0].edge.created_at, 10);
+            prop_assert_eq!(history.items[1].edge.created_at, 30);
+            prop_assert_eq!(backlinks.items.len(), 1);
+            prop_assert_eq!(backlinks.items[0].edge.created_at, 40);
+            prop_assert_eq!(graph.node_count(), 8);
+        }
     }
 
     #[test]
