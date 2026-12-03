@@ -1125,7 +1125,7 @@ struct D5GraphQueryReq {
 /// Labels go through the D5 floor sanitiser, so C0/C1 controls, line and
 /// paragraph separators, and bidi controls never reach a renderer.
 fn sanitize_d5_label(raw: &str) -> String {
-    id_core::graph::link_display::sanitise(raw)
+    sanitise(raw)
 }
 
 async fn api_d5_graph_query(
