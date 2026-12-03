@@ -85,7 +85,10 @@
 //!      SECRETS_BROKER_TOKEN_FILE (default ~/.config/secrets-broker/token),
 //!      SECRETS_BROKER_TLS_CERT_FILE + SECRETS_BROKER_TLS_KEY_FILE
 //!      (optional PEM identity on TCP only; unset preserves plaintext;
-//!      configured TCP dual-accepts TLS and Phase 0 plaintext). Authenticated
+//!      configured TCP dual-accepts TLS and Phase 0 plaintext), and
+//!      SECRETS_BROKER_TLS_CLIENT_TRUST_STORE (optional active BT-2
+//!      trust store; requests, but does not require, a verified
+//!      broker-client leaf on TLS connections). Authenticated
 //!      /health adds trust_bundle_clients (peer IP, presented version,
 //!      last-seen and age); public health retains its historical payload.
 //!      Presented is client-reported, not a server-verified validation claim.
@@ -1606,6 +1609,15 @@ pub fn run() -> i32 {
             return 2;
         }
     };
+    let phase2_pairing_enabled = tls
+        .as_ref()
+        .is_some_and(|server| server.client_auth_optional());
+    if phase2_pairing_enabled {
+        crate::log::info(
+            "secrets-broker",
+            "BT-6 optional broker-client verification is enabled; bearer-token authorization remains required",
+        );
+    }
 
     // The durable watermark (#13948 §5.1): the previous process's
     // refresh-start-minus-skew, reloaded here so a restart resumes
@@ -1738,16 +1750,24 @@ pub fn run() -> i32 {
     }
 
     let pre_token = token.clone();
+    let phase2_pairing_enabled = phase2_pairing_enabled;
     let precheck = move |head: &crate::uds_http::HttpRequest| {
-        pre_body_refusal(
+        let refusal = pre_body_refusal(
             &head.method,
             &head.target,
             head.header("X-Agent-Token"),
             &pre_token,
             head.header("Content-Length")
                 .and_then(|v| v.parse::<u64>().ok()),
-        )
-        .map(|(status, value)| {
+        );
+        let outcome = match refusal.as_ref().map(|(status, _)| *status) {
+            None => "passed",
+            Some(401) => "unauthorized",
+            Some(413) => "oversized",
+            Some(_) => "refused",
+        };
+        log_phase2_pairing(head, phase2_pairing_enabled, outcome);
+        refusal.map(|(status, value)| {
             (
                 status,
                 serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
@@ -1778,10 +1798,46 @@ fn secrets_list_prefix(url: &str) -> Result<Option<String>, &'static str> {
 }
 
 fn phase2_pairing_log_line(
-    _request: &crate::uds_http::HttpRequest,
-    _precheck: &str,
+    request: &crate::uds_http::HttpRequest,
+    precheck: &str,
 ) -> Option<String> {
-    None
+    if request.transport.kind != crate::uds_http::RequestTransportKind::TcpTls {
+        return None;
+    }
+    let cert_identity = request
+        .transport
+        .client_cert_fingerprint
+        .as_ref()
+        .map(|fingerprint| hex_identity(fingerprint))
+        .unwrap_or_else(|| "none".to_string());
+    let token_identity = request
+        .header("X-Agent-Token")
+        .map(|token| sha256_identity(token.as_bytes()))
+        .unwrap_or_else(|| "missing".to_string());
+    Some(format!(
+        "BT-6 client identity pairing cert_sha256={cert_identity} token_sha256={token_identity} precheck={precheck}"
+    ))
+}
+
+fn log_phase2_pairing(
+    request: &crate::uds_http::HttpRequest,
+    enabled: bool,
+    precheck: &str,
+) {
+    if enabled {
+        if let Some(line) = phase2_pairing_log_line(request, precheck) {
+            crate::log::info("secrets-broker", &line);
+        }
+    }
+}
+
+fn hex_identity(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn sha256_identity(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex_identity(&Sha256::digest(bytes))
 }
 
 /// The `project` query parameter of a `GET /secrets` target (#10358
