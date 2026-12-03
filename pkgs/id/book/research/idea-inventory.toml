@@ -6479,3 +6479,107 @@ status = "recorded"
 sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
 depends_on = "IDEA-0453; Track D declaration format"
 unblocks = "declaration-format proof; console platforms"
+
+[[idea]]
+id = "IDEA-0492"
+title = "Capability-filtered reads as the only read path"
+statement = "Every graph query executes under a declared scope and is filtered at the index layer (the Zanzibar lesson); an unscoped read is a type error, and a redacted reference is a first-class result distinct from a missing one."
+area = "graph"
+kind = "proposal"
+size = "L"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "crates/id-store read_authority + graph_index; research-graph.md disconnected-read contract"
+unblocks = "private-state apps (IDEA-0485); trustworthy shared views"
+
+[[idea]]
+id = "IDEA-0493"
+title = "Live queries as journaled subscriptions"
+statement = "A subscription is a declared query plus a capability scope plus a journal cursor: it delivers incremental diffs, resumes after disconnect from its cursor, and is itself journaled so it survives the subscriber's restart."
+area = "graph"
+kind = "proposal"
+size = "L"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0492; world journal; crates/id-store stream_subscribe"
+unblocks = "IDEA-0486 (live-query apps); dashboards; world-directory boards"
+
+[[idea]]
+id = "IDEA-0494"
+title = "The petname rule for graph references"
+statement = "No query, subscription or grant resolves a bare global name: names resolve in the querier's petname book through inspectable introduction paths, and the resolution is journaled with the query that used it."
+area = "graph"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "crates/id-store name_lens + namespace_registry"
+unblocks = "unforgeable naming in queries; replay that shows what a querier meant"
+
+[[idea]]
+id = "IDEA-0495"
+title = "Meadowcap as the reference model for namespace grants"
+statement = "Namespace read/write authority in id-caps is encoded as area-scoped, delegatable, expiring capabilities on the Willow/Meadowcap model, checked against published test vectors."
+area = "capabilities"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "crates/id-caps agent_delegation expiry discipline; IDEA-0476 (leased registrations)"
+unblocks = "namespace sharing with provable semantics; Willow interop evidence"
+
+[[idea]]
+id = "IDEA-0496"
+title = "OCapN/Goblins interop spike through an explicit bridge"
+statement = "A Spritely Goblins peer participates as an ID guest through a bridge that maps foreign capability references to declared, scan-visible capability uses — foreign references never become native ones."
+area = "capabilities"
+kind = "proposal"
+size = "L"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "crates/id-caps mcp_bridge pattern; Track E transports"
+unblocks = "foreign capability-system interop generally"
+
+[[idea]]
+id = "IDEA-0497"
+title = "Three honest query tiers with declared capability cost"
+statement = "The graph query surface ships as three tiers — triple pattern, scoped traversal, text+vector — and each tier declares its capability cost to the used-capability scan, so a query's reach is part of an app's certified surface."
+area = "graph"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0492; Track G used-capability scan"
+unblocks = "certifiable query reach; per-tier conformance tests"
+
+[[idea]]
+id = "IDEA-0498"
+title = "Differential projection maintenance over the journal"
+statement = "The VFS projector maintains views incrementally from journal diffs (the Materialize/differential-dataflow lesson) instead of rebuilding, and live subscriptions ride the same diff machinery rather than a second engine."
+area = "graph"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "crates/id-store vfs_projector/vfs_rebuild; IDEA-0493"
+unblocks = "cheap live views at world scale; projection/subscription unification"
+
+[[idea]]
+id = "IDEA-0499"
+title = "Query budgets as capability uses"
+statement = "Every graph query carries a declared budget — rows scanned, fan-out, time — enforced by the host and journaled, so a runaway query is a visible capability event with a record, not a hang."
+area = "graph"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0497; app execution budgets (Track G)"
+unblocks = "host protection against query abuse; per-query cost accounting"
