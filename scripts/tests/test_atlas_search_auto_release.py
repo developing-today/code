@@ -28,6 +28,7 @@ class AtlasAutoReleaseContract(unittest.TestCase):
         self.assertIn('environment: atlas-search-production', workflow)
         self.assertIn('npm ci --no-audit --no-fund', workflow)
         self.assertIn('cf workers versions create', workflow)
+        self.assertIn('WRANGLER_OUTPUT_FILE_PATH="$upload_output"', workflow)
         self.assertIn('--version-id "$version_id"', workflow)
         self.assertIn('--health-url https://atlas-search.developing-today.workers.dev/version', workflow)
         self.assertIn('d1 migrations apply atlas-hot-cache --remote', workflow)
