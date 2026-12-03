@@ -135,7 +135,9 @@ class CheckBooksTests(unittest.TestCase):
             rc, out, _ = _run_cli(["--repo-root", str(repo), "--book", "lab", "--json"])
             self.assertEqual(rc, 1)
             payload = json.loads(out)
-            self.assertTrue(any(e["check"] == "create-missing" for e in payload["errors"]))
+            self.assertTrue(
+                any(e["check"] == "create-missing" for e in payload["errors"])
+            )
 
     def test_rejects_missing_summary_target_and_escape(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -147,9 +149,13 @@ class CheckBooksTests(unittest.TestCase):
                 "- [Escape](../README.md)\n",
                 encoding="utf-8",
             )
-            rc, out, _ = _run_cli(["--repo-root", str(repo), "--book", "atlas", "--json"])
+            rc, out, _ = _run_cli(
+                ["--repo-root", str(repo), "--book", "atlas", "--json"]
+            )
             self.assertEqual(rc, 1)
-            checks = [e for e in json.loads(out)["errors"] if e["check"] == "summary-links"]
+            checks = [
+                e for e in json.loads(out)["errors"] if e["check"] == "summary-links"
+            ]
             self.assertEqual(len(checks), 2)
 
     def test_rejects_h1_summary_mismatch(self) -> None:
@@ -159,7 +165,9 @@ class CheckBooksTests(unittest.TestCase):
                 "# Wrong Title\n\n## Details\n",
                 encoding="utf-8",
             )
-            rc, out, _ = _run_cli(["--repo-root", str(repo), "--book", "fleet", "--json"])
+            rc, out, _ = _run_cli(
+                ["--repo-root", str(repo), "--book", "fleet", "--json"]
+            )
             self.assertEqual(rc, 1)
             payload = json.loads(out)
             self.assertTrue(any(e["check"] == "h1-summary" for e in payload["errors"]))
@@ -177,7 +185,9 @@ class CheckBooksTests(unittest.TestCase):
             )
             rc, out, _ = _run_cli(["--repo-root", str(repo), "--book", "id", "--json"])
             self.assertEqual(rc, 1)
-            rel_errs = [e for e in json.loads(out)["errors"] if e["check"] == "relative-links"]
+            rel_errs = [
+                e for e in json.loads(out)["errors"] if e["check"] == "relative-links"
+            ]
             self.assertEqual(len(rel_errs), 4, msg=rel_errs)
 
     def test_rejects_forbidden_and_unmapped_cross_book_urls(self) -> None:
@@ -196,7 +206,9 @@ class CheckBooksTests(unittest.TestCase):
                 ["--repo-root", str(repo), "--book", "code-book", "--json"]
             )
             self.assertEqual(rc, 1)
-            url_errs = [e for e in json.loads(out)["errors"] if e["check"] == "cross-book-urls"]
+            url_errs = [
+                e for e in json.loads(out)["errors"] if e["check"] == "cross-book-urls"
+            ]
             self.assertEqual(len(url_errs), 4, msg=url_errs)
 
     def test_rejects_malformed_tables_and_respects_fences_and_backticks(self) -> None:
@@ -215,7 +227,9 @@ class CheckBooksTests(unittest.TestCase):
                 ["--repo-root", str(repo), "--book", "pm-stack", "--json"]
             )
             self.assertEqual(rc, 1)
-            table_errs = [e for e in json.loads(out)["errors"] if e["check"] == "tables"]
+            table_errs = [
+                e for e in json.loads(out)["errors"] if e["check"] == "tables"
+            ]
             self.assertEqual(len(table_errs), 1, msg=table_errs)
             self.assertEqual(table_errs[0]["line"], 8)
 
@@ -233,10 +247,16 @@ class CheckBooksTests(unittest.TestCase):
                 ["--repo-root", str(repo), "--book", "code-book", "--json"]
             )
             self.assertEqual(rc, 1)
-            rel_errs = [e for e in json.loads(out)["errors"] if e["check"] == "relative-links"]
+            rel_errs = [
+                e for e in json.loads(out)["errors"] if e["check"] == "relative-links"
+            ]
             self.assertEqual(len(rel_errs), 2, msg=rel_errs)
-            self.assertTrue(any("escapes repository root" in e["message"] for e in rel_errs))
-            self.assertTrue(any("Absolute filesystem link" in e["message"] for e in rel_errs))
+            self.assertTrue(
+                any("escapes repository root" in e["message"] for e in rel_errs)
+            )
+            self.assertTrue(
+                any("Absolute filesystem link" in e["message"] for e in rel_errs)
+            )
 
     def test_rejects_null_byte_in_link_target_without_crashing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -327,7 +347,10 @@ class CheckBooksTests(unittest.TestCase):
             rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
             self.assertEqual(rc, 1)
             self.assertTrue(
-                any(e["check"] == "mcpx-readme-symlink" for e in json.loads(out)["errors"])
+                any(
+                    e["check"] == "mcpx-readme-symlink"
+                    for e in json.loads(out)["errors"]
+                )
             )
 
             # Missing README fails
@@ -335,14 +358,21 @@ class CheckBooksTests(unittest.TestCase):
             rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
             self.assertEqual(rc, 1)
             self.assertTrue(
-                any(e["check"] == "mcpx-readme-symlink" for e in json.loads(out)["errors"])
+                any(
+                    e["check"] == "mcpx-readme-symlink"
+                    for e in json.loads(out)["errors"]
+                )
             )
 
             # Wrong symlink target fails
             os.symlink("docs/index.md", readme)
             rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
             self.assertEqual(rc, 1)
-            errs = [e for e in json.loads(out)["errors"] if e["check"] == "mcpx-readme-symlink"]
+            errs = [
+                e
+                for e in json.loads(out)["errors"]
+                if e["check"] == "mcpx-readme-symlink"
+            ]
             self.assertGreaterEqual(len(errs), 1)
 
             # Broken symlink fails
@@ -350,13 +380,19 @@ class CheckBooksTests(unittest.TestCase):
             os.symlink("docs/missing.md", readme)
             rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
             self.assertEqual(rc, 1)
-            errs = [e for e in json.loads(out)["errors"] if e["check"] == "mcpx-readme-symlink"]
+            errs = [
+                e
+                for e in json.loads(out)["errors"]
+                if e["check"] == "mcpx-readme-symlink"
+            ]
             self.assertGreaterEqual(len(errs), 1)
 
             # Valid symlink, missing DOC-01 in docs/story.md fails
             readme.unlink()
             os.symlink("docs/story.md", readme)
-            (repo / "pkgs/mcpx/docs/story.md").write_text("# mcpx Story\n", encoding="utf-8")
+            (repo / "pkgs/mcpx/docs/story.md").write_text(
+                "# mcpx Story\n", encoding="utf-8"
+            )
             rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
             self.assertEqual(rc, 1)
             self.assertTrue(
@@ -373,7 +409,10 @@ class CheckBooksTests(unittest.TestCase):
             )
 
     def test_broken_and_repo_escaping_md_symlinks_emit_findings_not_crash(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            tempfile.TemporaryDirectory() as outside,
+        ):
             repo = _create_synthetic_repo(Path(tmp))
             external_md = Path(outside) / "secret.md"
             external_md.write_text("# Outside\n", encoding="utf-8")
@@ -386,7 +425,9 @@ class CheckBooksTests(unittest.TestCase):
             escaping = repo / "pkgs/lab/book/escaping_sym.md"
             os.symlink(str(external_md), escaping)
 
-            rc, out, err = _run_cli(["--repo-root", str(repo), "--book", "lab", "--json"])
+            rc, out, err = _run_cli(
+                ["--repo-root", str(repo), "--book", "lab", "--json"]
+            )
             self.assertEqual(rc, 1, msg=f"stderr={err}\nstdout={out}")
             payload = json.loads(out)
             sym_errs = [e for e in payload["errors"] if e["check"] == "broken-symlink"]
@@ -399,7 +440,9 @@ class CheckBooksTests(unittest.TestCase):
                 msg=sym_errs,
             )
 
-    def test_symlink_loops_and_invalid_utf8_emit_findings_without_traceback(self) -> None:
+    def test_symlink_loops_and_invalid_utf8_emit_findings_without_traceback(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = _create_synthetic_repo(Path(tmp))
             lab_dir = repo / "pkgs/lab/book"
@@ -458,7 +501,9 @@ class CheckBooksTests(unittest.TestCase):
                 msg=payload_s["errors"],
             )
 
-    def test_mcpx_readme_symlink_loop_and_unreadable_story_emit_findings_not_crash(self) -> None:
+    def test_mcpx_readme_symlink_loop_and_unreadable_story_emit_findings_not_crash(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = _create_synthetic_repo(Path(tmp))
             readme = repo / "pkgs/mcpx/README.md"
@@ -467,7 +512,9 @@ class CheckBooksTests(unittest.TestCase):
             # 1. README.md self-loop symlink (ELOOP)
             readme.unlink()
             os.symlink("README.md", readme)
-            rc, out, err = _run_cli(["--repo-root", str(repo), "--book", "mcpx", "--json"])
+            rc, out, err = _run_cli(
+                ["--repo-root", str(repo), "--book", "mcpx", "--json"]
+            )
             self.assertEqual(rc, 1, msg=f"stdout={out}\nstderr={err}")
             self.assertNotIn("Traceback", err)
             payload = json.loads(out)
@@ -536,16 +583,16 @@ class CheckBooksTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = _create_synthetic_repo(Path(tmp))
             (repo / "pkgs/atlas-search/book/guide.md").write_text(
-                "# Guide\n\n"
-                "## Details\n\n"
-                "| A | B |\n"
-                "| --- | === |\n"
-                "| 1 | 2 |\n",
+                "# Guide\n\n## Details\n\n| A | B |\n| --- | === |\n| 1 | 2 |\n",
                 encoding="utf-8",
             )
-            rc, out, _ = _run_cli(["--repo-root", str(repo), "--book", "atlas", "--json"])
+            rc, out, _ = _run_cli(
+                ["--repo-root", str(repo), "--book", "atlas", "--json"]
+            )
             self.assertEqual(rc, 1)
-            table_errs = [e for e in json.loads(out)["errors"] if e["check"] == "tables"]
+            table_errs = [
+                e for e in json.loads(out)["errors"] if e["check"] == "tables"
+            ]
             self.assertEqual(len(table_errs), 1, msg=table_errs)
 
     def test_strict_no_baseline_and_skip_repo_invariants(self) -> None:
@@ -569,7 +616,9 @@ class CheckBooksTests(unittest.TestCase):
             )
             self.assertEqual(rc_strict, 1, msg=out_strict)
             self.assertTrue(
-                any(e["check"] == "h1-summary" for e in json.loads(out_strict)["errors"])
+                any(
+                    e["check"] == "h1-summary" for e in json.loads(out_strict)["errors"]
+                )
             )
 
             # Removing repo-wide invariants fails normally, passes with --skip-repo-invariants.

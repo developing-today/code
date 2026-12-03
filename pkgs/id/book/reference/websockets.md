@@ -2,13 +2,15 @@
 
 Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/collab.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/tags_ws.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/world_ws.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-worlds/src/world_session/types.rs
 
-`id serve --web` exposes three WebSocket protocols. Their routes are listed in [The web UI: pages and HTTP API](web-ui.md); this chapter is the wire reference for each.
+`id serve --web` exposes five WebSocket routes. Their routes are listed in [The web UI: pages and HTTP API](web-ui.md); this chapter is the wire reference for the first three. The other two are listed here so the table is complete.
 
 | Socket       | Route                                          | Encoding           | Direction             |
 | ------------ | ---------------------------------------------- | ------------------ | --------------------- |
 | Collab       | `/ws/collab/{doc_id}`                          | Binary MessagePack | Both                  |
 | Tags         | `/ws/tags`                                     | JSON text          | Server to client only |
 | World bridge | `/ws/world` (default; from `[interfaces.web]`) | JSON text          | Both                  |
+| Activity stream | `/ws/stream` (`default_home/stream_ui.rs`)  | JSON text; a `snapshot` message first | Both      |
+| Run session  | `/v1/sessions/{id}/socket` (`sessions.rs`; loopback peers only) | JSON text: each event as `{ id, event, data }`; input frames answered as the input endpoint answers | Both |
 
 ## Collab: collaborative editing
 
@@ -113,6 +115,8 @@ Rules that apply to every frame:
 - Frames are JSON text.
 - Each frame is bounded by `MAX_FRAME_BYTES`.
 - The first frame must arrive within the 10 s join timeout (`SessionConfig::default`). A client that connects and sends nothing for 10 s is dropped before it joins.
+- The server sends a WebSocket Ping every 30 s (`WS_PING_INTERVAL` in `world_ws.rs`, #18620). A peer that has not answered a Ping with a Pong one full interval later is treated as gone: the session ends the same way it does on a send failure. Client Pings are still answered with Pongs.
+- Ping/Pong traffic is connection keepalive only: it does **not** count as activity for the session idle timeout (10 minutes, `SessionConfig::idle_timeout`). The idle timeout is a presence rule — a peer that sends no frames for the whole window is reaped even if it answers every Ping.
 - Client frames are the `ClientFrame` type, server frames the `ServerFrame` type, both in `crates/id-worlds/src/world_session/types.rs`, serialised with the serde tag `type` in snake_case.
 
 ### Client frames: 45 kinds

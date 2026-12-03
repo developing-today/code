@@ -39,9 +39,13 @@ An explicit, reversible migration rewrites published labels from legacy to canon
 
 The migration ships as `atlas_core::label_migration`, driven by `atlas-stage migrate-labels --db <published corpus db> [--rollback] [--dry-run]`. It rewrites only the rung-typed published columns (`chunks.sensitivity`, `session_labels.sensitivity`); staging databases are never touched. Before writing, it validates every label in those columns against the two spelling sets and refuses the database outright if a value belongs to neither — a non-rung value there means the column is not purely rung-typed, and a blind rewrite could misclassify rows. A real run rewrites in one transaction, re-scans before committing, and reports per-table rewrite counts as JSON; `--dry-run` opens the file read-only and reports the same counts without writing. `--rollback` applies the exact inverse map. The unit tests run the migration against in-memory copies of a published database, including the refusal and rollback cases. Running it against the production publish databases is an operator step that remains after this stage ships.
 
-## Stage 4: output cutover
+## Stage 4: output cutover (started 2026-12-02)
 
-Switch emitted JSON (`max_sensitivity`, `effective_ceiling`, per-hit `sensitivity`), the CLI help and default spelling, and the MCP tool descriptions to the canonical names, with a documented date. Keep accepting legacy input for at least one release after that, then retire it. The Rust enum variants can be renamed at this stage with no wire effect.
+The first stage-4 slice switches search-envelope `filters_applied.max_sensitivity` to the canonical spelling in both atlas-core and the Python reference implementation. The legacy and canonical ceiling inputs remain accepted, and SQL bindings and stored-label parsing remain unchanged.
+
+The second stage-4 slice (2026-12-02) makes every reader of the reported `effective_ceiling` (job handles, job status, result pages, job summaries) accept either spelling: the Rust proto deserializes both, and the atlas-search Worker's ceiling check accepts exactly the pinned rung in either spelling. The service keeps reporting the legacy name for now. The Worker has no automatic release from main, and a deployed Worker that only knows the legacy name would refuse every search with a 502 once the service switched. Switching emission is a one-attribute change (serialize the four `effective_ceiling` fields with `Sensitivity::canonical_name`) to make after the Worker is redeployed. Request ceilings and all cache-key material keep the legacy names either way. The Python reference implementation has no job surface and emits no `effective_ceiling`.
+
+Remaining stage-4 outputs are the `effective_ceiling` emission switch above, per-hit `sensitivity`, CLI help/default/display, and MCP tool-description ceiling strings. Each slice updates the Rust/Python parity fixtures and its book/reference literals. Keep accepting legacy input for at least one release after the full cutover, then retire it. The Rust enum variants can be renamed at this stage with no wire effect.
 
 ## Decision: two vocabularies
 

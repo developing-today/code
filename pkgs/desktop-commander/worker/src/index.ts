@@ -38,7 +38,7 @@ export interface Env extends OAuthEnv {
   ACCESS_CLIENT_ID: string;
   ACCESS_CLIENT_SECRET: string;
   // Bearer for the owner's machine clients (mcpx, curl): a Worker
-  // secret staged by the publish workflow from the GitHub environment
+  // secret staged by the automatic release workflow from the environment
   // secret of the same name; canonical value in fleet secrets as
   // desktop-commander.machine-bearer.
   MACHINE_BEARER: string;

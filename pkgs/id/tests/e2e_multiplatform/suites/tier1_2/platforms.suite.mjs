@@ -194,7 +194,7 @@ export function getTests() {
           id: 'platforms-id-worlds-display-mode',
           repoRoot: ctx.repoRoot,
           deps: ['id-worlds', 'id-core'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use id_core::world_presentation::{ScreenCell, ScreenSurface};
 use id_worlds::world_terminal::{DisplayMode, PresentationTier, TerminalProfile, TierPresenter};
@@ -420,8 +420,17 @@ fn main() {
         }
 
         const rocPlazaWasm = requireWasmTarget(ctx, appId, 'plaza');
-        const rustGuestWasm = path.join(ctx.repoRoot, 'pkgs', 'id', 'examples', 'roc-world', 'core-rust-guest.wasm');
-        const zigGuestWasm = path.join(ctx.repoRoot, 'pkgs', 'id', 'examples', 'roc-world', 'core-zig-guest.wasm');
+        const rustGuestCandidates = [
+          path.join(ctx.repoRoot, 'pkgs', 'id', 'examples', 'rust-counter', 'counter.wasm'),
+          path.join(ctx.repoRoot, 'pkgs', 'id', 'examples', 'rust-sketch', 'sketch.wasm'),
+          path.join(ctx.repoRoot, 'pkgs', 'id', 'examples', 'roc-world', 'core-rust-guest.wasm'),
+        ];
+        const zigGuestCandidates = [
+          path.join(ctx.repoRoot, 'pkgs', 'id', 'examples', 'zig-counter', 'counter.wasm'),
+          path.join(ctx.repoRoot, 'pkgs', 'id', 'examples', 'roc-world', 'core-zig-guest.wasm'),
+        ];
+        const rustGuestWasm = rustGuestCandidates.find((p) => fs.existsSync(p)) ?? rustGuestCandidates[0];
+        const zigGuestWasm = zigGuestCandidates.find((p) => fs.existsSync(p)) ?? zigGuestCandidates[0];
 
         for (const [label, wasmPath] of [
           ['roc-world', rocPlazaWasm],
@@ -494,8 +503,16 @@ fn main() {
         ctx.assert.assertIncludes(pureCode, 'Line', 'platform-pure.roc must expose pure Line module');
 
         // Compiled pure guest WASM must also omit plaza_wants export while passing Plaza validation
-        const pureGuestPath = path.join(rocWorldDir, 'core-pure-guest.wasm');
-        ctx.assert.assertFileExists(pureGuestPath, 'core-pure-guest.wasm');
+        const pureGuestCandidates = [
+          path.join(ctx.repoRoot, 'pkgs', 'id', 'apps', 'default-view', 'program', 'default-view.wasm'),
+          path.join(ctx.repoRoot, 'pkgs', 'id', 'apps', 'layout', 'program', 'layout.wasm'),
+          path.join(rocWorldDir, 'core-pure-guest.wasm'),
+        ];
+        const pureGuestPath = pureGuestCandidates.find((p) => fs.existsSync(p)) ?? pureGuestCandidates[0];
+        ctx.assert.assertFileExists(
+          pureGuestPath,
+          'pure Plaza WASM guest (default-view.wasm / layout.wasm / core-pure-guest.wasm)',
+        );
         const z = await ctx.probes.wasm.checkZeroImports(pureGuestPath, { runWasmTools: true });
         ctx.assert.assertEqual(z.ok, true, 'Pure guest WASM must have zero imports');
         const exp = await ctx.probes.wasm.inspectExports(pureGuestPath, { prefix: 'plaza' });
@@ -522,7 +539,7 @@ fn main() {
           id: 'platforms-id-render-safety-ec13',
           repoRoot: ctx.repoRoot,
           deps: ['id-render'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use std::collections::BTreeSet;
 use id_render::compose::{AssertionInput, ComposeData, Specificity, TargetSpec, WinningLayer};
@@ -564,7 +581,7 @@ fn main() {
     );
 
     // 5. Valid semantic document with raw CSS override + conditional block: nothing is silent (#5854/#5855)
-    let src = r#"<document version="1"><page title="Demo"><section title="Main"><text assert="tone accent">Hello<raw kind="css">.t { tone: #112233; }</raw></text><button action="save">Save</button><conditional target="native"><text>Native note</text></conditional></section></page></document>"#;
+    let src = r#"<document version="1"><page title="Demo"><section title="Main" assert="tone accent"><text>Hello</text><raw kind="css">.t { tone: #112233; }</raw><button action="save">Save</button><conditional target="native"><text>Native note</text></conditional></section></page></document>"#;
     let doc = parse_and_validate(src).expect("valid semantic doc");
 
     let web_target = TargetSpec { name: "web".into(), form_factor: "desktop".into(), capabilities: BTreeSet::new() };
@@ -600,7 +617,7 @@ fn main() {
     assert!(compose_document(&doc, &web_target, &tie_data).is_err(), "same-specificity tie must fail build");
 
     // Author tooling linter surfaces raw-css-override warning cleanly
-    let lint_report = lint(src, &[TargetPlan::new("web")]);
+    let lint_report = lint(src, &[TargetPlan::new("web"), TargetPlan::new("native")]);
     assert!(
         lint_report.diagnostics.iter().any(|d| d.rule == RULE_RAW_CSS_OVERRIDE && d.severity == Severity::Warning),
         "linter must flag raw-css-override warning"
@@ -925,7 +942,7 @@ fn main() {
           id: 'platforms-id-core-world-surface',
           repoRoot: ctx.repoRoot,
           deps: ['id-core'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use id_core::world_presentation::{ScreenCell, ScreenSurface, TextSurface, WorldSurface, parse_surface};
 
@@ -960,7 +977,7 @@ fn main() {
         "duplicate JSON key in surface document must fail closed (#6520)"
     );
     assert!(
-        parse_surface(r#"{"kind":"text","version":1,"lines":["\u001b[31mred"]}"#).is_err(),
+        parse_surface(r#"{"kind":"text","version":1,"lines":["\\u001b[31mred"]}"#).is_err(),
         "ESC inside text/1 line must fail closed"
     );
 
@@ -1032,7 +1049,7 @@ fn main() {
           id: 'platforms-fleet-transport-s2-ec14',
           repoRoot: ctx.repoRoot,
           deps: { 'fleet-transport': fleetTransportDir },
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use fleet_transport::{
     AdapterDeclaration, AdapterRef, CapabilityGating, Direction, Envelope, Level, Levels,

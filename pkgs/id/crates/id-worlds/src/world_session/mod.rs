@@ -337,6 +337,25 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         .await;
         return;
     };
+    // Carrier-tier join gate (#18621): when the transport declared its
+    // carrier and the session carries the world's join policy, a `join`
+    // arriving below the world's minimum tier is refused with the
+    // policy's named reason, or admitted read-only when the policy
+    // allows read-only joins below the minimum. The gate runs before
+    // any world lease exists, so a refused join never opens the world.
+    let mut read_only_join = false;
+    if matches!(frame, ClientFrame::Join { .. })
+        && let (Some(carrier), Some(policy)) = (config.carrier, config.join_policy)
+    {
+        match policy.authorize_join(carrier) {
+            Ok(crate::multi_transport::JoinAccess::Full) => {}
+            Ok(crate::multi_transport::JoinAccess::ReadOnly) => read_only_join = true,
+            Err(error) => {
+                let _ = send_error(&unattributed, io, &error.to_string()).await;
+                return;
+            }
+        }
+    }
     // Hub-level frames are about the server, not one world.
     match &frame {
         ClientFrame::Directory {} => {
@@ -510,15 +529,125 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         }
         return;
     }
-    run_world_session(
-        lease.service(),
-        io,
-        frame,
-        lease.name(),
-        config.documents_store.clone(),
-        caller_account,
-    )
-    .await;
+    if read_only_join {
+        // A below-minimum carrier admitted read-only (#18621): the
+        // wrapper answers every mutating frame with a named refusal and
+        // never delivers it to the world.
+        let mut io = ReadOnlyIo { inner: io };
+        run_world_session(
+            lease.service(),
+            &mut io,
+            frame,
+            lease.name(),
+            config.documents_store.clone(),
+            caller_account,
+        )
+        .await;
+    } else {
+        run_world_session(
+            lease.service(),
+            io,
+            frame,
+            lease.name(),
+            config.documents_store.clone(),
+            caller_account,
+        )
+        .await;
+    }
+}
+
+/// Frame `type` tags that mutate world or session state. A read-only
+/// carrier session (#18621) refuses each of these with a named reason
+/// instead of delivering it; view-only frames (`resize`,
+/// `screen_subscribe`, reads) pass through.
+const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
+    "attenuate",
+    "cancel_schedule",
+    "chat",
+    "compile",
+    "create_world",
+    "delegate_to_friend",
+    "force_cross_world_write",
+    "form_result",
+    "input",
+    "install_begin",
+    "install_chunk",
+    "install_finish",
+    "invite",
+    "paste",
+    "pointer",
+    "set_caps_ceiling",
+    "set_cross_world_write",
+    "set_execution_profile",
+    "set_file_scope",
+    "set_isolation",
+    "set_presentation_policy",
+    "set_schedule",
+    "update_caps",
+];
+
+/// [`SessionIo`] wrapper enforcing a read-only carrier join (#18621):
+/// mutating client frames are answered with an `error` frame naming the
+/// refusal and are never delivered to the session.
+struct ReadOnlyIo<'a, I> {
+    inner: &'a mut I,
+}
+
+impl<I: SessionIo> SessionIo for ReadOnlyIo<'_, I> {
+    fn recv(&mut self) -> impl std::future::Future<Output = Inbound> + Send {
+        async move {
+            loop {
+                match self.inner.recv().await {
+                    Inbound::Text(text) => {
+                        let frame_type = serde_json::from_str::<serde_json::Value>(&text)
+                            .ok()
+                            .as_ref()
+                            .and_then(|value| value.get("type"))
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned);
+                        if let Some(frame_type) = frame_type
+                            && READ_ONLY_REFUSED_FRAME_TYPES.contains(&frame_type.as_str())
+                        {
+                            let refusal = serde_json::json!({
+                                "type": "error",
+                                "message": format!(
+                                    "read-only carrier session: '{frame_type}' frames are \
+                                     refused — this join arrived on a carrier below the \
+                                     world's minimum tier for writes (#18621)"
+                                ),
+                            });
+                            if !self.inner.send(refusal.to_string()).await {
+                                return Inbound::Closed;
+                            }
+                            continue;
+                        }
+                        return Inbound::Text(text);
+                    }
+                    inbound => return inbound,
+                }
+            }
+        }
+    }
+
+    fn send(&mut self, frame: String) -> impl std::future::Future<Output = bool> + Send {
+        self.inner.send(frame)
+    }
+
+    fn supports_bytes(&self) -> bool {
+        self.inner.supports_bytes()
+    }
+
+    fn send_bytes(&mut self, frame: Vec<u8>) -> impl std::future::Future<Output = bool> + Send {
+        self.inner.send_bytes(frame)
+    }
+
+    fn mark_authorized(&mut self) {
+        self.inner.mark_authorized();
+    }
+
+    fn authenticated_caller_account(&self) -> Option<&str> {
+        self.inner.authenticated_caller_account()
+    }
 }
 
 /// Apply an isolation change for the admin token, or for a signed request

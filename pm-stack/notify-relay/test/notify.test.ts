@@ -81,10 +81,24 @@ describe("validateNotifyEvent", () => {
     expect(validateNotifyEvent({ eventId: "e1", class: "digest", title: "t", body: "b" }).ok).toBe(false);
     expect(validateNotifyEvent({ eventId: "", class: "incident", title: "t", body: "b" }).ok).toBe(false);
     expect(validateNotifyEvent({ eventId: "e1", class: "incident", title: "", body: "b" }).ok).toBe(false);
-    expect(validateNotifyEvent({ eventId: "e1", class: "incident", title: "t", body: "b", url: "http://x.example" }).ok).toBe(false);
-    expect(validateNotifyEvent({ eventId: "e1", class: "incident", title: "t", body: "b", url: "//x.example" }).ok).toBe(false);
-    expect(validateNotifyEvent({ eventId: "e1", class: "incident", title: "t", body: "b", url: "/attention" }).ok).toBe(true);
-    expect(validateNotifyEvent({ eventId: "e1", class: "incident", title: "t", body: "b", url: "https://pm.example/attention" }).ok).toBe(true);
+    expect(
+      validateNotifyEvent({ eventId: "e1", class: "incident", title: "t", body: "b", url: "http://x.example" }).ok,
+    ).toBe(false);
+    expect(
+      validateNotifyEvent({ eventId: "e1", class: "incident", title: "t", body: "b", url: "//x.example" }).ok,
+    ).toBe(false);
+    expect(validateNotifyEvent({ eventId: "e1", class: "incident", title: "t", body: "b", url: "/attention" }).ok).toBe(
+      true,
+    );
+    expect(
+      validateNotifyEvent({
+        eventId: "e1",
+        class: "incident",
+        title: "t",
+        body: "b",
+        url: "https://pm.example/attention",
+      }).ok,
+    ).toBe(true);
   });
 });
 
@@ -119,7 +133,10 @@ describe("class + quiet semantics (the throat's rules)", () => {
     expect(needsUser.quietHeld).toBe(1);
     const incident = notifyTargets(state, evt({ class: "incident" }), now);
     expect(incident.deliverable.length).toBe(1);
-    const off = { ...emptyRelayState(), snapshot: { snapshotSeq: 1, subscriptions: [sub({ classes: { incident: false } })] } };
+    const off = {
+      ...emptyRelayState(),
+      snapshot: { snapshotSeq: 1, subscriptions: [sub({ classes: { incident: false } })] },
+    };
     expect(notifyTargets(off, evt({ class: "incident" }), now).enabled).toBe(0);
   });
 });
@@ -152,14 +169,33 @@ describe("pending buffer: dedupe, bounds, settle", () => {
     const targets = { deliverable: [sub()], quietHeld: 0, enabled: 1 };
     const sent = settleNotifyDelivery(
       queued,
-      { eventId: "evt-1", class: "needs-user", at: new Date(2_000).toISOString(), outcome: "sent", targets: 1, sent: 1, gone: 0, failed: 0 },
+      {
+        eventId: "evt-1",
+        class: "needs-user",
+        at: new Date(2_000).toISOString(),
+        outcome: "sent",
+        targets: 1,
+        sent: 1,
+        gone: 0,
+        failed: 0,
+      },
       targets,
     );
     expect(sent.pendingNotify.length).toBe(0);
     expect(sent.notifyDeliveries.length).toBe(1);
     const held = settleNotifyDelivery(
       queued,
-      { eventId: "evt-1", class: "needs-user", at: new Date(2_000).toISOString(), outcome: "held", targets: 0, sent: 0, gone: 0, failed: 0, holdReason: "no-targets" },
+      {
+        eventId: "evt-1",
+        class: "needs-user",
+        at: new Date(2_000).toISOString(),
+        outcome: "held",
+        targets: 0,
+        sent: 0,
+        gone: 0,
+        failed: 0,
+        holdReason: "no-targets",
+      },
       { deliverable: [], quietHeld: 0, enabled: 0 },
     );
     expect(held.pendingNotify.length).toBe(1);
@@ -178,7 +214,9 @@ describe("pending buffer: dedupe, bounds, settle", () => {
   test("payloads resolve relative landings against the edge origin", () => {
     const state = { ...emptyRelayState(), origin: "https://pm-notify.example.workers.dev" };
     expect(buildNotifyPayload(state, evt()).url).toBe("https://pm-notify.example.workers.dev/status");
-    expect(buildNotifyPayload(state, evt({ url: "/attention" })).url).toBe("https://pm-notify.example.workers.dev/attention");
+    expect(buildNotifyPayload(state, evt({ url: "/attention" })).url).toBe(
+      "https://pm-notify.example.workers.dev/attention",
+    );
     expect(buildNotifyPayload(state, evt({ url: "https://pm.example/x" })).url).toBe("https://pm.example/x");
   });
 });
@@ -236,7 +274,13 @@ describe("POST /notify (Durable Object wiring)", () => {
 
   test("an event with an empty subscription set is held with a no-targets read-back, never lost", async () => {
     const { env, values } = fixture();
-    const body = { eventId: "proof-1", class: "needs-user", title: "Needs you", body: "A decision is waiting.", url: "/attention" };
+    const body = {
+      eventId: "proof-1",
+      class: "needs-user",
+      title: "Needs you",
+      body: "A decision is waiting.",
+      url: "/attention",
+    };
     const response = await worker.fetch(notifyRequest(body, TEST_SECRET), env);
     const first = await response.json();
     expect(response.status).toBe(200);

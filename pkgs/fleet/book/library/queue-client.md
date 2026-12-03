@@ -226,9 +226,9 @@ Bearer service token). It is selected only when explicitly configured —
 session-proxy transports keep priority where they answer (#17074). The
 door token is resolved by name from the secrets plane
 (`fleet.hosted-queue-token`); `REPO_QUEUE_HOSTED_TOKEN` is the env
-override. The door serves 25 verbs (the `HOSTED_QUEUE_VERBS` mirror of
+override. The door serves 57 verbs (the `HOSTED_QUEUE_VERBS` mirror of
 the Worker's queue routes); native-only routes — the `/claim-flow`
-composite, the sweep and merge-intent stacks — are refused by name
+composite and the sweep — are refused by name
 rather than sent to a door that would 404. The door answers every verb
 outcome at HTTP 200 with the broker envelope as the body, `{ok: false}`
 envelopes included; a 401 (a rejected token) or another ≥ 400 dies with
@@ -249,13 +249,13 @@ broker.)
 Which file, on which route (names and paths only — values are never
 read by the client code that names them, and never printed):
 
-| Side                       | Source                                                                                                                    |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Session-proxy envelope     | Names the file `<home>/tools/queue-broker-token`; the proxy reads it on the laptop, per request                           |
-| Direct route, client token | `REPO_QUEUE_TOKEN_FILE`, else `~/.config/queue-broker/token`                                                              |
-| Broker's own token         | `QUEUE_BROKER_TOKEN_FILE`, default `~/.config/queue-broker/token` — compared against the request's `X-Agent-Token` header |
-| Broker's Turso credential  | `QUEUE_BROKER_TURSO_TOKEN_FILE`, else resolved through the secrets broker by the secret name `turso.fleet-queue-rw-token` |
-| Hosted-door route, door token | Resolved by name (`fleet.hosted-queue-token`) through the secrets plane; `REPO_QUEUE_HOSTED_TOKEN` is the env override |
+| Side                          | Source                                                                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Session-proxy envelope        | Names the file `<home>/tools/queue-broker-token`; the proxy reads it on the laptop, per request                           |
+| Direct route, client token    | `REPO_QUEUE_TOKEN_FILE`, else `~/.config/queue-broker/token`                                                              |
+| Broker's own token            | `QUEUE_BROKER_TOKEN_FILE`, default `~/.config/queue-broker/token` — compared against the request's `X-Agent-Token` header |
+| Broker's Turso credential     | `QUEUE_BROKER_TURSO_TOKEN_FILE`, else resolved through the secrets broker by the secret name `turso.fleet-queue-rw-token` |
+| Hosted-door route, door token | Resolved by name (`fleet.hosted-queue-token`) through the secrets plane; `REPO_QUEUE_HOSTED_TOKEN` is the env override    |
 
 The broker side mirrors the client's strictness: its pre-body gate
 refuses from headers alone — wrong or missing token gets

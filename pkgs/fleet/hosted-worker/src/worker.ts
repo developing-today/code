@@ -28,6 +28,8 @@ import { FixtureQueueStore, type QueueStore } from "./queue-store.ts";
 import { StoreQueueRecordSource } from "./queue-records.ts";
 import { dispatch } from "./router.ts";
 import { openD1DecisionsStore } from "./d1-decisions-store.ts";
+import { MemoryActionsExecStore, type ActionsExecStore } from "./actions-exec-store.ts";
+import { openD1ActionsExecStore } from "./d1-actions-exec-store.ts";
 import { FixtureDecisionsStore, type DecisionsStore } from "./decisions-door.ts";
 import { FixtureFeedStore, KvFeedStore, type FeedStore } from "./feed-door.ts";
 import { FixtureSecretsStore, KvSecretsStore, type SecretsStore } from "./secrets-door.ts";
@@ -92,6 +94,15 @@ const decisionsStore = new FixtureDecisionsStore();
 // the isolate-lifetime semantics of the other seams.
 const feedStore = new FixtureFeedStore();
 
+// Actions-exec store seam (#18230), behind the ActionsExecStore
+// interface in src/actions-exec-store.ts. With the QUEUE_D1
+// binding present, buildDeps resolves D1ActionsExecStore over
+// that database (the actions_exec_* tables beside the queue's —
+// no new binding); without it, the Worker holds this one
+// in-memory fixture instance at module scope, with the
+// isolate-lifetime semantics of the other seams.
+const actionsExecStore = new MemoryActionsExecStore();
+
 /** The file → connection opener the libSQL queue door needs: it
  *  turns QUEUE_LIBSQL_FILE into the store's SyncSqlDb (tests and
  *  local dev inject node:sqlite here — the Worker bundle itself
@@ -130,6 +141,17 @@ export function queueStoreFor(
 // records through StoreQueueRecordSource; a session with no queue
 // binding still stamps its queue fields null (not queue-originated).
 const queueRecords = new StoreQueueRecordSource(queueStore, sessions);
+
+/** Adapt a service binding to the (url, init) fetch shape the
+ * decision-events publisher / push notifier accept (#18231): the
+ * binding's fetch takes a Request. The URL's host is immaterial to
+ * a binding call — the bound Worker's fetch handler routes on the
+ * path — so the configured webhook URL passes through unchanged. */
+function bindingFetch(binding: {
+  fetch(request: Request): Promise<Response>;
+}): (url: string, init?: RequestInit) => Promise<Response> {
+  return (url, init) => binding.fetch(new Request(url, init));
+}
 
 /** Assemble the door deps for one invocation (fetch),
  * exactly as the Worker wires them in production. The optional
@@ -184,6 +206,12 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   // Cloudflare-side store; absent the binding, the module
   // fixture stands in.
   const resolvedFeedStore: FeedStore = env.FEED_KV ? new KvFeedStore(env.FEED_KV) : feedStore;
+  // Actions-exec store selection (#18230): the bound D1 database
+  // holds the actions_exec_* tables; absent the binding, the
+  // module fixture stands in.
+  const resolvedActionsExecStore: ActionsExecStore = env.QUEUE_D1
+    ? openD1ActionsExecStore(env.QUEUE_D1)
+    : actionsExecStore;
   const kvPrimary = kvPrimaryFor(config);
   const kvGroupPrimaries = kvGroupPrimariesFor(config);
   return {
@@ -206,21 +234,35 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     secretsStore: resolvedSecretsStore,
     decisionsStore: resolvedDecisionsStore,
     feedStore: resolvedFeedStore,
+    actionsExecStore: resolvedActionsExecStore,
+    ...(env.ACTIONS_EXEC_JWKS_URL ? { actionsExecJwksUri: env.ACTIONS_EXEC_JWKS_URL } : {}),
+    ...(env.ACTIONS_EXEC_APPLY_KEY ? { actionsExecApplyKey: env.ACTIONS_EXEC_APPLY_KEY } : {}),
+    ...(env.ACTIONS_EXEC_ALERTS_URL && env.ACTIONS_EXEC_ALERTS_TOKEN
+      ? { actionsExecAlerts: { url: env.ACTIONS_EXEC_ALERTS_URL, token: env.ACTIONS_EXEC_ALERTS_TOKEN } }
+      : {}),
     // Decision-events publishing (#18231 item 2): wired only when
     // both the decision-events Worker webhook URL (a plain var) and
     // its shared secret (a Worker secret, resolved by name
     // `cloudflare.decision-events.webhook-secret` outside this repo)
     // are configured; absent either, the decisions door publishes
-    // nothing, exactly its pre-slice posture.
+    // nothing, exactly its pre-slice posture. When the
+    // DECISION_EVENTS service binding is present (the deployed
+    // shape, declared in wrangler.toml), the calls go through it:
+    // a Worker's public fetch to another Worker's workers.dev URL
+    // in the same account is refused at the edge and never reaches
+    // the target Worker, so over the public URL every door-raised
+    // set records publish_failed instead.
     ...(env.DECISION_EVENTS_WEBHOOK_URL && env.DECISION_EVENTS_WEBHOOK_SECRET
       ? {
           decisionEvents: httpDecisionEventsPublisher({
             webhookUrl: env.DECISION_EVENTS_WEBHOOK_URL,
             webhookSecret: env.DECISION_EVENTS_WEBHOOK_SECRET,
+            ...(env.DECISION_EVENTS ? { fetchFn: bindingFetch(env.DECISION_EVENTS) } : {}),
           }),
           decisionEventsPush: httpDecisionEventsPushNotifier({
             webhookUrl: env.DECISION_EVENTS_WEBHOOK_URL,
             webhookSecret: env.DECISION_EVENTS_WEBHOOK_SECRET,
+            ...(env.DECISION_EVENTS ? { fetchFn: bindingFetch(env.DECISION_EVENTS) } : {}),
           }),
         }
       : {}),

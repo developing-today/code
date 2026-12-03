@@ -2477,11 +2477,24 @@ mod tests {
 
             let author = SigningKey::from_bytes(&[57; 32]);
             let bundle = counter(&author);
+            let role_definitions = vec![
+                crate::world_template::RoleDefinition {
+                    name: "editor".to_owned(),
+                    description: "Can edit shared notes".to_owned(),
+                },
+                crate::world_template::RoleDefinition {
+                    name: "reader".to_owned(),
+                    description: "Can read shared notes".to_owned(),
+                },
+            ];
             let source_dir = TempDir::new().unwrap();
             {
                 let (mut journal, _) =
                     FileJournal::open(&source_dir.path().join("journal.jsonl"), "w").unwrap();
                 for entry in [
+                    JournalEntry::TemplateRolesSet {
+                        roles: role_definitions.clone(),
+                    },
                     JournalEntry::KvSet {
                         key: "layout".to_owned(),
                         value: "1".to_owned(),
@@ -2525,7 +2538,14 @@ mod tests {
 
             let source =
                 template_source_from_dir(source_dir.path(), &["layout".to_owned()]).unwrap();
+            // The source's role definitions project into the template
+            // source with no membership attached (#8282 slice, #18323).
+            let projected: Vec<&crate::world_template::RoleDefinition> =
+                source.roles.iter().map(|role| &role.definition).collect();
+            assert_eq!(projected, role_definitions.iter().collect::<Vec<_>>());
+            assert!(source.roles.iter().all(|role| role.members.is_empty()));
             let template = export_template(&source).unwrap();
+            assert_eq!(template.manifest.roles, role_definitions);
             for stripped in ["credentials:2", "grants:1"] {
                 assert!(
                     template
@@ -2564,6 +2584,13 @@ mod tests {
             assert_eq!(copy.programs, source.programs);
             assert_eq!(copy.state, source.state);
             assert!(copy.credentials.is_empty() && copy.grants.is_empty());
+            // The created world holds the same role definitions, empty
+            // of members: the durable round-trip carries roles end to
+            // end (#8282 acceptance, #18323).
+            let copy_roles: Vec<&crate::world_template::RoleDefinition> =
+                copy.roles.iter().map(|role| &role.definition).collect();
+            assert_eq!(copy_roles, role_definitions.iter().collect::<Vec<_>>());
+            assert!(copy.roles.iter().all(|role| role.members.is_empty()));
         }
     }
 

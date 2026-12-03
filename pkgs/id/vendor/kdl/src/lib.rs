@@ -197,6 +197,7 @@
 #![doc(html_favicon_url = "https://kdl.dev/favicon.ico")]
 #![doc(html_logo_url = "https://kdl.dev/logo.svg")]
 
+pub use canonical::*;
 pub use document::*;
 pub use entry::*;
 pub use error::*;
@@ -204,9 +205,14 @@ pub use fmt::*;
 pub use identifier::*;
 pub use kdlx::*;
 pub use node::*;
+pub use payload::*;
 // pub use query::*;
 pub use value::*;
+pub use xml::*;
+#[cfg(feature = "yaml")]
+pub use yaml::*;
 
+mod canonical;
 mod document;
 mod entry;
 mod error;
@@ -214,11 +220,15 @@ mod fmt;
 mod identifier;
 mod kdlx;
 mod node;
+mod payload;
 // mod nom_compat;
 // mod query;
 // mod query_parser;
 // mod v1_parser;
 mod value;
+mod xml;
+#[cfg(feature = "yaml")]
+mod yaml;
 
 mod v2_parser;
 

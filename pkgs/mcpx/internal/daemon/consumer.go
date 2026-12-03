@@ -57,6 +57,7 @@ type ConsumerPolicy struct {
 	ModelProviders      string
 	ModelProfiles       string
 	ModelDefault        string
+	PromptModel         string
 	ModelBudget         int
 	ModelTimeout        time.Duration
 
@@ -166,6 +167,7 @@ func consumerPolicyFrom(set *settings.Set) ConsumerPolicy {
 	p.ModelProviders = set.String("model.providers")
 	p.ModelProfiles = set.String("model.profiles")
 	p.ModelDefault = set.String("model.default")
+	p.PromptModel = set.String("prompt.model")
 	p.ModelBudget = set.Int("model.budget")
 	p.ModelTimeout = set.Duration("model.timeout")
 	p.SamplingAnswerLocally = set.Bool("sampling.answerLocally")
@@ -1258,11 +1260,21 @@ func (s *Server) modelLayer(ctx context.Context, session string) (model.Provider
 	})
 }
 
+// promptModel is the model an intent generation asks for when the request
+// names none: prompt.model, the per-operation override (#1925), then
+// model.default.
+func (pol ConsumerPolicy) promptModel() string {
+	if m := strings.TrimSpace(pol.PromptModel); m != "" {
+		return m
+	}
+	return pol.ModelDefault
+}
+
 func modelLayerConfigured(pol ConsumerPolicy) bool {
 	if pol.ModelProvider != "" && pol.ModelProvider != "none" {
 		return true
 	}
-	if strings.TrimSpace(pol.ModelDefault) != "" {
+	if strings.TrimSpace(pol.ModelDefault) != "" || strings.TrimSpace(pol.PromptModel) != "" {
 		return true
 	}
 	for _, raw := range []string{pol.ModelProviders, pol.ModelProfiles} {
@@ -1276,12 +1288,12 @@ func modelLayerConfigured(pol ConsumerPolicy) bool {
 
 // generateViaModel is generate's model-layer path: the same system prompt
 // and catalog slice, one Generate call, the layer's bounds applied --
-// model.budget caps the tokens asked for, model.default supplies the
-// model id when the caller named none.
+// model.budget caps the tokens asked for, prompt.model then model.default
+// supply the model id when the caller named none.
 func (s *Server) generateViaModel(ctx context.Context, prov model.Provider, system, prompt, modelID string) (string, string, error) {
 	pol := s.policyFor(ctx)
 	if modelID == "" {
-		modelID = pol.ModelDefault
+		modelID = pol.promptModel()
 	}
 	maxTokens := modelMaxTokens(pol.PromptMaxTokens, pol.ModelBudget)
 	resp, err := prov.Generate(ctx, model.Request{
@@ -1352,7 +1364,7 @@ func (p modelRepairProvider) Complete(ctx context.Context, req scripting.Complet
 	pol := p.s.policyFor(ctx)
 	modelID := p.modelID
 	if modelID == "" {
-		modelID = pol.ModelDefault
+		modelID = pol.promptModel()
 	}
 	resp, err := p.mp.Generate(ctx, model.Request{
 		Model: modelID,

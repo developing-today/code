@@ -81,6 +81,13 @@ YAML_TRIAGED_RESUME = (
     "resume: slice landed #12543\n\nVerdict: still blocked; the F2a slice lands first."
 )
 
+# An owner-gated verdict (#18499): the only remaining step is the
+# owner's, on the issue itself (#1062 here).
+HTML_TRIAGED_OWNER = (
+    "<!-- agent-note:v1 state=triaged task=33333 resume=owner_decision:1062 "
+    "verdict=awaiting_owner -->\nTriaged: waiting on the owner's pick."
+)
+
 
 def at(minutes_ago):
     return (NOW - timedelta(minutes=minutes_ago)).isoformat().replace("+00:00", "Z")
@@ -457,6 +464,21 @@ class CoverageVerdict(unittest.TestCase):
                     self.assertEqual(v["verdict"], "still_blocked")
                     self.assertIn("resume condition", v["reason"])
 
+    def test_standing_bot_dashboard_is_covered(self):
+        # #24: a bot-maintained dashboard needs no verdict and no
+        # effort label to count as covered.
+        item = {**issue([]), "title": "Dependency Dashboard",
+                "user": {"login": "renovate[bot]"}}
+        v = lg.coverage_verdict(item, [])
+        self.assertTrue(v["covered"])
+        self.assertIn("standing dashboard", v["reason"])
+        other = {**issue([]), "title": "Dependency Dashboard",
+                 "user": {"login": "someone"}}
+        self.assertFalse(lg.coverage_verdict(other, [])["covered"])
+        closed = {**issue([], state="closed"), "title": "Dependency Dashboard",
+                  "user": {"login": "renovate[bot]"}}
+        self.assertFalse(lg.coverage_verdict(closed, [])["covered"])
+
     def test_no_verdict_is_not_covered(self):
         self.assertFalse(self.coverage([])["covered"])
         v = self.coverage([comment(YAML_PARKED, 10)])
@@ -553,6 +575,92 @@ class CoverageVerdict(unittest.TestCase):
 
         v = self.coverage([comment(HTML_TRIAGED_RESUME, 40)], resume_fulfilled=boom)
         self.assertTrue(v["covered"])
+
+
+class OwnerDecisionCoverage(unittest.TestCase):
+    """#18499: an owner-gated issue parks on the owner's decision on the
+    issue itself; nothing outside the issue fulfils it, and the
+    existing freshness rules release it."""
+
+    def coverage(self, cs, number=1062, changes=(), resume_fulfilled=None):
+        item = {**issue(["effort/m"]), "number": number}
+        return lg.coverage_verdict(
+            item, cs, changes=changes, resume_fulfilled=resume_fulfilled
+        )
+
+    def test_parse_resume_accepts_owner_decision(self):
+        self.assertEqual(lg.parse_resume("owner_decision:1062"), "owner_decision:1062")
+        self.assertEqual(lg.parse_resume("owner decision #1062"), "owner_decision:1062")
+        self.assertIsNone(lg.parse_resume("owner_decision"))
+        self.assertIsNone(lg.parse_resume("the owner"))
+
+    def test_owner_gated_verdict_covers(self):
+        v = self.coverage([comment(HTML_TRIAGED_OWNER, 40)])
+        self.assertTrue(v["covered"], v)
+        self.assertEqual(v["resume"], "owner_decision:1062")
+
+    def test_owner_decision_naming_another_issue_does_not_cover(self):
+        v = self.coverage([comment(HTML_TRIAGED_OWNER, 40)], number=7)
+        self.assertFalse(v["covered"])
+        self.assertIn("names another issue", v["reason"])
+
+    def test_human_comment_releases_it(self):
+        cs = [comment(HTML_TRIAGED_OWNER, 40), comment("Drew: go with option 2.", 5)]
+        self.assertFalse(self.coverage(cs)["covered"])
+
+    def test_label_or_body_change_releases_it(self):
+        for kind in ("label", "body"):
+            with self.subTest(kind=kind):
+                v = self.coverage(
+                    [comment(HTML_TRIAGED_OWNER, 40)],
+                    changes=[{"kind": kind, "at": at(10)}],
+                )
+                self.assertFalse(v["covered"])
+                self.assertIn(kind, v["reason"])
+
+    def test_bot_comment_keeps_it(self):
+        cs = [comment(HTML_TRIAGED_OWNER, 40), comment("CI", 5, user_type="Bot")]
+        self.assertTrue(self.coverage(cs)["covered"])
+
+    def test_cli_covers_without_reading_a_resume_target(self):
+        seen = []
+
+        def gh(path):
+            seen.append(path)
+            if "timeline" in path:
+                return []
+            if "comments" in path:
+                return [comment(HTML_TRIAGED_OWNER, 5)]
+            return {**issue(["effort/m"]), "number": 1062}
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = lg.main(["coverage", "--repo", "o/r", "--issue", "1062"], gh=gh)
+        out = json.loads(buf.getvalue())
+        self.assertEqual(code, lg.EXIT_STOP)
+        self.assertTrue(out["covered"])
+        self.assertEqual(
+            seen,
+            [
+                "repos/o/r/issues/1062",
+                "repos/o/r/issues/1062/comments?per_page=100",
+                "repos/o/r/issues/1062/timeline?per_page=100",
+            ],
+        )
+
+    def test_cli_label_change_releases_it(self):
+        def gh(path):
+            if "timeline" in path:
+                return [{"event": "labeled", "created_at": at(1)}]
+            if "comments" in path:
+                return [comment(HTML_TRIAGED_OWNER, 5)]
+            return {**issue(["effort/m"]), "number": 1062}
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = lg.main(["coverage", "--repo", "o/r", "--issue", "1062"], gh=gh)
+        self.assertEqual(code, lg.EXIT_GO)
+        self.assertFalse(json.loads(buf.getvalue())["covered"])
 
 
 class ChangesFromTimeline(unittest.TestCase):

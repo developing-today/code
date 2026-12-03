@@ -124,6 +124,22 @@ The command reaches the running host through its control socket, or edits the ho
 
 Sets live in `<ROOT>/.snapshots/<WORLD>/`, or under the `snapshot_dir` the host file names, which must be an absolute path such as another disk. Each set is one export file named `<unix seconds>-<journal entries>.idexport`, so it restores with `id host import` exactly as above. Only live worlds get new sets: an asleep or archived world cannot change, so its newest set stays current. When a world's journal has not grown since its newest set, the new set replaces that one instead of adding a copy. Pruning removes whole set files and never touches a journal. `id host list` shows each world's set count and bytes (`snapshots=<sets>:<bytes>`) and adds the bytes to each lifecycle state's total.
 
+## Checking that a hosted world restores: restore drills
+
+An export or a snapshot set is only a backup once it has been restored. `id host drill <ROOT> <WORLD>` checks that for one world, on the machine that hosts it:
+
+1. It replays the world from `<ROOT>/<WORLD>` and exports it, signed with `<ROOT>/host.key`.
+2. It restores the export into a scratch world in a temporary directory outside every data root, and replays that.
+3. It compares the two. The drill passes when the restored journal is byte-identical to the source journal and both replays agree on sequence, journal entries, replayed inputs, active module and program state.
+
+The scratch world is never adopted into the host file and is removed afterwards. The source world's journal is read, not written. Drill a world that is asleep or archived: a world a running host holds live has its journal locked, so the drill cannot open it and fails at its first stage.
+
+Every attempt, pass or fail, is appended as one JSON line to `<ROOT>/.drills.jsonl`, oldest first, and that file is never rewritten. A line holds the time, the world, the outcome, the stage that decided it (`compare` for a finished round trip, otherwise `open-source`, `export`, `restore` or `reopen`), both replay fingerprints, whether the journals were identical, the fields that disagreed, the export's entry count, and the error when there was one. A failed drill exits non-zero after recording, so a script or timer can act on it. `--json` prints the record instead of the one-line summary.
+
+Drills run when the operator runs them; a built-in schedule is not built yet (#13744), so run `id host drill` from your own timer.
+
+`id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>]` is the alarm for when no recent drill has passed. It reads `.drills.jsonl` and prints one line per world (every world the host file records, or just `<WORLD>`): `fresh` or `stale`, how long ago the newest passing drill finished, and how long ago the newest attempt finished and how it ended. A world is fresh when a drill passed within `--max-age` (default `7d`); a later failed drill is shown but does not cancel a pass still inside the window. It exits non-zero and names the stale worlds when any world has no recent pass, including one that has never been drilled, so a monitor can run it on its own schedule. It only reads the record and never runs a drill.
+
 ## The hosted edition
 
 There is nothing for an operator to back up in the hosted edition today, because there is no deployed hosted service: the Worker package is a local-only scaffold (see [Running a node: serve, worlds and the hosted edition](services.md)). Inside that scaffold, a user's data would live in one `UserDO` Durable Object (SQLite tables at schema version `3`) with blob bytes in the per-jurisdiction R2 bindings (`BLOBS_US`, `BLOBS_EU`, `BLOBS_FEDRAMP` — `src/routing.ts` chooses the bucket from the authoritative jurisdiction), and the `UserDO` exposes a `GET /v1/export` route that returns the full key-value and blob index export. **Unverified as a restore path:** the surveys record the export route and no corresponding import or restore route in the Worker. Do not describe hosted export as hosted backup and restore.

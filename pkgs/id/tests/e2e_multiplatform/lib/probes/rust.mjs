@@ -661,6 +661,10 @@ export async function runRustContractProbe(opts) {
     'version = "0.1.0"',
     'edition = "2021"',
     '',
+    '[profile.dev]',
+    'debug = 0',
+    'incremental = false',
+    '',
     '[dependencies]',
     ...normalizedDeps.map(formatCargoDepLine),
     '',
@@ -1028,34 +1032,71 @@ export async function runCargoTest(opts) {
 }
 
 /**
- * Spawn an isolated hermetic loopback `id serve` process in `mktemp -d`,
- * parsing exact stdout readiness lines and tearing down cleanly on `stop()`.
+ * Spawn an isolated hermetic loopback `id serve` process in `dataDir` (or a fresh
+ * `mktemp -d`), parsing exact stdout readiness lines for Web, World SSH, and C3
+ * standalone protocol listeners (`html`, `gopher`, `gemini`, `telnet`), and
+ * tearing down cleanly on `stop()`.
  */
 export async function spawnIdServe({
   binaryPath,
+  ephemeral = true,
+  dataDir = null,
+  bind = '127.0.0.1',
+  env = {},
+  appsDir = null,
   web = true,
   world = true,
   worldAdminToken = 'e2e-world-admin-token',
   worldModule = null,
   sshPort = 0,
   webPort = 0,
+  htmlPort = null,
+  gopherPort = null,
+  geminiPort = null,
+  telnetPort = null,
+  telnetLineMode = false,
+  telnetApp = null,
+  stopSignal = 'SIGINT',
   extraArgs = [],
   timeoutMs = 20000,
+  signal = null,
+  onSpawn = null,
 } = {}) {
   if (!binaryPath || !fs.existsSync(binaryPath)) {
     throw new MissingArtifactError('id binary', binaryPath);
   }
+  if (signal?.aborted) {
+    throw (signal.reason instanceof Error
+      ? signal.reason
+      : new E2EAssertionError(`id serve startup aborted: ${String(signal.reason ?? 'aborted')}`));
+  }
 
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'id-e2e-serve-'));
+  const ownsDataDir = !dataDir;
+  const tmpBase = os.tmpdir().length <= 40 ? os.tmpdir() : '/tmp';
+  const effectiveDataDir = ownsDataDir
+    ? fs.mkdtempSync(path.join(tmpBase, 'id-e2e-serve-'))
+    : path.resolve(dataDir);
+  if (!ownsDataDir) {
+    fs.mkdirSync(effectiveDataDir, { recursive: true });
+  }
+
+  const absAppsDir = appsDir ? path.resolve(appsDir) : null;
   const args = [
-    '--data-dir', dataDir,
+    '--data-dir', effectiveDataDir,
     'serve',
-    '--ephemeral',
+  ];
+  if (ephemeral) {
+    args.push('--ephemeral');
+  }
+  args.push(
     '--no-relay',
     '--no-gossip',
     '--no-mdns',
-    '--bind', '127.0.0.1',
-  ];
+    '--bind', bind,
+  );
+  if (absAppsDir) {
+    args.push('--apps-dir', absAppsDir);
+  }
   if (web) {
     args.push('--web', '--port', String(webPort));
   }
@@ -1068,10 +1109,34 @@ export async function spawnIdServe({
       args.push('--world-module', path.resolve(worldModule));
     }
   }
+  if (htmlPort !== null && htmlPort !== undefined) {
+    args.push('--html-port', String(htmlPort));
+  }
+  if (gopherPort !== null && gopherPort !== undefined) {
+    args.push('--gopher-port', String(gopherPort));
+  }
+  if (geminiPort !== null && geminiPort !== undefined) {
+    args.push('--gemini-port', String(geminiPort));
+  }
+  if (telnetPort !== null && telnetPort !== undefined) {
+    args.push('--telnet-port', String(telnetPort));
+  }
+  if (telnetLineMode) {
+    args.push('--telnet-line-mode');
+  }
+  if (telnetApp) {
+    args.push('--telnet-app', String(telnetApp));
+  }
   args.push(...extraArgs);
 
+  const mergedEnv = { ...(env || {}) };
+  if (absAppsDir && !mergedEnv.ID_APPS_DIR) {
+    mergedEnv.ID_APPS_DIR = absAppsDir;
+  }
+
   const child = spawn(binaryPath, args, {
-    env: buildToolchainEnv(),
+    cwd: effectiveDataDir,
+    env: buildToolchainEnv(mergedEnv),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -1079,27 +1144,89 @@ export async function spawnIdServe({
   let stderrAll = '';
   let exited = false;
   const exitPromise = new Promise((resolve) => {
-    const done = (code, signal) => {
+    const done = (code, exitSig) => {
       if (exited) return;
       exited = true;
-      resolve({ code, signal });
+      resolve({ code, signal: exitSig });
     };
-    child.once('exit', (code, signal) => done(code, signal));
+    child.once('exit', (code, exitSig) => done(code, exitSig));
     child.once('error', () => done(null, null));
   });
+
+  const killSync = () => {
+    if (!exited) {
+      try { child.kill('SIGKILL'); } catch { /* ignore */ }
+    }
+    if (ownsDataDir) {
+      try { fs.rmSync(effectiveDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  };
+
+  let stopPromise = null;
+  const stop = () => {
+    if (stopPromise) return stopPromise;
+    stopPromise = (async () => {
+      if (!exited) {
+        try { child.kill(stopSignal); } catch { /* ignore */ }
+        const termTimer = setTimeout(() => {
+          if (!exited && stopSignal !== 'SIGTERM') {
+            try { child.kill('SIGTERM'); } catch { /* ignore */ }
+          }
+        }, 1500);
+        const killTimer = setTimeout(() => {
+          if (!exited) {
+            try { child.kill('SIGKILL'); } catch { /* ignore */ }
+          }
+        }, 4000);
+        try {
+          await exitPromise;
+        } finally {
+          clearTimeout(termTimer);
+          clearTimeout(killTimer);
+        }
+      }
+      if (ownsDataDir) {
+        await fs.promises.rm(effectiveDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      }
+    })();
+    return stopPromise;
+  };
+
+  const onParentExit = () => {
+    killSync();
+  };
+  process.once('exit', onParentExit);
 
   const info = {
     nodeId: null,
     webUrl: null,
+    webPort: null,
+    webLoopbackUrl: null,
     worldBrowserUrl: null,
     sshPort: null,
     sshHostKey: null,
+    htmlUrl: null,
+    htmlHost: null,
+    htmlPort: null,
+    gopherHost: null,
+    gopherPort: null,
+    geminiHost: null,
+    geminiPort: null,
+    geminiFingerprint: null,
+    telnetHost: null,
+    telnetPort: null,
   };
 
   const expectsWorldBrowser = Boolean(world && web);
   const expectsWorldSsh = Boolean(world && sshPort !== null && sshPort !== undefined);
+  const expectsHtml = htmlPort !== null && htmlPort !== undefined;
+  const expectsGopher = gopherPort !== null && gopherPort !== undefined;
+  const expectsGemini = geminiPort !== null && geminiPort !== undefined;
+  const expectsTelnet = telnetPort !== null && telnetPort !== undefined;
   const stdoutDecoder = new StringDecoder('utf8');
   let stdoutLineBuf = '';
+
+  const normalizeHost = (raw) => (raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw);
 
   const parseReadinessLine = (rawLine) => {
     const trimmed = rawLine.trim();
@@ -1107,29 +1234,115 @@ export async function spawnIdServe({
     const mNode = /^node:\s+([0-9a-f]+)/.exec(trimmed);
     if (mNode) info.nodeId = mNode[1];
     const mWeb = /^web:\s+(https?:\/\/\S+)/.exec(trimmed);
-    if (mWeb) info.webUrl = mWeb[1];
+    if (mWeb) {
+      info.webUrl = mWeb[1];
+      try {
+        const u = new URL(mWeb[1]);
+        const parsedPort = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+        if (Number.isSafeInteger(parsedPort) && parsedPort > 0) {
+          info.webPort = parsedPort;
+        }
+        if (bind === '127.0.0.1' && u.hostname === 'localhost' && info.webPort !== null) {
+          info.webLoopbackUrl = `${u.protocol}//127.0.0.1:${info.webPort}`;
+        } else {
+          info.webLoopbackUrl = `${u.protocol}//${u.host}`;
+        }
+      } catch {
+        info.webLoopbackUrl = mWeb[1].replace(/\/+$/, '');
+      }
+    }
     const mWorld = /^world:\s+browser\s+(https?:\/\/\S+)/.exec(trimmed);
     if (mWorld) info.worldBrowserUrl = mWorld[1];
     const mSsh = /^world ssh:\s+port\s+(\d+)/.exec(trimmed);
     if (mSsh) info.sshPort = Number(mSsh[1]);
     const mKey = /^world ssh host key:\s+(\S+)/.exec(trimmed);
     if (mKey) info.sshHostKey = mKey[1];
+
+    const mHtml = /^platform html:\s+(https?:\/\/(\[[^\]]+\]|[^:\s]+):(\d+))/.exec(trimmed);
+    if (mHtml) {
+      info.htmlUrl = mHtml[1];
+      info.htmlHost = normalizeHost(mHtml[2]);
+      info.htmlPort = Number(mHtml[3]);
+    }
+    const mGopher = /^platform gopher:\s+gopher:\/\/(\[[^\]]+\]|[^:\s]+):(\d+)/.exec(trimmed);
+    if (mGopher) {
+      info.gopherHost = normalizeHost(mGopher[1]);
+      info.gopherPort = Number(mGopher[2]);
+    }
+    const mGemini = /^platform gemini:\s+gemini:\/\/(\[[^\]]+\]|[^:\s]+):(\d+)/.exec(trimmed);
+    if (mGemini) {
+      info.geminiHost = normalizeHost(mGemini[1]);
+      info.geminiPort = Number(mGemini[2]);
+    }
+    const mGeminiFp = /^platform gemini tls sha256:\s+([0-9a-f]{64})/.exec(trimmed);
+    if (mGeminiFp) {
+      info.geminiFingerprint = mGeminiFp[1];
+    }
+    const mTelnet = /^platform telnet:\s+telnet:\/\/(\[[^\]]+\]|[^:\s]+):(\d+)/.exec(trimmed);
+    if (mTelnet) {
+      info.telnetHost = normalizeHost(mTelnet[1]);
+      info.telnetPort = Number(mTelnet[2]);
+    }
   };
 
   try {
+    if (typeof onSpawn === 'function') {
+      onSpawn({
+        pid: child.pid,
+        process: child,
+        dataDir: effectiveDataDir,
+        killSync,
+        stop,
+      });
+    }
+
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new TimeoutError('id serve startup', timeoutMs, { stdout: stdoutAll, stderr: stderrAll, info }));
+      let settled = false;
+      let timer = null;
+
+      const onError = (err) => {
+        finish(reject, err);
+      };
+      const onExit = (code, exitSig) => {
+        finish(
+          reject,
+          new E2EAssertionError(`id serve exited early with code ${code}${exitSig ? ` (${exitSig})` : ''}: ${stderrAll.slice(-500)}`),
+        );
+      };
+      const onAbort = () => {
+        killSync();
+        const reason = signal?.reason instanceof Error
+          ? signal.reason
+          : new E2EAssertionError(`id serve startup aborted: ${String(signal?.reason ?? 'aborted')}`);
+        finish(reject, reason);
+      };
+
+      function finish(fn, val) {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+        child.removeListener('error', onError);
+        child.removeListener('exit', onExit);
+        fn(val);
+      }
+
+      timer = setTimeout(() => {
+        finish(reject, new TimeoutError('id serve startup', timeoutMs, { stdout: stdoutAll, stderr: stderrAll, info }));
       }, timeoutMs);
 
       const checkReady = () => {
+        if (settled) return;
         const nodeOk = Boolean(info.nodeId);
         const webOk = !web || Boolean(info.webUrl);
         const worldBrowserOk = !expectsWorldBrowser || Boolean(info.worldBrowserUrl);
         const sshOk = !expectsWorldSsh || (info.sshPort !== null && Boolean(info.sshHostKey));
-        if (nodeOk && webOk && worldBrowserOk && sshOk) {
-          clearTimeout(timer);
-          resolve();
+        const htmlOk = !expectsHtml || (info.htmlPort !== null && Boolean(info.htmlUrl));
+        const gopherOk = !expectsGopher || info.gopherPort !== null;
+        const geminiOk = !expectsGemini || (info.geminiPort !== null && Boolean(info.geminiFingerprint));
+        const telnetOk = !expectsTelnet || info.telnetPort !== null;
+        if (nodeOk && webOk && worldBrowserOk && sshOk && htmlOk && gopherOk && geminiOk && telnetOk) {
+          finish(resolve);
         }
       };
 
@@ -1162,43 +1375,39 @@ export async function spawnIdServe({
         stderrAll += chunk.toString('utf8');
       });
 
-      child.once('error', (err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
+      child.once('error', onError);
+      child.once('exit', onExit);
 
-      child.once('exit', (code) => {
-        clearTimeout(timer);
-        reject(new E2EAssertionError(`id serve exited early with code ${code}: ${stderrAll.slice(-500)}`));
-      });
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
     });
   } catch (err) {
     if (!exited) {
       try { child.kill('SIGKILL'); } catch { /* ignore */ }
       await exitPromise;
     }
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    if (ownsDataDir) {
+      try { fs.rmSync(effectiveDataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
     throw err;
+  } finally {
+    process.removeListener('exit', onParentExit);
   }
 
   return {
     ...info,
-    dataDir,
+    pid: child.pid,
+    dataDir: effectiveDataDir,
+    ownsDataDir,
     process: child,
     getStdout: () => stdoutAll,
     getStderr: () => stderrAll,
-    async stop() {
-      if (!exited) {
-        try { child.kill('SIGTERM'); } catch { /* ignore */ }
-        const fallback = setTimeout(() => {
-          if (!exited) {
-            try { child.kill('SIGKILL'); } catch { /* ignore */ }
-          }
-        }, 5000);
-        await exitPromise;
-        clearTimeout(fallback);
-      }
-      await fs.promises.rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    },
+    killSync,
+    stop,
   };
 }

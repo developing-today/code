@@ -5,6 +5,10 @@
 //! statement this crate builds is a SELECT, and the token it holds
 //! is read-only by construction of the resolution chain.
 //!
+//! The one write-shaped item here is `write_batch_request`, a pure
+//! builder for the publish pass's request body (#6228 phase 5): this
+//! module never sends it, and the read-only token could not commit it.
+//!
 //! The read-only property rests on the chain's sources, not on
 //! the Turso Platform API: that API's mint endpoint ignores
 //! read-only request bodies (verified 2026-10-31 — it returns
@@ -86,6 +90,40 @@ fn hrana_val(v: &Json) -> Value {
             .unwrap_or(Value::Null),
         _ => Value::Null,
     }
+}
+
+/// The hrana `/v2/pipeline` body that commits `stmts` atomically
+/// (#6228 phase 5, design §3): one `batch` request whose first step is
+/// `BEGIN IMMEDIATE`, each later step runs only if the step before it
+/// succeeded, `COMMIT` runs only if every statement did, and
+/// `ROLLBACK` runs only if the commit didn't. A plain run of `execute`
+/// requests is not atomic — a failed statement does not stop the ones
+/// after it — so a publish pass sends this shape, the same one the
+/// libsql clients use for a write batch. Pure: building it touches no
+/// network, and this backend's read-only token never sends it.
+pub fn write_batch_request(stmts: &[Stmt]) -> Json {
+    let exec = |sql: &str, args: &[Value]| json!({"sql": sql, "args": args.iter().map(hrana_arg).collect::<Vec<_>>()});
+    let mut steps: Vec<Json> = vec![json!({"stmt": exec("BEGIN IMMEDIATE", &[])})];
+    for s in stmts {
+        let prev = steps.len() - 1;
+        steps.push(json!({
+            "stmt": exec(&s.sql, &s.args),
+            "condition": {"type": "ok", "step": prev},
+        }));
+    }
+    let commit = steps.len();
+    steps.push(json!({
+        "stmt": exec("COMMIT", &[]),
+        "condition": {"type": "ok", "step": commit - 1},
+    }));
+    steps.push(json!({
+        "stmt": exec("ROLLBACK", &[]),
+        "condition": {"type": "not", "cond": {"type": "ok", "step": commit}},
+    }));
+    json!({"requests": [
+        {"type": "batch", "batch": {"steps": steps}},
+        {"type": "close"},
+    ]})
 }
 
 /// The query-vector JSON the Python builds with
@@ -753,7 +791,11 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
                             .collect();
                     }
                 }
-                pools.vector = self.index_branch(filters, qj, q.pool, q.vector_backend)?;
+                // #5774: shard_top_k / global_top_k bind the
+                // monolith's single-shard vector pool (see
+                // BranchQuery::vector_pool_limit).
+                pools.vector =
+                    self.index_branch(filters, qj, q.vector_pool_limit(), q.vector_backend)?;
             }
             // Scan (and FTS-only): both branch statements in ONE
             // pipeline call, results consumed in statement order.
@@ -797,6 +839,13 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
                 }
             }
         }
+        // #5774: the scan statement's LIMIT is `pool`, shared with
+        // the FTS statement in the same pipeline call; the vector
+        // rows arrive distance-ordered, so truncating here keeps
+        // exactly the top-`vector_pool_limit` prefix — the same
+        // hits a LIMIT at that value would have returned. (The
+        // index arm above already fetched at the limit.)
+        pools.vector.truncate(q.vector_pool_limit());
         Ok(pools)
     }
 
@@ -874,6 +923,79 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Scan stub for the #5774 top-k wiring tests: manifest absent,
+    /// FTS returns 4 rows, the vector scan returns 5 distance-ordered
+    /// rows. Anything else is a test bug.
+    struct ScanStub;
+
+    impl PipelineTransport for ScanStub {
+        fn pipeline(&self, stmts: &[Stmt]) -> Result<Vec<Vec<Row>>> {
+            let mut out = Vec::new();
+            for s in stmts {
+                if s.sql.contains("sqlite_master") || s.sql.contains("classification_manifest") {
+                    out.push(Vec::new());
+                } else if s.sql.contains("chunks_fts MATCH") {
+                    out.push(
+                        (1..=4)
+                            .map(|i| {
+                                Row::new(vec![("cid".to_string(), Value::Integer(i))])
+                            })
+                            .collect(),
+                    );
+                } else if s.sql.contains("vector_distance_cos") {
+                    out.push(
+                        (1..=5)
+                            .map(|i| {
+                                Row::new(vec![
+                                    ("cid".to_string(), Value::Integer(i)),
+                                    ("dist".to_string(), Value::Float(i as f64 / 10.0)),
+                                ])
+                            })
+                            .collect(),
+                    );
+                } else {
+                    panic!("unexpected SQL in scan stub: {}", s.sql);
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// Oracle: the #5774 knob inventory applied to the monolith —
+    /// `shard_top_k` / `global_top_k` shrink the turso vector pool
+    /// (the top hits, in distance order) while the FTS pool, which
+    /// the knobs do not govern on any backend, keeps `pool` rows.
+    #[test]
+    fn branch_pools_topk_knobs_bind_turso_vector_pool_only() {
+        let be = TursoBackend::with_transport(ScanStub, "chunk_vec");
+        let filters =
+            Filters::new(vec![], vec![], vec![], vec![], "personal", None, None).unwrap();
+        let q = |shard_top_k, global_top_k| BranchQuery {
+            query_text: None,
+            match_expr: Some("\"backup\"".to_string()),
+            query_vector: Some(vec![0.5, 0.25]),
+            pool: 100,
+            shard_top_k,
+            global_top_k,
+            vector_backend: VectorBackend::Scan,
+        };
+        let pools = be.branch_pools(&q(100, 100), &filters).unwrap();
+        assert_eq!(pools.vector.len(), 5, "defaults: full vector pool");
+        assert_eq!(pools.fts.len(), 4, "defaults: full FTS pool");
+
+        let pools = be.branch_pools(&q(2, 100), &filters).unwrap();
+        assert_eq!(
+            pools.vector.iter().map(|h| h.chunk_id).collect::<Vec<_>>(),
+            vec![1, 2],
+            "shard_top_k=2 keeps the two nearest vector hits"
+        );
+        assert_eq!(pools.fts.len(), 4, "shard_top_k does not bind FTS");
+
+        let pools = be.branch_pools(&q(100, 3), &filters).unwrap();
+        assert_eq!(pools.vector.len(), 3, "global_top_k=3 caps the pool");
+        assert_eq!(pools.fts.len(), 4, "global_top_k does not bind FTS");
+    }
 
     #[test]
     fn depths_fixed_and_fill() {

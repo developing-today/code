@@ -122,6 +122,15 @@ pub enum ControlRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         world: Option<String>,
     },
+    /// Set a world's disk limit in bytes, or lift it with no `bytes`
+    /// (#13748).
+    SetDiskLimit {
+        /// The world.
+        world: String,
+        /// The limit; absent lifts it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bytes: Option<u64>,
+    },
     /// Export a live world to a new file, signed by the host key (#10695).
     Export {
         /// The world.
@@ -240,6 +249,9 @@ pub async fn handle(supervisor: &mut Supervisor, request: ControlRequest) -> Con
         ControlRequest::Snapshots { world } => {
             snapshot_settings_body(supervisor.root(), supervisor.file(), world.as_deref())
         }
+        ControlRequest::SetDiskLimit { world, bytes } => supervisor
+            .set_disk_limit(&world, bytes)
+            .and_then(|()| settings_body(supervisor.file(), &world)),
         ControlRequest::Export { world, path } => supervisor
             .export(&world, &path)
             .await
@@ -579,6 +591,26 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(woke.body.unwrap()["wake"], "operator");
+            let limited = request(
+                &path,
+                &ControlRequest::SetDiskLimit {
+                    world: "gamma".to_owned(),
+                    bytes: Some(4096),
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(limited.body.unwrap()["disk_limit_bytes"], 4096);
+            let lifted = request(
+                &path,
+                &ControlRequest::SetDiskLimit {
+                    world: "gamma".to_owned(),
+                    bytes: None,
+                },
+            )
+            .await
+            .unwrap();
+            assert!(lifted.body.unwrap()["disk_limit_bytes"].is_null());
             let unknown = ControlRequest::SetPinned {
                 world: "nobody".to_owned(),
                 pinned: true,
@@ -695,6 +727,16 @@ mod tests {
                 world: "w".to_owned(),
                 wake: WakeMode::Operator
             }
+        );
+        let unlimited = ControlRequest::SetDiskLimit {
+            world: "w".to_owned(),
+            bytes: None,
+        };
+        let line = serde_json::to_string(&unlimited).unwrap();
+        assert_eq!(line, r#"{"op":"set_disk_limit","world":"w"}"#);
+        assert_eq!(
+            serde_json::from_str::<ControlRequest>(&line).unwrap(),
+            unlimited
         );
     }
 }

@@ -197,16 +197,16 @@ fleet gh sync-label-ensure --repo OWNER/REPO --label LABEL --color COLOR --descr
 fleet gh sync-issue-close --repo OWNER/REPO <number> --reason REASON
 ```
 
-| Verb                | Canonical call it rewrites to                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------ |
-| `sync-labels`       | `<issue\|pr> view <n> --repo R --json labels --jq [.labels[].name]` — the item's label names, JSON list |
-| `sync-view`         | `<issue\|pr> view <n> --repo R --json labels,state,title`                                              |
-| `sync-comment`      | `<issue\|pr> comment <n> --repo R --body T`                                                             |
-| `sync-issue-create` | `issue create --repo R --title T --body B [--label L]...`                                              |
-| `sync-issue-get`    | `api repos/R/issues/<n>` — one issue's API JSON                                                        |
-| `sync-labels-add`   | `issue edit <n> --repo R --add-label L...`                                                             |
+| Verb                | Canonical call it rewrites to                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `sync-labels`       | `<issue\|pr> view <n> --repo R --json labels --jq [.labels[].name]` — the item's label names, JSON list             |
+| `sync-view`         | `<issue\|pr> view <n> --repo R --json labels,state,title`                                                           |
+| `sync-comment`      | `<issue\|pr> comment <n> --repo R --body T`                                                                         |
+| `sync-issue-create` | `issue create --repo R --title T --body B [--label L]...`                                                           |
+| `sync-issue-get`    | `api repos/R/issues/<n>` — one issue's API JSON                                                                     |
+| `sync-labels-add`   | `issue edit <n> --repo R --add-label L...`                                                                          |
 | `sync-label-ensure` | `label create L --repo R --color C --description D --force` — create the label, or update it when it already exists |
-| `sync-issue-close`  | `issue close <n> --repo R --reason REASON`, where REASON is a fleet closure reason (below)             |
+| `sync-issue-close`  | `issue close <n> --repo R --reason REASON`, where REASON is a fleet closure reason (below)                          |
 
 ### Behaviour
 

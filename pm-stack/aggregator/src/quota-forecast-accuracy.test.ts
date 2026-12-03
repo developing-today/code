@@ -10,6 +10,7 @@ import {
   buildForecastAccuracyLedger,
   deriveRealizedDowntimeWindows,
   deriveResetDurationOutcomes,
+  downtimeRealizedFromSnapshots,
   errorDistribution,
   forecastAccuracySeriesKey,
   indexPercentRecords,
@@ -442,5 +443,65 @@ describe("reset_duration scoring (oracle: C4 design §3 inclusive range coverage
       ]),
     );
     expect(outcomes).toEqual([{ pool: "claude", window: "5-hour", realizedAt: iso(T0 + 4 * H) }]);
+  });
+});
+
+describe("downtime demonstration wiring (C4.6, #13262: store assembly + ledger section)", () => {
+  // The canonical case from #13262: a Sunday-evening reopening set.
+  // 2026-11-22 is a Sunday; both fixture providers wall that evening
+  // and reopen at the Monday 07:00Z reset.
+  const SUN = Date.parse("2026-11-22T00:00:00Z");
+  const wallAt = SUN + 18 * H; // Sunday 18:00Z
+  const resetAt = SUN + 31 * H; // Monday 07:00Z
+  const episode = (serviceId: string): SnapshotRecord[] => [
+    rec(serviceId, "weekly", SUN + 12 * H, 40, iso(resetAt)),
+    rec(serviceId, "weekly", wallAt, 100, iso(resetAt)),
+    rec(serviceId, "weekly", SUN + 20 * H, 100, iso(resetAt)),
+  ];
+  // Two single-pool providers from the register: meta (_muse) and
+  // deepseek (deepseek). Every other pool has no series in the
+  // store, so it is not in the realized register.
+  const store = [...episode("meta"), ...episode("deepseek")];
+
+  test("realized assembly: the Sunday-evening all-walled span is the one realized window", () => {
+    expect(downtimeRealizedFromSnapshots(store)).toEqual([{ start: iso(wallAt), end: iso(resetAt) }]);
+  });
+
+  test("realized assembly: one provider never walled means no complete downtime", () => {
+    const oneDown = [
+      ...episode("meta"),
+      rec("deepseek", "weekly", SUN + 12 * H, 40, iso(resetAt)),
+      rec("deepseek", "weekly", wallAt, 85, iso(resetAt)),
+    ];
+    expect(downtimeRealizedFromSnapshots(oneDown)).toEqual([]);
+  });
+
+  test("ledger: a prediction issued for the episode scores a hit with signed errors", () => {
+    const { ledger } = buildForecastAccuracyLedger(store, {
+      downtimePredictions: [
+        // Predicted one hour early on the start, exact on the end.
+        { id: "demo-1", state: "predicted", prediction: { earliest: iso(wallAt - H), latest: iso(resetAt) } },
+        { id: "demo-honesty", state: "insufficient_history", prediction: null },
+      ],
+    });
+    const b = ledger.downtime?.baseline;
+    expect(b?.predictionsScored).toBe(1);
+    expect(b?.predictionsUnscored).toBe(1);
+    expect(b?.hits).toBe(1);
+    expect(b?.falseWindows).toBe(0);
+    expect(b?.misses).toBe(0);
+    expect(b?.precision).toBe(1);
+    expect(b?.recall).toBe(1);
+    expect(b?.startErrorMin?.medianSignedMin).toBe(-60);
+    expect(b?.endErrorMin?.medianSignedMin).toBe(0);
+    const report = renderBacktestReport(ledger);
+    expect(report).toContain("Downtime-window accuracy (C4.6 demonstration, #13262)");
+    expect(report).toContain("hits 1, false windows 0, misses 0");
+  });
+
+  test("ledger: no downtime predictions supplied leaves the section unmeasured", () => {
+    const { ledger } = buildForecastAccuracyLedger(store, {});
+    expect(ledger.downtime).toBeUndefined();
+    expect(renderBacktestReport(ledger)).toContain("No downtime-window predictions supplied; unmeasured.");
   });
 });

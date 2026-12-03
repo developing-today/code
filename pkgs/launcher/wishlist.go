@@ -147,9 +147,9 @@ func (e *Endpoint) String() string {
 
 // Config represents the wishlist configuration used by pkgs/launcher.
 type Config struct {
-	Listen    string                                        // Address to listen on.
-	Port      int64                                         // Port to start the first server on.
-	Endpoints []*Endpoint                                   // Endpoints to list.
+	Listen    string                              // Address to listen on.
+	Port      int64                               // Port to start the first server on.
+	Endpoints []*Endpoint                         // Endpoints to list.
 	Factory   func(Endpoint) (*ssh.Server, error) // Factory creates the SSH server for an endpoint that should listen.
 	lastPort  int64
 }

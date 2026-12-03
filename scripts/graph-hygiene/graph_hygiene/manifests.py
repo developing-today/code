@@ -16,7 +16,7 @@ def load_p0_p3_manifests(path: str | Path | None = None) -> dict[str, Any]:
     target = Path(path) if path is not None else DEFAULT_MANIFESTS_PATH
     data = json.loads(target.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError(f"Expected JSON object in manifest file {target}")
+        raise ValueError(f"Expected JSON object in manifest file {target}")  # noqa: TRY004
     return data
 
 
@@ -25,7 +25,7 @@ def load_class_c_ledger(path: str | Path | None = None) -> dict[str, Any]:
     target = Path(path) if path is not None else DEFAULT_CLASS_C_PATH
     data = json.loads(target.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError(f"Expected JSON object in Class [C] ledger {target}")
+        raise ValueError(f"Expected JSON object in Class [C] ledger {target}")  # noqa: TRY004
     return data
 
 

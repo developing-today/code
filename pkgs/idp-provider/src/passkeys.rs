@@ -605,12 +605,7 @@ impl PasskeyStore {
     /// Rename a credential (the user-given name shown in the
     /// account surface's listing). Audited as `passkey_rename`.
     /// Returns false when the credential does not exist.
-    pub fn rename(
-        &self,
-        credential_id: &str,
-        name: &str,
-        actor: &str,
-    ) -> Result<bool, String> {
+    pub fn rename(&self, credential_id: &str, name: &str, actor: &str) -> Result<bool, String> {
         if name.trim().is_empty() {
             return Err("a passkey name must not be empty".to_string());
         }
@@ -684,10 +679,7 @@ impl PasskeyStore {
 /// - a revoked credential establishes nothing (defence in depth:
 ///   `finish_authentication` already refuses revoked rows before
 ///   this is consulted).
-pub fn session_identity_for(
-    row: &PasskeyRow,
-    provider: Option<&str>,
-) -> Result<String, String> {
+pub fn session_identity_for(row: &PasskeyRow, provider: Option<&str>) -> Result<String, String> {
     if row.status != STATUS_ACTIVE {
         return Err(format!(
             "credential {} is {}; it establishes no session",

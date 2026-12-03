@@ -122,7 +122,7 @@ retire the incumbent by removing its pair — no SP flag day.
 | `IDP_PROVIDER_OIDC_KEY`                                                                 | _(unset)_                                                                 | Path to the encrypted Slice 2 OIDC private key. Required when `IDP_PROVIDER_CONFIG` is set.                                                                                                               |
 | `IDP_PROVIDER_SAML_KEY`                                                                 | _(unset)_                                                                 | Path to the encrypted Slice 2 SAML private key; enables signed SAML metadata. Uses `IDP_CA_PASSPHRASE`.                                                                                                   |
 | `IDP_PROVIDER_SAML_CERT`                                                                | `pkgs/idp-pki/trust/saml-signing.crt.pem` (relative to the repo checkout) | Optional path override for the published SAML signing certificate.                                                                                                                                        |
-| `IDP_PROVIDER_SAML_KEYS`                                                                | _(unset)_                                                                 | Comma-separated SAML signing-key list, parallel to `IDP_PROVIDER_SAML_CERTS` (S4 rollover); overrides `IDP_PROVIDER_SAML_KEY` when set.                                                                 |
+| `IDP_PROVIDER_SAML_KEYS`                                                                | _(unset)_                                                                 | Comma-separated SAML signing-key list, parallel to `IDP_PROVIDER_SAML_CERTS` (S4 rollover); overrides `IDP_PROVIDER_SAML_KEY` when set.                                                                   |
 | `IDP_PROVIDER_SAML_CERTS`                                                               | _(unset)_                                                                 | Comma-separated SAML certificate list for the metadata served set; overrides `IDP_PROVIDER_SAML_CERT` when set.                                                                                           |
 | `IDP_PROVIDER_SAML_ACTIVE_KID`                                                          | _(first certificate's kid)_                                               | Which key in the SAML set signs responses and metadata; the rest are still published.                                                                                                                     |
 | `IDP_CA_PASSPHRASE`                                                                     | _(unset)_                                                                 | Passphrase for the signing key, in process memory only (vault name `idp.ca-passphrase`). Required when `IDP_PROVIDER_CONFIG` is set. Never logged, never written to disk by the provider.                 |
@@ -164,6 +164,13 @@ The router (`src/lib.rs`) serves 21 paths / 23 method routes:
 - `POST /account/passkeys/rename` — rename a passkey.
 - `POST /account/passkeys/rebind` — rebind a passkey to another account.
 - `POST /account/passkeys/revoke` — revoke a passkey.
+- `GET /account/merge` — account surface: the open merge offers this account takes part in, with the merge preview once claimed.
+- `POST /account/merge/offer` — the primary account's session opens a merge offer and gets its one-time `offer` code.
+- `POST /account/merge/claim` — the other account's session presents the `offer` code, consenting to be merged in; answers with the preview (identities that repoint, secondary-only roles).
+- `POST /account/merge/confirm` — the primary's session completes a claimed offer (`offer`, plus comma-separated `keep` / `drop` covering every secondary-only role).
+- `POST /account/merge/cancel` — either party ends an open offer (`offer`).
+- `GET /account/profile` — where each profile attribute reads from now, and the accounts it may be sourced from.
+- `POST /account/profile/repoint` — source one profile attribute (`attribute`, `source`) from this account or an account merged into it.
 
 ## Federated doors (#13411 / #13412 / #13414)
 

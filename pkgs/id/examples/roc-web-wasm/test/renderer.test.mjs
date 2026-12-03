@@ -2741,3 +2741,69 @@ test("I3-LOW-02: CapBridge.integrate rejects boxed String objects in extraCaps (
   assert.equal(boxedCtor.isPure(), true);
   assert.equal(boxedCtor.isAllowed("players"), false);
 });
+
+test("<roc-wasm-app>: supports data-app, data-slot, data-mode, wasm-url, and data-wasm attribute parity", async () => {
+  const tttBytes = await readWasm("tic-tac-toe");
+  const registry = new MockCustomElementRegistry();
+  const TestEl = createRocWasmAppElementClass(MockElement);
+  registerRocWasmApp(registry, "roc-wasm-app", TestEl);
+  const doc = new MockDocument(registry);
+
+  const loadedUrls = [];
+  const pool = new WasmSessionPool({
+    loader: async (src) => {
+      loadedUrls.push(src);
+      return WebWasmApp.instantiate(tttBytes, 0n);
+    },
+  });
+
+  // Matches exact markup emitted by id-render::lower_semantic_html
+  const el = doc.createElement("roc-wasm-app");
+  el.setPool(pool);
+  el.setAttribute("data-app", "tic-tac-toe");
+  el.setAttribute("data-slot", "main");
+  el.setAttribute("data-mode", "embed");
+  el.setAttribute("src", "/static/tic-tac-toe-web.wasm");
+  assert.equal(el.appId, "tic-tac-toe");
+  assert.equal(el.slotId, "main");
+  assert.equal(el.mode, "embed");
+  el.connectedCallback();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(el.sessionState, "ready");
+  assert.deepEqual(loadedUrls, ["/static/tic-tac-toe-web.wasm"]);
+  assert.equal(el.opaqueHandle.appId, "tic-tac-toe");
+  assert.equal(el.opaqueHandle.slotId, "main");
+  assert.equal(el.opaqueHandle.mode, "embed");
+
+  // data-mode="integrate" and wasm-url / data-wasm fallbacks
+  const el2 = doc.createElement("roc-wasm-app");
+  el2.setPool(pool);
+  el2.setAttribute("data-app", "tic-tac-toe");
+  el2.setAttribute("data-mode", "integrate");
+  el2.setAttribute("wasm-url", "/static/tic-tac-toe-web.wasm");
+  assert.equal(el2.mode, "integrate");
+  el2.connectedCallback();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(el2.sessionState, "ready");
+  assert.equal(loadedUrls.length, 2);
+
+  const el3 = doc.createElement("roc-wasm-app");
+  el3.setPool(pool);
+  el3.setAttribute("data-app", "tic-tac-toe");
+  el3.setAttribute("data-wasm", "/static/tic-tac-toe-web.wasm");
+  el3.connectedCallback();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(el3.sessionState, "ready");
+  assert.equal(loadedUrls.length, 3);
+
+  // Primary attributes take precedence over data-* fallbacks
+  el2.setAttribute("app", "override-app");
+  el2.setAttribute("mode", "embed");
+  assert.equal(el2.appId, "override-app");
+  assert.equal(el2.mode, "embed");
+
+  el.destroy();
+  el2.destroy();
+  el3.destroy();
+});
+

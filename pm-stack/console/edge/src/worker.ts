@@ -44,6 +44,7 @@ interface Env {
    * that is not configured simply leaves that Worker out of the
    * round; the bindings are declared in wrangler.jsonc. */
   PM_SERVICE?: { fetch(request: Request): Promise<Response> };
+  PM_DISPATCH_HOSTED?: { fetch(request: Request): Promise<Response> };
   DECISION_EVENTS?: { fetch(request: Request): Promise<Response> };
   /** The rest of the roster (#15793): every other Worker
    * pm-stack/platform/workers.json says is in service, each by its

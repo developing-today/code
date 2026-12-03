@@ -78,7 +78,7 @@ class DeployPathsStampVersion(unittest.TestCase):
     def test_versions_release_workflow_stamps_lab_ops_hub(self):
         m = re.search(
             r'\[ "\$WORKER" = "lab-ops-hub" \]; then\s*'
-            r'upload_args\+=\(--var "VERSION:\$\{GITHUB_SHA\}"\)',
+            r'var_args\+=\(--var "VERSION:\$\{GITHUB_SHA\}"\)',
             WORKFLOW,
         )
         self.assertIsNotNone(m, "the versions-release stamp does not cover lab-ops-hub")

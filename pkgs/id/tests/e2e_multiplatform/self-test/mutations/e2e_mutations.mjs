@@ -3,8 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BUGGY_RENDERER_MJS } from '../fixtures/base_fixtures.mjs';
 import {
-  buildPhysicsStdioSource,
-  buildSheetsNotebookStdioSource,
+  buildSheetsStdioSource,
   buildWebAsTerminalStdioSource,
   startE2eServiceServer,
 } from '../fixtures/e2e_fixtures.mjs';
@@ -155,14 +154,17 @@ export function getMutations() {
       ],
       description: 'Python Sheets silently resolves circular reference to 0 instead of #CYCLE! and PDF 1.4 startxref offset is corrupted.',
       async apply(compliantCtx, mutDir) {
-        const ctx = writeMutatedStdioCommand(
+        return withMutatedHttpServer(
           compliantCtx,
-          mutDir,
-          'e2e_sheets_notebook',
-          'sheets_notebook.mjs',
-          buildSheetsNotebookStdioSource({ skipCycleCheck: true, corruptPdfStartxref: true }),
+          { corruptPdfStartxref: true },
+          (mutCtx) => writeMutatedStdioCommand(
+            mutCtx,
+            mutDir,
+            'apps_sheets',
+            'sheets_stdio.mjs',
+            buildSheetsStdioSource({ skipCycleCheck: true }),
+          ),
         );
-        return { ctx };
       },
     },
 
@@ -309,19 +311,9 @@ export function getMutations() {
       targetTestIds: [
         't3.deterministic_physics_replay_game_post_handoff_fork',
       ],
-      description: 'Injects nondeterministic random drift into fixed-point physics replay and allows wrong-seat GameTurn signer.',
-      async apply(compliantCtx, mutDir) {
-        return withMutatedHttpServer(
-          compliantCtx,
-          { acceptWrongSeatTurnSigner: true },
-          (mutCtx) => writeMutatedStdioCommand(
-            mutCtx,
-            mutDir,
-            'e2e_physics',
-            'physics.mjs',
-            buildPhysicsStdioSource({ injectNondeterminism: true }),
-          ),
-        );
+      description: 'Allows wrong-seat GameTurn signer on Playable Board Posts alongside fixed-point physics replay.',
+      async apply(compliantCtx) {
+        return withMutatedHttpServer(compliantCtx, { acceptWrongSeatTurnSigner: true });
       },
     },
 

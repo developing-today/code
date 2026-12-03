@@ -9,6 +9,7 @@ import type { Docs } from "./docs.ts";
 import type { Class, Push } from "./push.ts";
 import type { Store } from "./store.ts";
 import type { TokenExpiry } from "./tokens.ts";
+import { timed, unread } from "./timed.ts";
 
 export interface Seen {
   primed: boolean;
@@ -31,6 +32,57 @@ export interface Seen {
   workersDown?: string[];
 }
 export const NOTHING_SEEN: Seen = { primed: false, asks: {}, hands: [], questions: 0, failed: [] };
+
+/** #14084 S3: trouble is delivered by the dashboard's one sender, not
+ * from here. Each trouble notice becomes a candidate whose objectRef
+ * names the thing in trouble and whose stateFingerprint names its state;
+ * neither holds a time read on this pass, so a pass that is repeated
+ * because its batch was not accepted submits the same identity, and the
+ * dashboard's dedupe holds an episode to one send. A thing seen well
+ * again is `cleared`, which ends its episode there. */
+export interface TroubleCandidate {
+  class: "trouble";
+  objectRef: string;
+  stateFingerprint: string;
+  title: string;
+  body: string;
+  url: string;
+  observedAt: string;
+  breakthrough: boolean;
+}
+export interface TroubleBatch {
+  candidates: TroubleCandidate[];
+  cleared: string[];
+}
+/** Where trouble goes. `submit` resolves only once the whole batch was
+ * accepted; anything else throws. */
+export interface TroubleSink {
+  submit(batch: TroubleBatch): Promise<void>;
+}
+
+/** What each trouble candidate is about. The dashboard holds one item
+ * to one send per six hours, so a notice that must not wait behind the
+ * one before it (a unit working again, a token that has now run out) is
+ * an item of its own. */
+export const troubleRef = {
+  unit: (unit: string) => `console:trouble:unit:${unit}`,
+  unitMended: (unit: string) => `console:trouble:unit:${unit}:working-again`,
+  token: (name: string, state: "soon" | "expired") => `console:trouble:token:${name}:${state}`,
+  worker: (name: string) => `console:trouble:worker:${name}`,
+};
+
+/** The sections of `Seen` that record trouble. When a batch is not
+ * accepted, these stay as they were so the next pass says it again. */
+function keepTrouble(old: Seen, next: Seen): Seen {
+  const out: Seen = { ...next, failed: old.failed };
+  delete out.failing;
+  delete out.tokens;
+  delete out.workersDown;
+  if (old.failing) out.failing = old.failing;
+  if (old.tokens) out.tokens = old.tokens;
+  if (old.workersDown) out.workersDown = old.workersDown;
+  return out;
+}
 
 /** A unit that runs on a timer is only worth a message once it has kept
  * failing this long: one bad run that the next run mends is not. It is
@@ -97,7 +149,11 @@ const unitActions = (unit: string): PushAction[] => [
  * `at` is when the services were last actually read: how long a unit
  * has been failing is counted between readings, so a list that has
  * stopped being read cannot make one old failure look sustained. */
-export function changes(seen: Seen, now: State, at: number = Date.now()): { messages: Message[]; seen: Seen } {
+export function changes(
+  seen: Seen,
+  now: State,
+  at: number = Date.now(),
+): { messages: Message[]; seen: Seen; trouble: TroubleBatch } {
   const next: Seen = {
     primed: true,
     asks: { ...seen.asks },
@@ -109,6 +165,28 @@ export function changes(seen: Seen, now: State, at: number = Date.now()): { mess
     ...(seen.workersDown ? { workersDown: seen.workersDown } : {}),
   };
   const messages: Message[] = [];
+  const candidates = new Map<string, TroubleCandidate>();
+  const cleared = new Set<string>();
+  const observedAt = new Date(at).toISOString();
+  /** A trouble message, and the candidate that carries it to the
+   * dashboard's sender. */
+  const trouble = (m: Omit<Message, "cls">, objectRef: string, stateFingerprint: string, breakthrough: boolean) => {
+    messages.push({ cls: "trouble", ...m });
+    cleared.delete(objectRef);
+    candidates.set(objectRef, {
+      class: "trouble",
+      objectRef,
+      stateFingerprint,
+      title: m.title,
+      body: m.body,
+      url: m.url,
+      observedAt,
+      breakthrough,
+    });
+  };
+  const clear = (objectRef: string) => {
+    if (!candidates.has(objectRef)) cleared.add(objectRef);
+  };
   for (const ask of now.asks ?? []) {
     const last = ask.replies[ask.replies.length - 1];
     if (!last || last.you || next.asks[ask.issue] === last.at) continue;
@@ -199,10 +277,10 @@ export function changes(seen: Seen, now: State, at: number = Date.now()): { mess
         const sustained = at - entry.since >= SUSTAINED_MS;
         if (!entry.told && (!onTimer(u.unit) || sustained)) {
           entry.told = true;
-          messages.push(
-            onTimer(u.unit)
+          const timer = onTimer(u.unit);
+          trouble(
+            timer
               ? {
-                  cls: "trouble",
                   title: "A unit keeps failing",
                   body: clip(
                     `${u.unit}, every run for ${Math.round((at - entry.since) / 60_000)} minutes${u.description ? `. ${u.description}` : ""}`,
@@ -213,7 +291,6 @@ export function changes(seen: Seen, now: State, at: number = Date.now()): { mess
                   actions: unitActions(u.unit),
                 }
               : {
-                  cls: "trouble",
                   title: "A unit failed",
                   // Which one, and what it is for.
                   body: clip(u.description ? `${u.unit}. ${u.description}` : u.unit, 300),
@@ -221,7 +298,11 @@ export function changes(seen: Seen, now: State, at: number = Date.now()): { mess
                   tag: `unit-${u.unit}`,
                   actions: unitActions(u.unit),
                 },
+            troubleRef.unit(u.unit),
+            timer ? "keeps-failing" : "failed",
+            true,
           );
+          if (timer) clear(troubleRef.unitMended(u.unit));
         }
         failing[u.unit] = entry;
       } else if (u.active === "activating" || u.active === "deactivating" || u.active === "reloading") {
@@ -232,18 +313,27 @@ export function changes(seen: Seen, now: State, at: number = Date.now()): { mess
         // Seen well again. One that was reported as failing run after
         // run gets its ending said too.
         if (before.told && onTimer(u.unit)) {
-          messages.push({
-            cls: "trouble",
-            title: "A unit is working again",
-            body: u.unit,
-            url: "/console/#more/services",
-            tag: `unit-${u.unit}`,
-          });
+          trouble(
+            {
+              title: "A unit is working again",
+              body: u.unit,
+              url: "/console/#more/services",
+              tag: `unit-${u.unit}`,
+            },
+            troubleRef.unitMended(u.unit),
+            "working-again",
+            false,
+          );
         }
+        if (before.told) clear(troubleRef.unit(u.unit));
         delete failing[u.unit];
       }
     }
-    for (const unit of Object.keys(failing)) if (!listed.has(unit)) delete failing[unit];
+    for (const unit of Object.keys(failing)) {
+      if (listed.has(unit)) continue;
+      if (failing[unit]?.told) clear(troubleRef.unit(unit));
+      delete failing[unit];
+    }
     next.failing = failing;
     next.failed = Object.keys(failing);
   }
@@ -257,6 +347,10 @@ export function changes(seen: Seen, now: State, at: number = Date.now()): { mess
     for (const t of now.tokens) {
       listed.add(t.name);
       if (t.state === "fine" || t.state === "none") {
+        if (told[t.name]) {
+          clear(troubleRef.token(t.name, "soon"));
+          clear(troubleRef.token(t.name, "expired"));
+        }
         delete told[t.name];
         continue;
       }
@@ -265,22 +359,32 @@ export function changes(seen: Seen, now: State, at: number = Date.now()): { mess
       told[t.name] = t.state;
       const stores = t.stores.join(", ");
       const day = t.expiresAt ? t.expiresAt.slice(0, 10) : "";
-      messages.push({
-        cls: "trouble",
-        title: t.state === "expired" ? "A store token has run out" : "A store token runs out soon",
-        // Which token, what uses it and when: never the token.
-        body: clip(
-          t.state === "expired"
-            ? `${t.name} (${stores}) ran out on ${day}.`
-            : `${t.name} (${stores}) runs out on ${day}.`,
-          300,
-        ),
-        url: "/console/#more/platform",
-        tag: `token-${t.name}`,
-        actions: [{ action: "open", title: "Look", url: "/console/#more/platform" }],
-      });
+      trouble(
+        {
+          title: t.state === "expired" ? "A store token has run out" : "A store token runs out soon",
+          // Which token, what uses it and when: never the token.
+          body: clip(
+            t.state === "expired"
+              ? `${t.name} (${stores}) ran out on ${day}.`
+              : `${t.name} (${stores}) runs out on ${day}.`,
+            300,
+          ),
+          url: "/console/#more/platform",
+          tag: `token-${t.name}`,
+          actions: [{ action: "open", title: "Look", url: "/console/#more/platform" }],
+        },
+        troubleRef.token(t.name, t.state),
+        `${t.state}:${t.expiresAt ?? ""}`,
+        t.state === "expired",
+      );
+      if (t.state === "expired") clear(troubleRef.token(t.name, "soon"));
     }
-    for (const name of Object.keys(told)) if (!listed.has(name)) delete told[name];
+    for (const name of Object.keys(told)) {
+      if (listed.has(name)) continue;
+      clear(troubleRef.token(name, "soon"));
+      clear(troubleRef.token(name, "expired"));
+      delete told[name];
+    }
     next.tokens = told;
   }
   if (now.workers) {
@@ -293,18 +397,27 @@ export function changes(seen: Seen, now: State, at: number = Date.now()): { mess
     const down = now.workers.filter((w) => !w.answering).map((w) => w.name);
     for (const name of down) {
       if ((seen.workersDown ?? []).includes(name)) continue;
-      messages.push({
-        cls: "trouble",
-        title: "A Worker has stopped answering",
-        body: clip(`${name} did not answer the edge's latest check.`, 300),
-        url: "/console/#more/platform",
-        tag: `worker-${name}`,
-        actions: [{ action: "open", title: "Look", url: "/console/#more/platform" }],
-      });
+      trouble(
+        {
+          title: "A Worker has stopped answering",
+          body: clip(`${name} did not answer the edge's latest check.`, 300),
+          url: "/console/#more/platform",
+          tag: `worker-${name}`,
+          actions: [{ action: "open", title: "Look", url: "/console/#more/platform" }],
+        },
+        troubleRef.worker(name),
+        "not-answering",
+        true,
+      );
     }
+    for (const name of seen.workersDown ?? []) if (!down.includes(name)) clear(troubleRef.worker(name));
     next.workersDown = down;
   }
-  return { messages: seen.primed ? messages : [], seen: next };
+  return {
+    messages: seen.primed ? messages : [],
+    seen: next,
+    trouble: seen.primed ? { candidates: [...candidates.values()], cleared: [...cleared] } : { candidates: [], cleared: [] },
+  };
 }
 
 /** Sections the notifier reads, whether or not anyone is looking. */
@@ -326,6 +439,10 @@ export class Notifier {
     /** Whether each Worker answered the edge's last round of checks
      * (#13494 step 3); absent where no round can be read. */
     private workers?: () => Promise<{ name: string; answering: boolean }[] | null>,
+    /** Where trouble goes instead of this side's own push (#14084 S3):
+     * the dashboard's one sender. Absent where no dashboard is wired,
+     * and trouble is then pushed from here as before. */
+    private troubleSink?: TroubleSink,
   ) {}
 
   private async load(): Promise<Seen> {
@@ -338,14 +455,20 @@ export class Notifier {
     return this.seen;
   }
 
-  /** One pass. Does nothing while no device is subscribed. Sections in
-   * `skip` were just read from their live source and are compared as
-   * they are, not reloaded from the mirror first. */
+  /** One pass. Without a trouble sink it does nothing while no device
+   * is subscribed here. With one, trouble reaches the dashboard's
+   * devices whatever is subscribed here, so the pass runs, and what
+   * only this side delivers is taken stock of without a send while
+   * nothing here could take it. Sections in `skip` were just read from
+   * their live source and are compared as they are, not reloaded from
+   * the mirror first. Returns how many notices went out or were
+   * accepted. */
   async tick(skip: string[] = []): Promise<number> {
     if (this.busy) return 0;
     this.busy = true;
     try {
-      if ((await this.push.status()).devices === 0) return 0;
+      const devices = (await this.push.status()).devices;
+      if (devices === 0 && !this.troubleSink) return 0;
       await this.docs.touch(WATCHED.filter((n) => !skip.includes(n)));
       const now = Object.fromEntries(WATCHED.map((n) => [n, this.docs.good(n)])) as State;
       // Tokens that could not be read this pass change nothing.
@@ -354,13 +477,35 @@ export class Notifier {
       // changes nothing either.
       if (this.workers) now.workers = await this.workers().catch(() => null);
       // The services as of when they were last read, not as of now.
-      const { messages, seen } = changes(await this.load(), now, this.docs.goodAt("services") || this.now());
-      for (const m of messages) await this.push.send(m.cls, m);
+      const old = await this.load();
+      const result = changes(old, now, this.docs.goodAt("services") || this.now());
+      let seen = result.seen;
+      let told = 0;
+      for (const m of result.messages) {
+        // Trouble goes to the dashboard's sender, never through this
+        // side's push, once a sink is wired.
+        if (this.troubleSink && m.cls === "trouble") continue;
+        if (devices === 0) continue;
+        await this.push.send(m.cls, m);
+        told += 1;
+      }
+      const { candidates, cleared } = result.trouble;
+      if (this.troubleSink && (candidates.length > 0 || cleared.length > 0)) {
+        try {
+          await this.troubleSink.submit(result.trouble);
+          told += candidates.length;
+        } catch (e) {
+          // Not accepted: what was seen of trouble is not written down,
+          // so the next pass submits the same identities again.
+          console.error(`pm-console: notify: trouble not accepted: ${e instanceof Error ? e.message : String(e)}`);
+          seen = keepTrouble(old, seen);
+        }
+      }
       // Written down only when it differs: most passes find nothing new.
       const before = JSON.stringify(this.seen);
       this.seen = seen;
       if (JSON.stringify(seen) !== before) await this.store.write(JSON.stringify(seen));
-      return messages.length;
+      return told;
     } finally {
       this.busy = false;
     }
@@ -380,3 +525,50 @@ export class Notifier {
     );
   }
 }
+
+/** The dashboard's console-candidate intake (#14084 S3), asked with the
+ * alerts-intake bearer, which `token` fetches by name. A batch larger
+ * than the intake takes is sent in parts; any part not accepted throws,
+ * and the whole batch is submitted again on the next pass, where what
+ * was already accepted dedupes. A refused bearer is forgotten so the
+ * next pass fetches it afresh. */
+export const TROUBLE_INTAKE_PATH = "/api/notifications/console-candidates";
+export const TROUBLE_INTAKE_PART = 50;
+export function dashboardTroubleSink(opts: {
+  url: string;
+  token: () => Promise<string>;
+  forget?: () => void;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): TroubleSink {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  return {
+    async submit(batch) {
+      const parts: TroubleBatch[] = [];
+      for (let i = 0; i < Math.max(batch.candidates.length, batch.cleared.length); i += TROUBLE_INTAKE_PART) {
+        parts.push({
+          candidates: batch.candidates.slice(i, i + TROUBLE_INTAKE_PART),
+          cleared: batch.cleared.slice(i, i + TROUBLE_INTAKE_PART),
+        });
+      }
+      const bearer = await opts.token();
+      for (const part of parts) {
+        const status = await timed(opts.timeoutMs ?? 10_000, async (signal) => {
+          const res = await fetchImpl(`${opts.url}${TROUBLE_INTAKE_PATH}`, {
+            method: "POST",
+            redirect: "error",
+            headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
+            body: JSON.stringify(part),
+            signal,
+          });
+          // Only the status is read: the answer is the dashboard's.
+          unread(res);
+          return res.status;
+        });
+        if (status === 401) opts.forget?.();
+        if (status < 200 || status > 299) throw new Error(`dashboard intake answered ${status}`);
+      }
+    },
+  };
+}
+

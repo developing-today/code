@@ -136,29 +136,36 @@ Worker-side filtering.
 | fleet secrets (Bitwarden)            | `mcpx.machine-bearer` — the /mcp machine bearer                                                                                          |
 | fleet secrets (Bitwarden)            | `cloudflare.tunnel.sandbox-link-token` — the sandbox-link tunnel the bridge door rides                                                   |
 | GitHub environment `mcpx-production` | `MCPX_WORKER_CF_TOKEN` (same deploy token), `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`                   |
-| Worker version secrets               | `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` — uploaded per version by the publish workflow from the environment secrets |
+| Worker version secrets               | `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` — uploaded per version by `mcpx-auto-release.yml` from the environment secrets |
 
-## Deploys — cf version deployments via GitHub Actions
+## Deploys and rollback
 
-Modeled on the desktop-commander / id-mail publisher-promoter pair:
+Changes under `pkgs/mcpx/worker/` on `main` trigger
+`mcpx-auto-release.yml`. It runs `npm run typecheck` and `npm test`,
+uploads the exact merge SHA with the current `mcpx-production`
+environment secrets, verifies the candidate retains
+`ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`, and the
+existing `OAUTH_KV` namespace, stages it at 0%, requires the
+version-overridden `/version` response to equal the merge SHA, then
+promotes and records the deployed commit. The workflow was verified
+against production in Actions run [46955901160](https://github.com/developing-today/code/actions/runs/46955901160): live `/version` and
+`workers.json.lastDeployedCommit` both report
+`1ad8dc675ff2739fe66d944828766a94972cb4f0`.
 
-1. **Publish** (`mcpx-worker-publish.yml`, manual dispatch on main,
-   `confirm_upload`): tests, a credential-free dry run, then
-   `upload-version.mjs` runs `cf workers versions create` with the
-   Worker secrets file. Uploading changes no traffic. The run emits
-   a provenance artifact (`mcpx-worker-upload-<run_id>-<run_attempt>`)
-   naming the exact version, tag (`mcpx-<sha12>-run-<id>-attempt-<n>`),
-   and baseline.
-2. **Promote** (`mcpx-worker-promote.yml`, manual dispatch with the
-   publish run id + attempt, `confirm_promotion`):
-   `verify-upload-run.mjs` vouches the run was a successful manual
-   publish on main, then `promote.mjs` checks the live deployment
-   still matches the manifest baseline (or already serves exactly
-   this version — an idempotent no-op) and creates a deployment with
-   exactly that version at 100%.
+For rollback, dispatch `mcpx-auto-release.yml` from `main`, choose
+`rollback`, provide the full version UUID, and set `confirm_action`.
+The workflow validates the selected version's required secrets and KV
+namespace before switching traffic, checks `/version` and `/healthz`,
+restores the prior version on a failed health gate, and records the
+commit that serves afterward. The old separate publish/promote
+workflows are retired.
 
-Tests (`mcpx-worker-tests.yml`) run on pushes and PRs touching this
-directory.
+To deploy new values after rotating the environment secrets, dispatch
+the same workflow on `main`, choose `deploy`, and set `confirm_action`;
+this uses the same exact-SHA gate as a main push.
+
+Tests (`mcpx-worker-tests.yml`) run on pushes to this directory. The
+automatic release workflow also runs those checks before uploading.
 
 ## Client setup
 

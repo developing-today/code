@@ -404,7 +404,9 @@ describe("today view (#898 §4)", () => {
     // expectations could never hold (#17532).
     for (const key of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
       const prototypeOrder = derivedOrder([key, "critical"]);
-      const unknownOrder = derivedOrder(["unknown-a", "critical"]).map((title) => (title === "unknown-a" ? key : title));
+      const unknownOrder = derivedOrder(["unknown-a", "critical"]).map((title) =>
+        title === "unknown-a" ? key : title,
+      );
       expect(prototypeOrder).toEqual(unknownOrder);
       expect(prototypeOrder).toEqual(["critical", key]);
     }

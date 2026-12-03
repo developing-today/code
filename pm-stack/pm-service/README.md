@@ -232,7 +232,7 @@ surface, so it renders while the tenant store is unconfigured.
   session live. The returned secret is displayed exactly once
   with a copy-it-now warning; the page stores nothing (no
   localStorage, no cookie) and is served `cache-control:
-  no-store`.
+no-store`.
 - **Revoke form**: `DELETE /api/agent-credentials/<jti>` against
   the same live session.
 - Until `SURFACE_C` is configured the API calls fail honestly
@@ -358,4 +358,3 @@ tenant store secrets are set.
 Not in this slice, each tracked separately: quota/usage data in the
 tenant store, the Kaneo/Pad/Grist embeds, dispatch intake, the console
 gate, push notifications and the AA extras.
-

@@ -12,7 +12,7 @@ stack of `git format-patch` files published to a shared folder (Google
 Drive, in the first run). This document is the two-way contract: what the
 authoring side owes, what the landing side does, and how the two stay in
 sync. Every rule below is grounded in the first exchange, run
-2026-11-30 – 2026-12-01 and summarised under *Evidence*.
+2026-11-30 – 2026-12-01 and summarised under _Evidence_.
 
 ## The one hard rule
 
@@ -32,7 +32,7 @@ inside their commits.
    manifest and its base had to be reverse-engineered from preimage
    blobs — hours of archaeology that a one-line manifest entry prevents.
 2. **Rebase before publishing; regenerate instead of letting it rot.**
-   Rebasing your own branch is fine — encouraged — *before* publication.
+   Rebasing your own branch is fine — encouraged — _before_ publication.
    Series B was rebased and renumbered repeatedly while it grew (four
    upload generations in ~28 hours) and its final base sat ~14 hours
    behind `main`. Series A sat on one base for ~24 hours while `main`
@@ -57,7 +57,7 @@ inside their commits.
 
 Series B's two arrival defects — a manifest that sat in a parent
 folder while the patches sat in a nested subfolder (so the series
-*looked* manifest-free), and four renumbered generations accumulated
+_looked_ manifest-free), and four renumbered generations accumulated
 in one folder — are layout failures, and r3 fixes them by layout:
 
 - **Flat colocation.** A published series folder holds exactly:
@@ -146,7 +146,7 @@ Series B folder is
 - **When both sides touch the same files:** git mechanics cannot fix
   two seats doing the same work. All seven of Series B's merge
   conflicts were book chapters and census documents that upstream lanes
-  were producing *in parallel* under the same programme (two add/add
+  were producing _in parallel_ under the same programme (two add/add
   chapter collisions, two rival census editions, one modify/delete).
   The mcpx code patches — where no parallel work was running — merged
   cleanly. The prevention is coordination: one writer per file and per
@@ -222,7 +222,7 @@ addendum is the decision record.
   upload generations; base identified by preimage-blob matching as
   `84a4b31d` (2026-11-30 13:02Z) after two nearer candidates failed at
   patches 0008 and 0011. Full series applied cleanly on the true base.
-  Merge-up conflicted on seven docs files (see *The ongoing sync*);
+  Merge-up conflicted on seven docs files (see _The ongoing sync_);
   every resolution is itemised in the PR. Landed whole: PR #18154,
   merged 2026-12-01, merge commit `c16f81ce`.
 - **Small set** (`feat-lane-operating-rules`, 1 patch): targeted

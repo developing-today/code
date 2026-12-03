@@ -14,8 +14,7 @@ re-read live and the statuses refreshed in place; where a B2 read
 supersedes the census text, the item carries a B2 note rather than a
 silent rewrite. The ranking itself is unchanged — no dependency fact
 moved an item between tiers or within one. Two trackers the frozen
-census missed are folded in: #16561 (the mcpx main-broken chain, item
-25) and #14866 (the Cloudflare-first programme, item 26). The [PM book's roadmap chapter](https://developing-today.github.io/code/pm/development/high-level-roadmap.html) and the [Lab book's issue-map chapter](https://developing-today.github.io/code/lab/roadmap/issue-map.html), both missing at
+census missed are folded in: #16561 (the mcpx main-broken chain, item 25) and #14866 (the Cloudflare-first programme, item 26). The [PM book's roadmap chapter](https://developing-today.github.io/code/pm/development/high-level-roadmap.html) and the [Lab book's issue-map chapter](https://developing-today.github.io/code/lab/roadmap/issue-map.html), both missing at
 census, have landed (2026-11-30), so every primary-book link below now
 resolves to a real chapter.
 
@@ -40,10 +39,10 @@ chapters as one-line pointers.
 Census B (`2026-11-23/24`) predated two live `priority/critical` issues that
 override normal tier sequencing as of Census B2 (`2026-11-30T11:28Z`):
 
-| Issue | Priority | Live State (`11:28Z`) | Affected Tiers / Items | Summary & Unblocks |
-|---|---|---|---|---|
-| [#14866](https://github.com/developing-today/code/issues/14866) | `priority/critical` | OPEN (`status:in-review`, `app/fleet`, 12 sub-issues) | Tier 0 (Item 1), Tier 2 (Item 11), Tier 5 (Item 26) | **Cloudflare-first Workers + D1 emergency cutover.** Retires PM-Stack's earlier Workers no-go and shifts live queue, secrets, and PM surfaces onto Cloudflare Workers + D1 (`#14941`/`#14948` closed; `#14942`, `#14943`, `#14946`, `#14952`, `#17168` open). |
-| [#16561](https://github.com/developing-today/code/issues/16561) | `priority/critical` | OPEN (`main-broken`, `status/in-progress`, `queue/claimed`, `app/mcpx`) | Tier 5 (Item 25) + repo-wide MCPX verification | **`main-broken` MCPX CI failure.** Restores green `main` on `pkgs/mcpx` (`#3016` closed `2026-11-30T07:31Z`; `#16797` closed `03:17Z`; e2e process leak and macOS supervisor grace timeout addressed in `PR-01`). |
+| Issue                                                           | Priority            | Live State (`11:28Z`)                                                   | Affected Tiers / Items                              | Summary & Unblocks                                                                                                                                                                                                                                            |
+| --------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [#14866](https://github.com/developing-today/code/issues/14866) | `priority/critical` | OPEN (`status:in-review`, `app/fleet`, 12 sub-issues)                   | Tier 0 (Item 1), Tier 2 (Item 11), Tier 5 (Item 26) | **Cloudflare-first Workers + D1 emergency cutover.** Retires PM-Stack's earlier Workers no-go and shifts live queue, secrets, and PM surfaces onto Cloudflare Workers + D1 (`#14941`/`#14948` closed; `#14942`, `#14943`, `#14946`, `#14952`, `#17168` open). |
+| [#16561](https://github.com/developing-today/code/issues/16561) | `priority/critical` | OPEN (`main-broken`, `status/in-progress`, `queue/claimed`, `app/mcpx`) | Tier 5 (Item 25) + repo-wide MCPX verification      | **`main-broken` MCPX CI failure.** Restores green `main` on `pkgs/mcpx` (`#3016` closed `2026-11-30T07:31Z`; `#16797` closed `03:17Z`; e2e process leak and macOS supervisor grace timeout addressed in `PR-01`).                                             |
 
 **Post-Nov-23 `priority/high` & root-bottleneck signals (`2026-11-30T11:28Z`):**
 63 of the 145 open `priority/high` issues were opened after Census B, notably
@@ -717,159 +716,160 @@ scopes (and Bedside & Away) is accounted for here so the Code Book maintains
 
 **Reconciliation against R1 (`2026-11-30T03:17Z`):** R1 recorded **`113`**
 non-book / cross-cutting open issues. By Census B2 (`2026-11-30T11:28Z`):
+
 - **−7 closed** (`#12357`, `#12358`, `#14295`, `#8872`, `#8043`, `#16606`,
   `#15492`) → `106` surviving.
 - **+3 newly opened** cross-cutting Secrets Plane issues (`#17140`, `#17141`,
   `#17142`, Category 7 alongside `#13948`) → **`109` live open cross-cutting
-  issues**. *(The other 7 post-`03:17Z` open issues belong to per-system
+  issues**. _(The other 7 post-`03:17Z` open issues belong to per-system
   books: `#17070` ID, `#17146` Atlas, `#17168` Fleet, and
-  `#17077`/`#17079`/`#17145`/`#17163` PM-Stack.)*
+  `#17077`/`#17079`/`#17145`/`#17163` PM-Stack.)_
 
 ### 1. GitHub Org, Rulesets, Backup Publisher & Dynamic Compute (29 open)
 
-| Issue | Priority | Status / Queue | Native Blocking State | Title |
-|---|---|---|---|---|
-| `#1480` | `priority/normal` | `queue/blocked`, `status/blocked` | — | feat(orchestrator): GitHub intake triage — every new issue + issue comment assessed, labeled, horizon-set, answered |
-| `#8985` | `priority/normal` | `status/needs-triage` | — | epic: GitHub and dynamic compute — rulesets, CI capacity, and elastic compute across the orgs |
-| `#12291` | `priority/low` | `status/needs-triage` | — | rulesets: verify protection for developing-today/.github-private |
-| `#12295` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for developing-today/cla |
-| `#12296` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for developing-today/cluster-api-provider-xapi |
-| `#12298` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for developing-today/demo-repository |
-| `#12303` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for developing-today/documents |
-| `#12309` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for developing-today/finance |
-| `#12313` | `priority/low` | — | — | ruleset: verify protection for developing-today/forum |
-| `#12317` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for developing-today/internal |
-| `#12318` | `priority/low` | `queue/parked`, `status/parked` | — | ruleset: verify protection for developing-today/mail-list |
-| `#12322` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for developing-today/org |
-| `#12323` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for developing-today/proprietary |
-| `#12325` | `priority/low` | `queue/queued`, `status/triaged` | — | ruleset: verify protection for developing-today/pub |
-| `#12331` | `priority/low` | `queue/queued`, `status/triaged` | — | ruleset: verify protection for developing-today/secret |
-| `#12336` | `priority/low` | `status/triaged` | — | ruleset: verify protection for developing-today/slip |
-| `#12338` | `priority/low` | `status/triaged` | — | ruleset: verify protection for developing-today/wiki |
-| `#12341` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for dezren39/AvgPricingAndFileMerging |
-| `#12345` | `priority/low` | `status/needs-triage`, `status/triaged` | — | ruleset: verify protection for dezren39/DB_CodeChallenge_VBNET |
-| `#12346` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for dezren39/EmployeeApplication_Inheritance_Java |
-| `#12347` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for dezren39/FightGame |
-| `#12354` | `priority/low` | `queue/parked`, `status/parked` | — | ruleset: verify protection for dezren39/Final_ImageGallery_Js |
-| `#12355` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for dezren39/Final_dpope3_JAVA |
-| `#12356` | `priority/low` | `status/needs-triage` | — | ruleset: verify protection for dezren39/FitnessCalc_VB.NET |
-| `#12359` | `priority/low` | `queue/queued`, `status/needs-triage` | — | ruleset: verify protection for dezren39/HB-DRM-free-bulk-downloader-helper |
-| `#14565` | `priority/normal` | `status/blocked` | — | cold-store-rehydrator: private staging workflow + prod environment for Actions upload/promotion (remainder of #5767, PR #12569) |
-| `#15000` | `priority/high` | `queue/queued`, `status/in-progress` | — | feature: publish GitHub mirrors, R2 bundles, and rehost from hosted runners |
-| `#15515` | `priority/high` | `queue/blocked`, `status/blocked` | blockedBy: #15539,#16050 | main CI failure: github-backup hosted freshness (run 45794883171) |
-| `#15539` | `priority/high` | `queue/queued`, `status/blocked` | blockedBy: #16050; blocks: #16207,#15515,#15502,#15501,#15503 | main CI failure: github-backup hosted publisher (run 45804369724) |
+| Issue    | Priority          | Status / Queue                          | Native Blocking State                                         | Title                                                                                                                           |
+| -------- | ----------------- | --------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `#1480`  | `priority/normal` | `queue/blocked`, `status/blocked`       | —                                                             | feat(orchestrator): GitHub intake triage — every new issue + issue comment assessed, labeled, horizon-set, answered             |
+| `#8985`  | `priority/normal` | `status/needs-triage`                   | —                                                             | epic: GitHub and dynamic compute — rulesets, CI capacity, and elastic compute across the orgs                                   |
+| `#12291` | `priority/low`    | `status/needs-triage`                   | —                                                             | rulesets: verify protection for developing-today/.github-private                                                                |
+| `#12295` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for developing-today/cla                                                                             |
+| `#12296` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for developing-today/cluster-api-provider-xapi                                                       |
+| `#12298` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for developing-today/demo-repository                                                                 |
+| `#12303` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for developing-today/documents                                                                       |
+| `#12309` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for developing-today/finance                                                                         |
+| `#12313` | `priority/low`    | —                                       | —                                                             | ruleset: verify protection for developing-today/forum                                                                           |
+| `#12317` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for developing-today/internal                                                                        |
+| `#12318` | `priority/low`    | `queue/parked`, `status/parked`         | —                                                             | ruleset: verify protection for developing-today/mail-list                                                                       |
+| `#12322` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for developing-today/org                                                                             |
+| `#12323` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for developing-today/proprietary                                                                     |
+| `#12325` | `priority/low`    | `queue/queued`, `status/triaged`        | —                                                             | ruleset: verify protection for developing-today/pub                                                                             |
+| `#12331` | `priority/low`    | `queue/queued`, `status/triaged`        | —                                                             | ruleset: verify protection for developing-today/secret                                                                          |
+| `#12336` | `priority/low`    | `status/triaged`                        | —                                                             | ruleset: verify protection for developing-today/slip                                                                            |
+| `#12338` | `priority/low`    | `status/triaged`                        | —                                                             | ruleset: verify protection for developing-today/wiki                                                                            |
+| `#12341` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for dezren39/AvgPricingAndFileMerging                                                                |
+| `#12345` | `priority/low`    | `status/needs-triage`, `status/triaged` | —                                                             | ruleset: verify protection for dezren39/DB_CodeChallenge_VBNET                                                                  |
+| `#12346` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for dezren39/EmployeeApplication_Inheritance_Java                                                    |
+| `#12347` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for dezren39/FightGame                                                                               |
+| `#12354` | `priority/low`    | `queue/parked`, `status/parked`         | —                                                             | ruleset: verify protection for dezren39/Final_ImageGallery_Js                                                                   |
+| `#12355` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for dezren39/Final_dpope3_JAVA                                                                       |
+| `#12356` | `priority/low`    | `status/needs-triage`                   | —                                                             | ruleset: verify protection for dezren39/FitnessCalc_VB.NET                                                                      |
+| `#12359` | `priority/low`    | `queue/queued`, `status/needs-triage`   | —                                                             | ruleset: verify protection for dezren39/HB-DRM-free-bulk-downloader-helper                                                      |
+| `#14565` | `priority/normal` | `status/blocked`                        | —                                                             | cold-store-rehydrator: private staging workflow + prod environment for Actions upload/promotion (remainder of #5767, PR #12569) |
+| `#15000` | `priority/high`   | `queue/queued`, `status/in-progress`    | —                                                             | feature: publish GitHub mirrors, R2 bundles, and rehost from hosted runners                                                     |
+| `#15515` | `priority/high`   | `queue/blocked`, `status/blocked`       | blockedBy: #15539,#16050                                      | main CI failure: github-backup hosted freshness (run 45794883171)                                                               |
+| `#15539` | `priority/high`   | `queue/queued`, `status/blocked`        | blockedBy: #16050; blocks: #16207,#15515,#15502,#15501,#15503 | main CI failure: github-backup hosted publisher (run 45804369724)                                                               |
 
 ### 2. Cloud Infrastructure (Cloudflare, Turso, D1, Supabase, DNS) (16 open)
 
-| Issue | Priority | Status / Queue | Native Blocking State | Title |
-|---|---|---|---|---|
-| `#3860` | `priority/normal` | `status/ready` | — | supabase backups: staging uploads leak incomplete multipart uploads; staging never reconciled |
-| `#5690` | `priority/normal` | `status/blocked` | — | design: move agent append streams (agent.events, agent.quota_records) from Supabase to Turso staging |
-| `#5692` | `priority/normal` | `queue/blocked`, `status/blocked` | blockedBy: #6581 | design: move sheet-derived domain staging + curated rows (19 tables) from Supabase to Turso |
-| `#6581` | `priority/high` | `status:in-review` | blocks: #5692 | Supabase → Turso migration — merged wave plan (executes #5690–#5693) |
-| `#6827` | `priority/low` | `status/needs-triage` | — | turso CLI: no rename and no libsql->TursoDB mode conversion — every fix is a full export/import data move |
-| `#8807` | `priority/normal` | `status/blocked`, `user/review` | — | Grounded search plane: AI Gateway billing decision — load ~$10 credits vs BYOK vs hold |
-| `#8808` | `priority/normal` | `status/needs-triage`, `user/review` | — | Registrar/DNS: per-domain classification for Drew's transfer/DNS picks (Porkbun stays the default layer) |
-| `#8820` | `priority/low` | `status/needs-triage` | — | Cloudflare credential architecture — scoped tokens + Bitwarden backup (shipped — tracking home) |
-| `#8832` | `priority/low` | `status/needs-triage` | — | Turso + Cloudflare idea engine — the standing idea cron (shipped — tracking home) |
-| `#8870` | `priority/normal` | `status:in-review` | — | design(P6): Turso + Cloudflare integration — DRAFT for Drew's ratification |
-| `#8987` | `priority/normal` | `status/needs-triage` | — | epic: Turso + Cloudflare integration — databases, edge, gateway, and DNS |
-| `#13844` | `priority/normal` | `status:in-review`, `user/review` | — | Turso-to-D1 migration audit + programme |
-| `#14250` | `priority/normal` | `status/blocked` | blockedBy: #14247; blocks: #14251,#13457 | impl(backups): mesh class-A live first light — init restic-turso-mesh, first snapshots + delta measurement (#13455 slice 3) |
-| `#15503` | `priority/normal` | `queue/blocked`, `status/blocked` | blockedBy: #15539 | [backup-freshness] cloudflare_rehost for developing-today/code is missing (#15001) |
-| `#16822` | `priority/normal` | `status/needs-triage` | — | Dead Supabase pointers, owner's-call remainder from #13245: hatch-source supabase-exec tools + bws.yaml muse-dev2 entries |
-| `#16852` | `priority/normal` | `status/needs-triage` | — | small live Turso stores to D1: voice-line-ledger and notes-submissions (#14866) |
+| Issue    | Priority          | Status / Queue                       | Native Blocking State                    | Title                                                                                                                       |
+| -------- | ----------------- | ------------------------------------ | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `#3860`  | `priority/normal` | `status/ready`                       | —                                        | supabase backups: staging uploads leak incomplete multipart uploads; staging never reconciled                               |
+| `#5690`  | `priority/normal` | `status/blocked`                     | —                                        | design: move agent append streams (agent.events, agent.quota_records) from Supabase to Turso staging                        |
+| `#5692`  | `priority/normal` | `queue/blocked`, `status/blocked`    | blockedBy: #6581                         | design: move sheet-derived domain staging + curated rows (19 tables) from Supabase to Turso                                 |
+| `#6581`  | `priority/high`   | `status:in-review`                   | blocks: #5692                            | Supabase → Turso migration — merged wave plan (executes #5690–#5693)                                                        |
+| `#6827`  | `priority/low`    | `status/needs-triage`                | —                                        | turso CLI: no rename and no libsql->TursoDB mode conversion — every fix is a full export/import data move                   |
+| `#8807`  | `priority/normal` | `status/blocked`, `user/review`      | —                                        | Grounded search plane: AI Gateway billing decision — load ~$10 credits vs BYOK vs hold                                      |
+| `#8808`  | `priority/normal` | `status/needs-triage`, `user/review` | —                                        | Registrar/DNS: per-domain classification for Drew's transfer/DNS picks (Porkbun stays the default layer)                    |
+| `#8820`  | `priority/low`    | `status/needs-triage`                | —                                        | Cloudflare credential architecture — scoped tokens + Bitwarden backup (shipped — tracking home)                             |
+| `#8832`  | `priority/low`    | `status/needs-triage`                | —                                        | Turso + Cloudflare idea engine — the standing idea cron (shipped — tracking home)                                           |
+| `#8870`  | `priority/normal` | `status:in-review`                   | —                                        | design(P6): Turso + Cloudflare integration — DRAFT for Drew's ratification                                                  |
+| `#8987`  | `priority/normal` | `status/needs-triage`                | —                                        | epic: Turso + Cloudflare integration — databases, edge, gateway, and DNS                                                    |
+| `#13844` | `priority/normal` | `status:in-review`, `user/review`    | —                                        | Turso-to-D1 migration audit + programme                                                                                     |
+| `#14250` | `priority/normal` | `status/blocked`                     | blockedBy: #14247; blocks: #14251,#13457 | impl(backups): mesh class-A live first light — init restic-turso-mesh, first snapshots + delta measurement (#13455 slice 3) |
+| `#15503` | `priority/normal` | `queue/blocked`, `status/blocked`    | blockedBy: #15539                        | [backup-freshness] cloudflare_rehost for developing-today/code is missing (#15001)                                          |
+| `#16822` | `priority/normal` | `status/needs-triage`                | —                                        | Dead Supabase pointers, owner's-call remainder from #13245: hatch-source supabase-exec tools + bws.yaml muse-dev2 entries   |
+| `#16852` | `priority/normal` | `status/needs-triage`                | —                                        | small live Turso stores to D1: voice-line-ledger and notes-submissions (#14866)                                             |
 
 ### 3. Backups, Cold-Store, Mesh & Storage Program (5 open)
 
-| Issue | Priority | Status / Queue | Native Blocking State | Title |
-|---|---|---|---|---|
-| `#5451` | `priority/normal` | `status/triaged` | — | bws.yaml mirror freshness check: periodic bws-to-sops dry-run diff |
-| `#8833` | `priority/low` | `status/triaged` | — | Cold-store backup design + nightly run (shipped — tracking home) |
-| `#8988` | `priority/normal` | `status/triaged` | — | epic: storage program — backups, cold store, and disk headroom |
-| `#14251` | `priority/normal` | `status/blocked` | blockedBy: #14250 | impl(backups): mesh class-A first restore verification — per-DB restore vs manifest (#13455 slice 4) |
-| `#16304` | `priority/high` | `queue/claimed`, `status/in-progress` | — | Sandbox backup watchdog FAILED on all three legs: state-backup sparse capture (58 vs 4260 files), home-backup cycle stalled, home-mirror 3.4 days stale |
+| Issue    | Priority          | Status / Queue                        | Native Blocking State | Title                                                                                                                                                   |
+| -------- | ----------------- | ------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `#5451`  | `priority/normal` | `status/triaged`                      | —                     | bws.yaml mirror freshness check: periodic bws-to-sops dry-run diff                                                                                      |
+| `#8833`  | `priority/low`    | `status/triaged`                      | —                     | Cold-store backup design + nightly run (shipped — tracking home)                                                                                        |
+| `#8988`  | `priority/normal` | `status/triaged`                      | —                     | epic: storage program — backups, cold store, and disk headroom                                                                                          |
+| `#14251` | `priority/normal` | `status/blocked`                      | blockedBy: #14250     | impl(backups): mesh class-A first restore verification — per-DB restore vs manifest (#13455 slice 4)                                                    |
+| `#16304` | `priority/high`   | `queue/claimed`, `status/in-progress` | —                     | Sandbox backup watchdog FAILED on all three legs: state-backup sparse capture (58 vs 4260 files), home-backup cycle stalled, home-mirror 3.4 days stale |
 
 ### 4. Daily Maintenance, Scheduled Tasks & Hygiene Sweeps (14 open)
 
-| Issue | Priority | Status / Queue | Native Blocking State | Title |
-|---|---|---|---|---|
-| `#24` | `priority/low` | `status:in-review`, `user/review` | — | Dependency Dashboard |
-| `#3205` | `priority/low` | `status/triaged` | — | Standard task: per-repo hygiene census + cleanup documentation (low priority) |
-| `#4604` | `priority/normal` | `status/in-progress` | — | Standing sweep: git-hygiene-sweep job — publish reconciliation + idle build-artifact cleanup (tracking) |
-| `#5648` | `priority/low` | `user/review` | — | Scheduled Suggestions — developing-today/code |
-| `#8052` | `priority/low` | `status/needs-triage` | — | Scheduled Suggestions — developing-today/code |
-| `#8324` | `priority/low` | `status/needs-triage` | — | Scheduled Suggestions — developing-today/code |
-| `#8926` | `priority/low` | `status/needs-triage` | — | Daily flake sync & config optimization |
-| `#8978` | `priority/low` | `status/needs-triage` | — | epic: daily maintenance — recurring daily innovation & flake-sync reports |
-| `#8979` | `priority/low` | `status/needs-triage` | — | epic: scheduled tasks — recurring Scheduled Bolt / Palette / Suggestions reports |
-| `#10538` | `priority/low` | `status/triaged`, `user/review` | — | Scheduled Suggestions — developing-today/code |
-| `#10880` | `priority/normal` | `user/review` | — | Daily codebase innovation & maintenance |
-| `#11321` | `priority/normal` | `user/review` | — | Daily codebase innovation & maintenance |
-| `#13872` | `priority/normal` | `status/in-progress` | — | AUDIT-7 Lane 1 — PR-SWEEP tracking (open PRs, 4 repos) |
-| `#13919` | `priority/normal` | `status:in-review` | — | Repo sweep 2026-11-23: leftovers holding unlanded or unjudged state |
+| Issue    | Priority          | Status / Queue                    | Native Blocking State | Title                                                                                                   |
+| -------- | ----------------- | --------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------- |
+| `#24`    | `priority/low`    | `status:in-review`, `user/review` | —                     | Dependency Dashboard                                                                                    |
+| `#3205`  | `priority/low`    | `status/triaged`                  | —                     | Standard task: per-repo hygiene census + cleanup documentation (low priority)                           |
+| `#4604`  | `priority/normal` | `status/in-progress`              | —                     | Standing sweep: git-hygiene-sweep job — publish reconciliation + idle build-artifact cleanup (tracking) |
+| `#5648`  | `priority/low`    | `user/review`                     | —                     | Scheduled Suggestions — developing-today/code                                                           |
+| `#8052`  | `priority/low`    | `status/needs-triage`             | —                     | Scheduled Suggestions — developing-today/code                                                           |
+| `#8324`  | `priority/low`    | `status/needs-triage`             | —                     | Scheduled Suggestions — developing-today/code                                                           |
+| `#8926`  | `priority/low`    | `status/needs-triage`             | —                     | Daily flake sync & config optimization                                                                  |
+| `#8978`  | `priority/low`    | `status/needs-triage`             | —                     | epic: daily maintenance — recurring daily innovation & flake-sync reports                               |
+| `#8979`  | `priority/low`    | `status/needs-triage`             | —                     | epic: scheduled tasks — recurring Scheduled Bolt / Palette / Suggestions reports                        |
+| `#10538` | `priority/low`    | `status/triaged`, `user/review`   | —                     | Scheduled Suggestions — developing-today/code                                                           |
+| `#10880` | `priority/normal` | `user/review`                     | —                     | Daily codebase innovation & maintenance                                                                 |
+| `#11321` | `priority/normal` | `user/review`                     | —                     | Daily codebase innovation & maintenance                                                                 |
+| `#13872` | `priority/normal` | `status/in-progress`              | —                     | AUDIT-7 Lane 1 — PR-SWEEP tracking (open PRs, 4 repos)                                                  |
+| `#13919` | `priority/normal` | `status:in-review`                | —                     | Repo sweep 2026-11-23: leftovers holding unlanded or unjudged state                                     |
 
 ### 5. Repo Audits, PR Clearance & Cross-Cutting Governance (15 open)
 
-| Issue | Priority | Status / Queue | Native Blocking State | Title |
-|---|---|---|---|---|
-| `#7297` | `priority/low` | `status/needs-triage` | — | Unowned PR batch from branch disposition (2026-11-07) |
-| `#12238` | `priority/normal` | — | — | plan: results first — priorities and order of work (2026-11-21) |
-| `#13507` | `priority/normal` | `status/in-progress` | — | Code rename: replace identifier-bound person-name identifiers with role terms |
-| `#13871` | `priority/normal` | `status/in-progress` | — | Audit programme: seven-lane review of PRs, issues and designs (2026-11-23) |
-| `#13874` | `priority/low` | `status:in-review` | — | Stray work audit: PRs and issues not tied to a design or roadmap item |
-| `#13879` | `priority/low` | `queue/queued`, `status:in-review` | — | AUDIT-7 Lane 4 — MERGED-PR-AUDIT: merged PRs since 2026-10-23 vs their spawning issues |
-| `#13938` | `priority/high` | `status/in-progress` | — | [audit7] #3805 Phase 3 remainder: lease-handoff acceptance items not in PR #10641 |
-| `#13962` | `priority/normal` | — | — | LLM plans disagreement register (PM book programme #13900) |
-| `#14166` | `priority/high` | `status/in-progress`, `user/review` | — | Open-PR clearance programme 2026-11-24: every open PR merged, fixed+merged, or tasked |
-| `#14199` | `priority/normal` | `status/blocked` | — | Complete PR #12510: bridge deployment gates |
-| `#14200` | `priority/normal` | `status/blocked` | — | Complete PR #12547: pin image digests and pass parity |
-| `#14201` | `priority/normal` | `queue/queued`, `status/blocked` | — | Complete PR #12553: resolve the branch-policy evidence gap |
-| `#14202` | `priority/normal` | `status/blocked` | — | Complete PR #12576: resolve the image metadata/attestation blocker |
-| `#14863` | `priority/high` | `queue/parked`, `status/parked` | — | audit: open-issue graph hygiene — blockers, children, labels, splits |
-| `#16842` | `priority/high` | — | — | Owner asks: what's most important work that was started but dropped never finished |
+| Issue    | Priority          | Status / Queue                      | Native Blocking State | Title                                                                                  |
+| -------- | ----------------- | ----------------------------------- | --------------------- | -------------------------------------------------------------------------------------- |
+| `#7297`  | `priority/low`    | `status/needs-triage`               | —                     | Unowned PR batch from branch disposition (2026-11-07)                                  |
+| `#12238` | `priority/normal` | —                                   | —                     | plan: results first — priorities and order of work (2026-11-21)                        |
+| `#13507` | `priority/normal` | `status/in-progress`                | —                     | Code rename: replace identifier-bound person-name identifiers with role terms          |
+| `#13871` | `priority/normal` | `status/in-progress`                | —                     | Audit programme: seven-lane review of PRs, issues and designs (2026-11-23)             |
+| `#13874` | `priority/low`    | `status:in-review`                  | —                     | Stray work audit: PRs and issues not tied to a design or roadmap item                  |
+| `#13879` | `priority/low`    | `queue/queued`, `status:in-review`  | —                     | AUDIT-7 Lane 4 — MERGED-PR-AUDIT: merged PRs since 2026-10-23 vs their spawning issues |
+| `#13938` | `priority/high`   | `status/in-progress`                | —                     | [audit7] #3805 Phase 3 remainder: lease-handoff acceptance items not in PR #10641      |
+| `#13962` | `priority/normal` | —                                   | —                     | LLM plans disagreement register (PM book programme #13900)                             |
+| `#14166` | `priority/high`   | `status/in-progress`, `user/review` | —                     | Open-PR clearance programme 2026-11-24: every open PR merged, fixed+merged, or tasked  |
+| `#14199` | `priority/normal` | `status/blocked`                    | —                     | Complete PR #12510: bridge deployment gates                                            |
+| `#14200` | `priority/normal` | `status/blocked`                    | —                     | Complete PR #12547: pin image digests and pass parity                                  |
+| `#14201` | `priority/normal` | `queue/queued`, `status/blocked`    | —                     | Complete PR #12553: resolve the branch-policy evidence gap                             |
+| `#14202` | `priority/normal` | `status/blocked`                    | —                     | Complete PR #12576: resolve the image metadata/attestation blocker                     |
+| `#14863` | `priority/high`   | `queue/parked`, `status/parked`     | —                     | audit: open-issue graph hygiene — blockers, children, labels, splits                   |
+| `#16842` | `priority/high`   | —                                   | —                     | Owner asks: what's most important work that was started but dropped never finished     |
 
 ### 6. Nix, Laptop & Local Host Operations (9 open)
 
-| Issue | Priority | Status / Queue | Native Blocking State | Title |
-|---|---|---|---|---|
-| `#1687` | `priority/high` | `queue/queued`, `user/escalated` | — | power-guard: gate UPower's critical-power hybrid-sleep behind a sustained-reading confirmation (laptop slept 2h40m on a glitched battery reading, 2026-10-28) |
-| `#4167` | `priority/low` | `queue/parked`, `status/parked` | — | chore(deps): remove the awscli botocore/s3transfer pins once nixpkgs' awscli pairing is consistent again |
-| `#5447` | `priority/low` | `queue/parked`, `status/parked`, `status/waiting-dependency` | — | chore(deps): remove the nixpkgs-25 regex-pcre pkg-config/pcre override once stock regex-pcre builds at the channel rev |
-| `#9521` | `priority/normal` | `status/in-progress`, `user/review` | — | Nix cache as the content store: derivations + flakes per item (design program) |
-| `#10503` | `priority/normal` | `queue/parked`, `status/parked` | — | Daily flake sync & config optimization |
-| `#10724` | `priority/normal` | `queue/parked`, `status/parked` | — | laptop keyring stays locked after daemon restart — Secret Service consumers (agy) blocked until manual unlock |
-| `#12448` | `priority/normal` | — | — | [dezren39/darwin-nix#2047] main-broken: dezren39/darwin-nix flake packages build @f196d33 — nix build (aarch64-darwin) cai-claude-apim-proxy |
-| `#13404` | `priority/low` | `queue/queued`, `status:in-review` | — | Self-hosted Desktop Commander MCP endpoint (OAuth 2.1 front door, laptop bridge) |
-| `#16568` | `priority/normal` | `status/in-progress` | — | Daily flake sync & config optimization |
+| Issue    | Priority          | Status / Queue                                               | Native Blocking State | Title                                                                                                                                                         |
+| -------- | ----------------- | ------------------------------------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `#1687`  | `priority/high`   | `queue/queued`, `user/escalated`                             | —                     | power-guard: gate UPower's critical-power hybrid-sleep behind a sustained-reading confirmation (laptop slept 2h40m on a glitched battery reading, 2026-10-28) |
+| `#4167`  | `priority/low`    | `queue/parked`, `status/parked`                              | —                     | chore(deps): remove the awscli botocore/s3transfer pins once nixpkgs' awscli pairing is consistent again                                                      |
+| `#5447`  | `priority/low`    | `queue/parked`, `status/parked`, `status/waiting-dependency` | —                     | chore(deps): remove the nixpkgs-25 regex-pcre pkg-config/pcre override once stock regex-pcre builds at the channel rev                                        |
+| `#9521`  | `priority/normal` | `status/in-progress`, `user/review`                          | —                     | Nix cache as the content store: derivations + flakes per item (design program)                                                                                |
+| `#10503` | `priority/normal` | `queue/parked`, `status/parked`                              | —                     | Daily flake sync & config optimization                                                                                                                        |
+| `#10724` | `priority/normal` | `queue/parked`, `status/parked`                              | —                     | laptop keyring stays locked after daemon restart — Secret Service consumers (agy) blocked until manual unlock                                                 |
+| `#12448` | `priority/normal` | —                                                            | —                     | [dezren39/darwin-nix#2047] main-broken: dezren39/darwin-nix flake packages build @f196d33 — nix build (aarch64-darwin) cai-claude-apim-proxy                  |
+| `#13404` | `priority/low`    | `queue/queued`, `status:in-review`                           | —                     | Self-hosted Desktop Commander MCP endpoint (OAuth 2.1 front door, laptop bridge)                                                                              |
+| `#16568` | `priority/normal` | `status/in-progress`                                         | —                     | Daily flake sync & config optimization                                                                                                                        |
 
 ### 7. Secrets Plane, Broker TLS & Cross-Cutting Design Register (8 open)
 
-| Issue | Priority | Status / Queue | Native Blocking State | Title |
-|---|---|---|---|---|
-| `#13948` | `priority/high` | `status:in-review` | blocks: #13950 | design: secrets plane — delta refresh, broker peer sync, dual-store puts |
-| `#14403` | `priority/normal` | `status/blocked` | blockedBy: #9155,#13685; staleClosed: #14400; blocks: #14404 | broker-tls BT-5: secrets broker Phase 1 — TLS server auth on the off-host leg, self-independent renewal (M4) |
-| `#14404` | `priority/normal` | `queue/blocked`, `status/blocked` | blockedBy: #14403; blocks: #14405 | broker-tls BT-6: Phase 2 across brokers — optional client certs, identity logging, cert-token pairing census |
-| `#14405` | `priority/normal` | `queue/blocked`, `status/blocked` | blockedBy: #14404 | broker-tls BT-7: Phase 3 across brokers — required client certs on TCP legs, failure-matrix tests, rollback drill |
-| `#16958` | `priority/high` | `status/needs-triage` | blockedBy: #16762 | dispatch probe: dispatch.security.cab public path DOWN |
-| `#17140` | `priority/high` | — | — | Secrets plane: wire 1Password in as a backup resolution path + provision it on every seat from the beginning |
-| `#17141` | `priority/high` | — | — | Secrets plane: build the Cloudflare secrets tier and order both chains local → Cloudflare → laptop |
-| `#17142` | `priority/high` | — | — | Secrets plane: multi-source check-and-sync — reconcile runs from multiple seats/sources, not only the laptop |
+| Issue    | Priority          | Status / Queue                    | Native Blocking State                                        | Title                                                                                                             |
+| -------- | ----------------- | --------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `#13948` | `priority/high`   | `status:in-review`                | blocks: #13950                                               | design: secrets plane — delta refresh, broker peer sync, dual-store puts                                          |
+| `#14403` | `priority/normal` | `status/blocked`                  | blockedBy: #9155,#13685; staleClosed: #14400; blocks: #14404 | broker-tls BT-5: secrets broker Phase 1 — TLS server auth on the off-host leg, self-independent renewal (M4)      |
+| `#14404` | `priority/normal` | `queue/blocked`, `status/blocked` | blockedBy: #14403; blocks: #14405                            | broker-tls BT-6: Phase 2 across brokers — optional client certs, identity logging, cert-token pairing census      |
+| `#14405` | `priority/normal` | `queue/blocked`, `status/blocked` | blockedBy: #14404                                            | broker-tls BT-7: Phase 3 across brokers — required client certs on TCP legs, failure-matrix tests, rollback drill |
+| `#16958` | `priority/high`   | `status/needs-triage`             | blockedBy: #16762                                            | dispatch probe: dispatch.security.cab public path DOWN                                                            |
+| `#17140` | `priority/high`   | —                                 | —                                                            | Secrets plane: wire 1Password in as a backup resolution path + provision it on every seat from the beginning      |
+| `#17141` | `priority/high`   | —                                 | —                                                            | Secrets plane: build the Cloudflare secrets tier and order both chains local → Cloudflare → laptop                |
+| `#17142` | `priority/high`   | —                                 | —                                                            | Secrets plane: multi-source check-and-sync — reconcile runs from multiple seats/sources, not only the laptop      |
 
 ### 8. Platform Transports, Providers, Quota & General Infra (13 open)
 
-| Issue | Priority | Status / Queue | Native Blocking State | Title |
-|---|---|---|---|---|
-| `#3150` | `priority/normal` | `status/parked` | — | investigate(routing): uncensored fallback lane (Sable) for content-policy rejections — long-term topic |
-| `#7011` | `priority/normal` | `queue/parked`, `status/parked` | — | investigate: CPU/memory load over time + parallelism sweet spot on the sandbox VM |
-| `#8976` | `priority/high` | `status/needs-triage` | — | epic: main-broken — main-branch CI failure reports |
-| `#11020` | `priority/normal` | `queue/blocked`, `status/blocked` | — | quota-recorder: units still vanish mid-boot — #6148 restore block only heals at init, switch activations wipe the /etc copies with no mid-boot restore |
-| `#13677` | `priority/normal` | `status:in-review` | — | Wire the untapped free providers: commandcode flip, SambaNova, Kilo, LongCat, NVIDIA completion, OpenAI data-sharing, EXAONE rotation, free-first pass |
-| `#13910` | `priority/low` | `status/needs-info` | — | Lab: aggregate AliExpress purchase history into a hardware inventory |
-| `#13920` | `priority/normal` | `status/blocked` | — | Lab: switches — complete the inventory, then integrate and rack |
-| `#13926` | `priority/normal` | — | — | epic: Multi-transport reach — any protocol as a carrier |
-| `#13929` | `priority/normal` | `status/triaged` | — | design: transport adapter contract — declarations, levels, asymmetric routing (multi-transport head) |
-| `#13984` | `priority/normal` | `status/needs-review` | — | OpenClaw: Slack + WhatsApp channels and heartbeat delivery still unverified (remainder of #1029, bot-closed by #9423) |
-| `#14524` | `priority/low` | `queue/parked` | — | 9378 after-measure (2026-12-10): before/after burn-by-hour for the time-of-day window switch |
-| `#16762` | `priority/high` | `status/needs-triage` | blocks: #16904,#14060,#16958 | Queue transport incident: repo-queue broker unreachable since 2026-11-29T12:15:42Z |
-| `#16913` | `priority/high` | `status/needs-triage` | — | Antigravity ACP door: upstream refuses generation — AI credits balance too low |
+| Issue    | Priority          | Status / Queue                    | Native Blocking State        | Title                                                                                                                                                  |
+| -------- | ----------------- | --------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `#3150`  | `priority/normal` | `status/parked`                   | —                            | investigate(routing): uncensored fallback lane (Sable) for content-policy rejections — long-term topic                                                 |
+| `#7011`  | `priority/normal` | `queue/parked`, `status/parked`   | —                            | investigate: CPU/memory load over time + parallelism sweet spot on the sandbox VM                                                                      |
+| `#8976`  | `priority/high`   | `status/needs-triage`             | —                            | epic: main-broken — main-branch CI failure reports                                                                                                     |
+| `#11020` | `priority/normal` | `queue/blocked`, `status/blocked` | —                            | quota-recorder: units still vanish mid-boot — #6148 restore block only heals at init, switch activations wipe the /etc copies with no mid-boot restore |
+| `#13677` | `priority/normal` | `status:in-review`                | —                            | Wire the untapped free providers: commandcode flip, SambaNova, Kilo, LongCat, NVIDIA completion, OpenAI data-sharing, EXAONE rotation, free-first pass |
+| `#13910` | `priority/low`    | `status/needs-info`               | —                            | Lab: aggregate AliExpress purchase history into a hardware inventory                                                                                   |
+| `#13920` | `priority/normal` | `status/blocked`                  | —                            | Lab: switches — complete the inventory, then integrate and rack                                                                                        |
+| `#13926` | `priority/normal` | —                                 | —                            | epic: Multi-transport reach — any protocol as a carrier                                                                                                |
+| `#13929` | `priority/normal` | `status/triaged`                  | —                            | design: transport adapter contract — declarations, levels, asymmetric routing (multi-transport head)                                                   |
+| `#13984` | `priority/normal` | `status/needs-review`             | —                            | OpenClaw: Slack + WhatsApp channels and heartbeat delivery still unverified (remainder of #1029, bot-closed by #9423)                                  |
+| `#14524` | `priority/low`    | `queue/parked`                    | —                            | 9378 after-measure (2026-12-10): before/after burn-by-hour for the time-of-day window switch                                                           |
+| `#16762` | `priority/high`   | `status/needs-triage`             | blocks: #16904,#14060,#16958 | Queue transport incident: repo-queue broker unreachable since 2026-11-29T12:15:42Z                                                                     |
+| `#16913` | `priority/high`   | `status/needs-triage`             | —                            | Antigravity ACP door: upstream refuses generation — AI credits balance too low                                                                         |

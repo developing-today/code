@@ -29,6 +29,7 @@ import {
   parseJurisdiction,
   type BlobsEnv,
   type Jurisdiction,
+  type R2BucketLike,
 } from "./routing.ts";
 import { issueNonce, verifyProof, type AuthContext } from "./bridge-auth.ts";
 import { BRIDGE_SCHEMA, BridgeStore, DEFAULT_WAITING_LIMITS, type WaitingLimits } from "./bridge-store.ts";
@@ -132,6 +133,29 @@ export const HDR_CSE = "x-hosted-client-side-encryption";
  * and identical ciphertext uploaded by two users is two objects. */
 export function blobObjectKey(bindingId: string, hash: string, clientSideEncryption: boolean): string {
   return clientSideEncryption ? `cse/${bindingId}/${hash}` : hash;
+}
+
+/** The outcome of reading one stored blob back against what its
+ * reference row says it is. */
+export type StoredBlobCheck = { ok: true; bytes: Uint8Array } | { ok: false; problem: "missing" | "corrupt" };
+
+/** Read one stored blob and check it against its content address
+ * (the sha256 of the stored bytes, as the upload route computes it)
+ * and its recorded size (#5523; design #2283 runbook steps 3-4: an
+ * existing key is not proof of the right bytes). */
+export async function checkStoredBlob(
+  bucket: R2BucketLike,
+  key: string,
+  hash: string,
+  size: number,
+): Promise<StoredBlobCheck> {
+  const object = await bucket.get(key);
+  if (!object) return { ok: false, problem: "missing" };
+  const bytes = new Uint8Array(await new Response(object.body).arrayBuffer());
+  if (bytes.byteLength !== size) return { ok: false, problem: "corrupt" };
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const actual = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return actual === hash ? { ok: true, bytes } : { ok: false, problem: "corrupt" };
 }
 
 interface SqlStorage {
@@ -818,21 +842,33 @@ export class UserDO {
       // Blob bytes are copied by the coordinator; the target serves
       // only once every reference it holds can be read here.
       const bucket = blobsBindingFor(this.env, identity.jurisdiction as Jurisdiction);
-      const hashes = this.state.storage.sql
-        .exec("SELECT hash FROM blobs ORDER BY hash")
+      // Each reference is read back and checked against its hash
+      // and size, not just its key (#5523): a key that exists with
+      // the wrong bytes must not activate.
+      const refs = this.state.storage.sql
+        .exec("SELECT hash, size FROM blobs ORDER BY hash")
         .toArray()
-        .map((r) => String(r.hash));
+        .map((r) => ({ hash: String(r.hash), size: Number(r.size) }));
       let missing = 0;
-      for (const hash of hashes) {
-        if ((await bucket.head(blobObjectKey(identity.bindingId, hash, identity.clientSideEncryption))) === null) {
-          missing++;
-        }
+      let corrupt = 0;
+      for (const ref of refs) {
+        const key = blobObjectKey(identity.bindingId, ref.hash, identity.clientSideEncryption);
+        const check = await checkStoredBlob(bucket, key, ref.hash, ref.size);
+        if (!check.ok && check.problem === "missing") missing++;
+        if (!check.ok && check.problem === "corrupt") corrupt++;
       }
       if (missing > 0) {
         throw new FailClosed(
           409,
           "target_blobs_missing",
           `${missing} referenced blobs are not in this jurisdiction's bucket yet`,
+        );
+      }
+      if (corrupt > 0) {
+        throw new FailClosed(
+          409,
+          "target_blobs_unverified",
+          `${corrupt} referenced blobs in this jurisdiction's bucket do not match their hash or size`,
         );
       }
       const now = await snapshotDigest(

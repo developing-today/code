@@ -444,6 +444,29 @@ export class TenantOpsDO {
 
   // -- §4 steps ------------------------------------------------------
 
+  /** The jurisdiction a tenant request records (#5523, design
+   * #2283 §2: never from the caller). The front door reaches this
+   * object only through the jurisdiction-restricted stub, so the
+   * object's own runtime jurisdiction IS the routed one and wins:
+   * a body that names another is refused, and a body that names
+   * none takes the routed value. Only where the runtime reports no
+   * jurisdiction (local workerd, the test harness) does the body's
+   * value stand, still through the closed vocabulary. */
+  private requestJurisdiction(body: { jurisdiction?: unknown }): Jurisdiction {
+    const claimed = typeof body.jurisdiction === "string" ? body.jurisdiction : null;
+    const runtime = this.state.id.jurisdiction;
+    if (runtime === undefined || runtime === "") return parseJurisdiction(claimed);
+    const routed = parseJurisdiction(runtime);
+    if (claimed !== null && claimed !== routed) {
+      throw new FailClosed(
+        403,
+        "jurisdiction_mismatch",
+        "the requested jurisdiction differs from the jurisdiction this tenant is routed to; failing closed",
+      );
+    }
+    return routed;
+  }
+
   /** Steps 1–3 (signup + binding ceremony are upstream; this is
    * the tenant request they enable): record the row `requested`
    * with its intent, then validate. A tenant whose account is not
@@ -459,7 +482,7 @@ export class TenantOpsDO {
     const existing = this.row();
     if (existing !== null) return json(rowView(existing));
 
-    const jurisdiction = parseJurisdiction(typeof body.jurisdiction === "string" ? body.jurisdiction : null);
+    const jurisdiction = this.requestJurisdiction(body);
     const participantKind = body.participantKind ?? "user_hosted";
     if (!(PARTICIPANT_KINDS as readonly unknown[]).includes(participantKind)) {
       throw new FailClosed(400, "invalid_body", `participantKind must be one of ${PARTICIPANT_KINDS.join(" | ")}`);

@@ -65,8 +65,14 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
 
 ## Operations
 
-- Deploy the Worker: `worker/deploy.sh` (token from the vault by
-  name, via `pkgs/cf/wrangler-authed.py`). `--dry-run` validates.
+- Worker code deploys automatically from main when
+  `infra/github-backup/rehost/worker/` changes. The wrapper calls the
+  shared Cloudflare versions workflow, which stages at 0%, checks that
+  `/version` reports the merge SHA, and records the commit. Roll back by
+  dispatching `cf-worker-versions-release.yml` from main with
+  `worker=fleet-git-rehost`, `operation=rollback`, and the version id.
+- `worker/deploy.sh --dry-run` is available for local configuration
+  validation; direct production deploys from that script are disabled.
 - Publish once by hand (laptop, credentials via the wrapper):
   `systemd/run-rehost.sh`, or one repo:
   `python3 ../bin/rehost_publish.py --repo developing-today/fleet`.

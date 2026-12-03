@@ -39,6 +39,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fleet_secrets::{Resolver, SecretError, SecretSource, SecretValue};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 struct State {
     secrets_url: String,
@@ -1729,6 +1730,47 @@ fn token_matches(provided: Option<&str>, expected: &str) -> bool {
     provided.map(|v| v == expected).unwrap_or(false)
 }
 
+fn hex_identity(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn sha256_identity(bytes: &[u8]) -> String {
+    hex_identity(&Sha256::digest(bytes))
+}
+
+fn phase2_pairing_log_line(
+    request: &crate::uds_http::HttpRequest,
+    enabled: bool,
+    precheck: &str,
+) -> Option<String> {
+    let path = request.target.split('?').next().unwrap_or("");
+    if !enabled
+        || request.transport.kind != crate::uds_http::RequestTransportKind::TcpTls
+        || (request.method == "GET" && path == "/healthz")
+    {
+        return None;
+    }
+    let cert_identity = request
+        .transport
+        .client_cert_fingerprint
+        .as_ref()
+        .map(|fingerprint| hex_identity(fingerprint))
+        .unwrap_or_else(|| "none".to_string());
+    let token_identity = request
+        .header("X-Agent-Token")
+        .map(|token| sha256_identity(token.as_bytes()))
+        .unwrap_or_else(|| "missing".to_string());
+    Some(format!(
+        "BT-6 client identity pairing cert_sha256={cert_identity} token_sha256={token_identity} precheck={precheck}"
+    ))
+}
+
+fn log_phase2_pairing(request: &crate::uds_http::HttpRequest, enabled: bool, precheck: &str) {
+    if let Some(line) = phase2_pairing_log_line(request, enabled, precheck) {
+        let _ = crate::log::info("queue-broker", &line);
+    }
+}
+
 /// Pre-body gate for the broker transports (#6515, PR #6514 thread
 /// 4492609604). Oracle: an unauthorized or oversized request is
 /// refused from its headers alone, before a single body byte is
@@ -2091,18 +2133,37 @@ pub fn run() -> i32 {
              still accepted on the same port and logged",
         );
     }
+    if broker_tls
+        .as_ref()
+        .is_some_and(|server| server.client_auth_optional())
+    {
+        crate::log::info(
+            "queue-broker",
+            "BT-6 optional broker-client verification is enabled; bearer-token authorization remains required",
+        );
+    }
 
     let pre_token = token.clone();
+    let phase2_pairing_enabled = broker_tls
+        .as_ref()
+        .is_some_and(|server| server.client_auth_optional());
     let precheck = move |head: &crate::uds_http::HttpRequest| {
-        pre_body_refusal(
+        let refusal = pre_body_refusal(
             &head.method,
             &head.target,
             head.header("X-Agent-Token"),
             &pre_token,
             head.header("Content-Length")
                 .and_then(|v| v.parse::<u64>().ok()),
-        )
-        .map(|(status, value)| {
+        );
+        let outcome = match refusal.as_ref().map(|(status, _)| *status) {
+            None => "passed",
+            Some(401) => "unauthorized",
+            Some(413) => "oversized",
+            Some(_) => "refused",
+        };
+        log_phase2_pairing(head, phase2_pairing_enabled, outcome);
+        refusal.map(|(status, value)| {
             (
                 status,
                 serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
@@ -2146,6 +2207,51 @@ mod tests {
             coord_sweep_running: Mutex::new(false),
             live_overlay: Mutex::new(crate::live_overlay::LiveOverlay::new()),
         }
+    }
+
+    #[test]
+    fn bt6_pairing_log_correlates_certificate_and_token_without_logging_tokens() {
+        // Oracle: TLS pairing telemetry contains stable SHA-256 identities
+        // for both the verified certificate and presented token, never the
+        // raw token; plaintext and UDS do not claim a certificate identity.
+        let token = "service-token-never-log";
+        let fingerprint = [0x5au8; 32];
+        let request = crate::uds_http::HttpRequest {
+            method: "POST".into(),
+            target: "/test".into(),
+            headers: vec![("X-Agent-Token".into(), token.into())],
+            body: vec![],
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::TcpTls,
+                peer_ip: Some("127.0.0.1".parse().unwrap()),
+                client_cert_fingerprint: Some(fingerprint),
+            },
+        };
+        let line = phase2_pairing_log_line(&request, true, "passed").unwrap();
+        assert!(line.contains(&hex_identity(&fingerprint)));
+        assert!(line.contains(&sha256_identity(token.as_bytes())));
+        assert!(line.contains("precheck=passed"));
+        assert!(!line.contains(token));
+        assert_eq!(phase2_pairing_log_line(&request, false, "passed"), None);
+
+        let health = crate::uds_http::HttpRequest {
+            method: "GET".into(),
+            target: "/healthz".into(),
+            headers: request.headers.clone(),
+            body: request.body.clone(),
+            transport: request.transport,
+        };
+        assert_eq!(phase2_pairing_log_line(&health, true, "passed"), None);
+
+        let plaintext = crate::uds_http::HttpRequest {
+            transport: crate::uds_http::RequestTransport {
+                kind: crate::uds_http::RequestTransportKind::TcpPlain,
+                peer_ip: None,
+                client_cert_fingerprint: None,
+            },
+            ..request
+        };
+        assert_eq!(phase2_pairing_log_line(&plaintext, true, "passed"), None);
     }
 
     // Oracle (#14716 acceptance, criterion 1): the overlay is
@@ -2287,6 +2393,7 @@ mod tests {
             let transport = crate::uds_http::RequestTransport {
                 kind,
                 peer_ip: has_peer.then_some(client_ip),
+                client_cert_fingerprint: None,
             };
             let mut headers = has_header
                 .then(|| {
@@ -2354,6 +2461,7 @@ mod tests {
                 transport: crate::uds_http::RequestTransport {
                     kind,
                     peer_ip: Some(client_ip),
+                    client_cert_fingerprint: None,
                 },
             }
         };
@@ -2427,6 +2535,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::TcpPlain,
                 peer_ip: Some(client_ip),
+                client_cert_fingerprint: None,
             },
         };
 
@@ -2681,6 +2790,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);
@@ -2719,6 +2829,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);
@@ -2746,6 +2857,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);
@@ -2845,6 +2957,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);
@@ -2941,6 +3054,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);
@@ -3017,6 +3131,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
 
@@ -3054,6 +3169,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);
@@ -3153,6 +3269,7 @@ mod tests {
             transport: crate::uds_http::RequestTransport {
                 kind: crate::uds_http::RequestTransportKind::Uds,
                 peer_ip: None,
+                client_cert_fingerprint: None,
             },
         };
         let (status, body) = handle_request(&state, "token", &request);

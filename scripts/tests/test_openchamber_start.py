@@ -55,9 +55,7 @@ class OpenchamberStartArgContractTests(unittest.TestCase):
         # (openchamber#766); point it at a fixture via the
         # OPENCHAMBER_OPENCODE_STATE override so the valid-argument
         # contract is exercised without a live laptop state file.
-        with tempfile.NamedTemporaryFile(
-            "w", suffix=".json", delete=False
-        ) as sf:
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as sf:
             sf.write('{"password": "fixture-password"}\n')
             state_path = sf.name
         try:

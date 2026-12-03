@@ -332,10 +332,13 @@ export function buildLifecycleEvidence(input: WorkProjectionInput): LifecycleEvi
     ];
   });
 
-  const remote: Read<RemoteRead> = sourcedRead(input.github_state, now, (v): RemoteRead =>
-    v === "merged"
-      ? { issue_state: null, prs: [{ locator: input.work.work_id, state: "merged", draft: false }], follow_ups: [] }
-      : { issue_state: v, prs: [], follow_ups: [] },
+  const remote: Read<RemoteRead> = sourcedRead(
+    input.github_state,
+    now,
+    (v): RemoteRead =>
+      v === "merged"
+        ? { issue_state: null, prs: [{ locator: input.work.work_id, state: "merged", draft: false }], follow_ups: [] }
+        : { issue_state: v, prs: [], follow_ups: [] },
   );
 
   return {

@@ -132,15 +132,21 @@ in
   # proxy-supervisor era). The commandcode-proxy and agy-proxy units
   # themselves are gone — commandcode in the 2026-11-06 proxy-infra
   # decommission, agy on 2026-10-30 — so their After entries below
-  # are gone too. Only mcpx and the embedding server are Wanted.
+  # are gone too. Only mcpx is Wanted; the embedding server is
+  # Required (see the gateway unit below).
   # Stable local embedding endpoint for memory-lancedb (#1300 phase 1):
   # a dedicated llama-server on a FIXED loopback port, reusing the
   # llama.cpp build and the Qwen3-Embedding-0.6B GGUF that OpenCode's
   # messaging embeddings already keep in ~/.cache/opencode (OpenCode's
   # own per-process embedding servers use dynamic ports, which a static
   # gateway config cannot point at). If that cache is ever cleared, the
-  # ConditionPathExists below fails this unit loudly instead of the
-  # gateway silently losing vector recall.
+  # ConditionPathExists below makes systemd SKIP this unit — silently:
+  # an unmet condition is not a failure, the unit simply never starts
+  # (#18289). The loud failure lives on the gateway side: the gateway
+  # Requires this unit, and its ExecStartPre embedding gate refuses to
+  # start the gateway while the model file is missing or the embedding
+  # endpoint is dead, so a loss of vector recall surfaces as a failed
+  # gateway unit instead of passing unnoticed.
   systemd.user.services.openclaw-embedding = {
     Unit = {
       Description = "Local embedding server for OpenClaw memory (llama.cpp)";
@@ -164,8 +170,20 @@ in
         "opencode.service"
       ];
       Wants = [
-        "openclaw-embedding.service"
         "mcpx.service"
+      ];
+      # #18289: the embedding server is a hard dependency, not a
+      # want: memory-lancedb points at its fixed loopback endpoint,
+      # so a gateway running without it has silently lost vector
+      # recall. Requires pulls the unit in; the ExecStartPre
+      # embedding gate below is what makes its absence LOUD (a
+      # condition-skipped required unit does not by itself fail the
+      # gateway, so the gate checks the model file and the endpoint
+      # and fails the gateway start when either is missing).
+      # Guarded by .github/scripts/check-openclaw-unit-wants.sh
+      # (#18289): dropping the Requires or the gate fails CI.
+      Requires = [
+        "openclaw-embedding.service"
       ];
       # The 2026-11-04 death: a restart raced the OpenCode server's
       # service record, ExecStartPre failed five times inside the
@@ -244,6 +262,32 @@ in
             exit 1
           fi
           printf 'Basic %s' "$(printf 'opencode:%s' "$PW" | ${pkgs.coreutils}/bin/base64 -w0)" > "$HOME/.local/state/openclaw/opencode-server-auth"
+          # openclaw-embedding-gate (#18289): never start healthy
+          # against a dead embedding endpoint. The embedding unit is
+          # condition-skipped (silently) when the GGUF cache file is
+          # gone, and memory-lancedb points at the fixed endpoint
+          # regardless — so check both, loudly: a missing model file
+          # fails this start at once, and an endpoint that never
+          # answers fails it after the wait. Either way the gateway
+          # unit lands in a failed state with this message in the
+          # journal instead of running without vector recall.
+          model="$HOME/.cache/opencode/models/Qwen3-Embedding-0.6B-Q8_0.gguf"
+          if [ ! -f "$model" ]; then
+            echo "openclaw-embedding-gate: $model is missing — the embedding server cannot run; refusing to start the gateway without vector recall (restore the OpenCode model cache)" >&2
+            exit 1
+          fi
+          healthy=""
+          for attempt in $(seq 1 90); do
+            if ${pkgs.curl}/bin/curl -fsS -o /dev/null "http://127.0.0.1:${toString embeddingPort}/health" 2>/dev/null; then
+              healthy=1
+              break
+            fi
+            sleep 2
+          done
+          if [ -z "$healthy" ]; then
+            echo "openclaw-embedding-gate: embedding endpoint http://127.0.0.1:${toString embeddingPort}/health never became healthy — refusing to start the gateway against a dead embedding server" >&2
+            exit 1
+          fi
         ''
       );
     };

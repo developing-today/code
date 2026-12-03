@@ -24,6 +24,8 @@
 # file operation. All configuration arrives by environment:
 #   WORKER             (required) workers.json entry name to update
 #   DEPLOYED_COMMIT    (required) full commit SHA the release deployed
+#   WORKFLOW           (default cf-worker-versions-release.yml) workflow
+#                      that deployed this Worker (a file name, not a path)
 #   WORKERS_JSON       (default pm-stack/platform/workers.json)
 #   REMOTE             (default origin)
 #   TARGET_BRANCH      (default main)
@@ -48,6 +50,7 @@ fi
 
 WORKER="${WORKER:-}"
 DEPLOYED_COMMIT="${DEPLOYED_COMMIT:-}"
+WORKFLOW="${WORKFLOW:-cf-worker-versions-release.yml}"
 WORKERS_JSON="${WORKERS_JSON:-pm-stack/platform/workers.json}"
 REMOTE="${REMOTE:-origin}"
 TARGET_BRANCH="${TARGET_BRANCH:-main}"
@@ -61,6 +64,11 @@ if [ -z "$WORKER" ]; then
 fi
 if ! [[ $DEPLOYED_COMMIT =~ ^[0-9a-f]{7,64}$ ]]; then
   echo "record-worker-deploy: DEPLOYED_COMMIT must be a hex commit SHA (got '${DEPLOYED_COMMIT}')" >&2
+  usage
+  exit 2
+fi
+if ! [[ $WORKFLOW =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml$ ]]; then
+  echo "record-worker-deploy: WORKFLOW must be a workflow file name (got '${WORKFLOW}')" >&2
   usage
   exit 2
 fi
@@ -79,7 +87,7 @@ fi
 # workflow ran inline before #15041. Idempotent — re-applying it onto a
 # newer workers.json sets the same three fields for this Worker.
 write_record() {
-  WORKER="$WORKER" DEPLOYED_COMMIT="$DEPLOYED_COMMIT" WORKERS_JSON="$WORKERS_JSON" \
+  WORKER="$WORKER" DEPLOYED_COMMIT="$DEPLOYED_COMMIT" WORKFLOW="$WORKFLOW" WORKERS_JSON="$WORKERS_JSON" \
     python3 - <<'PY'
 import json, os
 path = os.environ["WORKERS_JSON"]
@@ -88,7 +96,7 @@ with open(path) as fh:
 for entry in data["workers"]:
     if entry["name"] == os.environ["WORKER"]:
         entry["deploy"] = "actions"
-        entry["workflow"] = "cf-worker-versions-release.yml"
+        entry["workflow"] = os.environ["WORKFLOW"]
         entry["lastDeployedCommit"] = os.environ["DEPLOYED_COMMIT"]
         break
 else:

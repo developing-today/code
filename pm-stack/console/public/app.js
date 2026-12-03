@@ -3136,6 +3136,63 @@ export function heldWaitsSaid(waits) {
   return typeof waits === "string" && Object.hasOwn(said, waits) ? said[waits] : "";
 }
 
+/** The enrollment code last minted on this screen, while it lasts
+ * (#13492): kept apart from the drawing, which is redone as machines
+ * report, so the code stays in view until it is used or runs out. */
+let enrollMinted = null;
+
+/** What the Machines screen says of a minted enrollment code: the code,
+ * the minutes it has left (at least one), and the settings to start the
+ * second machine's console with. Null when there is none, or it ran out. */
+export function enrollSaid(minted, origin, now = Date.now()) {
+  if (!minted || typeof minted.code !== "string") return null;
+  const until = Date.parse(minted.expiresAt);
+  if (!Number.isFinite(until) || until <= now) return null;
+  return {
+    code: minted.code,
+    minutes: Math.max(1, Math.ceil((until - now) / 60_000)),
+    settings: `PM_CONSOLE_EDGE_URL=${origin} PM_CONSOLE_ENROLL_CODE=${minted.code}`,
+  };
+}
+
+/** Remove one machine: its key stops being taken (#13492). */
+async function removeMachine(machine, button) {
+  const sure = await ask({
+    title: `Remove ${machine.name || "this machine"}?`,
+    text: "Its reports are turned away from now, and nothing more is sent to it. What it reported stays until another machine reports the same. To have it back, enroll it again with a new code.",
+    okLabel: "Remove",
+    danger: true,
+  });
+  if (sure === null) return;
+  if (button) button.disabled = true;
+  try {
+    const res = await fetch(`${API}machines/${encodeURIComponent(machine.kid)}`, {
+      method: "DELETE",
+      headers: { "X-PM-Console": "1" },
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error((data && data.error) || `http ${res.status}`);
+    toast(`Removed ${machine.name || "the machine"}`);
+    draw();
+  } catch (error) {
+    toast(`Could not remove it: ${error.message}`, true);
+    if (button) button.disabled = false;
+  }
+}
+
+/** Mint a code for another machine to enroll its key with (#13492). */
+async function mintEnrollCode(button) {
+  if (button) button.disabled = true;
+  try {
+    const got = await api("machines/enroll-code", {});
+    enrollMinted = { code: got.code, expiresAt: got.expiresAt };
+    draw();
+  } catch (error) {
+    toast(`Could not make a code: ${error.message}`, true);
+    if (button) button.disabled = false;
+  }
+}
+
 /** Machines: the platform's own part, each machine that reports and
  * what only it can do, and what waits to be done. */
 async function viewMachines() {
@@ -3196,7 +3253,10 @@ async function viewMachines() {
       card(
         h("div", { class: "row" }, chip(s.reporting ? "reporting" : "away", s.reporting ? "good" : "warn")),
         h("h3", {}, s.name),
-        machine.kid ? h("p", { class: "meta" }, `Key ${machine.kid}`) : null,
+        machine.kid ? h("p", { class: "meta" }, `Key ${machine.kid}${machine.enrolled ? " · enrolled with a code" : ""}`) : null,
+        machine.kid && machine.enrolled && machine.seen === null
+          ? h("p", { class: "meta" }, "Enrolled, and has not reported yet.")
+          : null,
         ...held.filter((item) => machine.kid && item.forKid === machine.kid).map((item) =>
           h("p", { class: "meta" }, `Waiting here: ${Outbox.sayOf(item.kind, item.args)}`)),
         h("p", { class: "meta" }, [s.state, s.version ? `Running ${s.version}.` : "", s.otherCode].filter(Boolean).join(" ")),
@@ -3219,6 +3279,13 @@ async function viewMachines() {
                   ? h("details", {}, h("summary", {}, `Only it can do ${s.does.length} thing${s.does.length === 1 ? "" : "s"}`), h("ul", { class: "plain" }, s.does.map((what) => h("li", {}, what))))
                   : h("p", { class: "meta" }, "Nothing is left that only it can do."),
               ],
+        m.served === "edge" && machine.kid
+          ? h(
+              "div",
+              { class: "row end" },
+              h("button", { class: "small ghost", onclick: (e) => removeMachine(machine, e.target) }, "Remove"),
+            )
+          : null,
       ),
     );
   }
@@ -3235,6 +3302,12 @@ async function viewMachines() {
       ),
     );
   }
+  // A code is used once: when a machine joins the list after it was
+  // minted, it was used, and the way to mint another is shown again.
+  if (enrollMinted && enrollMinted.machines === undefined) enrollMinted.machines = m.machines.length;
+  else if (enrollMinted && m.machines.length > enrollMinted.machines) enrollMinted = null;
+  const minted = enrollSaid(enrollMinted, location.origin);
+  if (minted === null) enrollMinted = null;
   out.push(
     h("h2", {}, "More than one"),
     card(
@@ -3243,6 +3316,19 @@ async function viewMachines() {
         { class: "meta" },
         "Each enrolled machine reports under its own key. Actions go only to a machine that says it can do them. The tunnel machine can be asked directly; other machines take their waiting actions with their next report.",
       ),
+      m.served !== "edge"
+        ? h("p", { class: "meta" }, "Another machine is enrolled through Cloudflare: open the app at its Cloudflare address to add one.")
+        : minted === null
+          ? h(
+              "div",
+              { class: "row end" },
+              h("button", { class: "small", onclick: (e) => mintEnrollCode(e.target) }, "Enroll another machine"),
+            )
+          : [
+              h("p", {}, h("b", {}, "Code: "), h("code", {}, minted.code), ` · used once, for ${minted.minutes} more minute${minted.minutes === 1 ? "" : "s"}.`),
+              h("p", { class: "meta" }, "Start the console on the other machine with these settings. It enrolls its key with the code, then reports under it, and shows here by its name:"),
+              h("pre", {}, minted.settings),
+            ],
     ),
   );
   return out;

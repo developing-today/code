@@ -160,7 +160,7 @@ export async function probeSshBanner({
                 error: null,
               });
             }
-          }, Math.min(400, timeoutMs));
+          }, Math.min(1500, timeoutMs));
         }
       } else {
         const nlIdx = rawBuf.indexOf(0x0a);

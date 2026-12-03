@@ -138,6 +138,10 @@ impl NodeControl {
             ControlRequest::Snapshots { world } => {
                 snapshot_settings_body(self.host.root(), &self.host.snapshot(), world.as_deref())
             }
+            ControlRequest::SetDiskLimit { world, bytes } => {
+                self.host.set_disk_limit(&world, bytes)?;
+                settings_body(&self.host.snapshot(), &world)
+            }
             ControlRequest::Export { world, path } => {
                 let service = self.hub.open_service(&world).with_context(|| {
                     format!("world {world:?} is not live: start it before exporting")

@@ -105,11 +105,7 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     expect(page!.headers.get("cache-control")).toBe("no-store");
     expect(await page!.text()).toContain("Agent credentials");
     expect(handler(new Request("https://pm.example.test/"))).toBeNull();
-    expect(
-      handler(
-        new Request(`https://pm.example.test${AGENT_CREDENTIALS_UI_PATH}`, { method: "POST" }),
-      ),
-    ).toBeNull();
+    expect(handler(new Request(`https://pm.example.test${AGENT_CREDENTIALS_UI_PATH}`, { method: "POST" }))).toBeNull();
   });
 
   test("worker serves the page with no tenant store configured", async () => {

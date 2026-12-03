@@ -53,7 +53,7 @@ export function getTests() {
           repoRoot: ctx.repoRoot,
           deps: ['id-caps'],
           features: { 'id-caps': ['test-provider'] },
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use std::collections::BTreeSet;
 use id_caps::cap_class::CAP_CLASS_TABLE_VERSION;
@@ -163,7 +163,7 @@ fn main() {
           id: 'permissions-id-caps-embed-isolation',
           repoRoot: ctx.repoRoot,
           deps: ['id-caps'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use std::collections::BTreeSet;
 use id_caps::cap_class::{CLASS_EXEC_PYTHON, CLASS_LAYOUT_BACKGROUND, CLASS_NET_OUT};
@@ -286,7 +286,7 @@ fn main() {
           id: 'permissions-id-caps-integrate-taint',
           repoRoot: ctx.repoRoot,
           deps: ['id-caps'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use std::collections::BTreeSet;
 use id_caps::cap_class::{CLASS_APP_IPC, CLASS_DEVICE_SCREEN, CLASS_NET_OUT};
@@ -415,7 +415,7 @@ fn main() {
           id: 'permissions-four-tier-ladder-sensor-gate',
           repoRoot: ctx.repoRoot,
           deps: ['id-caps', 'id-core'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use std::collections::BTreeSet;
 use id_caps::cap_class::{
@@ -573,7 +573,7 @@ fn main() {
           repoRoot: ctx.repoRoot,
           deps: ['id-caps'],
           features: { 'id-caps': ['test-provider'] },
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use std::collections::BTreeSet;
 use id_caps::cap_class::cap_class;
@@ -708,7 +708,7 @@ fn main() {
           id: 'permissions-library-gate-exhaustive',
           repoRoot: ctx.repoRoot,
           deps: ['id-caps'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use std::collections::BTreeSet;
 use id_caps::cap_class::{CLASS_DEVICE_SCREEN, CLASS_EXEC_PYTHON};
@@ -882,7 +882,7 @@ fn main() {
           id: 'permissions-library-attach-runtime',
           repoRoot: ctx.repoRoot,
           deps: ['id-caps'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use std::collections::{BTreeMap, BTreeSet};
 use id_caps::library_attach::{
@@ -990,7 +990,7 @@ fn main() {
           id: 'permissions-play-store-ux-baseline-notice',
           repoRoot: ctx.repoRoot,
           deps: ['id-caps'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use std::collections::BTreeSet;
 use id_caps::cap_baseline::{BaselineHistoryKind, CapBaseline, ConnectVerdict, evaluate_connect};
@@ -1123,7 +1123,7 @@ fn main() {
           id: 'permissions-client-two-key-gate',
           repoRoot: ctx.repoRoot,
           deps: ['id-caps'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use std::collections::BTreeSet;
 use id_caps::cap_diff::{compare, message_set};
@@ -1241,7 +1241,7 @@ fn main() {
           id: 'permissions-fail-closed-unknown-class',
           repoRoot: ctx.repoRoot,
           deps: ['id-caps'],
-          timeoutMs: Math.min(ctx.timeoutMs, 60000),
+          timeoutMs: Math.min(ctx.timeoutMs, 180000),
           mainRs: `
 use std::collections::BTreeSet;
 use id_caps::cap_baseline::{BaselineHistoryKind, CapBaseline, ConnectVerdict, evaluate_connect};

@@ -48,6 +48,7 @@ Usage:
 Requires: bws (BWS_ACCESS_TOKEN via ~/tools/bws-env.sh) and op
 (OP_SERVICE_ACCOUNT_TOKEN via ~/tools/op-env.sh) on PATH / in env.
 """
+
 import argparse
 import hashlib
 import json
@@ -70,10 +71,16 @@ def run(cmd, inp=None, timeout=600):
     # template and fail with "[ERROR] invalid JSON provided". Calls with an
     # explicit input keep the pipe (input= sets stdin itself).
     if inp is None:
-        return subprocess.run(cmd, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=timeout)
-    return subprocess.run(cmd, input=inp, capture_output=True, text=True,
-                          timeout=timeout)
+        return subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    return subprocess.run(
+        cmd, input=inp, capture_output=True, text=True, timeout=timeout
+    )
 
 
 def load_bws():
@@ -91,8 +98,10 @@ def load_bws():
                 if mm:
                     meta[mm.group(1)] = mm.group(2).strip()
         secrets[s["key"]] = {
-            "id": s["id"], "value": s.get("value") or "",
-            "note": note, "meta": meta,
+            "id": s["id"],
+            "value": s.get("value") or "",
+            "note": note,
+            "meta": meta,
         }
     return secrets
 
@@ -135,23 +144,26 @@ def op_value_and_meta(item):
 def load_op():
     items = {}
     for vault in OP_VAULTS:
-        lst = run(["op", "item", "list", "--vault", vault,
-                   "--format", "json"], timeout=300)
+        lst = run(
+            ["op", "item", "list", "--vault", vault, "--format", "json"], timeout=300
+        )
         if lst.returncode != 0:
-            raise SystemExit(f"op item list ({vault}) failed "
-                             f"rc={lst.returncode}")
+            raise SystemExit(f"op item list ({vault}) failed rc={lst.returncode}")
         # `op item get -` reads the `op item list` JSON from stdin and
         # fetches every item in it (bulk form used by the laptop pass).
-        got = run(["op", "item", "get", "-", "--format", "json"],
-                  inp=lst.stdout, timeout=1800)
+        got = run(
+            ["op", "item", "get", "-", "--format", "json"], inp=lst.stdout, timeout=1800
+        )
         if got.returncode != 0:
-            raise SystemExit(f"op item get ({vault}) failed "
-                             f"rc={got.returncode}")
+            raise SystemExit(f"op item get ({vault}) failed rc={got.returncode}")
         for item in parse_json_stream(got.stdout):
             value, meta, username = op_value_and_meta(item)
             items[item["title"]] = {
-                "id": item["id"], "category": item["category"],
-                "value": value, "meta": meta, "username": username,
+                "id": item["id"],
+                "category": item["category"],
+                "value": value,
+                "meta": meta,
+                "username": username,
                 "vault": vault,
             }
     return items
@@ -176,15 +188,26 @@ def classify(bws, op):
             if name not in pairs:
                 pairs[name] = {"bws": None, "op": title}
 
-    result = {"identical": 0, "anchor_refresh": [], "anchor_withheld": [],
-              "copy_to_op": [], "copy_to_bws": [], "prop_to_op": [],
-              "prop_to_bws": [], "holds": [], "noncomparable": [],
-              "pairs": len(pairs)}
+    result = {
+        "identical": 0,
+        "anchor_refresh": [],
+        "anchor_withheld": [],
+        "copy_to_op": [],
+        "copy_to_bws": [],
+        "prop_to_op": [],
+        "prop_to_bws": [],
+        "holds": [],
+        "noncomparable": [],
+        "pairs": len(pairs),
+    }
     for name, p in sorted(pairs.items()):
         b = bws.get(p["bws"]) if p["bws"] else None
         o = op.get(p["op"]) if p["op"] else None
-        kind = (b["meta"].get("kind") if b else None) or \
-               (o["meta"].get("kind") if o else "") or ""
+        kind = (
+            (b["meta"].get("kind") if b else None)
+            or (o["meta"].get("kind") if o else "")
+            or ""
+        )
         if any(k in kind for k in NONCOMPARABLE_KINDS):
             result["noncomparable"].append(name)
             continue
@@ -195,13 +218,17 @@ def classify(bws, op):
             result["copy_to_bws"].append(name)
             continue
         hb, ho = sha(b["value"]), sha(o["value"])
-        anchor = (b["meta"].get("last-hash") or
-                  o["meta"].get("last-hash") or "").removeprefix("sha256:")
+        anchor = (
+            b["meta"].get("last-hash") or o["meta"].get("last-hash") or ""
+        ).removeprefix("sha256:")
         if hb == ho:
             result["identical"] += 1
             if anchor != hb:
-                reps = ((b["meta"].get("representation") or "") + " " +
-                        (o["meta"].get("representation") or "")).lower()
+                reps = (
+                    (b["meta"].get("representation") or "")
+                    + " "
+                    + (o["meta"].get("representation") or "")
+                ).lower()
                 if "anchor withheld" in reps:
                     result["anchor_withheld"].append(name)
                 else:
@@ -224,45 +251,83 @@ def apply_copies_to_op(bws, op, names, cap):
     for name in names[:cap]:
         s = bws[name]
         h = "sha256:" + sha(s["value"])
-        tmpl = {"title": name, "category": "API_CREDENTIAL",
-                "fields": [{"label": "credential", "type": "CONCEALED",
-                            "value": s["value"]}]}
-        r = run(["op", "item", "create", "--vault", "Dev",
-                 "--format", "json", "-"], inp=json.dumps(tmpl), timeout=300)
+        tmpl = {
+            "title": name,
+            "category": "API_CREDENTIAL",
+            "fields": [
+                {"label": "credential", "type": "CONCEALED", "value": s["value"]}
+            ],
+        }
+        r = run(
+            ["op", "item", "create", "--vault", "Dev", "--format", "json", "-"],
+            inp=json.dumps(tmpl),
+            timeout=300,
+        )
         if r.returncode != 0:
             failures.append((name, f"create rc={r.returncode}"))
             continue
         new_id = json.loads(r.stdout)["id"]
-        e = run(["op", "item", "edit", new_id, "--vault", "Dev",
-                 f"Sync.counterpart={name}",
-                 "Sync.kind=api-credential (op:API_CREDENTIAL)",
-                 f"Sync.last-hash={h}"], timeout=300)
+        e = run(
+            [
+                "op",
+                "item",
+                "edit",
+                new_id,
+                "--vault",
+                "Dev",
+                f"Sync.counterpart={name}",
+                "Sync.kind=api-credential (op:API_CREDENTIAL)",
+                f"Sync.last-hash={h}",
+            ],
+            timeout=300,
+        )
         if e.returncode != 0:
-            failures.append((name, f"metadata stamp (op item edit) "
-                                   f"rc={e.returncode}"))
+            failures.append((name, f"metadata stamp (op item edit) rc={e.returncode}"))
             continue
         note = (s.get("note") or "").rstrip()
         if "sync.counterpart" not in note:
-            block = (f"[sync-metadata v1]\nsync.counterpart: {name}\n"
-                     f"sync.kind: api-credential (op:API_CREDENTIAL)\n"
-                     f"sync.last-hash: {h}")
-            be = run(["bws", "secret", "edit", s["id"], "--note",
-                      (note + "\n\n" + block) if note else block],
-                     timeout=300)
+            block = (
+                f"[sync-metadata v1]\nsync.counterpart: {name}\n"
+                f"sync.kind: api-credential (op:API_CREDENTIAL)\n"
+                f"sync.last-hash: {h}"
+            )
+            be = run(
+                [
+                    "bws",
+                    "secret",
+                    "edit",
+                    s["id"],
+                    "--note",
+                    (note + "\n\n" + block) if note else block,
+                ],
+                timeout=300,
+            )
             if be.returncode != 0:
-                failures.append((name, f"metadata stamp (bws secret edit) "
-                                       f"rc={be.returncode}"))
+                failures.append(
+                    (name, f"metadata stamp (bws secret edit) rc={be.returncode}")
+                )
                 continue
-        g = run(["op", "item", "get", new_id, "--vault", "Dev",
-                 "--format", "json"], timeout=300)
+        g = run(
+            ["op", "item", "get", new_id, "--vault", "Dev", "--format", "json"],
+            timeout=300,
+        )
         if g.returncode != 0:
             failures.append((name, f"read-back rc={g.returncode}"))
             continue
         item = json.loads(g.stdout)
-        cred = next((f.get("value", "") for f in item["fields"]
-                     if f.get("label") == "credential"), "")
-        sync = {f["label"]: f.get("value", "") for f in item["fields"]
-                if (f.get("section") or {}).get("label") == "Sync"}
+        cred = next(
+            (
+                f.get("value", "")
+                for f in item["fields"]
+                if f.get("label") == "credential"
+            ),
+            "",
+        )
+        sync = {
+            f["label"]: f.get("value", "")
+            for f in item["fields"]
+            if (f.get("section") or {}).get("label") == "Sync"
+        }
         if sha(cred) == sha(s["value"]) and sync.get("last-hash") == h:
             landed.append(name)
         else:
@@ -272,34 +337,42 @@ def apply_copies_to_op(bws, op, names, cap):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--apply", action="store_true",
-                    help="perform BWS->OP copies + metadata stamps")
-    ap.add_argument("--cap", type=int, default=90,
-                    help="max 1Password writes this pass")
+    ap.add_argument(
+        "--apply", action="store_true", help="perform BWS->OP copies + metadata stamps"
+    )
+    ap.add_argument(
+        "--cap", type=int, default=90, help="max 1Password writes this pass"
+    )
     args = ap.parse_args()
 
     bws = load_bws()
     op = load_op()
-    print(f"stores: {len(bws)} Bitwarden secrets, {len(op)} 1Password items "
-          f"({'+'.join(OP_VAULTS)})")
+    print(
+        f"stores: {len(bws)} Bitwarden secrets, {len(op)} 1Password items "
+        f"({'+'.join(OP_VAULTS)})"
+    )
     r = classify(bws, op)
-    print(f"pairs: {r['pairs']} | identical: {r['identical']} | "
-          f"anchor-refresh: {len(r['anchor_refresh'])} | "
-          f"anchor-withheld: {len(r['anchor_withheld'])} | "
-          f"copy BWS->OP: {len(r['copy_to_op'])} | "
-          f"copy OP->BWS: {len(r['copy_to_bws'])} | "
-          f"propagate BWS->OP: {len(r['prop_to_op'])} | "
-          f"propagate OP->BWS: {len(r['prop_to_bws'])} | "
-          f"HOLD: {len(r['holds'])} | "
-          f"noncomparable: {len(r['noncomparable'])}")
-    for label, key in (("copy BWS->OP", "copy_to_op"),
-                       ("copy OP->BWS", "copy_to_bws"),
-                       ("propagate BWS->OP", "prop_to_op"),
-                       ("propagate OP->BWS", "prop_to_bws"),
-                       ("anchor-refresh", "anchor_refresh"),
-                       ("anchor-withheld", "anchor_withheld"),
-                       ("HOLD", "holds"),
-                       ("noncomparable", "noncomparable")):
+    print(
+        f"pairs: {r['pairs']} | identical: {r['identical']} | "
+        f"anchor-refresh: {len(r['anchor_refresh'])} | "
+        f"anchor-withheld: {len(r['anchor_withheld'])} | "
+        f"copy BWS->OP: {len(r['copy_to_op'])} | "
+        f"copy OP->BWS: {len(r['copy_to_bws'])} | "
+        f"propagate BWS->OP: {len(r['prop_to_op'])} | "
+        f"propagate OP->BWS: {len(r['prop_to_bws'])} | "
+        f"HOLD: {len(r['holds'])} | "
+        f"noncomparable: {len(r['noncomparable'])}"
+    )
+    for label, key in (
+        ("copy BWS->OP", "copy_to_op"),
+        ("copy OP->BWS", "copy_to_bws"),
+        ("propagate BWS->OP", "prop_to_op"),
+        ("propagate OP->BWS", "prop_to_bws"),
+        ("anchor-refresh", "anchor_refresh"),
+        ("anchor-withheld", "anchor_withheld"),
+        ("HOLD", "holds"),
+        ("noncomparable", "noncomparable"),
+    ):
         for n in r[key]:
             print(f"  {label}: {n}")
 
@@ -307,8 +380,7 @@ def main():
     if not args.apply:
         print("dry-run: no writes performed")
         return 0
-    landed, failures = apply_copies_to_op(bws, op, r["copy_to_op"],
-                                          args.cap)
+    landed, failures = apply_copies_to_op(bws, op, r["copy_to_op"], args.cap)
     for n in landed:
         print(f"  landed copy BWS->OP: {n}")
     for n, why in failures:

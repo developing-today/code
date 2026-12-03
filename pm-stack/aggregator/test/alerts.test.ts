@@ -49,6 +49,10 @@ import { sqlInt, sqlJson, sqlStr, type SqlClient } from "../src/sql-client.ts";
 import { needsDrewIncidentKey } from "../src/needs-drew.ts";
 import type { Config } from "../src/config.ts";
 import type { NotificationHistoryEntry, NotificationSnapshot } from "../src/notifications.ts";
+import { ConsoleCandidateStore } from "../src/console-candidates.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 describe("getAlertsStore retry-after-null memoization", () => {
   test("retries a null client, shares the next in-flight attempt, and caches success", async () => {
@@ -115,6 +119,7 @@ describe("class + quiet merges (design §1/§2)", () => {
       "quota-near-wall": true,
       "section-risk": true,
       "stack-health": true,
+      trouble: true,
       "blocked-age": true,
       // #10035: the prompt-answer class joins the defaults.
       prompt: true,
@@ -428,6 +433,7 @@ describe("validation", () => {
         "quota-near-wall": true,
         "section-risk": true,
         "stack-health": true,
+        trouble: true,
         "blocked-age": true,
         prompt: true,
       });
@@ -695,6 +701,148 @@ describe("alert tick delivery state", () => {
     expect(dashboardPushes).toBe(1);
     expect(historyRows.map((row) => row.outcome)).toEqual(["sent", "suppressed-dedupe"]);
     expect(historyRows.every((row) => row.subscriptionId === sub.id)).toBe(true);
+  });
+
+  test("console trouble candidates use unified preferences, dedupe and sender", async () => {
+    const now = Date.parse("2026-11-03T18:00:00Z");
+    const { store } = alertTickStore({ deliveries: [], escalations: [] });
+    const sub: PushSubscriptionRow = {
+      id: "sub-console-trouble",
+      endpoint: "https://push.example/sub-console-trouble",
+      p256dh: "p256dh",
+      auth: "auth",
+      classes: { incident: true, trouble: true },
+      quiet: { start: "23:00", end: "07:00", tz: "UTC" },
+      user_agent: null,
+      created_at: "2026-11-01T00:00:00Z",
+      last_seen_at: "2026-11-01T00:00:00Z",
+      gone_count: 0,
+    };
+    store.listSubscriptions = async () => [sub];
+    const historyRows: NotificationHistoryEntry[] = [];
+    const notificationHistory: NonNullable<AlertTickOptions["notificationHistory"]> = {
+      read: async () => [...historyRows],
+      append: async (entry) => {
+        historyRows.push(entry);
+      },
+    };
+    const pushed: unknown[] = [];
+    const push: typeof successfulSend = async (_target, payload) => {
+      pushed.push(payload);
+      return successfulSend(_target, payload);
+    };
+    const consoleCandidate = {
+      class: "trouble",
+      objectRef: "console:trouble:unit-pm-aggregator.service",
+      stateFingerprint: "failed:since:1733250000000",
+      title: "A unit keeps failing",
+      body: "pm-aggregator.service has stayed failed for five minutes.",
+      url: "/console/#more/services",
+      observedAt: new Date(now).toISOString(),
+      breakthrough: true,
+    };
+    const dashboardSnapshot = async (): Promise<NotificationSnapshot> =>
+      ({
+        attention: { drew: [], drewExtra: [] },
+        quota: { pools: [] },
+        health: { services: [] },
+        consoleCandidates: [consoleCandidate],
+      }) as unknown as NotificationSnapshot;
+
+    await runAlertTick(tickConfig, store, push, { dashboardSnapshot, notificationHistory, now });
+    await runAlertTick(tickConfig, store, push, { dashboardSnapshot, notificationHistory, now: now + 60_000 });
+
+    expect(pushed).toHaveLength(1);
+    expect(pushed[0]).toMatchObject({ class: "trouble", objectRef: consoleCandidate.objectRef });
+    expect(historyRows.map((row) => row.outcome)).toEqual(["sent", "suppressed-dedupe"]);
+    expect(historyRows.every((row) => row.subscriptionId === sub.id)).toBe(true);
+  });
+
+  test("console intake: a retried batch sends once, and a cleared then new failure is a new episode", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "console-candidates-"));
+    try {
+      const now = Date.parse("2026-11-03T18:00:00Z");
+      const { store } = alertTickStore({ deliveries: [], escalations: [] });
+      const sub: PushSubscriptionRow = {
+        id: "sub-console-intake",
+        endpoint: "https://push.example/sub-console-intake",
+        p256dh: "p256dh",
+        auth: "auth",
+        classes: { incident: true, trouble: true },
+        quiet: { start: "23:00", end: "07:00", tz: "UTC" },
+        user_agent: null,
+        created_at: "2026-11-01T00:00:00Z",
+        last_seen_at: "2026-11-01T00:00:00Z",
+        gone_count: 0,
+      };
+      store.listSubscriptions = async () => [sub];
+      const historyRows: NotificationHistoryEntry[] = [];
+      const notificationHistory: NonNullable<AlertTickOptions["notificationHistory"]> = {
+        read: async () => [...historyRows],
+        append: async (entry) => {
+          historyRows.push(entry);
+        },
+      };
+      const pushed: Array<{ objectRef?: string; stateFingerprint?: string }> = [];
+      const push: typeof successfulSend = async (_target, payload) => {
+        pushed.push(payload as { objectRef?: string });
+        return successfulSend(_target, payload);
+      };
+      const intake = new ConsoleCandidateStore(join(dir, "console-candidates.json"));
+      const failed = {
+        class: "trouble" as const,
+        objectRef: "console:trouble:unit:pm-aggregator.service",
+        stateFingerprint: "failed",
+        title: "A unit failed",
+        body: "pm-aggregator.service",
+        url: "/console/#more/services",
+        observedAt: new Date(now).toISOString(),
+        breakthrough: true,
+      };
+      let t = now;
+      const dashboardSnapshot = async (): Promise<NotificationSnapshot> =>
+        ({
+          attention: { drew: [], drewExtra: [] },
+          quota: { pools: [] },
+          health: { services: [] },
+          consoleCandidates: await intake.current(t),
+        }) as unknown as NotificationSnapshot;
+      const tick = async () => runAlertTick(tickConfig, store, push, { dashboardSnapshot, notificationHistory, now: t });
+
+      await intake.apply({ candidates: [failed], cleared: [] }, t);
+      await tick();
+      // The console's answer was lost and it submits the same pair again.
+      t += 60_000;
+      await intake.apply({ candidates: [{ ...failed, observedAt: new Date(t).toISOString() }], cleared: [] }, t);
+      await tick();
+      expect(pushed).toHaveLength(1);
+      // Mended: cleared, and the next tick records the episode's end.
+      t += 60_000;
+      await intake.apply({ candidates: [], cleared: [failed.objectRef] }, t);
+      await tick();
+      // A new failure of the same unit is a new episode; within six hours
+      // of the last send it is held by the pipeline's cooldown.
+      t += 60_000;
+      await intake.apply({ candidates: [failed], cleared: [] }, t);
+      await tick();
+      expect(pushed).toHaveLength(1);
+      await intake.apply({ candidates: [], cleared: [failed.objectRef] }, t);
+      await tick();
+      t += 7 * 60 * 60_000;
+      await intake.apply({ candidates: [failed], cleared: [] }, t);
+      await tick();
+      expect(pushed).toHaveLength(2);
+      expect(historyRows.map((row) => row.outcome)).toEqual([
+        "sent",
+        "suppressed-dedupe",
+        "recovered",
+        "suppressed-cooldown",
+        "recovered",
+        "sent",
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("quiet-hour candidates persist across ticks and drain as one digest at window end", async () => {

@@ -70,14 +70,24 @@ func legacyHTTPRefusal(err error) error {
 // in the background too, because the HTTP transport's Send blocks for the
 // whole round trip -- and the probe needs to be able to give up on a reply
 // without giving up on the request.
-func (c *Client) begin(ctx context.Context, method string, params json.RawMessage) (int64, <-chan *rpcResponse) {
-	return c.beginID(ctx, c.nextID.Add(1), method, params)
+func (c *Client) begin(ctx context.Context, method string, params json.RawMessage) (int64, <-chan *rpcResponse, <-chan struct{}) {
+	return c.beginIDWithDone(ctx, c.nextID.Add(1), method, params)
 }
 
 // beginID is begin with an id the caller allocated, for a caller that must
 // know the id before any reply to it can arrive.
 func (c *Client) beginID(ctx context.Context, id int64, method string, params json.RawMessage) (int64, <-chan *rpcResponse) {
+	gotID, ch, _ := c.beginIDWithDone(ctx, id, method, params)
+	return gotID, ch
+}
+
+// beginIDWithDone is beginID plus a third channel that closes once the
+// background c.t.Send call has returned (or immediately on an early error
+// before Send is launched), allowing callers that receive a reply to wait for
+// transport-level send completion (e.g. RecordTransport slot commit).
+func (c *Client) beginIDWithDone(ctx context.Context, id int64, method string, params json.RawMessage) (int64, <-chan *rpcResponse, <-chan struct{}) {
 	ch := make(chan *rpcResponse, 1)
+	sendDone := make(chan struct{})
 	c.mu.Lock()
 	if c.closed {
 		err := c.recvErr
@@ -86,7 +96,8 @@ func (c *Client) beginID(ctx context.Context, id int64, method string, params js
 			err = errors.New("client closed")
 		}
 		ch <- &rpcResponse{sendErr: err}
-		return id, ch
+		close(sendDone)
+		return id, ch, sendDone
 	}
 	c.pending[id] = ch
 	c.mu.Unlock()
@@ -95,9 +106,11 @@ func (c *Client) beginID(ctx context.Context, id int64, method string, params js
 	if err != nil {
 		c.forget(id)
 		ch <- &rpcResponse{sendErr: err}
-		return id, ch
+		close(sendDone)
+		return id, ch, sendDone
 	}
 	go func() {
+		defer close(sendDone)
 		if err := c.t.Send(ctx, b); err != nil {
 			c.mu.Lock()
 			_, still := c.pending[id]
@@ -108,7 +121,7 @@ func (c *Client) beginID(ctx context.Context, id int64, method string, params js
 			}
 		}
 	}()
-	return id, ch
+	return id, ch, sendDone
 }
 
 // forget abandons a pending request; a late reply to it is dropped.
@@ -277,14 +290,16 @@ func (c *Client) probe(ctx context.Context, allowLegacy bool) error {
 	tried := map[string]int{}
 	version := c.modernVersions[0]
 	var (
-		initID  int64
-		initCh  <-chan *rpcResponse
-		initErr error
+		initID       int64
+		initCh       <-chan *rpcResponse
+		initSendDone <-chan struct{}
+		initErr      error
 	)
 	stopInit := func() {
 		if initCh != nil {
 			c.forget(initID)
 			initCh = nil
+			initSendDone = nil
 		}
 	}
 	for {
@@ -293,7 +308,7 @@ func (c *Client) probe(ctx context.Context, allowLegacy bool) error {
 		if err != nil {
 			return err
 		}
-		dID, dCh := c.begin(ctx, "server/discover", params)
+		dID, dCh, dSendDone := c.begin(ctx, "server/discover", params)
 		var legacyErr error
 		retry := false
 		for !retry && (dCh != nil || initCh != nil) {
@@ -309,11 +324,17 @@ func (c *Client) probe(ctx context.Context, allowLegacy bool) error {
 			case <-timer:
 				timer = nil
 				if initCh == nil && initErr == nil {
-					initID, initCh = c.begin(ctx, "initialize", c.initializeParams())
+					initID, initCh, initSendDone = c.begin(ctx, "initialize", c.initializeParams())
 				}
 
 			case resp := <-dCh:
 				dCh = nil
+				if resp.sendErr == nil {
+					select {
+					case <-dSendDone:
+					case <-ctx.Done():
+					}
+				}
 				v, next, err := c.judge(resp, tried)
 				switch v {
 				case isModern:
@@ -343,6 +364,14 @@ func (c *Client) probe(ctx context.Context, allowLegacy bool) error {
 
 			case resp := <-initCh:
 				initCh = nil
+				done := initSendDone
+				initSendDone = nil
+				if resp.sendErr == nil && done != nil {
+					select {
+					case <-done:
+					case <-ctx.Done():
+					}
+				}
 				if resp.sendErr == nil && resp.Error == nil {
 					var ir initResult
 					if err := json.Unmarshal(resp.Result, &ir); err == nil {

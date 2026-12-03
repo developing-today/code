@@ -51,6 +51,7 @@
     // roster (WORKER_BINDINGS in src/worker-checks.ts) is held to
     // workers.json and to this list by the console tests.
     { "binding": "PM_SERVICE", "service": "pm-service" },
+    { "binding": "PM_DISPATCH_HOSTED", "service": "pm-dispatch-hosted" },
     { "binding": "DECISION_EVENTS", "service": "decision-events" },
     { "binding": "PM_NOTIFY", "service": "pm-notify" },
     { "binding": "MCPX", "service": "mcpx" },

@@ -309,7 +309,7 @@ class ConstraintTests(unittest.TestCase):
         self.assertIsNone(verdict["failed"])
         client.db.execute(
             "INSERT INTO orch_runs VALUES ('r1', '2026-11-25T00:00:00Z', 1,"
-            " '{}', '{\"runId\":\"r1\",\"version\":1}', 1)"
+            ' \'{}\', \'{"runId":"r1","version":1}\', 1)'
         )
         client.db.execute(
             "INSERT INTO orch_items VALUES ('i1', 'needsDrew', 'decision',"

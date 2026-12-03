@@ -55,6 +55,34 @@ Living document · Status: shipped (2026-10-24) · Register entry F3.1 · Tracki
 - Near-term: not recorded beyond that follow-up.
 - Long-term: not recorded.
 
+## Repo config under V2: accepted-but-ignored V1 fields (keep/drop)
+
+Recorded 2026-12-02 for developing-today/code#730 workstream 1. Checked
+against the pinned `@opencode/cli` 2.1.4: the config schema and the V1
+field carry-over list embedded in its linux-x64 binary, plus the upstream
+V1 migration guide. Not a live load test. Rule: V1 behavior stays intact,
+so nothing is removed from `.opencode/opencode.jsonc` while V1 still runs.
+
+| Field group                                        | Where                                                                                                                                                      | Under 2.1.4                                                      | Decision             | V2 behavior change and follow-on                                                                                                                                    |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent `temperature` and `request.body.temperature` | `classifier` 0, `classifier-complex` 0, `reasoner` 0, `coder` 0.2                                                                                          | No effect; sampling belongs on a model variant                   | Keep                 | These agents run at the route pools' default sampling. Follow-on #18542: add temperature variants to the `opencode-route` models and set each agent's V2 `variant`. |
+| Agent `maxTokens`                                  | `classifier` 256, `classifier-complex` 512                                                                                                                 | In neither schema; agent options have no effect                  | Keep                 | Output caps are lost under V2. Same follow-on: carry them on the variant.                                                                                           |
+| Agent `threshold`                                  | `compaction` 0.5                                                                                                                                           | In neither schema                                                | Keep                 | No V2 effect. V2 compaction is `compaction` plus `experimental.background_compaction`.                                                                              |
+| `tui.jsonc` theme                                  | `.opencode/tui.jsonc`                                                                                                                                      | Ignored once `cli.json` exists                                   | Keep                 | V1 TUI still reads it.                                                                                                                                              |
+| Project `cli.json`                                 | `.opencode/cli.json`                                                                                                                                       | V2 client config is global, so the project file is not read      | Keep as the template | Theme, diffs and session settings do not apply from the repo. Follow-on #18542: install it as the global `cli.json` on fleet hosts.                                 |
+| Route fields                                       | top-level `model_designations`; provider `instanceOf`, `wallScope`, `tokenMetering`; `experimental.provider_routes`, `model_routes`, `model_route_windows` | Ignored by OpenCode in both versions                             | Keep                 | None: read by `bin/opencode-route-proxy.mjs` and `bin/check-opencode-route-rules.mjs`.                                                                              |
+| `messaging.embedding: "off"`                       | top level                                                                                                                                                  | In neither the V2 schema nor the carry-over list                 | Keep                 | V1 keeps its local embedding server off. Whether V2 starts one is for the live V2 load test.                                                                        |
+| `small_model`, `autoupdate`, `disabled_providers`  | top level                                                                                                                                                  | Normalized: `title` agent model, `update: "auto"`, deny policies | Keep                 | None.                                                                                                                                                               |
+| `warming`, `websearch.provider`                    | top level                                                                                                                                                  | Native V2 fields, carried over                                   | Keep                 | None.                                                                                                                                                               |
+| Agent `mode`                                       | 5 agents                                                                                                                                                   | Not on the guide's ignored list                                  | Keep                 | Confirm in the live V2 load test.                                                                                                                                   |
+
+None of the guide's other ignored fields appear in the repo config:
+`logLevel`, `server`, top-level `subagent_depth`, `compaction.tail_turns`
+or `prune`, agent `name`, `top_p` or `options`, MCP entries without
+`type`, the four ignored `experimental` flags, provider `id`,
+`whitelist` or `blacklist`, the ignored provider-model fields, `lsp`, and
+`tools`. The `.opencode/agents/*.md` frontmatter uses `permissions` only.
+
 ## Open follow-ups
 
 - STILL-LIVE follow-up:

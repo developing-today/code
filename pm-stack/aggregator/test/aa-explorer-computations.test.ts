@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   applyInequalityFilters,
   bandIndex,
+  bandSettings,
   chartClickSuppressed,
   clampChartView,
   computeRecommendations,
@@ -584,5 +585,86 @@ describe("provider-level selection/filtering (#9853 item 4)", () => {
     expect(filterByProviders(rows, new Set(["anthropic"])).map((p) => p.key)).toEqual(want);
     expect(filterByProviders(rows, { anthropic: true, openai: false }).map((p) => p.key)).toEqual(want);
     expect(filterByProviders(rows, ["anthropic", "openai"]).map((p) => p.key)).toEqual(["a1", "o1", "a2"]);
+  });
+});
+
+describe("per-band recommendation overrides (#1400 Tune this band)", () => {
+  const R = {
+    allow: 5,
+    speedPriority: 85,
+    priceAllow: 500,
+    slowAllow: 2,
+    altWindow: 2,
+    diversity: "none",
+    dominance: "none",
+    perBand: 3,
+    maxCost: "",
+    maxSec: "",
+  };
+  // Two tiers over 70..100: tier 0 is [70, 85), tier 1 is [85, 100].
+  const points = [
+    { key: "low-cheap", score: 70, cost: 0.1, time: 400, creator: "A" },
+    { key: "low-fast", score: 72, cost: 0.3, time: 100, creator: "B" },
+    { key: "top", score: 100, cost: 0.2, time: 280, creator: "C" },
+    { key: "near", score: 96, cost: 0.15, time: 300, creator: "D" },
+  ];
+
+  test("an empty or absent override inherits every global setting", () => {
+    const base = computeRecommendations(points, R, 2, "Intelligence");
+    const same = computeRecommendations(points, R, 2, "Intelligence", { "0": { allow: "", maxCost: null } });
+    expect(same.bands.map((b) => b.picks.map((r) => r.p.key))).toEqual(
+      base.bands.map((b) => b.picks.map((r) => r.p.key)),
+    );
+    expect(same.bands.every((b) => b.overridden.length === 0)).toBe(true);
+    expect(same.bands.map((b) => b.tier)).toEqual([0, 1]);
+  });
+
+  test("an override changes only its own tier", () => {
+    const tuned = computeRecommendations(points, R, 2, "Intelligence", { "1": { allow: 1 } });
+    const top = tuned.bands.find((b) => b.tier === 1);
+    const low = tuned.bands.find((b) => b.tier === 0);
+    // allow 1 drops "near" (96 < 100 - 1) from the top tier only.
+    expect(top?.decision.near).toBe("Below near-top score floor");
+    expect(top?.floor).toBe(99);
+    expect(top?.overridden).toEqual(["allow"]);
+    expect(low?.overridden).toEqual([]);
+    expect(low?.picks.map((r) => r.p.key)).toEqual(["low-fast"]);
+    expect(low?.decision["low-cheap"]).toBe("Slower than relative speed limit");
+  });
+
+  test("a band-local absolute limit applies, and none lifts the global one in that band only", () => {
+    const capped = computeRecommendations(points, R, 2, "Intelligence", { "0": { maxCost: "0.2" } });
+    expect(capped.bands.find((b) => b.tier === 0)?.decision["low-fast"]).toBe("Above the absolute price limit");
+    expect(capped.bands.find((b) => b.tier === 1)?.decision.top).toBe("Recommended");
+
+    const globalCap = { ...R, maxCost: 0.18 };
+    const lifted = computeRecommendations(points, globalCap, 2, "Intelligence", { "1": { maxCost: "none" } });
+    expect(lifted.bands.find((b) => b.tier === 1)?.decision.top).toBe("Recommended");
+    expect(lifted.bands.find((b) => b.tier === 0)?.decision["low-fast"]).toBe("Above the absolute price limit");
+  });
+
+  test("per-band cap and unreadable values", () => {
+    const one = computeRecommendations(points, R, 2, "Intelligence", { "1": { perBand: "1" } });
+    expect(one.bands.find((b) => b.tier === 1)?.picks.map((r) => r.p.key)).toEqual(["top"]);
+    expect(one.bands.find((b) => b.tier === 1)?.decision.near).toBe("Not selected — band cap reached");
+    const twoTop = computeRecommendations(points, R, 2, "Intelligence");
+    expect(twoTop.bands.find((b) => b.tier === 1)?.picks).toHaveLength(2);
+    const bad = bandSettings(
+      R,
+      { "0": { allow: "lots", priceAllow: -5, speedPriority: "none", diversity: "lab", bogus: 1 } },
+      0,
+    );
+    expect(bad.overridden).toEqual(["diversity"]);
+    expect(bad.settings.allow).toBe(5);
+    expect(bad.settings.priceAllow).toBe(500);
+    expect(bad.settings.speedPriority).toBe(85);
+    expect(bad.settings).not.toHaveProperty("bogus");
+    // The global settings object is never mutated.
+    expect(R.diversity).toBe("none");
+  });
+
+  test("inherited keys from the prototype are not overrides", () => {
+    const proto = Object.create({ "0": { allow: 0 } });
+    expect(bandSettings(R, proto, 0).overridden).toEqual([]);
   });
 });

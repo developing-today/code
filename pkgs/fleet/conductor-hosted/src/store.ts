@@ -100,9 +100,7 @@ export class D1ConductorStore implements ConductorStore {
   }
 
   async getDriver(): Promise<DriverRow | null> {
-    return this.db
-      .prepare("SELECT * FROM conductor_driver WHERE id = 1")
-      .first<DriverRow>();
+    return this.db.prepare("SELECT * FROM conductor_driver WHERE id = 1").first<DriverRow>();
   }
 
   async heartbeat(at: string, cron: string, driver: string | null): Promise<void> {

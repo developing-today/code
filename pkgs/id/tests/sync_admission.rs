@@ -49,6 +49,7 @@ use id::admission_gate::{
 };
 use id::chain::{ChainExt, Event, sign};
 use id::event_store::{EventStore, Ingest};
+use id::store_traits::SharedEventStore;
 use id::sync_admission::{SYNC_DOMAIN, SyncAdmission, SyncAdmissionOutcome};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
@@ -241,6 +242,56 @@ fn make_rig() -> Rig {
         store,
         _storage: storage,
     }
+}
+
+/// Model oracle: the shared-store receiver seam preserves admission and
+/// replay behavior. The admission hooks run before the shared store is
+/// locked; only the admitted commit takes the store's write lock.
+#[test]
+fn sync_admission_runs_through_the_shared_store_backend_seam() {
+    let rig = make_rig();
+    let event = signed_event(11, 0, None);
+    let envelope = alice_envelope(&event);
+    let operation = op("op-shared-store");
+    let shared = SharedEventStore::new(rig.store);
+
+    let outcome = rig
+        .admission
+        .admit_shared(
+            &shared,
+            operation.clone(),
+            &envelope,
+            &context("alice", TENANT_A),
+            0,
+        )
+        .expect("valid shared-store admission");
+    assert!(matches!(outcome, SyncAdmissionOutcome::Committed { .. }));
+    assert!(
+        shared
+            .read(|store| Ok(store.event_by_id(&event.id)))
+            .unwrap()
+            .unwrap()
+            .is_some()
+    );
+
+    let replay = rig
+        .admission
+        .admit_shared(
+            &shared,
+            operation,
+            &envelope,
+            &context("alice", TENANT_A),
+            0,
+        )
+        .expect("replay resolves from the admission ledger");
+    assert!(matches!(
+        replay,
+        SyncAdmissionOutcome::AlreadyCommitted { .. }
+    ));
+    assert_eq!(
+        *rig.trace.lock().unwrap(),
+        ["prepare:a", "reauthorize", "outbox:deliver"]
+    );
 }
 
 fn op(id: &str) -> OperationId {

@@ -3131,8 +3131,10 @@ shape of the fleet package's DOC-01 (#10728):
   in `book.toml` makes a missing `SUMMARY.md` chapter a build
   failure, never a stub; `.#mcpx-docs` (`mcpx-docs.yml`) gates on
   `tools/docs-twins` twin currency and publishes at the repository Pages root
-  (`https://developing-today.github.io/code/`). `README.md` must remain a
-  symlink (git mode `120000`) to `docs/story.md` — see
+  (`https://developing-today.github.io/code/`). `README.md` must be either a
+  valid symlink (git mode `120000`) to `docs/story.md` or the non-empty
+  regular-file front door of #17441, and `docs/story.md` must contain this
+  DOC-01 contract — the docs-check invariant accepts either README form; see
   [`docs/release-runbook.md`](./release-runbook.md) for the story vs.
   feature-list split.
 - **Policy ceilings and isolation are boundaries, not conventions.**

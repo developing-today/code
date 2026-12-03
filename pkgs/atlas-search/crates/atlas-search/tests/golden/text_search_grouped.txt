@@ -1,5 +1,5 @@
 query: how do we back up the database  mode: hybrid  backend: local
-filters: {"max_sensitivity": "personal"}
+filters: {"max_sensitivity": "internal"}
 
 [1] session sA score=0.181818 hits=4
     NixOS backup chat · claude-code · 2026-10-05T14:23:00Z · chat · nixos,backup · personal

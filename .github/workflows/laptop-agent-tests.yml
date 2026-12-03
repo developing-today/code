@@ -29,11 +29,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      [
-        pkgs/laptop-agent/**,
-        .github/workflows/laptop-agent-tests.yml,
-      ]
+    paths: [pkgs/laptop-agent/**, .github/workflows/laptop-agent-tests.yml]
 permissions:
   contents: read
 
@@ -53,7 +49,7 @@ jobs:
           python-version: "3.13"
       - name: Run the laptop-agent unittest suites
         run: |
-          set -e
+          set -euo pipefail
           for t in \
             pkgs/laptop-agent/tests/test_bind_guard.py \
             pkgs/laptop-agent/tests/test_ctx_14186.py \

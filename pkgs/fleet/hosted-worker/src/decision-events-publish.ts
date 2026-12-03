@@ -310,9 +310,7 @@ export interface DecisionEventsPushNotifierConfig extends DecisionEventsPublishe
  * — the configured webhook URL as-is, Bearer shared secret, body
  * {events:[event]}, a 200 answer of {inserted, errors?}; a
  * per-event rejection is a failure, never a silent success. */
-export function httpDecisionEventsPushNotifier(
-  config: DecisionEventsPushNotifierConfig,
-): DecisionEventsPushNotifier {
+export function httpDecisionEventsPushNotifier(config: DecisionEventsPushNotifierConfig): DecisionEventsPushNotifier {
   const fetchFn = config.fetchFn ?? fetch;
   const eventIdFn = config.eventIdFn ?? (() => crypto.randomUUID());
   const nowFn = config.nowFn ?? (() => new Date().toISOString());

@@ -1,0 +1,1521 @@
+{
+ "snapshot": "doc/2026-11-24T00-47-16Z_audit_merged-pr-audit-lane4/supplements/packets/developing-today-code-b3.json",
+ "entries": 250,
+ "checked_at": "2026-12-02",
+ "counts": {
+  "audit:bug-filed": 1,
+  "audit:complete": 177,
+  "audit:completed-later": 30,
+  "audit:gap-filed": 1,
+  "audit:no-issue": 15,
+  "audit:partial": 26
+ },
+ "rows": [
+  {
+   "pr": 7633,
+   "spawning": "#4925",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7634,
+   "spawning": "#6366",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7635,
+   "spawning": "#7075",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7636,
+   "spawning": "#6026",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7637,
+   "spawning": "#5996",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7638,
+   "spawning": "#6036",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7639,
+   "spawning": "#6243",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7640,
+   "spawning": "#6017",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7644,
+   "spawning": "\u2014",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7645,
+   "spawning": "#5904",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7649,
+   "spawning": "#6060",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7650,
+   "spawning": "#2319",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7651,
+   "spawning": "#5789",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7652,
+   "spawning": "#5835",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7653,
+   "spawning": "#5813",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7654,
+   "spawning": "#6061",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7656,
+   "spawning": "#6046",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7657,
+   "spawning": "#4837",
+   "label": "audit:bug-filed",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7658,
+   "spawning": "#7360",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7659,
+   "spawning": "#5502",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7660,
+   "spawning": "#2300",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7661,
+   "spawning": "#6038",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7662,
+   "spawning": "#5891",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7665,
+   "spawning": "#3322",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7666,
+   "spawning": "#7569",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7669,
+   "spawning": "#4620",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7671,
+   "spawning": "#6009",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7672,
+   "spawning": "#5781",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7673,
+   "spawning": "#5444",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7677,
+   "spawning": "#5848",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7678,
+   "spawning": "#3762",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7679,
+   "spawning": "#5610",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7684,
+   "spawning": "#5853",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7685,
+   "spawning": "#5443",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7687,
+   "spawning": "#5785",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7689,
+   "spawning": "#5847",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7690,
+   "spawning": "#1949",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7691,
+   "spawning": "#6004",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7692,
+   "spawning": "#5766",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7696,
+   "spawning": "#6904",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7697,
+   "spawning": "#7016",
+   "label": "audit:gap-filed",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7698,
+   "spawning": "#7694",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7700,
+   "spawning": "#6014",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7702,
+   "spawning": "#6474",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7707,
+   "spawning": "#6057",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7708,
+   "spawning": "#5973",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7710,
+   "spawning": "#5857",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7712,
+   "spawning": "#6649",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7713,
+   "spawning": "#7711",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7714,
+   "spawning": "#5909",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7719,
+   "spawning": "#6022",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7721,
+   "spawning": "#6827",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7722,
+   "spawning": "#2043; #2043, #2296",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7723,
+   "spawning": "#3238; #3238, #3270, #3240, #3283; parent #3282",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7730,
+   "spawning": "#7725",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7733,
+   "spawning": "#7731",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7734,
+   "spawning": "#787",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7737,
+   "spawning": "#7736",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7738,
+   "spawning": "#5892",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7739,
+   "spawning": "#5803",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7744,
+   "spawning": "#7741",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7745,
+   "spawning": "#7743",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7747,
+   "spawning": "#6439",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7749,
+   "spawning": "#2329",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7752,
+   "spawning": "#7751",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7753,
+   "spawning": "#5082",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7757,
+   "spawning": "#7750",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7762,
+   "spawning": "#7761",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7763,
+   "spawning": "#1084",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7764,
+   "spawning": "#5994",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7767,
+   "spawning": "#5415",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7768,
+   "spawning": "#5963",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7769,
+   "spawning": "#7766",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7773,
+   "spawning": "#7771",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7774,
+   "spawning": "#5869",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7775,
+   "spawning": "#5670",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7776,
+   "spawning": "#5468",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7779,
+   "spawning": "#5820",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7781,
+   "spawning": "#5683",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7788,
+   "spawning": "#6032",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7790,
+   "spawning": "#7789",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7792,
+   "spawning": "#5845",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7793,
+   "spawning": "#7791",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7797,
+   "spawning": "#5910",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7798,
+   "spawning": "#6215",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7799,
+   "spawning": "#6901",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7802,
+   "spawning": "#2469",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7804,
+   "spawning": "#6055",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7805,
+   "spawning": "#4716",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7806,
+   "spawning": "#2176",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7809,
+   "spawning": "#6048",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7810,
+   "spawning": "#5597",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7815,
+   "spawning": "#7812",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7816,
+   "spawning": "#7758",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7817,
+   "spawning": "\u2014",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7818,
+   "spawning": "#1917",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7819,
+   "spawning": "#3181",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7820,
+   "spawning": "#7093",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7821,
+   "spawning": "#7811",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7822,
+   "spawning": "\u2014",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7824,
+   "spawning": "#7098",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7826,
+   "spawning": "#5780",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7827,
+   "spawning": "#7823",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7828,
+   "spawning": "#5846",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7829,
+   "spawning": "#7093",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7830,
+   "spawning": "\u2014",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7832,
+   "spawning": "#7098",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7834,
+   "spawning": "#7325; #7325, #7375, #7366, #7356, #7706",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7835,
+   "spawning": "\u2014",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7836,
+   "spawning": "\u2014",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7842,
+   "spawning": "#5640",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7847,
+   "spawning": "#2841; #2841 (item 3 of #1858)",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7848,
+   "spawning": "#5874",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7850,
+   "spawning": "#5884",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7851,
+   "spawning": "#6012",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7853,
+   "spawning": "#5814",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7857,
+   "spawning": "#5861",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7860,
+   "spawning": "#5897",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7861,
+   "spawning": "#5797",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7863,
+   "spawning": "#5815",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7864,
+   "spawning": "#5854",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7865,
+   "spawning": "#6164",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7866,
+   "spawning": "#3869",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7867,
+   "spawning": "#7084",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7868,
+   "spawning": "#3975",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7872,
+   "spawning": "#5824",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7874,
+   "spawning": "#5966",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7875,
+   "spawning": "#5838",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7876,
+   "spawning": "#1400",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7877,
+   "spawning": "#5900",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7878,
+   "spawning": "#5749",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7881,
+   "spawning": "#3006",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7882,
+   "spawning": "#7617",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7883,
+   "spawning": "#6054",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7886,
+   "spawning": "#5766",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7887,
+   "spawning": "#6435",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7888,
+   "spawning": "#5973",
+   "label": "audit:complete",
+   "record": "this closeout",
+   "basis": "Follow-on clarification to the #7708 world-governance record (explicit threshold_auto opt-in, library ownership attribution); #5973 closed completed."
+  },
+  {
+   "pr": 7889,
+   "spawning": "#1936",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7890,
+   "spawning": "#4967",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7891,
+   "spawning": "#1065",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7893,
+   "spawning": "#6058",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7894,
+   "spawning": "#5837",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7896,
+   "spawning": "#5836",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7897,
+   "spawning": "#6822",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7898,
+   "spawning": "#1161",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7900,
+   "spawning": "#5870",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7902,
+   "spawning": "#6037",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7905,
+   "spawning": "#5345",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7906,
+   "spawning": "#5844",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7910,
+   "spawning": "#5844",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7911,
+   "spawning": "#6300",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7912,
+   "spawning": "#5852",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7921,
+   "spawning": "#5855",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7923,
+   "spawning": "#5849",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7925,
+   "spawning": "none (fallout from #2894)",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7932,
+   "spawning": "#5759",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7933,
+   "spawning": "#6005",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7934,
+   "spawning": "#6840",
+   "label": "audit:complete",
+   "record": "this closeout",
+   "basis": "Adds the page bound and node-shape guard that were the #6840 remainder after #6574, with tests; #6840 closed completed."
+  },
+  {
+   "pr": 7936,
+   "spawning": "#5771 (via batch #7297, task 14078)",
+   "label": "audit:completed-later",
+   "record": "this closeout",
+   "basis": "Salvaged the Nix container-images workstream; its docs declared the Containerfile prototype removed while the files and CI consumers were still on main, which #7999 completed."
+  },
+  {
+   "pr": 7940,
+   "spawning": "#1252 (salvage task #7297)",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7941,
+   "spawning": "#2338",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7943,
+   "spawning": "#5833",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7945,
+   "spawning": "#7089",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7946,
+   "spawning": "#5905",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7947,
+   "spawning": "#1388 (salvage of #7442)",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7951,
+   "spawning": "#5788",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7952,
+   "spawning": "#5225 (salvage of #7528)",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7953,
+   "spawning": "#7587",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7954,
+   "spawning": "#6665",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7955,
+   "spawning": "#6181 (salvage of #7370)",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7958,
+   "spawning": "#5908",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7961,
+   "spawning": "#5801",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7962,
+   "spawning": "#5876",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7963,
+   "spawning": "#4071 (salvage of #7550)",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7964,
+   "spawning": "#7322",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7965,
+   "spawning": "#1116 item 5",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7966,
+   "spawning": "#5851",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7967,
+   "spawning": "#6051",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7968,
+   "spawning": "#6019",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7971,
+   "spawning": "#4593",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7973,
+   "spawning": "#5612",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7974,
+   "spawning": "#6045",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7975,
+   "spawning": "#2832",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7976,
+   "spawning": "#2343",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7977,
+   "spawning": "#5962",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7978,
+   "spawning": "#6512 (salvage of #7524)",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7979,
+   "spawning": "#6424 (salvage of #7520)",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7980,
+   "spawning": "#5810",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7981,
+   "spawning": "none",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7984,
+   "spawning": "#3069",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7985,
+   "spawning": "#7353",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7986,
+   "spawning": "#5989",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7993,
+   "spawning": "#1790",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7998,
+   "spawning": "#6062",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 7999,
+   "spawning": "#5771",
+   "label": "audit:completed-later",
+   "record": "this closeout",
+   "basis": "Retired the superseded Dockerfiles and moved release and tier-2 CI to the Nix images (workstreams A-C); the D-F remainder landed in #8369 and #10421 and #5771 closed completed."
+  },
+  {
+   "pr": 8000,
+   "spawning": "#6554",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8001,
+   "spawning": "#5783",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8002,
+   "spawning": "#7077",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8006,
+   "spawning": "#7686",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8008,
+   "spawning": "#7063",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8009,
+   "spawning": "#5821",
+   "label": "audit:complete",
+   "record": "this closeout",
+   "basis": "Delivers the result-shaping and cursor-pagination decision record #5821 asked for; #5821 closed completed against it."
+  },
+  {
+   "pr": 8010,
+   "spawning": "#7856",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8011,
+   "spawning": "#6469",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8013,
+   "spawning": "#1790",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8014,
+   "spawning": "#7071",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8015,
+   "spawning": "#7949",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8016,
+   "spawning": "#7892",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8018,
+   "spawning": "#7948",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8019,
+   "spawning": "#2168",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8020,
+   "spawning": "none (coverage-contract follow-up to #8019)",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8021,
+   "spawning": "#6536",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8025,
+   "spawning": "#6534",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8031,
+   "spawning": "#1066",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8032,
+   "spawning": "#6378",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8033,
+   "spawning": "#6218",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8034,
+   "spawning": "#5544",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8035,
+   "spawning": "#4951",
+   "label": "audit:completed-later",
+   "record": "this closeout",
+   "basis": "Coverage join treats open fix PRs as in-flight, with tests; the merge-watch recheck half named in the title landed later in #12743 and #4951 closed completed."
+  },
+  {
+   "pr": 8040,
+   "spawning": "#7760",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8041,
+   "spawning": "#5871",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8045,
+   "spawning": "#7349",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8046,
+   "spawning": "#5119",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8047,
+   "spawning": "none (salvage of #7529)",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8049,
+   "spawning": "#961",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8050,
+   "spawning": "none",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8051,
+   "spawning": "#3984",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8053,
+   "spawning": "#5555",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8054,
+   "spawning": "#6939",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8055,
+   "spawning": "#6900 (Fixes)",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8061,
+   "spawning": "#7557",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8065,
+   "spawning": "#7930 (Fixes)",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8066,
+   "spawning": "none (Refs #7907/#6533 as live examples)",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8067,
+   "spawning": "#7991 (Refs, deploy chain)",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8069,
+   "spawning": "#6512",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8070,
+   "spawning": "#6316",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8071,
+   "spawning": "none",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8072,
+   "spawning": "#6816",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8073,
+   "spawning": "none",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8085,
+   "spawning": "#6515",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8088,
+   "spawning": "#7101",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8089,
+   "spawning": "#1940",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8090,
+   "spawning": "none",
+   "label": "audit:no-issue",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8091,
+   "spawning": "#2716",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8092,
+   "spawning": "#6391 (CLOSED)",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8093,
+   "spawning": "#6875 (CLOSED)",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8098,
+   "spawning": "#8086 (CLOSED)",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8099,
+   "spawning": "#8086 (CLOSED)",
+   "label": "audit:partial",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8100,
+   "spawning": "#8097 (CLOSED 2026-11-11)",
+   "label": "audit:completed-later",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8101,
+   "spawning": "#6906 (CLOSED)",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8103,
+   "spawning": "#6373 (CLOSED)",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  },
+  {
+   "pr": 8104,
+   "spawning": "#6001 (CLOSED)",
+   "label": "audit:complete",
+   "record": "earlier batch 3 record or #13879 ledger comment"
+  }
+ ]
+}

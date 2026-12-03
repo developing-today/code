@@ -13,17 +13,17 @@
 
 Two independent full reads (21:3x–21:5xZ, this run) agree exactly; the analysis of record is `parity-report.json` in this folder. The landed tool implements the identical check for re-runs — its live re-run at record time was attempted three times and each time the `cf` API timed out mid-read (the tool's named exit-1 error fired as designed, no silent pass); the two completed reads above are the verification of record:
 
-| Table | Rows | Key set vs slice-1 baseline | Per-table sha256 (canonical rows, first 16) |
-| --- | ---: | --- | --- |
-| `ainventory_sources` | 42 | ids 1–28, 31–44 — match | `3c15998774a7b880` |
-| `automation_sources` | 2 | ids 1–2 — match | `9967f4ec1f7fc9d7` |
-| `engineering_sources` | 2 | ids 1–2 — match | `30ef4579dac64e59` |
-| `finance_sources` | 1 | id 1 — match | `e2bf121300960e04` |
-| `home_sources` | 1 | id 2 — match | `dbb97f8993470065` |
-| `research_sources` | 1 | id 1 — match | `878c3c33d04440e4` |
-| `ideas_sources` | 3 | ids 1, 3, 4 — match | `ac2186421a5a520a` |
-| `public_muse_notes` | 2 | ids 1–2 — match | `10cfbb7200ae82cb` |
-| **Total** | **54** | **all match** | canonical dump sha256 `b2699fb72f269e294722a34ab44ee8832ffe6426ef15d0cab590c28c0e069f03` |
+| Table                 |   Rows | Key set vs slice-1 baseline | Per-table sha256 (canonical rows, first 16)                                              |
+| --------------------- | -----: | --------------------------- | ---------------------------------------------------------------------------------------- |
+| `ainventory_sources`  |     42 | ids 1–28, 31–44 — match     | `3c15998774a7b880`                                                                       |
+| `automation_sources`  |      2 | ids 1–2 — match             | `9967f4ec1f7fc9d7`                                                                       |
+| `engineering_sources` |      2 | ids 1–2 — match             | `30ef4579dac64e59`                                                                       |
+| `finance_sources`     |      1 | id 1 — match                | `e2bf121300960e04`                                                                       |
+| `home_sources`        |      1 | id 2 — match                | `dbb97f8993470065`                                                                       |
+| `research_sources`    |      1 | id 1 — match                | `878c3c33d04440e4`                                                                       |
+| `ideas_sources`       |      3 | ids 1, 3, 4 — match         | `ac2186421a5a520a`                                                                       |
+| `public_muse_notes`   |      2 | ids 1–2 — match             | `10cfbb7200ae82cb`                                                                       |
+| **Total**             | **54** | **all match**               | canonical dump sha256 `b2699fb72f269e294722a34ab44ee8832ffe6426ef15d0cab590c28c0e069f03` |
 
 - **Field-level:** the two reads are value-identical on every field of every row. Spot values re-verified against the slice-1 matrix: `home_sources` id 2 name/kind, `ideas_sources` id 4 `path` NULL, `public_muse_notes` titles/categories (bodies hashed in the canonical dump, not reproduced here, per slice 1's practice).
 - **NULL census (explicit):** `ainventory_sources` id 44 has NULL `drive_file_id` and NULL `drive_modified_at` (the only NULLs in that table); `home_sources` id 2 has NULL `drive_file_id`; `ideas_sources` id 4 has NULL `path` and all 3 rows have NULL `mirrored_at`. No other NULLs. Types are uniform: `id` integer everywhere; all other columns TEXT (string or NULL as censused).

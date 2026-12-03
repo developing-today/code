@@ -106,7 +106,9 @@ async function gate(env: Env, request: Request, route: string): Promise<Response
   if (auth.ok) return null;
   if (auth.reason === "unconfigured" || auth.reason === "malformed-config") {
     return json(
-      { error: `caller auth ${auth.reason === "malformed-config" ? "misconfigured" : "not configured"}; failing closed` },
+      {
+        error: `caller auth ${auth.reason === "malformed-config" ? "misconfigured" : "not configured"}; failing closed`,
+      },
       503,
     );
   }
@@ -160,7 +162,9 @@ function bodyDriver(body: Record<string, unknown>): string | null {
 
 function bodyCadence(body: Record<string, unknown>): number {
   const raw = body.cadence_minutes;
-  return typeof raw === "number" && Number.isFinite(raw) && raw >= 1 && raw <= 24 * 60 ? Math.trunc(raw) : CADENCE_MINUTES;
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 1 && raw <= 24 * 60
+    ? Math.trunc(raw)
+    : CADENCE_MINUTES;
 }
 
 export async function handleClaim(env: Env, request: Request): Promise<Response> {
@@ -209,9 +213,11 @@ export async function handleRecordCycle(env: Env, request: Request): Promise<Res
   if (!body) return json({ error: "a JSON object body is required" }, 400);
   const driver = bodyDriver(body);
   if (!driver) return json({ error: "body.driver must be a driver name ([a-z0-9-], 1-64 chars)" }, 400);
-  const cycleId = typeof body.cycle_id === "string" && body.cycle_id.length > 0 && body.cycle_id.length <= 128 ? body.cycle_id : null;
+  const cycleId =
+    typeof body.cycle_id === "string" && body.cycle_id.length > 0 && body.cycle_id.length <= 128 ? body.cycle_id : null;
   if (!cycleId) return json({ error: "body.cycle_id must be a non-empty string (<=128 chars)" }, 400);
-  const startedAt = typeof body.started_at === "string" && !Number.isNaN(Date.parse(body.started_at)) ? body.started_at : null;
+  const startedAt =
+    typeof body.started_at === "string" && !Number.isNaN(Date.parse(body.started_at)) ? body.started_at : null;
   if (!startedAt) return json({ error: "body.started_at must be an ISO timestamp" }, 400);
   const finishedAt =
     body.finished_at === undefined || body.finished_at === null
@@ -226,7 +232,12 @@ export async function handleRecordCycle(env: Env, request: Request): Promise<Res
   if (swept === undefined || dispatched === undefined || nudged === undefined) {
     return json({ error: "swept/dispatched/nudged must be non-negative integers or null" }, 400);
   }
-  const notes = body.notes === undefined || body.notes === null ? null : typeof body.notes === "string" ? body.notes.slice(0, 2000) : undefined;
+  const notes =
+    body.notes === undefined || body.notes === null
+      ? null
+      : typeof body.notes === "string"
+        ? body.notes.slice(0, 2000)
+        : undefined;
   if (notes === undefined) return json({ error: "body.notes must be a string or null" }, 400);
 
   // The cycle record and the lease must agree: only the driver the
@@ -250,7 +261,10 @@ export async function handleRecordCycle(env: Env, request: Request): Promise<Res
   try {
     await s.insertCycle(cycle);
   } catch (e) {
-    return json({ recorded: false, error: `cycle insert failed: ${String((e as Error)?.message ?? e).slice(0, 200)}` }, 409);
+    return json(
+      { recorded: false, error: `cycle insert failed: ${String((e as Error)?.message ?? e).slice(0, 200)}` },
+      409,
+    );
   }
   return json({ recorded: true, cycle_id: cycleId, driver, at: now }, 201);
 }
@@ -290,7 +304,8 @@ export async function handleFetch(request: Request, env: Env): Promise<Response>
     try {
       if (isClaim) return await handleClaim(env, request);
       if (isRelease) return await handleRelease(env, request);
-      if (isCycles) return request.method === "POST" ? await handleRecordCycle(env, request) : await handleCycles(env, url);
+      if (isCycles)
+        return request.method === "POST" ? await handleRecordCycle(env, request) : await handleCycles(env, url);
       return await handleDriver(env);
     } catch (e) {
       return json({ error: `store operation failed: ${String((e as Error)?.message ?? e).slice(0, 200)}` }, 502);
@@ -334,7 +349,9 @@ export async function handleScheduled(event: { cron: string }, env: Env): Promis
   });
   await s.setCursor("last_hosted_cycle", cycleId, finishedAt);
   await s.heartbeat(finishedAt, event.cron, HOSTED_DRIVER);
-  console.log(JSON.stringify({ service: SERVICE, cycle: cycleId, at: startedAt, cron: event.cron, holder: HOSTED_DRIVER }));
+  console.log(
+    JSON.stringify({ service: SERVICE, cycle: cycleId, at: startedAt, cron: event.cron, holder: HOSTED_DRIVER }),
+  );
 }
 
 export default {

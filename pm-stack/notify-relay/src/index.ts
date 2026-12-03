@@ -297,7 +297,12 @@ export class PmNotify {
   private async attemptNotify(state: RelayState, event: PendingNotify, recordHeld: boolean): Promise<RelayState> {
     const now = Date.now();
     const targets = notifyTargets(state, event, now);
-    const base = { eventId: event.eventId, class: event.class, at: new Date(now).toISOString(), targets: targets.enabled };
+    const base = {
+      eventId: event.eventId,
+      class: event.class,
+      at: new Date(now).toISOString(),
+      targets: targets.enabled,
+    };
     if (targets.deliverable.length === 0) {
       if (!recordHeld) return touchPendingNotify(state, event.eventId, targets, now);
       const record: NotifyDeliveryRecord = {

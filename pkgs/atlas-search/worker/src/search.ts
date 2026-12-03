@@ -8,6 +8,7 @@
  * and the cache keying can never drift between surfaces.
  */
 import { queryKey } from "./key";
+import { observeCorpusWatermark } from "./watermark";
 import { CEILING, CONTEXT, type Ceiling, type DisclosureContext } from "./space";
 import { tryServeFromHotCache, type HotCacheReader, type SkipLog } from "./read_path";
 import { ContentMiss, fetchContentByHash, type ServiceEnv } from "./service";
@@ -24,6 +25,13 @@ export function clampK(raw: unknown): number {
 /** The slice of the Worker environment the search path needs. */
 export interface SearchEnv {
   QUERY_CACHE: DurableObjectNamespace;
+  /**
+   * Corpus watermark coordinating DO (#18630). Optional so test
+   * environments without the binding keep the pre-A4 path exactly;
+   * when present, every successful answer's
+   * `versions.corpus_watermark` is observed into the keeper.
+   */
+  WATERMARK?: DurableObjectNamespace;
   /**
    * Hot-tier read deps (#13105). Absent by default — and no caller
    * provides them yet (tenant provisioning and the Turso
@@ -116,7 +124,12 @@ export async function executeSearch(
   if (!resp.ok) return { status: resp.status, payload };
   const { outcome, ...rest } = payload;
   if (outcome !== "hit" && outcome !== "miss") return { status: 502, payload: malformedDoPayload("query") };
-  return { status: 200, payload: { cache: outcome, key, query, ...rest } };
+  const answer = { cache: outcome, key, query, ...rest };
+  // A4 (#18630): the service reports versions.corpus_watermark on
+  // each answer; the Worker keeps the highest value seen in its
+  // coordinating DO. Best-effort — observation never fails a search.
+  if (env.WATERMARK) await observeCorpusWatermark(env.WATERMARK, answer);
+  return { status: 200, payload: answer };
 }
 
 /** The slice of the Worker environment the Class A path needs. */

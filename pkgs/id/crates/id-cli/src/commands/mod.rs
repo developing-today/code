@@ -77,6 +77,7 @@ pub mod peers;
 pub mod petname;
 pub mod publish;
 pub mod put;
+pub mod registry;
 pub mod repl;
 pub mod send;
 pub mod serve;
@@ -116,6 +117,7 @@ pub use put::{
     cmd_put_hash, cmd_put_local_file, cmd_put_local_stdin, cmd_put_multi, cmd_put_one,
     cmd_put_one_remote,
 };
+pub use registry::cmd_registry;
 pub use repl::{ReplContext, ReplContextInner};
 pub use send::cmd_send;
 pub use serve::{

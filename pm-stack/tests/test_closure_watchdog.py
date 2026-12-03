@@ -341,9 +341,7 @@ class PerRepoStateSaveTests(unittest.TestCase):
                 saved = wd.load_state(state_path)
         finally:
             wd.process_repo = real_process_repo
-        self.assertEqual(
-            saved.get("developing-today/code"), "2026-12-01T00:00:00Z"
-        )
+        self.assertEqual(saved.get("developing-today/code"), "2026-12-01T00:00:00Z")
         self.assertNotIn("developing-today-forks/opencode", saved)
 
 

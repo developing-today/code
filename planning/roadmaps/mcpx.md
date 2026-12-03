@@ -11,9 +11,9 @@ This repo is the only source for `mcpx`. The macOS flake in `dezren39/nix` delet
 
 ## Next
 
-| Title                                           | Status   | Intent                                                                                                                                                                     | Links                                  |
-| ----------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Script runtime follow-ups                       | proposed | Capability probe and clearer parse-failure diagnostics for `--runtime node`, and recipes with `@param` holes.                                                              | nix#108, nix#367                       |
+| Title                     | Status   | Intent                                                                                                        | Links            |
+| ------------------------- | -------- | ------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Script runtime follow-ups | proposed | Capability probe and clearer parse-failure diagnostics for `--runtime node`, and recipes with `@param` holes. | nix#108, nix#367 |
 
 ## Later
 

@@ -319,7 +319,11 @@ describe("mob02 wiring (#9469 remainder): column and claim come from the lifecyc
       { ...base, queue: { eligible: true, hard_blocker_refs: ["fleet://work/9"] } },
       { ...base, queue: { eligible: true, high_or_above: true } },
       { ...base, queue: { eligible: true } },
-      { ...base, queue: { eligible: true, manual_only: true }, dispatch_directive: { value: "do_now", source: "fleet" } },
+      {
+        ...base,
+        queue: { eligible: true, manual_only: true },
+        dispatch_directive: { value: "do_now", source: "fleet" },
+      },
       { ...base, triage_required: true },
       {
         ...base,

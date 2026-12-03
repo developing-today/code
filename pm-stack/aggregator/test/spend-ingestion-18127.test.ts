@@ -210,7 +210,15 @@ describe("spend ingestion suppression (#18127)", () => {
   test("a usage failure document is an error, never an empty feed", async () => {
     const { calls, appendRollups } = countingAppend();
     const result = await ingestSpendRollupsOnce(cfg(), {
-      readTextFile: reader({ ...goodDocs(), usage: { service: "opencode", status: "store-stale", attemptedAt: "2026-12-08T02:45:00Z", detail: "no live store" } }),
+      readTextFile: reader({
+        ...goodDocs(),
+        usage: {
+          service: "opencode",
+          status: "store-stale",
+          attemptedAt: "2026-12-08T02:45:00Z",
+          detail: "no live store",
+        },
+      }),
       appendRollups,
       now: () => NOW,
     });
@@ -235,7 +243,9 @@ describe("spend ingestion suppression (#18127)", () => {
     const result = await ingestSpendRollupsOnce(cfg(), {
       readTextFile: reader({
         ...goodDocs(),
-        pool: poolDoc({ coverage: { windowStart: "2026-11-29T00:00:00Z", windowEnd: "2026-12-08T03:00:00Z", ok: false } }),
+        pool: poolDoc({
+          coverage: { windowStart: "2026-11-29T00:00:00Z", windowEnd: "2026-12-08T03:00:00Z", ok: false },
+        }),
       }),
       appendRollups,
       now: () => NOW,

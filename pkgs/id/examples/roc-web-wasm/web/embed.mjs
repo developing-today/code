@@ -1956,9 +1956,14 @@ export function createRocWasmAppElementClass(
     static get observedAttributes() {
       return [
         "src",
+        "wasm-url",
+        "data-wasm",
         "app",
+        "data-app",
         "slot",
+        "data-slot",
         "mode",
+        "data-mode",
         "seed",
         "caps",
         "width",
@@ -1992,9 +1997,9 @@ export function createRocWasmAppElementClass(
       }
     }
 
-    /** App identifier declared via `app="..."`. */
+    /** App identifier declared via `app="..."` or `data-app="..."`. */
     get appId() {
-      const raw = this.getAttribute("app");
+      const raw = this.getAttribute("app") ?? this.getAttribute("data-app");
       if (raw === null) return "app";
       return sanitizeControlChars(raw, false) || "app";
     }
@@ -2015,9 +2020,10 @@ export function createRocWasmAppElementClass(
       return sanitizeControlChars(raw, false) || "default";
     }
 
-    /** Composition mode: `"integrate"` only if explicitly set, otherwise `"embed"`. */
+    /** Composition mode (`mode="..."` or `data-mode="..."`): `"integrate"` only if explicitly set, otherwise `"embed"`. */
     get mode() {
-      return this.getAttribute("mode") === "integrate" ? "integrate" : "embed";
+      const raw = this.getAttribute("mode") ?? this.getAttribute("data-mode");
+      return raw === "integrate" ? "integrate" : "embed";
     }
 
     /** Stable session identifier in the attached `WasmSessionPool`. */
@@ -2540,12 +2546,20 @@ export function createRocWasmAppElementClass(
       this.#state = "destroyed";
     }
 
+    #resolveSrc() {
+      return (
+        this.getAttribute("src") ??
+        this.getAttribute("wasm-url") ??
+        this.getAttribute("data-wasm")
+      );
+    }
+
     connectedCallback() {
       this.#connected = true;
       this.#ensureShadow();
       this.#attachResizeObserver();
       const sid = this.sessionId;
-      const src = this.getAttribute("src");
+      const src = this.#resolveSrc();
       const hasSrc = typeof src === "string" && src.trim().length > 0;
       if (this.#pool.has(sid)) {
         const existingSrc = this.#pool.getSessionSrc(sid);
@@ -2581,13 +2595,14 @@ export function createRocWasmAppElementClass(
 
     attributeChangedCallback(name, oldVal, newVal) {
       if (oldVal === newVal) return;
-      if (name === "src") {
-        if (this.#connected && typeof newVal === "string" && newVal.trim()) {
+      if (name === "src" || name === "wasm-url" || name === "data-wasm") {
+        const effectiveSrc = this.#resolveSrc();
+        if (this.#connected && typeof effectiveSrc === "string" && effectiveSrc.trim()) {
           const sid = this.sessionId;
           const existingSrc = this.#pool.getSessionSrc(sid);
-          const replace = this.#pool.has(sid) && existingSrc !== newVal.trim();
-          // Pass raw `newVal` (untrimmed) so `isSafeUrl` catches control chars at ends.
-          void this.loadUrl(newVal, { replace });
+          const replace = this.#pool.has(sid) && existingSrc !== effectiveSrc.trim();
+          // Pass raw `effectiveSrc` (untrimmed) so `isSafeUrl` catches control chars at ends.
+          void this.loadUrl(effectiveSrc, { replace });
         }
       } else if (name === "session-id" && typeof newVal === "string" && newVal.trim()) {
         const nextSid = sanitizeControlChars(newVal.trim(), false);
@@ -2611,7 +2626,7 @@ export function createRocWasmAppElementClass(
 
         if (this.#connected) {
           if (this.#pool.has(nextSid)) {
-            const src = this.getAttribute("src");
+            const src = this.#resolveSrc();
             const hasSrc = typeof src === "string" && src.trim().length > 0;
             const existingSrc = this.#pool.getSessionSrc(nextSid);
             if (
@@ -2623,7 +2638,7 @@ export function createRocWasmAppElementClass(
               this.foreground();
             }
           } else {
-            const src = this.getAttribute("src");
+            const src = this.#resolveSrc();
             if (typeof src === "string" && src.trim()) {
               void this.loadUrl(src);
             } else {

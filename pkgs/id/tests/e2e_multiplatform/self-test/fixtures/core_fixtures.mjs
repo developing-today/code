@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   buildCompliantGitAndDriveFixture,
 } from './base_fixtures.mjs';
@@ -19,6 +20,9 @@ import {
 } from '../../lib/probes/telnet.mjs';
 import { buildSyntheticWasm } from '../../lib/probes/wasm.mjs';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SOURCE_REPO_ROOT = path.resolve(__dirname, '../../../../../..');
+
 function writeTextFile(filePath, content) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, content, 'utf8');
@@ -28,6 +32,220 @@ function writeBinaryFile(filePath, bytes) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, bytes);
 }
+
+/**
+ * Copy a single file as a regular file (never creating a symlink) into the fixture repo.
+ */
+function copyRegularFile(srcPath, dstPath) {
+  fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+  fs.writeFileSync(dstPath, fs.readFileSync(srcPath));
+}
+
+/**
+ * Recursively copy regular files from `srcDir` into `dstDir` (never creating symlinks).
+ */
+function copyDirRegular(srcDir, dstDir) {
+  fs.mkdirSync(dstDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirRegular(srcPath, dstPath);
+    } else if (entry.isFile()) {
+      copyRegularFile(srcPath, dstPath);
+    }
+  }
+}
+
+const ID_CORE_FIXTURE_CARGO_TOML = `[package]
+name = "id-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+
+[features]
+default = []
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+unicode-segmentation = "1.13"
+unicode-width = "0.2"
+`;
+
+const ID_CORE_FIXTURE_LIB_RS = `//! Lightweight real id-core subset for offline E2E self-test fixtures.
+pub mod json_unique;
+pub mod layout;
+pub mod presentation_asset;
+pub mod presentation_fallback;
+pub mod presentation_policy;
+pub mod world_presentation;
+`;
+
+const ID_CAPS_PHASE1_COMPAT_SHIM = `
+// --- Phase-1 self-test root compatibility exports (fixture copy only) ---
+pub use crate::cap_class::CAP_CLASS_TABLE_VERSION;
+pub use crate::composition_purity::CompositionMode;
+pub use crate::world_caps::{ImpurityKind, PurityClass};
+
+/// Phase-1 compatibility composition summary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompositionResult {
+    /// Whether the parent remains pure after composition.
+    pub parent_pure: bool,
+    /// Whether direct cross-boundary IPC is permitted.
+    pub allow_direct_ipc: bool,
+}
+
+/// Phase-1 compatibility purity classifier backed by the real provider registry.
+#[must_use]
+pub fn classify_capability(name: &str) -> PurityClass {
+    crate::world_caps::PROVIDER_REGISTRY.purity_for_name(name)
+}
+
+/// Phase-1 compatibility composition evaluator.
+#[must_use]
+pub fn evaluate_composition(
+    mode: CompositionMode,
+    parent_pure: bool,
+    child_pure: bool,
+) -> CompositionResult {
+    match mode {
+        CompositionMode::Embed => CompositionResult {
+            parent_pure,
+            allow_direct_ipc: false,
+        },
+        CompositionMode::Integrate => CompositionResult {
+            parent_pure: parent_pure && child_pure,
+            allow_direct_ipc: true,
+        },
+    }
+}
+`;
+
+const FLEET_TRANSPORT_FIXTURE_CARGO_TOML = `[package]
+name = "fleet-transport"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+`;
+
+const ID_WORLDS_FIXTURE_CARGO_TOML = `[package]
+name = "id-worlds"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+
+[dependencies]
+id-core = { path = "../id-core", default-features = false }
+`;
+
+const ID_WORLDS_FIXTURE_LIB_RS = `//! Lightweight id-worlds subset for offline E2E self-test fixtures.
+pub mod world_native;
+pub mod world_terminal;
+`;
+
+const ID_WORLDS_FIXTURE_WORLD_NATIVE_RS = `//! Native worker protocol opcodes subset for E2E self-test fixtures.
+pub const OP_LAYOUT: u8 = 8;
+`;
+
+const ID_WORLDS_FIXTURE_WORLD_TERMINAL_RS = `//! DisplayMode and TierPresenter subset for offline E2E self-test fixtures.
+use id_core::world_presentation::{ScreenSurface, WorldSurface};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TerminalProfile {
+    pub cursor_position_report: bool,
+    pub indexed_color: bool,
+    pub kitty_graphics: bool,
+    pub sixel_graphics: bool,
+    pub synchronized_output: bool,
+}
+
+impl TerminalProfile {
+    #[must_use]
+    pub fn tier(self) -> PresentationTier {
+        if (self.kitty_graphics || self.sixel_graphics) && self.synchronized_output {
+            PresentationTier::Tier1
+        } else if self.cursor_position_report && self.indexed_color {
+            PresentationTier::Tier2
+        } else {
+            PresentationTier::Tier3
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PresentationTier {
+    Tier1,
+    Tier2,
+    Tier3,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DisplayMode {
+    #[default]
+    Auto,
+    Alternate,
+    Primary,
+    Text,
+}
+
+impl DisplayMode {
+    pub const ENV_NAME: &str = "ID_DISPLAY";
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(Self::Auto),
+            "alternate" => Some(Self::Alternate),
+            "primary" => Some(Self::Primary),
+            "text" => Some(Self::Text),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn uses_alt_screen(self) -> bool {
+        matches!(self, Self::Auto | Self::Alternate)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TierPresenter {
+    tier: PresentationTier,
+}
+
+impl TierPresenter {
+    #[must_use]
+    pub fn for_mode(profile: TerminalProfile, mode: DisplayMode) -> Self {
+        let tier = match mode {
+            DisplayMode::Text => PresentationTier::Tier3,
+            DisplayMode::Auto => profile.tier(),
+            DisplayMode::Alternate | DisplayMode::Primary => match profile.tier() {
+                PresentationTier::Tier1 => PresentationTier::Tier1,
+                PresentationTier::Tier2 | PresentationTier::Tier3 => PresentationTier::Tier2,
+            },
+        };
+        Self { tier }
+    }
+
+    #[must_use]
+    pub fn tier(&self) -> PresentationTier {
+        self.tier
+    }
+
+    #[must_use]
+    pub fn render_screen(&mut self, screen: &ScreenSurface) -> String {
+        WorldSurface::Screen(screen.clone()).text_projection()
+    }
+}
+`;
 
 /**
  * Exact 56 host + 2 client + 1 test-provider catalog matching #66/#70/#10.
@@ -2642,10 +2860,10 @@ export async function setupFixtures(fixtureRoot, sharedCtx) {
     path.join(layoutAppDir, 'program', 'layout.wasm'),
     buildSyntheticWasm({
       prefix: 'plaza',
+      omitExport: 'plaza_wants',
       screenJson: layoutScreen,
       layoutJson: layoutScreen,
       recordsJson: { app: 'layout', preset: 'id_default_home' },
-      wantsJson: { version: 1, wants: [] },
       snapshotJson: { version: 1, preset: 'id_default_home' },
     }),
   );
@@ -2657,35 +2875,102 @@ export async function setupFixtures(fixtureRoot, sharedCtx) {
   writeTextFile(path.join(idLayoutDir, 'package.roc'), ID_LAYOUT_PACKAGE_ROC);
   writeTextFile(path.join(idLayoutDir, 'Layout.roc'), ID_LAYOUT_ROC);
 
-  // 4. Additive files under pkgs/id/crates/id-caps/ (NEVER overwrite Cargo.toml or src/lib.rs!)
+  // 4. Copy real JS/JSON/Cargo lock & toolchain assets as regular files (never symlinks)
+  // NOTE: Do NOT overwrite `pkgs/id/examples/roc-web-wasm/web/renderer.mjs` (committed by base_fixtures.mjs);
+  // instead copy real renderer.mjs to sibling `renderer_embed_impl.mjs` and wire copied `embed.mjs` to it.
+  for (const relPath of [
+    'pkgs/id/examples/roc-web-wasm/web/runtime.mjs',
+    'pkgs/id/contract/shell-contract.v1.json',
+    'config/transport-adapters/schema.json',
+    'config/transport-adapters/registry.json',
+    'pkgs/id/Cargo.lock',
+    'pkgs/id/rust-toolchain.toml',
+  ]) {
+    copyRegularFile(path.join(SOURCE_REPO_ROOT, relPath), path.join(repoRoot, relPath));
+  }
+  copyRegularFile(
+    path.join(SOURCE_REPO_ROOT, 'pkgs/id/examples/roc-web-wasm/web/renderer.mjs'),
+    path.join(repoRoot, 'pkgs/id/examples/roc-web-wasm/web/renderer_embed_impl.mjs'),
+  );
+  const embedSrc = fs.readFileSync(
+    path.join(SOURCE_REPO_ROOT, 'pkgs/id/examples/roc-web-wasm/web/embed.mjs'),
+    'utf8',
+  );
+  writeTextFile(
+    path.join(repoRoot, 'pkgs/id/examples/roc-web-wasm/web/embed.mjs'),
+    embedSrc.replace('from "./renderer.mjs";', 'from "./renderer_embed_impl.mjs";'),
+  );
+
+  // 5. Lightweight real id-core (closed transitive subset) + real id-caps (+ Phase-1 compat shim)
+  const idCoreDir = path.join(repoRoot, 'pkgs', 'id', 'crates', 'id-core');
+  writeTextFile(path.join(idCoreDir, 'Cargo.toml'), ID_CORE_FIXTURE_CARGO_TOML);
+  writeTextFile(path.join(idCoreDir, 'src', 'lib.rs'), ID_CORE_FIXTURE_LIB_RS);
+  for (const rsFile of [
+    'json_unique.rs',
+    'layout.rs',
+    'presentation_asset.rs',
+    'presentation_fallback.rs',
+    'presentation_policy.rs',
+    'world_presentation.rs',
+  ]) {
+    copyRegularFile(
+      path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-core', 'src', rsFile),
+      path.join(idCoreDir, 'src', rsFile),
+    );
+  }
+  copyDirRegular(
+    path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-core', 'src', 'world_presentation'),
+    path.join(idCoreDir, 'src', 'world_presentation'),
+  );
+
   const idCapsDir = path.join(repoRoot, 'pkgs', 'id', 'crates', 'id-caps');
+  copyRegularFile(
+    path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-caps', 'Cargo.toml'),
+    path.join(idCapsDir, 'Cargo.toml'),
+  );
+  copyDirRegular(
+    path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-caps', 'src'),
+    path.join(idCapsDir, 'src'),
+  );
+  const idCapsLibRsPath = path.join(idCapsDir, 'src', 'lib.rs');
+  fs.writeFileSync(
+    idCapsLibRsPath,
+    `${fs.readFileSync(idCapsLibRsPath, 'utf8')}\n${ID_CAPS_PHASE1_COMPAT_SHIM}`,
+    'utf8',
+  );
   const providerRegistryPath = path.join(idCapsDir, 'provider_registry.json');
   const permissionsRuntimePath = path.join(idCapsDir, 'permissions_runtime.mjs');
   writeTextFile(providerRegistryPath, JSON.stringify(buildProviderRegistryData(), null, 2));
   writeTextFile(permissionsRuntimePath, PERMISSIONS_RUNTIME_MJS);
 
-  // 5. Offline zero-dependency Rust crates: id-core, id-render, id-worlds, id-platform-{html,gopher,gemini}
-  const idCoreDir = path.join(repoRoot, 'pkgs', 'id', 'crates', 'id-core');
-  writeTextFile(path.join(idCoreDir, 'Cargo.toml'), ID_CORE_CARGO_TOML);
-  writeTextFile(path.join(idCoreDir, 'src', 'lib.rs'), ID_CORE_LIB_RS);
-  writeTextFile(path.join(idCoreDir, 'src', 'world_presentation.rs'), ID_CORE_WORLD_PRESENTATION_RS);
-  writeTextFile(path.join(idCoreDir, 'src', 'layout.rs'), ID_CORE_LAYOUT_RS);
-
+  // 6. Real zero-dep id-render + real fleet-transport + lightweight id-worlds + minimal protocol platform crates
   const idRenderDir = path.join(repoRoot, 'pkgs', 'id', 'crates', 'id-render');
-  writeTextFile(path.join(idRenderDir, 'Cargo.toml'), ID_RENDER_CARGO_TOML);
-  writeTextFile(path.join(idRenderDir, 'src', 'lib.rs'), ID_RENDER_LIB_RS);
+  copyRegularFile(
+    path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-render', 'Cargo.toml'),
+    path.join(idRenderDir, 'Cargo.toml'),
+  );
+  copyDirRegular(
+    path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'crates', 'id-render', 'src'),
+    path.join(idRenderDir, 'src'),
+  );
+
+  const fleetTransportDir = path.join(repoRoot, 'pkgs', 'fleet', 'crates', 'fleet-transport');
+  writeTextFile(path.join(fleetTransportDir, 'Cargo.toml'), FLEET_TRANSPORT_FIXTURE_CARGO_TOML);
+  copyDirRegular(
+    path.join(SOURCE_REPO_ROOT, 'pkgs', 'fleet', 'crates', 'fleet-transport', 'src'),
+    path.join(fleetTransportDir, 'src'),
+  );
 
   const idWorldsDir = path.join(repoRoot, 'pkgs', 'id', 'crates', 'id-worlds');
-  writeTextFile(path.join(idWorldsDir, 'Cargo.toml'), ID_WORLDS_CARGO_TOML);
-  writeTextFile(path.join(idWorldsDir, 'src', 'lib.rs'), ID_WORLDS_LIB_RS);
-  const shellContractPath = path.join(idWorldsDir, 'shell-contract.v1.json');
-  writeTextFile(shellContractPath, SHELL_CONTRACT_V1_JSON);
-  const transportDir = path.join(idWorldsDir, 'multi_transport');
-  const transportSchemaPath = path.join(transportDir, 'schema.json');
-  const transportRegistryPath = path.join(transportDir, 'registry.json');
-  const transportRouterPath = path.join(transportDir, 'router.mjs');
-  writeTextFile(transportSchemaPath, MULTI_TRANSPORT_SCHEMA_JSON);
-  writeTextFile(transportRegistryPath, MULTI_TRANSPORT_REGISTRY_JSON);
+  writeTextFile(path.join(idWorldsDir, 'Cargo.toml'), ID_WORLDS_FIXTURE_CARGO_TOML);
+  writeTextFile(path.join(idWorldsDir, 'src', 'lib.rs'), ID_WORLDS_FIXTURE_LIB_RS);
+  writeTextFile(path.join(idWorldsDir, 'src', 'world_native.rs'), ID_WORLDS_FIXTURE_WORLD_NATIVE_RS);
+  writeTextFile(path.join(idWorldsDir, 'src', 'world_terminal.rs'), ID_WORLDS_FIXTURE_WORLD_TERMINAL_RS);
+
+  const shellContractPath = path.join(repoRoot, 'pkgs', 'id', 'contract', 'shell-contract.v1.json');
+  const transportSchemaPath = path.join(repoRoot, 'config', 'transport-adapters', 'schema.json');
+  const transportRegistryPath = path.join(repoRoot, 'config', 'transport-adapters', 'registry.json');
+  const transportRouterPath = path.join(idWorldsDir, 'multi_transport', 'router.mjs');
   writeTextFile(transportRouterPath, MULTI_TRANSPORT_ROUTER_MJS);
 
   for (const platCrate of ['id-platform-html', 'id-platform-gopher', 'id-platform-gemini']) {

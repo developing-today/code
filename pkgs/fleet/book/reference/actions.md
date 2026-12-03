@@ -109,3 +109,19 @@ path-scoped to these verbs). Session state lives in the
 `actions_exec_io` tables; every transition is a conditional
 UPDATE, so two actors racing a session resolve to exactly one
 winner.
+
+The hosted Worker serves the same surface as a peer door
+(#18230, `pkgs/fleet/hosted-worker/src/actions-exec.ts`): the
+seat verbs ride the queue door as `POST
+/v1/queue/actions-exec-<verb>` behind the tenancy pipeline, and
+the agent verbs sit at the Worker root — a seat dispatching
+through the hosted door names the Worker as `--broker-url`, and
+the runner's OIDC JWT (the `X-Agent-Token` header, never the
+body) is verified and bound to the session row exactly as at the
+native broker. Session state lives in the same three tables in
+the queue door's D1 database, created lazily by the door's own
+store. Two named divergences: the extension alert raise fires
+only when the deployment configures the PM alerts intake (the
+intake itself is still laptop-hosted), and the signed decide
+form (#14043 S1) refuses as unavailable until the apply key is
+installed as a Worker secret — seat decides are unaffected.

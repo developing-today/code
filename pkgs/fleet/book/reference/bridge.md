@@ -10,12 +10,12 @@ Each verb has its own help: `fleet bridge <command> --help` prints that verb's u
 
 Two token families, both resolved **by name** through fleet-secrets; values are never printed, logged, or put in argv:
 
-| Family                      | Secret name                                                               | Opens                                                                                                                  | URL shape                                    |
-| --------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Family                      | Secret name                                                               | Opens                                                                                                                                                                          | URL shape                                    |
+| --------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
 | Owner token (central verbs) | `message-bridge.access-token` (renamable via `[bridge] owner_token_name`) | `send`, `offer`, `offers`, `agents`, `log`, `pipeline`, `directory`, `credentials`, `revoke`, `mint-enroll`, `enroll-tokens`, `revoke-enroll`, `wake-hooks`, `mint-credential` | `/api/<owner-token>/fleet/…`                 |
-| Fleet token (agent verbs)   | `message-bridge.fleet-token`                                              | `hello`, `inbox`, `post`, `ack`, `work` — agent routes only; it cannot send commands                                   | `/fleet/<fleet-token>/…`                     |
-| Per-agent credential        | `bridge.<agent>-fleet-token` (the name the agent profile records)         | The same agent routes, as that one agent only; its groups are the ones bound when the owner minted its bootstrap token | `/fleet/<credential>/…`                      |
-| Notes token (notes family)  | `bridge.<agent>-token` (renamable via `[bridge] notes_token_name`)        | `notes send`, `notes inbox`, `notes ack`, `notes watch` for the token's class/name identity                            | `Authorization: Bearer` header on `/notes/…` |
+| Fleet token (agent verbs)   | `message-bridge.fleet-token`                                              | `hello`, `inbox`, `post`, `ack`, `work` — agent routes only; it cannot send commands                                                                                           | `/fleet/<fleet-token>/…`                     |
+| Per-agent credential        | `bridge.<agent>-fleet-token` (the name the agent profile records)         | The same agent routes, as that one agent only; its groups are the ones bound when the owner minted its bootstrap token                                                         | `/fleet/<credential>/…`                      |
+| Notes token (notes family)  | `bridge.<agent>-token` (renamable via `[bridge] notes_token_name`)        | `notes send`, `notes inbox`, `notes ack`, `notes watch` for the token's class/name identity                                                                                    | `Authorization: Bearer` header on `/notes/…` |
 
 Tokens travel **in the URL path**, so every error string is scrubbed of token values (`<token>`) before it is printed, and a 404 is reported as "a wrong token, an old bridge without fleet mailboxes, or a wrong URL". Plain `http` URLs are accepted only to this machine; anything else must be `https`, because tokens ride the path.
 
@@ -188,19 +188,19 @@ Shows the five most recent commands in the central log.
 fleet bridge pipeline [--kind K] [--sender S] [--receiver R] [--surface S] [--batch B] [--unread] [--work-state W] [--since-id N] [--before-id N] [--limit N] [--order asc|desc]
 ```
 
-| Flag          | Argument            | Default        | Meaning                                        |
-| ------------- | ------------------- | -------------- | ---------------------------------------------- |
-| `--kind`      | `K`                 | —              | Filter by message kind.                        |
-| `--sender`    | `S`                 | —              | Filter to one sender.                          |
-| `--receiver`  | `R`                 | —              | Filter to one receiver.                        |
-| `--surface`   | `S`                 | —              | Filter to one surface.                         |
-| `--batch`     | `B`                 | —              | Filter to one distribution batch.              |
-| `--unread`    | —                   | off            | Only unread rows.                              |
-| `--work-state` | `W`                | —              | Filter by work-item state.                     |
-| `--since-id`  | `N`                 | —              | Only rows after this id.                       |
-| `--before-id` | `N`                 | —              | Only rows before this id.                      |
-| `--limit`     | `N`                 | bridge default | Maximum rows.                                  |
-| `--order`     | `asc\|desc`         | bridge default | Row order.                                     |
+| Flag           | Argument    | Default        | Meaning                           |
+| -------------- | ----------- | -------------- | --------------------------------- |
+| `--kind`       | `K`         | —              | Filter by message kind.           |
+| `--sender`     | `S`         | —              | Filter to one sender.             |
+| `--receiver`   | `R`         | —              | Filter to one receiver.           |
+| `--surface`    | `S`         | —              | Filter to one surface.            |
+| `--batch`      | `B`         | —              | Filter to one distribution batch. |
+| `--unread`     | —           | off            | Only unread rows.                 |
+| `--work-state` | `W`         | —              | Filter by work-item state.        |
+| `--since-id`   | `N`         | —              | Only rows after this id.          |
+| `--before-id`  | `N`         | —              | Only rows before this id.         |
+| `--limit`      | `N`         | bridge default | Maximum rows.                     |
+| `--order`      | `asc\|desc` | bridge default | Row order.                        |
 
 ### Behaviour
 
@@ -276,9 +276,9 @@ Prints every agent's credential state as the bridge's JSON.
 fleet bridge revoke (--agent A | --identity I)
 ```
 
-| Flag         | Argument | Default | Meaning                                                              |
-| ------------ | -------- | ------- | -------------------------------------------------------------------- |
-| `--agent`    | `A`      | —       | Revoke this agent's fleet credentials.                               |
+| Flag         | Argument | Default | Meaning                                                                  |
+| ------------ | -------- | ------- | ------------------------------------------------------------------------ |
+| `--agent`    | `A`      | —       | Revoke this agent's fleet credentials.                                   |
 | `--identity` | `I`      | —       | Revoke this notes identity's tokens. Exactly one of the two is required. |
 
 ### Behaviour

@@ -121,6 +121,7 @@ import { buildBriefs } from "./brief.ts";
 import { startActionsExecApplier } from "./actions-exec-apply.ts";
 import { listDigestArchives, readDigestArchive } from "./digest.ts";
 import { classEnabled, getAlertsStore, startAlertEngine, type PushPayload } from "./alerts.ts";
+import { consoleCandidateStore } from "./console-candidates.ts";
 import { startSpendRollupIngestion } from "./spend-ingestion.ts";
 import { readPushCensus } from "./push-registry.ts";
 import { buildIncidentEnvelope, incidentPageThreshold, incidentTarget, renderIncidentPage } from "./incident-page.ts";
@@ -175,6 +176,8 @@ import {
 } from "./server-wiring.ts";
 import { json, jsonCompact, html, serviceWorkerResponse } from "./server-respond.ts";
 import { paginateSearchResults, parseSearchPagination, SEARCH_DEFAULT_LIMIT } from "./search-view.ts";
+import { AskService, renderAsk, type AskSource } from "./ask.ts";
+import { renderProposal, validateAskProposal } from "./ask-proposals.ts";
 import { questionsHtml, PWA_MANIFEST } from "./server-pages.ts";
 import {
   boardContext,
@@ -209,6 +212,7 @@ import {
   handleSpacesTimelineRead,
   handleReportWriteRoutes,
   handleIdentityRoutes,
+  handleAskWriteRoutes,
   handleWriteRoutes,
 } from "./server-write-routes.ts";
 import {
@@ -407,6 +411,60 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
   const prov = () => source.provenance();
   const provDetail = () => source.provenanceDetail?.();
 
+  // #18557 (#1255 v1 slice 1): grounded, read-only /ask. The readers are
+  // the aggregator's named read models only; observedAt is the newest
+  // record stamp the read carried, and fixture provenance is passed
+  // through so fixture-backed answers are named as such. The service is
+  // constructed per request from readers alone — no action store, no
+  // fetch — so this surface cannot write.
+  const askService = () =>
+    new AskService([
+      {
+        name: "projects",
+        label: "Project pool",
+        read: async () => {
+          const pool = await source.projects();
+          return {
+            observedAt: pool.reduce<string | null>(
+              (max, p) => (p.updatedAt && (max === null || p.updatedAt > max) ? p.updatedAt : max),
+              null,
+            ),
+            fixture: prov().items.includes("fixture"),
+            rows: pool.map((p) => ({
+              ref: p.ref,
+              title: p.title,
+              url: p.issueUrl,
+              text: `${p.ref} “${p.title}” is ${p.state}${p.status ? `, project status ${p.status}` : ""}.`,
+              updatedAt: p.updatedAt ?? null,
+            })),
+          };
+        },
+      } satisfies AskSource,
+      {
+        name: "board",
+        label: "Board",
+        read: async () => {
+          const board = await source.board();
+          return {
+            observedAt: board.reduce<string | null>(
+              (max, b) => (b.updatedAt && (max === null || b.updatedAt > max) ? b.updatedAt : max),
+              null,
+            ),
+            fixture: prov().board.includes("fixture"),
+            rows: board.map((b) => ({
+              ref: b.links[0]?.ref ?? b.id,
+              title: b.title,
+              url:
+                b.kaneoUrl ??
+                (b.links[0] ? `https://github.com/${b.links[0].ref.replace("#", "/issues/")}` : "/board"),
+              text: `${b.title} is ${b.status} on the board (${b.repo}).`,
+              updatedAt: b.updatedAt ?? null,
+            })),
+          };
+        },
+      } satisfies AskSource,
+    ]);
+
   if (path === "/webhooks/github") return metadataWebhookHandler(req);
 
   if (req.method === "GET" && (path === "/reports" || path === "/api/reports.json")) {
@@ -481,6 +539,13 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
   // action route families — server-write-routes.ts (#13052).
   const writeResponse = await handleWriteRoutes(req, url, path, remoteAddress);
   if (writeResponse) return writeResponse;
+
+  // #18559: the /ask proposal confirm route — same write gates as the
+  // action routes, with target resolution through the ask readers.
+  const askWriteResponse = await handleAskWriteRoutes(req, path, remoteAddress, {
+    findRow: (sourceName, ref) => askService().findRow(sourceName, ref),
+  });
+  if (askWriteResponse) return askWriteResponse;
 
   if (path === "/api/events.json") {
     // #1739/#3323: the same source-native stream and filters as /events.
@@ -1422,6 +1487,51 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // render hides archived unless ?archived=1 asks for them.
     const showArchived = url.searchParams.get("archived") === "1";
     return html(renderChat(await promptsStore.list({ includeArchived: true }), prov(), { showArchived }));
+  }
+
+  if (path === "/ask") {
+    // #18557: the grounded read-only ask page. Same dashboard handler
+    // and authenticated read path as every other page; a turn runs only
+    // when ?q is present, and nothing is persisted server-side.
+    const svc = askService();
+    const q = url.searchParams.get("q");
+    const sourceName = url.searchParams.get("source") ?? svc.sourceNames()[0] ?? "";
+    const response = q === null ? null : await svc.answer(q, sourceName);
+    return html(renderAsk(response, svc.sourceNames(), q ?? "", sourceName));
+  }
+
+  if (path === "/api/ask.json") {
+    // #18557: the ask query API — stateless, read-only, registered
+    // sources only (see src/ask.ts). No DashAction can be submitted or
+    // applied through this route; it has no store handle at all.
+    const svc = askService();
+    const response = await svc.answer(
+      url.searchParams.get("q") ?? "",
+      url.searchParams.get("source") ?? svc.sourceNames()[0] ?? "",
+    );
+    return json(response, response.kind === "refusal" ? 400 : 200);
+  }
+
+  if (req.method === "POST" && path === "/api/ask/proposals") {
+    // #18559 (#1255 v1 slice 2): validate one typed action proposal
+    // against a fresh read of its cited source and render its
+    // confirmation section. This route submits NOTHING — no action
+    // store handle is used here; only the proposal's explicit confirm
+    // (POST /api/ask/confirm, server-write-routes.ts) can send the
+    // single DashAction, through the same gates as POST /api/actions.
+    try {
+      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const svc = askService();
+      const citations = Array.isArray(body?.citations) ? body.citations : [];
+      const citedRef = citations.find((c): c is string => typeof c === "string" && c.trim() !== "")?.trim();
+      const row = citedRef ? await svc.findRow(typeof body.source === "string" ? body.source : "", citedRef) : null;
+      const validated = validateAskProposal(body, row);
+      if (!validated.ok) return json({ error: validated.error }, 400);
+      if (!row) return json({ error: "the cited target could not be resolved" }, 400);
+      return json({ proposal: validated.proposal, html: renderProposal(validated.proposal, row) });
+    } catch (err) {
+      return json({ error: `invalid proposal: ${err instanceof Error ? err.message : err}` }, 400);
+    }
   }
 
   if (path === "/api/comments/queue.json") {
@@ -2366,6 +2476,7 @@ startAlertEngine(
       stackHealthDown,
       stackHealthStates,
       opencodeConfigText,
+      consoleCandidates,
     ] = await Promise.all([
       attentionContext(),
       source.quota().catch(() => emptyQuotaView()),
@@ -2379,6 +2490,10 @@ startAlertEngine(
       // #8882: the section-risk join reads the deployed config's route
       // leaf sets; a missing/unreadable config yields no membership.
       readFile(cfg.opencodeConfigFile, "utf8").catch(() => ""),
+      // #14084 S3: console trouble candidates that currently stand.
+      consoleCandidateStore(cfg.notificationsFile)
+        .current()
+        .catch(() => []),
     ]);
     const drewActivity = [
       ...actions
@@ -2393,6 +2508,7 @@ startAlertEngine(
       quota,
       health,
       drewActivity,
+      consoleCandidates,
       soleDoorPoolIds: deriveSoleDoorPoolIds(quota),
       sectionPools: sectionPoolIdsFromConfig(
         opencodeConfigText,

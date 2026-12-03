@@ -9,7 +9,7 @@
         "mode": "hybrid",
         "backend": "local",
         "filters_applied": {
-          "max_sensitivity": "personal"
+          "max_sensitivity": "internal"
         },
         "results": [
           {
@@ -146,7 +146,7 @@
         "mode": "hybrid",
         "backend": "local",
         "filters_applied": {
-          "max_sensitivity": "secret-bearing"
+          "max_sensitivity": "sensitive"
         },
         "results": [
           {
@@ -323,7 +323,7 @@
         "mode": "hybrid",
         "backend": "local",
         "filters_applied": {
-          "max_sensitivity": "shareable"
+          "max_sensitivity": "public"
         },
         "results": [
           {
@@ -382,7 +382,7 @@
         "mode": "fts",
         "backend": "local",
         "filters_applied": {
-          "max_sensitivity": "personal"
+          "max_sensitivity": "internal"
         },
         "results": [
           {
@@ -431,7 +431,7 @@
         "mode": "vector",
         "backend": "local",
         "filters_applied": {
-          "max_sensitivity": "personal"
+          "max_sensitivity": "internal"
         },
         "results": [
           {
@@ -566,7 +566,7 @@
         "mode": "hybrid",
         "backend": "local",
         "filters_applied": {
-          "max_sensitivity": "personal",
+          "max_sensitivity": "internal",
           "kind": ["code"]
         },
         "results": [
@@ -626,7 +626,7 @@
         "mode": "hybrid",
         "backend": "local",
         "filters_applied": {
-          "max_sensitivity": "personal",
+          "max_sensitivity": "internal",
           "topic": ["nixos"]
         },
         "results": [
@@ -726,7 +726,7 @@
         "mode": "hybrid",
         "backend": "local",
         "filters_applied": {
-          "max_sensitivity": "personal",
+          "max_sensitivity": "internal",
           "client": ["codex"],
           "since": "2026-10-01",
           "until": "2026-10-31"
@@ -788,7 +788,7 @@
         "mode": "hybrid",
         "backend": "local",
         "filters_applied": {
-          "max_sensitivity": "personal",
+          "max_sensitivity": "internal",
           "client": ["codex"],
           "until": "2026-10-19"
         },
@@ -810,7 +810,7 @@
         "mode": "hybrid",
         "backend": "local",
         "filters_applied": {
-          "max_sensitivity": "personal"
+          "max_sensitivity": "internal"
         },
         "results": [
           {
@@ -919,7 +919,7 @@
         "mode": "hybrid",
         "backend": "local",
         "filters_applied": {
-          "max_sensitivity": "personal"
+          "max_sensitivity": "internal"
         },
         "results": [
           {
@@ -1044,7 +1044,7 @@
         "mode": "hybrid",
         "backend": "local",
         "filters_applied": {
-          "max_sensitivity": "personal"
+          "max_sensitivity": "internal"
         },
         "results": [
           {

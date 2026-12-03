@@ -2,6 +2,7 @@
 //! each App's JWT. Configuration: `FLEET_ORGS_TURSO_URL` (the database's
 //! HTTP URL) and the token secret `turso.fleet-orgs-token`.
 
+use crate::drift;
 use crate::github::HttpGitHub;
 use crate::jwt::app_jwt;
 use crate::list::{self, Filter};
@@ -13,11 +14,13 @@ use fleet_secrets::Resolver;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const EXIT_OK: i32 = 0;
+const EXIT_DRIFT: i32 = 1;
 const EXIT_USAGE: i32 = 2;
 const EXIT_UNAVAILABLE: i32 = 69;
 
 pub const ORGS_USAGE: &str = "\
 Usage: fleet orgs list [--app SLUG] [--org LOGIN] [--permission NAME[=LEVEL]] [--json]
+       fleet orgs list --drift [--app SLUG] [--org LOGIN] [--json]
        fleet orgs sync
 
 list: the stored registry, one row per installation (org, App,
@@ -25,6 +28,12 @@ installation id, repository selection, permissions) and the last
 successful sync time. --app matches the App's GitHub slug, --org the
 account login, --permission a permission name (any level) or NAME=LEVEL.
 --json prints the same rows as JSON.
+
+list --drift: re-reads GitHub (each App's GET /app and GET
+/app/installations with its JWT; the store is not read or written) and
+names every installation whose granted permissions differ from its
+App's declared set: missing, extra, or at another level. Exits 1 when
+any installation drifts, 0 when none does.
 
 sync: records a sync run, then for each fleet App (app, devtoday,
 backup) reads the App's own GET /app and GET /app/installations with
@@ -54,6 +63,16 @@ const TOKEN_SECRET: &str = "turso.fleet-orgs-token";
 
 pub fn run(config: &Config, args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
+        Some("list") if args[1..].iter().any(|a| a == "--drift") => {
+            match drift_cmd(config, &args[1..]) {
+                Ok((out, drifted)) => {
+                    print!("{out}");
+                    if drifted { EXIT_DRIFT } else { EXIT_OK }
+                }
+                Err(Failure::Usage(m)) => usage(&m),
+                Err(Failure::Unavailable(m)) => fail(EXIT_UNAVAILABLE, &m),
+            }
+        }
         Some("list") => match list_cmd(config, &args[1..]) {
             Ok(out) => {
                 print!("{out}");
@@ -142,6 +161,57 @@ fn list_cmd(config: &Config, args: &[String]) -> Result<String, Failure> {
     } else {
         Ok(list::render_table(&registry, &entries))
     }
+}
+
+/// The `--drift` options: `(app, org, json)`. `--permission` is refused,
+/// since drift compares whole permission sets.
+pub fn parse_drift_args(args: &[String]) -> Result<(Option<String>, Option<String>, bool), String> {
+    let (mut app, mut org, mut json) = (None, None, false);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = |flag: &str| {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{flag} needs a value"))
+        };
+        match arg.as_str() {
+            "--drift" => {}
+            "--app" => app = Some(value("--app")?),
+            "--org" => org = Some(value("--org")?),
+            "--json" => json = true,
+            "--permission" => return Err("--permission does not combine with --drift".into()),
+            other => return Err(format!("unknown option {other:?}")),
+        }
+    }
+    if let Some(a) = app
+        .as_ref()
+        .filter(|a| !APPS.iter().any(|(slug, _, _)| slug == a))
+    {
+        let known: Vec<&str> = APPS.iter().map(|(s, _, _)| *s).collect();
+        return Err(format!("unknown app {a:?} (known: {})", known.join(", ")));
+    }
+    Ok((app, org, json))
+}
+
+fn drift_cmd(config: &Config, args: &[String]) -> Result<(String, bool), Failure> {
+    let (app, org, json) = parse_drift_args(args).map_err(Failure::Usage)?;
+    let apps: Vec<&str> = APPS
+        .iter()
+        .map(|(slug, _, _)| *slug)
+        .filter(|slug| app.as_deref().is_none_or(|a| a == *slug))
+        .collect();
+    let source = SecretJwts { config };
+    let gh = HttpGitHub::default();
+    let drifts = drift::drift(&gh, &source, &apps, org.as_deref()).map_err(Failure::Unavailable)?;
+    let out = if json {
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&drift::render_json(&drifts)).unwrap_or_default()
+        )
+    } else {
+        drift::render_text(&drifts)
+    };
+    Ok((out, !drifts.is_empty()))
 }
 
 fn sync_cmd(config: &Config) -> Result<String, Failure> {

@@ -35,21 +35,22 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 
 use atlas_core::filters::{Filters, split_csv};
-use atlas_core::shards::{ShardedBackend, TierCeiling, open_from_spec};
+use atlas_core::shards::{ShardedBackend, TierCeiling, open_from_spec_with_options};
 use atlas_core::turso::{TURSO_HOST, resolve_turso_token};
 use atlas_core::{
     AtlasEmbedder, CachingEmbedder, DisclosureContext, Error as CoreError, FeedbackInput,
     FixedEmbedder, JsonlFeedbackSink, JsonlTraceSink, LocalBackend, QueryEmbedder,
-    QueryEmbeddingCache, SearchBackend, SearchMode, SearchOptions, TraceContext, TraceDocument,
-    TursoBackend, VectorBackend, Vote, aggregate_traces, feedback_for, ingest_traces,
-    load_feedback_dir, load_feedback_refs, load_feedback_votes, load_query_feedback_votes,
-    load_query_requesters, normalise_records, record_feedback, run_get_chunk_with_context,
-    run_retention, run_search_traced, search_traces, valid_civil_date, weekly_report,
-    write_normalised, write_report,
+    QueryEmbedStore, QueryEmbeddingCache, SearchBackend, SearchMode, SearchOptions, TraceContext,
+    TraceDocument, TursoBackend, VectorBackend, Vote, aggregate_traces, feedback_for,
+    ingest_traces, load_feedback_dir, load_feedback_refs, load_feedback_votes,
+    load_query_feedback_votes, load_query_requesters, normalise_records, record_feedback,
+    run_get_chunk_with_context, run_retention, run_search_traced_with_query_embeds, search_traces,
+    valid_civil_date, weekly_report, write_normalised, write_report,
 };
 use atlas_proto::{
-    FilterSpec, QueryVariant, SearchMode as ProtoSearchMode, SearchParametersV1, SearchRequest,
-    Sensitivity as ProtoSensitivity, VectorBackend as ProtoVectorBackend,
+    FilterSpec, MAX_POOL_ENTRIES, QueryVariant, SearchMode as ProtoSearchMode,
+    SearchParametersV1, SearchRequest, Sensitivity as ProtoSensitivity,
+    VectorBackend as ProtoVectorBackend,
 };
 use clap::{
     Arg, ArgAction, Args, Command, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,
@@ -420,17 +421,21 @@ struct SearchArgs {
     /// reciprocal-rank-fusion constant (default 10)
     #[arg(long = "rrf_k", default_value_t = default_rrf_k())]
     rrf_k: i64,
+    // The four reserved contract controls below parse (the wire
+    // shape keeps them) but are hidden from --help: validate()
+    // rejects every non-default value, so advertising them would
+    // promise a setting that cannot run (#18627, design #9092 s2).
     /// enable query planner/rewriter (not implemented yet)
-    #[arg(long = "planner_enabled")]
+    #[arg(long = "planner_enabled", hide = true)]
     planner_enabled: bool,
     /// enable spell correction (not implemented yet)
-    #[arg(long = "spell_enabled")]
+    #[arg(long = "spell_enabled", hide = true)]
     spell_enabled: bool,
     /// query-class hint (not implemented yet)
-    #[arg(long = "query_class_hint")]
+    #[arg(long = "query_class_hint", hide = true)]
     query_class_hint: Option<String>,
     /// query variant: raw (supported), rewritten or both (unsupported)
-    #[arg(long, value_enum, default_value_t = default_variant_choice())]
+    #[arg(long, value_enum, default_value_t = default_variant_choice(), hide = true)]
     variant: VariantChoice,
     /// use the verbatim query with planner/spell and expansion disabled
     #[arg(long)]
@@ -441,6 +446,9 @@ struct SearchArgs {
     /// bypass the service cache reads; the fresh result still lands in the cache (refresh). Service mode only: the local path has no result cache (#9942)
     #[arg(long)]
     no_cache: bool,
+    /// serve only a fresh service cache entry; a stale entry is never served, even inside the staleness window — the request runs and refreshes the entry (#18628, design #9092 s5.3). Not part of the cache key. Service mode only, like --no-cache
+    #[arg(long)]
+    realtime: bool,
     /// block for the full fused result (the one-shot CLI implies --wait; this spells it out)
     #[arg(long, conflicts_with = "no_wait")]
     wait: bool,
@@ -462,6 +470,9 @@ struct SearchArgs {
     /// path to the catalog/source-registry database for occurrence attribution (#3125 slice 7): with --shards, occurrence rows resolve their source locators to registered roots (root_id). Requires --shards.
     #[arg(long = "source-registry", env = "ATLAS_SOURCE_REGISTRY")]
     source_registry: Option<PathBuf>,
+    /// path to the staging registry database for the corpus watermark (#18630): with --shards, the response envelope reports the promote gate's current watermark as versions.corpus_watermark. Requires --shards.
+    #[arg(long = "stage-registry", env = "ATLAS_STAGE_REGISTRY")]
+    stage_registry: Option<PathBuf>,
     #[command(flatten)]
     backend: BackendArgs,
     #[command(flatten)]
@@ -709,6 +720,47 @@ impl QueryEmbedder for CliEmbedder {
             LoadedEmbedder::Real(e) => e.embed_query(text, trunc),
             LoadedEmbedder::Fixed(e) => e.embed_query(text, trunc),
         }
+    }
+}
+
+/// The binary's per-model query embedder for mixed-model shard
+/// sets (#18703, follow-on of #18634): the binary registers exactly
+/// one production embedder — the mandated model's
+/// ([`atlas_core::shards::EMBEDDING_MODEL_ID`]) — so a shard set in
+/// that one space embeds through the shared CLI/Shared embedder,
+/// and a set carrying any other model fails loudly naming the
+/// unregistered model. Registering a second production embedder
+/// (design #9092 section 6.2/6.3 adoption) is a new arm here, not
+/// a code change anywhere else in the binary.
+struct MandatedModelEmbedder<E> {
+    inner: std::sync::Arc<E>,
+}
+
+impl<E> MandatedModelEmbedder<E> {
+    fn new(inner: std::sync::Arc<E>) -> MandatedModelEmbedder<E> {
+        MandatedModelEmbedder { inner }
+    }
+}
+
+impl<E: QueryEmbedder + Send + Sync> atlas_core::embed::ModelQueryEmbedder
+    for MandatedModelEmbedder<E>
+{
+    fn embed_query_for_model(
+        &self,
+        model: &str,
+        text: &str,
+        trunc: usize,
+    ) -> Result<Vec<f32>, CoreError> {
+        if model == atlas_core::shards::EMBEDDING_MODEL_ID {
+            return self.inner.embed_query(text, trunc);
+        }
+        Err(CoreError::fatal(format!(
+            "atlas-search: no embedder registered for embedding model `{model}`; \
+             this binary registers only the mandated `{}` — a corpus adopting \
+             another model must register its embedder in the binary before its \
+             shards can be served (#18703)",
+            atlas_core::shards::EMBEDDING_MODEL_ID
+        )))
     }
 }
 
@@ -966,6 +1018,7 @@ fn parameters_from_args(args: &SearchArgs) -> SearchParametersV1 {
         },
         raw: args.raw,
         no_cache: args.no_cache,
+        realtime: args.realtime,
         // The CLI one-shot implies --wait (design s3.3); only
         // --no-wait turns it off.
         wait: !args.no_wait,
@@ -1080,7 +1133,12 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
     // attempt and any backend/embedder work, so an out-of-range
     // count fails identically whether or not a service is running.
     let k = count("--k", args.k, 1, None)?;
-    let pool = count("--pool", args.pool, 1, Some(400))?;
+    let pool = count(
+        "--pool",
+        args.pool,
+        1,
+        Some(i64::try_from(MAX_POOL_ENTRIES).expect("pool cap fits in i64")),
+    )?;
     let expand = count(
         "--expand",
         args.expand,
@@ -1103,6 +1161,13 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
         return Err((
             2,
             "--source-registry requires --shards: occurrence attribution rides the shard fan-out (#3125)"
+                .to_string(),
+        ));
+    }
+    if args.stage_registry.is_some() && args.shards.is_none() {
+        return Err((
+            2,
+            "--stage-registry requires --shards: the corpus watermark rides the shard fan-out (#18630)"
                 .to_string(),
         ));
     }
@@ -1131,22 +1196,37 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
     )
     .map_err(map_err)?;
     filters.generic = args.generic_filters.clone();
+    let embedder = std::sync::Arc::new(CliEmbedder::new(
+        args.vector.model.clone(),
+        args.vector.embedder,
+    ));
     let mut backend = pick_backend(&args.backend, &args.vector.vec_table, trunc)?;
     if let Some(spec) = args.shards.as_deref() {
-        let set = open_from_spec(
+        // Mixed-model wiring (#18703): discovery admits shards of a
+        // second recorded model, and the backend carries the
+        // binary's per-model embedder (the mandated model's only);
+        // single-model sets behave exactly as the strict path did.
+        let set = open_from_spec_with_options(
             spec,
             TierCeiling::from_sensitivity(filters.max_sensitivity),
             &args.vector.vec_table,
+            true,
         )
         .map_err(map_err)?;
-        let mut sharded = ShardedBackend::new(backend, set);
+        let mut sharded = ShardedBackend::new(backend, set)
+            .with_model_embedder(std::sync::Arc::new(MandatedModelEmbedder::new(
+                embedder.clone(),
+            )));
         if let Some(path) = args.source_registry.as_deref() {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             sharded = sharded.with_source_registry(conn);
         }
+        if let Some(path) = args.stage_registry.as_deref() {
+            let conn = atlas_core::stage::open_stage_registry(path).map_err(map_err)?;
+            sharded = sharded.with_stage_registry(conn);
+        }
         backend = Box::new(sharded);
     }
-    let embedder = CliEmbedder::new(args.vector.model.clone(), args.vector.embedder);
     let opts = SearchOptions {
         query: args.query.clone(),
         mode: match args.mode {
@@ -1179,15 +1259,19 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
     // an atlas-query-trace/v1 record and returns its query_id in
     // the envelope; a trace write failure fails the search.
     let trace_sink = JsonlTraceSink::new(JsonlTraceSink::default_dir());
+    // Query-embed store (#18608): same directory as the trace
+    // sink, same fail-closed discipline.
+    let embed_store = QueryEmbedStore::new(QueryEmbedStore::default_dir());
     let mut trace_ctx = TraceContext::new("cli", "user", "cli");
     trace_ctx.retain_query_text = true;
-    let mut out = run_search_traced(
+    let mut out = run_search_traced_with_query_embeds(
         backend.as_ref(),
-        &embedder,
+        embedder.as_ref(),
         &filters,
         &opts,
         &trace_sink,
         trace_ctx,
+        &embed_store,
     )
     .map_err(map_err)?;
     if let Some(note) = note {
@@ -1267,15 +1351,24 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
     // without one the monolith serves exactly as before.
     if let Some(spec) = &settings.shards {
         let ceiling = serve_discovery_ceiling(&settings.clients);
-        let set = open_from_spec(spec, ceiling, &settings.vec_table).map_err(map_err)?;
-        let mut backend = ShardedBackend::new(backend, set).with_refresh(
-            spec.clone(),
-            ceiling,
-            settings.shard_refresh,
-        );
+        // Mixed-model wiring (#18703), same as the CLI path:
+        // discovery admits a second recorded model, the backend
+        // carries the mandated-model embedder, and refresh
+        // re-opens with the same opt-in.
+        let set =
+            open_from_spec_with_options(spec, ceiling, &settings.vec_table, true).map_err(map_err)?;
+        let mut backend = ShardedBackend::new(backend, set)
+            .with_model_embedder(std::sync::Arc::new(MandatedModelEmbedder::new(
+                shared.clone(),
+            )))
+            .with_refresh_options(spec.clone(), ceiling, settings.shard_refresh, true);
         if let Some(path) = &settings.source_registry {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             backend = backend.with_source_registry(conn);
+        }
+        if let Some(path) = &settings.stage_registry {
+            let conn = atlas_core::stage::open_stage_registry(path).map_err(map_err)?;
+            backend = backend.with_stage_registry(conn);
         }
         let engine = std::sync::Arc::new(server::CoreSearchEngine::new(
             std::sync::Arc::new(backend),
@@ -1829,6 +1922,81 @@ mod tests {
         assert_eq!(
             count("--neighbors", -1, 0, Some(100)).unwrap_err(),
             (2, "--neighbors must not be negative".to_string())
+        );
+    }
+
+    #[test]
+    fn every_advertised_search_flag_passes_validation() {
+        // Oracle: #18627 (design #9092 s2). A flag shown in
+        // `atlas-search search --help` must be one the contract's
+        // validate() accepts. Each visible switch is set alone, and each
+        // visible value of each visible choice flag is tried alone; the
+        // request built from it must pass the same validation cmd_search
+        // runs. The four reserved controls stay parseable but hidden.
+        let mut command = Cli::command();
+        let search = command
+            .find_subcommand_mut("search")
+            .expect("Cli declares the search subcommand");
+        let mut tries: Vec<Vec<String>> = Vec::new();
+        for arg in search.get_arguments().filter(|arg| !arg.is_hide_set()) {
+            let Some(long) = arg.get_long() else {
+                continue;
+            };
+            match arg.get_action() {
+                ArgAction::SetTrue => tries.push(vec![format!("--{long}")]),
+                ArgAction::Set | ArgAction::Append => {
+                    for value in arg
+                        .get_possible_values()
+                        .iter()
+                        .filter(|value| !value.is_hide_set())
+                    {
+                        tries.push(vec![format!("--{long}"), value.get_name().to_string()]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            tries.iter().any(|t| t[0] == "--no-cache"),
+            "the sweep reaches the visible switches"
+        );
+        for extra in &tries {
+            let mut argv = vec![
+                "atlas-search".to_string(),
+                "search".to_string(),
+                "q".to_string(),
+            ];
+            argv.extend(extra.iter().cloned());
+            let cli = match Cli::try_parse_from(&argv) {
+                Ok(cli) => cli,
+                // A flag that needs a companion flag is a parser
+                // relationship, not a validate() rejection.
+                Err(e) if e.kind() == clap::error::ErrorKind::MissingRequiredArgument => continue,
+                Err(e) => panic!("advertised {extra:?} does not parse: {e}"),
+            };
+            let Cmd::Search(args) = cli.cmd else {
+                panic!("expected search command")
+            };
+            parameters_from_args(&args)
+                .validate(u(args.expand))
+                .unwrap_or_else(|e| panic!("advertised {extra:?} is rejected by validate: {e}"));
+        }
+
+        for id in [
+            "planner_enabled",
+            "spell_enabled",
+            "query_class_hint",
+            "variant",
+        ] {
+            let arg = search
+                .get_arguments()
+                .find(|arg| arg.get_id() == id)
+                .unwrap_or_else(|| panic!("{id} stays in the parser for the wire shape"));
+            assert!(arg.is_hide_set(), "{id} must not be advertised in --help");
+        }
+        assert!(
+            Cli::try_parse_from(["atlas-search", "search", "q", "--planner_enabled"]).is_ok(),
+            "hidden reserved flags still parse; validate() is what refuses them"
         );
     }
 }

@@ -142,7 +142,11 @@ function authed(url: string, token: string, init: RequestInit = {}): Request {
 }
 
 function postJson(url: string, token: string, body: unknown): Request {
-  return authed(url, token, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return authed(url, token, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
 describe("driver claim and release door", () => {
@@ -226,7 +230,11 @@ describe("cycle record door", () => {
     const db = new FakeD1({ id: 1, driver: "hosted", lease_until: FUTURE });
     const env = await envWithAllRoutes(db, "tok");
     const rec = await handleFetch(
-      postJson("https://x/cycles", "tok", { cycle_id: "laptop-1", driver: "laptop", started_at: "2026-12-01T10:00:00.000Z" }),
+      postJson("https://x/cycles", "tok", {
+        cycle_id: "laptop-1",
+        driver: "laptop",
+        started_at: "2026-12-01T10:00:00.000Z",
+      }),
       env,
     );
     expect(rec.status).toBe(409);

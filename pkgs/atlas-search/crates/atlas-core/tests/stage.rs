@@ -179,24 +179,21 @@ fn state_transition_moves_a_unit_between_polls() {
 #[test]
 fn provision_persists_an_absolute_db_path() {
     if std::env::var_os("ATLAS_STAGE_RELATIVE_CHILD").is_none() {
-        let base = std::env::temp_dir().join(format!(
-            "atlas-stage-relative-cwd-{}",
-            std::process::id()
-        ));
+        let base =
+            std::env::temp_dir().join(format!("atlas-stage-relative-cwd-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).expect("create child working directory");
-        let status = std::process::Command::new(
-            std::env::current_exe().expect("current test binary"),
-        )
-        .args([
-            "--exact",
-            "provision_persists_an_absolute_db_path",
-            "--nocapture",
-        ])
-        .env("ATLAS_STAGE_RELATIVE_CHILD", "1")
-        .current_dir(&base)
-        .status()
-        .expect("spawn child test process");
+        let status =
+            std::process::Command::new(std::env::current_exe().expect("current test binary"))
+                .args([
+                    "--exact",
+                    "provision_persists_an_absolute_db_path",
+                    "--nocapture",
+                ])
+                .env("ATLAS_STAGE_RELATIVE_CHILD", "1")
+                .current_dir(&base)
+                .status()
+                .expect("spawn child test process");
         let _ = std::fs::remove_dir_all(&base);
         assert!(
             status.success(),

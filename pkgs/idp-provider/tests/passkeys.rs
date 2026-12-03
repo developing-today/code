@@ -274,11 +274,7 @@ fn attach_detach_and_rename_are_audited() {
     let cred_id = register(&svc, &mut auth, "laptop key", BINDING_PATH);
     let store = svc.store();
 
-    let row = store
-        .credential(&cred_id)
-        .expect("read")
-        .expect("exists")
-        .0;
+    let row = store.credential(&cred_id).expect("read").expect("exists").0;
     assert_eq!(row.providers, vec!["google".to_string()]);
 
     assert!(
@@ -292,11 +288,7 @@ fn attach_detach_and_rename_are_audited() {
             .attach_provider(&cred_id, "microsoft", ACTOR)
             .expect("re-attach")
     );
-    let row = store
-        .credential(&cred_id)
-        .expect("read")
-        .expect("exists")
-        .0;
+    let row = store.credential(&cred_id).expect("read").expect("exists").0;
     assert_eq!(
         row.providers,
         vec!["google".to_string(), "microsoft".to_string()]
@@ -312,27 +304,28 @@ fn attach_detach_and_rename_are_audited() {
             .detach_provider(&cred_id, "microsoft", ACTOR)
             .expect("re-detach")
     );
-    let row = store
-        .credential(&cred_id)
-        .expect("read")
-        .expect("exists")
-        .0;
+    let row = store.credential(&cred_id).expect("read").expect("exists").0;
     assert_eq!(row.providers, vec!["google".to_string()]);
 
-    assert!(store.rename(&cred_id, "work laptop key", ACTOR).expect("rename"));
+    assert!(
+        store
+            .rename(&cred_id, "work laptop key", ACTOR)
+            .expect("rename")
+    );
     assert!(store.rename(&cred_id, "  ", ACTOR).is_err());
-    let row = store
-        .credential(&cred_id)
-        .expect("read")
-        .expect("exists")
-        .0;
+    let row = store.credential(&cred_id).expect("read").expect("exists").0;
     assert_eq!(row.name, "work laptop key");
 
     let stored_events = store.events().expect("events");
     let events: Vec<&str> = stored_events.iter().map(|e| e.event.as_str()).collect();
     assert_eq!(
         events,
-        vec!["passkey_register", "passkey_attach", "passkey_detach", "passkey_rename"]
+        vec![
+            "passkey_register",
+            "passkey_attach",
+            "passkey_detach",
+            "passkey_rename"
+        ]
     );
 }
 

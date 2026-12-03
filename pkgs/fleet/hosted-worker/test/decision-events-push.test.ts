@@ -68,9 +68,7 @@ async function makeDeps(store: FixtureDecisionsStore, notifier?: DecisionEventsP
     ],
   });
   const config = configFromEnv({ TENANCY_FIXTURE_JSON: fixture });
-  return notifier
-    ? { config, decisionsStore: store, decisionEventsPush: notifier }
-    : { config, decisionsStore: store };
+  return notifier ? { config, decisionsStore: store, decisionEventsPush: notifier } : { config, decisionsStore: store };
 }
 
 function probeSet(setId = "probe-set-1") {

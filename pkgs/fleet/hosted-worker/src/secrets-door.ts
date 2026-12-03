@@ -43,6 +43,7 @@
 // no caller changes.
 
 import type { AuthDeps, CallerContext } from "./auth.ts";
+import { fetchJwksDefault, validateRpToken } from "./jwt.ts";
 import { readJsonBody } from "./body.ts";
 import { FailClosed } from "./errors.ts";
 
@@ -198,6 +199,52 @@ export async function handleSecretsLookup(req: Request, _ctx: CallerContext, dep
     return json({ name, found: false, route: SECRETS_ROUTE_NAME });
   }
   return json({ name, found: true, route: SECRETS_ROUTE_NAME, value });
+}
+
+const ACTIONS_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
+const ACTIONS_OIDC_AUDIENCE = "fleet-secrets-turso-admin";
+const ACTIONS_SECRET_NAME = "turso.platform-api-token-muse-cli";
+const ACTIONS_WORKFLOW_REF = "developing-today/code/.github/workflows/pm-turso-admin.yml@refs/heads/main";
+
+/** GET /v1/secrets/actions/lookup — one GitHub Actions job may read
+ * the Turso org token by name. Verify GitHub's signature, then bind
+ * the job to this repository, workflow on main, manual dispatch, and
+ * the one allowed secret name. */
+export async function handleActionsSecretsLookup(req: Request, deps: AuthDeps): Promise<Response> {
+  const token = req.headers.get("authorization")?.match(/^Bearer ([^\s]+)$/i)?.[1];
+  if (!token) throw new FailClosed(401, "missing_token", "a GitHub Actions OIDC bearer token is required");
+  const claims = await validateRpToken(
+    token,
+    {
+      issuer: ACTIONS_OIDC_ISSUER,
+      audience: ACTIONS_OIDC_AUDIENCE,
+      jwksUri: "https://token.actions.githubusercontent.com/.well-known/jwks",
+    },
+    deps.jwksFetcher ?? fetchJwksDefault,
+    deps.now?.(),
+  );
+  const p = claims.raw;
+  if (
+    p.repository !== "developing-today/code" ||
+    p.workflow_ref !== ACTIONS_WORKFLOW_REF ||
+    p.ref !== "refs/heads/main" ||
+    p.event_name !== "workflow_dispatch"
+  ) {
+    throw new FailClosed(403, "actions_identity_denied", "the GitHub Actions job is outside the Turso admin policy");
+  }
+  const url = new URL(req.url);
+  const names = url.searchParams.getAll("name");
+  if (names.length !== 1 || names[0] !== ACTIONS_SECRET_NAME || [...url.searchParams.keys()].some((k) => k !== "name")) {
+    throw new FailClosed(403, "secret_name_denied", "this GitHub Actions identity may read only the Turso platform token");
+  }
+  const value = await requireStore(deps).get(ACTIONS_SECRET_NAME);
+  const body = value === null
+    ? { name: ACTIONS_SECRET_NAME, found: false, route: SECRETS_ROUTE_NAME }
+    : { name: ACTIONS_SECRET_NAME, found: true, route: SECRETS_ROUTE_NAME, value };
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+  });
 }
 
 interface SyncEntry {

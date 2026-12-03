@@ -2108,7 +2108,10 @@ impl BwsStore {
     }
 }
 
+pub mod model;
 mod op;
+pub mod provider;
+pub mod reconcile;
 
 pub use op::{OpSource, OpStore, OpTokenRunner};
 

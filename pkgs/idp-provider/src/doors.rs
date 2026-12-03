@@ -29,9 +29,7 @@
 //!   relying party. Every outcome — redirect, denial, link — is
 //!   audited; a failed audit write fails the attempt closed.
 
-use crate::flow::{
-    AuthorizeParams, FlowState, denied, err_json, issue_code, validate_authorize_request,
-};
+use crate::flow::{AuthorizeParams, FlowState, denied, err_json, validate_authorize_request};
 use crate::registry::{now_unix, random_b64url, url_encode};
 use crate::upstream::{
     DoorRuntime, exchange_upstream_code, fetch_github_user, fetch_github_verified_email,
@@ -60,6 +58,9 @@ pub struct PendingDoor {
     pub door: String,
     pub upstream_nonce: Option<String>,
     pub pkce_verifier: Option<String>,
+    /// A parked first factor this door login is the second step of
+    /// (#13974), carried from the start link.
+    pub factor_pending: Option<String>,
     pub expires_at: i64,
 }
 
@@ -150,6 +151,7 @@ pub async fn door_start(
         door: name.clone(),
         upstream_nonce: upstream_nonce.clone(),
         pkce_verifier: pkce_verifier.clone(),
+        factor_pending: p.factor_pending.clone(),
         expires_at: now_unix() + PENDING_TTL_SECS,
     };
     match flow.pending_doors.lock() {
@@ -592,33 +594,26 @@ pub async fn door_callback(
         }
     };
 
-    // Success: mint one of our own codes, bound to the relying
-    // party's original request and to the resolved account, and
-    // hand the user back.
-    let code = match issue_code(
+    // Door login verified: the factor goes through the two-factor
+    // gate (#13974), which mints our code — bound to the relying
+    // party's original request and the resolved account — and the
+    // account session once the account's policy is satisfied.
+    crate::factors::complete_sign_in(
         flow,
-        &pending.client_id,
-        &pending.redirect_uri,
-        &pending.code_challenge,
-        &account_id,
-        &identity_key,
-        pending.nonce.as_deref(),
-        &pending.scope,
-        &endpoint(&name),
-    ) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-    let mut location = format!("{}?code={code}", pending.redirect_uri);
-    if let Some(state) = &pending.rp_state {
-        location.push_str(&format!("&state={state}"));
-    }
-    // A completed login with an active identity also establishes
-    // an account-management session (#16655), carried back on the
-    // redirect as a cookie scoped to the account surface.
-    let response = (StatusCode::FOUND, [(header::LOCATION, location)]).into_response();
-    crate::flow::with_session_cookie(
-        response,
-        flow.establish_session_cookie(&identity_key, &account_id),
+        crate::factors::SignIn {
+            continuation: crate::factors::Continuation {
+                client_id: pending.client_id.clone(),
+                redirect_uri: pending.redirect_uri.clone(),
+                code_challenge: pending.code_challenge.clone(),
+                nonce: pending.nonce.clone(),
+                scope: pending.scope.clone(),
+                rp_state: pending.rp_state.clone(),
+            },
+            account_id: &account_id,
+            factor: crate::factors::Factor::provider(&name, &subject),
+            identity_key: &identity_key,
+            audit_endpoint: &endpoint(&name),
+            factor_pending: pending.factor_pending.as_deref(),
+        },
     )
 }

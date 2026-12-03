@@ -1,8 +1,11 @@
-# pm-dispatch-hosted (#16886, slice 1 of #16850): the hosted
-# pm-dispatch control plane — health + a read-only jobs API over the
-# D1 fleet-dispatch-jobs store, plus a heartbeat-only Cron Trigger.
-# No scheduling, no launches: pm-stack/dispatch on the laptop remains
-# the only scheduler in this slice.
+# pm-dispatch-hosted (#16850): the hosted pm-dispatch control
+# plane — health + a read-only jobs API over the D1
+# fleet-dispatch-jobs store, the driver door (single-driver lease +
+# cycle records), and the wake-cycle Cron Trigger. The hosted plane
+# holds the scheduling authority under the lease and records wake
+# evaluations; it never launches: pm-stack/dispatch on the laptop
+# is a fallback claimant through the driver door, and both
+# execution arms stay with their session homes.
 #
 # Deployed only through the CF-1 versions standard
 # (.github/workflows/cf-worker-versions-release.yml, worker row
@@ -44,9 +47,11 @@ binding = "D1GW"
 service = "d1-gateway"
 entrypoint = "Gateway"
 
-# The dispatch wake cadence. In this slice the trigger writes only a
-# heartbeat row into the Worker's own dispatch_hosted_meta table —
-# it makes no scheduling or launch decisions. Registered in
+# The dispatch wake cadence. Each tick runs the wake cycle: claim
+# the dispatch_driver lease as "hosted", evaluate the store's
+# non-terminal jobs, record one dispatch_wake_cycles row (or stand
+# down under another driver's live lease), plus the heartbeat row
+# in dispatch_hosted_meta. Registered in
 # doc/fleet-schedule-registry.md (Surface 7).
 [triggers]
 crons = ["*/15 * * * *"]

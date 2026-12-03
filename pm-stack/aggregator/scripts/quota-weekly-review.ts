@@ -42,7 +42,7 @@ import { SnapshotStore } from "../src/snapshots.ts";
 import { buildForecastAccuracyLedger } from "../src/quota-forecast-accuracy.ts";
 import { runAnomalyReplay } from "../src/quota-anomaly.ts";
 import { buildReweightProposals, renderEvidencePack, type RouteWeightTable } from "../src/quota-reweight.ts";
-import { nodeRunner, openProposalPr } from "../src/quota-reweight-pr.ts";
+import { nodeRunner, openProposalPr, type ProposalPrDisposition } from "../src/quota-reweight-pr.ts";
 import { buildWeeklyReview, renderWeeklyReview } from "../src/quota-weekly-review.ts";
 import type { QuotaForecastFile } from "../src/quota-forecast.ts";
 import type { ShadowPlacementRecord } from "../src/quota-shadow-placement.ts";
@@ -314,7 +314,7 @@ async function main(): Promise<void> {
   // The §5 fold (S6): only when the route config is supplied. Its
   // absence is a recorded state of the report, never a silent skip.
   let reweight: ReturnType<typeof buildReweightProposals> | null = null;
-  const opened: { key: string; branch: string; url: string }[] = [];
+  const proposalPrs: { key: string; branch: string; url: string; disposition: ProposalPrDisposition }[] = [];
   if (values["--route-config"]) {
     const configText = await readFile(values["--route-config"], "utf8");
     const routes = extractRoutes(configText);
@@ -359,8 +359,16 @@ async function main(): Promise<void> {
           proposal: p,
           base,
         });
-        opened.push({ key: p.key, ...res });
-        console.log(`opened proposal PR for ${p.key}: ${res.url}`);
+        proposalPrs.push({ key: p.key, ...res });
+        if (res.disposition === "opened") {
+          console.log(`opened proposal PR for ${p.key}: ${res.url}`);
+        } else if (res.disposition === "open") {
+          console.log(`proposal PR already open for ${p.key}: ${res.url}`);
+        } else if (res.disposition === "closed_unmerged") {
+          console.log(`proposal PR is closed unmerged for ${p.key}; no new PR opened: ${res.url}`);
+        } else {
+          console.log(`proposal PR already merged for ${p.key}; no new PR opened: ${res.url}`);
+        }
       }
     }
   }
@@ -374,7 +382,7 @@ async function main(): Promise<void> {
     weekEndMs,
     generatedAt,
     reweight,
-    openedPrs: opened,
+    proposalPrs,
   });
   const report = renderWeeklyReview(review);
 

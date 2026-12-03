@@ -103,6 +103,12 @@ jobs:
           # Bounded retry (#14859): publish-fleet.sh is idempotent, and
           # a fresh attempt reuses whatever the failed attempt already
           # fetched or built into the local Nix store.
+          #
+          # pipefail: without it the `| tee` below makes every attempt
+          # report tee's status, so a failed build counted as a publish.
+          # The job went green daily from at least 2026-11-26 while no
+          # fleet-static release was published after 74eee89 (#5760).
+          set -o pipefail
           for attempt in 1 2; do
             if bash scripts/muse/publish-fleet.sh "${{ steps.current.outputs.rev }}" | tee publish.out; then
               break

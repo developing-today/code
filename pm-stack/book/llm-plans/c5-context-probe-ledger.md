@@ -256,6 +256,63 @@ Summary (representative leaf → prerequisite):
    direct leaf and through the existing routed path where the same model
    is available (≤5 live calls total, 64-token output cap), recording
    serving-leaf attribution in this ledger.
-2. Binary-search ceilings per leaf (needs step 1's live adapters proven).
+2. Binary-search ceilings per leaf (needs step 1's live adapters proven;
+   the payload-size control it needs landed in slice 5 below).
 3. Ordered vs weighted vs round-robin cluster comparison (needs live
    adapters + pool-steward coordination; policy only here).
+
+## Slice 5 — configurable live payload size (task 26844, 2026-12-02)
+
+### What changed
+
+- `--live` accepts `--payload-blocks <n>`: a strictly parsed decimal
+  integer in [1, 65536] (`PROBE_MAX_BLOCKS`; 65536 blocks is about 4.5M
+  chars, ~1.13M rough tokens, enough to bracket windows up to about 1M tokens).
+  Leading zeros, signs, exponents, hex, whitespace and out-of-range values
+  are usage errors (exit 2). The option is refused without `--live`.
+- The default stays 8 blocks, and the default request body is
+  byte-identical to the pre-slice request (tested against the exact
+  pre-slice prompt). The end sentinel stays last at every size.
+- The `--max-input-tokens` guard (default 8000) is checked from lengths
+  alone before the payload string is built and before any adapter or
+  fetch runs. A larger probe therefore needs BOTH flags raised
+  explicitly. The 64-token output cap, exact-leaf check, direct-adapter
+  credential gate and one-call live budget are unchanged.
+- Live records now carry `payloadBlocks`. A non-default size is noted as
+  one context-boundary point, never a ceiling: promotion to
+  `empirically-tested` still needs repeatable passes and fails at the
+  bracketing sizes.
+- Offline suite: `node --test bin/free-context-probe.test.mjs` → 21/21
+  (15 pre-existing + 6 new). Oracles: the mock adapter receives exactly
+  the selected block count with the sentinel last; invalid, over-budget
+  and uncredentialed probes leave the mock-fetch call count at zero; the
+  default Kilo request body deep-equals the pre-slice body; CLI spawns
+  with bad sizes exit 2 and write no record.
+
+### Command shape for a bounded context-boundary measurement
+
+One point per command, one live call each. A block is 69 chars and the
+instructions plus sentinel add 102 chars, so the guard's rough estimate
+is `ceil((69 * n + 102) / 4)`; set `--max-input-tokens` just above it:
+
+```
+node bin/free-context-probe.mjs --live --leaf <provider/model> --max-probes 1 \
+  --payload-blocks <n> --max-input-tokens <ceil((69*n+102)/4)+32> \
+  --out pm-stack/book/llm-plans/evidence/c5-ctx-<provider>-<n>-<date>.json
+```
+
+Search procedure per leaf: start at the published window's 50% size,
+then bisect between the highest `pass-sentinel` and the lowest
+`fail-context`, re-running each bracket point once to confirm it
+repeats. Stop on any `fail-rate`, `fail-auth` or `fail-cap`, which are
+not context results. Every call counts toward the leaf's daily free
+quota; keep a leaf's search to the slice-4 hard bound of 5 calls per run
+and resume on a later run if needed.
+
+### Acceptance mapping for #9573
+
+- Advances item 3's precondition: the harness can now size a live
+  exact-leaf probe, so the remaining ceiling measurement needs only a
+  provisioned credential (or the keyless Kilo leaf) and operator runs.
+- No live call was made in this slice; no context value is promoted.
+

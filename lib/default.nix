@@ -1558,6 +1558,7 @@ let
         pm-aggregator = mkApp pmPackages.pm-aggregator "pm-aggregator";
         pm-aggregator-gather-quota = mkApp pmPackages.pm-aggregator "pm-aggregator-gather-quota";
         pm-aggregator-generate-digest = mkApp pmPackages.pm-aggregator "pm-aggregator-generate-digest";
+        pm-aggregator-refresh-standing-decision-sets = mkApp pmPackages.pm-aggregator "pm-aggregator-refresh-standing-decision-sets";
         pm-dispatch = mkApp pmPackages.pm-dispatch "pm-dispatch";
         pm-git-sync = mkApp pmPackages.pm-git-sync "pm-git-sync";
         ready-for-agent = mkApp pmPackages.ready-for-agent "ready-for-agent";
@@ -1898,6 +1899,7 @@ let
               cp -r ${../pkgs/deploy} repo/pkgs/deploy
               cp ${../lib/default.nix} repo/lib/default.nix
               python3 repo/pkgs/deploy/test_iroh_dns_server.py
+              python3 repo/pkgs/deploy/test_pm_aggregator_target.py
               mkdir -p $out
             '';
         deploy-quota-recorder-tests =

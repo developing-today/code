@@ -15,7 +15,12 @@ from datetime import datetime
 from typing import Any
 
 from .models import GraphSnapshot, PlannedAction
-from .safety import BLOCKED_EQUIVALENT_LABELS, combine_safety_decisions, evaluate_issue_safety
+from .safety import (
+    BLOCKED_EQUIVALENT_LABELS,
+    combine_safety_decisions,
+    evaluate_issue_safety,
+    evaluate_ref_safety,
+)
 from .tarjan import InversionGuardError, check_lab_inversion_guard, simulate_edge_batch
 
 
@@ -51,7 +56,12 @@ def plan_p1_1(
     for blocked_n, blocker_n in target_adds:
         b_issue = snapshot.get_issue(blocked_n)
         r_issue = snapshot.get_issue(blocker_n)
-        if b_issue is None or r_issue is None or not b_issue.is_open or not r_issue.is_open:
+        if (
+            b_issue is None
+            or r_issue is None
+            or not b_issue.is_open
+            or not r_issue.is_open
+        ):
             continue
         if (blocked_n, blocker_n) not in live_edges:
             needed_adds.append((blocked_n, blocker_n))
@@ -63,7 +73,9 @@ def plan_p1_1(
                     playbook_id="P1.1",
                     action_type="audit_only",
                     issue_number=6073,
-                    issue_id=snapshot.get_issue(6073).id if snapshot.get_issue(6073) else "",
+                    issue_id=snapshot.get_issue(6073).id
+                    if snapshot.get_issue(6073)
+                    else "",
                     summary="P1.1: Lab switch DAG already aligned (0 inverted edges, all forward edges present)",
                     params={"already_aligned": True},
                     mutates=False,
@@ -81,7 +93,9 @@ def plan_p1_1(
                     playbook_id="P1.1",
                     action_type="audit_only",
                     issue_number=6073,
-                    issue_id=snapshot.get_issue(6073).id if snapshot.get_issue(6073) else "",
+                    issue_id=snapshot.get_issue(6073).id
+                    if snapshot.get_issue(6073)
+                    else "",
                     summary=(
                         "P1.1: Lab switch inversion flip requires explicit --confirm-inversion-flip "
                         f"(#6073/#6074/#6075 carry user/escalated); STEP 1 remove={needed_removes}, "
@@ -211,19 +225,67 @@ def plan_p1_2(
     now_utc: datetime,
     cooldown_minutes: int = 15,
 ) -> list[PlannedAction]:
-    """Plan P1.2 removal of all stale CLOSED `blockedBy` edges on open issues."""
+    """Plan P1.2 removal of all stale CLOSED `blockedBy` edges on open issues.
+
+    Safety is evaluated on BOTH endpoints of each edge: the open blocked issue
+    AND the CLOSED blocker itself (labels carried on its `IssueRef`, plus its
+    full `IssueNode` when the snapshot has one). A protected blocker is never
+    pruned — the edge is excluded from the plan and the exclusion is recorded
+    as an `audit_only` plan record naming the protecting labels.
+    """
     actions: list[PlannedAction] = []
     for issue in snapshot.open_issues():
         closed_blockers = sorted(issue.closed_blockers, key=lambda ref: ref.number)
         if not closed_blockers:
             continue
-        safety = evaluate_issue_safety(
+        issue_safety = evaluate_issue_safety(
             issue,
             "remove_blocked_by",
             now_utc=now_utc,
             cooldown_minutes=cooldown_minutes,
         )
         for blocker in closed_blockers:
+            blocker_safety = evaluate_ref_safety(blocker, "remove_blocked_by")
+            blocker_node = snapshot.get_issue(blocker.number)
+            if blocker_node is not None:
+                blocker_safety = combine_safety_decisions(
+                    blocker_safety,
+                    evaluate_issue_safety(
+                        blocker_node,
+                        "remove_blocked_by",
+                        now_utc=now_utc,
+                        cooldown_minutes=cooldown_minutes,
+                    ),
+                )
+            if not blocker_safety.allowed:
+                actions.append(
+                    PlannedAction(
+                        playbook_id="P1.2",
+                        action_type="audit_only",
+                        issue_number=issue.number,
+                        issue_id=issue.id,
+                        summary=(
+                            f"P1.2: EXCLUDED stale CLOSED blocker #{blocker.number} on "
+                            f"#{issue.number} from pruning — protected by "
+                            f"{blocker_safety.stop_labels} ({blocker_safety.reason}); "
+                            "protected endpoints are never pruned"
+                        ),
+                        params={
+                            "blocked_issue": issue.number,
+                            "blocking_issue": blocker.number,
+                            "blocked_issue_id": issue.id,
+                            "blocking_issue_id": blocker.id,
+                            "blocker_closed_at": blocker.closed_at,
+                            "excluded_from_plan": True,
+                            "exclusion_reason": blocker_safety.reason,
+                            "exclusion_violated_rules": blocker_safety.violated_rules,
+                            "exclusion_stop_labels": blocker_safety.stop_labels,
+                        },
+                        mutates=False,
+                        phase=50,
+                    )
+                )
+                continue
             actions.append(
                 PlannedAction(
                     playbook_id="P1.2",
@@ -241,7 +303,7 @@ def plan_p1_2(
                         "blocker_closed_at": blocker.closed_at,
                     },
                     mutates=True,
-                    safety=safety,
+                    safety=combine_safety_decisions(issue_safety, blocker_safety),
                     phase=15,
                 )
             )
@@ -282,7 +344,12 @@ def plan_p1_3(
         b_issue = snapshot.get_issue(blocked_n)
         r_issue = snapshot.get_issue(blocker_n)
 
-        if b_issue is None or r_issue is None or not b_issue.is_open or not r_issue.is_open:
+        if (
+            b_issue is None
+            or r_issue is None
+            or not b_issue.is_open
+            or not r_issue.is_open
+        ):
             actions.append(
                 PlannedAction(
                     playbook_id="P1.3",
@@ -304,7 +371,10 @@ def plan_p1_3(
             )
             continue
 
-        if (blocked_n, blocker_n) in live_edges or (blocked_n, blocker_n) in already_planned:
+        if (blocked_n, blocker_n) in live_edges or (
+            blocked_n,
+            blocker_n,
+        ) in already_planned:
             continue
 
         # Handle inversion-flagged edges (#6073 <- #6067/#6068):
@@ -513,7 +583,9 @@ def plan_p1_edges(
         actions.extend(p1_1_acts)
 
     if include_p1_2:
-        actions.extend(plan_p1_2(snapshot, now_utc=now_utc, cooldown_minutes=cooldown_minutes))
+        actions.extend(
+            plan_p1_2(snapshot, now_utc=now_utc, cooldown_minutes=cooldown_minutes)
+        )
 
     if include_p1_3:
         actions.extend(
@@ -530,7 +602,9 @@ def plan_p1_edges(
 
     if include_p1_4:
         actions.extend(
-            plan_p1_4(snapshot, manifest, now_utc=now_utc, cooldown_minutes=cooldown_minutes)
+            plan_p1_4(
+                snapshot, manifest, now_utc=now_utc, cooldown_minutes=cooldown_minutes
+            )
         )
 
     return actions

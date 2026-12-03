@@ -494,6 +494,14 @@ impl IdentityStore {
     }
 
     /// Accounts an attribute of `account_id` may be sourced from:
+    /// itself, then every account merged into it (the repointing
+    /// surface's choices, #13975 slice 3).
+    pub fn attribute_candidates(&self, account_id: &str) -> Result<Vec<String>, String> {
+        let conn = self.conn.lock().map_err(|_| "identity lock poisoned")?;
+        Self::attribute_candidates_tx(&conn, account_id)
+    }
+
+    /// Accounts an attribute of `account_id` may be sourced from:
     /// itself, and every account whose `merged_into` chain ends at
     /// it, in id order.
     fn attribute_candidates_tx(conn: &Connection, account_id: &str) -> Result<Vec<String>, String> {

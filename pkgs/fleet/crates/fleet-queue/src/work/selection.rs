@@ -366,6 +366,28 @@ impl Selection {
     pub fn head(&self) -> Option<&SelectorCandidate> {
         self.eligible.first()
     }
+
+    /// The CLI-04 preview of this selection (#9440): the head the
+    /// read-only pick would report, plus every exclusion with its
+    /// reason, so `work next` without `--claim` can explain the pick
+    /// it did not take. A preview is advice only — it claims nothing,
+    /// and nothing may claim the previewed item by id (SEL-02 §3.2).
+    pub fn preview(&self) -> SelectionPreview {
+        SelectionPreview {
+            head: self.head().map(|candidate| candidate.key.work.clone()),
+            excluded: self.excluded.clone(),
+        }
+    }
+}
+
+/// A read-only explanation of a [`Selection`], in the shape the
+/// CLI-04 composition service reports for `work next` previews.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SelectionPreview {
+    /// The candidate the claiming pick would choose now, if any.
+    pub head: Option<WorkRef>,
+    /// Every excluded candidate and its reason, in input order.
+    pub excluded: Vec<Exclusion>,
 }
 
 /// The hard-gate check: `Some(reason)` when a gate excludes the
@@ -1289,8 +1311,7 @@ pub fn run_shadow(
                 .clone()
                 .unwrap_or_else(|| caller.lane_id.clone()),
             effective_urgency: c.key.urgency.as_ref().map(|v| v.value).unwrap_or(0),
-            urgent: is_urgent(c, &request.profile, &DEFAULT_URGENT_CLASS_NAMES)
-                .unwrap_or(false),
+            urgent: is_urgent(c, &request.profile, &DEFAULT_URGENT_CLASS_NAMES).unwrap_or(false),
         })
         .collect();
     let service_indices = policy.service_order(&fair_candidates, fairness_state);
@@ -1445,10 +1466,7 @@ pub fn run_shadow(
         .iter()
         .filter(|d| d.primary_class != DivergenceClass::Exploration)
         .count();
-    let first_divergence = differences
-        .iter()
-        .filter_map(|d| d.live_position)
-        .min();
+    let first_divergence = differences.iter().filter_map(|d| d.live_position).min();
     Ok(Some(SelectionShadowReport {
         schema: SELECTION_SHADOW_REPORT_SCHEMA,
         snapshot_id: request.snapshot_id.clone(),
@@ -1976,9 +1994,9 @@ mod sel07_tests {
     #[test]
     fn pmo_selection_shadow_live_side_from_production_sql() {
         let lifecycle = include_str!("../turso_queue/lifecycle.rs");
-        assert!(lifecycle.contains(
-            "ORDER BY (priority IS NULL), priority ASC, created_at ASC LIMIT 1"
-        ));
+        assert!(
+            lifecycle.contains("ORDER BY (priority IS NULL), priority ASC, created_at ASC LIMIT 1")
+        );
         assert!(lifecycle.contains("{pick_predicate}"));
         assert!(lifecycle.contains("PLATFORM_LIMIT_PICK_CLAUSE"));
         assert!(lifecycle.contains("payload IS NOT NULL"));
@@ -2139,16 +2157,14 @@ mod sel07_tests {
                 .iter()
                 .all(|w| matches!(w, ControlWarning::EmptyValue { .. }))
         );
-        let (controls, warnings) =
-            parse_selection_controls(Some("activate"), Some("enable"));
+        let (controls, warnings) = parse_selection_controls(Some("activate"), Some("enable"));
         assert_eq!(controls, SelectionControls::killed());
         assert!(
             warnings
                 .iter()
                 .all(|w| matches!(w, ControlWarning::UnknownValue { .. }))
         );
-        let (controls, warnings) =
-            parse_selection_controls(Some("shadow"), Some("shadow_draw"));
+        let (controls, warnings) = parse_selection_controls(Some("shadow"), Some("shadow_draw"));
         assert_eq!(controls.selection, SelectionMode::Shadow);
         assert_eq!(controls.exploration, ExplorationMode::ShadowDraw);
         assert!(warnings.is_empty());
@@ -2165,17 +2181,11 @@ mod sel07_tests {
             resolve_selection_controls(&[shadow, shadow]),
             shadow.effective()
         );
-        assert_eq!(
-            resolve_selection_controls(&[]),
-            SelectionControls::killed()
-        );
+        assert_eq!(resolve_selection_controls(&[]), SelectionControls::killed());
         // shadow_draw under live_only is treated as disabled.
         let mut draw_only = SelectionControls::killed();
         draw_only.exploration = ExplorationMode::ShadowDraw;
-        assert_eq!(
-            draw_only.effective().exploration,
-            ExplorationMode::Disabled
-        );
+        assert_eq!(draw_only.effective().exploration, ExplorationMode::Disabled);
     }
 
     struct CountingProgram {
@@ -2199,7 +2209,9 @@ mod sel07_tests {
     /// changes.
     #[test]
     fn pmo_selection_kill_takes_effect_next_pick() {
-        let program = CountingProgram { calls: Cell::new(0) };
+        let program = CountingProgram {
+            calls: Cell::new(0),
+        };
         let rows = vec![row("50", None)];
         let cands = vec![cand("50", Some("normal"), 100)];
         let first = run_shadow(
@@ -2406,5 +2418,54 @@ mod sel07_tests {
             ),
             Err(ShadowError::UnknownVersion { .. })
         ));
+    }
+}
+
+#[cfg(test)]
+mod cli04_tests {
+    use super::*;
+
+    fn cand(id: &str, manual_only: bool) -> SelectorCandidate {
+        let mut gates = GateState::ready();
+        gates.manual_only = manual_only;
+        SelectorCandidate {
+            key: CandidateKey {
+                work: WorkRef::new("fleet-local", id).unwrap(),
+                urgency: None,
+                peer_rank: None,
+                created_at: 100,
+            },
+            repo: "code".to_string(),
+            requirements: TaskRequirements::default(),
+            gates,
+        }
+    }
+
+    /// Oracle (CLI-04, #9440): the preview names the same head the
+    /// claiming pick would take and carries every exclusion with its
+    /// reason; building it mutates nothing in the selection.
+    #[test]
+    fn selection_preview_reports_head_and_exclusion_reasons() {
+        let caller = CallerContext {
+            lane_id: "lane-a".to_string(),
+            capabilities: BTreeSet::new(),
+            platform: Some("linux".to_string()),
+        };
+        let selection = select(
+            vec![cand("1", true), cand("2", false)],
+            &caller,
+            &CallerFilter::default(),
+        )
+        .unwrap();
+        let preview = selection.preview();
+        assert_eq!(
+            preview.head,
+            Some(WorkRef::new("fleet-local", "2").unwrap())
+        );
+        assert_eq!(preview.excluded.len(), 1);
+        assert_eq!(preview.excluded[0].reason, ExclusionReason::ManualOnly);
+        // The preview is a read of the selection, not a second judge:
+        // the head is unchanged after previewing.
+        assert_eq!(selection.head().map(|c| &c.key.work), preview.head.as_ref());
     }
 }
