@@ -111,7 +111,7 @@ $ echo $?
 
 ## Command-family map
 
-The parser defines 38 top-level commands and 156 leaf commands (recounted 2026-11-30 from the clap enums in `crates/id-cli/src/cli/`). The reference chapters divide them as follows:
+The parser defines 39 top-level commands and 157 leaf commands (recounted 2026-12-03 from the clap enums in `crates/id-cli/src/cli/`). The reference chapters divide them as follows:
 
 | Family                          | Commands                                                                                                                                                                                                   | Chapter                                                            |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
@@ -125,6 +125,7 @@ The parser defines 38 top-level commands and 156 leaf commands (recounted 2026-1
 | Groups, documents, claims, keys | `group …`, `delegate`, `revoke`, `doc …`, `claim …`, `talk …`, `writer-sets …`, `id`, `key …`, `keyset …`, `peers`                                                                                         | [Groups, documents, claims and keys](cli-groups-identity.md)       |
 | Hosted bridge                   | `hosted heads`, `hosted push`, `hosted pull`                                                                                                                                                               | [Groups, documents, claims and keys](cli-groups-identity.md)       |
 | Host mode                       | `host run`, `host list`, `host start`, `host stop`, `host archive`, `host adopt`, `host restore`, `host pin`, `host wake-mode`, `host key`, `host export`, `host import`, `host drill`, `host drill-all`, `host drill-status`, `host snapshots`, `host inspect` | [Host mode and graph navigation](cli-host-nav.md)                  |
+| MCP gateway                     | `mcp serve`                                                                                                                                                                                               | [The MCP bridge](mcp.md)                                           |
 | Graph navigation                | `nav neighbors`, `nav backlinks`, `nav threads`, `nav history`, `nav path`                                                                                                                                 | [Host mode and graph navigation](cli-host-nav.md)                  |
 | Petnames                        | `petname list`                                                                                                                                                                                                 | [Groups, documents, claims and keys](cli-groups-identity.md)       |
 | Store maintenance               | `compact`                                                                                                                                                                                                          | [Data stores and schemas](data-stores.md)                          |

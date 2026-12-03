@@ -5,8 +5,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 /// Get the path to the built binary
@@ -69,6 +70,52 @@ fn apps_dir() -> PathBuf {
     std::env::var_os("ID_TEST_APPS_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("apps"))
+}
+
+#[test]
+fn mcp_serve_stdio_answers_initialize_and_tools_list() {
+    let mut child = Command::new(get_binary_path())
+        .args(["mcp", "serve"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start id mcp serve");
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let _ = stdin.write_all(
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n\
+          {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n",
+    );
+    drop(stdin);
+    let output = child
+        .wait_with_output()
+        .expect("id mcp serve should exit at EOF");
+    assert!(
+        output.status.success(),
+        "id mcp serve failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let mut lines = stdout.lines();
+    let initialized: serde_json::Value =
+        serde_json::from_str(lines.next().expect("initialize response line")).unwrap();
+    let listed: serde_json::Value =
+        serde_json::from_str(lines.next().expect("tools/list response line")).unwrap();
+    assert_eq!(initialized["id"], 1);
+    assert_eq!(initialized["result"]["serverInfo"]["name"], "id");
+    assert_eq!(
+        initialized["result"]["capabilities"]["tools"]["listChanged"].as_bool(),
+        Some(true)
+    );
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    for expected in ["id_mcp_attach", "id_mcp_detach", "id_mcp_status"] {
+        assert!(
+            tools.iter().any(|tool| tool["name"] == expected),
+            "missing {expected} in {tools:?}"
+        );
+    }
+    assert!(lines.next().is_none(), "unexpected extra stdio output");
 }
 
 /// How long one CLI invocation may run before its test fails. A client stuck
