@@ -110,7 +110,11 @@ describe("agg_roadmap_annotations backfill", () => {
       },
     };
     const remote = createTursoRoadmapAnnotationsRemote(async () => client);
-    expect(await remote.loadAll()).toEqual([annotation("row-1")]);
+    expect(await remote.loadAll()).toEqual([{
+      ...annotation("row-1"),
+      stableRef: "canonical:1",
+      author: { kind: "agent", id: "fixture", label: "Fixture" },
+    }]);
     expect(await remote.loadAliases()).toEqual({ "old:1": "canonical:1" });
     await remote.insertAnnotations([{ ...annotation("row-2"), body: "Bob's decision" }]);
     await remote.insertAliases([{ aliasRef: "old:2", stableRef: "canonical:2" }]);
