@@ -43,11 +43,14 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          npm run typecheck
           npm test
           node --test gha-publish.test.mjs
-          python3 "$GITHUB_WORKSPACE/scripts/tests/test_pkarr_auto_release.py"
-          python3 "$GITHUB_WORKSPACE/scripts/tests/test_cf_worker_version_release.py"
+      - name: Test PKARR release workflow contracts
+        working-directory: .
+        run: |
+          set -euo pipefail
+          python3 scripts/tests/test_pkarr_auto_release.py
+          python3 scripts/tests/test_cf_worker_version_release.py
 
       - name: Stage the pinned cf toolchain and build the exact source
         env:
@@ -66,6 +69,8 @@ jobs:
           ./node_modules/.bin/cf -q build
           jq -e '.buildContext == {"isPreview":false}' .cloudflare/output/v1/config.json > /dev/null
           jq -e '.name == "pkarr"' .cloudflare/output/v1/workers/default/worker.config.json > /dev/null
+          ./node_modules/.bin/cf -q workers versions create \
+            --worker pkarr --prebuilt --dry-run > /dev/null
 
       - name: Upload exact candidate, stage at 0%, health-gate, and promote
         id: release

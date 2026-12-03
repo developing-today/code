@@ -1,11 +1,13 @@
 package org.developingtoday.id
 
 import android.app.Activity
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
 import android.text.InputType
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -36,7 +38,11 @@ class MainActivity : Activity() {
         val surface = TextView(this).apply {
             text = "Remote app surface\n\nConnect to a live app to view its screen."
             textSize = 16f
-            gravity = Gravity.CENTER
+            // A host view is a grid of cells: a monospace face anchored
+            // at the top-left keeps each column and row at a fixed
+            // place, so the cell under a finger is the cell the app drew.
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.TOP or Gravity.START
             setBackgroundColor(0xffeeeeee.toInt())
         }
         statusView = status
@@ -63,6 +69,9 @@ class MainActivity : Activity() {
                         val col = offset - layout.getLineStart(line)
                         val heldMs = (SystemClock.uptimeMillis() - downAtMs).coerceAtLeast(0)
                         native.nativeTap(sessionId, col, line, heldMs)
+                        // The relay time and the time a new view is first
+                        // shown (below) give the tap-to-view latency.
+                        Log.i(LOG_TAG, "tap relayed col=$col line=$line heldMs=$heldMs uptimeMs=${SystemClock.uptimeMillis()}")
                     }
                     true
                 }
@@ -168,7 +177,11 @@ class MainActivity : Activity() {
                             status.text = "Connected to live app"
                             val view = snapshot.optJSONObject("view")
                             val text = view?.optString("data").orEmpty()
-                            surface.text = if (text.isBlank()) "Remote app returned an empty view." else text
+                            val shown = if (text.isBlank()) "Remote app returned an empty view." else text
+                            if (shown != surface.text.toString()) {
+                                surface.text = shown
+                                Log.i(LOG_TAG, "view shown uptimeMs=${SystemClock.uptimeMillis()} text=$shown")
+                            }
                         }
                         "connecting" -> status.text = "Connecting to world host…"
                         "error" -> {
@@ -214,5 +227,9 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         stopSession()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val LOG_TAG = "IdRemote"
     }
 }

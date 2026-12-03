@@ -437,6 +437,20 @@
       "notes": "The Android remote-drive bridge test uses the embedded shell contract and an in-process Iroh WorldService host; the crate is a non-default workspace member and has a dedicated Nix check."
     },
     {
+      "id": "id.android-remote.tap-demo",
+      "paths": [".github/scripts/id-android-tap-demo.sh"],
+      "invocation": "bash .github/scripts/id-android-tap-demo.sh build-apk; bash .github/scripts/id-android-tap-demo.sh start-host; bash .github/scripts/id-android-tap-demo.sh drive (on a booted emulator)",
+      "venue": {
+        "workflow": ".github/workflows/id-android-tap-demo.yml",
+        "job_step": "tap-demo / Tap the live app from the emulator",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1831],
+      "notes": "The #1831 S3c device demo: the id Android shell on an API 34 emulator joins the runner's live tic-tac-toe host over Iroh, taps a board cell, and records the before/after screenshots, the tap-to-view latency from the app log, and what a long press, drags and a scroll do. Run by hand only."
+    },
+    {
       "id": "id.tui-shell.capability-statement",
       "paths": ["pkgs/id/crates/id-tui-shell/tests/*.rs"],
       "invocation": "nix flake check ./pkgs/id (check test-tui-shell runs cargo nextest -p id-tui-shell)",
