@@ -38,7 +38,7 @@ Pre-flight compares three claims:
 2. **Scanned:** capabilities the guest code can actually reach, plus whether that scan is certified.
 3. **Offered:** components and capabilities copied from the platform declaration.
 
-`id-caps::preflight::preflight` is a pure comparison of these records. It reports every disagreement by name. A used capability absent from the declaration or platform, an unavailable required component, or an uncertified scan blocks the run. A capability declared but not used is reported but does not block. The current V1 inputs are sets: required/optional expressions, ordered alternatives, and graceful degradation from the research design are not implemented by this checker.
+`id-caps::preflight::preflight` is a pure comparison of these records. It reports every disagreement by name. A used capability absent from the declaration or platform, an unavailable declared component, or an uncertified scan yields a blocking disagreement, so `PreflightReport::passes()` is false. A capability declared but not used is reported as non-blocking. The current V1 inputs are sets: required/optional expressions, ordered alternatives, and graceful degradation from the research design are not implemented by this checker.
 
 This is a library function, not yet a command or wired serve-admission step: a caller must gather the three records and invoke it. It is not an authorization grant or a transport negotiation. The host still enforces the world's manifest and capability policy at runtime. Pre-flight tells an author which component or capability is missing before execution, while the host remains the authority that refuses an ungranted effect.
 
