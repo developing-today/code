@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the weekly ChatGPT export for PM attribution — code#2072 R3
+
+[Timer]
+OnCalendar=Mon *-*-* 08:00:00
+RandomizedDelaySec=10m
+Persistent=true
+Unit=chatgpt-usage-export.service
+
+[Install]
+WantedBy=timers.target
