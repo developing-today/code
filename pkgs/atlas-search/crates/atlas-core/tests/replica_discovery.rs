@@ -196,12 +196,14 @@ fn a_secret_replica_file_fails_the_open_under_any_ceiling() {
     );
 
     for ceiling in [TierCeiling(Tier::Internal), TierCeiling(Tier::Secret)] {
-        let err = open_from_spec(
+        let err = match open_from_spec(
             &format!("replica:{}", dir.display()),
             ceiling,
             DEFAULT_VEC_TABLE,
-        )
-        .expect_err("a secret replica must refuse the open");
+        ) {
+            Ok(_) => panic!("a secret replica must refuse the open"),
+            Err(e) => e,
+        };
         assert!(
             err.to_string().contains(REPLICA_SECRET_TIER_REFUSED),
             "ceiling {ceiling:?}: {err}"
