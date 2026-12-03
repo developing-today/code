@@ -53,6 +53,7 @@ export function parseRoadmapAnnotationsBackfillFile(value: unknown): {
       !["drew", "muse", "agent"].includes(String((author as Record<string, unknown>).kind)) ||
       typeof (author as Record<string, unknown>).id !== "string" || (author as Record<string, unknown>).id.trim() === "" ||
       typeof (author as Record<string, unknown>).label !== "string" || (author as Record<string, unknown>).label.trim() === "" ||
+      ((author as Record<string, unknown>).sessionId !== undefined && typeof (author as Record<string, unknown>).sessionId !== "string") ||
       typeof row.body !== "string" || row.body.trim() === "" || row.body.length > 20_000 ||
       typeof row.createdAt !== "string" || !Number.isFinite(Date.parse(row.createdAt))
     ) {
@@ -76,7 +77,7 @@ export function parseRoadmapAnnotationsBackfillFile(value: unknown): {
     if (!isObjectRef(aliasRef) || !isObjectRef(stableRef) || aliasRef === stableRef) {
       throw new Error(`invalid alias ${JSON.stringify(aliasRef)}`);
     }
-    aliases[aliasRef] = stableRef;
+    Object.defineProperty(aliases, aliasRef, { value: stableRef, enumerable: true, writable: true, configurable: true });
   }
   for (const aliasRef of Object.keys(aliases)) {
     const seen = new Set<string>();
@@ -177,7 +178,7 @@ function canonicalAnnotation(row: RoadmapAnnotation): string {
     stableRef: row.stableRef,
     kind: row.kind,
     date: row.date,
-    author: { kind: row.author.kind, id: row.author.id, label: row.author.label },
+    author: { kind: row.author.kind, id: row.author.id, label: row.author.label, sessionId: row.author.sessionId ?? null },
     body: row.body,
     createdAt: new Date(row.createdAt).toISOString(),
   });

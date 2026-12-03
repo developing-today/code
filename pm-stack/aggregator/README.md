@@ -698,13 +698,18 @@ joined the same switch under #1744 (Move 1, step 2). The
 
 Roadmap annotations remain on the file backend until a separate reader and
 writer cutover. To copy a stable `roadmap-annotations.json` snapshot into
-`agg_roadmap_annotations` and `agg_roadmap_annotation_aliases`, first inspect
-the plan with `bun run scripts/backfill-roadmap-annotations-to-turso.ts
---annotations PATH` (dry-run). Pause the aggregator before applying, then run
-the same command with `--apply`. The importer retains the source file, refuses
-conflicting immutable IDs or aliases before any write, and checks both tables
-with a fresh readback. A partial transport failure is safe to retry. This does
-not change `PM_AGG_STORE_BACKEND` or cut over live reads or writes.
+`agg_roadmap_annotations` and `agg_roadmap_annotation_aliases`, inspect it
+first with the default dry-run:
+
+```sh
+bun run scripts/backfill-roadmap-annotations-to-turso.ts --annotations PATH
+```
+
+Pause the aggregator before applying, then add `--apply` to that command. The
+importer retains the source file, refuses conflicting immutable IDs or aliases
+before any write, and checks both tables with a fresh readback. A partial
+transport failure is safe to retry. This does not change
+`PM_AGG_STORE_BACKEND` or cut over live reads or writes.
 
 Rules the implementation holds to:
 
