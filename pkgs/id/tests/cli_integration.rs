@@ -695,8 +695,8 @@ mod cli_tests {
         // Tamper only the header records: both replays still agree with
         // each other, but they now mismatch the fixture header.
         let tampered = fixture_text.replace(
-            r#""records":{"board":"XXXOO----","plays":5,"winner":"X"}"#,
-            r#""records":{"board":"XXXXXXXXX","plays":9,"winner":"X"}"#,
+            r#""records":{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#,
+            r#""records":{"board":"XXXXXXXXX","plays":9,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 9 plays"}}"#,
         );
         assert_ne!(tampered, fixture_text);
         let bad = tmp.path().join("tampered.jsonl");
