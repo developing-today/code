@@ -977,6 +977,7 @@ function audit18656QuotaCurrent(overrides = {}) {
 
 test('#18656 audit rows: the four non-OpenAI measured mismatches stay findings', () => {
   const result = inspectPoolOrdering(audit18656Config(), {
+    plans: plansFixture(),
     quotaCurrent: audit18656QuotaCurrent(),
     now: AUDIT_NOW,
   });
@@ -995,6 +996,7 @@ test('#18656 audit rows: the four non-OpenAI measured mismatches stay findings',
 
 test('#18656 audit row 5: the Sol reserve expiry mismatch is a policy-override note, not a finding', () => {
   const result = inspectPoolOrdering(audit18656Config(), {
+    plans: plansFixture(),
     quotaCurrent: audit18656QuotaCurrent(),
     now: AUDIT_NOW,
   });
@@ -1023,7 +1025,7 @@ test('#18656 audit rows: a stale provider measurement stays unknown and yields n
       windows: [{ name: 'weekly', resetsAt: '2026-12-03T03:02:35.000Z' }],
     },
   });
-  const result = inspectPoolOrdering(audit18656Config(), { quotaCurrent, now: AUDIT_NOW });
+  const result = inspectPoolOrdering(audit18656Config(), { plans: plansFixture(), quotaCurrent, now: AUDIT_NOW });
   const scout = result.expiry.scout.passes[0];
   assert.equal(scout.expiry['beam-plan'], null);
   assert.deepEqual(scout.unknown, ['beam-plan']);
