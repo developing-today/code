@@ -525,6 +525,7 @@ mod tests {
             to: issuer_id(&bob),
             seq_ref: 0,
             memo: None,
+            agreement: None,
         };
         let send = sign_transfer(&alice, 0, None, &send_body, vec![issue.id]).unwrap();
         let burn_body = TokenBurn {

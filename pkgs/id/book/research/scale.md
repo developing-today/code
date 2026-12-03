@@ -55,6 +55,34 @@ are debug-build numbers from a CI-class dispatch runner, not
 the reference laptop: they establish the curve's shape, not
 latency commitments.
 
+## Many-worlds command latency by world count (cliff 6, measured 2026-12-03)
+
+The `many_worlds` workload (#18847) was swept by active world
+count on a 4-vCPU CI-class dispatch runner (release bench
+profile). Full record:
+[results file](../../benches/results/2026-12-03T18-50Z-many-worlds-cliff6-sweep.md).
+
+The cliff is sharp, not gradual. Up to 270 active worlds the
+p99 command latency stays near 2.5 ms; between 270 and 280
+throughput collapses to tens of acknowledged inputs per second
+and most inputs miss the run window. Three controls separate the
+cause: the collapse follows world count rather than offered load
+(300 worlds at a lower event rate still collapses, 200 worlds at
+a higher rate does not), it appears in sync, batched and async
+journal ack modes alike, and it sits well above the 256-world
+open limit, so admission is not the wall. The cause was
+contention on the shared guest burn budget: every waiter parked
+on one condition variable woken with `notify_all` and re-ran a
+linear grant scan under the lock, while holding a runtime thread
+through `block_in_place`. Waking only the entitled waiter
+(#19336) removed the cliff: 300 and 400 active worlds now finish
+on time with p99 near 2.4–2.6 ms
+([re-run](../../benches/results/2026-12-03T19-16Z-many-worlds-cliff6-after-burn-wake.md)).
+At 1,000 active worlds the run completes but sustains only about
+820 inputs/s, so a smaller superlinear cost remains between 400
+and 1,000 worlds. These numbers establish the curve's shape on
+this host class, not a product limit.
+
 ## What can move on the scale chain
 
 | Issue                                                                                                                            | Current evidence                                                                                                                                                                                                                                                      | Smallest next action                                                                                                                                                                                                                             |

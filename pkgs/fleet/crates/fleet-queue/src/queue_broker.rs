@@ -2232,6 +2232,7 @@ mod tests {
         assert!(line.contains(&sha256_identity(token.as_bytes())));
         assert!(line.contains("precheck=passed"));
         assert!(!line.contains(token));
+        eprintln!("BT6_SYNTHETIC_EVIDENCE broker=queue-broker-pairing-logger {line}");
         assert_eq!(phase2_pairing_log_line(&request, false, "passed"), None);
 
         let health = crate::uds_http::HttpRequest {

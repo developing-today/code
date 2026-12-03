@@ -4715,6 +4715,27 @@
       },
       "status": "mapped",
       "notes": "The test starts pinned @opencode/cli 2.1.4 with OPENCODE_CONFIG_DIR set to .opencode/v2-profile from an isolated temporary project; the mcpx v2 registration suite verifies the registered tool names."
+    },
+    {
+      "id": "opencode.v2-load.repo-tree",
+      "paths": [
+        ".opencode/scripts/opencode-v2-load.test.mjs",
+        ".opencode/opencode.jsonc",
+        ".opencode/agents/**",
+        ".opencode/command/**",
+        ".opencode/commands/**",
+        ".opencode/skills/**"
+      ],
+      "invocation": "node --test .opencode/scripts/opencode-v2-load.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/opencode-config-guard.yml",
+        "job_step": "Load the repo's agents, commands and skills with OpenCode v2",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [730],
+      "notes": "Starts pinned @opencode/cli 2.1.4 in the repository root and polls /api/agent, /api/command and /api/skill until every .opencode agent file, opencode.jsonc agent, command file and skill directory is listed; 2.1.4 discovers them asynchronously after /api/info is ready."
     }
   ],
   "waivers": []
