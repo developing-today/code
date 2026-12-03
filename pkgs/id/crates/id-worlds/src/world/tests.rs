@@ -1760,8 +1760,9 @@ mod tests {
         // set.
         // Version 22 (#8546, carried program state) and version 23
         // (#18993, `http.fetch` captures) have since landed; version 24
-        // (#18853, chat refusals) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1861,8 +1862,9 @@ mod tests {
         assert_eq!(JOURNAL_VERSION_APPEND_STAMP, 19);
         // Version 22 (#8546, carried program state) and version 23
         // (#18993, `http.fetch` captures) have since landed; version 24
-        // (#18853, chat refusals) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2076,8 +2078,9 @@ mod tests {
         // Version 21 (#18887, the declared `http.fetch` source set)
         // Version 22 (#8546, carried program state) and version 23
         // (#18993, `http.fetch` captures) have since landed; version 24
-        // (#18853, chat refusals) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -6893,7 +6896,9 @@ mod tests {
             journal_version_required_by(&entry),
             JOURNAL_VERSION_CHAT_REFUSAL
         );
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // Version 25 (#18853, safety reports and operator blocks)
+        // has since landed and is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
 
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["entry"], "chat_refused");
@@ -14574,8 +14579,9 @@ mod schedule_tests {
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
         // Version 22 (#8546, carried program state) and version 23
         // (#18993, `http.fetch` captures) have since landed; version 24
-        // (#18853, chat refusals) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
     }
 
     #[tokio::test]
@@ -17402,8 +17408,9 @@ mod template_roles_tests {
         // the newest; versions 19 and 20 (#13938) precede it.
         // Version 22 (#8546, carried program state) and version 23
         // (#18993, `http.fetch` captures) have since landed; version 24
-        // (#18853, chat refusals) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
     }
 
     #[test]
@@ -17553,8 +17560,9 @@ mod http_fetch_sources_journal_tests {
         }
         // Version 22 (#8546, carried program state) and version 23
         // (#18993, `http.fetch` captures) have since landed; version 24
-        // (#18853, chat refusals) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // (#18853, chat refusals) has since landed; version 25
+        // (#18853, safety reports and operator blocks) is newer still.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
     }
 
     #[test]
@@ -17718,9 +17726,8 @@ mod http_fetch_sources_journal_tests {
             journal_version_required_by(&entry),
             JOURNAL_VERSION_HTTP_FETCH_CAPTURE
         );
-        // Version 24 (#18853, chat refusals) has since superseded it
-        // as the newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+        // The newest-version pin now lives with the version-25
+        // safety-records tests (versions 24 and 25 superseded 23).
         // Wire shape round-trips.
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["entry"], "http_fetch_capture");
@@ -17910,5 +17917,106 @@ mod http_fetch_sources_journal_tests {
         assert_eq!(journal.source_entries(), 2);
         let restored = WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
         assert_eq!(restored.core.http_fetch_sources, None);
+    }
+}
+
+#[cfg(test)]
+mod safety_records_journal_tests {
+    //! Reports and blocks are world-journal records (#18853): the two
+    //! audit entry kinds, their version requirement, replay-inert
+    //! restore, and back-compat replay of older journals. The oracle
+    //! is the journal contract itself: an entry journals the fact
+    //! (signed identity / digested value), never the content.
+    use super::*;
+
+    fn header(version: u32) -> JournalEntry {
+        JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version,
+        }
+    }
+
+    fn report_entry() -> JournalEntry {
+        JournalEntry::safety_report_filed(
+            "report-id-1",
+            "reporter-key",
+            "hosted world \"w\"",
+            b"signed report document",
+            42,
+        )
+    }
+
+    #[test]
+    fn safety_record_entries_require_version_25_and_it_is_the_newest() {
+        assert_eq!(JOURNAL_VERSION_SAFETY_RECORDS, 25);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
+        let report = report_entry();
+        assert_eq!(
+            journal_version_required_by(&report),
+            JOURNAL_VERSION_SAFETY_RECORDS
+        );
+        let block = JournalEntry::block_recorded("peer_key", &[7u8; 32], true, 43);
+        assert_eq!(
+            journal_version_required_by(&block),
+            JOURNAL_VERSION_SAFETY_RECORDS
+        );
+        // Wire shapes round-trip, and the constructors journal digests,
+        // never the signed document or the blocked value itself.
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["entry"], "safety_report_filed");
+        assert_eq!(json["report_id"], "report-id-1");
+        assert_eq!(json["reporter"], "reporter-key");
+        let digest = json["report_digest"].as_str().unwrap().to_owned();
+        assert_eq!(digest.len(), 64);
+        assert!(!digest.contains("signed"));
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, report);
+        let json = serde_json::to_value(&block).unwrap();
+        assert_eq!(json["entry"], "block_recorded");
+        assert_eq!(json["kind"], "peer_key");
+        assert_eq!(json["blocked"], true);
+        assert_eq!(json["value_digest"].as_str().unwrap().len(), 64);
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, block);
+    }
+
+    #[test]
+    fn restore_accepts_safety_records_and_changes_no_state() {
+        // Replay-inert: a journal carrying both audit kinds under the
+        // version-25 header restores to the same core state as the
+        // header alone — no captures, no sources, no participants.
+        let entries = vec![
+            header(JOURNAL_VERSION_SAFETY_RECORDS),
+            report_entry(),
+            JournalEntry::block_recorded("topic_tag", b"spam", true, 43),
+            JournalEntry::block_recorded("topic_tag", b"spam", false, 44),
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert!(restored.core.http_fetch_captures.is_empty());
+        assert_eq!(restored.core.http_fetch_sources, None);
+        assert_eq!(restored.core.sequence, 0);
+    }
+
+    #[test]
+    fn restore_refuses_safety_records_under_an_older_header() {
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),
+            report_entry(),
+        ];
+        assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),
+            JournalEntry::block_recorded("ip", &[127, 0, 0, 1], true, 43),
+        ];
+        assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
+    }
+
+    #[test]
+    fn an_older_journal_without_safety_records_restores() {
+        // Back-compat replay: a version-23 journal written before the
+        // entry kinds existed restores unchanged.
+        let entries = [header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE)];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.sequence, 0);
     }
 }
