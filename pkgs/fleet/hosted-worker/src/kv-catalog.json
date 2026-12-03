@@ -302,7 +302,18 @@
       "namespace": null,
       "owner": 1,
       "writer": null,
-      "sql": "SELECT namespace, key, version, state, value,\n                      blob_jurisdiction, blob_tier, blob_content_id, blob_bytes_len, blob_locator\n                  FROM kv_archive\n                  WHERE owner_user_id = ?1 AND context_id = ?2 AND partition_id = ?3\n                  ORDER BY namespace, key"
+      "sql": "SELECT namespace, key, version, state, value,\n                      blob_jurisdiction, blob_tier, blob_content_id, blob_bytes_len, blob_locator,\n                      blob_scope_id, blob_registry_id\n                  FROM kv_archive\n                  WHERE owner_user_id = ?1 AND context_id = ?2 AND partition_id = ?3\n                  ORDER BY namespace, key"
+    },
+    {
+      "name": "archive.blob_reference",
+      "class": "read",
+      "args": 4,
+      "scope": 1,
+      "registry": 2,
+      "namespace": 3,
+      "owner": null,
+      "writer": null,
+      "sql": "SELECT blob_jurisdiction, blob_tier, blob_content_id, blob_bytes_len, blob_locator\n                  FROM kv_archive\n                  WHERE blob_scope_id = ?1 AND blob_registry_id = ?2\n                    AND namespace = ?3 AND key = ?4 AND state = 'blob'"
     },
     {
       "args": 16,
