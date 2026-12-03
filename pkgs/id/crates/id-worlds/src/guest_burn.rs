@@ -415,7 +415,7 @@ impl GuestBurnBudget {
             // `unpark` stores a token if the scheduler signals between
             // dropping the mutex and parking, so this wait cannot lose a
             // grant notification. Spurious wakes re-check the ticket.
-            thread::park();
+            std::thread::park();
             state = self.lock_state();
         }
     }
