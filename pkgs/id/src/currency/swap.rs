@@ -139,9 +139,11 @@ pub const SWAP_AGREEMENT_KIND: &str = "token.swap_agreement";
 /// The fold ignores this kind; it only participates in causality.
 pub const SWAP_CANCEL_KIND: &str = "token.swap_cancel";
 
-/// One party's signature cancelling an agreement (spec §5 step 6). The
-/// cancellation releases the reservation only when both parties signed it and
-/// neither leg has applied; a party must not sign it after sending its leg.
+/// One party's signature cancelling an agreement (spec §5 step 6).
+///
+/// The cancellation releases the reservation only when both parties signed it
+/// and neither leg has applied; a party must not sign it after sending its
+/// leg.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SwapCancel {
