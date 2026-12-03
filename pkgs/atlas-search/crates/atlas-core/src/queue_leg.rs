@@ -516,6 +516,7 @@ pub fn build_run_once_plan(
     at: &str,
     now_unix: u64,
     observed_date: &str,
+    measurements: Measurements,
 ) -> QueueLegPlan {
     let mut candidates = Vec::new();
     let mut cursor_before = BTreeMap::new();
@@ -550,7 +551,7 @@ pub fn build_run_once_plan(
             now_unix,
             candidates,
             item_failures: Vec::new(),
-            measurements: Measurements::default(),
+            measurements,
             envelope: Vec::new(),
             embed_usd: 0.0,
             embedding_ledger_ref: None,
@@ -648,6 +649,17 @@ mod tests {
             transcript_tier: None,
             text: format!("task {task_id} concluded"),
             bytes: 128,
+        }
+    }
+
+    fn generous_measurements() -> Measurements {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        Measurements {
+            src_free_bytes: 500 * GIB,
+            src_volume_bytes: 1000 * GIB,
+            stg_free_bytes: 500 * GIB,
+            projected_batch_bytes: GIB,
+            ..Measurements::default()
         }
     }
 
@@ -822,6 +834,7 @@ mod tests {
             "2026-12-03T00:00:00Z",
             1_000,
             "2026-12-03",
+            generous_measurements(),
         );
         assert_eq!(plan.request.source_class, SourceClass::Reports);
         assert_eq!(plan.request.candidates.len(), 5);
@@ -851,6 +864,7 @@ mod tests {
             "2026-12-03T00:15:00Z",
             2_000,
             "2026-12-03",
+            generous_measurements(),
         );
         assert!(replay.request.candidates.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
@@ -876,6 +890,7 @@ mod tests {
             "2026-12-03T00:00:00Z",
             1_000,
             "2026-12-03",
+            generous_measurements(),
         );
         let outcome = run_once(&dir, &plan.request).expect("run");
         assert_eq!(outcome.status, RunStatus::PausedClass);
@@ -892,7 +907,6 @@ mod tests {
         let mut cursors = QueueCursors::new();
         cursors.observe("repo-health-code-pilot", QueueStream::Events, 5);
         let rows = vec![
-            row(QueueStream::Events, "t-1", 5),
             row(QueueStream::Events, "t-1", 8),
             {
                 let mut secret = row(QueueStream::Tasks, "t-2", 1);
@@ -902,8 +916,9 @@ mod tests {
         ];
         let before = cursors.clone();
         let lines = dry_run(&rows, &cursors, "2026-12-03");
-        // The boundary row (seq 5) is not re-offered; the gap
-        // 6..8 is named; the secret row is a hold line.
+        // The source's oldest available events row is seq 8
+        // while the cursor sits at 5: the cut 6..8 is named
+        // as a gap; the secret row is a hold line.
         assert!(lines.iter().any(|line| line.contains("gap repo-health-code-pilot events: seq 6..8")));
         assert!(lines.iter().any(|line| line.starts_with("stage repo-health-code-pilot:t-1#8")));
         assert!(lines.iter().any(|line| line.starts_with("hold secret-tier-held")));
