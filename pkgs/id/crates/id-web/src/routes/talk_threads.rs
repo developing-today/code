@@ -9,8 +9,8 @@ use super::*;
 
 /// Query for `GET /api/talk/threads`: the conversation group, as 64 hex characters.
 #[derive(Debug, Deserialize)]
-struct TalkThreadsQuery {
-    group: String,
+pub(super) struct TalkThreadsQuery {
+    pub(super) group: String,
 }
 
 /// Reads this node's view of `raw`'s threads (#7849): the lines `id talk threads`
@@ -19,7 +19,7 @@ struct TalkThreadsQuery {
 ///
 /// A group that is not 64 hex characters is a 400. A group this node is not a
 /// member of is a 403, as the CLI refuses the read. A store failure is a 500.
-async fn read_thread_lines(
+pub(super) async fn read_thread_lines(
     state: &AppState,
     raw: &str,
 ) -> Result<(p2panda_core::Hash, Vec<String>), (StatusCode, String)> {
@@ -46,7 +46,7 @@ async fn read_thread_lines(
 /// This node's view of a group's thread resolutions and change proposals
 /// (`GET /api/talk/threads?group=<hex>`, #7849), as `{group, lines}`. Read-only;
 /// the statuses are [`read_thread_lines`]'s.
-async fn talk_threads_handler(
+pub(super) async fn talk_threads_handler(
     State(state): State<AppState>,
     Query(query): Query<TalkThreadsQuery>,
 ) -> Response {
@@ -64,9 +64,9 @@ async fn talk_threads_handler(
 /// step's terminal line, as `id talk` writes it (`POST /api/talk/threads` as JSON,
 /// `POST /talk/threads` as a form).
 #[derive(Debug, Deserialize)]
-struct TalkThreadStepForm {
-    group: String,
-    line: String,
+pub(super) struct TalkThreadStepForm {
+    pub(super) group: String,
+    pub(super) line: String,
 }
 
 /// Signs the thread step `line` names as this node in `raw`'s group (#7849), by
@@ -77,7 +77,7 @@ struct TalkThreadStepForm {
 /// of the proposal's note, which `id talk accept` makes with the new content. A
 /// group this node is not a member of is a 403, as the library refuses the write. A
 /// store failure is a 500.
-async fn send_thread_step(
+pub(super) async fn send_thread_step(
     state: &AppState,
     raw: &str,
     line: &str,
@@ -124,7 +124,7 @@ async fn send_thread_step(
 
 /// Signs one thread step (`POST /api/talk/threads`, #7849) and answers
 /// `{group, kind, event, line}`, or `{error}` with [`send_thread_step`]'s status.
-async fn talk_thread_step_handler(
+pub(super) async fn talk_thread_step_handler(
     State(state): State<AppState>,
     Json(form): Json<TalkThreadStepForm>,
 ) -> Response {
@@ -145,25 +145,25 @@ async fn talk_thread_step_handler(
 /// Query for the `/talk/threads` page: the group is optional, since the page
 /// without one is the form that asks for it.
 #[derive(Debug, Deserialize)]
-struct TalkThreadsPageQuery {
-    group: Option<String>,
+pub(super) struct TalkThreadsPageQuery {
+    pub(super) group: Option<String>,
 }
 
 /// What a refused form sent, so the page can show it again for correction.
 #[derive(Debug, Default)]
-struct ThreadsPageDraft {
+pub(super) struct ThreadsPageDraft {
     /// The step form's line.
-    line: String,
+    pub(super) line: String,
     /// The accept form's proposal, media type and content.
-    proposal: String,
-    media_type: String,
-    content: String,
+    pub(super) proposal: String,
+    pub(super) media_type: String,
+    pub(super) content: String,
 }
 
 /// The `/talk/threads` page for `raw`: the group form, the group's thread lines
 /// when one is named, and the step and accept forms. `notice` leads the page with the outcome
 /// of a step the form just sent; an error notice sets the page's status.
-async fn threads_page(
+pub(super) async fn threads_page(
     state: &AppState,
     raw: &str,
     draft: &ThreadsPageDraft,
@@ -171,7 +171,7 @@ async fn threads_page(
 ) -> Response {
     use std::fmt::Write as _;
 
-    let escape = super::templates::html_escape;
+    let escape = super::super::templates::html_escape;
     let mut content = String::from(
         "<h1>Threads</h1>\
          <p>Thread resolutions and change proposals in a conversation group, as this node \
@@ -274,7 +274,7 @@ async fn threads_page(
 /// [`talk_threads_handler`]. It asks for a group and shows that group's thread
 /// lines, one per resolution head and per proposal, with the same statuses, and a
 /// form that sends a step there.
-async fn talk_threads_page_handler(
+pub(super) async fn talk_threads_page_handler(
     State(state): State<AppState>,
     Query(query): Query<TalkThreadsPageQuery>,
 ) -> Response {
@@ -285,7 +285,7 @@ async fn talk_threads_page_handler(
 /// `POST /talk/threads` (#7849): the page form of [`talk_thread_step_handler`].
 /// It signs the step and shows the group's page again, led by the outcome. A
 /// refused step keeps its line in the form, so it can be corrected.
-async fn talk_thread_step_page_handler(
+pub(super) async fn talk_thread_step_page_handler(
     State(state): State<AppState>,
     Form(form): Form<TalkThreadStepForm>,
 ) -> Response {
@@ -313,12 +313,12 @@ const DEFAULT_ACCEPT_MEDIA_TYPE: &str = "text/markdown";
 /// content (`POST /api/talk/threads/accept` as JSON, `POST /talk/threads/accept` as
 /// a form).
 #[derive(Debug, Deserialize)]
-struct TalkThreadAcceptForm {
-    group: String,
-    proposal: String,
+pub(super) struct TalkThreadAcceptForm {
+    pub(super) group: String,
+    pub(super) proposal: String,
     #[serde(default)]
-    media_type: Option<String>,
-    content: String,
+    pub(super) media_type: Option<String>,
+    pub(super) content: String,
 }
 
 /// Accepts a proposal as this node (#7849), by
@@ -329,7 +329,7 @@ struct TalkThreadAcceptForm {
 /// A malformed group or proposal is a 400. A group this node is not a member of is
 /// a 403, and a proposal this node cannot see there is a 404. A refused revision or
 /// a store failure is a 500.
-async fn accept_thread_step(
+pub(super) async fn accept_thread_step(
     state: &AppState,
     form: &TalkThreadAcceptForm,
 ) -> Result<
@@ -382,7 +382,7 @@ async fn accept_thread_step(
 /// Accepts one proposal (`POST /api/talk/threads/accept`, #7849) and answers
 /// `{group, proposal, note, revision, matches_proposal, line}`, or `{error}` with
 /// [`accept_thread_step`]'s status.
-async fn talk_thread_accept_handler(
+pub(super) async fn talk_thread_accept_handler(
     State(state): State<AppState>,
     Json(form): Json<TalkThreadAcceptForm>,
 ) -> Response {
@@ -405,7 +405,7 @@ async fn talk_thread_accept_handler(
 /// `POST /talk/threads/accept` (#7849): the page form of
 /// [`talk_thread_accept_handler`]. It accepts the proposal and shows the group's
 /// page again, led by the outcome. A refused accept keeps what was typed.
-async fn talk_thread_accept_page_handler(
+pub(super) async fn talk_thread_accept_page_handler(
     State(state): State<AppState>,
     Form(form): Form<TalkThreadAcceptForm>,
 ) -> Response {
