@@ -4,8 +4,15 @@
 // its routes do not match, so server.ts keeps the dispatch order.
 // Split out of server.ts (#13052).
 import { validateNewAction } from "./actions.ts";
+import {
+  outageQueuedProposalNotice,
+  proposalActionBody,
+  validateAskProposal,
+} from "./ask-proposals.ts";
+import type { AskSourceRow } from "./ask.ts";
+import type { DashAuthor } from "./model.ts";
 import { checkActionAgainstItem, findTierItem, questionIdForOption } from "./tier-items.ts";
-import { authorizeCommentAuthor, validateNewComment } from "./comments.ts";
+import { authorizeCommentAuthor, validateAuthor, validateNewComment } from "./comments.ts";
 import { PROMPT_STATUSES, syncBlockHttpResult, validateNewPrompt, type PromptStatus } from "./prompts.ts";
 import {
   readMultipartForm,
@@ -1118,4 +1125,124 @@ export async function handleWriteRoutes(
     }
   }
   return null;
+}
+
+// --- #18559 (#1255 v1 slice 2): conversational proposal confirm ------
+// The confirm half of the /ask proposal flow. The policy boundary is
+// the action route's own: the IdP write-role gate, the Access-derived
+// author (caller/body role claims are ignored — the claimed author is
+// only the enforcer's input), and the #9608 outage posture. The one
+// conversational difference: when the route can only accept an
+// outage-queued claim, the response says so plainly — confirmed:
+// false, unverified — because the conversation cannot confirm an
+// outage claim; it stays out of the action ledger until its claimant
+// confirms it with a fresh login. Validation re-reads the cited
+// target through the registered ask readers (injected from server.ts,
+// where the AskService lives), so a target that moved since the
+// proposal was rendered is refused as stale before anything submits.
+export interface AskWriteDeps {
+  findRow(sourceName: string, ref: string): Promise<AskSourceRow | null>;
+}
+
+async function readAskConfirmBody(req: Request): Promise<Record<string, unknown>> {
+  const contentType = req.headers.get("content-type") ?? "";
+  if (contentType.includes("application/x-www-form-urlencoded") || contentType.includes("multipart/form-data")) {
+    // The /ask confirmation form: flat fields, with payload and
+    // citations carried as JSON strings in hidden inputs.
+    const form = await req.formData();
+    const body: Record<string, unknown> = {};
+    for (const [key, value] of form.entries()) {
+      if (typeof value !== "string") continue;
+      if (key === "payload" || key === "citations") {
+        try {
+          body[key] = JSON.parse(value);
+        } catch {
+          body[key] = value;
+        }
+      } else if (key === "targetUpdatedAt") {
+        body[key] = value === "" ? null : value;
+      } else {
+        body[key] = value;
+      }
+    }
+    return body;
+  }
+  return (await readJsonBody(req)) as Record<string, unknown>;
+}
+
+export async function handleAskWriteRoutes(
+  req: Request,
+  path: string,
+  remoteAddress: string | undefined,
+  ask: AskWriteDeps,
+): Promise<Response | null> {
+  if (!(req.method === "POST" && path === "/api/ask/confirm")) return null;
+  const idp = await enforceIdpWriteRole(req);
+  if (!idp.ok) return json({ error: idp.error }, idp.status);
+  try {
+    const body = await readAskConfirmBody(req);
+    if (typeof body !== "object" || body === null) {
+      return json({ error: "proposal must be a JSON object" }, 400);
+    }
+    const claimedAuthor: DashAuthor =
+      validateAuthor((body as Record<string, unknown>).author) ?? { kind: "drew", id: "drew", label: "Drew" };
+    const citations = Array.isArray(body.citations) ? body.citations : [];
+    const citedRef = citations.find((c): c is string => typeof c === "string" && c.trim() !== "")?.trim();
+    const row = citedRef ? await ask.findRow(typeof body.source === "string" ? body.source : "", citedRef) : null;
+    const validated = validateAskProposal(body, row);
+    if (!validated.ok) return json({ error: validated.error }, 400);
+    const parsed = validateNewAction(proposalActionBody(validated.proposal, claimedAuthor));
+    if (!parsed.ok) return json({ error: parsed.error }, 400);
+    const actionAccess = await enforceAccessAuthor(req, parsed.value.author);
+    if (!actionAccess.ok) {
+      // #9608 posture, conversational form: queue the claim exactly as
+      // the action route would, but answer "unverified, not
+      // confirmed" — the claim is held out of the action ledger until
+      // the claimant's fresh-login confirmation.
+      try {
+        const queued = await tryQueueOutageAction(parsed.value, actionAccess.status, remoteAddress);
+        if (queued) {
+          return json(
+            {
+              confirmed: false,
+              unverified: true,
+              provenance: "outage-queued",
+              queue: queued.record,
+              message: outageQueuedProposalNotice(validated.proposal),
+              ...(queued.created ? {} : { deduped: true }),
+            },
+            202,
+          );
+        }
+      } catch (err) {
+        return json({ error: `outage queueing failed: ${err instanceof Error ? err.message : err}` }, 500);
+      }
+      return json({ error: actionAccess.error }, actionAccess.status);
+    }
+    parsed.value.author = actionAccess.author;
+    let added;
+    try {
+      added = await actionsStore.add(parsed.value);
+    } catch (err) {
+      return json({ error: `action persistence failed: ${err instanceof Error ? err.message : err}` }, 500);
+    }
+    const { action, created } = added;
+    if (added.duplicateOf) {
+      return json(
+        {
+          confirmed: false,
+          error: `duplicate answer recorded as ${action.id}; it points to existing answer action ${added.duplicateOf}`,
+          action,
+          duplicateOf: added.duplicateOf,
+        },
+        409,
+      );
+    }
+    return json(
+      created ? { confirmed: true, action } : { confirmed: true, action, deduped: true },
+      created ? 201 : 200,
+    );
+  } catch (err) {
+    return json({ error: `invalid confirm: ${err instanceof Error ? err.message : err}` }, 400);
+  }
 }

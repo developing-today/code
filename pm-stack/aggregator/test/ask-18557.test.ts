@@ -192,17 +192,19 @@ describe("ask: read-only by construction", () => {
     await svc.answer("snooze developing-today/code#12819 until tomorrow", "projects", { now: NOW });
     await svc.answer("anything", "unregistered", { now: NOW });
     expect(actionStore.writes).toBe(0);
-    // The service exposes no write-shaped surface at all.
+    // The service exposes no write-shaped surface at all. (#18559
+    // added findRow — a read through the same registered readers,
+    // used to resolve a proposal's cited target; still no writes.)
     const surface = Object.getOwnPropertyNames(AskService.prototype);
-    expect(surface).toEqual(["constructor", "sourceNames", "answer"]);
+    expect(surface).toEqual(["constructor", "sourceNames", "findRow", "answer"]);
   });
 
-  test("the page renders citations as canonical links and states it cannot submit actions", async () => {
+  test("the page renders citations as canonical links and states asking submits no action", async () => {
     const svc = new AskService([projectsSource()]);
     const res = await svc.answer("developing-today/code#12819", "projects", { now: NOW });
     const page = renderAsk(res, svc.sourceNames(), "developing-today/code#12819", "projects");
     expect(page).toContain('href="https://github.com/developing-today/code/issues/12819"');
     expect(page).toContain("current");
-    expect(page).toContain("nothing here can submit an action");
+    expect(page).toContain("asking never submits an action");
   });
 });
