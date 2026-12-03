@@ -57,6 +57,7 @@ pub mod location_index;
 pub mod location_policy;
 pub mod login_authorizer;
 pub mod login_binding;
+pub mod login_wire;
 pub mod media;
 pub mod name_candidates;
 pub mod name_lens;
