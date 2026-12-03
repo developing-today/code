@@ -209,6 +209,19 @@ impl Layout {
         )
     }
 
+    /// The key of the H4 offline snapshot object sealed at `epoch`:
+    /// the Parquet export of the whole projection, written beside
+    /// the manifest (H4 §3 layout).
+    #[must_use]
+    pub fn snapshot_object_key(&self, epoch: EpochKey) -> String {
+        format!(
+            "{SNAPSHOTS_DIR}/{}/{}/vfs_locations-{}.parquet",
+            self.scope,
+            epoch.to_text(),
+            epoch.to_text()
+        )
+    }
+
     /// The key of a snapshot record object.
     #[must_use]
     pub fn snapshot_key(&self, id: &SnapshotId) -> String {

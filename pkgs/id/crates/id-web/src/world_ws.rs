@@ -66,7 +66,6 @@ pub struct WorldWebState {
     pub hub: Option<WorldHub>,
     /// Mark the directory explorer's session cookies `Secure`.
     pub cookie_secure: bool,
-    https_sessions: HeldHttpsSessions::default(),
     /// World sessions held server-side for the HTTPS fallback carrier
     /// (#18618): a session keyed by its `/id/session/{id}` ID outlives
     /// any single HTTP request, so presence and join state survive
@@ -1153,7 +1152,9 @@ async fn https_session_sse_handler(
                 if let Some((seq, frame)) = frame {
                     state.next = seq;
                     return Some((
-                        Ok(Event::default().id(seq.to_string()).data(frame)),
+                        Ok::<Event, std::convert::Infallible>(
+                            Event::default().id(seq.to_string()).data(frame),
+                        ),
                         state,
                     ));
                 }
