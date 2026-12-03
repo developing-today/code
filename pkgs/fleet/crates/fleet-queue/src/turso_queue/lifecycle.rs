@@ -5011,10 +5011,7 @@ mod task_resolution_tests {
     }
 
     fn enqueue_claim_triage(t: &TursoBackend, number: i64) -> i64 {
-        let enq = verb_enqueue(
-            t,
-            &json!({"queue": QUEUE, "packet": triage_packet(number)}),
-        );
+        let enq = verb_enqueue(t, &json!({"queue": QUEUE, "packet": triage_packet(number)}));
         assert_eq!(enq["ok"], true, "{enq}");
         let id = enq["row"]["id"].as_i64().expect("triage task id");
         let claimed = verb_claim(
@@ -5056,7 +5053,7 @@ mod task_resolution_tests {
         let triage_id = enqueue_claim_triage(&t, issue);
         let mut fix = packet(issue);
         fix["dedupe_key"] = json!(format!(
-            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:holder"
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:deadbeef"
         ));
         let holder = verb_enqueue(
             &t,
@@ -5075,7 +5072,11 @@ mod task_resolution_tests {
         );
 
         assert_eq!(complete["ok"], true, "{complete}");
-        assert_eq!(complete["follow_on_task_id"], json!(holder_id), "{complete}");
+        assert_eq!(
+            complete["follow_on_task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
         assert_eq!(
             complete["work_identity_collision"]["task_id"],
             json!(holder_id),
@@ -5120,10 +5121,19 @@ mod task_resolution_tests {
         assert_eq!(follow_on["queue"], QUEUE);
         assert_eq!(follow_on["status"], "queued");
         assert_eq!(follow_on["payload"]["kind"], "small_fix");
-        assert_eq!(follow_on["payload"]["triage_follow_on"]["from_task"], json!(triage_id));
-        assert!(complete.get("work_identity_collision").is_none(), "{complete}");
+        assert_eq!(
+            follow_on["payload"]["triage_follow_on"]["from_task"],
+            json!(triage_id)
+        );
+        assert!(
+            complete.get("work_identity_collision").is_none(),
+            "{complete}"
+        );
         assert_eq!(task_events(&t, follow_on_id, "enqueued").len(), 1);
-        assert_eq!(task_events(&t, triage_id, "triage_follow_on_enqueued").len(), 1);
+        assert_eq!(
+            task_events(&t, triage_id, "triage_follow_on_enqueued").len(),
+            1
+        );
     }
 
     #[test]
