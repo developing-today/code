@@ -145,6 +145,27 @@ Reading the table:
 - The raw trace layer, not the archive, is what makes "keep everything forever" expensive. That is why this design keeps #6027's 180-day hot window for it and archives only the served answer.
 - Cloudflare's 10 GB per-database D1 limit is far above the index rows below 10,000 queries a day. Past that, the index moves with the #9106 Part C placement decision.
 
+#### 4.4.1 Measured sizes (G7, 2026-12-03)
+
+Measured by slice G7 (#18613) over the laptop's production trace sink: 11 daily files, 2026-11-14 to 2026-11-29, 2,640 records. Full method and numbers: `doc/2026-12-03T00-47-48Z_report_atlas_query_as_data_g7_measurements/note.md`. The estimates above are kept for comparison; the measured values supersede them.
+
+Per-query sizes, measured:
+
+- Archived answer (§4.1 shape reconstructed from the traces): mean **958 B** JSON, mean **506 B** under zstd — against the ≈5 KB / 0.5–1 KB estimate. These records predate the §2 additions reaching the running service; the ≈2.5 KB head estimate remains the allowance for provenance growth.
+- Query embed (§3 record, production model at 768 dims): **4,421 B** JSON, **≈3,305 B** under zstd (a random vector compresses only by its base64 alphabet redundancy) — the vector itself is 3,072 B, as estimated, but it does not compress like answer JSON.
+- Raw trace: mean **2,989 B**, median 1,595 B — far under the 60–100 KB estimate, because real pools are far smaller than the 200-entrant worst case.
+- Archive index row: not yet measurable (the class is G3's); the ≈0.3 KB estimate stands.
+
+Volume and repeats, measured: **240 queries/day** mean over the 11 active days; **29 distinct queries in 2,640 records — a 98.9% repeat rate** (the top query alone is 54% of the stream). Repeats cost nothing for embeds, so the all-distinct bound overstates embed cost by ~90× at the measured rate.
+
+| Queries per day | Archived answers per year (zstd, measured 506 B each) | Query embeds per year (measured 1.1% distinct, 3.3 KB each) | Index rows per year (D1, estimate) | Raw traces per year, uncompressed (measured mean 2,989 B) |
+| --------------- | ----------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------- | ---------------------------------------------------------- |
+| 100             | about 18 MB                                           | about 1.3 MB                                                 | about 11 MB                        | about 109 MB                                               |
+| 1,000           | about 185 MB                                          | about 13 MB                                                  | about 110 MB                       | about 1.1 GB                                               |
+| 10,000          | about 1.85 GB                                         | about 133 MB                                                 | about 1.1 GB                       | about 10.9 GB                                              |
+
+Reading the measured table: the §4.4 conclusion stands, strengthened — archived answers forever is cheaper than estimated at every volume, query embeds are two orders of magnitude under their all-distinct bound at the measured repeat rate, and the raw trace layer is still the expensive layer, though ~30× cheaper than the worst-case estimate.
+
 ### 4.5 "Forever" versus "forever with compaction" (proto §K, starred)
 
 **Recommendation: forever with compaction.**

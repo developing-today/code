@@ -1,7 +1,7 @@
 {
   "contract": "id-shell",
   "version": 1,
-  "revision": 17,
+  "revision": 18,
   "description": "The client-server frame protocol every id shell (terminal, web, native) speaks to a world host. Version 1 is the protocol behind the /id-world/1 ALPN. A shell sends only frames and fields named here; it ignores server frame types and fields it does not know. Additive changes bump `revision`; removing or changing a frame or field needs version 2 and a new ALPN. Event-producing frames must name their stable world-event contract here.",
   "max_frame_bytes": 1048576,
   "routing_fields": ["world"],
@@ -20,6 +20,12 @@
       "command": "id-world/1",
       "envelope": "u32be-length-prefix",
       "session": "one SSH session channel running the exec command"
+    },
+    "https": {
+      "post": "POST /id/session/{id} — one batch of client frames, as u32be-length-prefixed bytes or as JSON (one frame object, an array of frames, or {\"frames\": [...]}); the response is JSON {\"frames\": [...]} with the server frames the batch produced",
+      "stream": "GET /id/session/{id}/stream — server frames as SSE events, each event id the frame's sequence in the held session; a reconnect sends Last-Event-ID and resumes after that sequence; a keepalive comment is sent about every 15 seconds",
+      "leave": "DELETE /id/session/{id}",
+      "session": "one session held on the server under {id} across requests (revision 18, issue #18618); it ends on leave, on the session idle timeout, or when the world ends it — a POST to an ended ID starts a fresh session under the same ID"
     }
   },
   "phases": {

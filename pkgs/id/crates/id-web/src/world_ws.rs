@@ -66,6 +66,12 @@ pub struct WorldWebState {
     pub hub: Option<WorldHub>,
     /// Mark the directory explorer's session cookies `Secure`.
     pub cookie_secure: bool,
+    https_sessions: HeldHttpsSessions::default(),
+    /// World sessions held server-side for the HTTPS fallback carrier
+    /// (#18618): a session keyed by its `/id/session/{id}` ID outlives
+    /// any single HTTP request, so presence and join state survive
+    /// between a client's POST batches and its SSE stream.
+    pub https_sessions: HeldHttpsSessions,
 }
 
 /// Routes for the world session bridge; merge into any `Router<S>` with
@@ -109,7 +115,8 @@ pub fn world_http_routes() -> axum::Router<WorldWebState> {
         )
         .route(
             "/id/session/{id}",
-            axum::routing::post(https_session_post_handler),
+            axum::routing::post(https_session_post_handler)
+                .delete(https_session_delete_handler),
         )
         .route(
             "/id/session/{id}/stream",
@@ -713,80 +720,433 @@ fn carrier_payload_to_inbound(payload: Vec<u8>) -> Inbound {
     }
 }
 
+/// Server frames retained per held session for SSE replay. A stream
+/// that resumes with a `Last-Event-ID` older than the retained window
+/// receives the retained tail, never a renumbered sequence.
+const MAX_HELD_SESSION_FRAMES: usize = 4096;
+
+/// Inbound queue depth for a held session. Frames beyond this are
+/// refused by the POST handler (the client retries), never dropped
+/// silently mid-session.
+const HELD_SESSION_INBOUND_CAPACITY: usize = 256;
+
+/// One world session held server-side for the HTTPS fallback carrier
+/// (#18618). The session driver runs in its own task over
+/// [`HeldSessionIo`]; POST batches feed its inbound queue and every
+/// outbound frame is appended to a sequenced log that the SSE stream
+/// replays and follows. Sending never blocks on a reader — the log is
+/// the buffer — so a batch that produces more replies than the old
+/// capacity-64 drain channel held cannot stall the session.
+struct HeldSession {
+    inbound: Mutex<Option<tokio::sync::mpsc::Sender<Inbound>>>,
+    log: Mutex<HeldFrameLog>,
+    notify: tokio::sync::Notify,
+}
+
+#[derive(Default)]
+struct HeldFrameLog {
+    frames: std::collections::VecDeque<(u64, String)>,
+    next_seq: u64,
+    ended: bool,
+}
+
+impl std::fmt::Debug for HeldSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeldSession").finish_non_exhaustive()
+    }
+}
+
+impl HeldSession {
+    fn new(inbound: tokio::sync::mpsc::Sender<Inbound>) -> Self {
+        Self {
+            inbound: Mutex::new(Some(inbound)),
+            log: Mutex::new(HeldFrameLog {
+                frames: std::collections::VecDeque::new(),
+                next_seq: 1,
+                ended: false,
+            }),
+            notify: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn record(&self, frame: String) {
+        {
+            let mut log = self
+                .log
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let seq = log.next_seq;
+            log.next_seq += 1;
+            log.frames.push_back((seq, frame));
+            while log.frames.len() > MAX_HELD_SESSION_FRAMES {
+                log.frames.pop_front();
+            }
+        }
+        self.notify.notify_waiters();
+    }
+
+    /// The oldest retained frame with a sequence greater than `after`,
+    /// plus whether the session has ended.
+    fn frame_after(&self, after: u64) -> (Option<(u64, String)>, bool) {
+        let log = self
+            .log
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (
+            log.frames
+                .iter()
+                .find(|(seq, _)| *seq > after)
+                .map(|(seq, frame)| (*seq, frame.clone())),
+            log.ended,
+        )
+    }
+
+    /// Highest sequence assigned so far (0 before the first frame).
+    fn head_seq(&self) -> u64 {
+        let log = self
+            .log
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        log.next_seq - 1
+    }
+
+    /// All retained frames with a sequence greater than `after`, in order.
+    fn frames_after(&self, after: u64) -> Vec<String> {
+        let log = self
+            .log
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        log.frames
+            .iter()
+            .filter(|(seq, _)| *seq > after)
+            .map(|(_, frame)| frame.clone())
+            .collect()
+    }
+
+    fn is_ended(&self) -> bool {
+        self.log
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .ended
+    }
+
+    fn mark_ended(&self) {
+        {
+            let mut log = self
+                .log
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            log.ended = true;
+        }
+        self.notify.notify_waiters();
+    }
+
+    /// End the session from the client side (leave): dropping the
+    /// inbound sender makes the driver's next `recv` return
+    /// [`Inbound::Closed`], exactly like a closed WebSocket.
+    fn leave(&self) {
+        let mut inbound = self
+            .inbound
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *inbound = None;
+    }
+}
+
+/// The [`SessionIo`] half of a held session: inbound frames arrive over
+/// the POST-fed channel, outbound frames go to the session's log.
+struct HeldSessionIo {
+    inbound: tokio::sync::mpsc::Receiver<Inbound>,
+    session: Arc<HeldSession>,
+}
+
+impl SessionIo for HeldSessionIo {
+    async fn recv(&mut self) -> Inbound {
+        self.inbound.recv().await.unwrap_or(Inbound::Closed)
+    }
+
+    async fn send(&mut self, frame: String) -> bool {
+        if self.session.is_ended() {
+            return false;
+        }
+        self.session.record(frame);
+        true
+    }
+}
+
+/// Registry of held HTTPS sessions, keyed by the client-chosen session
+/// ID in `/id/session/{id}`. One registry per served bridge state, so
+/// two apps served side by side never share sessions.
+#[derive(Clone, Default)]
+pub struct HeldHttpsSessions {
+    inner: Arc<Mutex<std::collections::HashMap<String, Arc<HeldSession>>>>,
+}
+
+impl std::fmt::Debug for HeldHttpsSessions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeldHttpsSessions").finish_non_exhaustive()
+    }
+}
+
+impl HeldHttpsSessions {
+    fn get(&self, session_id: &str) -> Option<Arc<HeldSession>> {
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        inner.get(session_id).cloned()
+    }
+
+    /// The live session for `session_id`, spawning its driver task on
+    /// first use. A session whose driver has ended is replaced, so a
+    /// POST after the previous session ended starts a fresh session
+    /// under the same ID (the client re-joins, as after any drop).
+    fn get_or_spawn(&self, session_id: &str, hub: &WorldHub) -> Arc<HeldSession> {
+        if let Some(session) = self.get(session_id) {
+            if !session.is_ended() {
+                return session;
+            }
+        }
+        let (inbound_tx, inbound_rx) = tokio::sync::mpsc::channel(HELD_SESSION_INBOUND_CAPACITY);
+        let session = Arc::new(HeldSession::new(inbound_tx));
+        {
+            let mut inner = self
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            inner.insert(session_id.to_owned(), Arc::clone(&session));
+        }
+        let hub = hub.clone();
+        let registry = self.clone();
+        let session_id = session_id.to_owned();
+        let task_session = Arc::clone(&session);
+        tokio::spawn(async move {
+            let mut io = HeldSessionIo {
+                inbound: inbound_rx,
+                session: task_session,
+            };
+            run_session(&hub, &mut io).await;
+            io.session.mark_ended();
+            // Retire the registry entry if it still names this session,
+            // so a later POST starts fresh instead of feeding a corpse.
+            let mut inner = registry
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if inner
+                .get(&session_id)
+                .is_some_and(|current| Arc::ptr_eq(current, &io.session))
+            {
+                inner.remove(&session_id);
+            }
+        });
+        session
+    }
+
+    fn remove(&self, session_id: &str) -> Option<Arc<HeldSession>> {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        inner.remove(session_id)
+    }
+}
+
+/// Decode a POST body into client frames. Two forms are accepted
+/// (#18618): the binary length-prefixed batch (same bytes as the WSS
+/// binary messages, chosen unless the content type is JSON) and a JSON
+/// form — one frame object, an array of frame objects/strings, or
+/// `{"frames": [...]}`. Returns `None` for a malformed or oversized
+/// batch, matching the binary path's refusal.
+fn decode_post_frames(headers: &HeaderMap, body: &Bytes) -> Option<Vec<Inbound>> {
+    let is_json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("application/json"));
+    if is_json {
+        let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+        let items: Vec<serde_json::Value> = match value {
+            serde_json::Value::Array(items) => items,
+            serde_json::Value::Object(mut object) => match object.remove("frames") {
+                Some(serde_json::Value::Array(items)) => items,
+                Some(_) => return None,
+                None => vec![serde_json::Value::Object(object)],
+            },
+            _ => return None,
+        };
+        let mut frames = Vec::with_capacity(items.len());
+        for item in items {
+            let text = match item {
+                serde_json::Value::String(text) => text,
+                other => other.to_string(),
+            };
+            if text.len() > MAX_FRAME_BYTES {
+                return None;
+            }
+            frames.push(Inbound::Text(text));
+        }
+        return Some(frames);
+    }
+    let payloads = super::wss_https::split_post_batch(body)?;
+    Some(
+        payloads
+            .into_iter()
+            .map(carrier_payload_to_inbound)
+            .collect(),
+    )
+}
+
 /// `POST /id/session/{id}` — HTTPS fallback carrier, client→server batch
-/// (#5811 §3.2, #8215). The body is one or more length-prefixed frames
-/// (same bytes as the WSS binary messages); the response is a JSON object
-/// with the server→client `frames` for the long-poll mode. Auth is the ID
-/// session header in the first application frame — no TLS client cert,
-/// proxy header, or hostname is read here (invariant 2: TLS is transport
-/// encryption only).
+/// (#5811 §3.2, #8215, #18618). The batch feeds the session held
+/// server-side under `{id}` (spawned by the first POST); the response is
+/// a JSON object with the server→client `frames` the batch produced,
+/// for the long-poll mode — the SSE stream carries the same frames for
+/// streaming clients. Auth is the ID session header in the first
+/// application frame — no TLS client cert, proxy header, or hostname is
+/// read here (invariant 2: TLS is transport encryption only).
 async fn https_session_post_handler(
     State(state): State<WorldWebState>,
-    Path(_session_id): Path<String>,
+    Path(session_id): Path<String>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    use super::wss_https::split_post_batch;
-    use tokio::sync::mpsc;
     let Some(hub) = state.hub else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some(payloads) = split_post_batch(&body) else {
+    let Some(frames) = decode_post_frames(&headers, &body) else {
         return (
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(serde_json::json!({"error": "oversized or malformed batch"})),
         )
             .into_response();
     };
-    struct BatchIo {
-        inbound: mpsc::Receiver<Inbound>,
-        outbound: mpsc::Sender<String>,
-    }
-    impl SessionIo for BatchIo {
-        async fn recv(&mut self) -> Inbound {
-            self.inbound.recv().await.unwrap_or(Inbound::Closed)
+    let session = state.https_sessions.get_or_spawn(&session_id, &hub);
+    let before = session.head_seq();
+    {
+        let inbound = session
+            .inbound
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let Some(inbound) = inbound else {
+            return StatusCode::GONE.into_response();
+        };
+        for frame in frames {
+            if inbound.send(frame).await.is_err() {
+                return StatusCode::GONE.into_response();
+            }
         }
-        async fn send(&mut self, frame: String) -> bool {
-            self.outbound.send(frame).await.is_ok()
-        }
     }
-    let (inbound_tx, inbound_rx) = mpsc::channel(payloads.len().max(1));
-    let (outbound_tx, mut outbound_rx) = mpsc::channel::<String>(64);
-    for payload in payloads {
-        if inbound_tx
-            .send(carrier_payload_to_inbound(payload))
-            .await
-            .is_err()
+    // Long-poll drain: wait until the driver has answered this batch —
+    // the log goes quiet — then return everything past `before`. The
+    // quiet window keeps a slow first frame (join + snapshot) intact
+    // while never holding the request for the session's lifetime.
+    let mut produced = session.frames_after(before);
+    let mut waited = std::time::Duration::ZERO;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        waited += std::time::Duration::from_millis(25);
+        let now = session.frames_after(before);
+        let quiet = now.len() == produced.len();
+        produced = now;
+        if (quiet && !produced.is_empty())
+            || session.is_ended()
+            || waited >= std::time::Duration::from_secs(2)
         {
             break;
         }
     }
-    drop(inbound_tx);
-    let mut io = BatchIo {
-        inbound: inbound_rx,
-        outbound: outbound_tx,
-    };
-    run_session(&hub, &mut io).await;
-    drop(io);
-    let mut frames = Vec::new();
-    while let Ok(frame) = outbound_rx.try_recv() {
-        frames.push(frame);
-    }
-    (StatusCode::OK, Json(serde_json::json!({"frames": frames}))).into_response()
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "frames": produced,
+            "session": session_id,
+            "ended": session.is_ended(),
+        })),
+    )
+        .into_response()
 }
 
-/// `GET /id/session/{id}/stream` — HTTPS fallback carrier, server→client
-/// SSE stream (#5811 §4.1: SSE is one-way streaming; client→server stays
-/// POST). The session outlives the carrier: the client resumes with the
-/// same session ID and last-seen sequence, never a renumbered session.
-async fn https_session_sse_handler(
+/// `DELETE /id/session/{id}` — the HTTPS carrier's leave (#18618):
+/// ends the held session the same way closing a WebSocket does.
+/// Deleting an unknown session is a 404.
+async fn https_session_delete_handler(
     State(state): State<WorldWebState>,
-    Path(_session_id): Path<String>,
+    Path(session_id): Path<String>,
 ) -> Response {
     if state.hub.is_none() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let stream = futures::stream::empty::<Result<Event, axum::Error>>();
-    Sse::new(stream).into_response()
+    match state.https_sessions.remove(&session_id) {
+        Some(session) => {
+            session.leave();
+            StatusCode::NO_CONTENT.into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// `GET /id/session/{id}/stream` — HTTPS fallback carrier, server→client
+/// SSE stream (#5811 §4.1: SSE is one-way streaming; client→server stays
+/// POST; #18618). Delivers the held session's frames as SSE events, each
+/// with its sequence as the event `id`; a reconnect sends
+/// `Last-Event-ID` and the stream resumes after that sequence, never
+/// renumbering the session. A keepalive comment goes out about every
+/// 15 seconds. An unknown (or already retired) session ID is a 404.
+async fn https_session_sse_handler(
+    State(state): State<WorldWebState>,
+    Path(session_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if state.hub.is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(session) = state.https_sessions.get(&session_id) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let after = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    struct SseState {
+        session: Arc<HeldSession>,
+        next: u64,
+    }
+    let stream = futures::stream::unfold(
+        SseState {
+            session,
+            next: after,
+        },
+        |mut state| async move {
+            loop {
+                let (frame, ended) = state.session.frame_after(state.next);
+                if let Some((seq, frame)) = frame {
+                    state.next = seq;
+                    return Some((
+                        Ok(Event::default().id(seq.to_string()).data(frame)),
+                        state,
+                    ));
+                }
+                if ended {
+                    return None;
+                }
+                let notified = state.session.notify.notified();
+                tokio::pin!(notified);
+                if notified.as_mut().enable() {
+                    continue;
+                }
+                notified.await;
+            }
+        },
+    );
+    Sse::new(stream)
+        .keep_alive(
+            axum::response::sse::KeepAlive::new()
+                .interval(std::time::Duration::from_secs(15))
+                .text("keepalive"),
+        )
+        .into_response()
 }
 
 struct WsIo {
@@ -881,6 +1241,7 @@ mod tests {
                 WorldHub::single(WorldService::new(world, admin_token.map(str::to_owned)))
             }),
             cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
         })
     }
 
@@ -1453,6 +1814,7 @@ mod tests {
         let router = world_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(service)),
             cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
         });
 
         let signed = body_json(
@@ -1606,6 +1968,207 @@ mod tests {
         assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
     }
 
+    async fn post_session(
+        router: &axum::Router,
+        session_id: &str,
+        content_type: &str,
+        body: Body,
+    ) -> serde_json::Value {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/id/session/{session_id}"))
+                    .header("content-type", content_type)
+                    .body(body)
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    /// Collect SSE text from a stream response until `needle` appears in
+    /// the accumulated body or the deadline passes; returns what arrived.
+    async fn collect_sse(response: axum::response::Response, needle: &str) -> String {
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut stream = response.into_body().into_data_stream();
+        let mut text = String::new();
+        while !text.contains(needle) {
+            let next = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next()).await;
+            match next {
+                Ok(Some(Ok(chunk))) => text.push_str(&String::from_utf8_lossy(&chunk)),
+                _ => break,
+            }
+        }
+        text
+    }
+
+    async fn get_stream(
+        router: &axum::Router,
+        session_id: &str,
+        last_event_id: Option<u64>,
+    ) -> axum::response::Response {
+        let mut builder = Request::builder()
+            .method("GET")
+            .uri(format!("/id/session/{session_id}/stream"));
+        if let Some(id) = last_event_id {
+            builder = builder.header("last-event-id", id.to_string());
+        }
+        router
+            .clone()
+            .oneshot(builder.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    /// #18618: the HTTPS fallback session is held server-side — a join
+    /// in one POST is still joined in the next, the SSE stream replays
+    /// and follows the same frames with sequence ids, a reconnect
+    /// resumes after `Last-Event-ID`, and DELETE is the leave.
+    #[tokio::test]
+    async fn https_fallback_held_session_posts_stream_resume_and_leave() {
+        use crate::wss_https::encode_carrier_frame;
+        let world = lobby();
+        let router = app(Some(world.clone()), Some("admin"));
+        let (_, capability) = world
+            .issue("https-guest".to_owned(), id_worlds::world::WorldScopes::GUEST)
+            .await
+            .unwrap();
+
+        // Join via the JSON form of the POST batch.
+        let joined = post_session(
+            &router,
+            "held.test",
+            "application/json",
+            Body::from(
+                serde_json::json!({"type": "join", "capability": capability.expose()}).to_string(),
+            ),
+        )
+        .await;
+        let frames = joined["frames"].as_array().unwrap();
+        assert!(
+            frames.iter().any(|frame| frame.as_str().is_some_and(|f| f.contains("\"snapshot\""))),
+            "join must answer a snapshot: {joined}"
+        );
+        assert_eq!(joined["ended"], false);
+
+        // A second POST feeds the SAME session (no re-join): the chat is
+        // answered by the held session's broadcast.
+        let chat = encode_carrier_frame(br#"{"type":"chat","text":"hello-held"}"#).unwrap();
+        let answered = post_session(
+            &router,
+            "held.test",
+            "application/octet-stream",
+            Body::from(chat),
+        )
+        .await;
+        assert!(
+            answered["frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|frame| frame.as_str().is_some_and(|f| f.contains("hello-held"))),
+            "held session must answer the chat: {answered}"
+        );
+
+        // The SSE stream replays the session's frames with ids.
+        let replayed = collect_sse(get_stream(&router, "held.test", None).await, "hello-held").await;
+        assert!(replayed.contains("id:"), "SSE events carry ids: {replayed}");
+        let last_id: u64 = replayed
+            .lines()
+            .filter_map(|line| line.strip_prefix("id:"))
+            .filter_map(|id| id.trim().parse().ok())
+            .max()
+            .unwrap();
+
+        // Resume after Last-Event-ID: only newer frames arrive.
+        let chat2 = encode_carrier_frame(br#"{"type":"chat","text":"second-held"}"#).unwrap();
+        post_session(
+            &router,
+            "held.test",
+            "application/octet-stream",
+            Body::from(chat2),
+        )
+        .await;
+        let resumed =
+            collect_sse(get_stream(&router, "held.test", Some(last_id)).await, "second-held").await;
+        assert!(
+            !resumed.contains("hello-held"),
+            "resume must not replay frames at or before Last-Event-ID: {resumed}"
+        );
+
+        // DELETE is the leave: the stream then 404s, like any unknown ID.
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri("/id/session/held.test")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let gone = get_stream(&router, "held.test", None).await;
+        assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+        let unknown = get_stream(&router, "never.existed", None).await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// #18618 stall check: the old carrier drained replies from a
+    /// capacity-64 channel after the session ended, so a batch producing
+    /// more than 64 replies could stall until the send deadline. The
+    /// held session's send path is an append to its frame log — it never
+    /// blocks on a reader — and a 100-frame batch is answered in full.
+    #[tokio::test]
+    async fn https_fallback_batch_beyond_sixty_four_replies_does_not_stall() {
+        use crate::wss_https::encode_carrier_frame;
+        let world = lobby();
+        let router = app(Some(world.clone()), Some("admin"));
+        let (_, capability) = world
+            .issue("bulk-guest".to_owned(), id_worlds::world::WorldScopes::GUEST)
+            .await
+            .unwrap();
+        post_session(
+            &router,
+            "bulk.test",
+            "application/json",
+            Body::from(
+                serde_json::json!({"type": "join", "capability": capability.expose()}).to_string(),
+            ),
+        )
+        .await;
+        let mut batch = Vec::new();
+        for index in 0..100 {
+            let frame = format!(r#"{{"type":"chat","text":"bulk-{index}"}}"#);
+            batch.extend_from_slice(&encode_carrier_frame(frame.as_bytes()).unwrap());
+        }
+        let answered = post_session(
+            &router,
+            "bulk.test",
+            "application/octet-stream",
+            Body::from(batch),
+        )
+        .await;
+        let events = answered["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|frame| frame.as_str().is_some_and(|f| f.contains("bulk-")))
+            .count();
+        assert!(
+            events >= 100,
+            "all 100 chat events must be answered, got {events}: {answered}"
+        );
+    }
+
     #[tokio::test]
     async fn admin_secret_is_redacted_from_world_service_debug() {
         let service = WorldService::new(lobby(), Some("never-print-me".to_owned()));
@@ -1711,6 +2274,7 @@ mod tests {
         let router = world_routes().with_state(WorldWebState {
             hub: Some(hub),
             cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
         });
 
         let invite = |world: Option<&str>, auth: &str| {
@@ -1788,6 +2352,7 @@ mod tests {
         let router = world_routes().with_state(WorldWebState {
             hub: Some(hub.pinned_to("arena")),
             cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
         });
 
         // Mint an invite on the pinned world through the bridge.
@@ -1898,6 +2463,7 @@ mod tests {
         let addr = serve(world_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(service)),
             cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
         }))
         .await;
         let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm");
@@ -2014,6 +2580,7 @@ mod tests {
         let addr = serve(world_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(service)),
             cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
         }))
         .await;
         let (mut uploader, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world"))
@@ -2066,6 +2633,7 @@ mod tests {
         let addr = serve(world_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(service)),
             cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
         }))
         .await;
         let wasm = include_bytes!("../../../examples/roc-text-counter/text-counter.wasm");
@@ -2183,6 +2751,7 @@ mod tests {
         let addr = serve(world_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(service)),
             cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
         }))
         .await;
         let (mut uploader, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world"))
@@ -2281,11 +2850,13 @@ mod tests {
         let addr_a = serve(world_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(WorldService::new(lobby(), None))),
             cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
         }))
         .await;
         let addr_b = serve(world_routes_at("/ws/arena").with_state(WorldWebState {
             hub: Some(WorldHub::single(WorldService::new(lobby(), None))),
             cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
         }))
         .await;
 
@@ -2321,6 +2892,7 @@ mod tests {
         let router = world_http_routes().with_state(WorldWebState {
             hub: Some(WorldHub::single(WorldService::new(lobby(), None))),
             cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
         });
         let metrics = router
             .clone()
