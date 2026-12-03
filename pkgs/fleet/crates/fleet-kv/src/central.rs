@@ -51,6 +51,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (5, include_str!("../migrations/0005_envelope.sql")),
     (6, include_str!("../migrations/0006_gc.sql")),
     (7, include_str!("../migrations/0007_purge.sql")),
+    (8, include_str!("../migrations/0008_archive_blobs.sql")),
 ];
 
 /// A bound SQL value, in the shapes both the libSQL pipeline and SQLite use.
@@ -1322,6 +1323,59 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn central_migration_8_keeps_archived_rows_and_widens_the_state() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(MIGRATIONS_TABLE).unwrap();
+        for (version, source) in &MIGRATIONS[..7] {
+            for sql in migration_statements(source) {
+                connection.execute_batch(&sql).unwrap();
+            }
+            connection
+                .execute(MIGRATION_RECORD, rusqlite::params![version, 0])
+                .unwrap();
+        }
+        connection
+            .execute(
+                "INSERT INTO kv_archive (owner_user_id, context_id, partition_id, namespace,
+                     key, version, state, value, host_incarnation, outbox_id, archived_at_ms)
+                 VALUES ('u', 'c', 'p', 'status', 'a', 1, 'live', X'6f6b', 'inc', 3, 5)",
+                [],
+            )
+            .unwrap();
+        let primary = SqlitePrimary::from_connection(connection).unwrap();
+        let rows = primary
+            .transaction_unlisted(&[Statement::numbered(
+                "SELECT key, state, value, blob_content_id FROM kv_archive",
+                &[],
+            )])
+            .unwrap();
+        assert_eq!(
+            rows[0].rows,
+            [vec![
+                Value::Text("a".into()),
+                Value::Text("live".into()),
+                Value::Blob(b"ok".to_vec()),
+                Value::Null,
+            ]]
+        );
+        // A 'blob' row needs every reference column; any other row none.
+        let insert = |state: &str, content: Value| {
+            primary.transaction_unlisted(&[Statement::numbered(
+                "INSERT INTO kv_archive (owner_user_id, context_id, partition_id, namespace,
+                     key, version, state, value, host_incarnation, outbox_id, archived_at_ms,
+                     blob_scope_id, blob_registry_id, blob_jurisdiction, blob_tier,
+                     blob_content_id, blob_bytes_len, blob_locator)
+                 VALUES ('u', 'c', 'p', 'status', ?1, 1, ?1, X'', 'inc', 4, 6,
+                     's', 'r', 'eu', 'standard', ?2, 9, 'loc')",
+                &[Value::Text(state.into()), content],
+            )])
+        };
+        assert!(insert("blob", Value::Null).is_err());
+        assert!(insert("live", Value::Text("digest".into())).is_err());
+        assert!(insert("blob", Value::Text("digest".into())).is_ok());
+    }
 
     fn key(writer: &str, outbox: &str) -> IdempotencyKey {
         IdempotencyKey {

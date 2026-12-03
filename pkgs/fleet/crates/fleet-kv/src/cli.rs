@@ -1389,7 +1389,7 @@ fn execute_central(
             if !(forced || due) {
                 return finish(Ok(()), err);
             }
-            match archive::checkpoint(store, identity, primary, now) {
+            match archive::checkpoint_with_blobs(store, identity, primary, plane.as_ref(), now) {
                 Ok(checkpoint) => {
                     let _ = writeln!(err, "note: {}", checkpoint.protection_gap());
                     write_checkpoint(out, &checkpoint)
@@ -1758,8 +1758,9 @@ fn refuse_archive(err: &mut dyn Write, error: &archive::ArchiveError) -> i32 {
 fn write_checkpoint(out: &mut dyn Write, checkpoint: &archive::Checkpoint) -> std::io::Result<()> {
     writeln!(
         out,
-        "archive at_ms={} archived={} unprotected={}",
+        "archive at_ms={} blobs={} archived={} unprotected={}",
         checkpoint.at_ms,
+        checkpoint.blobs().count(),
         checkpoint.archived(),
         checkpoint.unprotected().count()
     )?;
@@ -1778,8 +1779,9 @@ fn write_checkpoint(out: &mut dyn Write, checkpoint: &archive::Checkpoint) -> st
 fn write_restored(out: &mut dyn Write, restored: &archive::Restored) -> std::io::Result<()> {
     writeln!(
         out,
-        "restored checkpoint_at_ms={} adopted={} kept_local={} unprotected={}",
+        "restored checkpoint_at_ms={} blob_pending={} adopted={} kept_local={} unprotected={}",
         restored.checkpoint_at_ms,
+        restored.blob_pending.len(),
         restored.adopted.len(),
         restored.kept_local.len(),
         restored.unprotected.len()
@@ -1792,6 +1794,13 @@ fn write_restored(out: &mut dyn Write, restored: &archive::Restored) -> std::io:
             out,
             "unprotected\t{namespace}\t{key}\t{}",
             archive::PROTECTION_UNAVAILABLE
+        )?;
+    }
+    for (namespace, key) in &restored.blob_pending {
+        writeln!(
+            out,
+            "blob_pending\t{namespace}\t{key}\t{}",
+            archive::BLOB_RESTORE_PENDING
         )?;
     }
     Ok(())
