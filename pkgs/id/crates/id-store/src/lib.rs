@@ -63,6 +63,7 @@ pub mod namespace_registry;
 pub mod note_blocks;
 pub mod note_checkpoints;
 pub mod note_links;
+pub mod note_navigation;
 pub mod note_projections;
 pub mod notes;
 pub mod numeric_registry;
