@@ -34,7 +34,7 @@ use iroh::{
 use iroh_base::SecretKey;
 use iroh_blobs::{BlobsProtocol, api::Store, get::request::get_blob, store::mem::MemStore};
 use iroh_mainline_endpoint_discovery::AddrIndex;
-use n0_mainline::{Dht, Testnet};
+use n0_mainline_08::{Dht, Testnet};
 use udp_addr_index::{Limits, Server, UdpHandle};
 
 const RESOLVE_LIMIT: Duration = Duration::from_secs(30);
