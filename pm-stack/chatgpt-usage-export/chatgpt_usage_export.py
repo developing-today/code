@@ -144,23 +144,27 @@ def _decode_shard(name: str, raw: bytes) -> list[dict[str, Any]]:
         mapping = value.get("mapping", {})
         if mapping is not None and not isinstance(mapping, dict):
             raise ImportFailure("export-invalid", f"{name}[{index}].mapping: expected an object")
-        node_values = mapping.values() if isinstance(mapping, dict) else ()
         models: set[str] = set()
         message_count = 0
         last_seen: str | None = None
-        for node in node_values:
-            if not isinstance(node, dict) or not isinstance(node.get("message"), dict):
-                continue
-            message_count += 1
-            message = node["message"]
-            metadata = message.get("metadata")
-            model = metadata.get("model_slug") if isinstance(metadata, dict) else None
-            if isinstance(model, str) and model.strip():
-                models.add(model.strip())
-            timestamp = message.get("create_time")
-            timestamp_iso = normalize_timestamp(timestamp)
-            if timestamp_iso and (last_seen is None or timestamp_iso > last_seen):
-                last_seen = timestamp_iso
+        current = value.get("current_node")
+        seen_nodes: set[str] = set()
+        while isinstance(mapping, dict) and isinstance(current, str) and current not in seen_nodes:
+            seen_nodes.add(current)
+            node = mapping.get(current)
+            if not isinstance(node, dict):
+                break
+            message = node.get("message")
+            if isinstance(message, dict):
+                message_count += 1
+                metadata = message.get("metadata")
+                model = metadata.get("model_slug") if isinstance(metadata, dict) else None
+                if isinstance(model, str) and model.strip():
+                    models.add(model.strip())
+                timestamp_iso = normalize_timestamp(message.get("create_time"))
+                if timestamp_iso and (last_seen is None or timestamp_iso > last_seen):
+                    last_seen = timestamp_iso
+            current = node.get("parent")
         created = normalize_timestamp(value.get("create_time"))
         updated = normalize_timestamp(value.get("update_time")) or last_seen or created
         conversations.append({
@@ -259,15 +263,15 @@ def read_conversations(root: Path) -> list[dict[str, Any]]:
 
 def read_mapping(path: Path) -> tuple[dict[str, dict[str, str]], str]:
     try:
-        raw = path.read_bytes()
-        text = raw.decode("utf-8")
+        mapping_bytes = path.read_bytes()
+        text = mapping_bytes.decode("utf-8")
     except FileNotFoundError as error:
         raise ImportFailure("mapping-missing", f"assignment mapping file does not exist: {path}") from error
     except (OSError, UnicodeDecodeError) as error:
         raise ImportFailure("mapping-invalid", f"cannot read assignment mapping {path}: {error}") from error
     mapping: dict[str, dict[str, str]] = {}
-    for line_number, raw in enumerate(text.splitlines(), start=1):
-        line = raw.strip()
+    for line_number, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip()
         if not line:
             continue
         try:
@@ -291,7 +295,7 @@ def read_mapping(path: Path) -> tuple[dict[str, dict[str, str]], str]:
         mapping[conversation_id] = {"assignedSessionId": assigned_id, "workerId": worker_id.strip()}
     if not mapping:
         raise ImportFailure("mapping-missing", f"assignment mapping is empty: {path}")
-    return mapping, hashlib.sha256(raw).hexdigest()
+    return mapping, hashlib.sha256(mapping_bytes).hexdigest()
 
 
 def match_conversations(conversations: list[dict[str, Any]], mapping: dict[str, dict[str, str]]) -> list[dict[str, Any]]:

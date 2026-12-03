@@ -29,8 +29,10 @@ def conversation(conversation_id: str) -> dict:
         "title": "must not be exported",
         "create_time": 1_796_000_000,
         "update_time": 1_796_000_100,
+        "current_node": "node-assistant",
         "mapping": {
             "node-user": {
+                "parent": None,
                 "message": {
                     "author": {"role": "user"},
                     "create_time": 1_796_000_001,
@@ -38,11 +40,21 @@ def conversation(conversation_id: str) -> dict:
                 },
             },
             "node-assistant": {
+                "parent": "node-user",
                 "message": {
                     "author": {"role": "assistant"},
                     "create_time": 1_796_000_002,
                     "metadata": {"model_slug": "gpt-6"},
                     "content": {"parts": ["private assistant body"]},
+                },
+            },
+            "side-branch": {
+                "parent": "node-user",
+                "message": {
+                    "author": {"role": "assistant"},
+                    "create_time": 1_796_000_050,
+                    "metadata": {"model_slug": "branch-only-model"},
+                    "content": {"parts": ["edited side branch"]},
                 },
             },
         },
