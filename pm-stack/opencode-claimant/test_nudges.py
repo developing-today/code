@@ -586,11 +586,10 @@ class TestInterventionAccounting(unittest.TestCase):
             state_dir = Path(tmp)
             rec = record(verdicts={"ses_stuck": stalled()})
             self._step(fx, rec, state_dir)
-            self._step(fx, rec, state_dir)
-            out3 = self._step(fx, rec, state_dir)  # escalates
+            out2 = self._step(fx, rec, state_dir)  # escalates
             self.assertEqual(
-                out3["interventions"]["cumulative"]["queue"],
-                {"retries": 0, "nudges": 2, "escalations": 1},
+                out2["interventions"]["cumulative"]["queue"],
+                {"retries": 0, "nudges": 1, "escalations": 1},
             )
             # Episode closes (session no longer stalled); the
             # counts stay - they are run accounting, not episode
@@ -600,7 +599,7 @@ class TestInterventionAccounting(unittest.TestCase):
             self.assertEqual(state["sessions"], {})
             self.assertEqual(
                 state["counts"]["queue"],
-                {"retries": 0, "nudges": 2, "escalations": 1},
+                {"retries": 0, "nudges": 1, "escalations": 1},
             )
 
     def test_queue_burst_overflows_and_defers_not_drops(self):
