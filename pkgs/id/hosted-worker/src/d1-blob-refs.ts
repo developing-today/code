@@ -145,6 +145,18 @@ export function reconcileServingIndex(record: readonly BlobRef[], index: readonl
   return { add: add.sort(byHash), drop: drop.sort(), fix: fix.sort(byHash) };
 }
 
+/** A blob-reference rehome that refused: a conflicting record row,
+ * or a copy that did not verify. Nothing about the bytes is wrong. */
+export class BlobRefRehomeError extends Error {
+  constructor(
+    readonly code: "rehome_blob_ref_conflict" | "rehome_blob_ref_mismatch",
+    message: string,
+  ) {
+    super(message);
+    this.name = "BlobRefRehomeError";
+  }
+}
+
 /** What a blob-reference rehome did. */
 export interface BlobRefRehomeReport {
   /** References this rehome wrote into the D1 record. */
@@ -172,7 +184,8 @@ export async function rehomeBlobRefs(index: readonly BlobRef[], record: D1BlobRe
     return held !== undefined && (held.size !== r.size || held.owner !== r.owner);
   });
   if (conflicts.length > 0) {
-    throw new Error(
+    throw new BlobRefRehomeError(
+      "rehome_blob_ref_conflict",
       `blob-reference rehome refused: the D1 record holds ${conflicts.length} reference(s) with a different size or owner (first ${conflicts[0].hash})`,
     );
   }
@@ -188,7 +201,8 @@ export async function rehomeBlobRefs(index: readonly BlobRef[], record: D1BlobRe
   }
   const plan = reconcileServingIndex(await record.list(), index);
   if (plan.drop.length > 0 || plan.fix.length > 0) {
-    throw new Error(
+    throw new BlobRefRehomeError(
+      "rehome_blob_ref_mismatch",
       `blob-reference rehome did not verify: ${plan.drop.length} reference(s) missing from the D1 record, ${plan.fix.length} differing`,
     );
   }
