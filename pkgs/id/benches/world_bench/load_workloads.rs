@@ -222,48 +222,8 @@ impl loadgen::Target<ReplaySession> for ReplayTarget {
         // restart. (Committed chat is applied to core state
         // directly and never replayed, which is how the slice-2
         // baseline came to measure an empty guest pass; #1403.)
-        let mut core = WorldCore::new("bench-replay", WorldLimits::default())
+        let journal = build_replay_journal("bench-replay", self.events)
             .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        let (participant, _token) = core
-            .issue_capability(
-                "bench",
-                WorldScopes::GUEST,
-                CapabilityBounds {
-                    expires_at: None,
-                    uses: None,
-                },
-            )
-            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        let mut journal: Vec<JournalEntry> = vec![JournalEntry::Created {
-            world_id: "bench-replay".to_owned(),
-            version: 1,
-        }];
-        // Rebuild the Issued entry from the minted participant via
-        // restore's own expectations: committed events only need a
-        // participant id that exists, and restore validates the
-        // header + ordering + each event kind against the
-        // participant's scopes, so the participant is issued the
-        // guest set (JOIN|CHAT|INPUT): an INPUT-less Issued entry
-        // makes restore refuse the first committed input event
-        // (#8316). Issue the capability in the restored core's
-        // place by using participant 1 events after an Issued entry
-        // we construct from the scratch participant's public fields.
-        journal.push(JournalEntry::Issued {
-            participant,
-            digest: "0".repeat(64),
-            scopes: WorldScopes::GUEST.bits(),
-            parent: None,
-            expires_at: None,
-            uses: None,
-            used: 0,
-            subject: None,
-            issued_at: None,
-        });
-        for seq in 1..=self.events {
-            journal.push(JournalEntry::Committed {
-                event: input_event(seq, "replay me"),
-            });
-        }
         Ok(ReplaySession {
             journal,
             events: self.events,
