@@ -7043,3 +7043,29 @@ status = "recorded"
 sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
 depends_on = "IDEA-0532; IDEA-0534"
 unblocks = "third-party platforms users can trust"
+
+[[idea]]
+id = "IDEA-0540"
+title = "Differential projection maintenance over the journal"
+statement = "The VFS projector maintains views incrementally from journal diffs (the Materialize/differential-dataflow lesson) instead of rebuilding, and live subscriptions ride the same diff machinery rather than a second engine. Re-added at Phase 2 disposition: this idea was originally drafted as IDEA-0514 in a stood-down duplicate Track C draft (PR #18825) and never landed; the number 0514 stays retired."
+area = "graph"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["doc/2026-12-03_id-research-phase2-aggregation.md (Phase 2 disposition, 2026-12-03)"]
+depends_on = "crates/id-store vfs_projector/vfs_rebuild; IDEA-0505 (live queries)"
+unblocks = "cheap live views at world scale; projection/subscription unification"
+
+[[idea]]
+id = "IDEA-0541"
+title = "Query budgets as capability uses"
+statement = "Every graph query carries a declared budget — rows scanned, fan-out, time — enforced by the host and journaled, so a runaway query is a visible capability event with a record, not a hang. Re-added at Phase 2 disposition: originally drafted as IDEA-0515 in a stood-down duplicate Track C draft (PR #18825) and never landed; the number 0515 stays retired."
+area = "graph"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["doc/2026-12-03_id-research-phase2-aggregation.md (Phase 2 disposition, 2026-12-03)"]
+depends_on = "IDEA-0500 (query capabilities); app execution budgets (Track G)"
+unblocks = "host protection against query abuse; per-query cost accounting"
