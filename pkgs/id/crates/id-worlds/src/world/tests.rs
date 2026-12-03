@@ -1758,7 +1758,8 @@ mod tests {
         // version 20 (#13938 item 2) records mirror position receipts.
         // Version 21 (#18887) records the declared `http.fetch` source
         // set.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+        // Version 22 (#18853, journaled chat refusals) is the newest now.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSALS);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1859,7 +1860,8 @@ mod tests {
         // Version 20 (#13938 item 2) and then version 21 (#18887, the
         // declared `http.fetch` source set) have since superseded it
         // as the newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+        // Version 22 (#18853, journaled chat refusals) is the newest now.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSALS);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2072,7 +2074,8 @@ mod tests {
         assert_eq!(JOURNAL_VERSION_MIRROR_RECEIPT, 20);
         // Version 21 (#18887, the declared `http.fetch` source set)
         // has since superseded it as the newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+        // Version 22 (#18853, journaled chat refusals) is the newest now.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSALS);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -6827,6 +6830,92 @@ mod tests {
         clock.wall_ms.store(1, Ordering::SeqCst);
         clock.monotonic_ms.store(10_000, Ordering::SeqCst);
         assert!(core.chat(&token, "refilled").is_ok());
+    }
+
+    /// Exhaust `token`'s chat burst, then try one more line and return
+    /// the refusal entry it left, if any (#18853).
+    fn refuse_once(core: &mut WorldCore, token: &JoinCapability) -> Option<JournalEntry> {
+        assert!(core.prepare_chat(token, "refused").is_err());
+        core.take_chat_refusal_entry()
+    }
+
+    #[test]
+    fn chat_refusals_coalesce_to_one_entry_per_refill_window() {
+        let clock = Arc::new(SplitClock {
+            wall_ms: AtomicU64::new(100_000),
+            monotonic_ms: AtomicU64::new(0),
+            monotonic_origin: Instant::now(),
+        });
+        let mut core =
+            WorldCore::new_with_clock("test-world", WorldLimits::default(), clock.clone()).unwrap();
+        let (guest, token) = join(&mut core, "Guest");
+        for index in 0..CHAT_RATE_BURST {
+            core.chat(&token, &format!("message {index}")).unwrap();
+        }
+        // An admitted line leaves nothing to journal.
+        assert_eq!(core.take_chat_refusal_entry(), None);
+
+        // The first refusal is journaled at once, covering itself.
+        assert_eq!(
+            refuse_once(&mut core, &token),
+            Some(JournalEntry::ChatRefused {
+                participant: guest.id,
+                reason: "rate_limited".to_owned(),
+                refused: 1,
+            })
+        );
+        // Later refusals inside the same window are only counted.
+        assert_eq!(refuse_once(&mut core, &token), None);
+        assert_eq!(refuse_once(&mut core, &token), None);
+
+        // A full window later the bucket has refilled, so exhaust it
+        // again; the next refusal's entry covers the two uncovered ones.
+        clock.monotonic_ms.store(10_000, Ordering::SeqCst);
+        for index in 0..CHAT_RATE_BURST {
+            core.chat(&token, &format!("again {index}")).unwrap();
+        }
+        assert_eq!(
+            refuse_once(&mut core, &token),
+            Some(JournalEntry::ChatRefused {
+                participant: guest.id,
+                reason: "rate_limited".to_owned(),
+                refused: 3,
+            })
+        );
+    }
+
+    #[test]
+    fn chat_refusals_coalesce_per_participant() {
+        let mut core = world(256);
+        let (ada, ada_token) = join(&mut core, "Ada");
+        let (bob, bob_token) = join(&mut core, "Bob");
+        for index in 0..CHAT_RATE_BURST {
+            core.chat(&ada_token, &format!("ada {index}")).unwrap();
+            core.chat(&bob_token, &format!("bob {index}")).unwrap();
+        }
+        let first = |participant| {
+            Some(JournalEntry::ChatRefused {
+                participant,
+                reason: "rate_limited".to_owned(),
+                refused: 1,
+            })
+        };
+        // Ada's entry does not cover Bob, who gets one of his own.
+        assert_eq!(refuse_once(&mut core, &ada_token), first(ada.id));
+        assert_eq!(refuse_once(&mut core, &bob_token), first(bob.id));
+        assert_eq!(refuse_once(&mut core, &ada_token), None);
+    }
+
+    #[test]
+    fn a_bare_core_drops_the_refusal_entry() {
+        // `WorldCore::chat` has no journal behind it, so a refusal
+        // through it must not leave an entry for a later caller.
+        let mut core = world(64);
+        let (_, token) = join(&mut core, "Guest");
+        for index in 0..=CHAT_RATE_BURST {
+            let _ = core.chat(&token, &format!("message {index}"));
+        }
+        assert_eq!(core.take_chat_refusal_entry(), None);
     }
 
     fn in_an_hour() -> u64 {
@@ -14047,7 +14136,8 @@ mod schedule_tests {
         // the declared `http.fetch` source set) is the newest version
         // this binary reads.
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+        // Version 22 (#18853, journaled chat refusals) is the newest now.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSALS);
     }
 
     #[tokio::test]
@@ -16872,7 +16962,8 @@ mod template_roles_tests {
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
         // Version 21 (#18887, the declared `http.fetch` source set) is
         // the newest; versions 19 and 20 (#13938) precede it.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+        // Version 22 (#18853, journaled chat refusals) is the newest now.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSALS);
     }
 
     #[test]
@@ -17012,7 +17103,7 @@ mod http_fetch_sources_journal_tests {
     }
 
     #[test]
-    fn the_entry_requires_version_21_and_it_is_the_newest() {
+    fn the_entry_requires_version_21() {
         assert_eq!(JOURNAL_VERSION_HTTP_FETCH_SOURCES, 21);
         for sources in [None, Some(vec![declared("example.com")])] {
             assert_eq!(
@@ -17020,7 +17111,8 @@ mod http_fetch_sources_journal_tests {
                 JOURNAL_VERSION_HTTP_FETCH_SOURCES
             );
         }
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+        // Version 22 (#18853, journaled chat refusals) is the newest now.
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSALS);
     }
 
     #[test]
@@ -17241,5 +17333,177 @@ mod http_fetch_sources_journal_tests {
         assert_eq!(journal.source_entries(), 2);
         let restored = WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
         assert_eq!(restored.core.http_fetch_sources, None);
+    }
+}
+
+#[cfg(test)]
+mod chat_refusal_journal_tests {
+    //! Refused chat lines are journaled (#18853): the entry, its version
+    //! requirement, restore's shape checks, back-compat replay of older
+    //! journals, compaction, and the actor writing one coalesced entry.
+    use super::*;
+
+    fn header(version: u32) -> JournalEntry {
+        JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version,
+        }
+    }
+
+    fn refused(participant: u64, reason: &str, refused: u64) -> JournalEntry {
+        JournalEntry::ChatRefused {
+            participant,
+            reason: reason.to_owned(),
+            refused,
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct RecordingJournal(Arc<std::sync::Mutex<Vec<JournalEntry>>>);
+
+    impl RecordingJournal {
+        fn entries(&self) -> Vec<JournalEntry> {
+            self.0.lock().unwrap().clone()
+        }
+
+        fn refusals(&self) -> Vec<JournalEntry> {
+            self.entries()
+                .into_iter()
+                .filter(|entry| matches!(entry, JournalEntry::ChatRefused { .. }))
+                .collect()
+        }
+    }
+
+    impl WorldJournal for RecordingJournal {
+        fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+            super::tests::push_bumped(&mut self.0.lock().unwrap(), entry);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_entry_requires_version_22_and_it_is_the_newest() {
+        assert_eq!(JOURNAL_VERSION_CHAT_REFUSALS, 22);
+        assert_eq!(
+            journal_version_required_by(&refused(1, "rate_limited", 1)),
+            JOURNAL_VERSION_CHAT_REFUSALS
+        );
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSALS);
+        // The wire shape round-trips under its snake_case tag.
+        let entry = refused(7, "rate_limited", 3);
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["entry"], "chat_refused");
+        assert_eq!(serde_json::from_value::<JournalEntry>(json).unwrap(), entry);
+    }
+
+    #[test]
+    fn restore_accepts_a_refusal_and_applies_no_state() {
+        let entries = [
+            header(JOURNAL_VERSION_CHAT_REFUSALS),
+            refused(1, "rate_limited", 4),
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.current_sequence(), 0);
+        assert!(restored.core.chat_refusals.is_empty());
+    }
+
+    #[test]
+    fn restore_refuses_a_malformed_refusal() {
+        for bad in [
+            refused(0, "rate_limited", 1),
+            refused(1, "rate_limited", 0),
+            refused(1, "too_chatty", 1),
+        ] {
+            let entries = [header(JOURNAL_VERSION_CHAT_REFUSALS), bad.clone()];
+            assert!(
+                WorldCore::restore("w", WorldLimits::default(), entries).is_err(),
+                "{bad:?} must fail the restore"
+            );
+        }
+    }
+
+    #[test]
+    fn a_version_21_header_refuses_the_entry() {
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_SOURCES),
+            refused(1, "rate_limited", 1),
+        ];
+        assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
+    }
+
+    #[test]
+    fn an_older_journal_without_the_entry_restores_as_before() {
+        let entries = [
+            header(JOURNAL_VERSION_HTTP_FETCH_SOURCES),
+            JournalEntry::KvSet {
+                key: "k".to_owned(),
+                value: "\"v\"".to_owned(),
+            },
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert!(restored.core.chat_refusals.is_empty());
+    }
+
+    #[test]
+    fn compaction_folds_refusals_away() {
+        let mut core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        core.active_module_hash = Some("h".to_owned());
+        let entries = core.checkpoint_entries("state".to_owned()).unwrap();
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| matches!(entry, JournalEntry::ChatRefused { .. }))
+        );
+        let JournalEntry::Created { version, .. } = &entries[0] else {
+            panic!("compaction must start with a header: {entries:?}");
+        };
+        assert!(*version < JOURNAL_VERSION_CHAT_REFUSALS);
+    }
+
+    #[tokio::test]
+    async fn the_actor_journals_one_coalesced_refusal_and_restore_reads_it() {
+        let mut core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        let (guest, token) = core
+            .issue_capability("Guest", WorldScopes::GUEST, CapabilityBounds::default())
+            .unwrap();
+        let journal = RecordingJournal::default();
+        {
+            let mut entries = journal.0.lock().unwrap();
+            entries.push(header(JOURNAL_VERSION));
+            super::tests::push_bumped(&mut entries, &core.issued_entry(guest.id).unwrap());
+        }
+        let handle = WorldHandle::spawn_durable(
+            core,
+            Box::<EmptyWorldProgram>::default(),
+            Some(Box::new(journal.clone())),
+        );
+        for index in 0..CHAT_RATE_BURST {
+            handle
+                .chat(token.clone(), format!("message {index}"))
+                .await
+                .unwrap();
+        }
+        assert!(journal.refusals().is_empty());
+
+        // Three refusals inside one window: the caller sees each one,
+        // and the journal gets a single entry for the first.
+        for _ in 0..3 {
+            assert!(handle.chat(token.clone(), "refused").await.is_err());
+        }
+        assert_eq!(
+            journal.refusals(),
+            vec![refused(guest.id, "rate_limited", 1)]
+        );
+
+        let entries = journal.entries();
+        assert!(matches!(
+            entries[0],
+            JournalEntry::Created {
+                version: JOURNAL_VERSION_CHAT_REFUSALS,
+                ..
+            }
+        ));
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        assert_eq!(restored.core.current_sequence(), u64::from(CHAT_RATE_BURST));
     }
 }

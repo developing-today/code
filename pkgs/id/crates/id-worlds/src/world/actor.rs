@@ -1062,6 +1062,13 @@ impl WorldActor {
                         })
                     })
                 };
+                // A refused line is journaled too, coalesced per
+                // participant (#18853). The caller's answer stays the
+                // refusal; a failed append turns the world read-only
+                // exactly as any other append does.
+                if let Some(entry) = self.core.take_chat_refusal_entry() {
+                    let _ = self.persist(entry);
+                }
                 if let Ok(event) = &result {
                     let _ = self.event_sender.send(event.clone());
                 }

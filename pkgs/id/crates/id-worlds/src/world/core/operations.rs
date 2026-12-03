@@ -1185,7 +1185,11 @@ impl WorldCore {
 
     /// Commit a chat message after validating capability and bounds.
     pub fn chat(&mut self, token: &JoinCapability, text: &str) -> Result<WorldEvent> {
-        let event = self.prepare_chat(token, text)?;
+        let event = self.prepare_chat(token, text).inspect_err(|_| {
+            // No journal sits behind a bare core, so a refusal entry
+            // has nowhere to go.
+            self.pending_chat_refusal = None;
+        })?;
         self.commit_prepared(event)
     }
 
@@ -1215,9 +1219,13 @@ impl WorldCore {
         .unwrap_or(u64::MAX);
         self.chat_abuse.prune_idle_endpoints(now_ms);
         self.chat_abuse.prune_counters(now_ms, 60 * 60 * 1_000);
-        self.chat_abuse
-            .check_frame(chat_endpoint(participant_id), true, now_ms)
-            .map_err(crate::abuse::RefusalError::from)?;
+        if let Err(refusal) =
+            self.chat_abuse
+                .check_frame(chat_endpoint(participant_id), true, now_ms)
+        {
+            self.note_chat_refusal(participant_id, refusal.reason, now_ms);
+            return Err(crate::abuse::RefusalError::from(refusal).into());
+        }
         // Prepare only: the caller journals the event and commit_prepared
         // applies it (chat() above does exactly that). Main's version of this
         // body ended in self.commit(...); merged into prepare_chat that
@@ -1230,6 +1238,50 @@ impl WorldCore {
             participant_id,
             kind: WorldEventKind::Chat(text),
         })
+    }
+
+    /// Count one refused chat line for `participant_id` (#18853) and,
+    /// when no entry has covered this participant within the chat
+    /// term's refill window, leave a [`JournalEntry::ChatRefused`] for
+    /// the actor to journal. The entry covers this refusal and every
+    /// earlier one no entry covered yet, so a participant refused all
+    /// window long writes one entry per window, not one per line.
+    pub(crate) fn note_chat_refusal(
+        &mut self,
+        participant_id: u64,
+        reason: crate::abuse::RefusalReason,
+        now_ms: u64,
+    ) {
+        let window_ms = u64::from(id_caps::abuse_terms::AbuseTerms::default().chat.window_secs)
+            .saturating_mul(1_000);
+        // Forget participants with nothing uncovered and no entry within
+        // the last hour, the same horizon the evaluator's counters keep.
+        self.chat_refusals.retain(|_, tally| {
+            tally.unjournaled > 0
+                || tally
+                    .last_journaled_ms
+                    .is_some_and(|last| now_ms.saturating_sub(last) < 60 * 60 * 1_000)
+        });
+        let tally = self.chat_refusals.entry(participant_id).or_default();
+        tally.unjournaled = tally.unjournaled.saturating_add(1);
+        let due = tally
+            .last_journaled_ms
+            .is_none_or(|last| now_ms.saturating_sub(last) >= window_ms);
+        if !due {
+            return;
+        }
+        tally.last_journaled_ms = Some(now_ms);
+        let refused = std::mem::take(&mut tally.unjournaled);
+        self.pending_chat_refusal = Some(JournalEntry::ChatRefused {
+            participant: participant_id,
+            reason: super::refusal_reason_code(reason).to_owned(),
+            refused,
+        });
+    }
+
+    /// Take the chat-refusal entry the last refused chat left, if any.
+    pub(crate) fn take_chat_refusal_entry(&mut self) -> Option<JournalEntry> {
+        self.pending_chat_refusal.take()
     }
 
     /// Commit an opaque game input after validating capability and bounds.

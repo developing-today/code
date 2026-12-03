@@ -331,6 +331,23 @@ pub enum JournalEntry {
         /// form; `None` when no declaration is in force.
         sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
     },
+    /// Chat lines the world's rate term refused (#18853), so a world's
+    /// abuse posture can be audited from its journal like any other
+    /// event. Coalesced to bound growth: the actor journals at most one
+    /// entry per participant per refill window of the term in force,
+    /// and `refused` counts the refusals the entry covers, this one and
+    /// those not journaled since that participant's previous entry.
+    /// Audit-only: restore checks its shape and applies no state, and
+    /// compaction folds it away like the other audit-only entries.
+    ChatRefused {
+        /// The participant whose line was refused.
+        participant: u64,
+        /// The stable reason code of the #2244 refusal, such as
+        /// `rate_limited`.
+        reason: String,
+        /// How many refusals this entry covers; at least 1.
+        refused: u64,
+    },
     /// Template role definitions attached to a world created from a template
     /// (#8282 D5). Definitions are export metadata (name and purpose), not the
     /// access-control role configuration or membership; both are stored elsewhere.
@@ -1007,10 +1024,16 @@ pub const JOURNAL_VERSION_MIRROR_RECEIPT: u32 = 20;
 /// a journal containing one must be refused at the header check instead.
 pub const JOURNAL_VERSION_HTTP_FETCH_SOURCES: u32 = 21;
 
+/// Journal version 22 (#18853): a [`JournalEntry::ChatRefused`] entry.
+/// A version-21 binary cannot parse the entry kind and would fail
+/// mid-replay, so a journal containing one must be refused at the
+/// header check instead.
+pub const JOURNAL_VERSION_CHAT_REFUSALS: u32 = 22;
+
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
 /// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_HTTP_FETCH_SOURCES;
+pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_CHAT_REFUSALS;
 
 /// The header version a journal must carry once it contains `entry`: version 2
 /// for execution-profile entries, version 3 for region-handoff entries,
@@ -1023,7 +1046,8 @@ pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_HTTP_FETCH_SOURCES;
 /// A presentation-policy entry requires version 17. A template-roles
 /// entry requires version 18. An append-stamp entry requires
 /// version 19. A mirror-position-receipt entry requires version 20. An
-/// `http.fetch` source-set entry requires version 21.
+/// `http.fetch` source-set entry requires version 21. A chat-refusal
+/// entry requires version 22.
 ///
 /// Any entry that records a program-bundle install additionally requires
 /// [`JOURNAL_VERSION_PROGRAM_BUNDLE`].
@@ -1137,6 +1161,7 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         JournalEntry::AppendStamp { .. } => JOURNAL_VERSION_APPEND_STAMP,
         JournalEntry::MirrorPositionReceipt { .. } => JOURNAL_VERSION_MIRROR_RECEIPT,
         JournalEntry::HttpFetchSources { .. } => JOURNAL_VERSION_HTTP_FETCH_SOURCES,
+        JournalEntry::ChatRefused { .. } => JOURNAL_VERSION_CHAT_REFUSALS,
         JournalEntry::Checkpoint {
             transfers,
             lease,

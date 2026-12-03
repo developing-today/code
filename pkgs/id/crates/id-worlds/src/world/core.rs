@@ -182,6 +182,13 @@ pub struct WorldCore {
     pub(crate) chat_abuse: crate::abuse::AbuseEvaluator,
     /// Monotonic origin used for chat bucket refill timestamps.
     pub(crate) chat_epoch: std::time::Instant,
+    /// Per-participant coalescing state for journaled chat refusals
+    /// (#18853). Runtime only: a restart starts every participant with
+    /// no recent entry, which costs at most one extra entry each.
+    pub(crate) chat_refusals: BTreeMap<u64, ChatRefusalTally>,
+    /// The chat-refusal entry the last refused chat produced, waiting
+    /// for the actor to journal it.
+    pub(crate) pending_chat_refusal: Option<JournalEntry>,
     pub(crate) events: VecDeque<WorldEvent>,
     /// Bounded journal-order history for admin-authorized fixture export.
     pub(crate) admin_history: VecDeque<WorldEvent>,
@@ -266,6 +273,37 @@ pub struct WorldCore {
 fn chat_abuse_policy() -> crate::abuse::AbusePolicy {
     id_caps::abuse_terms::AbuseTerms::default().chat_policy()
 }
+
+/// The coalescing state behind journaled chat refusals for one
+/// participant (#18853).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ChatRefusalTally {
+    /// Chat-epoch milliseconds of the participant's last journaled
+    /// refusal entry; `None` before the first.
+    pub(crate) last_journaled_ms: Option<u64>,
+    /// Refusals since that entry that no entry covers yet.
+    pub(crate) unjournaled: u64,
+}
+
+/// The stable code a #2244 refusal reason journals as (#18853).
+pub(crate) const fn refusal_reason_code(reason: crate::abuse::RefusalReason) -> &'static str {
+    match reason {
+        crate::abuse::RefusalReason::RateLimited => "rate_limited",
+        crate::abuse::RefusalReason::BudgetExhausted => "budget_exhausted",
+        crate::abuse::RefusalReason::RequestTooLarge => "request_too_large",
+        crate::abuse::RefusalReason::BlockedByOperator => "blocked_by_operator",
+        crate::abuse::RefusalReason::Unauthorized => "unauthorized",
+    }
+}
+
+/// Every reason code a journaled chat refusal may carry.
+pub(crate) const REFUSAL_REASON_CODES: [&str; 5] = [
+    "rate_limited",
+    "budget_exhausted",
+    "request_too_large",
+    "blocked_by_operator",
+    "unauthorized",
+];
 
 /// The evaluator endpoint key for one chat participant: the participant
 /// id in the first eight bytes, zeroes elsewhere. World-local — these
@@ -487,6 +525,8 @@ impl WorldCore {
             capabilities: HashMap::new(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
+            chat_refusals: BTreeMap::new(),
+            pending_chat_refusal: None,
             events: VecDeque::new(),
             admin_history: VecDeque::new(),
             admin_history_complete: true,
@@ -1533,6 +1573,23 @@ impl WorldCore {
                 JournalEntry::BuilderInstalled { .. } => {}
                 // Audit-only: the copied entries already reproduce the parent.
                 JournalEntry::Forked { .. } => {}
+                // Audit-only (#18853): a refusal changes no state, so
+                // restore checks its shape and moves on.
+                JournalEntry::ChatRefused {
+                    participant,
+                    reason,
+                    refused,
+                } => {
+                    ensure!(
+                        participant != 0,
+                        "journal chat refusal names the reserved host participant"
+                    );
+                    ensure!(refused >= 1, "journal chat refusal covers no refusals");
+                    ensure!(
+                        REFUSAL_REASON_CODES.contains(&reason.as_str()),
+                        "journal chat refusal carries unknown reason {reason:?}"
+                    );
+                }
                 JournalEntry::System { event } => {
                     ensure!(
                         event.sequence == 0 && event.participant_id == 0,
