@@ -178,6 +178,101 @@ fn mcp_serve_forwards_to_a_configured_stdio_endpoint() {
     );
 }
 
+#[test]
+fn mcp_serve_relays_an_endpoint_tool_list_change() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    // A shell MCP server whose `grow` tool adds a second tool and then
+    // sends its own tools/list_changed.
+    const GROWING: &str = r#"grown=0
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"growing"}}}\n' "$id" ;;
+    *'"tools/list"'*)
+      if [ "$grown" = 1 ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"grow"},{"name":"two"}]}}\n' "$id"
+      else
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"grow"}]}}\n' "$id"
+      fi ;;
+    *'"grow"'*)
+      grown=1
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"grown"}]}}\n{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n' "$id" ;;
+  esac
+done"#;
+
+    let binary = get_binary_path();
+    let mut child = Command::new(&binary)
+        .args(["mcp", "serve", "--stdio", &format!("growing={GROWING}")])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("start id mcp serve");
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let (lines_tx, lines) = mpsc::channel::<serde_json::Value>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Ok(message) = serde_json::from_str(&line)
+                && lines_tx.send(message).is_err()
+            {
+                return;
+            }
+        }
+    });
+    let mut seen = Vec::new();
+    let mut wait_for = |what: &str, matches: &dyn Fn(&serde_json::Value) -> bool| {
+        loop {
+            let message = lines
+                .recv_timeout(Duration::from_secs(60))
+                .unwrap_or_else(|_| panic!("no {what}; saw {seen:?}"));
+            seen.push(message.clone());
+            if matches(&message) {
+                return message;
+            }
+        }
+    };
+
+    stdin
+        .write_all(
+            b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n\
+              {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\
+              {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"growing_grow\",\"arguments\":{}}}\n",
+        )
+        .expect("write requests");
+    stdin.flush().expect("flush requests");
+    let grown = wait_for("grow result", &|m| m["id"] == 2);
+    assert!(grown.get("error").is_none(), "grow failed: {grown}");
+    // Nothing more is written to the gateway, so this can only come from
+    // the endpoint's own notification.
+    wait_for("relayed list_changed", &|m| {
+        m["method"] == "notifications/tools/list_changed"
+    });
+
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{}}\n")
+        .expect("write tools/list");
+    stdin.flush().expect("flush tools/list");
+    let listed = wait_for("tools/list result", &|m| m["id"] == 3);
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"growing_two"),
+        "the endpoint's new tool is missing from {names:?}"
+    );
+
+    drop(stdin);
+    let status = child.wait().expect("id mcp serve should exit at EOF");
+    assert!(status.success(), "id mcp serve failed: {status}");
+}
+
 /// How long one CLI invocation may run before its test fails. A client stuck
 /// on a silent server must not block the suite.
 const PROCESS_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(3);
