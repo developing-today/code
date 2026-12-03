@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { BRIDGE_SCHEMA, BridgeStore } from "../src/bridge-store.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 import { rehomeEventLog, RehomeError } from "../src/d1-rehome.ts";
+import { DRAIN_RETENTION_MS, DrainError, drainDueAt, drainRehomedEventLog } from "../src/d1-drain.ts";
 import { importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 
@@ -211,4 +212,70 @@ test("rehome refuses when the replayed log does not match the source", async () 
       }),
     (e: unknown) => e instanceof RehomeError && e.code === "rehome_mismatch",
   );
+});
+
+// #15538: "drain the DO's event tables after one retention interval"
+// (src/d1-drain.ts). The drain runs only once the registry records
+// the log as D1-resident, the interval has passed, and D1 holds every
+// event the DO would drop.
+const FLIPPED_AT = new Date(NOW).toISOString();
+const D1_RESIDENT = { eventLog: "d1" as const, rehomedAt: FLIPPED_AT };
+
+test("the drain empties the DO's event tables one retention interval after the flip", async () => {
+  const src = await richSource();
+  src.store.metaSet("nonce:abc", "1");
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  const moved = await d1.canonical();
+  const before = src.store.canonical();
+  const storedCount = Number(src.sql.exec("SELECT COUNT(*) AS n FROM bridge_events").toArray()[0].n);
+  assert.equal(drainDueAt(FLIPPED_AT), NOW + DRAIN_RETENTION_MS);
+  assert.equal(DRAIN_RETENTION_MS, 30 * 24 * 60 * 60 * 1000, "the #5869 retention floor");
+
+  const report = await drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS);
+  assert.equal(report.events, storedCount);
+  assert.equal(report.waiting, before.waiting.length);
+  assert.ok(report.proofHeaders > 0);
+  assert.deepEqual(src.store.syncEntries(), [], "the DO holds no events");
+  assert.deepEqual(src.store.heads(), []);
+  assert.deepEqual(src.store.conflictReports(), []);
+  assert.equal(src.store.waitingCount(), 0);
+  assert.equal(src.store.metaGet("nonce:abc"), "1", "the session legs' rows stay");
+  assert.deepEqual(await d1.canonical(), moved, "D1 is untouched by the drain");
+});
+
+test("the drain refuses a log the registry does not record as D1-resident, or before the interval", async () => {
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  const shape = src.store.canonical();
+  const due = NOW + DRAIN_RETENTION_MS;
+  const cases: [Parameters<typeof drainRehomedEventLog>[2], number, string][] = [
+    [null, due, "drain_not_rehomed"],
+    [{ eventLog: "do", rehomedAt: null }, due, "drain_not_rehomed"],
+    [{ eventLog: "d1", rehomedAt: null }, due, "drain_not_rehomed"],
+    [{ eventLog: "d1", rehomedAt: "not a time" }, due, "drain_not_rehomed"],
+    [D1_RESIDENT, due - 1, "drain_too_early"],
+  ];
+  for (const [residency, now, code] of cases) {
+    await assert.rejects(
+      () => drainRehomedEventLog(src.store, d1, residency, now),
+      (e: unknown) => e instanceof DrainError && e.code === code,
+    );
+  }
+  assert.deepEqual(src.store.canonical(), shape, "no refused drain touched the DO");
+});
+
+test("the drain refuses when the DO holds an event D1 lacks", async () => {
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  const erin = await importIdKey(new Uint8Array(32).fill(77));
+  src.store.ingestBatch(await chainOf(erin, 1), NOW + 2);
+  const shape = src.store.canonical();
+  await assert.rejects(
+    () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS),
+    (e: unknown) => e instanceof DrainError && e.code === "drain_target_missing",
+  );
+  assert.deepEqual(src.store.canonical(), shape);
 });
