@@ -1215,9 +1215,14 @@ impl WorldCore {
         .unwrap_or(u64::MAX);
         self.chat_abuse.prune_idle_endpoints(now_ms);
         self.chat_abuse.prune_counters(now_ms, 60 * 60 * 1_000);
-        self.chat_abuse
+        if let Err(refusal) = self
+            .chat_abuse
             .check_frame(chat_endpoint(participant_id), true, now_ms)
-            .map_err(crate::abuse::RefusalError::from)?;
+        {
+            let refusal = crate::abuse::RefusalError::from(refusal);
+            self.note_chat_refusal(participant_id, &refusal);
+            return Err(refusal.into());
+        }
         // Prepare only: the caller journals the event and commit_prepared
         // applies it (chat() above does exactly that). Main's version of this
         // body ended in self.commit(...); merged into prepare_chat that
@@ -1230,6 +1235,38 @@ impl WorldCore {
             participant_id,
             kind: WorldEventKind::Chat(text),
         })
+    }
+
+    /// Record a chat abuse refusal for journaling (#18853): stashes a
+    /// [`JournalEntry::ChatRefused`] for the caller to persist via
+    /// [`WorldCore::take_chat_refusal_entry`], coalesced to at most one
+    /// entry per participant per chat refill window so a flooding
+    /// sender cannot bloat the journal with the traffic being refused.
+    /// The window is the abuse terms' chat window — the same window
+    /// the evaluator's bucket refills over.
+    fn note_chat_refusal(&mut self, participant_id: u64, refusal: &crate::abuse::RefusalError) {
+        let at_ms = self.clock().now_ms();
+        let window_ms = u64::from(id_caps::abuse_terms::DEFAULT_CHAT_WINDOW_SECS) * 1_000;
+        if let Some(last) = self.chat_refusal_journaled.get(&participant_id)
+            && at_ms.saturating_sub(*last) < window_ms
+        {
+            return;
+        }
+        self.chat_refusal_journaled.insert(participant_id, at_ms);
+        self.pending_chat_refusal = Some(JournalEntry::ChatRefused {
+            participant_id,
+            reason: format!("{:?}", refusal.0.reason),
+            retry_after_ms: refusal.0.retry_after_ms,
+            at_ms,
+        });
+    }
+
+    /// Take the pending chat-refusal audit entry, if `prepare_chat`
+    /// produced one since the last take (#18853). The actor persists
+    /// it through the journal funnel; a caller that never takes it
+    /// leaves the refusal unjournaled.
+    pub(crate) fn take_chat_refusal_entry(&mut self) -> Option<JournalEntry> {
+        self.pending_chat_refusal.take()
     }
 
     /// Commit an opaque game input after validating capability and bounds.

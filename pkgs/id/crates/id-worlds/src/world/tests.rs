@@ -1758,7 +1758,7 @@ mod tests {
         // version 20 (#13938 item 2) records mirror position receipts.
         // Version 21 (#18887) records the declared `http.fetch` source
         // set.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1859,7 +1859,7 @@ mod tests {
         // Version 20 (#13938 item 2) and then version 21 (#18887, the
         // declared `http.fetch` source set) have since superseded it
         // as the newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2072,7 +2072,7 @@ mod tests {
         assert_eq!(JOURNAL_VERSION_MIRROR_RECEIPT, 20);
         // Version 21 (#18887, the declared `http.fetch` source set)
         // has since superseded it as the newest.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -6801,6 +6801,118 @@ mod tests {
         }
         assert!(core.chat(&token, "one too many").is_err());
         assert_eq!(core.current_sequence(), u64::from(CHAT_RATE_BURST));
+    }
+
+    #[test]
+    fn chat_refusal_is_stashed_once_per_window_for_journaling() {
+        // Oracle (#18853): the acceptance sketch — exceeding the grant's
+        // rate term is a journaled refusal. The core stashes exactly one
+        // ChatRefused entry per participant per refill window for the
+        // actor to journal; further refusals inside the window stash
+        // nothing, and a refusal in a later window stashes a fresh entry.
+        let clock = Arc::new(SplitClock {
+            wall_ms: AtomicU64::new(100_000),
+            monotonic_ms: AtomicU64::new(0),
+            monotonic_origin: Instant::now(),
+        });
+        let mut core =
+            WorldCore::new_with_clock("test-world", WorldLimits::default(), clock.clone()).unwrap();
+        let (participant, token) = join(&mut core, "Guest");
+        for index in 0..CHAT_RATE_BURST {
+            core.chat(&token, &format!("message {index}")).unwrap();
+        }
+        assert!(core.chat(&token, "one too many").is_err());
+        let JournalEntry::ChatRefused {
+            participant_id: refused_participant,
+            reason,
+            retry_after_ms,
+            at_ms,
+        } = core.take_chat_refusal_entry().unwrap()
+        else {
+            panic!("expected a chat refusal entry");
+        };
+        assert_eq!(refused_participant, participant.id);
+        assert_eq!(reason, "RateLimited");
+        assert_eq!(at_ms, 100_000);
+        // The evaluator's retry hint is clamped to its 1s..=60s bounds.
+        assert!(retry_after_ms.is_some_and(|ms| (1_000..=60_000).contains(&ms)));
+        assert!(core.take_chat_refusal_entry().is_none());
+
+        // Still inside the window: refused again, nothing new stashed.
+        assert!(core.chat(&token, "and again").is_err());
+        assert!(core.take_chat_refusal_entry().is_none());
+
+        // A later window: the bucket refills, a fresh burst is admitted,
+        // and the next refusal is stashed with the new wall time.
+        clock.wall_ms.store(110_000, Ordering::SeqCst);
+        clock.monotonic_ms.store(10_000, Ordering::SeqCst);
+        for index in 0..CHAT_RATE_BURST {
+            core.chat(&token, &format!("second burst {index}")).unwrap();
+        }
+        assert!(core.chat(&token, "one too many again").is_err());
+        let JournalEntry::ChatRefused {
+            participant_id: refused_participant,
+            reason,
+            at_ms,
+            ..
+        } = core.take_chat_refusal_entry().unwrap()
+        else {
+            panic!("expected a chat refusal entry");
+        };
+        assert_eq!(refused_participant, participant.id);
+        assert_eq!(reason, "RateLimited");
+        assert_eq!(at_ms, 110_000);
+    }
+
+    #[test]
+    fn chat_refused_entry_requires_version_23_and_replay_ignores_it() {
+        // Oracle (#18853 + the #227 journal contract): the entry kind is
+        // unreadable by older binaries, so it requires its own header
+        // version — 23, the newest — and restore treats it as audit
+        // only: no sequence, participant or bucket state is rebuilt.
+        let entry = JournalEntry::ChatRefused {
+            participant_id: 7,
+            reason: "RateLimited".to_owned(),
+            retry_after_ms: Some(1_000),
+            at_ms: 100_000,
+        };
+        assert_eq!(JOURNAL_VERSION_CHAT_REFUSAL, 23);
+        assert_eq!(
+            journal_version_required_by(&entry),
+            JOURNAL_VERSION_CHAT_REFUSAL
+        );
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
+
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["entry"], "chat_refused");
+        let back: JournalEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, entry);
+
+        let restored = WorldCore::restore(
+            "w",
+            WorldLimits::default(),
+            [header(JOURNAL_VERSION_CHAT_REFUSAL), entry],
+        )
+        .unwrap();
+        assert_eq!(restored.core.current_sequence(), 0);
+
+        // Under an older header the same entry is refused whole.
+        assert!(
+            WorldCore::restore(
+                "w",
+                WorldLimits::default(),
+                [
+                    header(JOURNAL_VERSION_HTTP_FETCH_SOURCES),
+                    JournalEntry::ChatRefused {
+                        participant_id: 7,
+                        reason: "RateLimited".to_owned(),
+                        retry_after_ms: Some(1_000),
+                        at_ms: 100_000,
+                    },
+                ],
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -14047,7 +14159,7 @@ mod schedule_tests {
         // the declared `http.fetch` source set) is the newest version
         // this binary reads.
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
     }
 
     #[tokio::test]
@@ -16872,7 +16984,7 @@ mod template_roles_tests {
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
         // Version 21 (#18887, the declared `http.fetch` source set) is
         // the newest; versions 19 and 20 (#13938) precede it.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
     }
 
     #[test]
@@ -17020,7 +17132,7 @@ mod http_fetch_sources_journal_tests {
                 JOURNAL_VERSION_HTTP_FETCH_SOURCES
             );
         }
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_HTTP_FETCH_SOURCES);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CHAT_REFUSAL);
     }
 
     #[test]

@@ -182,6 +182,19 @@ pub struct WorldCore {
     pub(crate) chat_abuse: crate::abuse::AbuseEvaluator,
     /// Monotonic origin used for chat bucket refill timestamps.
     pub(crate) chat_epoch: std::time::Instant,
+    /// Wall-clock time (unix ms) of the last journaled chat refusal per
+    /// participant (#18853): the coalescing state for
+    /// [`JournalEntry::ChatRefused`], so at most one refusal entry per
+    /// participant per refill window reaches the journal. Runtime
+    /// state only — rebuilt empty on restore, like the evaluator's
+    /// buckets.
+    pub(crate) chat_refusal_journaled: HashMap<u64, u64>,
+    /// A chat-refusal audit entry produced by `prepare_chat` that the
+    /// caller has not yet journaled (#18853). The actor drains it via
+    /// `take_chat_refusal_entry` and persists it; a caller that never
+    /// drains it simply leaves the refusal unjournaled, exactly the
+    /// pre-#18853 behaviour.
+    pub(crate) pending_chat_refusal: Option<JournalEntry>,
     pub(crate) events: VecDeque<WorldEvent>,
     /// Bounded journal-order history for admin-authorized fixture export.
     pub(crate) admin_history: VecDeque<WorldEvent>,
@@ -487,6 +500,8 @@ impl WorldCore {
             capabilities: HashMap::new(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
+            chat_refusal_journaled: HashMap::new(),
+            pending_chat_refusal: None,
             events: VecDeque::new(),
             admin_history: VecDeque::new(),
             admin_history_complete: true,
@@ -1533,6 +1548,10 @@ impl WorldCore {
                 JournalEntry::BuilderInstalled { .. } => {}
                 // Audit-only: the copied entries already reproduce the parent.
                 JournalEntry::Forked { .. } => {}
+                // Audit-only (#18853): the refusal record changes no
+                // restored state; the evaluator's buckets are runtime
+                // state and are never rebuilt from the journal.
+                JournalEntry::ChatRefused { .. } => {}
                 JournalEntry::System { event } => {
                     ensure!(
                         event.sequence == 0 && event.participant_id == 0,
