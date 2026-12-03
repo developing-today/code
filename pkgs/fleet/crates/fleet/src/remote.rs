@@ -1126,8 +1126,12 @@ esac
         }
     }
 
+    // The fixture route uses the dot form: a fleet secret route name
+    // is one path segment (`fleet_secrets::validate_name`, #5469), so
+    // a `/` spelling is refused by `add` — the namespace separator
+    // in secret names is `.` (`fleet_secrets::Scope::SEPARATOR`).
     fn resolve_secret(route: &str) -> Result<String, String> {
-        if route == "remotes/box-key" {
+        if route == "remotes.box-key" {
             Ok(SECRET.to_string())
         } else {
             Err(format!("secret `{route}` not found"))
@@ -1146,7 +1150,7 @@ esac
             scratch_root: scratch.clone(),
         };
         let r = dialer.dial(
-            &remote(Some("remotes/box-key")),
+            &remote(Some("remotes.box-key")),
             "",
             &args(&["kv", "get", "k"]),
         );
@@ -1188,7 +1192,7 @@ esac
                 "--identity",
                 HOST_KEY,
                 "--auth",
-                "remotes/box-key",
+                "remotes.box-key",
             ]),
         )
         .unwrap();
@@ -1233,11 +1237,11 @@ esac
                 "{what} holds the secret: {text}"
             );
         }
-        assert!(remotes_file.contains("remotes/box-key"), "{remotes_file}");
-        assert!(receipt.contains("remotes/box-key"), "{receipt}");
+        assert!(remotes_file.contains("remotes.box-key"), "{remotes_file}");
+        assert!(receipt.contains("remotes.box-key"), "{receipt}");
         for text in [&list(&s, &[]).unwrap(), &show(&s, &args(&["box"])).unwrap()] {
             assert!(!text.contains(secret_line), "{text}");
-            assert!(text.contains("remotes/box-key"), "{text}");
+            assert!(text.contains("remotes.box-key"), "{text}");
         }
         #[cfg(unix)]
         {
