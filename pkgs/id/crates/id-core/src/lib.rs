@@ -34,6 +34,7 @@ pub mod boundary_surfaces;
 pub mod canonical_cbor;
 pub mod connectivity;
 pub mod content_id;
+pub mod custody;
 pub mod discovery;
 pub mod durable_write;
 pub mod existence_receipt;

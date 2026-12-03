@@ -306,6 +306,117 @@ impl WorldActor {
         );
     }
 
+    /// Replace the running program with `replacement`, which starts from
+    /// the running program's state instead of `init(seed)` (#8546).
+    ///
+    /// Every fallible step runs before anything is journaled or swapped:
+    /// the running program's verified snapshot, the carry through
+    /// [`upgrade_program`] (its size bound and exact round trip), the
+    /// replacement's start from that state, and a re-snapshot proving the
+    /// replacement holds exactly the carried state. Any refusal leaves the
+    /// old program running and the journal untouched. On success the
+    /// ordinary `ProgramInstalled` event is journaled in one transaction
+    /// with the carried state, so a restart restores the same program in
+    /// the same state.
+    fn upgrade_program_carrying_state(
+        &mut self,
+        module_hash: String,
+        seed: u64,
+        provenance: Option<ModuleProvenance>,
+        upgraded_by: Option<u64>,
+        trust: Option<TrustDecision>,
+        mut replacement: Box<dyn WorldProgram>,
+    ) -> Result<WorldEvent> {
+        self.check_writable()?;
+        ensure!(
+            self.program_healthy && self.pending_transfer_replays.is_empty(),
+            "world program is not healthy; its state cannot be carried into an upgrade"
+        );
+        let Some(from_module_hash) = self.core.active_module_hash.clone() else {
+            anyhow::bail!("world has no installed program to upgrade");
+        };
+        let sequence = self
+            .core
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("world sequence exhausted"))?;
+        let current = self
+            .program
+            .snapshot()
+            .context("running program failed to snapshot its state")?
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "running program cannot snapshot its state, so it cannot be upgraded"
+                )
+            })?;
+        let mut running = RunningProgram {
+            version: 0,
+            snapshot: ProgramSnapshot::new(current.clone().into_bytes())
+                .encode()
+                .context("running program state does not fit a program snapshot")?,
+        };
+        upgrade_program(&mut running, 0, None)?;
+        let carried = String::from_utf8(ProgramSnapshot::decode(&running.snapshot)?.state)
+            .context("carried program state is not text")?;
+        ensure!(
+            carried == current,
+            "program state did not carry across exactly"
+        );
+        replacement
+            .restore_state(&carried)
+            .context("replacement program cannot start from the carried state")?;
+        let started = replacement
+            .snapshot()
+            .context("replacement program failed to snapshot the carried state")?
+            .ok_or_else(|| anyhow::anyhow!("replacement program cannot snapshot its state"))?;
+        ensure!(
+            started == carried,
+            "replacement program does not hold the carried state exactly"
+        );
+        let records = program_records(replacement.as_mut())
+            .context("upgraded world program records failed")?
+            .unwrap_or_default();
+        let candidate = WorldEvent {
+            sequence,
+            participant_id: 0,
+            kind: WorldEventKind::ProgramInstalled {
+                module_hash: module_hash.clone(),
+                seed,
+                provenance: provenance.clone(),
+                trust,
+            },
+        };
+        let mut entries = vec![JournalEntry::Committed {
+            event: candidate.clone(),
+        }];
+        if let Some(by) = upgraded_by {
+            entries.push(JournalEntry::BuilderInstalled {
+                by,
+                module_hash: module_hash.clone(),
+                seed,
+            });
+        }
+        entries.push(JournalEntry::ProgramStateCarried {
+            sequence,
+            from_module_hash,
+            snapshot: carried,
+        });
+        self.persist_transaction(&entries)?;
+        let event = self.core.commit_prepared(candidate)?;
+        self.core.active_module_hash = Some(module_hash);
+        self.core.active_module_provenance = provenance;
+        self.core.active_seed = seed;
+        // The carried state already reflects every handoff transfer the
+        // old program applied, so none is replayed into the replacement;
+        // and because the program's state continues, so do the requests,
+        // forms, subscriptions and ticks it was tracking.
+        self.program = replacement;
+        self.compaction_off = false;
+        self.republished(records, event.sequence);
+        let _ = self.event_sender.send(event.clone());
+        Ok(event)
+    }
+
     fn audit_provider_decision(&self, capability: &str, decision: &Decision, actor: String) {
         let outcome = match decision {
             Decision::Allow => "allowed",
@@ -1062,6 +1173,18 @@ impl WorldActor {
                         })
                     })
                 };
+                // A refused chat leaves a journaled audit record
+                // (#18853): persist the coalesced refusal entry the
+                // core stashed, if any. A persist failure here does
+                // not change the reply — the refusal stands either
+                // way, and the world has already turned read-only
+                // inside `persist` if the journal is broken.
+                if result.is_err()
+                    && let Some(entry) = self.core.take_chat_refusal_entry()
+                    && let Err(error) = self.persist(entry)
+                {
+                    tracing::warn!("world chat refusal was not journaled: {error:#}");
+                }
                 if let Ok(event) = &result {
                     let _ = self.event_sender.send(event.clone());
                 }
@@ -1693,6 +1816,37 @@ impl WorldActor {
                         let _ = reply.send(result);
                     }
                 }
+            }
+            WorldCommand::UpgradeProgram {
+                module_hash,
+                seed,
+                provenance,
+                upgraded_by,
+                trust,
+                program,
+                reply,
+            } => {
+                let audit_parameters = serde_json::json!({
+                    "module_hash": module_hash,
+                    "seed": seed,
+                    "upgraded_by": upgraded_by,
+                });
+                let result = self.upgrade_program_carrying_state(
+                    module_hash,
+                    seed,
+                    provenance,
+                    upgraded_by,
+                    trust,
+                    program,
+                );
+                self.audit_admin_result(
+                    upgraded_by
+                        .map_or_else(|| "admin".to_owned(), |id| format!("participant:{id}")),
+                    "UpgradeProgram",
+                    audit_parameters,
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
             }
             WorldCommand::UpdateCaps {
                 grant,

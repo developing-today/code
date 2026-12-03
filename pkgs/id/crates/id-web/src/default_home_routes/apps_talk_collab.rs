@@ -9,7 +9,8 @@ use std::sync::{PoisonError, RwLock};
 use axum::{Json, Router};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use ed25519_dalek::{Signature, Signer as _};
 use id_core::graph::link_display::{
@@ -23,6 +24,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::AppState;
+use crate::default_home::escape_json_for_script;
 
 use super::apps_common::{
     blake3_hex, canonical_json, hex_decode, hex_encode, json_nosniff, parse_ed25519_pubkey,
@@ -183,6 +185,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/d5/graph/query", post(api_d5_graph_query))
         // D5 frame over the core graph, built by the shared frame builder
         .route("/api/d5/frame", post(api_d5_frame))
+        // The core graph app page and its scripts
+        .route("/apps/graph", get(d5_graph_page))
+        .route("/apps/graph/renderer.js", get(d5_graph_renderer_js))
+        .route("/apps/graph/boot.js", get(d5_graph_boot_js))
 }
 
 // =============================================================================
@@ -1357,4 +1363,79 @@ async fn api_d5_frame(State(state): State<AppState>, Json(req): Json<D5FrameReq>
             json_nosniff(status, json!({ "ok": false, "error": err.code() }))
         }
     }
+}
+
+// =============================================================================
+// Core graph app page (`/apps/graph`)
+// =============================================================================
+
+const D5_GRAPH_RENDERER_JS: &str = include_str!("d5_graph_renderer.js");
+const D5_GRAPH_BOOT_JS: &str = include_str!("d5_graph_boot.js");
+const D5_GRAPH_PAGE_CSP: &str = "default-src 'none'; script-src 'self'; connect-src 'self'; \
+                                 style-src 'unsafe-inline'; frame-ancestors 'none'; \
+                                 base-uri 'none'; form-action 'none'";
+const D5_GRAPH_WIDTH: u32 = 640;
+const D5_GRAPH_HEIGHT: u32 = 480;
+
+#[derive(Debug, Deserialize)]
+struct D5GraphPageQuery {
+    focus: Option<String>,
+    viewer: Option<String>,
+}
+
+/// The core graph app: the shared D5 renderer over frames from
+/// `/api/d5/frame`. The page itself carries only the focus and viewer; its
+/// scripts are same-origin files, so the CSP allows no inline script.
+async fn d5_graph_page(Query(query): Query<D5GraphPageQuery>) -> Response {
+    let data = json!({
+        "focus": query.focus.unwrap_or_else(|| "pub-focus".to_owned()),
+        "viewer": query.viewer.unwrap_or_else(|| "outsider".to_owned()),
+        "width": D5_GRAPH_WIDTH,
+        "height": D5_GRAPH_HEIGHT,
+    });
+    let data = escape_json_for_script(&data.to_string());
+    let html = format!(
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <title>Graph</title>\
+         <style>svg{{max-width:100%;height:auto}}line{{stroke:#888}}\
+         g.selected circle{{stroke:#000;stroke-width:2}}circle{{fill:#36c}}\
+         g.focus circle{{fill:#c63}}</style></head><body><h1>Graph</h1>\
+         <svg id=\"graph\" viewBox=\"0 0 {D5_GRAPH_WIDTH} {D5_GRAPH_HEIGHT}\" tabindex=\"0\" \
+         role=\"application\" aria-label=\"graph: arrow keys move, Enter opens, f focuses\" \
+         aria-describedby=\"floor\"></svg>\
+         <p id=\"status\" role=\"status\" aria-live=\"polite\"></p><pre id=\"floor\"></pre>\
+         <script id=\"graph-data\" type=\"application/json\">{data}</script>\
+         <script src=\"/apps/graph/renderer.js\"></script>\
+         <script src=\"/apps/graph/boot.js\"></script></body></html>\n"
+    );
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CONTENT_SECURITY_POLICY, D5_GRAPH_PAGE_CSP),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        html,
+    )
+        .into_response()
+}
+
+fn d5_graph_script(body: &'static str) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn d5_graph_renderer_js() -> Response {
+    d5_graph_script(D5_GRAPH_RENDERER_JS)
+}
+
+async fn d5_graph_boot_js() -> Response {
+    d5_graph_script(D5_GRAPH_BOOT_JS)
 }

@@ -967,6 +967,10 @@ pub enum InstallError {
     UntrustedModule,
     /// The blob could not be pinned or the world actor refused activation.
     Unavailable,
+    /// A program update (#8546) was refused because the running program's
+    /// state did not carry into the replacement. The running program, its
+    /// state and its install record are unchanged.
+    StateNotCarried,
 }
 
 /// One source file in a compile request.

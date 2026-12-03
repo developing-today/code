@@ -32,7 +32,7 @@ The hosted data plane for bound hosted-edition users. There is one `UserDO` Dura
 
 ## The front door
 
-`src/worker.ts` (360 lines) is the entry point. It authenticates the caller itself (#15479, `src/front-door-auth.ts`): the request's bearer credential is resolved server-side, through the caller directory (`FRONT_DOOR_CALLERS`, below), to the one binding and jurisdiction it may act for, and routing uses only that resolved record. Client-supplied `X-Binding-Id` / `X-Jurisdiction` headers grant nothing on their own and are refused when they disagree with the resolved record. The binding ceremony itself lives upstream, in native code (`pkgs/id/src/hosted_binding.rs`).
+`src/worker.ts` (401 lines) is the entry point. It authenticates the caller itself (#15479, `src/front-door-auth.ts`): the request's bearer credential is resolved server-side, through the caller directory (`FRONT_DOOR_CALLERS`, below), to the one binding and jurisdiction it may act for, and routing uses only that resolved record. Client-supplied `X-Binding-Id` / `X-Jurisdiction` headers grant nothing on their own and are refused when they disagree with the resolved record. The binding ceremony itself lives upstream, in native code (`pkgs/id/src/hosted_binding.rs`).
 
 Request handling, in order:
 
@@ -80,7 +80,7 @@ Test harness: `wrangler.test.toml` defines a separate Worker, name `id-hosted-wo
 
 ## UserDO routes
 
-Implementation: `src/user-do.ts`. There are **22 paths and 25 method routes**: the 16 data-plane routes in the table below (including `GET /v1/storage`) and the 9 migration-control routes listed after the table.
+Implementation: `src/user-do.ts`. There are **23 paths and 26 method routes**: the 17 data-plane routes in the table below (including `GET /v1/storage` and `GET /v1/custody`) and the 9 migration-control routes listed after the table.
 
 Every route first runs a common guard:
 
@@ -93,6 +93,7 @@ The object's SQLite schema is `SCHEMA_VERSION = 3`, with tables `meta`, `kv` and
 | Method | Path                   | Purpose                                                                                                                                                        |
 | ------ | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/v1/state`            | `binding_id`, `jurisdiction`, `schema_version`, object name.                                                                                                   |
+| GET    | `/v1/custody`          | The custody surface (#19097, `src/custody.ts`): this object's custody state in the book's verbatim vocabulary — `saved` / `pending` / `accepted` / `retained-until` — derived from the object's own evidence (identity-bind commit, bridge waiting pool, applied bridge chains). No retention-commitment source exists on this plane yet, so the route never reports `retained-until` today. |
 | GET    | `/v1/usage`            | Usage, ceiling, and `at_cap`.                                                                                                                                  |
 | GET    | `/v1/storage`          | The storage-contract read: `contract_version`, head, manifest, the manifest backend's capabilities, declared limits, meters, and the stored-bytes budget ladder. |
 | GET    | `/v1/export`           | Full KV plus blob index export. Stays available at cap, by design.                                                                                             |
