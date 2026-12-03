@@ -535,6 +535,122 @@ impl KnowledgeState {
         }
     }
 
+    /// Take in what a D4 bundle carried as private copies owned by `actor`.
+    ///
+    /// Each object becomes a note (or a collection, for `kind: collection`)
+    /// that only `actor` may read or organise: a bundle carries what its
+    /// exporter could see, never who else may see it, so nothing imported is
+    /// shared until its new owner shares it. An id already in the core graph
+    /// is kept as it is and never overwritten. A `nest` link into an imported
+    /// collection becomes one of its members, and an `embed` link from an
+    /// imported object becomes one of its live embeds; the core graph has no
+    /// place yet for other links, so those are reported as not kept.
+    /// Entries must already be checked: objects have a string `object_id`,
+    /// links a string `object_id`, `verb`, `source` and `target`.
+    pub(crate) fn import_d5_entries(
+        &self,
+        actor: &str,
+        objects: &[Value],
+        links: &[Value],
+    ) -> Value {
+        const IMPORTED_AREA: &str = "area:imported";
+        let text = |v: &Value, key: &str| {
+            v.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let mut cg = self
+            .core_graph
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut imported: Vec<String> = Vec::new();
+        let mut kept_existing: Vec<String> = Vec::new();
+        let mut new_ids: HashSet<String> = HashSet::new();
+        for obj in objects {
+            let id = text(obj, "object_id");
+            if new_ids.contains(&id)
+                || cg.objects.contains_key(&id)
+                || cg.collections.contains_key(&id)
+            {
+                kept_existing.push(id);
+                continue;
+            }
+            if obj.get("kind").and_then(Value::as_str) == Some("collection") {
+                cg.collections.insert(
+                    id.clone(),
+                    CoreGraphCollection {
+                        id: id.clone(),
+                        owner: actor.to_owned(),
+                        area: IMPORTED_AREA.to_owned(),
+                        managers: vec![actor.to_owned()],
+                        members: Vec::new(),
+                    },
+                );
+            } else {
+                let body = text(obj, "body");
+                cg.objects.insert(
+                    id.clone(),
+                    CoreGraphObject {
+                        id: id.clone(),
+                        title: text(obj, "title"),
+                        body: body.clone(),
+                        owner: actor.to_owned(),
+                        area: IMPORTED_AREA.to_owned(),
+                        object_policy: Some(Value::String("private".to_owned())),
+                        managers: vec![actor.to_owned()],
+                        inner_embeds: Vec::new(),
+                        version: "v1".to_owned(),
+                        nests: Vec::new(),
+                        pinned_snapshot_body: body,
+                    },
+                );
+            }
+            new_ids.insert(id.clone());
+            imported.push(id);
+        }
+        let mut links_kept: Vec<String> = Vec::new();
+        let mut links_not_kept: Vec<Value> = Vec::new();
+        for link in links {
+            let id = text(link, "object_id");
+            let verb = text(link, "verb");
+            let source = text(link, "source");
+            let target = text(link, "target");
+            let kept = match verb.as_str() {
+                "nest" if new_ids.contains(&target) => {
+                    cg.collections.get_mut(&target).is_some_and(|col| {
+                        if !col.members.contains(&source) {
+                            col.members.push(source.clone());
+                        }
+                        true
+                    })
+                }
+                "embed" if new_ids.contains(&source) => {
+                    cg.objects.get_mut(&source).is_some_and(|o| {
+                        o.inner_embeds.push(InnerEmbedSpec {
+                            link_id: id.clone(),
+                            target_id: target.clone(),
+                            kind: "live".to_owned(),
+                        });
+                        true
+                    })
+                }
+                _ => false,
+            };
+            if kept {
+                links_kept.push(id);
+            } else {
+                links_not_kept.push(json!({ "id": id, "verb": verb }));
+            }
+        }
+        json!({
+            "imported": imported,
+            "kept_existing": kept_existing,
+            "links_kept": links_kept,
+            "links_not_kept": links_not_kept,
+        })
+    }
+
     /// Resolve D5 focus access and collect any denied inline node IDs in a single read lock.
     pub(crate) fn d5_resolve_query(
         &self,
