@@ -329,6 +329,28 @@ pub fn append_world_tombstone(root: &Path, tombstone: &WorldTombstone) -> Result
     append_drill_record(root, &DrillRecord::deletion_tombstone(tombstone))
 }
 
+/// The §3.4 restore-refusal test for the data root `root`: the
+/// tombstone that refuses an export of `world` covering
+/// `export_head`, if one stands. An export whose head is at or below
+/// the tombstone's head is an export of the deleted world at or
+/// before its deletion, and restoring it would undo the deletion; an
+/// export from beyond the tombstone's head provably continued past
+/// the deletion point and is not this tombstone's to refuse
+/// ([`WorldTombstone::covers_export_head`]).
+///
+/// # Errors
+///
+/// Fails when the record file exists but cannot be read or parsed.
+pub fn tombstone_refusal(
+    root: &Path,
+    world: &str,
+    export_head: u64,
+) -> Result<Option<WorldTombstone>> {
+    let records = read_drill_records(root)?;
+    Ok(tombstone_for(&records, world)
+        .filter(|tombstone| tombstone.covers_export_head(export_head)))
+}
+
 /// Every deletion tombstone in the data root's drill record, oldest
 /// first.
 ///
@@ -1069,7 +1091,94 @@ mod tests {
 
         assert_eq!(tree(&dir), world_before);
     }
-    // Oracle (#18856 contract §3.1–§3.3, §3.5): deleting a world
+    // Oracle (#18856 contract §3.4): the refusal test stands exactly
+    // on the tombstone whose head covers the export's head — at or
+    // below it refused, beyond it not, and never for another world
+    // or an empty record.
+    #[test]
+    fn tombstone_refusal_covers_at_or_below_the_tombstone_head_only() {
+        let root = tempfile::TempDir::new().unwrap();
+        assert_eq!(tombstone_refusal(root.path(), "w", 3).unwrap(), None);
+        append_world_tombstone(root.path(), &tombstone("w", 1_700_000_000, 5)).unwrap();
+        assert_eq!(
+            tombstone_refusal(root.path(), "w", 5).unwrap(),
+            Some(tombstone("w", 1_700_000_000, 5)),
+            "an export at the deletion head is refused"
+        );
+        assert!(
+            tombstone_refusal(root.path(), "w", 3).unwrap().is_some(),
+            "an older export is refused: deletion is not undone by restoring an earlier state"
+        );
+        assert_eq!(
+            tombstone_refusal(root.path(), "w", 6).unwrap(),
+            None,
+            "an export beyond the tombstone's head continued past the deletion point"
+        );
+        assert_eq!(tombstone_refusal(root.path(), "other", 3).unwrap(), None);
+    }
+
+    // Oracle (#18856 contract §3.4, end to end): an export of a world
+    // imports into a fresh root, but the same export is refused
+    // loudly — and restores nothing — in a root whose drill record
+    // carries that world's deletion tombstone at its head.
+    #[tokio::test]
+    async fn import_into_root_refuses_a_tombstoned_export() {
+        use crate::host::import_into_root;
+        use crate::world::WorldScopes;
+
+        let source = tempfile::TempDir::new().unwrap();
+        let dir = source.path().join("w");
+        let (service, _) = open_world(
+            &dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann, "hello").await.unwrap();
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let export_path = source.path().join("w.idexport");
+        let manifest = export_world_to_file(&service, &key, &export_path)
+            .await
+            .unwrap();
+        service.world().shutdown().await.unwrap();
+        let pinned = *key.verifying_key().as_bytes();
+
+        // Control: no tombstone, the export restores.
+        let clean = tempfile::TempDir::new().unwrap();
+        import_into_root(clean.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap();
+        assert!(clean.path().join("w").is_dir());
+
+        // The same export, in a root that deleted the world at the
+        // export's own head: refused, and nothing is restored.
+        let deleted = tempfile::TempDir::new().unwrap();
+        append_world_tombstone(
+            deleted.path(),
+            &WorldTombstone::from_manifest(&manifest, 1_700_000_000),
+        )
+        .unwrap();
+        let error = import_into_root(deleted.path(), &export_path, pinned, "operator")
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("was deleted from this data root"),
+            "{error:#}"
+        );
+        assert!(!deleted.path().join("w").exists(), "nothing is restored");
+        let file = HostFile::read_or_rebuild(deleted.path()).unwrap();
+        assert!(!file.worlds.contains_key("w"), "the host file stays clean");
+    }
+
+        // Oracle (#18856 contract §3.1–§3.3, §3.5): deleting a world
     // removes its live state, its host-file record and its snapshot
     // sets; the tombstone recorded first binds the live journal's
     // head and digest; and drill-status afterwards reports the world
