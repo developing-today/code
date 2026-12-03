@@ -811,7 +811,7 @@ pub fn generate_password(
 /// A minimal exact unsigned big integer: just the operations the
 /// completion counter and the uniform draw need. Little-endian
 /// limbs, no trailing zero limbs; zero is the empty vector.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct BigUint {
     limbs: Vec<u64>,
 }
