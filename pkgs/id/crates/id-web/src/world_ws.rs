@@ -2190,10 +2190,17 @@ mod tests {
     /// capacity-64 channel after the session ended, so a batch producing
     /// more than 64 replies could stall until the send deadline. The
     /// held session's send path is an append to its frame log — it never
-    /// blocks on a reader — and a 100-frame batch is answered in full.
+    /// blocks on a reader — and 100 frames' worth of replies are
+    /// answered in full.
+    ///
+    /// #18817: the frames travel in bounded POST batches. One POST is
+    /// capped at `wss_https::MAX_FRAMES_PER_POST` frames by the carrier
+    /// protocol (a single 100-frame POST is refused 413, asserted
+    /// below); the stall oracle is the held session accumulating more
+    /// than 64 replies across successive batches, not the POST size.
     #[tokio::test]
     async fn https_fallback_batch_beyond_sixty_four_replies_does_not_stall() {
-        use crate::wss_https::encode_carrier_frame;
+        use crate::wss_https::{MAX_FRAMES_PER_POST, encode_carrier_frame};
         let world = lobby();
         let router = app(Some(world.clone()), Some("admin"));
         let (_, capability) = world
@@ -2209,27 +2216,53 @@ mod tests {
             ),
         )
         .await;
-        let mut batch = Vec::new();
+        let mut all_frames = Vec::new();
         for index in 0..100 {
             let frame = format!(r#"{{"type":"chat","text":"bulk-{index}"}}"#);
-            batch.extend_from_slice(&encode_carrier_frame(frame.as_bytes()).unwrap());
+            all_frames.extend_from_slice(&encode_carrier_frame(frame.as_bytes()).unwrap());
         }
-        let answered = post_session(
-            &router,
-            "bulk.test",
-            "application/octet-stream",
-            Body::from(batch),
-        )
-        .await;
-        let events = answered["frames"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|frame| frame.as_str().is_some_and(|f| f.contains("bulk-")))
-            .count();
+        // One POST carrying all 100 frames exceeds the carrier's
+        // per-POST frame bound and is refused, answering nothing.
+        let oversized = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/id/session/bulk.test")
+                    .header("content-type", "application/octet-stream")
+                    .body(Body::from(all_frames.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        // The same 100 frames in bounded batches are all answered: the
+        // held session's reply log grows past the old 64-deep drain
+        // without stalling.
+        let mut events = 0usize;
+        for chunk in (0..100).collect::<Vec<_>>().chunks(MAX_FRAMES_PER_POST) {
+            let mut batch = Vec::new();
+            for &index in chunk {
+                let frame = format!(r#"{{"type":"chat","text":"bulk-{index}"}}"#);
+                batch.extend_from_slice(&encode_carrier_frame(frame.as_bytes()).unwrap());
+            }
+            let answered = post_session(
+                &router,
+                "bulk.test",
+                "application/octet-stream",
+                Body::from(batch),
+            )
+            .await;
+            events += answered["frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|frame| frame.as_str().is_some_and(|f| f.contains("bulk-")))
+                .count();
+        }
         assert!(
             events >= 100,
-            "all 100 chat events must be answered, got {events}: {answered}"
+            "all 100 chat events must be answered, got {events}"
         );
     }
 
