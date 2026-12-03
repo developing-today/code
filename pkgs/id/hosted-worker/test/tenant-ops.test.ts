@@ -950,9 +950,10 @@ const REPORT = { snapshot: 12, delta: 2, authors: 4 };
 const FLIP_AT = "2026-12-03T00:00:00.000Z";
 
 function residency(db: DatabaseSync, binding: string = BINDING) {
-  return db.prepare("SELECT event_log, event_log_rehomed_at FROM tenant_db WHERE tenant_id = ?").get(binding) as
+  const row = db.prepare("SELECT event_log, event_log_rehomed_at FROM tenant_db WHERE tenant_id = ?").get(binding) as
     | { event_log: string; event_log_rehomed_at: string | null }
     | undefined;
+  return row === undefined ? undefined : { ...row };
 }
 
 test("a verified rehome flips the event log to D1 on the central row and the tenant's own (#15538)", async () => {
