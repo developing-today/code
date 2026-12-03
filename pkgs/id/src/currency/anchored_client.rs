@@ -19,8 +19,10 @@
 //! [`AnchoredCurrencyClient::restore`] after a restart, together with the
 //! account chain they carry.
 //!
-//! Not yet covered here: `convert` (the gateway takes it through a separate
-//! rate-authorisation path), `supply`, `snapshot` and `accept_payment` for the
+//! `convert` executes against a rate authorisation the caller presents; the
+//! gateway answers with the conversion's terms and every ledger leg.
+//!
+//! Not yet covered here: `supply`, `snapshot` and `accept_payment` for the
 //! anchored binding.
 
 use std::collections::BTreeMap;
@@ -29,10 +31,13 @@ use p2panda_core::{Hash, SeqNum, SigningKey};
 
 use crate::chain::Event;
 use crate::currency::gateway::{
-    CurrencyOp, CurrencyRequest, GatewayError, Issue, RegisterCurrency, Transfer, sign_request,
+    Convert, CurrencyOp, CurrencyRequest, GatewayError, Issue, RegisterCurrency, Transfer,
+    sign_request,
 };
 use crate::currency::gateway_poc::{Receipt, SignedReceipt, verify_receipt};
-use crate::currency::gateway_service::{GatewayService, IntentStore, ServiceError};
+use crate::currency::gateway_service::{
+    ConversionPresentation, ConversionResponse, GatewayService, IntentStore, ServiceError,
+};
 use crate::currency::graph::{
     CurrencyBinding, CurrencyDefinition, CurrencyId, SupplyCap, TokenError, TokenIssue,
     TokenTransfer, sign_definition, sign_issue, sign_transfer,
@@ -71,6 +76,20 @@ pub trait GatewayTransport {
     /// A holder's spendable balance, if the gateway knows the currency and
     /// the holder's account.
     fn holder_balance(&self, currency: &[u8; 32], owner: &str) -> Option<u128>;
+
+    /// Run one signed `convert` request against a presented rate
+    /// authorisation.
+    ///
+    /// # Errors
+    ///
+    /// The gateway's refusal.
+    fn convert(
+        &mut self,
+        signed: &Signed,
+        body: &[u8],
+        now: u64,
+        presented: &ConversionPresentation,
+    ) -> Result<ConversionResponse, ServiceError>;
 }
 
 impl<B: LedgerBackend, I: IntentStore> GatewayTransport for GatewayService<B, I> {
@@ -94,6 +113,16 @@ impl<B: LedgerBackend, I: IntentStore> GatewayTransport for GatewayService<B, I>
 
     fn holder_balance(&self, currency: &[u8; 32], owner: &str) -> Option<u128> {
         GatewayService::holder_balance(self, currency, owner)
+    }
+
+    fn convert(
+        &mut self,
+        signed: &Signed,
+        body: &[u8],
+        now: u64,
+        presented: &ConversionPresentation,
+    ) -> Result<ConversionResponse, ServiceError> {
+        self.handle_convert(signed, body, now, presented)
     }
 }
 
@@ -370,6 +399,40 @@ impl AnchoredCurrencyClient {
         self.pay(gateway, id, currency, to, amount, Some(memo), now)
     }
 
+    /// Convert `amount` of `source` held by this account into `dest` under
+    /// the rate authorisation in `presented` (spec §4 `convert`, anchored:
+    /// one linked ledger chain, all legs or none). A retry with the same ID
+    /// is answered from the gateway's intent without moving value twice.
+    ///
+    /// # Errors
+    ///
+    /// The gateway's refusal (the authorisation's checks, its cap, short
+    /// inventory), a receipt that does not verify, or an idempotency
+    /// conflict.
+    #[allow(clippy::too_many_arguments)]
+    pub fn convert(
+        &mut self,
+        gateway: &mut impl GatewayTransport,
+        id: Hash,
+        source: &CurrencyId,
+        dest: &CurrencyId,
+        amount: u128,
+        presented: &ConversionPresentation,
+        now: u64,
+    ) -> Result<ConversionResponse, AnchoredError> {
+        let op = CurrencyOp::Convert(Convert {
+            source: *source.compact_hash().as_bytes(),
+            dest: *dest.compact_hash().as_bytes(),
+            from: self.account(),
+            amount,
+        });
+        let record = self.record_for(id, op)?;
+        let (signed, body) = self.envelope(&record.request, now)?;
+        let response = gateway.convert(&signed, &body, now, presented)?;
+        self.check(&record.request, &response.signed_receipt)?;
+        Ok(response)
+    }
+
     /// A holder's spendable ledger balance (spec §4 `balance`, anchored: a
     /// ledger read). `None` when the gateway knows no such currency or holder
     /// account.
@@ -427,17 +490,38 @@ impl AnchoredCurrencyClient {
         graph: Option<(&Event, &[u8])>,
         now: u64,
     ) -> Result<Receipt, AnchoredError> {
+        let (signed, body) = self.envelope(request, now)?;
+        let receipt = gateway.send(&signed, &body, now, graph)?;
+        self.check(request, &receipt)?;
+        Ok(receipt.receipt)
+    }
+
+    /// Sign the request envelope under a nonce fresh for this attempt.
+    fn envelope(
+        &mut self,
+        request: &CurrencyRequest,
+        now: u64,
+    ) -> Result<(Signed, Vec<u8>), AnchoredError> {
         self.attempts += 1;
         let nonce = format!("{:032x}-{now}-{}", request.client_request_id, self.attempts);
-        let (signed, body) = sign_request(&self.device_key, request, now, &nonce)?;
-        let receipt = gateway.send(&signed, &body, now, graph)?;
-        if !verify_receipt(&self.gateway_key, &receipt)
-            || receipt.receipt.op != request.op.name()
-            || receipt.receipt.account != self.account()
+        Ok(sign_request(&self.device_key, request, now, &nonce)?)
+    }
+
+    /// The receipt must verify against the gateway key and answer this op
+    /// for this account.
+    fn check(
+        &self,
+        request: &CurrencyRequest,
+        receipt: &SignedReceipt,
+    ) -> Result<(), AnchoredError> {
+        if verify_receipt(&self.gateway_key, receipt)
+            && receipt.receipt.op == request.op.name()
+            && receipt.receipt.account == self.account()
         {
-            return Err(AnchoredError::UnverifiedReceipt);
+            Ok(())
+        } else {
+            Err(AnchoredError::UnverifiedReceipt)
         }
-        Ok(receipt.receipt)
     }
 }
 
@@ -630,6 +714,121 @@ mod tests {
             )
             .unwrap();
         assert_eq!(alice.balance(&svc, &currency, &account_id(33)), Some(10));
+    }
+
+    #[test]
+    fn convert_runs_one_chain_and_answers_a_retry_from_the_intent() {
+        use crate::currency::conversion::PresentedObject;
+        use crate::currency::gateway_service::ConversionOutcome;
+        use crate::currency::{AuthorisedCallers, RateAuthorisation, sign_authorisation};
+
+        let mut svc = service();
+        let mut dollar_issuer = client(&mut svc, 1, 11);
+        let mut euro_issuer = client(&mut svc, 5, 55);
+        let mut alice = client(&mut svc, 2, 22);
+        let dollar = dollar_issuer
+            .define_currency(&mut svc, id("dollar"), "Dollar", "DOLR", 2, 1_000_000, NOW)
+            .unwrap();
+        let euro = euro_issuer
+            .define_currency(&mut svc, id("euro"), "Euro", "EURO", 2, 1_000_000, NOW)
+            .unwrap();
+        dollar_issuer
+            .issue(
+                &mut svc,
+                id("to alice"),
+                &dollar,
+                account_id(22),
+                10_000,
+                None,
+                NOW,
+            )
+            .unwrap();
+        euro_issuer
+            .issue(
+                &mut svc,
+                id("inventory"),
+                &euro,
+                account_id(55),
+                5_000,
+                None,
+                NOW,
+            )
+            .unwrap();
+
+        // The EURO issuer offers 0.9 EURO per DOLR with a 1% fee.
+        let auth = RateAuthorisation {
+            authorisation_id: 7,
+            version: 1,
+            issuer_id: account_id(55),
+            source_ledger: hex_encode(dollar.compact_hash().as_bytes()),
+            dest_ledger: hex_encode(euro.compact_hash().as_bytes()),
+            rate_num: 9,
+            rate_den: 10,
+            min_amount: 10,
+            max_amount: 5_000,
+            total_cap: 3_000,
+            authorised_callers: AuthorisedCallers::Any,
+            not_before: 0,
+            expires_at: 4_102_444_800,
+            reversal_window_secs: None,
+            fee_bps: Some(100),
+        };
+        let lp_chain = euro_issuer.chain();
+        let event = sign_authorisation(
+            &SigningKey::from_bytes(&[55; 32]),
+            u32::try_from(lp_chain.len()).unwrap(),
+            lp_chain.last().map(|event| event.id),
+            &auth,
+            vec![],
+        )
+        .unwrap();
+        let presented = ConversionPresentation {
+            issuer: auth.issuer_id,
+            authorisation_id: auth.authorisation_id,
+            authorisations: vec![PresentedObject {
+                event,
+                body: auth.body().unwrap(),
+            }],
+            revokes: Vec::new(),
+            quote_id: None,
+            reversal_of: None,
+        };
+
+        let response = alice
+            .convert(
+                &mut svc,
+                id("convert"),
+                &dollar,
+                &euro,
+                1_000,
+                &presented,
+                NOW,
+            )
+            .unwrap();
+        assert_eq!(
+            response.conversion_receipt.outcome,
+            ConversionOutcome::Posted
+        );
+        assert_eq!(response.conversion_receipt.amount_out, 900);
+        assert_eq!(alice.balance(&svc, &dollar, &account_id(22)), Some(8_990));
+        assert_eq!(alice.balance(&svc, &euro, &account_id(22)), Some(900));
+
+        let retried = alice
+            .convert(
+                &mut svc,
+                id("convert"),
+                &dollar,
+                &euro,
+                1_000,
+                &presented,
+                NOW + 1,
+            )
+            .unwrap();
+        assert_eq!(
+            retried.conversion_receipt.conversion_id,
+            response.conversion_receipt.conversion_id
+        );
+        assert_eq!(alice.balance(&svc, &euro, &account_id(22)), Some(900));
     }
 
     #[test]
