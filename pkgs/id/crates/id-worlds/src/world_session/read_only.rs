@@ -40,7 +40,7 @@ const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
 /// mutating client frames are answered with an `error` frame naming the
 /// refusal and are never delivered to the session.
 pub(crate) struct ReadOnlyIo<'a, I> {
-    inner: &'a mut I,
+    pub(crate) inner: &'a mut I,
 }
 
 impl<I: SessionIo> SessionIo for ReadOnlyIo<'_, I> {
