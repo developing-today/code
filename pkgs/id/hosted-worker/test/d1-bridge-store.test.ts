@@ -170,3 +170,92 @@ test("eventsFrom reads only the binding it was given (#15538)", async () => {
   assert.deepEqual(await other.eventsFrom(new Map(), 100), { events: [], more: false });
   assert.deepEqual(await other.knownAuthors(), []);
 });
+
+const RIVAL_ID = "ff".repeat(32);
+const RIVAL_BYTES = new TextEncoder().encode("aa-1-rival");
+
+test("a recorded fork keeps both headers, freezes the chain and is reported (#15538 fork state)", async () => {
+  const store = await seeded();
+  const stored = await store.storedEvent(AUTHOR, 1);
+  assert.ok(stored !== null);
+
+  const head = await store.recordFork(
+    AUTHOR,
+    1,
+    { id: stored.id, bytes: stored.bytes },
+    { id: RIVAL_ID, bytes: RIVAL_BYTES },
+  );
+  assert.deepEqual(head, { next_seq: 1, head: eventId(AUTHOR, 0) }, "the applied prefix stops before the fork");
+  assert.deepEqual(await store.chainHead(AUTHOR), head);
+  assert.equal(await store.isFrozen(AUTHOR), true);
+  assert.equal(await store.isFrozen(AUTHOR_B), false);
+
+  assert.deepEqual(await store.conflictReports(), [
+    {
+      id: `fork:${AUTHOR}:1:${eventId(AUTHOR, 1)}:${RIVAL_ID}`,
+      author: AUTHOR,
+      seq: 1,
+      event_ids: [eventId(AUTHOR, 1), RIVAL_ID],
+    },
+  ]);
+  assert.equal(await store.isPresent(RIVAL_ID), true, "a proof header is present");
+  assert.equal(await store.isPresent(eventId(AUTHOR, 2)), true, "events past the fork stay stored");
+  assert.equal(await store.isPresent("ee".repeat(32)), false);
+
+  // The sync set carries the rival header once, beside the stored
+  // events, so a pulling peer learns of the fork.
+  const page = await store.eventsFrom(new Map([[AUTHOR_B, 3]]), 10);
+  assert.deepEqual(
+    page.events.map((e) => [e.seq, e.id]),
+    [
+      [0, eventId(AUTHOR, 0)],
+      [1, eventId(AUTHOR, 1)],
+      [1, RIVAL_ID],
+      [2, eventId(AUTHOR, 2)],
+    ],
+  );
+  assert.deepEqual(page.events[2].bytes, RIVAL_BYTES);
+  assert.equal(page.more, false);
+  assert.equal((await store.eventsFrom(new Map([[AUTHOR_B, 3]]), 2)).more, true);
+
+  await assert.rejects(
+    store.appendEvent({ author: AUTHOR, seq: 3, id: "ee".repeat(32), bytes: RIVAL_BYTES }),
+    /frozen/,
+  );
+});
+
+test("a fork ahead of the stored run lets the prefix grow up to it, then refuses (#15538 fork state)", async () => {
+  const store = await seeded();
+  const ahead = { id: "e1".repeat(32), bytes: new TextEncoder().encode("cc-5-a") };
+  const rival = { id: "e2".repeat(32), bytes: new TextEncoder().encode("cc-5-b") };
+  assert.deepEqual(await store.recordFork(AUTHOR_B, 5, ahead, rival), { next_seq: 3, head: eventId(AUTHOR_B, 2) });
+
+  for (const seq of [3, 4]) {
+    await store.appendEvent({ author: AUTHOR_B, seq, id: eventId(AUTHOR_B, seq), bytes: new Uint8Array([seq]) });
+  }
+  assert.deepEqual(await store.chainHead(AUTHOR_B), { next_seq: 5, head: eventId(AUTHOR_B, 4) });
+  await assert.rejects(store.appendEvent({ author: AUTHOR_B, seq: 5, id: ahead.id, bytes: ahead.bytes }), /frozen/);
+
+  // A lower fork moves the freeze point down.
+  const low = await store.recordFork(
+    AUTHOR_B,
+    2,
+    { id: eventId(AUTHOR_B, 2), bytes: new TextEncoder().encode("cc-2") },
+    { id: "e3".repeat(32), bytes: new TextEncoder().encode("cc-2-rival") },
+  );
+  assert.deepEqual(low, { next_seq: 2, head: eventId(AUTHOR_B, 1) });
+  assert.deepEqual(
+    (await store.conflictReports()).map((r) => r.seq),
+    [2, 5],
+  );
+});
+
+test("a malformed fork is refused and records nothing (#15538 fork state)", async () => {
+  const store = await seeded();
+  const one = { id: RIVAL_ID, bytes: RIVAL_BYTES };
+  await assert.rejects(store.recordFork(AUTHOR, 1, one, one), /two distinct/);
+  await assert.rejects(store.recordFork(AUTHOR, -1, one, { id: "e4".repeat(32), bytes: RIVAL_BYTES }), /malformed/);
+  await assert.rejects(store.recordFork(AUTHOR, 1, one, { id: "e4".repeat(32), bytes: new Uint8Array() }), /malformed/);
+  assert.deepEqual(await store.conflictReports(), []);
+  assert.equal(await store.isFrozen(AUTHOR), false);
+});
