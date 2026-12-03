@@ -791,6 +791,7 @@ mod tests {
             &BTreeSet::new(),
             &BTreeSet::new(),
             &accepted.evaluate(&new),
+            &[],
             "deny",
         );
         assert!(!notice.should_prompt());
