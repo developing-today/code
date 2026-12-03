@@ -46,7 +46,7 @@ pub use content::{
     ContentStore, ContentStores, content_store_name, discover_content_stores,
     parse_content_store_name,
 };
-pub use local::{DirLister, LocalShardTransport};
+pub use local::{DirLister, LocalShardTransport, ReplicaHomeLister, replica_home_targets};
 pub use scan::{
     FanoutBranch, FanoutQuery, FanoutResult, MultiFanoutQuery, ShardHit, ShardedBackend,
     fanout_scan, fanout_scan_multi, fuse_model_branches, merge_top_k,
@@ -347,6 +347,21 @@ impl TierCredentials {
 
     pub fn has(&self, tier: Tier) -> bool {
         self.tokens.contains_key(&tier)
+    }
+
+    /// The token source for [`crate::turso::ReplicaTransport::open`]:
+    /// the tier's own read-only token. Secret tier is refused here too,
+    /// even if a secret token is held, so a replica never receives one.
+    pub fn replica_token(&self, tier: Tier) -> Result<String> {
+        if tier == Tier::Secret {
+            return Err(Error::fatal(crate::turso::REPLICA_SECRET_TIER_REFUSED));
+        }
+        self.tokens.get(&tier).cloned().ok_or_else(|| {
+            Error::fatal(format!(
+                "replica: no {tier}-tier credential ({})",
+                tier.token_env()
+            ))
+        })
     }
 }
 
@@ -838,6 +853,11 @@ pub const DEFAULT_TURSO_ORG: &str = "dezren39";
 /// row-level ceiling is `ceiling`:
 ///
 /// * `dir:<path>` — local `atlas-core-*.db` files (no credentials);
+/// * `replica:<path>` — a replica home (#11213 slice 3): local
+///   replica files named by the shards they replicate, each
+///   validated as a [`crate::turso::ReplicaTarget`] before
+///   discovery; a secret-tier replica file fails the open with
+///   `REPLICA_SECRET_TIER_REFUSED`, whatever the ceiling;
 /// * `turso` / `turso:<org>` — hosted shards: names from the Turso
 ///   platform API (`TURSO_API_TOKEN`), per-tier read-only tokens from
 ///   `ATLAS_TURSO_TOKEN_{PUBLIC,INTERNAL,SECRET}`.
@@ -868,6 +888,15 @@ pub fn open_from_spec_with_options(
             &StdConnector::local_files(),
             &opts,
         )?
+    } else if let Some(dir) = spec.strip_prefix("replica:") {
+        discover(
+            &ReplicaHomeLister {
+                dir: dir.into(),
+                org: DEFAULT_TURSO_ORG.to_string(),
+            },
+            &StdConnector::local_files(),
+            &opts,
+        )?
     } else if spec == "turso" || spec.starts_with("turso:") {
         let org = spec.strip_prefix("turso:").unwrap_or(DEFAULT_TURSO_ORG);
         discover(
@@ -880,7 +909,7 @@ pub fn open_from_spec_with_options(
         )?
     } else {
         return Err(Error::fatal(format!(
-            "shard spec `{spec}` is not `dir:<path>` or `turso[:<org>]`"
+            "shard spec `{spec}` is not `dir:<path>`, `replica:<path>` or `turso[:<org>]`"
         )));
     };
     Ok(Arc::new(set))

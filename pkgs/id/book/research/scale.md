@@ -31,6 +31,30 @@ The memory profile measures baseline-relative RSS of a population of idle worlds
 
 The process high-water mark after journal recovery, world restore and compaction to a 64-entry checkpoint set, minus pre-operation RSS, was **5.59 MiB at 2,000 entries** and **89.34 MiB at 100,000 entries**. Fixture construction ran earlier in the same process. Each figure is a median across five runs; the measurement does not isolate the compaction phase. The memory sweep encountered no resident-set wall at the measured populations on that host. The full 10× stress program is still outstanding: join latency, sustained concurrent actors and the requested hot-world population have separate evidence requirements. The earlier 5,180 µs per sequential journal append/fsync implied about 193 unbatched appends/s per world. [#8239](https://github.com/developing-today/code/issues/8239) has since closed; current main contains a batched append path, so the earlier estimate cannot serve as the achieved throughput of that path. [Limits table](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/doc/2026-11-23T07-53-00Z_design_scale_perf_stress_v1/2026-11-23T07-53-00Z_design_scale_perf_stress_v1.md#L193) · [FileJournal batching](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-worlds/src/world_store.rs#L493)
 
+## Long-history journal replay (cliff 3, measured 2026-12-03)
+
+The `journal_replay_long` workload (#18847) extends the replay
+measurement past the 10,000-entry tier: a journal of N guest
+input events restored and folded through a counting program,
+with the seen count and the FNV digest of the replay stream as
+the oracle. Full record:
+[results file](../../benches/results/2026-12-03T11-20Z-journal-replay-long-cliff3.md).
+
+Two findings. First, the cliff under default limits is an
+admission wall, not a slowdown: restore charges every journal
+entry against the world's logical memory budget (#557), and at
+the default 64 MiB runtime ceiling a history of this shape is
+refused just under 10⁶ entries (≈67 B charged per entry).
+Second, past the wall — restoring under an explicitly sized
+ceiling — per-entry restore cost is flat (≈8.8 µs/entry at both
+10⁵ and 10⁶ entries) and per-entry replay cost is flat
+(≈2.1 µs/entry); the tail-length sweep is likewise flat
+(≈8.6–9.5 µs/entry). No superlinear term was observed in
+restore or replay across two decades of history length. These
+are debug-build numbers from a CI-class dispatch runner, not
+the reference laptop: they establish the curve's shape, not
+latency commitments.
+
 ## What can move on the scale chain
 
 | Issue                                                                                                                            | Current evidence                                                                                                                                                                                                                                                      | Smallest next action                                                                                                                                                                                                                             |
