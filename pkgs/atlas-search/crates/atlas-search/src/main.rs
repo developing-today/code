@@ -470,6 +470,9 @@ struct SearchArgs {
     /// path to the catalog/source-registry database for occurrence attribution (#3125 slice 7): with --shards, occurrence rows resolve their source locators to registered roots (root_id). Requires --shards.
     #[arg(long = "source-registry", env = "ATLAS_SOURCE_REGISTRY")]
     source_registry: Option<PathBuf>,
+    /// path to the staging registry database for the corpus watermark (#18630): with --shards, the response envelope reports the promote gate's current watermark as versions.corpus_watermark. Requires --shards.
+    #[arg(long = "stage-registry", env = "ATLAS_STAGE_REGISTRY")]
+    stage_registry: Option<PathBuf>,
     #[command(flatten)]
     backend: BackendArgs,
     #[command(flatten)]
@@ -1120,6 +1123,13 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
                 .to_string(),
         ));
     }
+    if args.stage_registry.is_some() && args.shards.is_none() {
+        return Err((
+            2,
+            "--stage-registry requires --shards: the corpus watermark rides the shard fan-out (#18630)"
+                .to_string(),
+        ));
+    }
     let mut note: Option<String> = None;
     // The shard fan-out is standalone-only: the service does not
     // honor it yet, so a via-service answer would silently come
@@ -1157,6 +1167,10 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
         if let Some(path) = args.source_registry.as_deref() {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             sharded = sharded.with_source_registry(conn);
+        }
+        if let Some(path) = args.stage_registry.as_deref() {
+            let conn = atlas_core::stage::open_stage_registry(path).map_err(map_err)?;
+            sharded = sharded.with_stage_registry(conn);
         }
         backend = Box::new(sharded);
     }
@@ -1290,6 +1304,10 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
         if let Some(path) = &settings.source_registry {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             backend = backend.with_source_registry(conn);
+        }
+        if let Some(path) = &settings.stage_registry {
+            let conn = atlas_core::stage::open_stage_registry(path).map_err(map_err)?;
+            backend = backend.with_stage_registry(conn);
         }
         let engine = std::sync::Arc::new(server::CoreSearchEngine::new(
             std::sync::Arc::new(backend),

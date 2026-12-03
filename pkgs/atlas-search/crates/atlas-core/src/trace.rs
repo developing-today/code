@@ -343,6 +343,16 @@ pub struct Provenance {
     pub query_parameters: ToolProvenance,
     pub metadata_schema: ToolProvenance,
     pub store_schemas: ToolProvenance,
+    /// The corpus watermark (#18630, design #9092 section 5.1):
+    /// the monotonic promotion count the fan-out read from the
+    /// stage registry, reported in the `versions` short form as
+    /// the integer `corpus_watermark`. Kept beside — not inside —
+    /// the corpus tool record: that record's `version` is a string
+    /// slot, while the watermark contract with the Worker is a
+    /// JSON number. `None` when the fan-out had no stage registry
+    /// attached; the short form then reports null (absence is not
+    /// an observation).
+    pub corpus_watermark: Option<i64>,
 }
 
 impl Provenance {
@@ -356,8 +366,10 @@ impl Provenance {
         };
         // corpus: the distinct candidate corpora recorded at
         // fan-out (#16880), hashed over the sorted list. The
-        // monotonic watermark itself is section A's (#9092) and
-        // has not landed, so `version` stays null.
+        // monotonic watermark itself is section A's (#9092),
+        // landed by #18630: it rides on the pools from the stage
+        // registry and is reported beside this record (see
+        // `corpus_watermark` below), so `version` stays null.
         let mut corpora: Vec<&String> = pools.candidate_corpora.values().collect();
         corpora.sort();
         corpora.dedup();
@@ -395,7 +407,7 @@ impl Provenance {
             corpus: ToolProvenance::readable(
                 None,
                 corpus_hash,
-                "atlas_manifest rows — candidate corpora recorded at fan-out (#16880); the section A watermark has not landed",
+                "atlas_manifest rows — candidate corpora recorded at fan-out (#16880); the section A watermark rides on the pools from the stage registry (#18630)",
             ),
             query_parameters: ToolProvenance::readable(
                 params_version,
@@ -412,6 +424,7 @@ impl Provenance {
                 None,
                 "registry — the atlas_versions digest (G5, #18611) has not landed",
             ),
+            corpus_watermark: pools.corpus_watermark,
         }
     }
 
@@ -450,7 +463,10 @@ impl Provenance {
         );
         out.insert(
             "corpus_watermark".into(),
-            self.corpus.version.clone().map_or(Json::Null, Json::String),
+            // The §5.1 contract is a JSON number (the Worker's
+            // keeper validates a safe integer, #18630) — never the
+            // corpus record's string version slot.
+            self.corpus_watermark.map_or(Json::Null, Json::from),
         );
         out.insert(
             "registry_digest".into(),
@@ -822,6 +838,7 @@ mod tests {
             ],
             candidate_models,
             candidate_corpora: Default::default(),
+            corpus_watermark: None,
         };
         let ranked = vec![
             crate::fusion::FusedEntry {
@@ -970,6 +987,7 @@ mod tests {
             vector: Vec::new(),
             candidate_models: Default::default(),
             candidate_corpora: Default::default(),
+            corpus_watermark: None,
         };
         let v = Provenance::gather(&opts, &pools).versions_short_form();
         assert_eq!(rec["schema"], json!(TRACE_SCHEMA));
@@ -978,6 +996,26 @@ mod tests {
         assert_eq!(v["corpus_watermark"], Json::Null);
         assert_eq!(v["registry_digest"], Json::Null);
         assert!(v["search_build"].as_str().is_some_and(|s| !s.is_empty()));
+    }
+
+    #[test]
+    fn versions_short_form_reports_the_watermark_as_a_number() {
+        // Oracle (#18630, design #9092 section 5.1): when the
+        // fan-out read a watermark from the stage registry, the
+        // short form carries it as a JSON number — the Worker's
+        // keeper validates a safe integer and would reject a
+        // string. Without a registry (the test above) it is null.
+        let opts = SearchOptions::new("watermark query");
+        let pools = BranchPools {
+            fts: Vec::new(),
+            vector: Vec::new(),
+            candidate_models: Default::default(),
+            candidate_corpora: Default::default(),
+            corpus_watermark: Some(7),
+        };
+        let v = Provenance::gather(&opts, &pools).versions_short_form();
+        assert_eq!(v["corpus_watermark"], json!(7));
+        assert!(v["corpus_watermark"].is_number());
     }
 
     #[test]

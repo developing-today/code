@@ -220,6 +220,13 @@ pub struct ShardedBackend<B> {
     /// source locator to its registered root. Absent, occurrence
     /// rows are unattributed exactly as before.
     source_registry: Mutex<Option<Connection>>,
+    /// Stage registry for the corpus watermark (#18630, design
+    /// #9092 section 5.1), when attached: `branch_pools` reads the
+    /// watermark the promote gate maintains and carries it into
+    /// the pools, so every search response reports
+    /// `versions.corpus_watermark`. Absent, the envelope reports
+    /// null — absence is not an observation.
+    stage_registry: Mutex<Option<Connection>>,
     /// The successor switch (#6664): serve hydration from
     /// `content` instead of the wrapped monolith. The service's
     /// successor protocol field (coordination issue #5668) maps
@@ -237,6 +244,7 @@ impl<B: SearchBackend> ShardedBackend<B> {
             fallback_notes: Mutex::new(Vec::new()),
             content: None,
             source_registry: Mutex::new(None),
+            stage_registry: Mutex::new(None),
             hydrate_from_content: false,
         }
     }
@@ -284,6 +292,49 @@ impl<B: SearchBackend> ShardedBackend<B> {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(conn);
         self
+    }
+
+    /// Attach a stage registry for the corpus watermark (#18630).
+    /// The connection is the caller's — typically the staging
+    /// registry database the promote gate writes — and is used
+    /// read-only by `branch_pools`: each fan-out reads the current
+    /// watermark, so a promotion is reflected on the next search
+    /// (the design's "reads it at start and on shard refresh",
+    /// #9092 section 5.1, with fan-out as the read point). Without
+    /// it, pools carry no watermark and the envelope reports null
+    /// exactly as before.
+    pub fn with_stage_registry(self, conn: Connection) -> ShardedBackend<B> {
+        *self
+            .stage_registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(conn);
+        self
+    }
+
+    /// The corpus watermark from the attached stage registry, if
+    /// any (#18630). A read failure leaves the pools without a
+    /// watermark and records a diagnostic note — a watermark read
+    /// must never fail a search, and absence is not an observation.
+    fn current_watermark(&self) -> Option<i64> {
+        let guard = self
+            .stage_registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let conn = guard.as_ref()?;
+        match crate::stage::corpus_watermark_value(conn) {
+            Ok(value) => Some(value),
+            Err(e) => {
+                if let Ok(mut notes) = self.fallback_notes.lock() {
+                    let note = format!(
+                        "corpus watermark read failed; versions report null: {e}"
+                    );
+                    if !notes.contains(&note) {
+                        notes.push(note);
+                    }
+                }
+                None
+            }
+        }
     }
 
     pub fn inner(&self) -> &B {
@@ -527,7 +578,8 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
         // vector queries keep the shard fan-out below; FTS already
         // stays on the monolith (shards have no chunks_fts).
         if q.query_vector.is_some() && has_session_filters(filters) {
-            let pools = self.inner.branch_pools(q, filters)?;
+            let mut pools = self.inner.branch_pools(q, filters)?;
+            pools.corpus_watermark = self.current_watermark();
             if let Ok(mut fallback) = self.fallback_notes.lock() {
                 let note = format!(
                     "session-level filters present ({}): vector and FTS branches \
@@ -570,6 +622,7 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
                 pools.candidate_models = models;
                 pools.candidate_corpora = corpora;
             }
+            pools.corpus_watermark = self.current_watermark();
             Ok(pools)
         })
     }
