@@ -1418,13 +1418,20 @@ mod tests {
             .install_bundle(Some("admin"), &bundle.to_bytes(), 5)
             .await
             .expect("bundle install");
+        // The install records the trust decision it made on the bundle's
+        // signature (#19253), so the active record carries it.
+        let mut recorded = bundle.provenance();
+        recorded.publisher_trust = Some(crate::world::TrustDecision {
+            basis: crate::world::TrustBasis::SignatureVerified,
+            publisher: Some(recorded.program.author.clone()),
+        });
         assert_eq!(
             trusted.active_module_provenance().await,
-            Some(crate::world::ModuleProvenance::Bundle(bundle.provenance()))
+            Some(crate::world::ModuleProvenance::Bundle(recorded.clone()))
         );
         assert_eq!(
             trusted.active_bundle_provenance().await,
-            Some(bundle.provenance())
+            Some(recorded.clone())
         );
 
         // A service that did not observe the install (as after a restart)
@@ -1432,10 +1439,7 @@ mod tests {
         let restarted = WorldService::new(trusted.world().clone(), Some("admin".to_owned()))
             .with_blob_store(MemStore::new().into());
         restarted.adopt_module(wasm.clone()).await.unwrap();
-        assert_eq!(
-            restarted.active_bundle_provenance().await,
-            Some(bundle.provenance())
-        );
+        assert_eq!(restarted.active_bundle_provenance().await, Some(recorded));
 
         // Bytes the world does not record as its active install carry no
         // record at all.
@@ -4555,12 +4559,21 @@ mod tests {
             .expect("the install event records bundle provenance");
         let (module_hash, provenance, trust, entry) = recorded;
         assert_eq!(module_hash, hash);
-        assert_eq!(provenance, bundle.provenance());
+        // The record also carries the trust decision the install made
+        // (#19253); everything else is the bundle's own provenance.
+        assert_eq!(
+            crate::world::BundleProvenance {
+                publisher_trust: None,
+                ..provenance.clone()
+            },
+            bundle.provenance()
+        );
         assert_eq!(provenance.program, bundle.identity());
         assert_eq!(provenance.lineage, vec![parent.identity()]);
         assert_eq!(provenance.bundle_signature, bundle.bundle_signature());
         assert_eq!(provenance.policy, crate::world::InstallPolicy::Pinned);
         let trust = trust.expect("the trust decision rides on the install event");
+        assert_eq!(provenance.publisher_trust.as_ref(), Some(&trust));
         assert_eq!(trust.basis, crate::world::TrustBasis::SignatureVerified);
         assert_eq!(
             trust.publisher.as_deref(),
