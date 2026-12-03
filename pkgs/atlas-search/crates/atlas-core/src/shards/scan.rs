@@ -145,12 +145,12 @@ fn scan_one(
 
 /// The shard selection shared by both fan-out paths: the
 /// session-filter refusal and corpus scoping are path-independent.
-fn select_for_fanout(
-    set: &ShardSet,
+fn select_for_fanout<'a>(
+    set: &'a ShardSet,
     filters: &Filters,
     ceiling: TierCeiling,
     topics: Option<&[String]>,
-) -> Result<Vec<&ShardInfo>> {
+) -> Result<Vec<&'a ShardInfo>> {
     let (session_clauses, _) = filters.session_clauses("s2", "l2");
     if !session_clauses.is_empty() {
         return Err(Error::fatal(
@@ -862,11 +862,15 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
         };
         let set = self.current_set();
         let (set, topics) = (&*set, self.topics.as_deref());
+        // Bind the embedder registry to a local so the scoped
+        // closure captures the slice, not `&self` (which would
+        // require `B: Sync` of every wrapped backend).
+        let model_embedders: &[(String, Arc<dyn ModelQueryEmbedder>)] = &self.model_embedders;
         std::thread::scope(|scope| {
             let vec_handle = q
                 .query_vector
                 .is_some()
-                .then(|| scope.spawn(|| vector_pool(set, topics, q, filters, &self.model_embedders)));
+                .then(|| scope.spawn(|| vector_pool(set, topics, q, filters, model_embedders)));
             let mut pools = BranchPools::default();
             if q.match_expr.is_some() {
                 pools.fts = self.inner.branch_pools(&fts_query, filters)?.fts;
