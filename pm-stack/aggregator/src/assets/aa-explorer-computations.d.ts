@@ -30,7 +30,7 @@ export function applyInequalityFilters<T extends { key: string }>(
   conditions: Array<{ metric: string; op: string; value: string }>,
 ): T[];
 export function logEdges(values: Array<number | null | undefined>, count: number): number[];
-export function scoreEdges<T extends { score?: number | null }>(rows: T[], count: number): number[];
+export function scoreEdges<T extends { score?: number | null }>(rows: T[], count: number, bandFractions?: number[]): number[];
 export function bandIndex(value: number, edges: number[]): number;
 export const BAND_OVERRIDE_KEYS: string[];
 export function bandSettings(

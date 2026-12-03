@@ -97,6 +97,22 @@ describe("Cost Explorer browser computations", () => {
     expect(bandIndex(31, linear)).toBe(-1);
   });
 
+  test("normalized score boundaries match the reference partitioner", () => {
+    // Oracle: each visible score belongs to exactly one left-inclusive,
+    // right-exclusive interval; the final interval includes its upper edge.
+    const scores = [0, 10, 20, 40, 70, 100];
+    const rows = scores.map((score) => ({ score }));
+    const fractions = [0, 0.2, 0.65, 1];
+    const edges = scoreEdges(rows, 3, fractions);
+    const reference = edges.slice(0, -1).map((_, index) =>
+      rows.filter((row) => bandIndex(row.score, edges) === index).map((row) => row.score),
+    );
+
+    expect(edges).toEqual([0, 20, 65, 100]);
+    expect(reference).toEqual([[0, 10], [20, 40], [70, 100]]);
+    expect(reference.flat().sort((a, b) => a - b)).toEqual(scores);
+  });
+
   test("recommendation ranking keeps the hand-checked Luna task example", () => {
     const points = [
       { key: "low", score: 70, cost: 0.5, time: 500, creator: "Other lab" },
