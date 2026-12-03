@@ -359,9 +359,7 @@ export class Ops {
    * name the dashboard itself resolves; its value is never logged. */
   async alertsIntakeToken(): Promise<string> {
     if (this.alertsIntakeBearer === null) {
-      this.alertsIntakeBearer = (
-        await this.must([this.cfg.fleetBin, "secrets", "get", ALERTS_INTAKE_TOKEN_NAME])
-      ).trim();
+      this.alertsIntakeBearer = (await this.must([this.cfg.fleetBin, "secrets", "get", ALERTS_INTAKE_TOKEN_NAME])).trim();
     }
     return this.alertsIntakeBearer;
   }

@@ -563,6 +563,23 @@ describe("a task filed waiting for what the owner named", () => {
       } finally {
         taken.db.close();
       }
+      // A filer that files it waiting itself has done it: the store is
+      // not written a second time.
+      const once = harness();
+      try {
+        const out = await fileWaiting(
+          once.direct.ops,
+          (p, w) => once.direct.queueEnqueue(p, w),
+          chosen(),
+          options,
+          new Date(now),
+        );
+        expect([out.code, out.waiting]).toEqual([0, true]);
+        expect(once.calls.flatMap((call) => call.sql).filter((sql) => sql.startsWith("UPDATE tasks"))).toEqual([]);
+        expect(read(once.db)).toEqual(read(atOnce.db));
+      } finally {
+        once.db.close();
+      }
       // With nothing named, the filer is asked for nothing more.
       const plain = harness();
       try {

@@ -87,7 +87,8 @@ export function actions(
     // not written to the record of what was done.
     "intake.send": {
       run: (a) => plan.intake(a),
-      touch: [],
+      // Its task is in the queue as it answers, so the board has it.
+      touch: ["board"],
       audit: (a) => ({
         kind: a.kind,
         area: a.area ?? null,

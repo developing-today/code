@@ -108,6 +108,10 @@ const META_KEYS = 12;
 const META_KEY = /^[A-Za-z0-9_.-]{1,40}$/;
 const META_VALUE_MAX = 200;
 const BLOCKERS_MAX = 8;
+/** The note and the names together, as bytes on the task: the queue
+ * refuses a task whose payload is over its ceiling (16 KB), and the
+ * rest of a prompt's task is about 2 KB. */
+const WORDS_MAX_BYTES = 6000;
 
 /** A blocker as the owner writes it: `#123`, `owner/repo#123`, `PR #45`,
  * `task 6789`, or an issue's or pull request's address. A bare number
@@ -190,6 +194,10 @@ export function filingOptions(args: Record<string, unknown>, repo: string): Fili
       }
       out.metadata[k] = v;
     }
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify({ note: out.note, metadata: out.metadata })).length;
+  if (bytes > WORDS_MAX_BYTES) {
+    throw new OpError(400, `note and metadata: together at most ${WORDS_MAX_BYTES} bytes`);
   }
   return out;
 }
