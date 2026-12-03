@@ -1734,7 +1734,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "sandbox")]
     #[tokio::test]
     async fn signed_release_preflight_downloads_exact_bundle_then_joins_with_its_hash() {
         use ed25519_dalek::SigningKey;
