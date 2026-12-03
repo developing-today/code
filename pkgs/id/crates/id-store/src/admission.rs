@@ -1698,10 +1698,12 @@ impl OperationLedger for FileOperationLedger {
             .access_lock
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match self.load(&mut fold) {
+        let found = match self.load(&mut fold) {
             Some((partial_id, partial)) if &partial_id == operation_id => Some(partial),
             _ => fold.entries.get(operation_id).cloned(),
-        }
+        };
+        drop(fold);
+        found
     }
 
     fn record(&self, operation_id: OperationId, entry: LedgerEntry) {
@@ -1728,6 +1730,9 @@ impl OperationLedger for FileOperationLedger {
                 self.path.display()
             ));
         }
+        // Held to here on purpose: the append is serialized with
+        // this ledger's other reads and writes.
+        drop(fold);
     }
 }
 
