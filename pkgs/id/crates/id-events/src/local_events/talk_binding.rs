@@ -182,9 +182,9 @@ mod tests {
         }
     }
 
-    /// A group create event signed by `manager` at `seq`, with every key in `writers`
+    /// A group create event, the first of `manager`'s chain, with every key in `writers`
     /// as a writer, and its encoded body.
-    fn create_group(manager: &SigningKey, writers: &[&SigningKey], seq: u64) -> (Event, Vec<u8>) {
+    fn create_group(manager: &SigningKey, writers: &[&SigningKey]) -> (Event, Vec<u8>) {
         let member = |key: &SigningKey| {
             GroupMember::Individual(AuthId::Key(*key.verifying_key().as_bytes()))
         };
@@ -193,7 +193,7 @@ mod tests {
             initial_members.push((member(writer), p2panda_auth::Access::write()));
         }
         let body = encode_body(&GroupAction::Create { initial_members }).unwrap();
-        let event = sign(manager, seq, None, Some(&body), ext("group.op")).unwrap();
+        let event = sign(manager, 0, None, Some(&body), ext("group.op")).unwrap();
         (event, body)
     }
 
@@ -236,7 +236,7 @@ mod tests {
     #[test]
     fn test_a_canonical_binding_names_the_conversation_and_a_withdrawn_one_does_not() {
         let (alice_key, bob_key) = (key(91), key(92));
-        let create = create_group(&alice_key, &[&bob_key], 0);
+        let create = create_group(&alice_key, &[&bob_key]);
         let group = create.0.id;
         let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
         let mut alice = node(dirs[0].path(), alice_key, &[&create]);
@@ -278,8 +278,8 @@ mod tests {
     #[test]
     fn test_two_conversations_claiming_one_object_are_a_dispute_with_both_listed() {
         let (alice_key, bob_key) = (key(93), key(94));
-        let first = create_group(&alice_key, &[&bob_key], 0);
-        let second = create_group(&bob_key, &[&alice_key], 0);
+        let first = create_group(&alice_key, &[&bob_key]);
+        let second = create_group(&bob_key, &[&alice_key]);
         let dir = tempfile::tempdir().unwrap();
         let bob_dir = tempfile::tempdir().unwrap();
         let mut alice = node(dir.path(), alice_key, &[&first, &second]);
@@ -309,7 +309,7 @@ mod tests {
     #[test]
     fn test_a_binding_under_another_author_or_in_an_unread_group_is_ignored() {
         let (alice_key, bob_key, carol_key) = (key(95), key(96), key(97));
-        let create = create_group(&alice_key, &[&bob_key], 0);
+        let create = create_group(&alice_key, &[&bob_key]);
         let group = create.0.id;
         let dirs = [
             tempfile::tempdir().unwrap(),
@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn test_an_object_this_node_cannot_see_is_refused_like_the_talk_page() {
         let (alice_key, bob_key, carol_key) = (key(98), key(99), key(100));
-        let create = create_group(&alice_key, &[&bob_key], 0);
+        let create = create_group(&alice_key, &[&bob_key]);
         let group = create.0.id;
         let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
         let mut alice = node(dirs[0].path(), alice_key, &[&create]);
