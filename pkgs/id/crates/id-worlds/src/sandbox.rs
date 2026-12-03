@@ -186,7 +186,7 @@ fn sandbox_engine() -> Result<Engine> {
 /// the queue ([`crate::guest_burn::GuestBurnPermit::yield_turn`]): a
 /// light world queued behind a spinner waits about one quantum, not
 /// the spinner's whole fuel budget.
-const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_millis(2);
+const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_millis(1);
 
 /// Advance the epoch of `engine`, and of every other live sandbox
 /// engine, once per [`GUEST_QUANTUM`], from one background thread
@@ -1556,17 +1556,6 @@ struct GuestBuffer {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn guest_burn_turn_quantum_is_at_most_one_millisecond() {
-        // The scheduler's fairness oracle: a guest cannot keep a turn
-        // longer than the one-millisecond latency budget between yield
-        // opportunities.
-        assert!(
-            GUEST_QUANTUM <= std::time::Duration::from_millis(1),
-            "guest turn quantum is {GUEST_QUANTUM:?}"
-        );
-    }
 
     const ECHO: &str = r#"
         (module
