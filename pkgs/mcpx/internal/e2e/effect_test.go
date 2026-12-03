@@ -193,6 +193,7 @@ var implementedEffectProbes = map[string]string{
 	"prompt.autonomy":                    "TestPromptAutonomyRunsTheMatchedRecipeFromTheEnvironment",
 	"hooks.autonomy":                     "TestHooksAutonomySkipsAConfiguredHookFromTheEnvironment",
 	"repair.autonomy":                    "TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment",
+	"repair.model":                       "TestRepairModelOverridesGeneratedModel",
 	"policy.write":                       "TestPolicyWriteDeniesAnUnannotatedCallFromTheEnvironment",
 	"elicit.confirmDestructive":          "TestElicitConfirmDestructiveGatesADestructiveCallFromTheEnvironment",
 	"autonomy.max":                       "TestAutonomyMaxClampsARecipeRunFromTheEnvironment",
@@ -442,6 +443,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestPromptAutonomyRunsTheMatchedRecipeFromTheEnvironment":                       TestPromptAutonomyRunsTheMatchedRecipeFromTheEnvironment,
 	"TestHooksAutonomySkipsAConfiguredHookFromTheEnvironment":                        TestHooksAutonomySkipsAConfiguredHookFromTheEnvironment,
 	"TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment":                     TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment,
+	"TestRepairModelOverridesGeneratedModel":                                         TestRepairModelOverridesGeneratedModel,
 	"TestPolicyWriteDeniesAnUnannotatedCallFromTheEnvironment":                       TestPolicyWriteDeniesAnUnannotatedCallFromTheEnvironment,
 	"TestElicitConfirmDestructiveGatesADestructiveCallFromTheEnvironment":            TestElicitConfirmDestructiveGatesADestructiveCallFromTheEnvironment,
 	"TestAutonomyMaxClampsARecipeRunFromTheEnvironment":                              TestAutonomyMaxClampsARecipeRunFromTheEnvironment,
@@ -4861,6 +4863,16 @@ func (m *fakeModel) count() int {
 	return len(m.reqs)
 }
 
+func (m *fakeModel) models() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	models := make([]string, len(m.reqs))
+	for i, req := range m.reqs {
+		models[i] = req.Model
+	}
+	return models
+}
+
 // last is the most recent request the endpoint saw; the zero value if none.
 func (m *fakeModel) last() fakeModelRequest {
 	m.mu.Lock()
@@ -5016,6 +5028,30 @@ func TestModelProfilesResolvesANamedChainFromTheEnvironment(t *testing.T) {
 	if promptHookFrame(t, append(modelAt(a), `MCPX_MODEL_PROFILES={"quick":{"models":["openai/other-model"]}}`,
 		"MCPX_MODEL_DEFAULT=quick")...); a.last().Model != "other-model" {
 		t.Fatalf("with model.default naming profile quick the request should name other-model: %+v", a.last())
+	}
+}
+
+// TestRepairModelOverridesGeneratedModel is the effect probe for
+// repair.model. The fake provider returns invalid script text once, causing
+// the daemon to ask for one repair. Without the setting, the repair names the
+// generation model; with repair.model, it names the configured model.
+func TestRepairModelOverridesGeneratedModel(t *testing.T) {
+	modelsFor := func(env ...string) []string {
+		t.Helper()
+		m := newFakeModel(t, "A", 0)
+		e := newEnv(t, oneServer)
+		e.setenv(append(append(modelAt(m), "MCPX_PROMPT_SAMPLE=ask"), env...)...)
+		e.run("ls")
+		_, _ = e.try("--json", "prompt", "write a script that calls the echo tool")
+		return m.models()
+	}
+	defaultModels := modelsFor()
+	if len(defaultModels) < 2 || defaultModels[0] != "fake-model" || defaultModels[1] != "fake-model" {
+		t.Fatalf("oracle: without repair.model the repair should use the generation model, calls=%v", defaultModels)
+	}
+	overridden := modelsFor("MCPX_REPAIR_MODEL=openai/repair-model")
+	if len(overridden) < 2 || overridden[0] != "fake-model" || overridden[1] != "repair-model" {
+		t.Fatalf("with repair.model=openai/repair-model the repair should name repair-model, calls=%v", overridden)
 	}
 }
 
