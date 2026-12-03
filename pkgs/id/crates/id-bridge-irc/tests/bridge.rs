@@ -20,7 +20,7 @@ id = "irc"
 [bridge]
 namespace = "irc/bridged"
 kinds = ["irc-message", "irc-reply"]
-quota = 3
+quota = 4
 channels = ["#ID-dev", "&ops"]
 capture_ttl_seconds = 600
 "##;
@@ -47,7 +47,7 @@ fn cap() -> CreationCap {
 
 fn filed(import: Import) -> (id_bridge_irc::bridge::BridgedMessage, Option<ReplyOutcome>) {
     match import {
-        Import::Filed { message, reply } => (message, reply),
+        Import::Filed { message, reply } => (*message, reply),
         Import::Ignored(why) => panic!("expected a filed message, got {why:?}"),
     }
 }
@@ -57,7 +57,7 @@ fn declaration_parses_and_grants_both_kinds() {
     let decl = declaration();
     assert_eq!(decl.namespace.as_str(), "irc/bridged");
     assert_eq!(decl.rights, CreationRights::ALL);
-    assert_eq!(decl.quota, 3);
+    assert_eq!(decl.quota, 4);
     assert!(decl.channels.contains(&Channel::new("#id-dev").unwrap()));
     assert!(decl.channels.contains(&Channel::new("&OPS").unwrap()));
     let cap = cap();
@@ -346,7 +346,8 @@ fn spent_quota_is_a_visible_event() {
     let cap = cap();
     let mut ledger = CreationLedger::new();
     bridge.record_posted("p", [1; 32]);
-    // Object 1, then object 2 with its reply link 3: the quota of 3 is spent.
+    // Object 1, object 2 with its reply link 3, then object 4: the quota
+    // of 4 is spent.
     filed(
         bridge
             .import(&cap, &mut ledger, ":a!a@h PRIVMSG #id-dev :one", 1)
@@ -362,17 +363,22 @@ fn spent_quota_is_a_visible_event() {
             )
             .unwrap(),
     );
+    filed(
+        bridge
+            .import(&cap, &mut ledger, ":a!a@h PRIVMSG #id-dev :three", 3)
+            .unwrap(),
+    );
     let err = bridge
-        .import(&cap, &mut ledger, ":a!a@h PRIVMSG #id-dev :three", 3)
+        .import(&cap, &mut ledger, ":a!a@h PRIVMSG #id-dev :four", 5)
         .unwrap_err();
     let event = err.quota_exhausted().expect("quota event");
-    assert_eq!((event.quota, event.used, event.at), (3, 3, 3));
+    assert_eq!((event.quota, event.used, event.at), (4, 4, 5));
     assert_eq!(ledger.exhaustion_events().len(), 1);
 
     // An ignored line still draws nothing and is not an error.
     assert!(matches!(
         bridge
-            .import(&cap, &mut ledger, ":a!a@h PRIVMSG #other :x", 4)
+            .import(&cap, &mut ledger, ":a!a@h PRIVMSG #other :x", 6)
             .unwrap(),
         Import::Ignored(_)
     ));

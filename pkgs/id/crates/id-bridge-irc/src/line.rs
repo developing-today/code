@@ -1,4 +1,4 @@
-//! IRC protocol lines (RFC 1459 / RFC 2812 framing, IRCv3 message tags):
+//! IRC protocol lines (RFC 1459 / RFC 2812 framing, `IRCv3` message tags):
 //! the parse the bridge needs to read what arrives, and the name rules
 //! for channels and nicks with RFC 1459 case folding.
 //!
@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 /// Longest line accepted, tags included: 8191 bytes of tags plus the
-/// 512-byte message body that IRCv3 allows.
+/// 512-byte message body that `IRCv3` allows.
 pub const MAX_LINE_BYTES: usize = 8191 + 512;
 
 /// Longest channel name accepted, in bytes (RFC 2812 allows 50).
@@ -23,7 +23,7 @@ pub const MAX_NICK_LEN: usize = 32;
 /// One parsed IRC line.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Line {
-    /// IRCv3 message tags, unescaped. A tag without a value maps to "".
+    /// `IRCv3` message tags, unescaped. A tag without a value maps to "".
     pub tags: BTreeMap<String, String>,
     /// The source prefix without its leading `:`, when present.
     pub prefix: Option<String>,
@@ -147,7 +147,7 @@ fn parse_tags(raw: &str) -> BTreeMap<String, String> {
     tags
 }
 
-/// Unescape an IRCv3 tag value: `\:` is `;`, `\s` a space, `\\` a
+/// Unescape an `IRCv3` tag value: `\:` is `;`, `\s` a space, `\\` a
 /// backslash, `\r` and `\n` themselves; any other escaped character
 /// stands for itself and a lone trailing backslash is dropped.
 fn unescape_tag_value(value: &str) -> String {
@@ -251,7 +251,8 @@ impl fmt::Display for Channel {
 
 impl Nick {
     /// A nick: 1 to [`MAX_NICK_LEN`] bytes of ASCII letters, digits and
-    /// `[ ] \ ` _ ^ { | } -`, not starting with a digit or `-`.
+    /// the specials `[`, `]`, `\`, a backtick, `_`, `^`, `{`, `|`, `}` and
+    /// `-`, not starting with a digit or `-`.
     ///
     /// # Errors
     ///

@@ -20,9 +20,9 @@
 //!   of kind [`MESSAGE_KIND`], authorized under an
 //!   [`id_caps::creation_cap`] grant. Its [`Provenance`] names a
 //!   [`SourceEvent::Bridge`] with the network and the message id (the
-//!   IRCv3 `msgid` tag, or a derived id), and its
+//!   `IRCv3` `msgid` tag, or a derived id), and its
 //!   [`Provenance::digest`] is the citation others cite it by. A message
-//!   that replies (IRCv3 `+draft/reply` or `+reply`) to a message the
+//!   that replies (`IRCv3` `+draft/reply` or `+reply`) to a message the
 //!   bridge already knows, one it posted or one it imported, also gets a
 //!   link of kind [`REPLY_KIND`] to that message's citation.
 //! - **Visible quota.** A refused creation comes back with its
@@ -38,6 +38,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
+use std::fmt::Write as _;
 
 use id_caps::creation_cap::{
     CreationAct, CreationCap, CreationDenial, CreationGrant, CreationLedger, CreationRequest,
@@ -64,7 +65,7 @@ pub const MAX_IMPORT_TEXT_BYTES: usize = 4096;
 /// sender's prefix added, so the text keeps well under the 512-byte line.
 pub const MAX_POST_TEXT_BYTES: usize = 400;
 
-/// Longest message id accepted from an IRCv3 `msgid` tag, in bytes.
+/// Longest message id accepted from an `IRCv3` `msgid` tag, in bytes.
 pub const MAX_MESSAGE_ID_BYTES: usize = 128;
 
 /// Most message ids the bridge remembers for reply linking; the oldest
@@ -424,8 +425,8 @@ pub enum Ignored {
 pub enum Import {
     /// The line was imported as an object, with its reply link, if any.
     Filed {
-        /// The imported message.
-        message: BridgedMessage,
+        /// The imported message, boxed to keep [`Import`] small.
+        message: Box<BridgedMessage>,
         /// The reply link, when the message replies to a known message.
         reply: Option<ReplyOutcome>,
     },
@@ -663,7 +664,7 @@ impl Bridge {
         });
         self.remember(&message_id, citation);
         Ok(Import::Filed {
-            message: BridgedMessage {
+            message: Box::new(BridgedMessage {
                 channel,
                 author,
                 text,
@@ -673,7 +674,7 @@ impl Bridge {
                 provenance,
                 citation,
                 retain_until: received_at.saturating_add(self.declaration.capture_ttl_seconds),
-            },
+            }),
             reply,
         })
     }
@@ -734,7 +735,7 @@ impl Bridge {
         let digest: [u8; 32] = hasher.finalize().into();
         let mut id = String::from("derived:");
         for byte in digest {
-            id.push_str(&format!("{byte:02x}"));
+            let _ = write!(id, "{byte:02x}");
         }
         id
     }
