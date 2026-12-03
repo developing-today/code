@@ -50,7 +50,7 @@ import {
 import type { IngestOutcome } from "./bridge-store.ts";
 import { custodyReport } from "./custody.ts";
 import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict } from "./sync-coord.ts";
-import { ExportProductionError, exportSetsToWire, produceExportSets } from "./export.ts";
+import { ExportProductionError, exportSetsToWire, produceTwoSourceExport } from "./export.ts";
 import {
   FENCE_RETRY_AFTER_SECONDS,
   HDR_MIGRATION,
@@ -1570,12 +1570,21 @@ export class UserDO {
           .toArray()
           .map((r) => ({ hash: String(r.hash) }));
         try {
-          const sets = await produceExportSets(store.appliedEvents(), blobRows, async (hash) => {
-            const obj = await bucket.get(blobObjectKey(bindingId, hash, clientSideEncryption));
-            if (!obj) return null;
-            return new Uint8Array(await new Response(obj.body).arrayBuffer());
-          });
-          return json(exportSetsToWire(sets));
+          // Two-source (#15538): the events come from wherever the
+          // log lives — this DO until a rehome flips it to D1 — and
+          // the bundle stamps the event watermark beside the DO's
+          // state watermark, so an import knows both halves replayed.
+          const { watermarks, ...sets } = await produceTwoSourceExport(
+            { residency: "do", appliedEvents: () => store.appliedEvents() },
+            this.head().watermark,
+            blobRows,
+            async (hash) => {
+              const obj = await bucket.get(blobObjectKey(bindingId, hash, clientSideEncryption));
+              if (!obj) return null;
+              return new Uint8Array(await new Response(obj.body).arrayBuffer());
+            },
+          );
+          return json({ ...exportSetsToWire(sets), watermarks });
         } catch (e) {
           if (e instanceof ExportProductionError) {
             throw new FailClosed(502, "export_production_failed", e.message);

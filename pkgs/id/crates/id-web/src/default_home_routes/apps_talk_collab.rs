@@ -13,8 +13,10 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use ed25519_dalek::{Signature, Signer as _};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use id_core::graph::link_display::{
-    FrameError, Graph, QueryIn, build_frame, floor_lines, sanitise,
+    FrameError, Graph, MAX_RADIUS, QueryIn, build_frame, floor_lines, sanitise,
 };
 use id_core::id_shape::{ContentId, HashProfile};
 use id_store::talk_page::{
@@ -31,6 +33,7 @@ use super::apps_common::{
     sha256_hex, unix_now_ms, verify_ed25519_canonical,
 };
 use super::apps_knowledge::{D5FocusAccess, extract_wikilinks};
+use super::viewers_media::{pack_idbundle_v1, verify_idbundle_v1};
 
 #[derive(Debug, Clone)]
 struct ClientTalkPost {
@@ -185,6 +188,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/d5/graph/query", post(api_d5_graph_query))
         // D5 frame over the core graph, built by the shared frame builder
         .route("/api/d5/frame", post(api_d5_frame))
+        .route("/api/d5/export", post(api_d5_export))
+        .route("/api/d5/import", post(api_d5_import))
         // The core graph app page and its scripts
         .route("/apps/graph", get(d5_graph_page))
         .route("/apps/graph/renderer.js", get(d5_graph_renderer_js))
@@ -1363,6 +1368,256 @@ async fn api_d5_frame(State(state): State<AppState>, Json(req): Json<D5FrameReq>
             json_nosniff(status, json!({ "ok": false, "error": err.code() }))
         }
     }
+}
+
+// =============================================================================
+// D4 export of what a viewer sees (`/api/d5/export`)
+// =============================================================================
+
+/// D4 entry kinds the core app carries (the PoC's `CONTENT, LINK = 1, 2`).
+const D4_KIND_CONTENT: u8 = 1;
+const D4_KIND_LINK: u8 = 2;
+
+#[derive(Debug, Deserialize)]
+struct D5ExportReq {
+    viewer: Option<String>,
+    focus: String,
+    creator_identity: Option<String>,
+    created_at: Option<u64>,
+}
+
+/// Carry what `viewer` sees around `focus` as one signed D4 `IDBUNDLE` v1.
+///
+/// The subgraph is the PoC's (`core_app.export_bundle`): every object behind
+/// the frame's nodes at the widest radius, every link behind its edges, and
+/// the readable supersede chains that join them. Each entry is the object's
+/// canonical JSON. Nothing the viewer cannot read is carried, because the
+/// frame never names it; a focus the viewer can't read answers like a
+/// missing one.
+async fn api_d5_export(State(state): State<AppState>, Json(req): Json<D5ExportReq>) -> Response {
+    let viewer = req.viewer.as_deref().unwrap_or("outsider");
+    let data = state
+        .default_home
+        .routes_state()
+        .knowledge
+        .d5_link_graph(viewer);
+    let graph = Graph::new(data.clone());
+    let query = QueryIn {
+        focus: req.focus,
+        radius: Some(i64::from(MAX_RADIUS)),
+        ..QueryIn::default()
+    };
+    let frame = match build_frame(&graph, viewer, &query) {
+        Ok(frame) => frame,
+        Err(err) => {
+            let status = if err == FrameError::FocusUnavailable {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            return json_nosniff(status, json!({ "ok": false, "error": err.code() }));
+        }
+    };
+    let mut carried: HashSet<String> = HashSet::new();
+    for node in &frame.nodes {
+        carried.insert(node.id.clone());
+        carried.insert(node.shows.clone());
+    }
+    for edge in &frame.edges {
+        let link = edge.id.split('/').next().unwrap_or_default();
+        carried.insert(link.to_owned());
+    }
+    // Whole readable supersede chains, and the supersede links that join them.
+    loop {
+        let mut grew = false;
+        for link in &data.links {
+            if link.verb != "supersede" || !graph.readable(viewer, &link.object_id) {
+                continue;
+            }
+            let ends = [&link.source, &link.target];
+            if !ends.iter().any(|end| carried.contains(end.as_str())) {
+                continue;
+            }
+            for id in [&link.object_id, &link.source, &link.target] {
+                if graph.readable(viewer, id) && carried.insert(id.clone()) {
+                    grew = true;
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    let mut entries: Vec<(String, u8, Value)> = Vec::new();
+    for object in &data.objects {
+        if carried.contains(&object.object_id) && graph.readable(viewer, &object.object_id) {
+            let mut item = json!({
+                "object_id": object.object_id,
+                "kind": object.kind,
+                "author": object.author,
+                "area": object.area,
+                "created_claim": object.created_claim,
+            });
+            if let Some(title) = &object.title {
+                item["title"] = json!(title);
+            }
+            if let Some(body) = &object.body {
+                item["body"] = json!(body);
+            }
+            entries.push((object.object_id.clone(), D4_KIND_CONTENT, item));
+        }
+    }
+    for link in &data.links {
+        if carried.contains(&link.object_id)
+            && graph.readable(viewer, &link.object_id)
+            && carried.contains(&link.source)
+            && carried.contains(&link.target)
+        {
+            let item = json!({
+                "object_id": link.object_id,
+                "verb": link.verb,
+                "source": link.source,
+                "target": link.target,
+                "author": link.author,
+                "area": link.area,
+                "created_claim": link.created_claim,
+            });
+            entries.push((link.object_id.clone(), D4_KIND_LINK, item));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries.dedup_by(|a, b| a.0 == b.0);
+    let object_ids: Vec<&str> = entries.iter().map(|(id, _, _)| id.as_str()).collect();
+    let payloads: Vec<(u8, Vec<u8>)> = entries
+        .iter()
+        .map(|(_, kind, item)| (*kind, canonical_json(item).into_bytes()))
+        .collect();
+    let creator = req
+        .creator_identity
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("did:id:local");
+    let created_at = req.created_at.unwrap_or_else(unix_now_ms);
+    match pack_idbundle_v1(
+        state.default_home.carrier_signing_key(),
+        creator,
+        created_at,
+        &payloads,
+        &[],
+    ) {
+        Ok(packed) => json_nosniff(
+            StatusCode::OK,
+            json!({
+                "ok": true,
+                "bundle_b64": BASE64_STD.encode(&packed.bytes),
+                "bundle_uri": packed.bundle_uri,
+                "manifest_digest": packed.manifest_digest,
+                "object_count": packed.object_digests.len(),
+                "object_ids": object_ids,
+            }),
+        ),
+        Err(code) => json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": code }),
+        ),
+    }
+}
+
+// =============================================================================
+// D4 import into the core graph (`/api/d5/import`)
+// =============================================================================
+
+#[derive(Debug, Deserialize)]
+struct D5ImportReq {
+    bundle_b64: String,
+    /// Who is importing; everything imported becomes theirs alone.
+    actor: Option<String>,
+}
+
+/// Check one carried entry has the string fields the core graph needs, and
+/// that any other field it names is the type the core graph would read.
+fn d5_import_entry(kind: u8, payload: &[u8]) -> Option<Value> {
+    let value: Value = serde_json::from_slice(payload).ok()?;
+    let is_text = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+    };
+    let text_or_absent = |key: &str| value.get(key).is_none_or(Value::is_string);
+    let ok = match kind {
+        D4_KIND_CONTENT => {
+            is_text("object_id") && ["kind", "title", "body"].into_iter().all(text_or_absent)
+        }
+        D4_KIND_LINK => ["object_id", "verb", "source", "target"]
+            .into_iter()
+            .all(is_text),
+        _ => false,
+    };
+    ok.then_some(value)
+}
+
+/// Take a signed D4 `IDBUNDLE` v1 into the core graph as `actor`'s own.
+///
+/// The bundle is verified first, and every content and link entry is
+/// checked, before anything changes: a bad signature, a broken digest or one
+/// malformed entry imports nothing. Entries of other kinds are counted and
+/// left out. `KnowledgeState::import_d5_entries` says what is taken in and
+/// what is kept or left out.
+async fn api_d5_import(State(state): State<AppState>, Json(req): Json<D5ImportReq>) -> Response {
+    let Some(actor) = req
+        .actor
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+    else {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "actor_required" }),
+        );
+    };
+    let Ok(bytes) = BASE64_STD.decode(req.bundle_b64.as_bytes()) else {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "invalid_base64" }),
+        );
+    };
+    let verified = match verify_idbundle_v1(&bytes) {
+        Ok(verified) => verified,
+        Err(code) => {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": code }),
+            );
+        }
+    };
+    let mut objects = Vec::new();
+    let mut links = Vec::new();
+    let mut other_entries = 0usize;
+    for (kind, payload) in &verified.payloads {
+        if !matches!(*kind, D4_KIND_CONTENT | D4_KIND_LINK) {
+            other_entries += 1;
+            continue;
+        }
+        let Some(entry) = d5_import_entry(*kind, payload) else {
+            return json_nosniff(
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "entry_malformed" }),
+            );
+        };
+        if *kind == D4_KIND_CONTENT {
+            objects.push(entry);
+        } else {
+            links.push(entry);
+        }
+    }
+    let kn = &state.default_home.routes_state().knowledge;
+    let mut body = kn.import_d5_entries(actor, &objects, &links);
+    body["ok"] = json!(true);
+    body["bundle_uri"] = json!(verified.bundle_uri);
+    body["creator_identity"] = json!(verified.creator_identity);
+    body["other_entries"] = json!(other_entries);
+    json_nosniff(StatusCode::OK, body)
 }
 
 // =============================================================================

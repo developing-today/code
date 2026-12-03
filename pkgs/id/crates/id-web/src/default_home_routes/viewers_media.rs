@@ -1398,13 +1398,16 @@ async fn api_media_terminal_ladder_post(Json(req): Json<TerminalLadderInput>) ->
 // =============================================================================
 
 #[derive(Debug)]
-struct VerifiedBundle {
-    bundle_uri: String,
-    creator_identity: String,
+pub(super) struct VerifiedBundle {
+    pub(super) bundle_uri: String,
+    pub(super) creator_identity: String,
     renewal_note: Option<String>,
     imported_digests: Vec<String>,
     dangling_mentions: Vec<Value>,
     ignored_noncritical_tags: Vec<u8>,
+    /// Each carried object's entry kind and its verified bytes, in the
+    /// manifest's order.
+    pub(super) payloads: Vec<(u8, Vec<u8>)>,
 }
 
 struct BundleContentEntry {
@@ -1420,7 +1423,7 @@ fn push_tlv(buf: &mut Vec<u8>, tag: u8, val: &[u8]) {
     buf.extend_from_slice(val);
 }
 
-fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static str> {
+pub(super) fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static str> {
     if buf.len() < 14 {
         return Err("truncated_header");
     }
@@ -1669,6 +1672,10 @@ fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static str> {
 
     // Step 7: Non-fatal dangling mention scan on kind == 2 JSON entries
     let mut dangling_mentions = Vec::new();
+    let payloads: Vec<(u8, Vec<u8>)> = verified_payloads
+        .iter()
+        .map(|(entry, payload)| (entry.kind, payload.to_vec()))
+        .collect();
     for (entry, payload) in verified_payloads {
         if entry.kind == 2
             && let Ok(val) = serde_json::from_slice::<Value>(payload)
@@ -1697,17 +1704,18 @@ fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static str> {
         imported_digests,
         dangling_mentions,
         ignored_noncritical_tags,
+        payloads,
     })
 }
 
-struct PackedBundle {
-    bytes: Vec<u8>,
-    bundle_uri: String,
-    manifest_digest: String,
-    object_digests: Vec<String>,
+pub(super) struct PackedBundle {
+    pub(super) bytes: Vec<u8>,
+    pub(super) bundle_uri: String,
+    pub(super) manifest_digest: String,
+    pub(super) object_digests: Vec<String>,
 }
 
-fn pack_idbundle_v1(
+pub(super) fn pack_idbundle_v1(
     signing_key: &SigningKey,
     creator_identity: &str,
     created_at: u64,

@@ -28,6 +28,15 @@
 //! - `session_fanout` — one committed chat event delivered to K session
 //!   subscribers through the actor's broadcast channel: spawn a world,
 //!   subscribe K receivers, publish, drain all K.
+//! - `journal_replay_long` — cliff 3 of the six-cliff programme (#18847):
+//!   journal validation and replay at long history. The fixture journal
+//!   (header + issuance + N committed input events) is built ahead of the
+//!   timed phases; restore and replay are timed separately, restore is
+//!   also timed over 1% / 10% journal prefixes (the tail-length axis a
+//!   checkpoint cadence decides), and one `profile journal_replay_long`
+//!   line records the phases, the counting-guest total, and the replay
+//!   digest oracle (`hash_equal`). Sizes are parameterizable via
+//!   `ID_BENCH_REPLAY_ENTRIES` (default 1,000,000; `--quick` runs 2,000).
 //! - `hot_world_sustained` — cliff 1 of the six-cliff programme (#18847):
 //!   one hot world with N subscribed members under a sustained chat
 //!   input stream at a stated rate for a stated duration. Inputs rotate
@@ -177,8 +186,10 @@
 //! disabled (#18619). Its `ssh-exec` cell is `measured` in
 //! ssh-feature builds: the same hub is served by the world SSH server
 //! on a loopback port and dialled over an exec channel carrying the
-//! same frames (#18619). Relayed iroh remains #18619's open work. The
-//! legacy
+//! same frames (#18619). The `iroh` interface also carries a second
+//! configuration, `standard-relay-local`: the same session through an
+//! in-process local relay with IP transports cleared, so the path
+//! stays relayed (#18619). The legacy
 //! `bench` lines remain the compatibility view; the JSONL bundle is the
 //! source of truth for matrix consumers (#5897's comparator keys on the
 //! full matrix identity). The two async workloads (`many_worlds`,
@@ -1588,6 +1599,7 @@ fn report(name: &str, unit: &str, samples: Vec<f64>, cells: &mut Vec<MatrixCell>
 struct MatrixCell {
     workload_id: String,
     interface_id: String,
+    configuration_id: &'static str,
     status: &'static str,
     reason: Option<String>,
     unit: Option<String>,
@@ -1606,12 +1618,20 @@ const MATRIX_INTERFACES: [&str; 4] = ["in_process", "iroh", "websocket", "ssh-ex
 /// on each cell as provenance; `--quick` smoke sizes are not a scale.
 const MATRIX_CONFIGURATION: &str = "standard-default";
 
+/// A second configuration for the `iroh` interface: the same session
+/// carried through an in-process local relay, with IP transports
+/// cleared on both endpoints so the path cannot upgrade to direct
+/// (#18619). Kept apart from `standard-default` so consumers never
+/// compare a relayed round trip with a direct one.
+const RELAY_CONFIGURATION: &str = "standard-relay-local";
+
 fn record_matrix_cells(name: &str, unit: &str, samples: &[f64], cells: &mut Vec<MatrixCell>) {
     for interface in MATRIX_INTERFACES {
         if interface == "in_process" {
             cells.push(MatrixCell {
                 workload_id: name.to_owned(),
                 interface_id: interface.to_owned(),
+                configuration_id: MATRIX_CONFIGURATION,
                 status: "measured",
                 reason: None,
                 unit: Some(unit.to_owned()),
@@ -1621,6 +1641,7 @@ fn record_matrix_cells(name: &str, unit: &str, samples: &[f64], cells: &mut Vec<
             cells.push(MatrixCell {
                 workload_id: name.to_owned(),
                 interface_id: interface.to_owned(),
+                configuration_id: MATRIX_CONFIGURATION,
                 status: "unsupported",
                 reason: Some(format!(
                     "no {interface} transport adapter in the world_bench harness: \
@@ -1639,13 +1660,16 @@ fn record_matrix_cells(name: &str, unit: &str, samples: &[f64], cells: &mut Vec<
 /// #18619): the workload is defined over a real transport, so the
 /// `iroh` and `websocket` cells carry the measured samples and the
 /// other interfaces stay unsupported with named reasons — `in_process`
-/// is what the four loadgen workloads already measure. The
-/// `ssh-exec` cell is measured too in ssh-feature builds. Without the
+/// is what the four loadgen workloads already measure. The `iroh`
+/// interface gets a second cell under `standard-relay-local` for the
+/// relayed run. The `ssh-exec` cell is measured too in ssh-feature
+/// builds. Without the
 /// `web` (or `ssh`) feature the bench cannot serve that carrier, so its
 /// cell degrades to unsupported with that reason instead of failing
 /// the build (the bench target declares no required-features).
 fn record_roundtrip_cells(
     iroh_samples: Vec<f64>,
+    iroh_relay_samples: Vec<f64>,
     ws_samples: Option<Vec<f64>>,
     ssh_samples: Option<Vec<f64>>,
     cells: &mut Vec<MatrixCell>,
@@ -1653,6 +1677,7 @@ fn record_roundtrip_cells(
     let unsupported = |interface: &str, reason: String| MatrixCell {
         workload_id: "session_roundtrip".to_owned(),
         interface_id: interface.to_owned(),
+        configuration_id: MATRIX_CONFIGURATION,
         status: "unsupported",
         reason: Some(reason),
         unit: None,
@@ -1667,15 +1692,26 @@ fn record_roundtrip_cells(
     cells.push(MatrixCell {
         workload_id: "session_roundtrip".to_owned(),
         interface_id: "iroh".to_owned(),
+        configuration_id: MATRIX_CONFIGURATION,
         status: "measured",
         reason: None,
         unit: Some("us_per_roundtrip".to_owned()),
         samples: iroh_samples,
     });
+    cells.push(MatrixCell {
+        workload_id: "session_roundtrip".to_owned(),
+        interface_id: "iroh".to_owned(),
+        configuration_id: RELAY_CONFIGURATION,
+        status: "measured",
+        reason: None,
+        unit: Some("us_per_roundtrip".to_owned()),
+        samples: iroh_relay_samples,
+    });
     match ws_samples {
         Some(samples) => cells.push(MatrixCell {
             workload_id: "session_roundtrip".to_owned(),
             interface_id: "websocket".to_owned(),
+            configuration_id: MATRIX_CONFIGURATION,
             status: "measured",
             reason: None,
             unit: Some("us_per_roundtrip".to_owned()),
@@ -1692,6 +1728,7 @@ fn record_roundtrip_cells(
         Some(samples) => cells.push(MatrixCell {
             workload_id: "session_roundtrip".to_owned(),
             interface_id: "ssh-exec".to_owned(),
+            configuration_id: MATRIX_CONFIGURATION,
             status: "measured",
             reason: None,
             unit: Some("us_per_roundtrip".to_owned()),
@@ -1717,13 +1754,24 @@ fn record_roundtrip_cells(
 /// chat's own event frame. The sample is the full carrier round trip:
 /// QUIC stream out, session driver, world journal + broadcast, QUIC
 /// stream back. Join→snapshot latency is printed as a bench line.
-/// Relayed iroh (through a local relay) is not measured here.
-async fn bench_session_roundtrip_iroh(root: &Path, rounds: u64, reps: usize) -> Result<Vec<f64>> {
+///
+/// With `relayed` set, the same session goes through an in-process
+/// local relay (iroh's `run_relay_server`) instead: both endpoints
+/// use that relay alone and have their IP transports cleared, so the
+/// connection cannot upgrade to a direct path, and the client dials
+/// the host by its relay address. That run is the `iroh` interface's
+/// `standard-relay-local` configuration.
+async fn bench_session_roundtrip_iroh(
+    root: &Path,
+    rounds: u64,
+    reps: usize,
+    relayed: bool,
+) -> Result<Vec<f64>> {
     use id::world::WorldScopes;
     use id::world_net::{WORLD_ALPN, WorldClient, WorldProtocol};
     use iroh::endpoint::{RelayMode, presets};
     use iroh::protocol::Router;
-    use iroh::{Endpoint, EndpointAddr, TransportAddr};
+    use iroh::{Endpoint, EndpointAddr, RelayMap, TransportAddr};
 
     async fn loopback_endpoint() -> Result<Endpoint> {
         Endpoint::builder(presets::Minimal)
@@ -1731,6 +1779,16 @@ async fn bench_session_roundtrip_iroh(root: &Path, rounds: u64, reps: usize) -> 
             .bind()
             .await
             .context("bind a loopback iroh endpoint")
+    }
+
+    async fn relay_only_endpoint(relays: &RelayMap) -> Result<Endpoint> {
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Custom(relays.clone()))
+            .ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify())
+            .clear_ip_transports()
+            .bind()
+            .await
+            .context("bind a relay-only iroh endpoint")
     }
 
     /// Read frames until one of `kind` arrives whose text contains
@@ -1765,22 +1823,46 @@ async fn bench_session_roundtrip_iroh(root: &Path, rounds: u64, reps: usize) -> 
     );
     let lobby = hub.open_default().await?;
 
-    let host = loopback_endpoint().await?;
+    // The relay server lives until the end of the run; dropping the
+    // guard stops it.
+    let relay = if relayed {
+        Some(
+            iroh::test_utils::run_relay_server()
+                .await
+                .context("start the local relay")?,
+        )
+    } else {
+        None
+    };
+    let host = match &relay {
+        Some((relays, _, _)) => relay_only_endpoint(relays).await?,
+        None => loopback_endpoint().await?,
+    };
     let router = Router::builder(host.clone())
         .accept(WORLD_ALPN, WorldProtocol::new(hub))
         .spawn();
-    let addr = EndpointAddr::from_parts(
-        host.id(),
-        host.bound_sockets().iter().map(|socket| {
-            let ip = if socket.ip().is_unspecified() {
-                std::net::Ipv4Addr::LOCALHOST.into()
-            } else {
-                socket.ip()
-            };
-            TransportAddr::Ip(std::net::SocketAddr::new(ip, socket.port()))
-        }),
-    );
-    let client_endpoint = loopback_endpoint().await?;
+    let (addr, client_endpoint) = match &relay {
+        Some((relays, _, _)) => {
+            tokio::time::timeout(Duration::from_secs(30), host.online())
+                .await
+                .context("the host found no home relay within 30 s")?;
+            (host.addr(), relay_only_endpoint(relays).await?)
+        }
+        None => (
+            EndpointAddr::from_parts(
+                host.id(),
+                host.bound_sockets().iter().map(|socket| {
+                    let ip = if socket.ip().is_unspecified() {
+                        std::net::Ipv4Addr::LOCALHOST.into()
+                    } else {
+                        socket.ip()
+                    };
+                    TransportAddr::Ip(std::net::SocketAddr::new(ip, socket.port()))
+                }),
+            ),
+            loopback_endpoint().await?,
+        ),
+    };
 
     let mut samples = Vec::new();
     for rep in 0..reps {
@@ -1800,8 +1882,13 @@ async fn bench_session_roundtrip_iroh(root: &Path, rounds: u64, reps: usize) -> 
             .await?;
         await_frame(&mut client, "snapshot", "").await?;
         if rep == 0 {
+            let line = if relayed {
+                "session_roundtrip_join_iroh_relay"
+            } else {
+                "session_roundtrip_join_iroh"
+            };
             println!(
-                "bench session_roundtrip_join_iroh unit=us_per_join median={:.3}",
+                "bench {line} unit=us_per_join median={:.3}",
                 join_start.elapsed().as_micros() as f64
             );
         }
@@ -1818,6 +1905,7 @@ async fn bench_session_roundtrip_iroh(root: &Path, rounds: u64, reps: usize) -> 
     client_endpoint.close().await;
     router.shutdown().await?;
     host.close().await;
+    drop(relay);
     Ok(samples)
 }
 
@@ -2121,7 +2209,7 @@ fn write_results_jsonl(cells: &[MatrixCell], quick: bool) -> Result<()> {
             json_escape(&run_id),
             json_escape(&cell.workload_id),
             json_escape(&cell.interface_id),
-            MATRIX_CONFIGURATION,
+            cell.configuration_id,
             scale,
             cell.status,
         );
@@ -2174,7 +2262,7 @@ mod load_workloads;
 
 use load_workloads::{
     bench_compaction, bench_fanout, bench_guest_replay, bench_hot_world_sustained,
-    bench_journal_append,
+    bench_journal_append, bench_journal_replay_long,
 };
 
 fn main() -> Result<()> {
@@ -2195,10 +2283,11 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 14] = [
+    const BENCHMARKS: [&str; 15] = [
         "journal_append_fsync",
         "checkpoint_compaction",
         "guest_replay",
+        "journal_replay_long",
         "session_fanout",
         "hot_world_sustained",
         "session_roundtrip",
@@ -2249,6 +2338,9 @@ fn main() -> Result<()> {
             &mut cells,
         );
     }
+    if run("journal_replay_long") {
+        bench_journal_replay_long(quick)?;
+    }
     if run("session_fanout") {
         report(
             "session_fanout",
@@ -2269,12 +2361,30 @@ fn main() -> Result<()> {
             &dir.join("roundtrip-iroh"),
             rounds,
             reps,
+            false,
         ))?;
         let med = median(iroh_samples.clone());
         let min = iroh_samples.iter().copied().fold(f64::INFINITY, f64::min);
         println!(
             "bench session_roundtrip_iroh unit=us_per_roundtrip median={med:.3} min={min:.3} reps={}",
             iroh_samples.len()
+        );
+        // The same session through an in-process local relay, IP
+        // transports cleared (#18619): its own matrix configuration.
+        let iroh_relay_samples = runtime.block_on(bench_session_roundtrip_iroh(
+            &dir.join("roundtrip-iroh-relay"),
+            rounds,
+            reps,
+            true,
+        ))?;
+        let med = median(iroh_relay_samples.clone());
+        let min = iroh_relay_samples
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        println!(
+            "bench session_roundtrip_iroh_relay unit=us_per_roundtrip median={med:.3} min={min:.3} reps={}",
+            iroh_relay_samples.len()
         );
         // The WebSocket transport adapter (#18726): measured only in
         // a web-feature build; otherwise the cell records why not.
@@ -2314,7 +2424,13 @@ fn main() -> Result<()> {
         };
         #[cfg(not(feature = "ssh"))]
         let ssh_samples = None;
-        record_roundtrip_cells(iroh_samples, ws_samples, ssh_samples, &mut cells);
+        record_roundtrip_cells(
+            iroh_samples,
+            iroh_relay_samples,
+            ws_samples,
+            ssh_samples,
+            &mut cells,
+        );
     }
     if run("many_worlds") {
         let worker_threads = std::thread::available_parallelism().map_or(1, usize::from);

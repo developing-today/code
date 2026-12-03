@@ -9,6 +9,8 @@
 //! - `51` / `59` for not-found and bad-request errors
 //! - `60` for client-certificate-required routes.
 
+pub mod curator;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::net::SocketAddr;
