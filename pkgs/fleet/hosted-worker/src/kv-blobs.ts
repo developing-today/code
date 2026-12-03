@@ -475,6 +475,15 @@ export async function handleKvBlobPurge(req: Request, ctx: CallerContext, deps: 
 // own private scope), then the key's live head must hold a published
 // KvBlobRefV1 whose object is in the bucket. Only then is a five-minute
 // capability minted, scoped to that one object and the read operation:
+//
+// An archive restore (#18773) names the archive row instead of a live
+// head — {archive: true, owner, registry?, namespace, scope, key,
+// digest, bytes_len, jurisdiction, tier} — and the mint runs the same
+// proof against the row: the caller must be the row's owner (a service
+// caller is trusted, as elsewhere at this door), the scope rule is the
+// same, and a kv_archive row must hold exactly the named reference
+// under that owner, scope and registry. A digest that names no such
+// row mints nothing.
 // an HMAC-SHA256 under the Worker's KV_BLOB_CAPABILITY_KEY over every
 // field it names. Then
 //
@@ -621,11 +630,86 @@ export async function handleKvBlobCapability(req: Request, ctx: CallerContext, d
   }
   await ensureKvMigrated(primary);
   await checkKvScopes(primary, [{ scope, registry, namespace }]);
+  // An archive restore names the archive row instead of a live head
+  // (#18773): the capability is minted from that row, for its owner.
+  if (body.archive === true) {
+    const reference = await archiveReference(primary, body, ctx, { scope, registry, namespace, key });
+    return mintCapability(secret, bucket, reference);
+  }
   const head = await liveHeadText(primary, { scope, registry, namespace, key });
   const reference = head === null ? null : decodeKvBlobRef(head);
   if (!reference) {
     throw new FailClosed(404, "no_live_reference", "the key's live value is not a blob reference");
   }
+  return mintCapability(secret, bucket, reference);
+}
+
+/** The archive row's reference for an archive capability request, or a
+ * refusal. The request names the row — owner, scope, registry,
+ * namespace, key — and the exact reference it must hold: a caller who
+ * is not the row's owner is refused, and a digest that names no row
+ * (or a different row's reference) mints nothing. Holding a digest is
+ * never enough on its own. */
+async function archiveReference(
+  primary: NonNullable<AuthDeps["kvPrimary"]>,
+  body: Record<string, unknown>,
+  ctx: CallerContext,
+  address: { scope: string; registry: string; namespace: string; key: string },
+): Promise<{ digest: string; bytesLen: number; jurisdiction: string; tier: string; locator: string }> {
+  const field = (name: string): string => {
+    const value = body[name];
+    if (typeof value !== "string" || value === "") refused("kv_blob_malformed", `missing ${name}`);
+    return value;
+  };
+  const owner = field("owner");
+  const digest = field("digest");
+  const jurisdiction = field("jurisdiction");
+  const tier = field("tier");
+  const bytesLen = typeof body.bytes_len === "number" ? body.bytes_len : Number(field("bytes_len"));
+  if (!DIGEST.test(digest) || !LABEL.test(jurisdiction) || !LABEL.test(tier) || !Number.isSafeInteger(bytesLen) || bytesLen < 0) {
+    refused("kv_blob_malformed", "the archive reference is malformed");
+  }
+  if (ctx.kind !== "service" && owner !== ctx.bindingId) {
+    throw new FailClosed(403, "kv_identity_refused", "the archive row's owner is not the caller");
+  }
+  const read = KV_CATALOG.statements.find((s) => s.name === "archive.blob_read");
+  if (!read) throw new FailClosed(500, "kv_catalog_incomplete", "the catalogue has no archive.blob_read");
+  const [rows] = await runKvTransaction(primary, [
+    {
+      sql: read.sql,
+      args: [
+        { type: "text", value: owner },
+        { type: "text", value: address.scope },
+        { type: "text", value: address.registry },
+        { type: "text", value: address.namespace },
+        { type: "text", value: address.key },
+      ],
+    },
+  ]);
+  const row = rows?.[0];
+  const cell = (index: number): string => {
+    const value = row?.[index] as { value?: string } | undefined;
+    return typeof value?.value === "string" ? value.value : "";
+  };
+  if (
+    !row ||
+    cell(0) !== digest ||
+    Number(cell(1)) !== bytesLen ||
+    cell(2) !== jurisdiction ||
+    cell(3) !== tier
+  ) {
+    throw new FailClosed(404, "no_archive_reference", "no archive row holds this reference for its owner");
+  }
+  return { digest, bytesLen, jurisdiction, tier, locator: cell(4) };
+}
+
+/** Mints the five-minute, one-object read capability for `reference`
+ * and answers with its read URL, once the object is published. */
+async function mintCapability(
+  secret: string,
+  bucket: NonNullable<AuthDeps["kvBlobs"]>,
+  reference: { digest: string; bytesLen: number; jurisdiction: string; tier: string },
+): Promise<Response> {
   if (!(await bucket.head(publishedKey(reference.jurisdiction, reference.tier, reference.digest)))) {
     throw new FailClosed(404, "kv_blob_not_found", "the referenced blob is not published");
   }

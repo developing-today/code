@@ -41,10 +41,18 @@ pub const CHECKPOINT_TARGET_MS: i64 = 15 * 60 * 1000;
 /// could not upload it (no upload door, or no blob placement).
 pub const PROTECTION_UNAVAILABLE: &str = "protection_unavailable_needs_phase3";
 
-/// What restore reports for an archived blob reference: the bytes are
-/// published and rooted, and reading them back needs the read door to mint
-/// a capability from an archive reference (not built yet).
+/// What restore reports for an archived blob reference it did not read:
+/// the bytes are published and rooted, and reading them back needs the
+/// read door to mint a capability from the archive row (#18773) — with
+/// no reader, or a reader the environment does not configure, the key
+/// stays pending.
 pub const BLOB_RESTORE_PENDING: &str = "archive_blob_restore_needs_read_door";
+
+/// What restore reports for an archived blob reference the door or the
+/// bytes refused: the capability was not minted for this row's owner,
+/// or the streamed bytes failed the reference's length/digest check.
+/// The value is not adopted.
+pub const BLOB_RESTORE_REFUSED: &str = "archive_blob_restore_refused";
 
 /// Version 8 records each partition's last successful checkpoint.
 pub(crate) fn migrate_to_v8(tx: &rusqlite::Transaction<'_>) -> Result<(), KvError> {
@@ -126,13 +134,24 @@ pub struct ArchivedKey {
     pub state: ArchivedState,
 }
 
+/// An archived blob reference with the row's own addressing: the scope
+/// and registry the value was uploaded under (#18773). The read door
+/// mints a capability for the reference only from this row, for its
+/// owner — never from the digest alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchivedBlob {
+    pub reference: KvBlobRefV1,
+    pub scope_id: String,
+    pub registry_id: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArchivedState {
     Live(Vec<u8>),
     Tombstone,
     /// Over the effective threshold, or a working file: uploaded to the
     /// blob door and archived as this published reference.
-    Blob(KvBlobRefV1),
+    Blob(ArchivedBlob),
     /// Over the effective threshold, or a working file, with no upload door
     /// or blob placement: no bytes were uploaded.
     Unprotected,
@@ -225,10 +244,21 @@ pub(crate) const CHECKPOINT_READ: &str = "SELECT checkpoint_at_ms FROM kv_archiv
                   WHERE owner_user_id = ?1 AND context_id = ?2 AND partition_id = ?3";
 
 pub(crate) const ARCHIVE_READ: &str = "SELECT namespace, key, version, state, value,
-                      blob_jurisdiction, blob_tier, blob_content_id, blob_bytes_len, blob_locator
+                      blob_jurisdiction, blob_tier, blob_content_id, blob_bytes_len, blob_locator,
+                      blob_scope_id, blob_registry_id
                   FROM kv_archive
                   WHERE owner_user_id = ?1 AND context_id = ?2 AND partition_id = ?3
                   ORDER BY namespace, key";
+
+/// One archived blob reference, looked up by the row that holds it: the
+/// read door mints an archive capability only when a row matches the
+/// owner, the scope and registry the value was uploaded under, and the
+/// namespace and key — holding the digest alone names no row.
+pub(crate) const ARCHIVE_BLOB_READ: &str = "SELECT blob_content_id, blob_bytes_len,
+                      blob_jurisdiction, blob_tier, blob_locator
+                  FROM kv_archive
+                  WHERE owner_user_id = ?1 AND blob_scope_id = ?2 AND blob_registry_id = ?3
+                      AND namespace = ?4 AND key = ?5 AND state = 'blob'";
 
 struct Dirty {
     namespace: String,
@@ -346,16 +376,21 @@ pub fn checkpoint_with_blobs(
         } else if dirty.working.is_some() || dirty.value.len() as u64 > threshold {
             match (blobs, &definition) {
                 (Some(plane), Some(definition)) => match definition.placement.as_ref() {
-                    Some(placement) => ArchivedState::Blob(upload_value(
-                        store,
-                        identity,
-                        plane,
-                        definition,
-                        placement,
-                        &dirty.namespace,
-                        dirty.value,
-                        dirty.working.as_ref(),
-                    )?),
+                    Some(placement) => ArchivedState::Blob(ArchivedBlob {
+                        reference: upload_value(
+                            store,
+                            identity,
+                            plane,
+                            definition,
+                            placement,
+                            &dirty.namespace,
+                            dirty.value,
+                            dirty.working.as_ref(),
+                        )?,
+                        scope_id: definition
+                            .scope_for(identity.owner_user_id, identity.context_id),
+                        registry_id: definition.registry_id.clone(),
+                    }),
                     None => ArchivedState::Unprotected,
                 },
                 _ => ArchivedState::Unprotected,
@@ -370,18 +405,18 @@ pub fn checkpoint_with_blobs(
             Value::Integer(signed(dirty.version)),
         ]);
         let sql = match (&state, &definition) {
-            (ArchivedState::Blob(reference), Some(definition)) => {
+            (ArchivedState::Blob(blob), Some(_)) => {
                 args.extend([
                     Value::Text(incarnation.clone()),
                     Value::Integer(dirty.outbox_id),
                     Value::Integer(now_ms),
-                    Value::Text(definition.scope_for(identity.owner_user_id, identity.context_id)),
-                    Value::Text(definition.registry_id.clone()),
-                    Value::Text(reference.partition.jurisdiction.clone()),
-                    Value::Text(reference.partition.tier.clone()),
-                    Value::Text(reference.digest.clone()),
-                    Value::Integer(signed(reference.bytes_len)),
-                    Value::Text(reference.locator.clone()),
+                    Value::Text(blob.scope_id.clone()),
+                    Value::Text(blob.registry_id.clone()),
+                    Value::Text(blob.reference.partition.jurisdiction.clone()),
+                    Value::Text(blob.reference.partition.tier.clone()),
+                    Value::Text(blob.reference.digest.clone()),
+                    Value::Integer(signed(blob.reference.bytes_len)),
+                    Value::Text(blob.reference.locator.clone()),
                 ]);
                 ARCHIVE_BLOB_INSERT
             }
@@ -531,7 +566,7 @@ pub fn fetch(
     };
     let mut keys = Vec::new();
     for mut row in results.next().map(|rows| rows.rows).unwrap_or_default() {
-        if row.len() < 10 {
+        if row.len() < 12 {
             return Err(CentralError::Store(
                 "archive row has too few columns".into(),
             ));
@@ -540,11 +575,18 @@ pub fn fetch(
         let state = match row[3].as_str() {
             Some("live") => ArchivedState::Live(value.into_bytes().unwrap_or_default()),
             Some("tombstone") => ArchivedState::Tombstone,
-            Some("blob") => ArchivedState::Blob(KvBlobRefV1 {
-                digest: central::string(&row[7]),
-                bytes_len: central::unsigned(&row[8]),
-                partition: Partition::new(&central::string(&row[5]), &central::string(&row[6])),
-                locator: central::string(&row[9]),
+            Some("blob") => ArchivedState::Blob(ArchivedBlob {
+                reference: KvBlobRefV1 {
+                    digest: central::string(&row[7]),
+                    bytes_len: central::unsigned(&row[8]),
+                    partition: Partition::new(
+                        &central::string(&row[5]),
+                        &central::string(&row[6]),
+                    ),
+                    locator: central::string(&row[9]),
+                },
+                scope_id: central::string(&row[10]),
+                registry_id: central::string(&row[11]),
             }),
             _ => ArchivedState::Unprotected,
         };
@@ -568,18 +610,40 @@ pub struct Restored {
     /// The archive holds no bytes for these (`protection_unavailable_needs_phase3`).
     pub unprotected: Vec<(String, String)>,
     /// The archive holds a published, rooted blob reference for these; this
-    /// restore does not read it back yet (`archive_blob_restore_needs_read_door`).
+    /// restore did not read it back (`archive_blob_restore_needs_read_door`).
     pub blob_pending: Vec<(String, String)>,
+    /// The door refused a capability for these, or the bytes it streamed
+    /// failed verification against the reference; nothing was adopted
+    /// (`archive_blob_restore_refused`).
+    pub blob_refused: Vec<(String, String)>,
     /// When the restored checkpoint was taken.
     pub checkpoint_at_ms: i64,
 }
 
-/// Restores `identity`'s archived checkpoint into `store`. Refuses with
-/// `archive_not_found` when the partition has none.
+/// Restores `identity`'s archived checkpoint into `store`, without a
+/// blob reader: archived blob references are reported pending. Refuses
+/// with `archive_not_found` when the partition has none.
 pub fn restore(
     store: &LocalStore,
     identity: &Identity<'_>,
     primary: &dyn Pipeline,
+) -> Result<Restored, ArchiveError> {
+    restore_with_blobs(store, identity, primary, None)
+}
+
+/// Restores `identity`'s archived checkpoint into `store`. With a blob
+/// reader (#18773), each archived blob reference is read back through
+/// the door — a capability minted from the archive row, for its owner —
+/// and the streamed bytes are verified against the reference before
+/// they are adopted as a new local write through
+/// [`LocalStore::set_reader`], so a large value becomes a working file,
+/// not an inline row. A refusal (no capability for this owner, or bytes
+/// that fail verification) adopts nothing and is reported per key.
+pub fn restore_with_blobs(
+    store: &LocalStore,
+    identity: &Identity<'_>,
+    primary: &dyn Pipeline,
+    blobs: Option<&dyn crate::blob_read::ArchiveBlobReader>,
 ) -> Result<Restored, ArchiveError> {
     let Some(checkpoint) = fetch(primary, identity)? else {
         return Err(ArchiveError::Malformed("archive_not_found"));
@@ -605,15 +669,73 @@ pub fn restore(
             ArchivedState::Tombstone => {
                 store.delete(identity, &archived.namespace, &archived.key)?;
             }
-            ArchivedState::Blob(_) => {
-                restored.blob_pending.push(pair);
-                continue;
+            ArchivedState::Blob(blob) => {
+                let Some(reader) = blobs else {
+                    restored.blob_pending.push(pair);
+                    continue;
+                };
+                match read_archived_blob(store, identity, &archived, &blob, reader)? {
+                    BlobAdoption::Adopted => {}
+                    BlobAdoption::Pending => {
+                        restored.blob_pending.push(pair);
+                        continue;
+                    }
+                    BlobAdoption::Refused => {
+                        restored.blob_refused.push(pair);
+                        continue;
+                    }
+                }
             }
             ArchivedState::Unprotected => unreachable!("handled above"),
         }
         restored.adopted.push(pair);
     }
     Ok(restored)
+}
+
+enum BlobAdoption {
+    Adopted,
+    /// The reader is not configured in this environment: the key stays
+    /// pending, exactly as a restore with no reader reports it.
+    Pending,
+    /// The door refused, or the bytes failed verification.
+    Refused,
+}
+
+/// Reads one archived blob reference back through the door and adopts
+/// it. Verification completes before anything is written: the bytes are
+/// checked against the reference's length and digest by
+/// [`crate::blob::verify_copy`], and only then adopted.
+fn read_archived_blob(
+    store: &LocalStore,
+    identity: &Identity<'_>,
+    archived: &ArchivedKey,
+    blob: &ArchivedBlob,
+    reader: &dyn crate::blob_read::ArchiveBlobReader,
+) -> Result<BlobAdoption, ArchiveError> {
+    let mut stream = match reader.open_archive(
+        identity.owner_user_id,
+        &blob.scope_id,
+        &blob.registry_id,
+        &archived.namespace,
+        &archived.key,
+        &blob.reference,
+    ) {
+        Ok(stream) => stream,
+        Err(CentralError::NotConfigured(_)) => return Ok(BlobAdoption::Pending),
+        Err(_) => return Ok(BlobAdoption::Refused),
+    };
+    let mut bytes = Vec::new();
+    if crate::blob::verify_copy(&blob.reference, &mut *stream, &mut bytes).is_err() {
+        return Ok(BlobAdoption::Refused);
+    }
+    store.set_reader(
+        identity,
+        &archived.namespace,
+        &archived.key,
+        &mut std::io::Cursor::new(bytes),
+    )?;
+    Ok(BlobAdoption::Adopted)
 }
 
 fn has_history(
@@ -871,12 +993,14 @@ mod tests {
             .iter()
             .find(|key| key.namespace == "placed" && key.key == "big")
             .unwrap();
-        let ArchivedState::Blob(reference) = &big.state else {
+        let ArchivedState::Blob(blob) = &big.state else {
             panic!("expected a blob reference, got {:?}", big.state);
         };
-        assert_eq!(reference.digest, digest);
-        assert_eq!(reference.bytes_len, 9);
-        assert_eq!(reference.partition, eu());
+        assert_eq!(blob.reference.digest, digest);
+        assert_eq!(blob.reference.bytes_len, 9);
+        assert_eq!(blob.reference.partition, eu());
+        assert_eq!(blob.scope_id, "fleet-placed");
+        assert_eq!(blob.registry_id, central::REGISTRY_ID);
 
         // The archive reference is a GC root: nothing is marked or deleted.
         let roots = crate::blob_central::roots(&primary, &eu()).unwrap();
@@ -902,6 +1026,131 @@ mod tests {
         assert!(!roots.content_ids.contains(&digest));
         let pass = crate::blob_central::gc_pass(&primary, &eu(), 40, 0).unwrap();
         assert_eq!(pass.deleted.len(), 1);
+    }
+
+    /// The archive read door, as restore meets it: serves the bytes it
+    /// was given, or refuses, or is not configured. It checks that
+    /// restore names the row — owner, scope and registry — and the
+    /// reference the row holds.
+    struct ArchiveDoor {
+        bytes: Vec<u8>,
+        mode: ArchiveDoorMode,
+    }
+
+    enum ArchiveDoorMode {
+        Serve,
+        Refuse,
+        Unconfigured,
+    }
+
+    impl crate::blob_read::ArchiveBlobReader for ArchiveDoor {
+        fn open_archive(
+            &self,
+            owner_user_id: &str,
+            scope_id: &str,
+            registry_id: &str,
+            namespace: &str,
+            key: &str,
+            reference: &KvBlobRefV1,
+        ) -> central::Result<Box<dyn std::io::Read>> {
+            assert_eq!(owner_user_id, "user-1");
+            assert_eq!(scope_id, "fleet-placed");
+            assert_eq!(registry_id, central::REGISTRY_ID);
+            assert_eq!((namespace, key), ("placed", "big"));
+            assert_eq!(
+                reference.digest,
+                blake3::hash(b"too large").to_hex().to_string()
+            );
+            match self.mode {
+                ArchiveDoorMode::Serve => {
+                    Ok(Box::new(std::io::Cursor::new(self.bytes.clone())))
+                }
+                ArchiveDoorMode::Refuse => Err(CentralError::Store("door refused".into())),
+                ArchiveDoorMode::Unconfigured => {
+                    Err(CentralError::NotConfigured("no door".into()))
+                }
+            }
+        }
+    }
+
+    fn placed_checkpoint() -> (SqlitePrimary, LocalStore) {
+        let primary = placed_primary();
+        let door = Door {
+            primary: &primary,
+            skip_publish: false,
+        };
+        let plane = BlobPlane { uploader: &door };
+        let store = LocalStore::in_memory().unwrap();
+        pull_namespaces(&store, &primary).unwrap();
+        store.set(&me(), "placed", "big", b"too large").unwrap();
+        store.set(&me(), "placed", "tiny", b"ok").unwrap();
+        checkpoint_with_blobs(&store, &me(), &primary, Some(&plane), 10).unwrap();
+        (primary, store)
+    }
+
+    #[test]
+    fn central_archive_restore_reads_blob_back_through_the_door() {
+        let (primary, _lost) = placed_checkpoint();
+        let fresh = LocalStore::in_memory().unwrap();
+        let door = ArchiveDoor {
+            bytes: b"too large".to_vec(),
+            mode: ArchiveDoorMode::Serve,
+        };
+        let restored = restore_with_blobs(&fresh, &me(), &primary, Some(&door)).unwrap();
+        assert!(restored.blob_pending.is_empty());
+        assert!(restored.blob_refused.is_empty());
+        assert_eq!(restored.adopted.len(), 2);
+        assert_eq!(
+            fresh.get(&me(), "placed", "big").unwrap(),
+            Some(b"too large".to_vec())
+        );
+        assert_eq!(
+            fresh.get(&me(), "placed", "tiny").unwrap(),
+            Some(b"ok".to_vec())
+        );
+    }
+
+    #[test]
+    fn central_archive_restore_refuses_bad_bytes_and_a_refusing_door() {
+        let (primary, _lost) = placed_checkpoint();
+        // Bytes that fail the reference's digest: refused, not adopted.
+        let fresh = LocalStore::in_memory().unwrap();
+        let liar = ArchiveDoor {
+            bytes: b"too large!".to_vec(),
+            mode: ArchiveDoorMode::Serve,
+        };
+        let restored = restore_with_blobs(&fresh, &me(), &primary, Some(&liar)).unwrap();
+        assert_eq!(
+            restored.blob_refused,
+            [("placed".to_string(), "big".to_string())]
+        );
+        assert_eq!(fresh.get(&me(), "placed", "big").unwrap(), None);
+        // A door that refuses the capability: refused, not adopted.
+        let fresh = LocalStore::in_memory().unwrap();
+        let refusing = ArchiveDoor {
+            bytes: Vec::new(),
+            mode: ArchiveDoorMode::Refuse,
+        };
+        let restored = restore_with_blobs(&fresh, &me(), &primary, Some(&refusing)).unwrap();
+        assert_eq!(
+            restored.blob_refused,
+            [("placed".to_string(), "big".to_string())]
+        );
+        assert_eq!(fresh.get(&me(), "placed", "big").unwrap(), None);
+        // A door the environment does not configure: the key stays
+        // pending, exactly as with no reader at all.
+        let fresh = LocalStore::in_memory().unwrap();
+        let unconfigured = ArchiveDoor {
+            bytes: Vec::new(),
+            mode: ArchiveDoorMode::Unconfigured,
+        };
+        let restored =
+            restore_with_blobs(&fresh, &me(), &primary, Some(&unconfigured)).unwrap();
+        assert_eq!(
+            restored.blob_pending,
+            [("placed".to_string(), "big".to_string())]
+        );
+        assert!(restored.blob_refused.is_empty());
     }
 
     #[test]

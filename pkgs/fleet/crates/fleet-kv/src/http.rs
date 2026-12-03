@@ -193,15 +193,15 @@ impl HttpBlobReader {
     }
 }
 
-impl BlobReader for HttpBlobReader {
-    fn open(&self, address: &Address, reference: &KvBlobRefV1) -> Result<Box<dyn std::io::Read>> {
-        let body = json!({
-            "registry": address.registry_id,
-            "namespace": address.namespace,
-            "scope": address.scope_id,
-            "key": address.key,
-        })
-        .to_string();
+impl HttpBlobReader {
+    /// Mints a capability with `body` at the door and opens the read it
+    /// names. The capability must name exactly `reference`; only the
+    /// read query travels, to this endpoint and no other host.
+    fn read_with_capability(
+        &self,
+        body: String,
+        reference: &KvBlobRefV1,
+    ) -> Result<Box<dyn std::io::Read>> {
         let mut response = self
             .agent
             .post(&format!("{}/blobs/capability", self.url))
@@ -246,6 +246,49 @@ impl BlobReader for HttpBlobReader {
     }
 }
 
+impl BlobReader for HttpBlobReader {
+    fn open(&self, address: &Address, reference: &KvBlobRefV1) -> Result<Box<dyn std::io::Read>> {
+        let body = json!({
+            "registry": address.registry_id,
+            "namespace": address.namespace,
+            "scope": address.scope_id,
+            "key": address.key,
+        })
+        .to_string();
+        self.read_with_capability(body, reference)
+    }
+}
+
+impl crate::blob_read::ArchiveBlobReader for HttpBlobReader {
+    fn open_archive(
+        &self,
+        owner_user_id: &str,
+        scope_id: &str,
+        registry_id: &str,
+        namespace: &str,
+        key: &str,
+        reference: &KvBlobRefV1,
+    ) -> Result<Box<dyn std::io::Read>> {
+        // The archive capability names the row, not a live head: the
+        // door mints it only for the row's owner, under the row's scope
+        // and registry, when the row holds exactly this reference.
+        let body = json!({
+            "archive": true,
+            "owner": owner_user_id,
+            "registry": registry_id,
+            "namespace": namespace,
+            "scope": scope_id,
+            "key": key,
+            "digest": reference.digest,
+            "bytes_len": reference.bytes_len,
+            "jurisdiction": reference.partition.jurisdiction,
+            "tier": reference.partition.tier,
+        })
+        .to_string();
+        self.read_with_capability(body, reference)
+    }
+}
+
 /// [`HttpBlobReader`] as the environment configures it, opened only when a
 /// read meets a blob-backed value, so an inline read never needs the blob
 /// door.
@@ -260,6 +303,30 @@ impl BlobReader for EnvBlobReader {
                 ))
             })?
             .open(address, reference)
+    }
+}
+
+/// [`HttpBlobReader`]'s archive side as the environment configures it,
+/// opened only when a restore meets an archived blob reference.
+pub struct EnvArchiveBlobReader;
+
+impl crate::blob_read::ArchiveBlobReader for EnvArchiveBlobReader {
+    fn open_archive(
+        &self,
+        owner_user_id: &str,
+        scope_id: &str,
+        registry_id: &str,
+        namespace: &str,
+        key: &str,
+        reference: &KvBlobRefV1,
+    ) -> Result<Box<dyn std::io::Read>> {
+        HttpBlobReader::from_env()?
+            .ok_or_else(|| {
+                CentralError::NotConfigured(format!(
+                    "this value is a blob; set {URL_VAR} and {TOKEN_FILE_VAR} to read it"
+                ))
+            })?
+            .open_archive(owner_user_id, scope_id, registry_id, namespace, key, reference)
     }
 }
 

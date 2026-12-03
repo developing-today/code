@@ -83,6 +83,16 @@ const ARCHIVE_BLOB: Roles = Roles {
     writer: None,
 };
 
+/// The archive blob read (#18773): the row's owner first, then the scope
+/// and registry the value was uploaded under, and its namespace.
+const ARCHIVE_BLOB_READ: Roles = Roles {
+    scope: Some(2),
+    registry: Some(3),
+    namespace: Some(4),
+    owner: Some(1),
+    writer: None,
+};
+
 const NONE: Roles = Roles {
     scope: None,
     registry: None,
@@ -185,6 +195,12 @@ pub fn entries() -> Vec<Entry> {
             PARTITION,
         ),
         entry("archive.read", Read, archive::ARCHIVE_READ, PARTITION),
+        entry(
+            "archive.blob_read",
+            Read,
+            archive::ARCHIVE_BLOB_READ,
+            ARCHIVE_BLOB_READ,
+        ),
         entry(
             "blob.cas_receipt_insert",
             Write,

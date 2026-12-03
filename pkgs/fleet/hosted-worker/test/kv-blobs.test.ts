@@ -700,6 +700,76 @@ test("a person reads a blob in their own private scope", async () => {
   assert.deepEqual(new Uint8Array(await read.arrayBuffer()), bytes);
 });
 
+// --- reads: archive capability mint (#18773) ------------------------------
+
+function archiveRow(primary: SqlitePrimary, owner: string, answer: Answer): void {
+  primary.db
+    .prepare(
+      `INSERT INTO kv_archive (owner_user_id, context_id, partition_id, namespace, key, version,
+         state, value, host_incarnation, outbox_id, archived_at_ms,
+         blob_scope_id, blob_registry_id, blob_jurisdiction, blob_tier,
+         blob_content_id, blob_bytes_len, blob_locator)
+       VALUES (?, 'ctx-1', 'part-1', 'files', 'big', 1, 'blob', X'', 'host-1', 1, 0,
+         'shared:team', ?, 'eu', 'standard', ?, ?, ?)`,
+    )
+    .run(owner, REGISTRY, answer.digest, answer.bytes_len, answer.locator);
+}
+
+function archiveMintBody(owner: string, answer: Answer): Record<string, unknown> {
+  return {
+    archive: true,
+    owner,
+    registry: REGISTRY,
+    namespace: "files",
+    scope: "shared:team",
+    key: "big",
+    digest: answer.digest,
+    bytes_len: answer.bytes_len,
+    jurisdiction: "eu",
+    tier: "standard",
+  };
+}
+
+test("an archive capability is minted from the archive row, for its owner", async () => {
+  const bytes = pattern(5000);
+  const { primary, d, answer } = await uploadedAndHeaded(bytes);
+  archiveRow(primary, BINDING_A, answer);
+  // A service caller is trusted at this door, as elsewhere.
+  let res = await dispatch(capabilityReq(UPLOAD_TOKEN, archiveMintBody(BINDING_A, answer)), d);
+  assert.equal(res.status, 200, await res.clone().text());
+  const minted = (await res.json()) as Minted;
+  assert.equal(minted.digest, answer.digest);
+  const read = await dispatch(readReq(minted.read_url), d);
+  assert.equal(read.status, 200);
+  assert.deepEqual(new Uint8Array(await read.arrayBuffer()), bytes);
+  // The row's owner, calling as themselves, mints the same way.
+  const userA = await h.sign(h.rpPayload({ sub: "user-sub-1" }));
+  res = await dispatch(capabilityReq(userA, archiveMintBody(BINDING_A, answer)), d);
+  assert.equal(res.status, 200, await res.clone().text());
+});
+
+test("an archive capability is refused for another owner and for a digest that names no row", async () => {
+  const bytes = pattern(5000);
+  const { primary, d, answer } = await uploadedAndHeaded(bytes);
+  archiveRow(primary, BINDING_A, answer);
+  // A person may not mint for someone else's archive row.
+  const userA = await h.sign(h.rpPayload({ sub: "user-sub-1" }));
+  let res = await dispatch(capabilityReq(userA, archiveMintBody(BINDING_B, answer)), d);
+  assert.equal(res.status, 403);
+  assert.equal(((await res.json()) as { error: string }).error, "kv_identity_refused");
+  // The owner is right but the digest names a different blob: no row
+  // holds it, so holding the digest alone mints nothing.
+  const other = { ...answer, digest: bytesToHex(oneShot(pattern(4999))) };
+  res = await dispatch(capabilityReq(UPLOAD_TOKEN, archiveMintBody(BINDING_A, other)), d);
+  assert.equal(res.status, 404);
+  assert.equal(((await res.json()) as { error: string }).error, "no_archive_reference");
+  // And with no archive row at all, the row's own digest mints nothing.
+  const fresh = await uploadedAndHeaded(bytes);
+  res = await dispatch(capabilityReq(UPLOAD_TOKEN, archiveMintBody(BINDING_A, fresh.answer)), fresh.d);
+  assert.equal(res.status, 404);
+  assert.equal(((await res.json()) as { error: string }).error, "no_archive_reference");
+});
+
 test("both read routes fail closed without a capability key", async () => {
   const primary = await primaryWithNamespaces();
   const d = await deps({ primary, bucket: new MemoryKvBlobBucket() });
