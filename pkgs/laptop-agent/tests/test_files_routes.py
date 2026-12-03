@@ -404,6 +404,67 @@ class FilesRoutesTest(unittest.TestCase):
         self.assertIn("capability expired", reply.get("error", ""))
         self.assertFalse(dest.exists())
 
+    def test_delegated_copy_reads_source_and_streams_to_destination_without_controller_bytes(self):
+        source = self.work / "delegated-source.bin"
+        dest = self.work / "delegated-copy-dest.bin"
+        data = b"delegated-direct-transfer\n" * 4096
+        source.write_bytes(data)
+        dest.write_bytes(b"original destination")
+        sha = sha_hex(data)
+        capability = self.ok(
+            "/files/delegation/mint",
+            {"path": str(dest), "sha256": sha, "size": len(data), "mode": 0o600},
+        )["capability"]
+        request = {
+            "source": str(source),
+            "destination_url": f"http://127.0.0.1:{self.port}",
+            "path": str(dest),
+            "sha256": sha,
+            "size": len(data),
+            "mode": 0o600,
+            "capability": capability,
+        }
+        # The invoking client sends only transaction metadata and a
+        # destination-scoped capability; file chunks must travel from
+        # the source daemon to the destination daemon directly.
+        self.assertNotIn("data_b64", request)
+        self.assertLess(len(json.dumps(request).encode()), 4096)
+        status, reply = self.rpc("/files/copy-delegated", request)
+        self.assertEqual(status, 200, reply)
+        self.assertEqual(reply.get("size"), len(data))
+        self.assertEqual(reply.get("sha256"), sha)
+        self.assertEqual(dest.read_bytes(), data)
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+
+    def test_delegated_copy_route_accepts_metadata_only_and_commits_capability(self):
+        source = self.work / "delegated-source.bin"
+        dest = self.work / "delegated-copy-dest.bin"
+        data = b"source-to-destination" * 8192
+        source.write_bytes(data)
+        dest.write_bytes(b"original")
+        sha = sha_hex(data)
+        capability = self.ok(
+            "/files/delegation/mint",
+            {"path": str(dest), "sha256": sha, "size": len(data), "mode": 0o600},
+        )["capability"]
+        request = {
+            "source": str(source),
+            "destination_url": f"http://127.0.0.1:{self.port}",
+            "path": str(dest),
+            "sha256": sha,
+            "size": len(data),
+            "mode": 0o600,
+            "capability": capability,
+        }
+        self.assertNotIn("data_b64", request)
+        self.assertLess(len(json.dumps(request).encode()), 4096)
+
+        status, reply = self.rpc("/files/copy-delegated", request)
+        self.assertEqual(status, 200, reply)
+        self.assertEqual({"size": reply["size"], "sha256": reply["sha256"]}, {"size": len(data), "sha256": sha})
+        self.assertEqual(dest.read_bytes(), data)
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
+
     # -- AC1: whole-file round trips are sha256-identical ---------------
     #
     # The packet's acceptance is a 100 MiB transfer both ways. 100 MiB
