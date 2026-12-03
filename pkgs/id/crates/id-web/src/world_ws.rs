@@ -699,14 +699,33 @@ async fn handler(State(state): State<WorldWebState>, ws: WebSocketUpgrade) -> Re
     ws.protocols([WSS_SUBPROTOCOL])
         .max_message_size(MAX_WS_MESSAGE_BYTES)
         .on_upgrade(move |socket| async move {
-            let (sender, receiver) = socket.split();
-            let mut io = WsIo {
-                sender,
-                receiver,
-                pending: std::collections::VecDeque::new(),
-            };
-            run_session(&hub, &mut io).await;
+            run_ws_session(&hub, socket, WS_PING_INTERVAL).await;
         })
+}
+
+/// How often the server pings an open world socket (#18620). Thirty
+/// seconds sits well under common proxy and intermediary idle limits
+/// (~60–100 s), so a live peer's socket is never reaped for silence
+/// by the path — only by the session's own rules.
+const WS_PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn run_ws_session(
+    hub: &WorldHub,
+    socket: WebSocket,
+    ping_interval: std::time::Duration,
+) {
+    let (sender, receiver) = socket.split();
+    let mut io = WsIo {
+        sender,
+        receiver,
+        pending: std::collections::VecDeque::new(),
+        ping: tokio::time::interval_at(
+            tokio::time::Instant::now() + ping_interval,
+            ping_interval,
+        ),
+        awaiting_pong: false,
+    };
+    run_session(hub, &mut io).await;
 }
 
 /// One decoded carrier payload as an inbound unit: UTF-8 JSON stays text
@@ -1155,6 +1174,25 @@ struct WsIo {
     /// Decoded text payloads from one multi-frame binary message, queued
     /// because [`SessionIo::recv`] yields a single inbound unit per call.
     pending: std::collections::VecDeque<Inbound>,
+    /// Server keepalive cadence (#18620): while `recv` waits, a Ping
+    /// goes out on every tick. The first tick is one full interval
+    /// after the socket opens (see `run_ws_session`).
+    ping: tokio::time::Interval,
+    /// A Ping has been sent and no Pong has come back yet. A second
+    /// tick with this still set means the peer missed a whole
+    /// interval to answer: the connection is dead, and `recv` reports
+    /// it exactly the way a send failure is reported
+    /// (`Inbound::Closed`).
+    ///
+    /// Decision (#18620, criterion 3): pong traffic does NOT count as
+    /// session activity. Keepalive proves the *connection* is alive
+    /// (and keeps intermediaries from reaping it); the session idle
+    /// timeout in `SessionConfig` is a *presence* rule, and per the
+    /// `SendDeadlineIo` rationale a peer kept present by transport
+    /// keepalive alone would hold its hub permit and presence
+    /// forever. Pongs therefore never surface from `recv` — only
+    /// real frames re-arm the idle deadline.
+    awaiting_pong: bool,
 }
 
 impl SessionIo for WsIo {
@@ -1163,37 +1201,52 @@ impl SessionIo for WsIo {
             return next;
         }
         loop {
-            match self.receiver.next().await {
-                Some(Ok(Message::Text(text))) if text.len() <= MAX_FRAME_BYTES => {
-                    return Inbound::Text(text.to_string());
-                }
-                Some(Ok(Message::Text(_))) => return Inbound::Oversized,
-                Some(Ok(Message::Binary(bytes))) => {
-                    // WSS carrier mode (record §3.3): one binary message
-                    // carries whole length-prefixed frames. Decode with
-                    // the shared codec; anything malformed or oversized
-                    // is a defined session error, never a panic.
-                    if bytes.len() > MAX_WS_MESSAGE_BYTES {
-                        return Inbound::Oversized;
+            tokio::select! {
+                received = self.receiver.next() => match received {
+                    Some(Ok(Message::Text(text))) if text.len() <= MAX_FRAME_BYTES => {
+                        return Inbound::Text(text.to_string());
                     }
-                    match decode_carrier_message(&bytes) {
-                        Some(mut payloads) if !payloads.is_empty() => {
-                            let first = payloads.remove(0);
-                            for payload in payloads {
-                                self.pending.push_back(carrier_payload_to_inbound(payload));
-                            }
-                            return carrier_payload_to_inbound(first);
+                    Some(Ok(Message::Text(_))) => return Inbound::Oversized,
+                    Some(Ok(Message::Binary(bytes))) => {
+                        // WSS carrier mode (record §3.3): one binary message
+                        // carries whole length-prefixed frames. Decode with
+                        // the shared codec; anything malformed or oversized
+                        // is a defined session error, never a panic.
+                        if bytes.len() > MAX_WS_MESSAGE_BYTES {
+                            return Inbound::Oversized;
                         }
-                        _ => return Inbound::Oversized,
+                        match decode_carrier_message(&bytes) {
+                            Some(mut payloads) if !payloads.is_empty() => {
+                                let first = payloads.remove(0);
+                                for payload in payloads {
+                                    self.pending.push_back(carrier_payload_to_inbound(payload));
+                                }
+                                return carrier_payload_to_inbound(first);
+                            }
+                            _ => return Inbound::Oversized,
+                        }
                     }
-                }
-                Some(Ok(Message::Ping(payload))) => {
-                    if self.sender.send(Message::Pong(payload)).await.is_err() {
+                    Some(Ok(Message::Ping(payload))) => {
+                        if self.sender.send(Message::Pong(payload)).await.is_err() {
+                            return Inbound::Closed;
+                        }
+                    }
+                    Some(Ok(Message::Pong(_))) => {
+                        self.awaiting_pong = false;
+                    }
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => return Inbound::Closed,
+                },
+                _ = self.ping.tick() => {
+                    if self.awaiting_pong {
+                        // A full interval with no Pong: the peer is
+                        // gone, however open the socket looks.
                         return Inbound::Closed;
                     }
+                    if self.sender.send(Message::Ping(Bytes::new())).await.is_err() {
+                        return Inbound::Closed;
+                    }
+                    self.awaiting_pong = true;
                 }
-                Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Close(_)) | Err(_)) | None => return Inbound::Closed,
             }
         }
     }
@@ -2201,16 +2254,114 @@ mod tests {
         client
     }
 
+    /// The world routes with a 50 ms keepalive interval, so the
+    /// #18620 tests run in milliseconds instead of the production
+    /// 30 s cadence.
+    fn short_ping_app(world: WorldHandle) -> axum::Router {
+        async fn short_handler(
+            State(state): State<WorldWebState>,
+            ws: WebSocketUpgrade,
+        ) -> Response {
+            let Some(hub) = state.hub else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            ws.on_upgrade(move |socket| async move {
+                run_ws_session(&hub, socket, std::time::Duration::from_millis(50)).await;
+            })
+        }
+        axum::Router::new()
+            .route("/ws/world", axum::routing::get(short_handler))
+            .with_state(WorldWebState {
+                hub: Some(WorldHub::single(WorldService::new(world, None))),
+                cookie_secure: false,
+                https_sessions: HeldHttpsSessions::default(),
+            })
+    }
+
+    #[tokio::test]
+    async fn server_sends_keepalive_pings_and_a_ponging_peer_stays_connected() {
+        let addr = serve(short_ping_app(lobby())).await;
+        let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world"))
+            .await
+            .unwrap();
+        // The server pings on its interval even before any join frame.
+        let mut saw_ping = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !saw_ping && std::time::Instant::now() < deadline {
+            let next = tokio::time::timeout(std::time::Duration::from_millis(250), client.next())
+                .await
+                .expect("client stream stalled")
+                .expect("server closed the socket instead of pinging")
+                .unwrap();
+            if let ClientMessage::Ping(payload) = next {
+                saw_ping = true;
+                client.send(ClientMessage::Pong(payload)).await.unwrap();
+            }
+        }
+        assert!(saw_ping, "no server Ping arrived within 2 s");
+        // A peer that keeps answering pongs is not closed: poll across
+        // several more intervals and expect pings, never a close.
+        let mut closed = false;
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(220);
+        while std::time::Instant::now() < end {
+            match tokio::time::timeout(std::time::Duration::from_millis(120), client.next()).await {
+                Ok(Some(Ok(ClientMessage::Ping(payload)))) => {
+                    client.send(ClientMessage::Pong(payload)).await.unwrap();
+                }
+                Ok(Some(Ok(ClientMessage::Pong(_)))) => {}
+                Ok(Some(Ok(ClientMessage::Close(_)) | Err(_)) | None) => closed = true,
+                Ok(Some(Ok(other))) => panic!("unexpected frame: {other:?}"),
+                Err(_) => {}
+            }
+        }
+        assert!(!closed, "a ponging peer was closed by the keepalive");
+    }
+
+    #[tokio::test]
+    async fn a_missed_pong_closes_the_session_like_a_send_failure() {
+        let addr = serve(short_ping_app(lobby())).await;
+        let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world"))
+            .await
+            .unwrap();
+        // Never poll: tungstenite answers pings only when polled, so
+        // every server ping goes unanswered. The server must give up
+        // after one full missed interval and close the socket.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut terminated = false;
+        while std::time::Instant::now() < deadline && !terminated {
+            match tokio::time::timeout(std::time::Duration::from_millis(250), client.next()).await {
+                Ok(Some(Ok(ClientMessage::Close(_)) | Err(_)) | None) => terminated = true,
+                Ok(Some(Ok(_))) => {}
+                Err(_) => {}
+            }
+        }
+        assert!(terminated, "server kept a peer that never answered a ping");
+    }
+
     async fn next_frame(client: &mut Client) -> Option<serde_json::Value> {
         // An upload takes several seconds in a debug build, so 5 s was too
         // tight. The deadline still bounds a real hang.
-        let next = tokio::time::timeout(std::time::Duration::from_mins(1), client.next())
-            .await
-            .expect("timed out waiting for a world frame");
-        match next? {
-            Ok(ClientMessage::Text(text)) => Some(serde_json::from_str(&text).unwrap()),
-            Ok(ClientMessage::Close(_)) | Err(_) => None,
-            Ok(other) => panic!("unexpected frame: {other:?}"),
+        loop {
+            let next = tokio::time::timeout(std::time::Duration::from_mins(1), client.next())
+                .await
+                .expect("timed out waiting for a world frame");
+            match next? {
+                Ok(ClientMessage::Text(text)) => {
+                    return Some(serde_json::from_str(&text).unwrap());
+                }
+                Ok(ClientMessage::Close(_)) | Err(_) => return None,
+                // Server keepalive (#18620): answer the ping and keep
+                // waiting for a world frame.
+                Ok(ClientMessage::Ping(payload)) => {
+                    client
+                        .send(ClientMessage::Pong(payload))
+                        .await
+                        .unwrap();
+                }
+                Ok(ClientMessage::Pong(_)) => {}
+                Ok(other) => panic!("unexpected frame: {other:?}"),
+            }
         }
     }
 
