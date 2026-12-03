@@ -797,6 +797,13 @@ impl WorldCore {
                 // persist funnel, so it can never carry funnel
                 // coverage; it is audit-only and changes no state.
                 | JournalEntry::Forked { .. }
+                // The safety-report and block audit entries (#18853)
+                // are appended by the operator-side filing/block
+                // paths, outside the persist funnel, so they can
+                // never carry funnel coverage either; they are
+                // audit-only and change no state.
+                | JournalEntry::SafetyReportFiled { .. }
+                | JournalEntry::BlockRecorded { .. }
                 | JournalEntry::Checkpoint { .. }
                 | JournalEntry::CheckpointSnapshotPart { .. }
                 | JournalEntry::CheckpointEventsPart { .. }
@@ -1626,6 +1633,11 @@ impl WorldCore {
                 // restored state; the evaluator's buckets are runtime
                 // state and are never rebuilt from the journal.
                 JournalEntry::ChatRefused { .. } => {}
+                // Audit-only (#18853): a filed report stays in the
+                // operator's report log and a block stays behind the
+                // `BlockList` seam; both entries record the fact for
+                // the chain and change no restored state.
+                JournalEntry::SafetyReportFiled { .. } | JournalEntry::BlockRecorded { .. } => {}
                 JournalEntry::System { event } => {
                     ensure!(
                         event.sequence == 0 && event.participant_id == 0,
