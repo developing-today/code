@@ -20,8 +20,19 @@ import check_books  # noqa: E402
 from docs_check.books import BOOKS  # noqa: E402
 
 
+_ATLAS_SECTION_FIXTURE = (
+    "<!-- atlas-search-section r1 -->\n"
+    "\n"
+    "## Search Atlas before re-deriving\n"
+    "\n"
+    "Fixture body.\n"
+    "\n"
+    "<!-- /atlas-search-section -->\n"
+)
+
+
 def _create_synthetic_repo(base: Path) -> Path:
-    """Create a minimal valid 7-book repository fixture passing all 9 checks."""
+    """Create a minimal valid 7-book repository fixture passing all 10 checks."""
     for spec in BOOKS:
         book_root = base / spec.root_rel
         src_dir = book_root / spec.default_src
@@ -102,6 +113,18 @@ def _create_synthetic_repo(base: Path) -> Path:
         encoding="utf-8",
     )
 
+    # Canonical atlas-search section plus the fleet-operations skill copy
+    (agents_dir / "atlas-search.md").write_text(
+        _ATLAS_SECTION_FIXTURE,
+        encoding="utf-8",
+    )
+    skill_dir = base / ".agents/skills/fleet-operations"
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    (skill_dir / "SKILL.md").write_text(
+        "# Fleet operations\n\n" + _ATLAS_SECTION_FIXTURE,
+        encoding="utf-8",
+    )
+
     return base
 
 
@@ -114,7 +137,7 @@ def _run_cli(argv: list[str]) -> tuple[int, str, str]:
 
 
 class CheckBooksTests(unittest.TestCase):
-    def test_synthetic_repo_passes_all_9_checks(self) -> None:
+    def test_synthetic_repo_passes_all_10_checks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = _create_synthetic_repo(Path(tmp))
             rc, out, err = _run_cli(["--repo-root", str(repo), "--json"])
@@ -575,6 +598,68 @@ class CheckBooksTests(unittest.TestCase):
             self.assertTrue(
                 any(
                     e["check"] == "single-priority-playbook"
+                    for e in json.loads(out)["errors"]
+                )
+            )
+
+    def test_rejects_drifted_stale_or_missing_atlas_search_section(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_synthetic_repo(Path(tmp))
+            skill = repo / ".agents/skills/fleet-operations/SKILL.md"
+
+            # A copy whose text differs from the canonical section drifts.
+            skill.write_text(
+                "# Fleet operations\n\n"
+                + _ATLAS_SECTION_FIXTURE.replace("Fixture body.", "Edited copy."),
+                encoding="utf-8",
+            )
+            rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertTrue(
+                any(
+                    e["check"] == "atlas-search-section"
+                    for e in json.loads(out)["errors"]
+                )
+            )
+
+            # A copy at an older revision is stale even if its text is
+            # otherwise the old canonical text.
+            skill.write_text(
+                "# Fleet operations\n\n"
+                + _ATLAS_SECTION_FIXTURE.replace("r1 -->", "r0 -->"),
+                encoding="utf-8",
+            )
+            rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertTrue(
+                any(
+                    e["check"] == "atlas-search-section"
+                    for e in json.loads(out)["errors"]
+                )
+            )
+
+            # The named skill surface must carry a copy at all.
+            skill.write_text("# Fleet operations\n", encoding="utf-8")
+            rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertTrue(
+                any(
+                    e["check"] == "atlas-search-section"
+                    for e in json.loads(out)["errors"]
+                )
+            )
+
+            # And the canonical file itself is required.
+            skill.write_text(
+                "# Fleet operations\n\n" + _ATLAS_SECTION_FIXTURE,
+                encoding="utf-8",
+            )
+            (repo / "doc/agents/atlas-search.md").unlink()
+            rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertTrue(
+                any(
+                    e["check"] == "atlas-search-section"
                     for e in json.loads(out)["errors"]
                 )
             )

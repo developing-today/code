@@ -1,14 +1,18 @@
-"""Repository-wide documentation invariants (Checks 8 and 9).
+"""Repository-wide documentation invariants (Checks 8, 9 and 10).
 
 Check 8: pkgs/mcpx/README.md is either a non-empty regular file (upstream #17441 front door)
          or a valid symlink -> docs/story.md, AND pkgs/mcpx/docs/story.md exists and contains DOC-01.
 Check 9: doc/agents/priority-playbook.md exists AND doc/agents/p0-p3-priority-playbook.md is absent.
+Check 10: doc/agents/atlas-search.md holds the canonical atlas-search section (#9101 design
+         section 2), the fleet-operations skill carries a copy, and every in-repo copy is
+         byte-identical to the canonical text at the same revision.
 """
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 
 from docs_check.markdown_checks import ValidationFinding
 
@@ -154,6 +158,154 @@ def check_repo_invariants(repo_root: Path) -> list[ValidationFinding]:
                 message=(
                     f"Duplicate priority playbook must not exist: {duplicate_rel} "
                     f"(use {canonical_rel} exclusively)"
+                ),
+            )
+        )
+
+    findings.extend(_check_atlas_search_section(repo_root))
+
+    return findings
+
+
+ATLAS_SEARCH_CANONICAL_REL = "doc/agents/atlas-search.md"
+ATLAS_SEARCH_SKILL_REL = ".agents/skills/fleet-operations/SKILL.md"
+_ATLAS_SECTION_RE = re.compile(
+    r"<!-- atlas-search-section r(\d+) -->.*?<!-- /atlas-search-section -->",
+    re.DOTALL,
+)
+_ATLAS_MARKER_PREFIX = "<!-- atlas-search-section r"
+
+
+def _atlas_section(text: str) -> tuple[int, str] | None:
+    """The (revision, verbatim span) of a file's atlas-search section."""
+    match = _ATLAS_SECTION_RE.search(text)
+    if match is None:
+        return None
+    return int(match.group(1)), match.group(0)
+
+
+def _check_atlas_search_section(repo_root: Path) -> list[ValidationFinding]:
+    """Check 10: one canonical atlas-search section, verbatim copies only.
+
+    The canonical text lives in doc/agents/atlas-search.md (#9101 design
+    section 2, slice I2 #18938). Every in-repo copy between the
+    `atlas-search-section rN` markers must be byte-identical to the
+    canonical span at the same revision; an older revision is stale and
+    a differing span is drift. The fleet-operations skill is a named
+    in-repo surface (design section 4) and must carry a copy.
+    """
+    findings: list[ValidationFinding] = []
+    canonical_path = repo_root / ATLAS_SEARCH_CANONICAL_REL
+    canonical: tuple[int, str] | None = None
+    if not canonical_path.is_file():
+        findings.append(
+            ValidationFinding(
+                check="atlas-search-section",
+                path=ATLAS_SEARCH_CANONICAL_REL,
+                line=None,
+                message=(
+                    f"Canonical atlas-search section missing: {ATLAS_SEARCH_CANONICAL_REL}"
+                ),
+            )
+        )
+    else:
+        try:
+            canonical_text = canonical_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            findings.append(
+                ValidationFinding(
+                    check="atlas-search-section",
+                    path=ATLAS_SEARCH_CANONICAL_REL,
+                    line=None,
+                    message=f"{ATLAS_SEARCH_CANONICAL_REL} could not be read: {exc}",
+                )
+            )
+        else:
+            canonical = _atlas_section(canonical_text)
+            if canonical is None:
+                findings.append(
+                    ValidationFinding(
+                        check="atlas-search-section",
+                        path=ATLAS_SEARCH_CANONICAL_REL,
+                        line=None,
+                        message=(
+                            f"{ATLAS_SEARCH_CANONICAL_REL} carries no complete "
+                            "atlas-search-section between its markers"
+                        ),
+                    )
+                )
+    if canonical is None:
+        return findings
+    canonical_rev, canonical_span = canonical
+
+    skill_seen = False
+    for dirpath, dirnames, filenames in os.walk(repo_root):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        for filename in filenames:
+            if not filename.endswith(".md"):
+                continue
+            path = Path(dirpath) / filename
+            rel = path.relative_to(repo_root).as_posix()
+            if rel == ATLAS_SEARCH_CANONICAL_REL:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if _ATLAS_MARKER_PREFIX not in text:
+                continue
+            if rel == ATLAS_SEARCH_SKILL_REL:
+                skill_seen = True
+            found = _atlas_section(text)
+            if found is None:
+                findings.append(
+                    ValidationFinding(
+                        check="atlas-search-section",
+                        path=rel,
+                        line=None,
+                        message=(
+                            f"{rel} opens an atlas-search-section marker but never "
+                            "closes it with <!-- /atlas-search-section -->"
+                        ),
+                    )
+                )
+                continue
+            rev, span = found
+            if rev != canonical_rev:
+                findings.append(
+                    ValidationFinding(
+                        check="atlas-search-section",
+                        path=rel,
+                        line=None,
+                        message=(
+                            f"{rel} carries atlas-search-section r{rev}, older or newer "
+                            f"than the canonical r{canonical_rev} in "
+                            f"{ATLAS_SEARCH_CANONICAL_REL}: re-copy the canonical text"
+                        ),
+                    )
+                )
+            elif span != canonical_span:
+                findings.append(
+                    ValidationFinding(
+                        check="atlas-search-section",
+                        path=rel,
+                        line=None,
+                        message=(
+                            f"{rel} atlas-search-section differs from the canonical "
+                            f"text in {ATLAS_SEARCH_CANONICAL_REL}: copies are verbatim"
+                        ),
+                    )
+                )
+
+    if not skill_seen:
+        findings.append(
+            ValidationFinding(
+                check="atlas-search-section",
+                path=ATLAS_SEARCH_SKILL_REL,
+                line=None,
+                message=(
+                    f"{ATLAS_SEARCH_SKILL_REL} carries no atlas-search-section copy "
+                    f"(canonical: {ATLAS_SEARCH_CANONICAL_REL})"
                 ),
             )
         )
