@@ -83,7 +83,6 @@ import { fileURLToPath } from "node:url";
 import { dnsSectionFromRegister, dnsSectionFromRegisterJson, parseDnsRegister } from "../src/dns.ts";
 import { getDnsPublisher } from "../src/dns-publisher.ts";
 import { FEED_DOOR_DEFAULT_URL, FEED_DOOR_TOKEN_NAME, getFeedPublisher } from "../src/feed-publisher.ts";
-import { resolveBwsSecret } from "../src/secrets.ts";
 import {
   disabledProvidersFromConfig,
   aaAbsent,
