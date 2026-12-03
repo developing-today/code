@@ -42,6 +42,17 @@ fn strip_query_id(got: &mut Json) -> String {
     id
 }
 
+/// The Python oracle predates the query-as-data design (#18607,
+/// section 6.3): every Rust envelope also carries the additive
+/// `versions` short form, which the recorded Python envelopes cannot
+/// contain. Additive keys are invisible to readers, so the parity
+/// diff ignores it, as `atlas-core`'s parity test does.
+fn strip_versions(got: &mut Json) {
+    got.as_object_mut()
+        .expect("envelope is an object")
+        .remove("versions");
+}
+
 fn fixture_spec() -> Json {
     let p = fixtures_dir().join("fixture_spec.json");
     serde_json::from_str(&std::fs::read_to_string(p).expect("read spec")).expect("parse spec")
@@ -170,6 +181,7 @@ fn cli_search_envelopes_match_python() {
         let mut got: Json = serde_json::from_slice(&out.stdout)
             .unwrap_or_else(|e| panic!("case {name}: stdout not JSON: {e}"));
         strip_query_id(&mut got);
+        strip_versions(&mut got);
         assert_eq!(
             got,
             case["envelope"],
@@ -538,6 +550,7 @@ fn cli_shard_fanout_matches_python_vector_results() {
         );
         let mut got: Json = serde_json::from_slice(&out.stdout).expect("stdout JSON");
         strip_query_id(&mut got);
+        strip_versions(&mut got);
         let notes = got
             .as_object_mut()
             .unwrap()

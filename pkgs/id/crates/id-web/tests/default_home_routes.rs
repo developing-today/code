@@ -3040,3 +3040,123 @@ async fn static_roc_web_wasm_allowlist_and_archive_list_symmetry() {
 
 
 
+
+#[tokio::test]
+async fn d5_labels_drop_line_separators_and_bidi_controls() {
+    let (router, _dir) = make_router().await;
+    let hostile = "Root\u{2028}fake line\u{2029}\u{202e}rtl\u{1b}[31m\u{85}";
+    let (s, j, _) = post_json(
+        &router,
+        "/api/d5/graph/query",
+        json!({
+            "focus": "pub-focus",
+            "viewer": "outsider",
+            "nodes": [{ "id": "pub-focus", "ring": 0, "label": hostile }]
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let label = j["nodes"][0]["label"].as_str().unwrap();
+    for bad in ['\u{2028}', '\u{2029}', '\u{202e}', '\u{1b}', '\u{85}'] {
+        assert!(!label.contains(bad), "{bad:?} survived in {label:?}");
+    }
+    assert!(label.starts_with("Root\u{FFFD}fake line"), "{label:?}");
+}
+
+#[tokio::test]
+async fn d5_frame_is_built_over_the_core_graph_and_respects_read_authority() {
+    let (router, _dir) = make_router().await;
+
+    // An outsider sees the public note but not the private object it embeds.
+    let (s, j, _) = post_json(
+        &router,
+        "/api/d5/frame",
+        json!({ "focus": "public-note-1", "viewer": "outsider" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let ids: Vec<&str> = j["frame"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["public-note-1"]);
+    assert_eq!(j["frame"]["edges"].as_array().unwrap().len(), 0);
+    assert_eq!(j["floor"][0], "Public Note 1 [note]");
+
+    // A member who may read it sees the embed drawn as a neighbour.
+    let (s, j, _) = post_json(
+        &router,
+        "/api/d5/frame",
+        json!({ "focus": "public-note-1", "viewer": "authorized-member" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let node = j["frame"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == "jira-priv-42")
+        .expect("embedded object is a neighbour");
+    assert_eq!(node["ring"], 1);
+    assert_eq!(node["role"], "neighbour");
+    assert_eq!(j["frame"]["edges"][0]["id"], "d2-embed-1");
+    assert_eq!(j["frame"]["edges"][0]["verb"], "embed");
+
+    // A private focus answers exactly like a missing one.
+    let (s_priv, _, t_priv) = post_json(
+        &router,
+        "/api/d5/frame",
+        json!({ "focus": "jira-priv-42", "viewer": "outsider" }),
+    )
+    .await;
+    let (s_none, _, t_none) = post_json(
+        &router,
+        "/api/d5/frame",
+        json!({ "focus": "nonexistent-d5", "viewer": "outsider" }),
+    )
+    .await;
+    assert_eq!(s_priv, StatusCode::NOT_FOUND);
+    assert_eq!(s_none, StatusCode::NOT_FOUND);
+    assert_eq!(t_priv, t_none);
+
+    // Bad bounds are refused with the frame builder's codes.
+    let (s, j, _) = post_json(
+        &router,
+        "/api/d5/frame",
+        json!({ "focus": "public-note-1", "radius": 9 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(j["error"], "radius_out_of_range");
+
+    // Hostile titles never reach the frame or the floor.
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/object",
+        json!({
+            "id": "d5-hostile",
+            "title": "x\u{2028}y\u{1b}[2J\u{202e}z",
+            "body": "b",
+            "owner": "alice",
+            "object_policy": "public"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, j, text) = post_json(
+        &router,
+        "/api/d5/frame",
+        json!({ "focus": "d5-hostile", "viewer": "outsider" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    for bad in ['\u{2028}', '\u{1b}', '\u{202e}'] {
+        assert!(!text.contains(bad), "{bad:?} in {text}");
+    }
+    assert_eq!(
+        j["frame"]["nodes"][0]["label"],
+        "x\u{FFFD}y\u{FFFD}[2J\u{FFFD}z"
+    );
+}

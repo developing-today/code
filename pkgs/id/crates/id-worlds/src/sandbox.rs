@@ -4646,7 +4646,7 @@ mod tests {
         ("tic-tac-toe", GuestCall::Update, 100_000), // baseline 7839
         ("tic-tac-toe", GuestCall::View, 100_000), // baseline 5329
         ("tic-tac-toe", GuestCall::Layout, 100_000), // baseline 6265
-        ("tic-tac-toe", GuestCall::Records, 500_000), // baseline 335783 (app_result record, #18751 rebuild)
+        ("tic-tac-toe", GuestCall::Records, 500_000), // baseline 335783 — #18751 app_result output (verdict 7371951482)
         ("tic-tac-toe", GuestCall::Wants, 100_000), // baseline 1664
         ("tic-tac-toe", GuestCall::Snapshot, 100_000), // baseline 769
         ("tic-tac-toe", GuestCall::Restore, 100_000), // baseline 14204

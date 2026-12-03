@@ -36,6 +36,7 @@ export type CredentialResult =
         | "account_not_active"
         | "binding_not_active"
         | "tenant_not_active"
+        | "binding_is_credential"
         | "not_owner"
         | "invalid_scope";
     };
@@ -59,9 +60,13 @@ export async function issueCredential(
   const binding = one(sql, "SELECT account_id, status FROM binding WHERE binding_id = ?", session.bindingId);
   if (binding?.status !== "active") return { ok: false, reason: "binding_not_active" };
   if (binding.account_id !== session.accountId) return { ok: false, reason: "not_owner" };
-  const tenant = one(sql, "SELECT state, turso_db_id FROM tenant_db WHERE tenant_id = ?", session.bindingId);
-  if (tenant?.state !== "active" || typeof tenant.turso_db_id !== "string" || !tenant.turso_db_id)
-    return { ok: false, reason: "tenant_not_active" };
+  const tenant = one(sql, "SELECT state, backend, turso_db_id FROM tenant_db WHERE tenant_id = ?", session.bindingId);
+  if (tenant?.state !== "active") return { ok: false, reason: "tenant_not_active" };
+  // A D1 tenant has no per-tenant credential to mint: the Worker
+  // binding is the credential boundary (#15538, amending §7). Refuse
+  // before the signer is ever called, so no bearer token exists.
+  if (tenant.backend === "d1") return { ok: false, reason: "binding_is_credential" };
+  if (typeof tenant.turso_db_id !== "string" || !tenant.turso_db_id) return { ok: false, reason: "tenant_not_active" };
   if (scope !== "read" && scope !== "readwrite") return { ok: false, reason: "invalid_scope" };
 
   const ttlSeconds = Math.max(1, Math.min(deps.ttlSeconds ?? MAX_TTL_SECONDS, MAX_TTL_SECONDS));

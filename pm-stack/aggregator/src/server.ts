@@ -33,6 +33,7 @@ import { freshnessDeliveryResponse } from "./freshness-delivery.ts";
 import { activityCoverageHtml, gapsHtml, ACTIVITY_SOURCE_COVERAGE } from "./activity.ts";
 import { unconfiguredGithubStatus } from "./github-hot-list.ts";
 import { buildOutcomeView, drillOutcomeFacts, type OutcomeDrillSelector } from "./outcome-view.ts";
+import { renderOutcomesPage } from "./outcome-page.ts";
 import { OutcomeFactStore } from "./outcome-attribution.ts";
 import { FileOutcomeQualityLinkSource } from "./outcome-quality-links.ts";
 import { itemServiceLinks } from "./service-links.ts";
@@ -917,7 +918,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     });
   }
 
-  if (path === "/api/outcomes.json") {
+  if (path === "/api/outcomes.json" || path === "/outcomes") {
     // #10910: the outcome/rollup view over the append-only outcome-fact
     // ledger (outcome-view.ts) — totals plus per-job/model/session
     // groups, with drill-through (?drill=job&key=..., ?drill=session&key=...,
@@ -940,8 +941,16 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     }
     const drill = url.searchParams.get("drill");
     if (drill === null) {
-      return json({ generatedAt: new Date().toISOString(), ...buildOutcomeView(outcomeFacts, qualityLinks) });
+      const generatedAt = new Date().toISOString();
+      const view = buildOutcomeView(outcomeFacts, qualityLinks);
+      // #2072 slice 3: /outcomes is the HTML twin of this payload —
+      // the same view object through outcome-page.ts, quality links
+      // included. The corrupt-source errors above are shared, so a
+      // malformed sidecar fails the page closed exactly like the API.
+      if (path === "/outcomes") return html(renderOutcomesPage(view, generatedAt));
+      return json({ generatedAt, ...view });
     }
+    if (path === "/outcomes") return json({ error: "invalid_outcome_drill" }, 400);
     let selector: OutcomeDrillSelector | null = null;
     if (drill === "job" || drill === "session") {
       const key = url.searchParams.get("key")?.trim();
