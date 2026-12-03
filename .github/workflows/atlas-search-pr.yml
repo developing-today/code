@@ -34,6 +34,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # atlas-search then atlas-core (with lancedb) together fill the
+      # runner disk: run 47192951193 died in the atlas-core step with
+      # "No space left on device". Same reclaim as id-e2e-nightly.
+      - name: Reclaim disk space (unused preinstalled toolchains)
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h /
+
       # Toolchain pin lives in pkgs/atlas-search/rust-toolchain.toml;
       # keep this install in step with its channel.
       - name: Install Rust toolchain
