@@ -406,6 +406,14 @@ fn matches(pattern: &TriplePattern, assertion: &StoredAssertion, bindings: &mut 
 
 /// Runs one page of `query` over `snapshot`.
 ///
+/// Authority (#18874): `policy` is consulted fresh on every call,
+/// including cursor resumes — the policy passed at resume time is the
+/// authority of record for that page. A cursor supplies position only
+/// and no independent authority: callers must not pass a cached policy
+/// captured when the cursor was issued, or a revocation learned since
+/// will not be honoured. (Binding an authority generation into the
+/// cursor itself is the deliberate cursor-format-v2 follow-up.)
+///
 /// # Errors
 ///
 /// [`QueryError`] for a malformed query, an unreadable named graph, a
