@@ -171,8 +171,9 @@ claims and session transfers keep their named claim path.
 When the machine gate and `FLEET_PLACEMENT_POLICY` emission are enabled, the
 queue-worker placement record carries the selected registry id in `machine`
 and the reader's health view and tier in `machine_view`. With both identity
-settings unset, existing queue-claim behavior and placement records remain
-unchanged.
+settings unset, automatic queue claims keep their existing behavior. Other
+placement records carry `machine: "n/a"` when they do not run on a pooled
+machine.
 
 ## Not in this PoC (the rollout this PoC is reviewed for)
 

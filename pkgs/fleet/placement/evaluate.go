@@ -178,6 +178,7 @@ func buildRecord(p *Policy, a Answers, ruleID, optionID string, excluded []strin
 		Option:        optionID,
 		Rule:          ruleID,
 		Supervision:   opt.Supervision,
+		Machine:       "n/a",
 		Task:          a.Task,
 		PolicyVersion: p.Version.String(),
 		EvaluatedAt:   now.UTC(),

@@ -55,6 +55,9 @@ func TestEvaluateRules(t *testing.T) {
 			if rec.Option != tc.wantOption || rec.Rule != tc.wantRule {
 				t.Fatalf("got %s/%s, want %s/%s", rec.Option, rec.Rule, tc.wantOption, tc.wantRule)
 			}
+			if rec.Machine != "n/a" || rec.MachineView != "" {
+				t.Fatalf("unpooled placement machine fields = %q/%q, want n/a/empty", rec.Machine, rec.MachineView)
+			}
 			opt, _ := p.Option(tc.wantOption)
 			if rec.Supervision != opt.Supervision {
 				t.Fatalf("supervision = %q, want the option's %q", rec.Supervision, opt.Supervision)
