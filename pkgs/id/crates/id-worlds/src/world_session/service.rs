@@ -616,11 +616,42 @@ impl WorldService {
         bundle: &[u8],
         seed: u64,
     ) -> Result<(String, u64), crate::program_bundle::BundleInstallError> {
+        self.install_bundle_with_policy(
+            supplied_admin,
+            bundle,
+            seed,
+            crate::world::InstallPolicy::Pinned,
+        )
+        .await
+    }
+
+    /// Sideload a program bundle as [`Self::install_bundle`] does, with the
+    /// owner's choice of how the install follows later versions (#8546).
+    ///
+    /// The policy is part of the install record the world journals, so it
+    /// survives a restart: [`crate::world::InstallPolicy::Tracking`] lets a
+    /// later in-envelope [`Self::update_bundle`] on the same version line
+    /// apply without approval, and [`crate::world::InstallPolicy::Pinned`]
+    /// keeps every update behind the owner's approval.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::install_bundle`].
+    #[cfg(feature = "sandbox")]
+    pub async fn install_bundle_with_policy(
+        &self,
+        supplied_admin: Option<&str>,
+        bundle: &[u8],
+        seed: u64,
+        policy: crate::world::InstallPolicy,
+    ) -> Result<(String, u64), crate::program_bundle::BundleInstallError> {
         use crate::program_bundle::{BundleInstallError, ProgramBundle};
 
         let bundle = ProgramBundle::decode(bundle).map_err(BundleInstallError::Bundle)?;
         let signature = bundle.module_signature();
-        let provenance = crate::world::ModuleProvenance::Bundle(bundle.provenance());
+        let mut record = bundle.provenance();
+        record.policy = policy;
+        let provenance = crate::world::ModuleProvenance::Bundle(record);
         let hash = bundle.manifest().content_hash.clone();
         // The bundle's signed `http.fetch` declaration (#18746) takes
         // effect with the install and is journaled (#18887).
