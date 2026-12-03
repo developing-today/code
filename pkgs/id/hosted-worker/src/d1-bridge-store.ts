@@ -353,6 +353,38 @@ export class D1BridgeStore {
     return { next_seq: next, head };
   }
 
+  /** The sync set as keys: stored events, fork proof headers and
+   * waiting events, each id once — `BridgeStore.syncEntries`. */
+  async syncEntries(): Promise<{ author: string; seq: number; id: string }[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT author, seq, id FROM bridge_events
+         UNION SELECT author, seq, id FROM bridge_proof_headers
+         UNION SELECT author, seq, id FROM bridge_waiting`,
+      )
+      .bind()
+      .all<{ author: unknown; seq: unknown; id: unknown }>();
+    const byId = new Map<string, { author: string; seq: number; id: string }>();
+    for (const r of results) {
+      const id = String(r.id);
+      if (!byId.has(id)) byId.set(id, { author: String(r.author), seq: Number(r.seq), id });
+    }
+    return [...byId.values()];
+  }
+
+  /** An event held in any form (stored, proof header, waiting), with
+   * its exact signed bytes — `BridgeStore.heldEvent`. */
+  async heldEvent(id: string): Promise<{ author: string; seq: number; id: string; bytes: Uint8Array } | null> {
+    for (const table of ["bridge_events", "bridge_proof_headers", "bridge_waiting"]) {
+      const row = await this.db
+        .prepare(`SELECT author, seq, bytes FROM ${table} WHERE id = ?`)
+        .bind(id)
+        .first<{ author: unknown; seq: unknown; bytes: unknown }>();
+      if (row !== null) return { author: String(row.author), seq: Number(row.seq), id, bytes: blobToBytes(row.bytes) };
+    }
+    return null;
+  }
+
   /** Open fork reports, sorted by (author, seq). No branch is
    * selected: each report names both signed event ids. */
   async conflictReports(): Promise<D1ConflictReport[]> {
