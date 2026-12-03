@@ -126,4 +126,5 @@
   - [Gap areas: versioning, governance, abuse, accessibility, discovery, backup, deprecation](research/research-gaps.md)
   - [Scale, hosting shapes, and the long horizon](research/research-scale-hosting.md)
   - [Platforms: declarations, translatability, and pre-flight](research/research-platforms.md)
+  - [Platforms: components, specializations, and capability composition](research/research-platform-composition.md)
   - [Maintaining and publishing the ID book](research/landing.md)

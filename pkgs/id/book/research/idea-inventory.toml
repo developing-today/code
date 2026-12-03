@@ -6939,3 +6939,107 @@ status = "recorded"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
 depends_on = "IDEA-0525; the 25-step port conformance fixture pattern"
 unblocks = "Track F fantasy consoles as first examinees; third-party platforms"
+
+[[idea]]
+id = "IDEA-0532"
+title = "Component translatability catalogue with named degradations"
+statement = "Grade every component kind ID renders per platform family (HTML/web, native, TUI, Gemini/Gopher, hardware) in one catalogue, with a specified degradation per cell that cannot be honoured; a degradation is part of the component contract, not platform improvisation."
+area = "platform-and-language"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0453"
+unblocks = "conformance kit component checks; specialization declarations"
+
+[[idea]]
+id = "IDEA-0533"
+title = "One platform-declaration format for specializations"
+statement = "Generalise the two landed declaration instances (http.fetch source sets, #18746; purity levels, #18744) into one manifest section — term, platform scope, disclosure text — queryable before connecting; a specialization not in the manifest is not granted."
+area = "platform-and-language"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0473; IDEA-0471"
+unblocks = "client pre-flight; conformance capability-honesty checks"
+
+[[idea]]
+id = "IDEA-0534"
+title = "Capability requirements as preference-ordered clause expressions"
+statement = "Worlds and apps declare requirements as conjunctive clauses of preference-ordered capability terms, each clause required or optional, parameters composed by intersection with operator policy; evaluation is a fold whose trace is the explainable refusal."
+area = "capabilities"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0001; IDEA-0533"
+unblocks = "platform generation; client pre-flight; dry-run negotiation"
+
+[[idea]]
+id = "IDEA-0535"
+title = "Server-generated exact capability sets for a session"
+statement = "Given a world's requirement expression and operator policy, the platform mechanically generates the exact granted set (evaluated, intersected, journaled like the capability ceiling) with per-user / per-world / per-world-user storage scope parameters chosen by the operator and disclosed."
+area = "capabilities"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0534"
+unblocks = "least-privilege sessions; journal reconstruction of reachability"
+
+[[idea]]
+id = "IDEA-0536"
+title = "Client pre-flight with symmetric evaluation"
+statement = "A client fetches a world's manifest without joining and evaluates the same expression with the same evaluator as the server, yielding start / start-degraded (named losses) / refuse (named failed clauses); expose the same evaluation as author-facing dry-run negotiation and introspection."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0534; IDEA-0533"
+unblocks = "explainable refusals; author tooling"
+
+[[idea]]
+id = "IDEA-0537"
+title = "Kitty + companion-process platform"
+statement = "Build the two-process terminal platform: a thin Kitty-graphics-protocol terminal (frames and input only, no arbitrary local access) and a companion platform process holding simulation and arbitrary-code work, generalising the id-bevy-bridge/id-bevy-presenter split, with the companion's grants generated per session and its latency budget declared in the platform profile."
+area = "clients-and-shells"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0535; IDEA-0532"
+unblocks = "high-frame-rate terminal worlds; engine-backed apps"
+
+[[idea]]
+id = "IDEA-0538"
+title = "ECS as a rebuildable projection of the world graph"
+statement = "For very large simulations, treat an ECS as a per-session rebuildable projection of the touched graph subgraph (the graph stays the durable truth), with interest management as graph queries and per-interest replication rates; prove it with the projection-cost and frame-path measurement plans in the Track D chapter, reusing the world_bench harness family."
+area = "worlds-and-runtime"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "Track C live queries"
+unblocks = "thousand-user worlds; companion simulation"
+
+[[idea]]
+id = "IDEA-0539"
+title = "Platform conformance kit: honesty, semantics, journal"
+statement = "A fixed check corpus any new platform must pass: capability honesty (granted set equals evaluated expression intersected with policy, refusal reason codes included), component semantics (the declared vocabulary renders its golden corpus with its declared degradations — the starter-library apps are the corpus), and the journal contract (sessions replay to the same state, including the embed/vector case)."
+area = "platform-and-language"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+depends_on = "IDEA-0532; IDEA-0534"
+unblocks = "third-party platforms users can trust"
