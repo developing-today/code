@@ -411,7 +411,7 @@ pub(super) const HOSTED_QUEUE_TOKEN_SECRET: &str = "fleet.hosted-queue-token";
 /// broker serves (the /claim-flow composite, the sweep) has no
 /// hosted counterpart and is refused here by name rather than
 /// sent to a door 404.
-pub(super) const HOSTED_QUEUE_VERBS: [&str; 57] = [
+pub(super) const HOSTED_QUEUE_VERBS: [&str; 59] = [
     "validate",
     "enqueue",
     "claim",
@@ -471,11 +471,15 @@ pub(super) const HOSTED_QUEUE_VERBS: [&str; 57] = [
     "manual-only-update",
     // #18274: reprioritize + quarantine-recheck + time-recheck;
     // the door serves the native update/recheck verbs (slice of
-    // #18230's family). resume-update and resolution-backfill
-    // stay native-only pending their store column extensions.
+    // #18230's family).
     "reprioritize",
     "quarantine-recheck",
     "time-recheck",
+    // #18274: resume-update + resolution-backfill; the door
+    // serves the family's last two verbs over the store column
+    // extension (resume_session_id + the resolution columns).
+    "resume-update",
+    "resolution-backfill",
     // #18230: the actions-exec seat family; the door serves the
     // session verbs over its D1 session store (the engine port in
     // pkgs/fleet/hosted-worker/src/actions-exec.ts). The agent

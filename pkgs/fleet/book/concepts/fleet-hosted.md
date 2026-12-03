@@ -132,7 +132,7 @@ the divergence is reported and the body wins.
 
 ### Queue
 
-The queue door (#12589) answers 49 verb routes under
+The queue door (#12589) answers 51 verb routes under
 `POST /v1/queue/<verb>` — validate, enqueue, claim, lane, bind,
 heartbeat, checkpoint, park, release, wake, block, unblock,
 dep-recheck, cancel, fail, complete, list, show, timeline, health,
@@ -141,7 +141,8 @@ events-list, outbox-list, outbox-metrics, meta, staleness,
 needs-user, signal-count, lane-share-rows, note-add, note-edit,
 note-remove, note-list, link-add, link-remove, link-list, repair,
 manual-only-update, reprioritize, quarantine-recheck,
-time-recheck, and the merge-intent stack family (stack-record,
+time-recheck, resume-update, resolution-backfill,
+and the merge-intent stack family (stack-record,
 stack-list, stack-transition, stack-restack, #18276) — plus the eight actions-exec routes covered by their
 own section below and four fallback-claim routes under
 `POST /v1/queue/fallback/`
