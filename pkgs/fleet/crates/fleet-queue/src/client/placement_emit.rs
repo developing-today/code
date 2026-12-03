@@ -57,6 +57,14 @@ pub fn lane_option(lane: &str) -> Option<&'static str> {
     }
 }
 
+/// The machine placement selected from the registry before the queue claim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MachinePlacement {
+    pub id: String,
+    pub view: String,
+    pub tier: i64,
+}
+
 /// Today's UTC date as `YYYY-MM-DD`, for the E1 exception id.
 fn today_ymd() -> String {
     let days = std::time::SystemTime::now()
@@ -86,6 +94,7 @@ pub fn placement_answers(
     lane: &str,
     option: &str,
     today: &str,
+    machine: Option<&MachinePlacement>,
 ) -> Value {
     let id = task.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
     let kind = task.get("kind").and_then(|v| v.as_str()).unwrap_or("task");
@@ -108,7 +117,7 @@ pub fn emit_placement_record(row: &Value, worker: &str, lane: &str) {
     let Some(policy) = policy_path() else {
         return;
     };
-    let answers = placement_answers(row, worker, lane, option, &today_ymd());
+    let answers = placement_answers(row, worker, lane, option, &today_ymd(), None);
     let path = std::env::temp_dir().join(format!(
         "placement-answers-{}-{}.json",
         std::process::id(),
@@ -208,6 +217,7 @@ mod tests {
             "oc-code-02",
             "opencode-session",
             "2026-11-27",
+            None,
         );
         assert_eq!(a["exception_id"], json!("E1-2026-11-27-8187"));
         assert_eq!(a["exception_option"], json!("opencode-session"));
@@ -215,6 +225,25 @@ mod tests {
             a["task"],
             json!("claimed small_fix task 25572 (Triage #4986) by repo-worker-code/oc-code-02")
         );
+    }
+
+    #[test]
+    fn placement_answers_include_the_selected_machine() {
+        // Oracle: the queue-worker placement record schema in §8.
+        let answers = placement_answers(
+            &json!({"id": 9, "kind": "triage", "title": "T"}),
+            "repo-worker-code",
+            "oc-code-02",
+            "opencode-session",
+            "2026-11-27",
+            Some(&MachinePlacement {
+                id: "amd-6".to_string(),
+                view: "healthy".to_string(),
+                tier: 1,
+            }),
+        );
+        assert_eq!(answers["machine"], json!("amd-6"));
+        assert_eq!(answers["machine_view"], json!("healthy, tier 1"));
     }
 
     #[test]
