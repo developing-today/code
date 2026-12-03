@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # agent-rebuild-switch-gates.test.sh — rebuild gate transition oracles.
 # Oracles: pre-switch failures keep the old generation, a healthy path
-# builds/checks/switches/probes, post-switch probe failure rolls back, and
-# an active local interactive session defers without building.
+# builds/checks/switches/probes, post-switch probe failure rolls back, an
+# inactive non-lingering user manager is not a required health probe, and an
+# active local interactive session defers without building.
 # Arguments: none.
 if (($# != 0)); then
   echo "usage: agent-rebuild-switch-gates.test.sh (takes no arguments)" >&2
@@ -235,6 +236,9 @@ has_call 'health:nix-daemon.service' && has_call 'health:dhcpcd.service' && has_
 echo 'PASS: healthy build/check/switch passes critical service probes'
 
 reset_case
+# Oracle: user@1000 is inactive by design when the user has neither an
+# interactive session nor linger; this must not roll back an otherwise healthy
+# system generation.
 INACTIVE_HEALTH_UNIT=user@1000.service
 agent_rebuild_run github:developing-today/code/main || fail 'an inactive non-lingering user manager should not fail system health'
 [[ $CURRENT_SYSTEM == /nix/store/new-system ]] || fail 'an inactive user manager rolled back the healthy system generation'
