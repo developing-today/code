@@ -114,7 +114,15 @@ The host-wide restore-drill entrypoint for a timer (#13744): run a restore drill
 id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>] [--json]
 ```
 
-The missing-success alarm for restore drills (#13744). Reads `.drills.jsonl` and prints one line per world, `drill-status <world> <fresh|stale> last-pass=<age|never> last-attempt=<age|never> [pass|fail]`, for one world or every world the host file records (archived ones included). A world is fresh when its newest *passing* drill is no older than `--max-age` (default `7d`); a newer failed attempt is shown but does not hide an older pass inside the window. The command exits non-zero, naming the stale worlds, when any checked world has no passing drill in the window, so a timer or monitor can run it as-is. It only reads and never runs a drill.
+The missing-success alarm for restore drills (#13744). Reads `.drills.jsonl` and prints one line per world, `drill-status <world> <fresh|stale|deleted> last-pass=<age|never> last-attempt=<age|never> [pass|fail]`, for one world or every world the host file records (archived ones included) plus every world a deletion tombstone names. A world is fresh when its newest *passing* drill is no older than `--max-age` (default `7d`); a newer failed attempt is shown but does not hide an older pass inside the window. The command exits non-zero, naming the stale worlds, when any checked world has no passing drill in the window, so a timer or monitor can run it as-is. A deleted world reads `deleted` and never fails the alarm. It only reads and never runs a drill.
+
+### `id host delete-world`
+
+```
+id host delete-world <ROOT> <WORLD> [--json]
+```
+
+Delete a world everywhere the host holds it (#18856, world-archive contract §3): the one operation allowed to reach further than pruning. It first exports the live journal, signed by the host key, and appends the deletion tombstone (the world's identity, journal head and journal digest from that export's manifest) to `.drills.jsonl` — a deletion that cannot record its tombstone does not proceed. It then removes every snapshot set under the host's snapshot root, the world's live directory, and the host file's record of it, and prints `deleted <world> head=<n> sets-removed=<k> live-removed=<bool>` (or the report as JSON). Like the drills, it opens the data root itself rather than asking a running host: stop the host first.
 
 ### `id host snapshots`
 
