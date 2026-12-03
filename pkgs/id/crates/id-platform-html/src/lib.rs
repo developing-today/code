@@ -435,10 +435,7 @@ mod tests {
         }
     }
 
-    async fn http_exchange(
-        addr: std::net::SocketAddr,
-        request: &[u8],
-    ) -> std::io::Result<String> {
+    async fn http_exchange(addr: std::net::SocketAddr, request: &[u8]) -> std::io::Result<String> {
         let stream = tokio::net::TcpStream::connect(addr).await?;
         let mut written = 0usize;
         while written < request.len() {
@@ -534,9 +531,21 @@ mod tests {
         let app = html_platform_router(HtmlPlatformState::new());
 
         for (file, expected_ct, needle) in [
-            ("embed.mjs", "text/javascript; charset=utf-8", "registerRocWasmApp"),
-            ("runtime.mjs", "text/javascript; charset=utf-8", "WebWasmApp"),
-            ("renderer.mjs", "text/javascript; charset=utf-8", "renderSurface"),
+            (
+                "embed.mjs",
+                "text/javascript; charset=utf-8",
+                "registerRocWasmApp",
+            ),
+            (
+                "runtime.mjs",
+                "text/javascript; charset=utf-8",
+                "WebWasmApp",
+            ),
+            (
+                "renderer.mjs",
+                "text/javascript; charset=utf-8",
+                "renderSurface",
+            ),
             ("styles.css", "text/css; charset=utf-8", ":root"),
         ] {
             let resp = app
@@ -577,7 +586,12 @@ mod tests {
             assert!(body.contains(needle), "expected {needle} in {file}");
         }
 
-        for rejected in ["does-not-exist.mjs", "app.mjs", "index.html", "..%2fCargo.toml"] {
+        for rejected in [
+            "does-not-exist.mjs",
+            "app.mjs",
+            "index.html",
+            "..%2fCargo.toml",
+        ] {
             let resp = app
                 .clone()
                 .oneshot(

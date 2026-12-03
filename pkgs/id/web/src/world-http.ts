@@ -63,35 +63,124 @@ export type VerifiedWorldRelease = {
 export const WORLD_CAPABILITY_TABLE_VERSION = 3;
 const RELEASE_PROOF_DOMAIN = new TextEncoder().encode("developing-today/id-program-release-proof/v1\0");
 const CAPABILITY_CLASS_BY_NAME: Readonly<Record<string, string>> = {
-  "time.now": "cap.none", "time.tick": "cap.none", "random.u64": "cap.none",
-  players: "world.presence", "players.list": "world.presence", "chat.say": "chat.write",
-  "chat.history": "chat.read", "records.read": "world.records", "kv.get": "world.records",
-  "kv.set": "world.storage", "kv.delete": "world.storage", "blob.put": "world.storage",
-  "blob.get": "world.records", "blob.delete": "world.storage", "http.fetch": "net.out",
-  notify: "world.notify", "schedule.at": "world.schedule", "schedule.cancel": "world.schedule",
-  "world.info": "cap.none", "device.info": "cap.none", "form.present": "device.form",
-  "form.result": "device.form", "form.cancel": "device.form", "loc.position": "device.location",
-  "loc.watch": "device.location", "speech.transcribe": "device.microphone",
-  "speech.capture": "device.microphone.capture", "speech.synthesize": "device.speaker",
-  Key: "device.keyboard", Screen: "device.screen", RocJson: "cap.none", RocGrid: "cap.none",
-  RocCap: "cap.none", RocText: "cap.none", Term: "cap.none", Ui: "cap.none", Line: "cap.none",
-  LayoutPure: "cap.none", Qr: "cap.none", Pdf: "cap.none", "layout.self": "cap.none",
-  "embed.slot": "cap.none", "layout.inspect.page": "layout.page", "layout.inspect.pages": "layout.pages",
-  "layout.inspect.background": "layout.background", "net.connect": "net.out", "exec.python": "exec.python",
-  "ipc.call": "app.ipc", "ipc.subscribe": "app.ipc", "layout.integrate": "layout.integrate",
-  "portal.send": "world.portal", "stream.post": "stream.write", "clipboard.read": "device.clipboard.read",
-  "clipboard.write": "device.clipboard.write", "fs.sandbox.read": "fs.sandbox",
-  "fs.sandbox.write": "fs.sandbox", "client.file.read": "fs.read.selected", "client.notify": "device.notify",
+  "time.now": "cap.none",
+  "time.tick": "cap.none",
+  "random.u64": "cap.none",
+  players: "world.presence",
+  "players.list": "world.presence",
+  "chat.say": "chat.write",
+  "chat.history": "chat.read",
+  "records.read": "world.records",
+  "kv.get": "world.records",
+  "kv.set": "world.storage",
+  "kv.delete": "world.storage",
+  "blob.put": "world.storage",
+  "blob.get": "world.records",
+  "blob.delete": "world.storage",
+  "http.fetch": "net.out",
+  notify: "world.notify",
+  "schedule.at": "world.schedule",
+  "schedule.cancel": "world.schedule",
+  "world.info": "cap.none",
+  "device.info": "cap.none",
+  "form.present": "device.form",
+  "form.result": "device.form",
+  "form.cancel": "device.form",
+  "loc.position": "device.location",
+  "loc.watch": "device.location",
+  "speech.transcribe": "device.microphone",
+  "speech.capture": "device.microphone.capture",
+  "speech.synthesize": "device.speaker",
+  Key: "device.keyboard",
+  Screen: "device.screen",
+  RocJson: "cap.none",
+  RocGrid: "cap.none",
+  RocCap: "cap.none",
+  RocText: "cap.none",
+  Term: "cap.none",
+  Ui: "cap.none",
+  Line: "cap.none",
+  LayoutPure: "cap.none",
+  Qr: "cap.none",
+  Pdf: "cap.none",
+  "layout.self": "cap.none",
+  "embed.slot": "cap.none",
+  "layout.inspect.page": "layout.page",
+  "layout.inspect.pages": "layout.pages",
+  "layout.inspect.background": "layout.background",
+  "net.connect": "net.out",
+  "exec.python": "exec.python",
+  "ipc.call": "app.ipc",
+  "ipc.subscribe": "app.ipc",
+  "layout.integrate": "layout.integrate",
+  "portal.send": "world.portal",
+  "stream.post": "stream.write",
+  "clipboard.read": "device.clipboard.read",
+  "clipboard.write": "device.clipboard.write",
+  "fs.sandbox.read": "fs.sandbox",
+  "fs.sandbox.write": "fs.sandbox",
+  "client.file.read": "fs.read.selected",
+  "client.notify": "device.notify",
 };
 const DEFAULT_PLATFORM_BOUND = [
-  "Key", "LayoutPure", "Line", "Pdf", "Qr", "RocCap", "RocGrid", "RocJson", "RocText", "Screen", "Term", "Ui",
-  "blob.delete", "blob.get", "blob.put", "chat.history", "chat.say", "client.file.read", "client.notify",
-  "clipboard.read", "clipboard.write", "device.info", "embed.slot", "exec.python", "form.cancel", "form.present",
-  "form.result", "fs.sandbox.read", "fs.sandbox.write", "http.fetch", "ipc.call", "ipc.subscribe", "kv.delete",
-  "kv.get", "kv.set", "layout.inspect.background", "layout.inspect.page", "layout.inspect.pages",
-  "layout.integrate", "layout.self", "loc.position", "loc.watch", "net.connect", "notify", "players",
-  "players.list", "portal.send", "random.u64", "records.read", "schedule.at", "schedule.cancel", "speech.capture",
-  "speech.synthesize", "speech.transcribe", "stream.post", "time.now", "time.tick", "world.info",
+  "Key",
+  "LayoutPure",
+  "Line",
+  "Pdf",
+  "Qr",
+  "RocCap",
+  "RocGrid",
+  "RocJson",
+  "RocText",
+  "Screen",
+  "Term",
+  "Ui",
+  "blob.delete",
+  "blob.get",
+  "blob.put",
+  "chat.history",
+  "chat.say",
+  "client.file.read",
+  "client.notify",
+  "clipboard.read",
+  "clipboard.write",
+  "device.info",
+  "embed.slot",
+  "exec.python",
+  "form.cancel",
+  "form.present",
+  "form.result",
+  "fs.sandbox.read",
+  "fs.sandbox.write",
+  "http.fetch",
+  "ipc.call",
+  "ipc.subscribe",
+  "kv.delete",
+  "kv.get",
+  "kv.set",
+  "layout.inspect.background",
+  "layout.inspect.page",
+  "layout.inspect.pages",
+  "layout.integrate",
+  "layout.self",
+  "loc.position",
+  "loc.watch",
+  "net.connect",
+  "notify",
+  "players",
+  "players.list",
+  "portal.send",
+  "random.u64",
+  "records.read",
+  "schedule.at",
+  "schedule.cancel",
+  "speech.capture",
+  "speech.synthesize",
+  "speech.transcribe",
+  "stream.post",
+  "time.now",
+  "time.tick",
+  "world.info",
 ];
 const SENSOR_CAPS = new Set(["speech.transcribe", "speech.capture", "layout.inspect.background"]);
 const KNOWN_CAPABILITY_CLASSES = new Set([...Object.values(CAPABILITY_CLASS_BY_NAME), "unknown"]);
@@ -149,8 +238,7 @@ const hexBytes = (value: string): Uint8Array | null => {
   return bytes;
 };
 
-const hexText = (bytes: Uint8Array): string =>
-  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+const hexText = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 function copyArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   const buffer = new ArrayBuffer(bytes.byteLength);
@@ -161,7 +249,9 @@ function copyArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 function releaseProofMessage(manifestBytes: Uint8Array, payloadDigest: Uint8Array): Uint8Array {
   const length = new Uint8Array(8);
   new DataView(length.buffer).setBigUint64(0, BigInt(manifestBytes.length), true);
-  const message = new Uint8Array(RELEASE_PROOF_DOMAIN.length + length.length + manifestBytes.length + payloadDigest.length);
+  const message = new Uint8Array(
+    RELEASE_PROOF_DOMAIN.length + length.length + manifestBytes.length + payloadDigest.length,
+  );
   message.set(RELEASE_PROOF_DOMAIN, 0);
   message.set(length, RELEASE_PROOF_DOMAIN.length);
   message.set(manifestBytes, RELEASE_PROOF_DOMAIN.length + length.length);
@@ -174,7 +264,10 @@ function releaseProofMessage(manifestBytes: Uint8Array, payloadDigest: Uint8Arra
  * The server's active hash is only a join expectation; it is never used as
  * the byte-integrity oracle. Missing or untrusted provenance is unknown.
  */
-export async function verifyCurrentReleasePayload(payload: unknown, moduleBytes: Uint8Array): Promise<VerifiedWorldRelease> {
+export async function verifyCurrentReleasePayload(
+  payload: unknown,
+  moduleBytes: Uint8Array,
+): Promise<VerifiedWorldRelease> {
   const fail = (reason: string): never => {
     throw new Error(`Release unavailable: ${reason}`);
   };
@@ -215,10 +308,14 @@ export async function verifyCurrentReleasePayload(payload: unknown, moduleBytes:
   const declaration = manifest.capability_release;
   if (
     typeof author !== "string" ||
-    !authorBytes || authorBytes.length !== 32 ||
-    !signature || signature.length !== 64 ||
-    program.author !== author || trust.publisher !== author ||
-    manifest.content_hash !== moduleHash || program.content_hash !== moduleHash
+    !authorBytes ||
+    authorBytes.length !== 32 ||
+    !signature ||
+    signature.length !== 64 ||
+    program.author !== author ||
+    trust.publisher !== author ||
+    manifest.content_hash !== moduleHash ||
+    program.content_hash !== moduleHash
   ) {
     return fail("publisher identity does not match the installed module");
   }
@@ -252,13 +349,9 @@ export async function verifyCurrentReleasePayload(payload: unknown, moduleBytes:
   }
   const manifestBytes = new TextEncoder().encode(build.release_manifest);
   try {
-    const publicKey = await crypto.subtle.importKey(
-      "raw",
-      copyArrayBuffer(authorBytes),
-      { name: "Ed25519" },
-      false,
-      ["verify"],
-    );
+    const publicKey = await crypto.subtle.importKey("raw", copyArrayBuffer(authorBytes), { name: "Ed25519" }, false, [
+      "verify",
+    ]);
     const verified = await crypto.subtle.verify(
       { name: "Ed25519" },
       publicKey,
@@ -289,7 +382,7 @@ export async function resolveCurrentWorldRelease(
   const headers = { authorization: `Bearer ${capability}` };
   const proofResponse = await fetcher(`/api/world/current-release?${query}`, { headers, cache: "no-store" });
   if (!proofResponse.ok) throw new Error(`Release unavailable: proof request returned ${proofResponse.status}`);
-  const proof = await proofResponse.json() as unknown;
+  const proof = (await proofResponse.json()) as unknown;
   if (!isRecord(proof) || typeof proof.active_module_hash !== "string") {
     throw new Error("Release unavailable: current release response is malformed");
   }
@@ -420,13 +513,7 @@ export function parseWorldInviteResponse(payload: unknown): WorldInviteResponse 
   };
 }
 
-const GRANT_HISTORY_KINDS = new Set([
-  "accept",
-  "narrow",
-  "pin",
-  "grant-page-edit",
-  "yolo-auto-accept",
-]);
+const GRANT_HISTORY_KINDS = new Set(["accept", "narrow", "pin", "grant-page-edit", "yolo-auto-accept"]);
 
 /** Validate the Rust grant-page projection before rendering any client state. */
 export function parseGrantPageResponse(payload: unknown): GrantPageResponse {
@@ -434,7 +521,12 @@ export function parseGrantPageResponse(payload: unknown): GrantPageResponse {
     throw new Error("Grant page unavailable: malformed listing response");
   }
   const worlds = payload.worlds.map((world, index): GrantPageWorld => {
-    if (!isRecord(world) || typeof world.world_id !== "string" || !Array.isArray(world.current) || !Array.isArray(world.history)) {
+    if (
+      !isRecord(world) ||
+      typeof world.world_id !== "string" ||
+      !Array.isArray(world.current) ||
+      !Array.isArray(world.history)
+    ) {
       throw new Error(`Grant page unavailable: malformed world row ${index + 1}`);
     }
     const current = world.current.map((line, lineIndex) => {

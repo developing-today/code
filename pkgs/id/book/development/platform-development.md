@@ -8,14 +8,14 @@ The first step in developing a platform is to describe its offer. A declaration 
 
 `id-caps::platform_declaration` implements the v1 platform declaration. A declaration names a platform, its signing identity, monotonically increasing epoch, contract version, issue and optional expiry times, the components it provides, and the catalog capabilities it offers. The signed record's digest is its content address.
 
-| Field | What it records | V1 check |
-| --- | --- | --- |
-| `platform`, `identity` | Human platform label and the Ed25519 public-key identity that signs the declaration; the key is authority, the label is not | Name is non-empty; signature verifies against the identity |
-| `epoch`, `version` | Declaration revision and platform contract version | A recorded epoch only moves forward |
-| `issued_at`, `expires_at` | When the declaration becomes current and, optionally, when it expires | An expiry must be later than issue time |
-| `components` | The components the platform can present or implement | Non-empty, unique names |
-| `offered_capabilities` | The world capabilities available through this platform | Non-empty, unique names from the `world_caps` catalogue |
-| `reserved_extensions` | Extension families saved for later format versions | V1 requires `specializations`, `companion-processes`, and `performance-class` |
+| Field                     | What it records                                                                                                             | V1 check                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `platform`, `identity`    | Human platform label and the Ed25519 public-key identity that signs the declaration; the key is authority, the label is not | Name is non-empty; signature verifies against the identity                    |
+| `epoch`, `version`        | Declaration revision and platform contract version                                                                          | A recorded epoch only moves forward                                           |
+| `issued_at`, `expires_at` | When the declaration becomes current and, optionally, when it expires                                                       | An expiry must be later than issue time                                       |
+| `components`              | The components the platform can present or implement                                                                        | Non-empty, unique names                                                       |
+| `offered_capabilities`    | The world capabilities available through this platform                                                                      | Non-empty, unique names from the `world_caps` catalogue                       |
+| `reserved_extensions`     | Extension families saved for later format versions                                                                          | V1 requires `specializations`, `companion-processes`, and `performance-class` |
 
 The Gemini builder is a small existing example. Its declaration names a Gemini TLS server and HTML gateway, then lists the layout capabilities those components can support. A platform developer supplies the platform's own key and the next epoch:
 

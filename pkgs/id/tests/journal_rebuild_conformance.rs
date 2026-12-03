@@ -172,10 +172,12 @@ fn rebuild(journal: &Journal, blobs: &BlobStore) -> Result<State, RebuildError> 
             let key = (write.namespace.clone(), write.id.clone());
             match &write.value {
                 Some(address) => {
-                    let bytes = blobs.get(address).ok_or_else(|| RebuildError::MissingBlob {
-                        address: address.clone(),
-                        seq: entry.seq,
-                    })?;
+                    let bytes = blobs
+                        .get(address)
+                        .ok_or_else(|| RebuildError::MissingBlob {
+                            address: address.clone(),
+                            seq: entry.seq,
+                        })?;
                     if digest(bytes) != *address {
                         return Err(RebuildError::CorruptBlob {
                             address: address.clone(),
@@ -200,9 +202,8 @@ fn rebuild(journal: &Journal, blobs: &BlobStore) -> Result<State, RebuildError> 
 fn state_digest(state: &State, epoch: u64) -> String {
     let mut material = format!("epoch:{epoch}\n").into_bytes();
     for ((namespace, id), value) in state {
-        material.extend_from_slice(
-            format!("{namespace}\u{0}{id}\u{0}{}\n", digest(value)).as_bytes(),
-        );
+        material
+            .extend_from_slice(format!("{namespace}\u{0}{id}\u{0}{}\n", digest(value)).as_bytes());
     }
     digest(&material)
 }
@@ -589,10 +590,7 @@ fn rebuild_fails_when_a_journal_blob_is_missing() {
     adapter.blobs.blobs.remove(&address);
     assert_eq!(
         rebuild(&adapter.journal, &adapter.blobs),
-        Err(RebuildError::MissingBlob {
-            address,
-            seq: 0,
-        })
+        Err(RebuildError::MissingBlob { address, seq: 0 })
     );
 }
 
@@ -616,10 +614,7 @@ fn rebuild_fails_when_a_blob_byte_is_flipped() {
         stored[0] ^= 0xff;
         assert_eq!(
             rebuild(&adapter.journal, &adapter.blobs),
-            Err(RebuildError::CorruptBlob {
-                address,
-                seq: 1,
-            })
+            Err(RebuildError::CorruptBlob { address, seq: 1 })
         );
     }
 }
@@ -879,13 +874,12 @@ fn real_redb_rebuild(path: &std::path::Path) -> Result<(State, u64), RebuildErro
             let key = (write.namespace.clone(), write.id.clone());
             match &write.value {
                 Some(address) => {
-                    let stored = blobs
-                        .get(address.as_str())
-                        .unwrap()
-                        .ok_or_else(|| RebuildError::MissingBlob {
+                    let stored = blobs.get(address.as_str()).unwrap().ok_or_else(|| {
+                        RebuildError::MissingBlob {
                             address: address.clone(),
                             seq,
-                        })?;
+                        }
+                    })?;
                     let bytes = stored.value();
                     if digest(bytes) != *address {
                         return Err(RebuildError::CorruptBlob {
@@ -946,7 +940,12 @@ fn real_redb_adapter_rebuild_matches_live_state_at_every_epoch() {
             assert_real_redb_proof(&adapter, &model, $name);
         }};
     }
-    step!("single put", "op-1", &[put("groups", "g1", b"alpha")], false);
+    step!(
+        "single put",
+        "op-1",
+        &[put("groups", "g1", b"alpha")],
+        false
+    );
     step!(
         "single-namespace batch",
         "op-2",
@@ -961,7 +960,12 @@ fn real_redb_adapter_rebuild_matches_live_state_at_every_epoch() {
         &[put("groups", "g4", b"delta"), put("tags", "t1", b"red")],
         true
     );
-    step!("overwrite", "op-4", &[put("groups", "g1", b"alpha-2")], false);
+    step!(
+        "overwrite",
+        "op-4",
+        &[put("groups", "g1", b"alpha-2")],
+        false
+    );
     step!("delete", "op-5", &[delete("groups", "g2")], false);
     step!(
         "re-put after delete",
@@ -1003,7 +1007,12 @@ fn real_redb_rebuild_fails_when_a_blob_byte_is_flipped_on_disk() {
     let txn = db.begin_write().unwrap();
     {
         let mut blobs = txn.open_table(REDB_BLOBS).unwrap();
-        let mut corrupted = blobs.get(address.as_str()).unwrap().unwrap().value().to_vec();
+        let mut corrupted = blobs
+            .get(address.as_str())
+            .unwrap()
+            .unwrap()
+            .value()
+            .to_vec();
         corrupted[0] ^= 0xff;
         blobs
             .insert(address.as_str(), corrupted.as_slice())
@@ -1013,10 +1022,7 @@ fn real_redb_rebuild_fails_when_a_blob_byte_is_flipped_on_disk() {
     drop(db);
     assert_eq!(
         real_redb_rebuild(&adapter.path),
-        Err(RebuildError::CorruptBlob {
-            address,
-            seq: 1,
-        })
+        Err(RebuildError::CorruptBlob { address, seq: 1 })
     );
 }
 
@@ -1041,10 +1047,7 @@ fn real_redb_rebuild_fails_when_a_blob_is_missing_on_disk() {
     drop(db);
     assert_eq!(
         real_redb_rebuild(&adapter.path),
-        Err(RebuildError::MissingBlob {
-            address,
-            seq: 0,
-        })
+        Err(RebuildError::MissingBlob { address, seq: 0 })
     );
 }
 

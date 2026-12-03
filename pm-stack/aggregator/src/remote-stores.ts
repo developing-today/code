@@ -16,6 +16,7 @@ import type { AppendOnlyDocumentRemote, DocumentRemote } from "./aa-last-good.ts
 import type { SnapshotsRemote } from "./snapshots.ts";
 import type { DashComment, SnapshotRecord } from "./model.ts";
 import type { CommentsRemote } from "./comments.ts";
+import type { RoadmapAnnotation } from "./roadmap-annotations.ts";
 import { snapshotKey } from "./snapshots.ts";
 import { storeWriterIdentity } from "./store-backend.ts";
 import { sqlJson, sqlStr, type SqlClient } from "./sql-client.ts";
@@ -531,6 +532,68 @@ export function createTursoCommentsRemote(getClient: GetClient = getTursoStoreCl
           { operation: "comments", candidates: chunk.length },
         );
         for (const { id, row } of chunk) written.set(id, row);
+      }
+    },
+  };
+}
+
+// roadmap-annotations.json -> the append-only shared Move 1 tables.
+// Backfill and the later live writer share this narrow remote contract.
+const ROADMAP_ANNOTATION_COLUMNS = "id, stable_ref, kind, annotation_date, author, body, created_at";
+
+export function createTursoRoadmapAnnotationsRemote(getClient: GetClient = getTursoStoreClient) {
+  return {
+    async loadAll(): Promise<RoadmapAnnotation[]> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `select ${ROADMAP_ANNOTATION_COLUMNS} from public.agg_roadmap_annotations order by created_at asc`,
+      );
+      return rows.map((row) => ({
+        id: String(row.id),
+        stableRef: String(row.stable_ref),
+        kind: String(row.kind) as RoadmapAnnotation["kind"],
+        date: String(row.annotation_date).slice(0, 10),
+        author: row.author as RoadmapAnnotation["author"],
+        body: String(row.body),
+        createdAt: isoRequired(row.created_at, "created_at"),
+      }));
+    },
+
+    async loadAliases(): Promise<Record<string, string>> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        "select alias_ref, stable_ref from public.agg_roadmap_annotation_aliases",
+      );
+      return Object.fromEntries(rows.map((row) => [String(row.alias_ref), String(row.stable_ref)]));
+    },
+
+    async insertAnnotations(annotations: readonly RoadmapAnnotation[]): Promise<void> {
+      if (annotations.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(annotations)) {
+        const values = chunk.map((annotation) => `(${[
+          sqlStr(annotation.id),
+          sqlStr(annotation.stableRef),
+          sqlStr(annotation.kind),
+          sqlStr(annotation.date),
+          sqlJson(annotation.author),
+          sqlStr(annotation.body),
+          `${sqlStr(annotation.createdAt)}::timestamptz`,
+        ].join(", ")})`).join(",\n");
+        await db.query(
+          `insert into public.agg_roadmap_annotations (${ROADMAP_ANNOTATION_COLUMNS}) values\n${values}\non conflict (id) do nothing`,
+        );
+      }
+    },
+
+    async insertAliases(aliases: readonly { aliasRef: string; stableRef: string }[]): Promise<void> {
+      if (aliases.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(aliases)) {
+        const values = chunk.map(({ aliasRef, stableRef }) => `(${sqlStr(aliasRef)}, ${sqlStr(stableRef)})`).join(",\n");
+        await db.query(
+          `insert into public.agg_roadmap_annotation_aliases (alias_ref, stable_ref) values\n${values}\non conflict (alias_ref) do nothing`,
+        );
       }
     },
   };

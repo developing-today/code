@@ -69,12 +69,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::sandbox::{GuestCall, Sandbox, SandboxLimits, WorldInstance};
 use crate::world_cache::CacheScope;
 use crate::world_compile::{FunctionArtifact, FunctionBinding, check_activation};
-use crate::world_memo::{
-    MemoEligibility, MemoKeyInput, MemoLookup, MemoStats, MemoValue, PureCallMemo, content_hash,
-};
 use crate::world_functions::{
     BoundaryOutcome, FunctionRegistry, InstantiateOutcome, PublishAccepted, RejectionReason,
     RestoreOutcome, Swap, Version,
+};
+use crate::world_memo::{
+    MemoEligibility, MemoKeyInput, MemoLookup, MemoStats, MemoValue, PureCallMemo, content_hash,
 };
 
 /// The participant a call's input is delivered as: a function call has no
@@ -840,10 +840,10 @@ impl FunctionHost {
             active.module_hash.clone(),
             active.interface_hash.clone(),
             active.granted_empty,
-            active
-                .last_good
-                .as_deref()
-                .map_or_else(|| init_state_hash(&active.module_hash, active.seed), content_hash),
+            active.last_good.as_deref().map_or_else(
+                || init_state_hash(&active.module_hash, active.seed),
+                content_hash,
+            ),
         );
         let Some(instance) = active.instance.as_mut() else {
             return CallOutcome::AwaitingRecovery { version };
@@ -2203,8 +2203,11 @@ mod tests {
     fn memo_host(root: &std::path::Path) -> FunctionHost {
         let mut host = running(0);
         host.enable_memo(
-            PureCallMemo::open(root.to_path_buf(), crate::world_memo::DEFAULT_MEMO_LRU_BYTES)
-                .unwrap(),
+            PureCallMemo::open(
+                root.to_path_buf(),
+                crate::world_memo::DEFAULT_MEMO_LRU_BYTES,
+            )
+            .unwrap(),
             "engine-test-v1".to_owned(),
             "hw-test".to_owned(),
             CacheScope::Author,
@@ -2266,8 +2269,11 @@ mod tests {
             }
         );
         host.enable_memo(
-            PureCallMemo::open(dir.path().to_path_buf(), crate::world_memo::DEFAULT_MEMO_LRU_BYTES)
-                .unwrap(),
+            PureCallMemo::open(
+                dir.path().to_path_buf(),
+                crate::world_memo::DEFAULT_MEMO_LRU_BYTES,
+            )
+            .unwrap(),
             "engine-test-v1".to_owned(),
             "hw-test".to_owned(),
             CacheScope::Author,
