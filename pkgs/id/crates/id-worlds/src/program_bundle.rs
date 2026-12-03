@@ -725,14 +725,17 @@ fn seal(
             .payload_sha256
             .as_ref()
             .map(|payload_sha256| {
-                let digest = parse_hex::<32>(payload_sha256).ok_or_else(|| {
-                    BundleError::Manifest("the payload SHA-256 is not 64 hex digits".to_owned())
-                })?;
-                Ok::<_, BundleError>(encode_hex(
-                    &author
-                        .sign(&release_proof_signing_message(&manifest_bytes, &digest))
-                        .to_bytes(),
-                ))
+                parse_hex::<32>(payload_sha256)
+                    .map(|digest| {
+                        encode_hex(
+                            &author
+                                .sign(&release_proof_signing_message(&manifest_bytes, &digest))
+                                .to_bytes(),
+                        )
+                    })
+                    .ok_or_else(|| {
+                        BundleError::Manifest("the payload SHA-256 is not valid hex".to_owned())
+                    })
             })
             .transpose()?,
     };
