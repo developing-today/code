@@ -121,7 +121,12 @@ const NATIVE_TASK_COLS = (
   "progress, result, last_error, park_kind, wait_kind, ready_condition, " +
   "required_budget_minutes, " +
   "last_checked_at, check_outcome, created_at, updated_at, completed_at, " +
-  "blocked_deps, dep_next_recheck_at, dep_blocked_until, dep_recheck_seconds"
+  "blocked_deps, dep_next_recheck_at, dep_blocked_until, dep_recheck_seconds, " +
+  // #18274: the door stores ALTER the resume/resolution extension columns in
+  // at open (TASK_EXTENSION_TEXT_COLS), so they trail the base columns here;
+  // the native store carries the same names in its CREATE TABLE.
+  "resume_session_id, resolution, resolution_category, resolution_substatus, " +
+  "resolution_reason, resolution_ref, resolved_by, resolved_at"
 ).split(", ");
 
 const NATIVE_LEDGER_COLS = (
