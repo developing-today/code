@@ -105,6 +105,11 @@ jobs:
       - name: Test benchmark adapters and workload oracle
         run: nix develop ./pkgs/id --command cargo test --manifest-path ./pkgs/id/benchmarks/Cargo.toml --tests
 
+      - name: Test world-bench chat pacing
+        if: ${{ inputs.transport_session_roundtrip }}
+        working-directory: pkgs/id
+        run: nix develop --command cargo test --test world_bench_chat_pacing
+
       - name: Build web assets for transport measurements
         if: ${{ inputs.transport_session_roundtrip }}
         working-directory: pkgs/id
