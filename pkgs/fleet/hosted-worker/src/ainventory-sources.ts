@@ -4,6 +4,7 @@
 import type { D1DatabaseLike } from "./d1-queue-store.ts";
 
 export interface AinventorySourceRow {
+  id: number;
   importBatch: string;
   name: string | null;
   importedAt: string | null;
@@ -15,7 +16,7 @@ export interface AinventorySourcesStore {
 }
 
 const DRIVE_WORKBOOK_SOURCES_SQL = `
-select name, import_batch as importBatch, imported_at as importedAt,
+select id, name, import_batch as importBatch, imported_at as importedAt,
        drive_modified_at as driveModifiedAt
 from ainventory_sources
 where kind = ?
@@ -36,6 +37,7 @@ export class D1AinventorySourcesStore implements AinventorySourcesStore {
     const result = await this.db.prepare(DRIVE_WORKBOOK_SOURCES_SQL).bind("drive-workbook").all();
     const rows = result.results;
     if (!Array.isArray(rows) || rows.some((row) =>
+      !Number.isSafeInteger(row.id) ||
       !validBatch(row.importBatch) ||
       !validNullableText(row.name) ||
       !validNullableText(row.importedAt) ||
@@ -44,6 +46,7 @@ export class D1AinventorySourcesStore implements AinventorySourcesStore {
       throw new Error("fleet-config ainventory source rows do not match the deployed schema");
     }
     return rows.map((row) => ({
+      id: row.id as number,
       importBatch: row.importBatch as string,
       name: row.name as string | null,
       importedAt: row.importedAt as string | null,

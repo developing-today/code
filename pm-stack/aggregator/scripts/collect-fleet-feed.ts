@@ -102,13 +102,16 @@ import {
   aaSectionQueries,
   aaRankingValuesSql,
   rankAaValues,
+  aaSourceRowsForBatch,
+  fetchAinventorySources,
+  mergeAinventoryBatchIndex,
+  type AinventorySourceRow,
 } from "../src/aa-turso-sql.ts";
 import {
   aaBatchFingerprint,
   aaCacheFileName,
   aaPricesFingerprint,
   isAaBatchCacheEntry,
-  parseBatchIndex,
   summarizeBatches,
   type AaBatchCacheEntry,
   type AaBatchIndexRow,
@@ -639,73 +642,6 @@ async function storeQuery(sql: string): Promise<unknown> {
   return client.query(sql);
 }
 
-export interface AinventorySourceRow {
-  importBatch: string;
-  name: string | null;
-  importedAt: string | null;
-  driveModifiedAt: string | null;
-}
-
-export const AINVENTORY_SOURCES_PATH = "/v1/feed/ainventory-sources";
-type FetchImpl = (url: string, init: RequestInit) => Promise<Response>;
-
-function isAinventorySourceRow(value: unknown): value is AinventorySourceRow {
-  if (typeof value !== "object" || value === null) return false;
-  const row = value as Record<string, unknown>;
-  return typeof row.importBatch === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.importBatch) &&
-    (row.name === null || typeof row.name === "string") &&
-    (row.importedAt === null || typeof row.importedAt === "string") &&
-    (row.driveModifiedAt === null || typeof row.driveModifiedAt === "string");
-}
-
-export async function fetchAinventorySources(deps: {
-  token: string;
-  baseUrl?: string;
-  fetchImpl?: FetchImpl;
-}): Promise<AinventorySourceRow[]> {
-  const fetchImpl = deps.fetchImpl ?? fetch;
-  const baseUrl = (deps.baseUrl ?? FEED_DOOR_DEFAULT_URL).replace(/\/+$/, "");
-  const response = await fetchImpl(`${baseUrl}${AINVENTORY_SOURCES_PATH}`, {
-    method: "GET",
-    headers: { authorization: `Bearer ${deps.token}` },
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok) throw new Error(`fleet-config source read failed (HTTP ${response.status})`);
-  let body: unknown;
-  try { body = await response.json(); } catch { throw new Error("fleet-config source read returned malformed JSON"); }
-  if (typeof body !== "object" || body === null ||
-      (body as Record<string, unknown>).route !== "fleet-config-ainventory-sources" ||
-      !Array.isArray((body as Record<string, unknown>).batches) ||
-      !(body as { batches: unknown[] }).batches.every(isAinventorySourceRow)) {
-    throw new Error("fleet-config source read returned a malformed batch list");
-  }
-  return (body as { batches: AinventorySourceRow[] }).batches;
-}
-
-export function mergeAinventoryBatchIndex(sources: unknown, ingestMetadata: unknown): AaBatchIndexRow[] {
-  if (!Array.isArray(sources)) throw new Error("fleet-config returned a malformed ainventory source list");
-  if (!Array.isArray(ingestMetadata)) throw new Error("Turso returned malformed AA ingest metadata");
-  const metadataByBatch = new Map<string, Record<string, unknown>>();
-  for (const entry of ingestMetadata) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const row = entry as Record<string, unknown>;
-    const id = typeof row.importBatch === "string" ? row.importBatch : "";
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) continue;
-    let insertedCounts: unknown = row.insertedCounts;
-    if (typeof insertedCounts === "string") {
-      try { insertedCounts = JSON.parse(insertedCounts); } catch { insertedCounts = null; }
-    }
-    metadataByBatch.set(id, { ranAt: row.ranAt, insertedCounts });
-  }
-  return parseBatchIndex(sources.map((entry) => {
-    if (typeof entry !== "object" || entry === null) return entry;
-    const row = entry as Record<string, unknown>;
-    const id = typeof row.importBatch === "string" ? row.importBatch : "";
-    return { ranAt: null, insertedCounts: null, ...row, ...(metadataByBatch.get(id) ?? {}) };
-  }));
-}
-
 let ainventoryTokenPromise: Promise<string | null> | null = null;
 async function getAinventorySources(): Promise<AinventorySourceRow[]> {
   if (!ainventoryTokenPromise) {
@@ -730,7 +666,12 @@ function aaRawFromRows(rows: unknown): AaRawPayload | null {
 }
 
 /** Fetch one explicitly selected batch payload from the existing Turso store. */
-async function fetchAaPayload(batch: string, currentMeasurements = false, sourceBatches = [batch]): Promise<AaRawPayload> {
+async function fetchAaPayload(
+  batch: string,
+  currentMeasurements = false,
+  sourceBatches = [batch],
+  sourceRows: readonly AinventorySourceRow[] = [],
+): Promise<AaRawPayload> {
   assertAaNumericInputs((await storeQuery(aaNumericInputsSql(batch))) as { cell: unknown }[]);
   const payload: Record<string, unknown> = {};
   for (const [key, sql] of Object.entries(aaSectionQueries(batch, currentMeasurements, sourceBatches))) {
@@ -742,6 +683,7 @@ async function fetchAaPayload(batch: string, currentMeasurements = false, source
       payload[key] = key === "batch" ? rows[0].section : JSON.parse(rows[0].section as string);
     }
   }
+  payload.sources = aaSourceRowsForBatch(sourceRows, batch);
   return payload as unknown as AaRawPayload;
 }
 
@@ -805,11 +747,13 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
   // D1 owns the complete source register. Turso still owns AA payload and
   // optional ingest-run metadata, which are joined here by the stable batch id.
   let index: AaBatchIndexRow[];
+  let sourceRegistry: AinventorySourceRow[];
   try {
     const [sources, ingestMetadata] = await Promise.all([
       getAinventorySources(),
       storeQuery(AA_INGEST_BATCH_METADATA_SQL),
     ]);
+    sourceRegistry = sources;
     index = mergeAinventoryBatchIndex(sources, ingestMetadata);
   } catch (err) {
     const msg = err instanceof Error ? err.message : "error";
@@ -919,7 +863,10 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
     try {
       // Swap in the arrays read above rather than the payload's own separate
       // configs and CAI reads, which an ingest between them could split.
-      const raw = { ...(await fetchAaPayload(latestBatch, true, sourceBatchesThrough(latestBatch))), ...currentMeasurements };
+      const raw = {
+        ...(await fetchAaPayload(latestBatch, true, sourceBatchesThrough(latestBatch), sourceRegistry)),
+        ...currentMeasurements,
+      };
       latestSection = await assemble(raw, "current", currentMeasurementsFingerprint);
       if (!latestSection) return degrade("Turso payload failed its structural check");
     } catch (err) {
@@ -950,7 +897,10 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
     if (cacheMeta.get(row.importBatch)?.cached) continue;
     attempts++;
     try {
-      await assemble(await fetchAaPayload(row.importBatch, false, sourceBatchesThrough(row.importBatch)), "as-of");
+      await assemble(
+        await fetchAaPayload(row.importBatch, false, sourceBatchesThrough(row.importBatch), sourceRegistry),
+        "as-of",
+      );
     } catch (err) {
       console.error(`collector: AA historical batch build failed (${err instanceof Error ? err.message : "error"})`);
     }

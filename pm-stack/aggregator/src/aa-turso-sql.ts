@@ -11,8 +11,86 @@
 //
 // Registry selection happens through the authenticated fleet-config D1 door;
 // payload SQL must always be pinned to an explicit registry batch.
+import { parseBatchIndex, type AaBatchIndexRow } from "./aa-batches.ts";
 
 const BATCH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface AinventorySourceRow {
+  id: number;
+  importBatch: string;
+  name: string | null;
+  importedAt: string | null;
+  driveModifiedAt: string | null;
+}
+
+export const AINVENTORY_SOURCES_PATH = "/v1/feed/ainventory-sources";
+type FetchImpl = (url: string, init: RequestInit) => Promise<Response>;
+
+function isAinventorySourceRow(value: unknown): value is AinventorySourceRow {
+  if (typeof value !== "object" || value === null) return false;
+  const row = value as Record<string, unknown>;
+  return Number.isSafeInteger(row.id) &&
+    isBatchUuid(row.importBatch) &&
+    (row.name === null || typeof row.name === "string") &&
+    (row.importedAt === null || typeof row.importedAt === "string") &&
+    (row.driveModifiedAt === null || typeof row.driveModifiedAt === "string");
+}
+
+export async function fetchAinventorySources(deps: {
+  token: string;
+  baseUrl: string;
+  fetchImpl?: FetchImpl;
+}): Promise<AinventorySourceRow[]> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const baseUrl = deps.baseUrl.replace(/\/+$/, "");
+  const response = await fetchImpl(`${baseUrl}${AINVENTORY_SOURCES_PATH}`, {
+    method: "GET",
+    headers: { authorization: `Bearer ${deps.token}` },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new Error(`fleet-config source read failed (HTTP ${response.status})`);
+  let body: unknown;
+  try { body = await response.json(); } catch { throw new Error("fleet-config source read returned malformed JSON"); }
+  if (typeof body !== "object" || body === null ||
+      (body as Record<string, unknown>).route !== "fleet-config-ainventory-sources" ||
+      !Array.isArray((body as Record<string, unknown>).batches) ||
+      !(body as { batches: unknown[] }).batches.every(isAinventorySourceRow)) {
+    throw new Error("fleet-config source read returned a malformed batch list");
+  }
+  return (body as { batches: AinventorySourceRow[] }).batches;
+}
+
+export function mergeAinventoryBatchIndex(sources: unknown, ingestMetadata: unknown): AaBatchIndexRow[] {
+  if (!Array.isArray(sources)) throw new Error("fleet-config returned a malformed ainventory source list");
+  if (!Array.isArray(ingestMetadata)) throw new Error("Turso returned malformed AA ingest metadata");
+  const metadataByBatch = new Map<string, Record<string, unknown>>();
+  for (const entry of ingestMetadata) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const row = entry as Record<string, unknown>;
+    const id = typeof row.importBatch === "string" ? row.importBatch : "";
+    if (!isBatchUuid(id)) continue;
+    let insertedCounts: unknown = row.insertedCounts;
+    if (typeof insertedCounts === "string") {
+      try { insertedCounts = JSON.parse(insertedCounts); } catch { insertedCounts = null; }
+    }
+    metadataByBatch.set(id, { ranAt: row.ranAt, insertedCounts });
+  }
+  return parseBatchIndex(sources.map((entry) => {
+    if (typeof entry !== "object" || entry === null) return entry;
+    const row = entry as Record<string, unknown>;
+    const id = typeof row.importBatch === "string" ? row.importBatch : "";
+    return { ranAt: null, insertedCounts: null, ...row, ...(metadataByBatch.get(id) ?? {}) };
+  }));
+}
+
+export function aaSourceRowsForBatch(sources: readonly AinventorySourceRow[], batch: string): unknown[] {
+  return sources.filter((row) => row.importBatch === batch).sort((left, right) => left.id - right.id).map((row) => ({
+    name: row.name,
+    kind: "drive-workbook",
+    importedAt: row.importedAt,
+    driveModifiedAt: row.driveModifiedAt,
+  }));
+}
 
 export function isBatchUuid(value: unknown): value is string {
   return typeof value === "string" && BATCH_UUID_RE.test(value);
@@ -640,13 +718,7 @@ export function aaPayloadSql(batch: string | null, currentMeasurements = false, 
   return `
 select json_object(
   'batch', ${b},
-  'sources', json(coalesce((
-    select json_group_array(json_object(
-      'name', name, 'kind', kind, 'importedAt', imported_at, 'driveModifiedAt', drive_modified_at
-    ) order by id)
-    from ainventory_sources
-    where import_batch = ${b}
-  ), json('[]'))),
+  'sources', json('[]'),
   'rankings', json(coalesce((
     select json_group_array(json_object(
       'rowIndex', row_index, 'testRunKey', test_run_key, 'modelVariantKey', model_variant_key,

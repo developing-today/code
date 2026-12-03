@@ -202,8 +202,8 @@ test("authenticated source route returns the D1 drive-workbook register newest f
   assert.deepEqual(await response.json(), {
     route: "fleet-config-ainventory-sources",
     batches: [
-      { importBatch: "22222222-2222-2222-2222-222222222222", name: "latest workbook", importedAt: "2026-11-02T00:00:00Z", driveModifiedAt: "2026-11-02" },
-      { importBatch: "11111111-1111-1111-1111-111111111111", name: "old workbook", importedAt: "2026-11-01T00:00:00Z", driveModifiedAt: "2026-11-01" },
+      { id: 2, importBatch: "22222222-2222-2222-2222-222222222222", name: "latest workbook", importedAt: "2026-11-02T00:00:00Z", driveModifiedAt: "2026-11-02" },
+      { id: 1, importBatch: "11111111-1111-1111-1111-111111111111", name: "old workbook", importedAt: "2026-11-01T00:00:00Z", driveModifiedAt: "2026-11-01" },
     ],
   });
 }));
