@@ -374,9 +374,10 @@ pub(super) async fn talk_threads_page_handler(
 
 /// `GET /talk/threads?object=<hex>` (#7849): opens the object's talk page from the
 /// object. Only a canonical binding opens a conversation, so the page never shows a
-/// group the object is not bound to. A disputed binding lists every claimant this node
-/// can read, as links, and opens none. No binding, a withdrawn one, or an object this
-/// node cannot see leads the plain group form with the reason.
+/// group the object is not bound to. A disputed binding (two conversations, or two
+/// concurrent first bindings, possibly to the same conversation) lists every claimant
+/// this node can read, as links, and opens none. No binding, a withdrawn one, or an
+/// object this node cannot see leads the plain group form with the reason.
 pub(super) async fn object_threads_page(state: &AppState, object: &str) -> Response {
     use id_events::local_events::ObjectTalk;
 
@@ -399,8 +400,8 @@ pub(super) async fn object_threads_page(state: &AppState, object: &str) -> Respo
         Ok((object, ObjectTalk::Disputed { conversations })) => {
             let mut content = format!(
                 "<h1>Threads</h1>\
-                 <p class=\"error\">More than one conversation claims to be the talk page of \
-                 object {}, so none is opened. The claimants this node can read:</p><ul>",
+                 <p class=\"error\">The talk-page bindings of object {} conflict, so none \
+                 is opened. The conversations they name that this node can read:</p><ul>",
                 escape(&object.to_hex())
             );
             for conversation in &conversations {
