@@ -63,8 +63,9 @@ pub enum GatewayInput {
     ReadFailed(io::Error),
 }
 
-/// Read newline-delimited JSON-RPC from `input` into `inputs` until EOF,
-/// ending with [`GatewayInput::Eof`] or [`GatewayInput::ReadFailed`]. A
+/// Read newline-delimited JSON-RPC from `input` into `inputs` until EOF.
+///
+/// It ends with [`GatewayInput::Eof`] or [`GatewayInput::ReadFailed`]. A
 /// host runs this on its own thread next to [`McpGateway::serve_events`].
 /// It stops early when the gateway has gone.
 pub fn read_client_lines<R: BufRead>(mut input: R, inputs: &mpsc::Sender<GatewayInput>) {
