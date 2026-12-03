@@ -18,6 +18,20 @@ pub enum LoginCommand {
     ///     --oidc-issuer https://accounts.google.com --oidc-subject 1234 --json
     /// ```
     Binding(LoginBindingArgs),
+    /// Prove to an authorizer that this node's ID key is the one bound to a login account.
+    ///
+    /// Asks for a fresh login challenge (`POST /login/challenges`), signs it with the local ID
+    /// key and sends the answer back (`POST /login/challenges/verify`). The challenge is signed
+    /// only if it is a login challenge for the named account and the `--audience` you expect,
+    /// so a server cannot pass on another relying party's challenge. Nothing is enrolled or
+    /// changed; the key never leaves this machine.
+    ///
+    /// # Examples
+    ///
+    /// ```bash
+    /// id login prove --server https://login.example --audience id-login --opaque alice
+    /// ```
+    Prove(LoginProveArgs),
 }
 
 /// The authorizer and account for `id login binding`.
@@ -40,4 +54,18 @@ pub struct LoginBindingArgs {
     /// An OIDC account's subject (`sub`); only its hash is sent.
     #[arg(long, value_name = "SUBJECT", requires = "oidc_issuer")]
     pub oidc_subject: Option<String>,
+}
+
+/// The authorizer, account and expected audience for `id login prove`.
+#[derive(Args, Debug)]
+pub struct LoginProveArgs {
+    /// The authorizer and the account to prove.
+    #[command(flatten)]
+    pub target: LoginBindingArgs,
+    /// The relying party the challenge must name; any other is refused unsigned.
+    #[arg(long, value_name = "AUDIENCE")]
+    pub audience: String,
+    /// Sign with the client key instead of the server key.
+    #[arg(long)]
+    pub client: bool,
 }
