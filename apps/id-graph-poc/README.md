@@ -137,5 +137,7 @@ partial, late and conflicting replies, and runs `terminal.py` on a real
 pseudo-terminal that answers like Kitty, answers nothing, or has Enter typed
 during the probe.
 
-Gap for the owning code: the shared Rust detector does not yet ask the cell
-size or the three mouse modes, which D5 slice 3 adds to the same probe.
+The shared Rust detector now asks the same cell size and three mouse modes
+in its one burst, so `TerminalProfile` carries `mouse_sgr`,
+`mouse_any_event`, `mouse_pixels` and `cell_pixels` too. They do not change
+the presentation tier.
