@@ -874,3 +874,162 @@ test('generated configs match an independent reserve-order model', () => {
     }
   }
 });
+
+// --- #18656: the 2026-12-02 measured audit's five rows as fixtures ---
+// Oracle: the measured audit recorded on #18656 (quota-current
+// measuredAt 2026-12-02T23:30Z). Four rows are non-OpenAI route-order
+// mismatches and stay findings; the fifth — sol-plan expiring before
+// opus-plan on the summit chain — is the protected OpenAI final
+// reserve, so the checker reports it as a policy-override note and
+// `reserve: pass`, never a finding. Stale/missing provider rows stay
+// unknown. The route edits themselves are gated on #6972/#1672 and are
+// NOT made here; these fixtures pin the checker's classification.
+const AUDIT_NOW = Date.parse('2026-12-02T23:31:00Z');
+
+function audit18656Config() {
+  const config = configWith({
+    tiers: {
+      // Beam is tried before deepseek-flash-plan (audit row 1).
+      scout: {
+        targets: ['opencode-route/beam-plan', 'opencode-route/deepseek-flash-plan'],
+        selection: 'ordered',
+      },
+      // Argon is tried before Spark (audit rows 2-4: this chain, plus
+      // the two fallback passes that reach it below).
+      specialist: {
+        targets: ['opencode-route/argon-plan#medium', 'opencode-route/spark-plan#medium'],
+        selection: 'ordered',
+      },
+      workhorse: { targets: ['opencode-route/specialist'], selection: 'ordered' },
+      // Opus before the Sol reserve on the main chain (audit row 5);
+      // specialist is summit's declared class fallback (third Spark row).
+      summit: {
+        targets: [
+          'opencode-route/opus-plan',
+          'opencode-route/sol-plan#high',
+          'opencode-route/specialist',
+        ],
+        selection: 'ordered',
+      },
+    },
+    pools: {
+      'beam-plan': { targets: ['beam/beam-model'], selection: 'ordered' },
+      'deepseek-flash-plan': { targets: ['deepseek/deepseek-flash'], selection: 'ordered' },
+      'argon-plan': { targets: ['argon/argon-model'], selection: 'ordered' },
+      'opus-plan': { targets: ['_claude/claude-opus-4'], selection: 'ordered' },
+    },
+  });
+  config.provider.beam = { models: { 'beam-model': { variants: { low: {}, high: {} } } } };
+  config.provider.argon = { models: { 'argon-model': { variants: { low: {}, high: {} } } } };
+  config.provider.deepseek.models['deepseek-flash'] = { variants: { low: {}, high: {} } };
+  config.provider._claude.models['claude-opus-4'] = { variants: { low: {}, high: {} } };
+  return config;
+}
+
+function audit18656QuotaCurrent(overrides = {}) {
+  const rows = {
+    deepseek: {
+      providerId: 'deepseek',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:45.812Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-02T23:44:41.320Z' }],
+    },
+    beam: {
+      providerId: 'beam',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:48.096Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-03T03:02:35.000Z' }],
+    },
+    _muse: {
+      providerId: '_muse',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:45.812Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-03T03:02:35.000Z' }],
+    },
+    argon: {
+      providerId: 'argon',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:45.812Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-08T06:05:47.000Z' }],
+    },
+    _claude: {
+      providerId: '_claude',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:13.313Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-08T06:05:47.000Z' }],
+    },
+    openai: {
+      providerId: 'openai',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:17.657Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-03T03:02:35.000Z' }],
+    },
+    opendesign: {
+      providerId: 'opendesign',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:30:48.096Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-08T06:05:47.000Z' }],
+    },
+    ...overrides,
+  };
+  return { version: 1, providers: Object.values(rows).filter(Boolean) };
+}
+
+test('#18656 audit rows: the four non-OpenAI measured mismatches stay findings', () => {
+  const result = inspectPoolOrdering(audit18656Config(), {
+    quotaCurrent: audit18656QuotaCurrent(),
+    now: AUDIT_NOW,
+  });
+  const findings = result.issues.filter((issue) => issue.includes('burn-by-expiry order differs'));
+  assert.equal(findings.length, 4, JSON.stringify(result.issues));
+  // Row 1: scout main chain — deepseek-flash-plan expires first, Beam tried first.
+  assert.ok(findings.some((f) => f.startsWith('scout main chain:') && f.includes('"deepseek-flash-plan"') && f.includes('"beam-plan"')));
+  // Rows 2-4: Spark (spark-plan) expires before Argon (argon-plan) in the
+  // specialist main chain and the two fallback passes that reach it.
+  const sparkRows = findings.filter((f) => f.includes('"spark-plan"') && f.includes('"argon-plan"'));
+  assert.equal(sparkRows.length, 3, JSON.stringify(findings));
+  assert.ok(sparkRows.some((f) => f.startsWith('specialist main chain:')));
+  assert.ok(sparkRows.some((f) => f.startsWith('workhorse fallback via specialist:')));
+  assert.ok(sparkRows.some((f) => f.startsWith('summit fallback via specialist:')));
+});
+
+test('#18656 audit row 5: the Sol reserve expiry mismatch is a policy-override note, not a finding', () => {
+  const result = inspectPoolOrdering(audit18656Config(), {
+    quotaCurrent: audit18656QuotaCurrent(),
+    now: AUDIT_NOW,
+  });
+  assert.equal(result.tiers.summit.reserve, 'pass');
+  assert.equal(
+    result.issues.filter((issue) => issue.startsWith('summit main chain:')).length,
+    0,
+    JSON.stringify(result.issues),
+  );
+  const overrides = result.notes.filter((note) => note.includes('policy override'));
+  assert.equal(overrides.length, 1, JSON.stringify(result.notes));
+  assert.ok(overrides[0].startsWith('summit main chain:'));
+  assert.ok(overrides[0].includes('"sol-plan"'));
+  assert.ok(overrides[0].includes('"opus-plan"'));
+  const summit = result.expiry.summit.passes[0];
+  assert.equal(summit.expiry['sol-plan'], '2026-12-03T03:02:35.000Z');
+  assert.equal(summit.expiry['opus-plan'], '2026-12-08T06:05:47.000Z');
+});
+
+test('#18656 audit rows: a stale provider measurement stays unknown and yields no finding for its row', () => {
+  const quotaCurrent = audit18656QuotaCurrent({
+    beam: {
+      providerId: 'beam',
+      state: 'ok',
+      measuredAt: '2026-12-02T23:00:00.000Z',
+      windows: [{ name: 'weekly', resetsAt: '2026-12-03T03:02:35.000Z' }],
+    },
+  });
+  const result = inspectPoolOrdering(audit18656Config(), { quotaCurrent, now: AUDIT_NOW });
+  const scout = result.expiry.scout.passes[0];
+  assert.equal(scout.expiry['beam-plan'], null);
+  assert.deepEqual(scout.unknown, ['beam-plan']);
+  assert.equal(
+    result.issues.filter((issue) => issue.startsWith('scout main chain:')).length,
+    0,
+    JSON.stringify(result.issues),
+  );
+});

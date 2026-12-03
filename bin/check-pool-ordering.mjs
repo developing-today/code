@@ -29,6 +29,14 @@
 // 168h at the next Monday 00:00 (ISO week), 720h at the 1st of the next
 // month. Any other window length, a missing window, or a non-"calendar"
 // resetRule has no derivable end and is reported unknown, never guessed.
+// Policy override (#18656): an OpenAI-backed pool is the protected
+// final reserve — the reserve rule above spends it last regardless of
+// when its quota window ends. A burn-by-expiry mismatch whose
+// earlier-expiring pool is OpenAI-backed is therefore the reserve
+// policy working as decided, not a route-order defect: it is reported
+// as a note, never a finding. Every other measured mismatch stays a
+// finding.
+//
 // A pool's expiry is the earliest window end among the plans covering
 // any of its leaf providers; a plan with status present and not "active"
 // does not bind. Pool-to-plan matching normalises provider ids (drop a
@@ -534,7 +542,17 @@ export function inspectPoolOrdering(config, options = {}) {
             `${tier} ${label}: burn-by-expiry order differs from config order — ` +
             `"${inversion.earlier}" expires ${expiry[inversion.earlier]} but is tried after ` +
             `"${inversion.later}" (expires ${expiry[inversion.later]})`;
-          if (measuredByProvider !== null) issues.push(message);
+          if (backed[inversion.earlier]) {
+            // Policy override (#18656): the earlier-expiring pool is
+            // OpenAI-backed, so the reserve rule holds it last on
+            // purpose; the mismatch is a note, not a route-order
+            // finding. (A reserve violation, if the pool is not last,
+            // is still reported by the reserve check above.)
+            addNote(
+              `${message} — policy override: "${inversion.earlier}" is an OpenAI-backed pool ` +
+                `held as the final reserve and is spent last regardless of expiry`,
+            );
+          } else if (measuredByProvider !== null) issues.push(message);
           else addNote(message);
         }
         if (uncovered.size > 0) {
