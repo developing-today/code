@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { dirname } from "node:path";
 
 /** Explicit quality relationships for #2072 requirement 6. The GitHub
  *  hot-list projection deliberately does not infer causation from actors,
@@ -49,6 +50,23 @@ function isQualityLink(value: unknown): value is OutcomeQualityLink {
   }
 }
 
+function sameQualityLink(left: OutcomeQualityLink, right: OutcomeQualityLink): boolean {
+  return (
+    left.id === right.id &&
+    left.kind === right.kind &&
+    left.subjectRef === right.subjectRef &&
+    left.evidenceUrl === right.evidenceUrl &&
+    left.relatedPullRequests.length === right.relatedPullRequests.length &&
+    left.relatedPullRequests.every((ref, index) => ref === right.relatedPullRequests[index])
+  );
+}
+
+/** Validates one record using the same schema as the read side. */
+export function parseOutcomeQualityLink(value: unknown): OutcomeQualityLink {
+  if (!isQualityLink(value)) throw new Error("outcome_quality_link_record_invalid");
+  return { ...value, relatedPullRequests: [...value.relatedPullRequests] };
+}
+
 /** Reads the optional JSONL quality-link sidecar. Missing means there
  *  are no curated relationships; malformed evidence fails closed so a
  *  corrupt source can never appear as a successful empty view. */
@@ -74,17 +92,46 @@ export class FileOutcomeQualityLinkSource {
       } catch {
         throw new Error("outcome_quality_link_source_corrupt");
       }
-      if (!isQualityLink(parsed) || ids.has(parsed.id)) throw new Error("outcome_quality_link_source_corrupt");
-      ids.add(parsed.id);
-      links.push(parsed);
+      let link: OutcomeQualityLink;
+      try {
+        link = parseOutcomeQualityLink(parsed);
+      } catch {
+        throw new Error("outcome_quality_link_source_corrupt");
+      }
+      if (ids.has(link.id)) throw new Error("outcome_quality_link_source_corrupt");
+      ids.add(link.id);
+      links.push(link);
     }
     return links;
   }
 }
 
 export async function appendOutcomeQualityLink(
-  _file: string,
-  _value: unknown,
+  file: string,
+  value: unknown,
 ): Promise<"appended" | "already_present"> {
-  throw new Error("outcome_quality_link_writer_not_implemented");
+  const link = parseOutcomeQualityLink(value);
+  const source = new FileOutcomeQualityLinkSource(file);
+  const current = await source.read();
+  const existing = current.find((entry) => entry.id === link.id);
+  if (existing) {
+    if (!sameQualityLink(existing, link)) throw new Error("outcome_quality_link_id_conflict");
+    return "already_present";
+  }
+
+  let existingText = "";
+  try {
+    existingText = await readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  await mkdir(dirname(file), { recursive: true });
+  const separator = existingText.length > 0 && !existingText.endsWith("\n") ? "\n" : "";
+  await appendFile(file, `${separator}${JSON.stringify(link)}\n`, "utf8");
+
+  const after = await source.read();
+  if (!after.some((entry) => sameQualityLink(entry, link))) {
+    throw new Error("outcome_quality_link_write_readback_failed");
+  }
+  return "appended";
 }
