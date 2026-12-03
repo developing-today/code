@@ -327,6 +327,9 @@ pub enum WireErrorCode {
     NotFound,
     /// The cursor is malformed or belongs to another request.
     InvalidCursor,
+    /// The cursor was minted under an authority generation that no
+    /// longer matches the request's (#18972).
+    CursorExpired,
     /// The request names an unknown edge kind or direction, or a `path`
     /// request has no `to`.
     BadRequest,
@@ -379,6 +382,10 @@ impl WireResponse {
             NavError::InvalidCursor => Self::error(
                 WireErrorCode::InvalidCursor,
                 "the cursor does not belong to this request",
+            ),
+            NavError::CursorExpired => Self::error(
+                WireErrorCode::CursorExpired,
+                "the cursor was minted under an older authority generation; restart the walk",
             ),
         }
     }
