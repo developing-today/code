@@ -19,6 +19,8 @@
   "observability": { "enabled": true },
   "vars": {
     "PUBLIC_HOST": "pm.security.cab",
+    // CF-5a: the read pages use DECISION_EVENTS_SECRET server-side only.
+    "DECISION_PAGES": "on",
     "LEDGER_PAGES": "on",
     "LEDGER_STORE": "d1",
     // The queue transport watch (#13503 slice 2): the broker's public
