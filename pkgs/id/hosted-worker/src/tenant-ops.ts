@@ -365,6 +365,32 @@ export class TenantOpsDO {
     return rows.length > 0 ? (rows[0] as unknown as TenantRow) : null;
   }
 
+  /** Publish the row's lifecycle state to the central registry the
+   * front door reads (#15538). Ordering keeps the door on the safe
+   * side: a transition that restricts the tenant (suspend,
+   * export-only, deleting, deleted) publishes BEFORE it records
+   * here, so a failed publish changes nothing; one that lifts a
+   * restriction (activate, resume) records here first, and its
+   * idempotent retry publishes again. Either way a lagging central
+   * row can only refuse traffic the tenant may have, never admit
+   * traffic it may not. */
+  private async publishGate(
+    row: TenantRow,
+    state: TenantState = row.state,
+    deletedAt: string | null = row.deleted_at,
+  ): Promise<void> {
+    await new TenancyRegistry(this.env.TENANCY_DB).publishTenantGate({
+      tenantId: row.tenant_id,
+      participantKind: row.participant_kind,
+      jurisdiction: row.jurisdiction,
+      backend: row.backend,
+      state,
+      schemaVersion: row.schema_version,
+      createdAt: row.created_at,
+      deletedAt,
+    });
+  }
+
   private setState(row: TenantRow, to: TenantState, extra: Record<string, unknown> = {}): TenantRow {
     const sets = ["state = ?"];
     const params: unknown[] = [to];
@@ -669,7 +695,10 @@ export class TenantOpsDO {
     this.requireActor(actor, ["platform"], "activation");
     const at = this.at(await this.body(req));
     let row = this.requireRow("activation");
-    if (row.state === "active") return json(rowView(row));
+    if (row.state === "active") {
+      await this.publishGate(row);
+      return json(rowView(row));
+    }
     this.requireState(row, ["db_ready"], "activation");
     if (this.meta("schema_bootstrap_observed") !== "1") {
       throw new FailClosed(
@@ -680,6 +709,7 @@ export class TenantOpsDO {
     }
     row = this.setState(row, "active");
     this.journal(at, "active", "db_ready", "active", actor);
+    await this.publishGate(row);
     return json(rowView(row));
   }
 
@@ -691,8 +721,12 @@ export class TenantOpsDO {
     this.requireActor(actor, ["operator", "trigger"], "suspension");
     const at = this.at(await this.body(req));
     let row = this.requireRow("suspension");
-    if (row.state === "suspended") return json(rowView(row));
+    if (row.state === "suspended") {
+      await this.publishGate(row);
+      return json(rowView(row));
+    }
     this.requireState(row, ["active"], "suspension");
+    await this.publishGate(row, "suspended");
     row = this.setState(row, "suspended");
     this.journal(at, "suspended", "active", "suspended", actor);
     return json(rowView(row));
@@ -705,10 +739,14 @@ export class TenantOpsDO {
     this.requireActor(actor, ["operator"], "resume");
     const at = this.at(await this.body(req));
     let row = this.requireRow("resume");
-    if (row.state === "active") return json(rowView(row));
+    if (row.state === "active") {
+      await this.publishGate(row);
+      return json(rowView(row));
+    }
     this.requireState(row, ["suspended"], "resume");
     row = this.setState(row, "active");
     this.journal(at, "active", "suspended", "active", actor);
+    await this.publishGate(row);
     return json(rowView(row));
   }
 
@@ -728,9 +766,13 @@ export class TenantOpsDO {
     }
     const at = this.at(await this.body(req));
     let row = this.requireRow("export-only");
-    if (row.state === "export_only") return json(rowView(row));
+    if (row.state === "export_only") {
+      await this.publishGate(row);
+      return json(rowView(row));
+    }
     this.requireState(row, ["active", "suspended"], "export-only");
     const from = row.state;
+    await this.publishGate(row, "export_only");
     row = this.setState(row, "export_only");
     this.journal(at, "export_only", from, "export_only", actor);
     return json(rowView(row));
@@ -748,10 +790,15 @@ export class TenantOpsDO {
     const body = await this.body(req);
     const at = this.at(body);
     let row = this.requireRow("deletion");
-    if (row.state === "deleted") return json(rowView(row));
+    if (row.state === "deleted") {
+      await this.publishGate(row);
+      return json(rowView(row));
+    }
     if (row.state !== "deleting") {
       this.requireActor(actor, ["owner"], "deletion");
       this.requireState(row, ["export_only"], "deletion");
+      // The door refuses the tenant before anything here moves.
+      await this.publishGate(row, "deleting");
       // Phase 1: revocation first, before anything irreversible.
       this.sql().exec(
         "UPDATE credential SET revoked_at = ? WHERE tenant_id = ? AND revoked_at IS NULL",
@@ -793,6 +840,7 @@ export class TenantOpsDO {
       const provider = this.provider("deletion");
       await provider.dropDatabase(dbId);
     }
+    await this.publishGate(row, "deleted", at);
     row = this.setState(row, "deleted", { deleted_at: at });
     this.journal(at, "deleted", "deleting", "deleted", actor, { phase: "dropped" });
     return json(rowView(row));
