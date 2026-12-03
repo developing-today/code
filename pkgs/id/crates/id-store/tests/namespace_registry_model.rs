@@ -137,6 +137,13 @@ impl Model {
                     ));
                 }
             }
+            // The generator below never issues lease mutations (they
+            // carry a clock and a term this model does not restate);
+            // lease behaviour is pinned by
+            // `namespace_registry_lease.rs` instead.
+            MutationKind::Lease | MutationKind::Renew => {
+                unreachable!("generated operations never lease or renew")
+            }
         }
         self.generation += 1;
         self.audit.push(AuditEntry {
@@ -211,6 +218,9 @@ fn generated_operations_match_the_model() {
                 MutationKind::Create => state.create(&auth, &context, expected, candidate.clone()),
                 MutationKind::Update => state.update(&auth, &context, expected, candidate.clone()),
                 MutationKind::Revoke => state.revoke(&auth, &context, expected, &namespace),
+                MutationKind::Lease | MutationKind::Renew => {
+                    unreachable!("generated operations never lease or renew")
+                }
             };
             assert_eq!(
                 actual_result, expected_result,
