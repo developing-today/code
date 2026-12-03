@@ -27,12 +27,24 @@
 //! writer-set rules applied it or voided it is the world's projection,
 //! which this client reads like any other synced state; it is not
 //! inferred here.
+//!
+//! Storage is bounded, and the journal fails closed when it runs out
+//! (the Android design's §3.2 rule: disk exhaustion leaves the last
+//! valid journal recoverable and visibly reports unsynchronized work).
+//! A journal opened with [`ClientJournal::open_with_storage_budget`]
+//! refuses a save *before* writing when the journal directory already
+//! holds at least the budgeted bytes, so a refused save changes
+//! nothing: every earlier event stays readable, in this process and
+//! after a reopen. [`ClientJournal::unsynchronized`] is the visible
+//! report: the events this journal authored that no clean session has
+//! confirmed yet, derived from the store itself, so the report is the
+//! same after a reopen as it was before it.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use id_events::event_sync::sync_with_peer;
 use id_events::local_events::LocalEvents;
 use id_events::pull_policy::PullGate;
@@ -72,6 +84,36 @@ pub struct ClientJournal {
     events: Arc<Mutex<LocalEvents>>,
     /// Bumped by every save and every session start.
     clock: Mutex<Confirmations>,
+    /// The journal's directory, measured against `budget` before a save.
+    dir: PathBuf,
+    /// The storage budget in bytes, if the journal was opened with one.
+    /// `None` means the journal does not second-guess the filesystem:
+    /// a store refusal still propagates out of a save unchanged.
+    budget: Option<u64>,
+}
+
+/// The bytes held by the files under `dir`, recursively. Entries that
+/// vanish or cannot be read while measuring are skipped: the figure is
+/// a budget check, not an audit.
+fn dir_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if metadata.is_dir() {
+                stack.push(entry.path());
+            } else {
+                total = total.saturating_add(metadata.len());
+            }
+        }
+    }
+    total
 }
 
 #[derive(Debug, Default)]
@@ -92,9 +134,37 @@ impl ClientJournal {
     /// Fails if the store cannot be opened, for example while another
     /// process holds it.
     pub fn open(dir: &Path, key: SigningKey) -> Result<Self> {
+        Self::open_inner(dir, key, None)
+    }
+
+    /// Opens (or creates) the journal in `dir`, refusing saves once the
+    /// journal directory holds at least `budget_bytes`.
+    ///
+    /// The budget models the storage the OS makes available to the
+    /// app-private journal directory: when it is exhausted, the next
+    /// save is refused before anything is written, so the last valid
+    /// journal stays exactly as it was. A budget of 0 is a full disk:
+    /// the store the open itself creates already meets it, so every
+    /// save is refused while every earlier event stays readable.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store cannot be opened, for example while another
+    /// process holds it.
+    pub fn open_with_storage_budget(
+        dir: &Path,
+        key: SigningKey,
+        budget_bytes: u64,
+    ) -> Result<Self> {
+        Self::open_inner(dir, key, Some(budget_bytes))
+    }
+
+    fn open_inner(dir: &Path, key: SigningKey, budget: Option<u64>) -> Result<Self> {
         Ok(Self {
             events: Arc::new(Mutex::new(LocalEvents::open(dir, key)?)),
             clock: Mutex::new(Confirmations::default()),
+            dir: dir.to_path_buf(),
+            budget,
         })
     }
 
@@ -111,9 +181,23 @@ impl ClientJournal {
     ///
     /// # Errors
     ///
-    /// Fails if the store refuses the write (for example on a full disk);
-    /// the journal then still holds every earlier event.
+    /// Fails if the store refuses the write (for example on a full disk),
+    /// or if the journal was opened with a storage budget and the
+    /// journal directory already holds at least the budgeted bytes.
+    /// Either way the refusal happens before anything is written, so
+    /// the journal still holds every earlier event.
     pub async fn save(&self, media_type: &str, content: &[u8]) -> Result<Hash> {
+        if let Some(budget) = self.budget {
+            let used = dir_bytes(&self.dir);
+            if used >= budget {
+                bail!(
+                    "the journal storage is full: {used} of {budget} budgeted bytes \
+                     are already held by {}; the save was refused before writing, \
+                     and the journal is unchanged",
+                    self.dir.display()
+                );
+            }
+        }
         let id = self
             .events
             .lock()
@@ -143,6 +227,53 @@ impl ClientJournal {
             Some(start) if start > saved => SyncState::Synchronized,
             _ => SyncState::SavedLocally,
         }
+    }
+
+    /// The visible report of unsynchronized work: every event this
+    /// journal's key authored, in chain order, that no clean session
+    /// has confirmed a peer holds.
+    ///
+    /// The list is derived from the store's own chain, not from this
+    /// process's memory, so a reopened journal reports the saves its
+    /// previous process left unconfirmed exactly as that process last
+    /// saw them — a restart can only grow the report (it forgets
+    /// confirmations), never shrink it.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store cannot be read.
+    pub async fn unsynchronized(&self) -> Result<Vec<Hash>> {
+        let authored: Vec<Hash> = {
+            let events = self.events.lock().await;
+            let author = events.author();
+            // The shared handle's read preserves the store's own error
+            // the way `LocalEvents`' own read seam reports it.
+            match events.shared_store().read(|store| {
+                let result = (|| {
+                    let mut ids = Vec::new();
+                    if let Some(chain) = store.chain(&author)? {
+                        for seq in 0..chain.next_seq {
+                            if let Some(event) = store.event(&author, seq)? {
+                                ids.push(event.id);
+                            }
+                        }
+                    }
+                    Ok::<_, id_events::event_store::StoreError>(ids)
+                })();
+                Ok(result)
+            }) {
+                Ok(Ok(ids)) => ids,
+                Ok(Err(error)) => return Err(error.into()),
+                Err(_poisoned) => bail!("the event store lock is poisoned"),
+            }
+        };
+        let mut pending = Vec::new();
+        for id in authored {
+            if self.state(id).await == SyncState::SavedLocally {
+                pending.push(id);
+            }
+        }
+        Ok(pending)
     }
 
     /// Syncs with `peer` through the existing range-sync seam until a
