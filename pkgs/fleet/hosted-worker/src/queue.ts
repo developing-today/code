@@ -1693,6 +1693,7 @@ function emptyTaskRow(fields: Partial<TaskRow> & { queue: string }): Omit<TaskRo
     claim_model: null,
     claim_variant: null,
     claim_session_id: null,
+    resume_session_id: null,
     progress: {},
     result: {},
     last_error: null,
@@ -1709,6 +1710,13 @@ function emptyTaskRow(fields: Partial<TaskRow> & { queue: string }): Omit<TaskRo
     dep_next_recheck_at: null,
     dep_blocked_until: null,
     dep_recheck_seconds: null,
+    resolution: null,
+    resolution_category: null,
+    resolution_substatus: null,
+    resolution_reason: null,
+    resolution_ref: null,
+    resolved_by: null,
+    resolved_at: null,
     ...fields,
   };
 }
@@ -4817,13 +4825,128 @@ async function verbManualOnlyUpdate(store: QueueStore, env: QueueEnv, req: Req):
 }
 
 // ---------------------------------------------------------------------------
+// Resume update + resolution backfill (#18274, slice of #18230):
+// the update/recheck family's last two door slices, after repair
+// (#18272), manual-only-update (#18282) and reprioritize + the
+// recheck pair below. These two needed the store column extension
+// first (the #18257 pattern): the door's task row now models
+// resume_session_id and the resolution columns (queue-store.ts
+// TaskRow; TASK_EXTENSION_TEXT_COLS in libsql-queue-store.ts).
+//
+// Resume update is the door port of the native verb_resume_update
+// (turso_queue/lifecycle.rs, #9178 §1 criterion 2 update half):
+// set, replace, or clear a live task's resume_session_id after
+// enqueue. Authorization is the shared §1 path
+// (updateAuthorizedVia): creator, bound worker/session, or an
+// operator action with a reason. Every change is audit-logged as
+// a `resume_updated` event carrying actor, prior value, new
+// value, and reason; a refusal is logged as
+// `resume_update_refused`. Terminal tasks are refused. Validation
+// mirrors enqueue: a set value is trimmed and must be non-empty;
+// an explicit null (or `clear: true`) clears. The write is the
+// door's seam equivalent of the native updated_at +
+// resume_session_id guarded UPDATE: one conditionalUpdateTask
+// guarded on both, the event emitted only when the update landed.
+// ---------------------------------------------------------------------------
+
+async function verbResumeUpdate(store: QueueStore, env: QueueEnv, req: Req): Promise<Resp> {
+  const taskId = intOrNull(req["task_id"]) ?? intOrNull(req["id"]) ?? 0;
+  // Authenticated caller identity (#14100), exactly like the
+  // native lifecycle verbs.
+  const workerRaw = str(req["worker"]);
+  const actor =
+    (workerRaw !== undefined && workerRaw.trim() !== "" ? workerRaw : str(req["actor"])) ?? "fleet-queue-cli";
+  const reasonRaw = str(req["reason"]);
+  const reason = reasonRaw !== undefined && reasonRaw.trim() !== "" ? reasonRaw.trim() : null;
+  const operator = req["operator"] === true;
+  // The requested value: a present `resume_session_id` key sets
+  // (string) or clears (null); `clear: true` clears; neither is
+  // a usage error — there is nothing to update.
+  let requested: string | null;
+  if (req["resume_session_id"] !== undefined) {
+    const raw = req["resume_session_id"];
+    if (raw === null) {
+      requested = null;
+    } else if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (trimmed === "") {
+        fail(2, "resume_update: resume_session_id must be a non-empty string");
+      }
+      requested = trimmed;
+    } else {
+      fail(2, "resume_update: resume_session_id must be a string or null");
+    }
+  } else if (req["clear"] === true) {
+    requested = null;
+  } else {
+    fail(2, "resume_update: nothing to do — pass resume_session_id (a session id, or null to clear) or clear");
+  }
+  const row = await store.getTask(taskId);
+  if (row === null) fail(2, `resume_update: task ${taskId} does not exist`);
+  const status = row.status;
+  if (!["queued", "claimed", "parked", "blocked"].includes(status)) {
+    fail(2, `resume_update: task ${taskId} is terminal (${status})`);
+  }
+  const prior = row.resume_session_id ?? null;
+  const authorizedVia = await updateAuthorizedVia(store, row, actor, req, operator, reason !== null);
+  if (authorizedVia === null) {
+    await emitMarked(store, env, actor, row, "resume_update_refused", {
+      actor,
+      prior,
+      requested,
+      reason,
+      operator,
+      via: "resume_update",
+    });
+    fail(
+      2,
+      `resume_update: task ${taskId} resume hint may only be changed by its creator, its bound worker/session, or an operator action with a reason (actor ${actor})`,
+    );
+  }
+  if (prior === requested) {
+    return ok({ row, changed: false });
+  }
+  const updated = await store.conditionalUpdateTask(
+    taskId,
+    { updated_at: row.updated_at, resume_session_id: prior },
+    { resume_session_id: requested, updated_at: nowIso(env) },
+  );
+  if (!updated) {
+    fail(2, `resume_update: task ${taskId} changed concurrently; retry the update`);
+  }
+  await emitMarked(store, env, actor, row, "resume_updated", {
+    actor,
+    prior,
+    new: requested,
+    reason,
+    operator,
+    authorized_via: authorizedVia,
+    via: "resume_update",
+  });
+  const fresh = (await store.getTask(taskId)) as TaskRow;
+  return ok({ row: fresh, changed: true });
+}
+
+// ---------------------------------------------------------------------------
+// Resolution backfill (#18274, slice of #18230): the door port of
+// the native verb_resolution_backfill (turso_queue/admin.rs,
+// #14170 Q2) — infer only terminal resolutions that the stored
+// record proves (verified dispositions, already-solved triage
+// outcomes, uniquely identified duplicates), idempotently, and
+// return the census. The updates run in the store (the native
+// UPDATEs verbatim in the SQL stores; the same predicates in the
+// fixture store); ambiguous legacy rows stay NULL.
+// ---------------------------------------------------------------------------
+
+async function verbResolutionBackfill(store: QueueStore, _env: QueueEnv, _req: Req): Promise<Resp> {
+  const census = await store.resolutionBackfill();
+  return ok({ row: census });
+}
+
+// ---------------------------------------------------------------------------
 // Reprioritize + the recheck pair (#18274, slice of #18230): the
 // update/recheck family's remaining door slices, after repair
-// (#18272) and manual-only-update (#18282). resume-update and
-// resolution-backfill stay native-only: the door's task row does
-// not model resume_session_id or the resolution columns yet, so
-// those two need a store column extension first (the #18257
-// pattern), not just routes.
+// (#18272) and manual-only-update (#18282).
 //
 // Reprioritize is the door port of the native verb_reprioritize
 // (turso_queue/lifecycle.rs, #14100/#16857): resolve the target
@@ -5652,12 +5775,15 @@ export const QUEUE_VERBS = [
   // second slice (slice of #18230).
   "manual-only-update",
   // #18274: reprioritize + the recheck pair — the update/recheck
-  // family's remaining door slices (slice of #18230);
-  // resume-update and resolution-backfill stay native-only
-  // pending their store column extensions.
+  // family's remaining door slices (slice of #18230).
   "reprioritize",
   "quarantine-recheck",
   "time-recheck",
+  // #18274: resume-update + resolution-backfill — the family's
+  // last two slices, on the store column extension above
+  // (resume_session_id + the resolution columns).
+  "resume-update",
+  "resolution-backfill",
   // #18230: the actions-exec seat family — the session verbs of
   // the fleet Actions exec engine (#13774), ported in
   // src/actions-exec.ts over the D1 session store. The agent verbs
@@ -5780,6 +5906,10 @@ export async function executeQueueVerb(store: QueueStore, verb: string, req: Req
         return await verbRepair(store, env, req);
       case "manual-only-update":
         return await verbManualOnlyUpdate(store, env, req);
+      case "resume-update":
+        return await verbResumeUpdate(store, env, req);
+      case "resolution-backfill":
+        return await verbResolutionBackfill(store, env, req);
       case "reprioritize":
         return await verbReprioritize(store, env, req);
       case "quarantine-recheck":

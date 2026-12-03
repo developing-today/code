@@ -49,6 +49,10 @@ export interface TaskRow {
   claim_model: string | null;
   claim_variant: string | null;
   claim_session_id: string | null;
+  /** The resume hint (#18274 store extension): the native
+   *  resume_session_id column, ported so the door can serve
+   *  resume-update. */
+  resume_session_id: string | null;
   progress: Json;
   result: Json;
   last_error: string | null;
@@ -65,6 +69,28 @@ export interface TaskRow {
   dep_next_recheck_at: string | null;
   dep_blocked_until: string | null;
   dep_recheck_seconds: number | null;
+  /** The terminal-resolution columns (#18274 store extension):
+   *  the native resolution family, ported so the door can serve
+   *  resolution-backfill. */
+  resolution: string | null;
+  resolution_category: string | null;
+  resolution_substatus: string | null;
+  resolution_reason: string | null;
+  resolution_ref: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+}
+
+/** The resolution-backfill census (#18274): the native
+ *  verb_resolution_backfill result row — terminal rows counted,
+ *  the three proved classes filled, the rest left unresolved. */
+export interface ResolutionBackfillResult {
+  census: number;
+  proved: number;
+  verified: number;
+  already_solved: number;
+  duplicates: number;
+  unresolved: number;
 }
 
 export interface LedgerRow {
@@ -586,6 +612,13 @@ export interface QueueStore {
    *  broker's sync worker fulfills it, the door never writes GitHub. */
   insertReprioritizeSync(row: Omit<ReprioritizeSyncRow, "id">): Promise<ReprioritizeSyncRow>;
 
+  /** The resolution backfill (#18274): infer only the terminal
+   *  resolutions the stored record proves (the native
+   *  verb_resolution_backfill updates, in its order — verified,
+   *  already-solved, duplicates), idempotently, and return the
+   *  census. Ambiguous legacy rows stay NULL. */
+  resolutionBackfill(): Promise<ResolutionBackfillResult>;
+
   /** What the health verb reports about this backend. */
   describe(): Promise<{ backend: string; projectSource: string; netloc: string | null }>;
 }
@@ -955,6 +988,73 @@ export class FixtureQueueStore implements QueueStore {
   async updateTask(id: number, set: Partial<TaskRow>): Promise<void> {
     const t = this.tasks.get(id);
     if (t) Object.assign(t, clone(set));
+  }
+
+  /** The native verb_resolution_backfill updates, in JS over the
+   *  fixture rows (the SQL stores run the native UPDATEs verbatim):
+   *  same predicates, same field values, same order. */
+  async resolutionBackfill(): Promise<ResolutionBackfillResult> {
+    const terminal = (t: TaskRow) => t.status === "done" || t.status === "cancelled" || t.status === "failed";
+    const census = [...this.tasks.values()].filter(terminal).length;
+    const resultObj = (t: TaskRow): JsonObject => (isObj(t.result) ? (t.result as JsonObject) : {});
+    const stamp = (t: TaskRow) => {
+      t.resolved_by = t.worker_id ?? "resolution-backfill";
+      t.resolved_at = t.completed_at ?? t.updated_at ?? t.created_at;
+    };
+    let verified = 0;
+    for (const t of this.tasks.values()) {
+      const verdict = resultObj(t)["disposition"];
+      if (
+        t.status === "done" &&
+        t.resolution === null &&
+        isObj(verdict) &&
+        ((verdict as JsonObject)["verdict"] === "closed_verified" ||
+          (verdict as JsonObject)["verdict"] === "merged_verified")
+      ) {
+        t.resolution = "done";
+        t.resolution_category = "success";
+        t.resolution_substatus = "verified";
+        stamp(t);
+        verified++;
+      }
+    }
+    let alreadySolved = 0;
+    for (const t of this.tasks.values()) {
+      if (t.status === "done" && t.resolution === null && resultObj(t)["triage_outcome"] === "already_solved") {
+        t.resolution = "already_solved";
+        t.resolution_category = "success";
+        t.resolution_substatus = "premise_already_met";
+        stamp(t);
+        alreadySolved++;
+      }
+    }
+    let duplicates = 0;
+    const live = new Set(["queued", "claimed", "parked", "blocked", "done"]);
+    for (const t of this.tasks.values()) {
+      if (t.status !== "cancelled" || t.resolution !== null || t.dedupe_key === null) continue;
+      const cancelReason = resultObj(t)["cancel_reason"];
+      const lower = typeof cancelReason === "string" ? cancelReason.toLowerCase() : "";
+      if (!lower.includes("dedupe") && !lower.includes("duplicate")) continue;
+      const twins = [...this.tasks.values()].filter(
+        (o) => o.queue === t.queue && o.dedupe_key === t.dedupe_key && o.id !== t.id && live.has(o.status),
+      );
+      if (twins.length !== 1) continue;
+      t.resolution = "duplicate";
+      t.resolution_category = "redirection";
+      t.resolution_ref = `task:${(twins[0] as TaskRow).id}`;
+      t.resolution_reason = "Uniquely identified as a duplicate of the surviving task during Q2 backfill";
+      stamp(t);
+      duplicates++;
+    }
+    const resolved = [...this.tasks.values()].filter((t) => terminal(t) && t.resolution !== null).length;
+    return {
+      census,
+      proved: verified + alreadySolved + duplicates,
+      verified,
+      already_solved: alreadySolved,
+      duplicates,
+      unresolved: census - resolved,
+    };
   }
 
   async getLedger(taskId: number): Promise<LedgerRow | null> {
