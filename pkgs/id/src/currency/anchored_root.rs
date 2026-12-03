@@ -204,7 +204,7 @@ pub struct AnchoredRootReport {
 impl AnchoredRootReport {
     /// Whether the check found nothing.
     #[must_use]
-    pub fn is_clean(&self) -> bool {
+    pub const fn is_clean(&self) -> bool {
         self.findings.is_empty()
     }
 }
@@ -434,7 +434,7 @@ mod tests {
             side.findings,
             vec![AnchoredFinding::BalanceOutOfRange {
                 identity: key(1),
-                net: (BigInt::from(u128::MAX) + 1).to_string(),
+                net: (BigInt::from(u128::MAX) + BigInt::from(1)).to_string(),
             }]
         );
     }
