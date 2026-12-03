@@ -520,7 +520,7 @@ fn rebuild_leg_covers_every_bindable_rust_profile() {
     // leg above; `indexeddb` is browser-owned (TypeScript suite),
     // as in conformance.rs's capability-report test.
     let mut covered: Vec<&str> = Vec::new();
-    for profile_id in KNOWN_STORE_PROFILES {
+    for &profile_id in KNOWN_STORE_PROFILES {
         match profile_id {
             "redb" => {
                 assert_eq!(redb_profile().descriptor().resource_id, "redb");
