@@ -128,6 +128,15 @@ writer hits first:
   checking them — but only when the check was explicitly requested: a
   default-on `run` is quiet on bun and node.
 
+- **Compilation is opt-in.** `script.compile=off` keeps the selected runtime's
+  direct path. `always` bundles the program before execution; `auto` leaves
+  Deno and Bun, and Node with native TypeScript support, on that direct path.
+  It bundles only when Node's syntax probe reports that its native
+  TypeScript support is unavailable. Compiled `.mjs` output lives in the
+  existing content-addressed `WorkRoot` for the current client and dependency
+  catalogue, and the selected runtime still executes it. Deno must be on
+  `PATH` when compilation is requested.
+
 ### Authority
 
 Scripts run with **your full permissions**: a real runtime, the

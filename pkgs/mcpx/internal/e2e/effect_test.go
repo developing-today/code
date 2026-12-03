@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,6 +60,7 @@ var implementedEffectProbes = map[string]string{
 	"script.devshell":                    "TestScriptDevshellIsReachableFromTheEnvironment",
 	"script.captureConsole":              "TestScriptCaptureConsoleOffDropsConsoleOutput",
 	"script.check":                       "TestScriptTypecheckOnRefusesATypeError",
+	"script.compile":                     "TestScriptCompileAlwaysBundlesUnderWorkRoot",
 	"script.checkOnError":                "TestScriptCheckOnErrorDecidesOnACheckError",
 	"script.importsCrossProject":         "TestScriptImportsCrossProjectDecidesAForeignProjectEdge",
 	"script.importsOnMissing":            "TestScriptImportsOnMissingDecidesOnAMissingPackage",
@@ -332,6 +334,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestScriptDevshellIsReachableFromTheEnvironment":                                TestScriptDevshellIsReachableFromTheEnvironment,
 	"TestScriptPrefixIsReachableFromTheEnvironment":                                  TestScriptPrefixIsReachableFromTheEnvironment,
 	"TestScriptTypecheckOnRefusesATypeError":                                         TestScriptTypecheckOnRefusesATypeError,
+	"TestScriptCompileAlwaysBundlesUnderWorkRoot":                                    TestScriptCompileAlwaysBundlesUnderWorkRoot,
 	"TestScriptCheckOnErrorDecidesOnACheckError":                                     TestScriptCheckOnErrorDecidesOnACheckError,
 	"TestScriptCheckJsDecidesWhetherJavaScriptIsChecked":                             TestScriptCheckJsDecidesWhetherJavaScriptIsChecked,
 	"TestScriptImportsCrossProjectDecidesAForeignProjectEdge":                        TestScriptImportsCrossProjectDecidesAForeignProjectEdge,
@@ -685,6 +688,34 @@ func TestScriptCheckOnErrorDecidesOnACheckError(t *testing.T) {
 	}
 	if strings.Contains(out, "does not type check") || !strings.Contains(out, "not a number") {
 		t.Fatalf("run should stay quiet and run the script:\n%s", out)
+	}
+}
+
+// TestScriptCompileAlwaysBundlesUnderWorkRoot is the effect probe for
+// script.compile. The oracle is the emitted MCPX_ENTRY path and the file it
+// names: always must run a bundled .mjs artifact from the existing exec
+// WorkRoot, while leaving the selected Node runtime in place.
+func TestScriptCompileAlwaysBundlesUnderWorkRoot(t *testing.T) {
+	testsupport.RequireBinary(t, "deno")
+	testsupport.RequireBinary(t, "node")
+	e := newEnv(t, oneServer)
+	e.setenv("MCPX_SCRIPT_RUNTIME=node")
+	e.setenv("MCPX_SCRIPT_IMPORTS=off")
+	e.setenv("MCPX_SCRIPT_COMPILE=always")
+	out, err := e.try("exec", `emit({entry: process.env.MCPX_ENTRY})`)
+	if err != nil {
+		t.Fatalf("compiled script should run under Node: %v\n%s", err, out)
+	}
+	match := regexp.MustCompile(`"entry"\s*:\s*"([^"]+compiled-[^"]+\.mjs)"`).FindStringSubmatch(out)
+	if len(match) != 2 {
+		t.Fatalf("result should name the compiled entry path: %s", out)
+	}
+	entry := match[1]
+	if !strings.Contains(filepath.ToSlash(entry), "/exec/") {
+		t.Fatalf("compiled entry should live under the existing exec WorkRoot, got %q", entry)
+	}
+	if _, err := os.Stat(entry); err != nil {
+		t.Fatalf("compiled WorkRoot artifact should exist at %q: %v", entry, err)
 	}
 }
 
