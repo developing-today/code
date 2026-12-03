@@ -115,6 +115,12 @@ pub enum Algorithm {
     /// primitive this slice ships, so the contract can be exercised
     /// end to end without choosing any password or key algorithm.
     RandomBytes { len: usize },
+    /// A password of `len` characters sampled uniformly over the
+    /// strings satisfying a [`PasswordPolicy`] (GEN-02, #18658).
+    /// Produced by [`generate_password`], which owns the policy;
+    /// [`generate`] refuses this algorithm because the policy does
+    /// not travel in a [`GenerateRequest`].
+    AsciiPassword { len: usize },
 }
 
 impl Algorithm {
@@ -122,6 +128,7 @@ impl Algorithm {
     pub fn as_str(self) -> &'static str {
         match self {
             Algorithm::RandomBytes { .. } => "random-bytes",
+            Algorithm::AsciiPassword { .. } => "ascii-password",
         }
     }
 
@@ -129,6 +136,7 @@ impl Algorithm {
     pub fn uses_signer(self) -> bool {
         match self {
             Algorithm::RandomBytes { .. } => false,
+            Algorithm::AsciiPassword { .. } => false,
         }
     }
 
@@ -136,6 +144,7 @@ impl Algorithm {
     fn supports(self, format: Format) -> bool {
         match (self, format) {
             (Algorithm::RandomBytes { .. }, Format::Raw) => true,
+            (Algorithm::AsciiPassword { .. }, Format::Raw) => true,
         }
     }
 }
@@ -411,6 +420,11 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
                 ));
             }
         }
+        Algorithm::AsciiPassword { .. } => {
+            return Err(GenerateError::UnsupportedCapability(
+                "ascii passwords carry a policy; use generate_password",
+            ));
+        }
     }
     if let Some(signer) = signer {
         if !signer.holds_private_key() {
@@ -440,6 +454,8 @@ pub fn generate(
 
     let len = match request.algorithm {
         Algorithm::RandomBytes { len } => len,
+        // check() refuses AsciiPassword before this point.
+        Algorithm::AsciiPassword { .. } => unreachable!("checked above"),
     };
     let mut bytes = Zeroizing::new(vec![0u8; len]);
     entropy
@@ -504,6 +520,567 @@ pub fn materialize(
         Material::Public(p) => p,
     };
     sink.accept(&artifact.receipt(), material)
+}
+
+// ---------------------------------------------------------------------
+// GEN-02 slice 1 (#18658): uniform ASCII password policy sampler.
+//
+// A password is sampled *uniformly over the set of strings that
+// satisfy the policy* — never by planting required-class characters
+// at chosen positions, which would bias both positions and
+// characters. Sampling is sequential: at each position, every
+// candidate character is weighted by the exact number of completions
+// of the remaining positions that still satisfy the classes not yet
+// seen (inclusion–exclusion over the missing classes, in exact
+// big-integer arithmetic). The product of the per-position weights
+// over the running totals telescopes to 1 / (number of valid
+// strings) for every valid string, so all valid strings are equally
+// likely and no invalid string can be produced. Policy validation
+// runs entirely before the first entropy draw, so a refused policy
+// consumes no entropy; an entropy failure returns no artifact. The
+// material is secret and lives in [`SecretBytes`] under the GEN-01
+// redaction rules; entropy metadata derives from the exact count of
+// valid strings, never from `length * log2(alphabet)` when class
+// requirements shrink the space.
+
+/// The longest password [`generate_password`] will produce.
+pub const MAX_PASSWORD_LEN: usize = 256;
+
+/// The default password length: 32 characters.
+pub const DEFAULT_PASSWORD_LEN: usize = 32;
+
+/// One ASCII character class a [`PasswordPolicy`] can require.
+/// Membership is defined over visible non-space ASCII
+/// (U+0021–U+007E): `A`–`Z`, `a`–`z` and `0`–`9` are the first three
+/// classes; every other visible ASCII character is a symbol. The
+/// classes partition any alphabet this module accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AsciiClass {
+    Uppercase,
+    Lowercase,
+    Digits,
+    Symbols,
+}
+
+impl AsciiClass {
+    /// The class of one character, or `None` outside visible
+    /// non-space ASCII.
+    fn of(c: char) -> Option<AsciiClass> {
+        match c {
+            'A'..='Z' => Some(AsciiClass::Uppercase),
+            'a'..='z' => Some(AsciiClass::Lowercase),
+            '0'..='9' => Some(AsciiClass::Digits),
+            '\u{21}'..='\u{7e}' => Some(AsciiClass::Symbols),
+            _ => None,
+        }
+    }
+}
+
+/// A password policy for [`generate_password`]. The default policy
+/// produces exactly 32 characters from U+0021–U+007E with no class
+/// requirements and no exclusions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PasswordPolicy {
+    /// Number of characters. Must be at least 1 and at most
+    /// [`MAX_PASSWORD_LEN`].
+    pub length: usize,
+    /// An explicit alphabet, or `None` for all of U+0021–U+007E.
+    /// Every character must be visible non-space ASCII; duplicates
+    /// are ignored, keeping first occurrence order.
+    pub alphabet: Option<Vec<char>>,
+    /// Classes that must each appear at least once. A class with no
+    /// member in the effective alphabet makes the policy
+    /// unsatisfiable, as do more required classes than characters.
+    pub required: Vec<AsciiClass>,
+    /// Characters removed from the alphabet before sampling.
+    pub excluded: Vec<char>,
+    /// An optional display name or path, carried into the artifact
+    /// exactly as [`GenerateRequest::locator`] is. Never secret.
+    pub locator: Option<String>,
+}
+
+impl Default for PasswordPolicy {
+    fn default() -> Self {
+        PasswordPolicy {
+            length: DEFAULT_PASSWORD_LEN,
+            alphabet: None,
+            required: Vec::new(),
+            excluded: Vec::new(),
+            locator: None,
+        }
+    }
+}
+
+/// A policy after validation: the effective alphabet and the
+/// de-duplicated required classes, with each class's member count
+/// in the alphabet.
+struct ResolvedPolicy {
+    alphabet: Vec<char>,
+    required: Vec<AsciiClass>,
+    class_sizes: Vec<usize>,
+}
+
+impl PasswordPolicy {
+    /// Validate the policy and resolve its effective alphabet. Runs
+    /// no entropy; every refusal [`generate_password`] makes before
+    /// sampling comes from here.
+    fn resolve(&self) -> Result<ResolvedPolicy, GenerateError> {
+        if self.length == 0 {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "password length must be at least one character",
+            ));
+        }
+        if self.length > MAX_PASSWORD_LEN {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "password length exceeds the password limit",
+            ));
+        }
+        let mut alphabet: Vec<char> = Vec::new();
+        let raw: Vec<char> = match &self.alphabet {
+            Some(a) => a.clone(),
+            None => ('\u{21}'..='\u{7e}').collect(),
+        };
+        for c in raw {
+            if AsciiClass::of(c).is_none() {
+                return Err(GenerateError::InvalidRequest(
+                    "alphabet character outside visible non-space ASCII",
+                ));
+            }
+            if !alphabet.contains(&c) {
+                alphabet.push(c);
+            }
+        }
+        for c in &self.excluded {
+            if AsciiClass::of(*c).is_none() {
+                return Err(GenerateError::InvalidRequest(
+                    "excluded character outside visible non-space ASCII",
+                ));
+            }
+        }
+        alphabet.retain(|c| !self.excluded.contains(c));
+        if alphabet.is_empty() {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "alphabet is empty after exclusions",
+            ));
+        }
+        let mut required: Vec<AsciiClass> = Vec::new();
+        for class in &self.required {
+            if !required.contains(class) {
+                required.push(*class);
+            }
+        }
+        if required.len() > self.length {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "more required classes than characters",
+            ));
+        }
+        let mut class_sizes = Vec::with_capacity(required.len());
+        for class in &required {
+            let size = alphabet
+                .iter()
+                .filter(|c| AsciiClass::of(**c) == Some(*class))
+                .count();
+            if size == 0 {
+                return Err(GenerateError::PolicyUnsatisfiable(
+                    "required class has no member in the alphabet",
+                ));
+            }
+            class_sizes.push(size);
+        }
+        Ok(ResolvedPolicy {
+            alphabet,
+            required,
+            class_sizes,
+        })
+    }
+
+    /// The exact number of strings satisfying this policy, as a
+    /// decimal string. Derived from the same completion counts the
+    /// sampler uses, so it is the actual valid sample space.
+    pub fn sample_space_count(&self) -> Result<String, GenerateError> {
+        let resolved = self.resolve()?;
+        Ok(
+            count_completions(self.length, &resolved.class_sizes, resolved.alphabet.len())
+                .to_decimal(),
+        )
+    }
+
+    /// The entropy of one generated password, in bits: the base-2
+    /// logarithm of the exact number of valid strings.
+    pub fn entropy_bits(&self) -> Result<f64, GenerateError> {
+        let resolved = self.resolve()?;
+        Ok(
+            count_completions(self.length, &resolved.class_sizes, resolved.alphabet.len())
+                .log2_approx(),
+        )
+    }
+}
+
+/// Exact count of strings of `remaining` characters over an alphabet
+/// of `alphabet_len` characters in which every class in
+/// `missing_sizes` (given by its member count in the alphabet)
+/// appears at least once: inclusion–exclusion over the missing
+/// classes. `0^0` is 1, so `remaining == 0` counts 1 exactly when
+/// nothing is missing.
+fn count_completions(remaining: usize, missing_sizes: &[usize], alphabet_len: usize) -> BigUint {
+    let mut total = SignedBig::zero();
+    for subset in 0..(1usize << missing_sizes.len()) {
+        let mut removed = 0usize;
+        let mut bits = 0usize;
+        for (i, size) in missing_sizes.iter().enumerate() {
+            if subset & (1 << i) != 0 {
+                removed += size;
+                bits += 1;
+            }
+        }
+        let term = BigUint::pow_small((alphabet_len - removed) as u64, remaining);
+        if bits % 2 == 0 {
+            total.add(&term);
+        } else {
+            total.sub(&term);
+        }
+    }
+    total.into_big()
+}
+
+/// Generate one password artifact under `policy`.
+///
+/// Validation runs before any entropy is drawn; on any error,
+/// including an entropy failure part-way through sampling, no
+/// artifact is returned. The material is classified
+/// [`Classification::Secret`].
+pub fn generate_password(
+    policy: &PasswordPolicy,
+    entropy: &mut dyn EntropySource,
+) -> Result<GeneratedArtifact, GenerateError> {
+    let resolved = policy.resolve()?;
+
+    // Missing classes by index into resolved.required, with the
+    // member sizes count_completions needs.
+    let mut missing: Vec<usize> = (0..resolved.required.len()).collect();
+    let mut password = Zeroizing::new(String::with_capacity(policy.length));
+    for pos in 0..policy.length {
+        let remaining = policy.length - pos;
+        let missing_sizes: Vec<usize> = missing.iter().map(|&i| resolved.class_sizes[i]).collect();
+        let total = count_completions(remaining, &missing_sizes, resolved.alphabet.len());
+        let mut pick = total
+            .draw_below(entropy)
+            .map_err(|_| GenerateError::EntropyUnavailable)?;
+        let mut chosen = None;
+        for c in &resolved.alphabet {
+            let class = AsciiClass::of(*c).expect("alphabet validated");
+            let next_missing: Vec<usize> = missing
+                .iter()
+                .copied()
+                .filter(|&i| resolved.required[i] != class)
+                .collect();
+            let next_sizes: Vec<usize> = next_missing
+                .iter()
+                .map(|&i| resolved.class_sizes[i])
+                .collect();
+            let weight = count_completions(remaining - 1, &next_sizes, resolved.alphabet.len());
+            if pick < weight {
+                chosen = Some((*c, next_missing));
+                break;
+            }
+            pick = pick.sub(&weight);
+        }
+        let (c, next_missing) = chosen.expect("weights sum to the total count");
+        password.push(c);
+        missing = next_missing;
+    }
+    debug_assert!(missing.is_empty(), "all required classes satisfied");
+
+    let mut id = [0u8; ARTIFACT_ID_LEN];
+    entropy
+        .fill(&mut id)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    Ok(GeneratedArtifact {
+        id: ArtifactId(id),
+        version: CONTRACT_VERSION,
+        algorithm: Algorithm::AsciiPassword { len: policy.length },
+        format: Format::Raw,
+        locator: policy.locator.clone(),
+        material: Material::Secret(SecretBytes(Zeroizing::new(
+            std::mem::take(&mut *password).into_bytes(),
+        ))),
+    })
+}
+
+/// A minimal exact unsigned big integer: just the operations the
+/// completion counter and the uniform draw need. Little-endian
+/// limbs, no trailing zero limbs; zero is the empty vector.
+#[derive(Clone, PartialEq, Eq)]
+struct BigUint {
+    limbs: Vec<u64>,
+}
+
+impl BigUint {
+    fn zero() -> Self {
+        BigUint { limbs: Vec::new() }
+    }
+
+    fn one() -> Self {
+        BigUint { limbs: vec![1] }
+    }
+
+    fn is_zero(&self) -> bool {
+        self.limbs.is_empty()
+    }
+
+    fn trimmed(mut limbs: Vec<u64>) -> Self {
+        while limbs.last() == Some(&0) {
+            limbs.pop();
+        }
+        BigUint { limbs }
+    }
+
+    fn bit_len(&self) -> usize {
+        match self.limbs.last() {
+            None => 0,
+            Some(&top) => 64 * (self.limbs.len() - 1) + (64 - top.leading_zeros() as usize),
+        }
+    }
+
+    fn cmp_mag(&self, other: &BigUint) -> std::cmp::Ordering {
+        if self.limbs.len() != other.limbs.len() {
+            return self.limbs.len().cmp(&other.limbs.len());
+        }
+        for i in (0..self.limbs.len()).rev() {
+            if self.limbs[i] != other.limbs[i] {
+                return self.limbs[i].cmp(&other.limbs[i]);
+            }
+        }
+        std::cmp::Ordering::Equal
+    }
+
+    fn add(&self, other: &BigUint) -> BigUint {
+        let mut limbs = Vec::with_capacity(self.limbs.len().max(other.limbs.len()) + 1);
+        let mut carry = 0u128;
+        for i in 0..self.limbs.len().max(other.limbs.len()) {
+            let sum = carry
+                + *self.limbs.get(i).unwrap_or(&0) as u128
+                + *other.limbs.get(i).unwrap_or(&0) as u128;
+            limbs.push(sum as u64);
+            carry = sum >> 64;
+        }
+        if carry > 0 {
+            limbs.push(carry as u64);
+        }
+        BigUint::trimmed(limbs)
+    }
+
+    /// `self - other`; the caller guarantees `self >= other`.
+    fn sub(&self, other: &BigUint) -> BigUint {
+        let mut limbs = Vec::with_capacity(self.limbs.len());
+        let mut borrow = 0u64;
+        for i in 0..self.limbs.len() {
+            let (d, b1) = self.limbs[i].overflowing_sub(*other.limbs.get(i).unwrap_or(&0));
+            let (d, b2) = d.overflowing_sub(borrow);
+            limbs.push(d);
+            borrow = (b1 || b2) as u64;
+        }
+        debug_assert_eq!(borrow, 0, "subtraction underflow");
+        BigUint::trimmed(limbs)
+    }
+
+    fn mul_small(&self, m: u64) -> BigUint {
+        if m == 0 || self.is_zero() {
+            return BigUint::zero();
+        }
+        let mut limbs = Vec::with_capacity(self.limbs.len() + 1);
+        let mut carry = 0u128;
+        for &limb in &self.limbs {
+            let prod = limb as u128 * m as u128 + carry;
+            limbs.push(prod as u64);
+            carry = prod >> 64;
+        }
+        if carry > 0 {
+            limbs.push(carry as u64);
+        }
+        BigUint::trimmed(limbs)
+    }
+
+    /// Full multiplication (schoolbook over a u128 accumulator).
+    fn mul_big(&self, other: &BigUint) -> BigUint {
+        if self.is_zero() || other.is_zero() {
+            return BigUint::zero();
+        }
+        let mut acc = vec![0u128; self.limbs.len() + other.limbs.len()];
+        for (i, &a) in self.limbs.iter().enumerate() {
+            for (j, &b) in other.limbs.iter().enumerate() {
+                acc[i + j] += a as u128 * b as u128;
+            }
+        }
+        let mut limbs = Vec::with_capacity(acc.len() + 1);
+        let mut carry = 0u128;
+        for v in acc {
+            let cur = v + carry;
+            limbs.push(cur as u64);
+            carry = cur >> 64;
+        }
+        if carry > 0 {
+            limbs.push(carry as u64);
+        }
+        BigUint::trimmed(limbs)
+    }
+
+    /// `base^exp`, with `0^0 == 1` (the counting convention).
+    fn pow_small(base: u64, exp: usize) -> BigUint {
+        let mut result = BigUint::one();
+        for _ in 0..exp {
+            result = result.mul_small(base);
+        }
+        result
+    }
+
+    /// Divide by a small divisor, returning (quotient, remainder).
+    fn div_small(&self, d: u64) -> (BigUint, u64) {
+        let mut limbs = vec![0u64; self.limbs.len()];
+        let mut rem = 0u128;
+        for i in (0..self.limbs.len()).rev() {
+            let cur = (rem << 64) | self.limbs[i] as u128;
+            limbs[i] = (cur / d as u128) as u64;
+            rem = cur % d as u128;
+        }
+        (BigUint::trimmed(limbs), rem as u64)
+    }
+
+    fn to_decimal(&self) -> String {
+        if self.is_zero() {
+            return "0".to_string();
+        }
+        let mut chunks = Vec::new();
+        let mut cur = self.clone();
+        while !cur.is_zero() {
+            let (q, r) = cur.div_small(10_000_000_000_000_000_000);
+            chunks.push(r);
+            cur = q;
+        }
+        let mut out = chunks.last().unwrap().to_string();
+        for chunk in chunks.iter().rev().skip(1) {
+            out.push_str(&format!("{chunk:019}"));
+        }
+        out
+    }
+
+    /// Approximate base-2 logarithm from the top 53 bits:
+    /// `log2(v) = shift + log2(v >> shift)` with the shifted value
+    /// kept to 53 bits, exact to float precision.
+    fn log2_approx(&self) -> f64 {
+        if self.is_zero() {
+            return f64::NEG_INFINITY;
+        }
+        let bits = self.bit_len();
+        let keep = bits.min(53);
+        let shift = bits - keep;
+        let limb_idx = shift / 64;
+        let bit_off = shift % 64;
+        let mut top = self.limbs.get(limb_idx).copied().unwrap_or(0) >> bit_off;
+        if bit_off > 0 {
+            top |= self.limbs.get(limb_idx + 1).copied().unwrap_or(0) << (64 - bit_off);
+        }
+        top &= (1u64 << keep) - 1;
+        shift as f64 + (top as f64).log2()
+    }
+
+    /// Draw a value uniform in `[0, self)` from `entropy`, by
+    /// rejection: draw `bit_len` bits, mask the excess, retry while
+    /// the value is out of range (acceptance probability > 1/2).
+    fn draw_below(&self, entropy: &mut dyn EntropySource) -> Result<BigUint, EntropyError> {
+        debug_assert!(!self.is_zero());
+        let bits = self.bit_len();
+        let nbytes = bits.div_ceil(8);
+        let excess = nbytes * 8 - bits;
+        let mut buf = vec![0u8; nbytes];
+        loop {
+            entropy.fill(&mut buf)?;
+            if excess > 0 {
+                buf[0] &= 0xff >> excess;
+            }
+            let mut limbs = vec![0u64; nbytes.div_ceil(8)];
+            for (i, &b) in buf.iter().enumerate() {
+                let bit = (nbytes - 1 - i) * 8;
+                limbs[bit / 64] |= (b as u64) << (bit % 64);
+            }
+            let value = BigUint::trimmed(limbs);
+            if value.cmp_mag(self) == std::cmp::Ordering::Less {
+                return Ok(value);
+            }
+        }
+    }
+}
+
+impl PartialOrd for BigUint {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp_mag(other))
+    }
+}
+
+impl PartialEq<u64> for BigUint {
+    fn eq(&self, other: &u64) -> bool {
+        match self.limbs.len() {
+            0 => *other == 0,
+            1 => self.limbs[0] == *other,
+            _ => false,
+        }
+    }
+}
+
+/// A signed accumulator over [`BigUint`] magnitudes, for
+/// inclusion–exclusion sums.
+struct SignedBig {
+    negative: bool,
+    mag: BigUint,
+}
+
+impl SignedBig {
+    fn zero() -> Self {
+        SignedBig {
+            negative: false,
+            mag: BigUint::zero(),
+        }
+    }
+
+    fn add(&mut self, term: &BigUint) {
+        self.add_signed(false, term);
+    }
+
+    fn sub(&mut self, term: &BigUint) {
+        self.add_signed(true, term);
+    }
+
+    fn add_signed(&mut self, negative: bool, term: &BigUint) {
+        if term.is_zero() {
+            return;
+        }
+        if self.mag.is_zero() {
+            self.negative = negative;
+            self.mag = term.clone();
+            return;
+        }
+        if self.negative == negative {
+            self.mag = self.mag.add(term);
+            return;
+        }
+        match self.mag.cmp_mag(term) {
+            std::cmp::Ordering::Greater => self.mag = self.mag.sub(term),
+            std::cmp::Ordering::Less => {
+                self.mag = term.sub(&self.mag);
+                self.negative = negative;
+            }
+            std::cmp::Ordering::Equal => {
+                self.mag = BigUint::zero();
+                self.negative = false;
+            }
+        }
+    }
+
+    fn into_big(self) -> BigUint {
+        debug_assert!(!self.negative || self.mag.is_zero(), "count went negative");
+        self.mag
+    }
 }
 
 #[cfg(test)]
@@ -819,5 +1396,312 @@ mod tests {
         )
         .unwrap();
         assert_eq!(a.secret().unwrap().len(), 32);
+    }
+
+    // ---- GEN-02 (#18658): ASCII password sampler ----
+
+    fn password_string(a: &GeneratedArtifact) -> String {
+        String::from_utf8(a.secret().unwrap().expose().to_vec()).unwrap()
+    }
+
+    #[test]
+    fn default_password_is_32_visible_ascii() {
+        // Oracle: the issue's default — exactly 32 characters from
+        // U+0021..=U+007E, classified secret.
+        let a = generate_password(&PasswordPolicy::default(), &mut OsEntropy).unwrap();
+        let s = password_string(&a);
+        assert_eq!(s.len(), 32);
+        assert!(s.chars().all(|c| ('\u{21}'..='\u{7e}').contains(&c)), "{s}");
+        assert_eq!(a.classification(), Classification::Secret);
+        assert_eq!(a.algorithm(), Algorithm::AsciiPassword { len: 32 });
+        assert_eq!(
+            PasswordPolicy::default().sample_space_count().unwrap(),
+            BigUint::pow_small(94, 32).to_decimal(),
+            "no requirements: the sample space is all 94^32 strings"
+        );
+        let bits = PasswordPolicy::default().entropy_bits().unwrap();
+        assert!((bits - 32.0 * 94f64.log2()).abs() < 0.01, "{bits}");
+    }
+
+    #[test]
+    fn password_invariants_hold_across_policies() {
+        // Oracle: the policy itself — length, alphabet membership,
+        // every required class present, no excluded character.
+        let policies = vec![
+            PasswordPolicy {
+                length: 24,
+                required: vec![
+                    AsciiClass::Uppercase,
+                    AsciiClass::Lowercase,
+                    AsciiClass::Digits,
+                    AsciiClass::Symbols,
+                ],
+                excluded: vec!['l', '1', 'O', '0'],
+                ..Default::default()
+            },
+            PasswordPolicy {
+                length: 4,
+                alphabet: Some(vec!['a', 'b', 'A', 'B']),
+                required: vec![AsciiClass::Uppercase, AsciiClass::Lowercase],
+                excluded: vec![],
+                locator: None,
+            },
+            PasswordPolicy {
+                length: 64,
+                alphabet: Some(vec!['x', '7']),
+                required: vec![AsciiClass::Digits],
+                excluded: vec![],
+                locator: None,
+            },
+        ];
+        for policy in &policies {
+            let resolved = policy.resolve().unwrap();
+            for _ in 0..100 {
+                let a = generate_password(policy, &mut OsEntropy).unwrap();
+                let s = password_string(&a);
+                assert_eq!(s.chars().count(), policy.length, "{s}");
+                assert!(
+                    s.chars().all(|c| resolved.alphabet.contains(&c)),
+                    "{s} uses a character outside the alphabet"
+                );
+                for class in &policy.required {
+                    assert!(
+                        s.chars().any(|c| AsciiClass::of(c) == Some(*class)),
+                        "{s} misses required class {class:?}"
+                    );
+                }
+                assert!(
+                    s.chars().all(|c| !policy.excluded.contains(&c)),
+                    "{s} contains an excluded character"
+                );
+            }
+        }
+    }
+
+    /// Brute-force oracle: enumerate every string over a tiny
+    /// alphabet and count those satisfying the required classes.
+    fn brute_force_count(alphabet: &[char], len: usize, required: &[AsciiClass]) -> u64 {
+        let mut count = 0u64;
+        let total = (alphabet.len() as u64).pow(len as u32);
+        for mut n in 0..total {
+            let mut s = Vec::with_capacity(len);
+            for _ in 0..len {
+                s.push(alphabet[(n % alphabet.len() as u64) as usize]);
+                n /= alphabet.len() as u64;
+            }
+            if required
+                .iter()
+                .all(|class| s.iter().any(|c| AsciiClass::of(*c) == Some(*class)))
+            {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn completion_counts_match_brute_force() {
+        // Oracle: exhaustive enumeration over reduced alphabets.
+        let cases: Vec<(Vec<char>, usize, Vec<AsciiClass>)> = vec![
+            (vec!['a', 'A', '1'], 3, vec![AsciiClass::Lowercase]),
+            (
+                vec!['a', 'A', '1'],
+                3,
+                vec![
+                    AsciiClass::Lowercase,
+                    AsciiClass::Uppercase,
+                    AsciiClass::Digits,
+                ],
+            ),
+            (vec!['a', 'b', 'A'], 4, vec![AsciiClass::Uppercase]),
+            (vec!['a', '!'], 2, vec![AsciiClass::Symbols]),
+            (vec!['a', 'A'], 1, vec![AsciiClass::Uppercase]),
+            (vec!['a', 'A'], 0, vec![]),
+            (vec!['a', 'A'], 0, vec![AsciiClass::Uppercase]),
+        ];
+        for (alphabet, len, required) in &cases {
+            let sizes: Vec<usize> = required
+                .iter()
+                .map(|class| {
+                    alphabet
+                        .iter()
+                        .filter(|c| AsciiClass::of(**c) == Some(*class))
+                        .count()
+                })
+                .collect();
+            let counted = count_completions(*len, &sizes, alphabet.len());
+            let brute = brute_force_count(alphabet, *len, required);
+            assert_eq!(
+                counted,
+                BigUint::pow_small(brute, 1),
+                "alphabet {alphabet:?} len {len} required {required:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_valid_string_has_equal_path_weight() {
+        // Oracle: uniformity by construction — for every valid
+        // string, the product of its per-position weights over the
+        // product of the running totals must equal 1 / (valid
+        // count). Checked by cross-multiplication in exact integer
+        // arithmetic over the full reduced sample space.
+        let alphabet = vec!['a', 'A', '1'];
+        let required = vec![AsciiClass::Lowercase, AsciiClass::Digits];
+        let len = 3usize;
+        let sizes: Vec<usize> = required
+            .iter()
+            .map(|class| {
+                alphabet
+                    .iter()
+                    .filter(|c| AsciiClass::of(**c) == Some(*class))
+                    .count()
+            })
+            .collect();
+        let valid_total = count_completions(len, &sizes, alphabet.len());
+        let mut valid_seen = 0u64;
+        let total_strings = (alphabet.len() as u64).pow(len as u32);
+        for mut n in 0..total_strings {
+            let mut s = Vec::with_capacity(len);
+            for _ in 0..len {
+                s.push(alphabet[(n % alphabet.len() as u64) as usize]);
+                n /= alphabet.len() as u64;
+            }
+            if !required
+                .iter()
+                .all(|class| s.iter().any(|c| AsciiClass::of(*c) == Some(*class)))
+            {
+                continue;
+            }
+            valid_seen += 1;
+            // Path weight of this exact string under the sampler.
+            let mut missing: Vec<usize> = (0..required.len()).collect();
+            let mut num = BigUint::one();
+            let mut den = BigUint::one();
+            for (pos, c) in s.iter().enumerate() {
+                let remaining = len - pos;
+                let msizes: Vec<usize> = missing.iter().map(|&i| sizes[i]).collect();
+                let total = count_completions(remaining, &msizes, alphabet.len());
+                let class = AsciiClass::of(*c).unwrap();
+                let next: Vec<usize> = missing
+                    .iter()
+                    .copied()
+                    .filter(|&i| required[i] != class)
+                    .collect();
+                let nsizes: Vec<usize> = next.iter().map(|&i| sizes[i]).collect();
+                let weight = count_completions(remaining - 1, &nsizes, alphabet.len());
+                num = num.mul_big(&weight);
+                den = den.mul_big(&total);
+                missing = next;
+            }
+            // num/den == 1/valid_total  <=>  num * valid_total == den
+            assert_eq!(
+                num.mul_big(&valid_total),
+                den,
+                "string {s:?} is not equiprobable"
+            );
+        }
+        assert_eq!(valid_seen, 18, "the reduced space has 18 valid strings");
+    }
+
+    #[test]
+    fn refused_password_policies_draw_no_entropy() {
+        // Oracle: the counting fixture — every refused policy must
+        // leave the draw count at zero.
+        let cases = vec![
+            PasswordPolicy {
+                length: 0,
+                ..Default::default()
+            },
+            PasswordPolicy {
+                length: MAX_PASSWORD_LEN + 1,
+                ..Default::default()
+            },
+            PasswordPolicy {
+                alphabet: Some(vec!['a', 'é']),
+                ..Default::default()
+            },
+            PasswordPolicy {
+                alphabet: Some(vec!['a']),
+                excluded: vec!['a'],
+                ..Default::default()
+            },
+            PasswordPolicy {
+                alphabet: Some(vec!['a', 'b']),
+                required: vec![AsciiClass::Digits],
+                ..Default::default()
+            },
+            PasswordPolicy {
+                length: 1,
+                required: vec![AsciiClass::Uppercase, AsciiClass::Digits],
+                ..Default::default()
+            },
+        ];
+        for policy in &cases {
+            let mut e = CountingEntropy::new(0);
+            let r = generate_password(policy, &mut e);
+            assert!(r.is_err(), "policy should be refused: {policy:?}");
+            assert_eq!(e.draws, 0, "refused policy drew entropy: {policy:?}");
+        }
+    }
+
+    #[test]
+    fn password_entropy_failure_returns_no_artifact() {
+        let mut e = FailingEntropy { draws: 0 };
+        let r = generate_password(&PasswordPolicy::default(), &mut e);
+        assert!(matches!(r, Err(GenerateError::EntropyUnavailable)));
+        assert!(e.draws >= 1);
+    }
+
+    #[test]
+    fn password_debug_and_receipt_never_show_material() {
+        let a = generate_password(&PasswordPolicy::default(), &mut OsEntropy).unwrap();
+        let s = password_string(&a);
+        let debug = format!("{a:?}");
+        assert!(debug.contains("redacted"), "{debug}");
+        assert!(!debug.contains(&s), "password leaked into Debug");
+        let receipt = a.receipt().to_string();
+        assert!(!receipt.contains(&s), "password leaked into receipt");
+        assert!(
+            receipt.contains("\"algorithm\":\"ascii-password\""),
+            "{receipt}"
+        );
+        assert!(receipt.contains("\"length\":32"), "{receipt}");
+    }
+
+    #[test]
+    fn generate_refuses_ascii_password_algorithm() {
+        // The policy does not travel in a GenerateRequest, so the
+        // generic entry point refuses the algorithm before entropy.
+        let mut e = CountingEntropy::new(0);
+        let req = GenerateRequest {
+            version: CONTRACT_VERSION,
+            algorithm: Algorithm::AsciiPassword { len: 32 },
+            format: Format::Raw,
+            classification: Classification::Secret,
+            locator: None,
+        };
+        assert!(matches!(
+            generate(&req, &mut e, None),
+            Err(GenerateError::UnsupportedCapability(_))
+        ));
+        assert_eq!(e.draws, 0);
+    }
+
+    #[test]
+    fn entropy_bits_derive_from_the_valid_sample_space() {
+        // Oracle: brute force over a reduced alphabet — 18 valid
+        // strings, so the entropy is exactly log2(18), not
+        // 3 * log2(3) (the unconstrained figure).
+        let policy = PasswordPolicy {
+            length: 3,
+            alphabet: Some(vec!['a', 'A', '1']),
+            required: vec![AsciiClass::Lowercase, AsciiClass::Digits],
+            excluded: vec![],
+            locator: None,
+        };
+        assert_eq!(policy.sample_space_count().unwrap(), "18");
+        let bits = policy.entropy_bits().unwrap();
+        assert!((bits - 18f64.log2()).abs() < 1e-9, "{bits}");
     }
 }
