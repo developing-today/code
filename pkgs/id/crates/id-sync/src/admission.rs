@@ -8,21 +8,26 @@
 //! An inbound sync payload travels as a [`SignedEnvelope`] whose
 //! payload is one chain event's canonical bytes — exactly the bytes
 //! [`chain::decode`] accepts — with domain [`SYNC_DOMAIN`] and
-//! context equal to the authenticated tenant scope. The envelope
-//! signer must be the event's author: the decoded event's verifying
-//! key must equal the envelope body's key. That binding is what lets
-//! the fixed gate judge a sync payload it cannot see inside: the
-//! gate verifies the envelope's signature, signer binding, tenant
-//! authorization and policy, and this adapter adds the carried
-//! object's semantics as part of the same fixed gate, before any
-//! hook runs.
+//! context equal to the authenticated tenant scope. The envelope is
+//! signed by the authenticated sending peer, which need not be the
+//! event's author: a peer may relay events other authors wrote
+//! (issue #17198, recorded decision). The two signatures are
+//! verified independently. The fixed gate verifies the envelope's
+//! signature and binds its signer to a registered key and to the
+//! authenticated principal; [`chain::decode`] verifies the chain
+//! author's signature over the event bytes. This adapter adds the
+//! carried object's semantics as part of the same fixed gate, before
+//! any hook runs.
 //!
 //! # Federation composition
 //!
 //! The carrier check consults the B02 emergency revocation registry
-//! ([`RevocationRegistry::admission_decision`]): a key or peer the
-//! registry blocks at admission time is a gate refusal — no hook
-//! runs, no ledger entry is made. This adapter mints no second
+//! ([`RevocationRegistry::admission_decision`]) for both keys: the
+//! sending peer's envelope key and the event author's key. A key or
+//! peer the registry blocks at admission time is a gate refusal — no
+//! hook runs, no ledger entry is made. Relay authority dies with the
+//! author's key: a peer in good standing cannot carry events by a
+//! revoked author. This adapter mints no second
 //! replay ledger of its own: operation-idempotency is the injected
 //! pipeline ledger's binding, and content-idempotency is the
 //! receiving store's ingest decision (a duplicate presentation
@@ -36,7 +41,8 @@
 //! [`SyncAdmission::admit`] runs, in the design's mandatory order:
 //!
 //! 1. **Carrier gate** — the envelope's domain, the payload's chain
-//!    decode, the author binding, and the B02 revocation consult. A
+//!    decode (which verifies the author's signature), and the B02
+//!    revocation consult for the sending peer and the author. A
 //!    failure here is a gate refusal: no hook runs, no ledger entry
 //!    is made, and nothing reaches the store.
 //! 2. **Pipeline** — [`AdmissionPipeline::run`]: the fixed envelope
@@ -112,7 +118,7 @@ pub const SYNC_DOMAIN: &str = "id/sync";
 /// journal, hooks) is supplied by the caller, already built, and the
 /// B02 revocation registry is shared with the federation emergency
 /// path; this adapter owns only the carrier contract — envelope
-/// domain, payload decode, author binding, revocation consult — and
+/// domain, payload decode, revocation consult for peer and author — and
 /// the commit step that presents the admitted event to the
 /// receiving store.
 pub struct SyncAdmission {
@@ -190,8 +196,8 @@ impl SyncAdmission {
     ///
     /// [`LifecycleRejection`] naming the stage that refused: the
     /// carrier gate (an envelope that is not a sync carrier, a
-    /// payload that is not a chain event, an envelope signer who is
-    /// not the event author, or a key/peer the B02 registry blocks),
+    /// payload that is not a chain event, or a peer key, peer or
+    /// author key the B02 registry blocks),
     /// the pipeline gate, replay, prepare (veto or contract),
     /// reauthorization, or a commit step the store failed with an
     /// unknown outcome.
@@ -325,12 +331,16 @@ pub enum SyncAdmissionOutcome {
     },
 }
 
-/// The carrier check, part of the fixed gate: the envelope must be
-/// a sync carrier, its payload must decode as a chain event, the
-/// envelope signer must be that event's author, and neither the
-/// envelope key nor the presenting peer may be blocked by the B02
-/// revocation registry at admission time. Failures are gate
-/// refusals, so no hook ever sees a carried object that fails them.
+/// The carrier check, part of the fixed gate.
+///
+/// The envelope must be a sync carrier and its payload must decode as
+/// a chain event, which verifies the author's signature. The envelope
+/// signer is the sending peer and may differ from the author; the
+/// fixed gate binds that signer to the authenticated principal. The
+/// B02 revocation registry is consulted for the envelope key, the
+/// presenting peer and the event author's key at admission time.
+/// Failures are gate refusals, so no hook ever sees a carried object
+/// that fails them.
 fn check_carrier(
     envelope: &Envelope,
     context: &AdmissionContext,
@@ -351,14 +361,6 @@ fn check_carrier(
             problem: "is not a decodable chain event",
         }))
     })?;
-    if *event.header.verifying_key.as_bytes() != envelope.body.key {
-        return Err(LifecycleRejection::Gate(
-            AdmissionRejection::SignerBinding {
-                signer_id: envelope.body.signer_id.clone(),
-                problem: "the envelope signer is not the event author",
-            },
-        ));
-    }
     match revocations.admission_decision(&envelope.body.key, context.principal(), now_ms) {
         Decision::Allow => {}
         Decision::Deny(DenyReason::RevokedKey) => {
@@ -371,6 +373,12 @@ fn check_carrier(
                 problem: "the presenting peer is disabled at admission time".to_owned(),
             }));
         }
+    }
+    let author = event.header.verifying_key.as_bytes();
+    if *author != envelope.body.key && revocations.is_key_blocked_at(author, now_ms) {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+            problem: "the event author's key is revoked at admission time".to_owned(),
+        }));
     }
     Ok(event)
 }
@@ -500,13 +508,58 @@ mod tests {
     }
 
     #[test]
-    fn carrier_check_refuses_an_envelope_signer_who_is_not_the_author() {
+    fn carrier_check_accepts_a_peer_relaying_another_authors_event() {
         let event = chain_event(11);
-        let other = SigningKey::from_bytes(&[22; 32]);
-        let envelope = carrier_envelope(&event, SYNC_DOMAIN, *other.verifying_key().as_bytes());
-        let err = check_carrier(&envelope, &context(), 0, &empty_revocations()).unwrap_err();
+        let peer = SigningKey::from_bytes(&[22; 32]);
+        let envelope = carrier_envelope(&event, SYNC_DOMAIN, *peer.verifying_key().as_bytes());
+        let decoded = check_carrier(&envelope, &context(), 0, &empty_revocations()).unwrap();
+        assert_eq!(decoded.id, event.id);
+    }
+
+    #[test]
+    fn carrier_check_refuses_a_relayed_event_by_a_revoked_author() {
+        let event = chain_event(11);
+        let author = SigningKey::from_bytes(&[11; 32]);
+        let peer = SigningKey::from_bytes(&[22; 32]);
+        let envelope = carrier_envelope(&event, SYNC_DOMAIN, *peer.verifying_key().as_bytes());
+        let registry = revoked_key_registry(*author.verifying_key().as_bytes());
+        let err = check_carrier(&envelope, &context(), 0, &registry).unwrap_err();
         assert_eq!(err.stage(), "gate");
-        assert_eq!(err.class(), "signer_binding");
+        assert_eq!(err.class(), "policy");
+    }
+
+    #[test]
+    fn carrier_check_refuses_a_revoked_relaying_peer_key() {
+        let event = chain_event(11);
+        let peer = SigningKey::from_bytes(&[22; 32]);
+        let peer_key = *peer.verifying_key().as_bytes();
+        let envelope = carrier_envelope(&event, SYNC_DOMAIN, peer_key);
+        let registry = revoked_key_registry(peer_key);
+        let err = check_carrier(&envelope, &context(), 0, &registry).unwrap_err();
+        assert_eq!(err.stage(), "gate");
+        assert_eq!(err.class(), "policy");
+    }
+
+    #[test]
+    fn a_revocation_effective_later_does_not_refuse_an_earlier_relay() {
+        let event = chain_event(11);
+        let author = SigningKey::from_bytes(&[11; 32]);
+        let peer = SigningKey::from_bytes(&[22; 32]);
+        let envelope = carrier_envelope(&event, SYNC_DOMAIN, *peer.verifying_key().as_bytes());
+        let mut registry = RevocationRegistry::new();
+        registry
+            .apply_revocation(RevocationRecord {
+                record_id: "rev-later".to_owned(),
+                subject: RevocationSubject::Key(*author.verifying_key().as_bytes()),
+                effective_from: 100,
+                effective_until: None,
+                reason: RevocationReason::KeyCompromise,
+                recorded_at: 0,
+            })
+            .unwrap();
+        assert!(check_carrier(&envelope, &context(), 50, &registry).is_ok());
+        let err = check_carrier(&envelope, &context(), 100, &registry).unwrap_err();
+        assert_eq!(err.class(), "policy");
     }
 
     #[test]

@@ -686,7 +686,7 @@ sub-issue of #9097.
 | Turso ID databases and hosted stores (§5b, §5c)  | none until one holds data         | no source today             |
 | Fleet Reports Space and report pages (§6)        | #9576, #12304                     | linked, open                |
 | Slack (§6)                                       | #18765 (E7)                       | filed                       |
-| CI run history (§6)                              | #18766 (E8)                       | filed                       |
+| CI run history (§6)                              | #18766 (E8)                       | built (`ci_history.rs`)     |
 | Gmail, Drive (§6)                                | none: a decision, not a connector | goes to #9091's batch       |
 | Hook nudges and census (design §2, §5)           | #18767 (E9), #18768 (E10)         | filed                       |
 
