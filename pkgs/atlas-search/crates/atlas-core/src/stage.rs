@@ -1052,6 +1052,14 @@ impl Registry {
         Ok(())
     }
 
+    /// The corpus watermark (#18630, design #9092 section 5.1):
+    /// how many chunk-landing promotions this registry has
+    /// recorded. Monotonic — it never decreases and is never
+    /// rewritten, only incremented by [`Registry::promote`].
+    pub fn corpus_watermark(&self) -> Result<i64> {
+        corpus_watermark_value(&self.conn)
+    }
+
     /// Return the durable promotion record for a unit, if it has been promoted.
     pub fn merge_manifest(&self, unit_id: &str) -> Result<Option<MergeManifest>> {
         self.conn.query_row(
@@ -1096,7 +1104,11 @@ impl Registry {
     ///    moves to `merged` in one transaction — the unit is no longer
     ///    returned by any active-state query
     ///    ([`Registry::units_in_state`]), while its manifest and
-    ///    archive remain the durable record.
+    ///    archive remain the durable record;
+    /// 3. the corpus watermark (#18630, design #9092 section 5.1)
+    ///    increments by one in that same transaction — this promotion
+    ///    lands new chunks in the served corpus, and the watermark is
+    ///    the serving path's monotonic record of that fact.
     ///
     /// The archive is written before the registry transition commits;
     /// if that commit fails the unit stays active and the promotion
@@ -1127,6 +1139,23 @@ impl Registry {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![staged.unit_id, staged.rows_in, staged.rows_promoted, staged.content_hash, staged.embedding_model, staged.promoted_at],
         ).map_err(|e| Error::backend(format!("registry: writing merge manifest for {unit_id}: {e}")))?;
+        // A4 (#18630, design #9092 section 5.1): the corpus
+        // watermark increments exactly once, in this same
+        // transaction, because this promotion lands the unit's
+        // chunks in the served corpus. `build_merge_manifest` has
+        // already refused an empty unit, so every promotion that
+        // reaches this point lands new chunks; a refused promotion
+        // never reaches the transaction and never increments.
+        tx.execute(
+            "INSERT INTO corpus_watermark (id, value) VALUES (1, 1) \
+             ON CONFLICT(id) DO UPDATE SET value = value + 1",
+            [],
+        )
+        .map_err(|e| {
+            Error::backend(format!(
+                "registry: incrementing corpus watermark for {unit_id}: {e}"
+            ))
+        })?;
         let changed = tx.execute(
             "UPDATE staging_units SET state = 'merged', updated_at = ?2 WHERE unit_id = ?1 AND state != 'merged'",
             params![unit_id, now],
@@ -1434,7 +1463,69 @@ fn ensure_registry(conn: &Connection) -> Result<()> {
         ))
         .map_err(|e| Error::backend(format!("registry: adding embedding_model column: {e}")))?;
     }
+    // A4 migration (#18630, design #9092 section 5.1): the corpus
+    // watermark counter. One row (id = 1) holding a monotonic
+    // integer; fresh databases and pre-A4 databases alike gain the
+    // table here, and the row itself is created by the first
+    // increment in `promote` — a registry that has never promoted
+    // reads 0 (see `corpus_watermark_value`).
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS corpus_watermark (
+           id INTEGER PRIMARY KEY CHECK (id = 1),
+           value INTEGER NOT NULL
+         )",
+    )
+    .map_err(|e| Error::backend(format!("registry: creating corpus_watermark table: {e}")))?;
     Ok(())
+}
+
+/// Open a staging registry database as a bare connection for
+/// read-side consumers (the serving path's watermark reads,
+/// #18630): applies the registry DDL/migrations so the counter
+/// table exists, exactly as [`Registry::open`] does, but hands
+/// back the connection the shard fan-out attaches.
+pub fn open_stage_registry(path: &Path) -> Result<Connection> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            Error::backend(format!("registry: creating {}: {e}", parent.display()))
+        })?;
+    }
+    let conn = open(path)?;
+    ensure_registry(&conn)?;
+    Ok(conn)
+}
+
+/// The corpus watermark recorded in a registry database (#18630,
+/// design #9092 section 5.1): a monotonic integer the promote gate
+/// increments exactly once per successful promotion (see
+/// [`Registry::promote`]). The serving path reads it through here
+/// at shard-set refresh and returns it as
+/// `versions.corpus_watermark`.
+///
+/// Tolerant by design: a database whose counter table or row does
+/// not exist yet (a registry written before A4, or one that has
+/// never promoted) reads 0 — no promotion has ever landed, so 0 is
+/// the true value, not a fallback.
+pub fn corpus_watermark_value(conn: &Connection) -> Result<i64> {
+    let has_table: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'corpus_watermark')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::backend(format!("registry: reading corpus watermark: {e}")))?;
+    if !has_table {
+        return Ok(0);
+    }
+    let value: Option<i64> = conn
+        .query_row("SELECT value FROM corpus_watermark WHERE id = 1", [], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(|e| Error::backend(format!("registry: reading corpus watermark: {e}")))?;
+    Ok(value.unwrap_or(0))
 }
 
 pub(crate) fn open(path: &Path) -> Result<Connection> {
@@ -1522,6 +1613,67 @@ mod tests {
         )
         .expect("provision unit");
         db
+    }
+
+    /// Oracle: the #18630 acceptance criterion 1 (design #9092
+    /// section 5.1). The corpus watermark starts at 0; each
+    /// successful promotion increments it exactly once (two
+    /// promotions read 2, never 3); a refused promotion (here: a
+    /// non-mandated embedding model) and a refused re-promotion of
+    /// an already-merged unit increment nothing; the value is
+    /// durable — a registry reopened from the same file reads the
+    /// same watermark.
+    #[test]
+    fn promote_increments_the_corpus_watermark_exactly_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-stage-unit-{}-watermark",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reg_path = dir.join("registry.db");
+        let reg = Registry::open(&reg_path).expect("registry");
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 0);
+
+        let stage_and_promote = |reg: &Registry, unit_id: &str, payload: &str| {
+            let db = provision_unit(&dir, reg, unit_id);
+            stamp_embedding_model(&db, EMBEDDING_MODEL_ID);
+            Connection::open(&db)
+                .expect("open staged unit")
+                .execute(
+                    "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES (?1, 'test', ?2, 'internal', 'now')",
+                    params![unit_id, payload],
+                )
+                .expect("stage test item");
+            reg.promote(unit_id, "2026-11-10T01:00:00Z")
+        };
+
+        stage_and_promote(&reg, "unit-one", "payload one").expect("first promote");
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 1);
+        stage_and_promote(&reg, "unit-two", "payload two").expect("second promote");
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 2);
+
+        // A refused promotion lands no chunks and increments nothing.
+        let db = provision_unit(&dir, &reg, "unit-refused");
+        stamp_embedding_model(&db, "some-other-model");
+        Connection::open(&db)
+            .expect("open staged unit")
+            .execute(
+                "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES ('unit-refused', 'test', 'payload', 'internal', 'now')",
+                [],
+            )
+            .expect("stage test item");
+        assert!(reg.promote("unit-refused", "2026-11-10T02:00:00Z").is_err());
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 2);
+
+        // Re-promoting a merged unit is refused and increments nothing.
+        assert!(reg.promote("unit-one", "2026-11-10T03:00:00Z").is_err());
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 2);
+
+        // Durable: a fresh Registry over the same file reads 2.
+        let reopened = Registry::open(&reg_path).expect("reopen registry");
+        assert_eq!(reopened.corpus_watermark().expect("watermark read"), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Oracle: the #7648 acceptance, both directions. A unit whose

@@ -17,7 +17,7 @@ import { esc, fmtDate, freshnessChips, layout, pct } from "./render-core.ts";
  * Written without template literals on purpose — it lives inside one.
  */
 const AA_EXPLORER_SCRIPT = `<script type="module">
-import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandIndex, baselineRatios, capPointsPerBand, chartClickSuppressed, computeRecommendations, costScoreEnvelope, costScoreOls, costScoreTail, effectiveChartView, logEdges, magnifyWidth, normName, panChartView, paretoSet, parseChartViewBox, pctRank, projectTask, resetChartView, resolveLabelMode, resolveLimitMode, resolveMagnify, scoreEdges, shouldLabelPoint, sortRows, unpricedScoredPoints, zoomChartView } from "/assets/aa-explorer-computations.js";
+import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandIndex, baselineRatios, capPointsPerBand, chartClickSuppressed, computeRecommendations, costScoreEnvelope, costScoreOls, costScoreTail, effectiveChartView, logEdges, magnifyWidth, normName, panChartView, paretoSet, parseChartViewBox, pctRank, projectTask, resetChartView, resolveLabelMode, resolveLimitMode, resolveMagnify, scoreEdges, shouldLabelPoint, sortRows, unpricedScoredPoints, zoomChartView } from "/assets/aa-explorer-computations.js";
 (function () {
   var dataEl = document.getElementById("xpl-data");
   if (!dataEl) return;
@@ -134,6 +134,7 @@ import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandInd
     bandCount: 3,
     bandScale: 1,
     rec: { allow: 5, speedPriority: 85, priceAllow: 500, slowAllow: 2, altWindow: 2, diversity: "lab", dominance: "lab", perBand: 3, maxCost: "", maxSec: "" },
+    recBand: {},
     pj: { turns: 3, inputTokens: 20000, answerTokens: 2000, thinkingTokens: 4000, cacheReadPct: 50, writesPct: 0, overheadSec: 10, window: "peak" },
     ineq: { mode: "off", combine: "and", conds: [{ metric: "score", op: ">=", value: "" }, { metric: "cost", op: "<=", value: "" }, { metric: "time", op: "<=", value: "" }] },
     sortKey: "", sortDir: "desc", dom: { dominated: false, slower: false, dumber: false, pricier: false },
@@ -1009,7 +1010,7 @@ import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandInd
   // survivors rank by (relative time)^speed-weight x (relative
   // price)^(1-speed-weight); scores inside the window break ties.
   function computeRecs() {
-    return computeRecommendations(visPoints(), S.rec, S.bandCount, scoreWord());
+    return computeRecommendations(visPoints(), S.rec, S.bandCount, scoreWord(), S.recBand);
   }
   function bandScatter(band) {
     var pts = band.members.filter(function (p) { return p.cost != null && p.time != null; });
@@ -1033,6 +1034,57 @@ import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandInd
     });
     return g + "</svg>";
   }
+  // "Tune this band" (#1400): a band's own overrides of the global
+  // recommendation settings. Empty inherits; "none" lifts an absolute
+  // limit inside the band. Overrides are keyed by score tier.
+  var REC_TUNE_OPEN = {};
+  var REC_BAND_LABELS = {
+    diversity: { lab: "One choice per lab", labsfirst: "Different labs first", none: "No lab grouping" },
+    dominance: { lab: "Within each lab", all: "Across all labs", none: "Do not remove" },
+  };
+  function tuneBlock(band) {
+    var t = String(band.tier);
+    var o = (S.recBand && S.recBand[t]) || {};
+    var G = S.rec;
+    function cur(k) { return o[k] == null ? "" : String(o[k]); }
+    function glob(k) { return G[k] === "" || G[k] == null ? "none" : String(G[k]); }
+    function num(k, label, step, unit, width) {
+      return "<label>" + label + ' <input type="number" data-recband="' + t + '" data-recbandkey="' + k + '" value="' + esc(cur(k)) + '" placeholder="' + esc(glob(k)) + '" min="0" step="' + step + '" style="width:' + width + '"> ' + unit + "</label>";
+    }
+    function lim(k, label) {
+      return "<label>" + label + ' <input type="text" inputmode="decimal" data-recband="' + t + '" data-recbandkey="' + k + '" value="' + esc(cur(k)) + '" placeholder="' + esc(glob(k)) + '" style="width:5em" aria-describedby="xpl-tune-help-' + t + '"></label>';
+    }
+    function sel(k, label, opts) {
+      var names = REC_BAND_LABELS[k] || {};
+      var gl = names[G[k]] || String(G[k]);
+      return "<label>" + label + ' <select data-recband="' + t + '" data-recbandkey="' + k + '"><option value="">Global · ' + esc(gl) + "</option>" +
+        opts.map(function (v) { return '<option value="' + esc(v) + '"' + (cur(k) === v ? " selected" : "") + ">" + esc(names[v] || v) + "</option>"; }).join("") + "</select></label>";
+    }
+    var n = band.overridden.length;
+    return '<details class="xpl-tune" data-recbandtune="' + t + '"' + (REC_TUNE_OPEN[t] ? " open" : "") + "><summary>Tune this band" + (n ? " · " + n + (n === 1 ? " setting" : " settings") + " tuned" : "") + "</summary>" +
+      '<div class="card xpl-filters">' +
+      num("allow", "Allow score below band best", "1", "points", "4em") +
+      num("speedPriority", "Speed priority", "5", "% speed", "4em") +
+      num("priceAllow", "Extra price above cheapest near-top", "50", "%", "5em") +
+      num("slowAllow", "Slowest allowed vs fastest near-top", "0.1", "×", "4em") +
+      num("altWindow", "Alternatives within", "0.1", "× best tradeoff", "4em") +
+      sel("diversity", "Lab diversity", ["lab", "labsfirst", "none"]) +
+      sel("dominance", "Remove dominated models", ["lab", "all", "none"]) +
+      sel("perBand", "At most in this band", ["1", "2", "3", "4", "5"]) +
+      lim("maxCost", "Maximum USD / task") +
+      lim("maxSec", "Maximum seconds / task") +
+      '<button type="button" class="xpl-ctl-btn" data-recbandreset="' + t + '"' + (n ? "" : " disabled") + ">Use global settings</button>" +
+      "</div>" +
+      '<p class="muted" id="xpl-tune-help-' + t + '">Empty fields follow the global settings above, shown as placeholders. Type none in a maximum to lift that limit in this band only.</p>' +
+      "</details>";
+  }
+  function setBandOverride(t, k, v) {
+    var cur = S.recBand[t] || {};
+    if (v === "" || v == null) delete cur[k];
+    else cur[k] = v;
+    if (Object.keys(cur).length) S.recBand[t] = cur;
+    else delete S.recBand[t];
+  }
   function renderRecs() {
     var wrap = document.getElementById("xpl-recs");
     if (!wrap) return;
@@ -1044,9 +1096,11 @@ import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandInd
     var labs = {};
     out.bands.forEach(function (b) { b.picks.forEach(function (r) { labs[r.p.creator] = true; }); });
     if (summary) {
+      var tunedBands = out.bands.filter(function (b) { return b.overridden.length; }).length;
       summary.textContent = totalPicks + " choices across " + out.bands.length + " score bands · " + Object.keys(labs).length + " labs. Near-top: " + R.allow +
         " points · Speed priority: " + R.speedPriority + "% · At most " + R.slowAllow + "× slower · Price allowance: +" + R.priceAllow + "% · " +
-        (R.diversity === "lab" ? "One per lab" : R.diversity === "labsfirst" ? "Different labs first" : "No lab grouping") + ".";
+        (R.diversity === "lab" ? "One per lab" : R.diversity === "labsfirst" ? "Different labs first" : "No lab grouping") + "." +
+        (tunedBands ? " " + tunedBands + (tunedBands === 1 ? " band uses" : " bands use") + " its own tuning." : "");
     }
     wrap.innerHTML = out.bands.map(function (band, bi) {
       var ref = band.ref;
@@ -1079,15 +1133,32 @@ import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandInd
         return '<tr data-key="' + esc(p.key) + '"><td><strong>' + esc(p.family) + '</strong> <span class="muted">' + esc(p.effort || "") + '</span></td><td>' + esc(p.creator) + "</td><td>" + esc(band.decision[p.key] || "Not selected") + "</td></tr>";
       }).join("");
       var whyCounts = Object.keys(counts).map(function (k) { return counts[k] + " · " + k; }).join(" &nbsp;·&nbsp; ");
-      return "<h3>" + esc(band.label) + " · " + band.members.length + " variants</h3>" +
-        '<p class="muted">Require score ≥ ' + fmtN(band.floor, 1) + " (band best " + fmtN(band.best, 1) + ", allowance " + R.allow + " points)" +
+      return "<h3>" + esc(band.label) + " · " + band.members.length + " variants" + (band.overridden.length ? ' <span class="badge src">Tuned</span>' : "") + "</h3>" +
+        '<p class="muted">Require score ≥ ' + fmtN(band.floor, 1) + " (band best " + fmtN(band.best, 1) + ", allowance " + band.settings.allow + " points)" +
         (band.priceCeil != null ? " · Relative price ceiling " + fmt$(band.priceCeil) + " · Relative time ceiling " + fmtT(band.timeCeil) : " · no candidate carries all three measures") + "</p>" +
+        tuneBlock(band) +
         bandScatter(band) +
         '<div class="board">' + (cards || '<p class="muted">No recommendation survives the limits of this band.</p>') + "</div>" +
         '<details><summary>Why these choices?</summary><p class="muted">' + whyCounts + '</p><div class="tblwrap"><table class="xpl-table"><caption>Why these choices — decisions by model and effort</caption><thead><tr><th scope="col">Model / effort</th><th scope="col">Lab</th><th scope="col">Decision</th></tr></thead><tbody>' + whyRows + "</tbody></table></div></details>";
     }).join("");
     wrap.querySelectorAll("[data-pick]").forEach(function (b) {
       b.addEventListener("click", function () { selectPoint(b.getAttribute("data-pick")); });
+    });
+    // Tuning inputs redraw on change (not on every keystroke), so a
+    // half-typed value does not rebuild the band under the cursor.
+    wrap.querySelectorAll("[data-recbandtune]").forEach(function (d) {
+      d.addEventListener("toggle", function () { REC_TUNE_OPEN[d.getAttribute("data-recbandtune")] = d.open; });
+    });
+    wrap.querySelectorAll("[data-recbandkey]").forEach(function (el) {
+      el.addEventListener("change", function () {
+        var t = el.getAttribute("data-recband"), k = el.getAttribute("data-recbandkey");
+        if (BAND_OVERRIDE_KEYS.indexOf(k) < 0) return;
+        setBandOverride(t, k, String(el.value).trim().toLowerCase() === "none" ? "none" : String(el.value).trim());
+        renderRecs();
+      });
+    });
+    wrap.querySelectorAll("[data-recbandreset]").forEach(function (b) {
+      b.addEventListener("click", function () { delete S.recBand[b.getAttribute("data-recbandreset")]; renderRecs(); });
     });
     wrap.querySelectorAll("tbody tr").forEach(function (tr) {
       tr.addEventListener("click", function () { selectPoint(tr.getAttribute("data-key")); });
@@ -1544,7 +1615,9 @@ import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandInd
   var pfCutEl = document.getElementById("xf-pfcut");
   if (pfCutEl) pfCutEl.addEventListener("change", function (ev) { S.pfCut = ev.target.value; renderPareto(); });
   var bandsEl = document.getElementById("xf-bands");
-  if (bandsEl) bandsEl.addEventListener("change", function (ev) { S.bandCount = Number(ev.target.value); renderRecs(); renderBandComparisons(); enhanceCharts(); });
+  // Band overrides are keyed by score tier, and a different tier count
+  // redraws every tier's score range, so changing the count clears them.
+  if (bandsEl) bandsEl.addEventListener("change", function (ev) { S.bandCount = Number(ev.target.value); S.recBand = {}; renderRecs(); renderBandComparisons(); enhanceCharts(); });
   var bandScaleEl = document.getElementById("xf-bandscale");
   if (bandScaleEl) bandScaleEl.addEventListener("change", function (ev) { S.bandScale = Number(ev.target.value); renderBandComparisons(); enhanceCharts(); });
   function syncRecInputs() {
@@ -1578,6 +1651,7 @@ import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandInd
       var preset = REC_PRESETS[b.getAttribute("data-recpreset")];
       if (!preset) return;
       Object.keys(preset).forEach(function (k) { S.rec[k] = preset[k]; });
+      if (b.getAttribute("data-recpreset") === "reset") S.recBand = {};
       syncRecInputs();
       renderRecs();
     });
@@ -1717,7 +1791,7 @@ import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandInd
       measuredOnly: S.measuredOnly, hideDisabled: S.hideDisabled, hidden: S.hidden, sizeBy: S.sizeBy, labelBy: S.labelBy, overlays: S.overlays,
       limitBy: S.limitBy, magBy: S.magBy,
       tasksMode: S.tasksMode, baseline: S.baseline, sortKey: S.sortKey, sortDir: S.sortDir, dom: S.dom, pfCut: S.pfCut, bandCount: S.bandCount,
-      bandScale: S.bandScale, rec: S.rec, pj: S.pj, ineq: S.ineq,
+      bandScale: S.bandScale, rec: S.rec, recBand: S.recBand, pj: S.pj, ineq: S.ineq,
     }));
   }
   function syncStaticControls() {
@@ -1753,7 +1827,10 @@ import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandInd
   function applySetup(st) {
     if (!st || typeof st !== "object") return;
     ["tab", "persp", "xp", "q", "creator", "fam", "bench", "effortAny", "providerAny", "elig", "pooledOnly", "measuredOnly", "hideDisabled", "tasksMode", "baseline", "pfCut", "bandCount", "bandScale", "sortKey", "sortDir"].forEach(function (k) { if (st[k] !== undefined) S[k] = st[k]; });
-    ["efforts", "providers", "off", "hidden", "sizeBy", "labelBy", "overlays", "limitBy", "magBy", "rec", "pj", "ineq", "dom"].forEach(function (k) { if (st[k] !== undefined) S[k] = st[k]; });
+    ["efforts", "providers", "off", "hidden", "sizeBy", "labelBy", "overlays", "limitBy", "magBy", "rec", "recBand", "pj", "ineq", "dom"].forEach(function (k) { if (st[k] !== undefined) S[k] = st[k]; });
+    // A setup saved before per-band tuning (#1400) carries no recBand:
+    // it restores with every band on the global settings.
+    if (st.recBand === undefined || !st.recBand || typeof st.recBand !== "object") S.recBand = {};
     POINTS = S.persp === "cai" ? CAI_POINTS : AA_POINTS;
     S.sel = null;
     showDetail(null);
@@ -1828,6 +1905,7 @@ import { applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandInd
       elig: false, pooledOnly: false, measuredOnly: false, hideDisabled: false, hidden: [], sizeBy: {}, labelBy: {}, limitBy: {}, magBy: {}, tasksMode: "per",
       baseline: "", pfCut: "50", bandCount: 3, bandScale: 1,
       rec: { allow: 5, speedPriority: 85, priceAllow: 500, slowAllow: 2, altWindow: 2, diversity: "lab", dominance: "lab", perBand: 3, maxCost: "", maxSec: "" },
+      recBand: {},
       pj: { turns: 3, inputTokens: 20000, answerTokens: 2000, thinkingTokens: 4000, cacheReadPct: 50, writesPct: 0, overheadSec: 10, window: "peak" },
       ineq: { mode: "off", combine: "and", conds: [{ metric: "score", op: ">=", value: "" }, { metric: "cost", op: "<=", value: "" }, { metric: "time", op: "<=", value: "" }] },
       sortKey: "", sortDir: "desc", dom: { dominated: false, slower: false, dumber: false, pricier: false },

@@ -46,7 +46,8 @@ import { watchdogTierItems } from "./watchdog.ts";
 import { buildAttention } from "./derive.ts";
 import type { Comment, GhItem, ProjectPoolItem, QuotaView, RefKey, UsageView } from "./model.ts";
 import { SpendRollupStore } from "./spend-rollups.ts";
-import { productionCostAnomalyEvidence } from "./cost-anomaly-activation.ts";
+import { costAnomalyCensusSeams, productionCostAnomalyEvidence } from "./cost-anomaly-activation.ts";
+import { CostAnomalyCensusStore } from "./cost-anomaly-census-store.ts";
 import { productionSpendIngestion } from "./spend-ingestion.ts";
 import { buildSpendCards, type SpendCardsView } from "./spend-cards.ts";
 import { identitiesFromRecords, type AuthorIdentity } from "./registry.ts";
@@ -107,11 +108,14 @@ export const loadSpendCards = async (): Promise<SpendCardsView | null> => {
  * engine — built only when the operator opts in via
  * PM_COST_ANOMALY_ENABLED (cost-anomaly-activation.ts); undefined =
  * the detector stays dormant. It reads the same rollup store as the
- * spend cards. The auxiliary certified seams are not supplied until
- * production ingestion lands, so the classes that need them stay
- * suppressed — never fabricated (see COST-ANOMALY.md). */
+ * spend cards, and the busiest-root and source-total seams read the
+ * censuses spend ingestion records each tick (costAnomalyCensus).
+ * Closure counts and charge activity are not supplied yet, so those
+ * classes stay suppressed — never fabricated (see COST-ANOMALY.md). */
+export const costAnomalyCensus = new CostAnomalyCensusStore();
 export const costAnomalyEvidence = productionCostAnomalyEvidence(process.env, {
   readRollups: () => spendRollupStore.readAll(),
+  ...costAnomalyCensusSeams(costAnomalyCensus),
 });
 
 /** #18127: the production rollup-ingestion tick for the same store —
@@ -121,7 +125,12 @@ export const costAnomalyEvidence = productionCostAnomalyEvidence(process.env, {
  * bindings + pool exports on the alert tick's cadence (server.ts) and
  * appends the attribution → rollups pipeline's output; any missing,
  * stale, or not-ok export suppresses the tick's append entirely. */
-export const spendRollupIngestion = productionSpendIngestion(process.env, spendRollupStore);
+export const spendRollupIngestion = productionSpendIngestion(
+  process.env,
+  spendRollupStore,
+  undefined,
+  costAnomalyCensus,
+);
 
 export async function readyAgentDispatchStates(items: Map<RefKey, GhItem>) {
   const targets = [...items.values()].filter(

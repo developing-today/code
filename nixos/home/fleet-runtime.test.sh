@@ -39,6 +39,15 @@ assert_exec fleet-gh-cache "gh cache-serve"
 assert_exec queue-broker "serve queue-broker"
 assert_exec secrets-broker "serve secrets-broker"
 
+# The brokers keep their CPU share under lane load (#13894 cause 2).
+for attr in queue-broker secrets-broker; do
+  weight="$(nix eval --json ".#nixosConfigurations.amd.config.home-manager.users.user.systemd.user.services.${attr}.Service.CPUWeight")"
+  [ "$weight" = "900" ] || {
+    echo "FAIL: ${attr}.CPUWeight is $weight, expected 900" >&2
+    exit 1
+  }
+done
+
 for service in queue-coverage-reconcile laptop-backups; do
   package_out="$(nix eval --raw ".#nixosConfigurations.amd.config.home-manager.users.user.services.${service}.fleetPackage.outPath")"
   [ "$package_out" = "$fleet_out" ] || {
@@ -47,4 +56,4 @@ for service in queue-coverage-reconcile laptop-backups; do
   }
 done
 
-echo "PASS: laptop Fleet CLI, broker services, gh-cache, and queue coverage use $fleet_out"
+echo "PASS: laptop Fleet CLI, broker services (CPUWeight 900), gh-cache, and queue coverage use $fleet_out"

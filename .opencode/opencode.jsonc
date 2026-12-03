@@ -2592,6 +2592,7 @@
     },
     "classifier-complex": {
       "model": "opencode-route/workhorse",
+      "variant": "classifier-complex",
       "temperature": 0,
       "maxTokens": 512,
       "mode": "primary",
@@ -2716,6 +2717,7 @@
     },
     "classifier": {
       "model": "opencode-route/scout",
+      "variant": "classifier",
       "temperature": 0,
       "maxTokens": 256,
       "mode": "primary",
@@ -2814,6 +2816,7 @@
     },
     "reasoner": {
       "model": "opencode-route/specialist",
+      "variant": "reasoner",
       "temperature": 0,
       "mode": "primary",
       "request": {
@@ -2906,6 +2909,7 @@
     },
     "coder": {
       "model": "opencode-route/workhorse",
+      "variant": "coder",
       "temperature": 0.2,
       "mode": "primary",
       "request": {
@@ -4753,6 +4757,14 @@
       },
       "scout": {
         "name": "Scout - routine work: cheapest, fastest, smart enough",
+        // #18542: OpenCode 2 ignores agent-level temperature/maxTokens;
+        // sampling lives on model variants, selected per agent with the
+        // agent "variant" field. "classifier" mirrors the classifier
+        // agent's V1 values exactly (temperature 0, maxTokens 256); the
+        // V1 agent fields stay in place, so V1 behavior is unchanged.
+        "variants": {
+          "classifier": { "options": { "temperature": 0, "maxTokens": 256 } }
+        },
         // Class fallback (Drew 2026-11-13): on exhaustion this class
         // escalates to the route(s) appended at the END of its targets.
         // Per-call visited-set semantics: the route expander prunes
@@ -5172,6 +5184,15 @@
       // Composition (route-pool decision #14432, 2026-11-26): beam-plan, workhorse-ordered, workhorse-weighted, workhorse-last-resort, specialist.
       "workhorse": {
         "name": "Workhorse - standard work: ordered stages with a weighted relief pool, last-resort stage if all else is down",
+        // #18542: OpenCode 2 model variants carrying the V1 agent
+        // sampling values (see the scout route): classifier-complex
+        // (temperature 0, maxTokens 512) and coder (temperature 0.2).
+        "variants": {
+          "classifier-complex": {
+            "options": { "temperature": 0, "maxTokens": 512 }
+          },
+          "coder": { "options": { "temperature": 0.2 } }
+        },
         // Class fallback (route-pool decision #14432, 2026-11-26): on exhaustion this class
         // escalates to the route(s) appended at the END of its targets.
         // Per-call visited-set semantics: the route expander prunes
@@ -5467,6 +5488,11 @@
       // Composition (2026-11-16): fable-plan#low head, then haiku-plan#high, argon-plan#high, spark-plan#medium, sol-plan#medium.
       "specialist": {
         "name": "Specialist - hard work: quality first, strongest head seat, ordered fallbacks across providers",
+        // #18542: OpenCode 2 model variant carrying the reasoner agent's
+        // V1 sampling value (temperature 0). See the scout route.
+        "variants": {
+          "reasoner": { "options": { "temperature": 0 } }
+        },
         // Class fallback (Drew 2026-11-13): specialist is the
         // SINK - no class fallback out of specialist. If every
         // specialist leg is down, the call errors; there is no

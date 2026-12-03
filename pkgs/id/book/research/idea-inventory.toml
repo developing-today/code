@@ -5979,8 +5979,8 @@ area = "sync-and-transport"
 kind = "idea"
 size = "M"
 tier = 3
-status = "inferred"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)"]
+status = "recorded"
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/book/research/research-transports.md (Track E audit, 2026-12-02)"]
 depends_on = "—"
 unblocks = "—"
 
@@ -6022,3 +6022,141 @@ status = "inferred"
 sources = ["IDEA gap pass, Phase 0 (2026-12-02)"]
 depends_on = "—"
 unblocks = "—"
+
+[[idea]]
+id = "IDEA-0458"
+title = "Hold world sessions on the server across carriers"
+statement = "Hold each world session on the server, keyed by session ID with a last-seen sequence, so frames can enter and leave by different carriers and a dropped connection resumes instead of re-snapshotting."
+area = "sync-and-transport"
+kind = "half-design"
+size = "M"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18618]
+depends_on = "#5811 HTTPS fallback design; world_session SessionIo"
+unblocks = "asymmetric routing (#13929); HTTP push door; long-poll; store-and-forward carriers; mobile resume"
+
+[[idea]]
+id = "IDEA-0459"
+title = "JSON HTTP door for world sessions"
+statement = "POST world frames as JSON and receive them by SSE with Last-Event-ID resume and 15-second keepalive comments, on the held session; the door a REST-only agent needs."
+area = "sync-and-transport"
+kind = "idea"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18618]
+depends_on = "IDEA-0458"
+unblocks = "REST-only agents; restrictive-network clients"
+
+[[idea]]
+id = "IDEA-0460"
+title = "Implement the declared long-poll carrier mode"
+statement = "Implement CarrierMode::HttpsLongPoll on the held session with a 30-second request timeout (RFC 6202), using the existing unused keepalive frame."
+area = "sync-and-transport"
+kind = "idea"
+size = "S"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+depends_on = "IDEA-0458"
+unblocks = "clients behind proxies that break SSE"
+
+[[idea]]
+id = "IDEA-0461"
+title = "OpenAPI description of the world HTTP routes"
+statement = "Generate and publish an OpenAPI description of the world HTTP routes beside the shell contract, settling the inconsistent admin-secret header on the way."
+area = "sync-and-transport"
+kind = "idea"
+size = "S"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18622]
+depends_on = "—"
+unblocks = "generated agent clients; route conformance checks"
+
+[[idea]]
+id = "IDEA-0462"
+title = "Server keepalive pings on the world WebSocket"
+statement = "Send server pings on /ws/world so idle agents and intermediaries do not drop a session before the 10-minute idle timeout."
+area = "sync-and-transport"
+kind = "idea"
+size = "S"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18620]
+depends_on = "—"
+unblocks = "long-lived agent sessions"
+
+[[idea]]
+id = "IDEA-0463"
+title = "HTTPS carrier in the shell contract"
+statement = "Add the HTTPS carrier to the shell contract's transport list once it holds sessions, and replay the recorded shell transcripts over it."
+area = "sync-and-transport"
+kind = "idea"
+size = "S"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18618]
+depends_on = "IDEA-0458"
+unblocks = "contract-level proof that HTTP is a full carrier"
+
+[[idea]]
+id = "IDEA-0464"
+title = "Protocol listeners as world-session carriers"
+statement = "Run the Telnet, Gopher, Gemini and semantic-HTML listeners as SessionIo carriers of the world session, or declare in the capability statement that those platforms are not the same world."
+area = "sync-and-transport"
+kind = "half-design"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18621]
+depends_on = "Track D specialization declarations"
+unblocks = "one world, one authority and one history on every platform"
+
+[[idea]]
+id = "IDEA-0465"
+title = "Carrier security tier applied to world joins"
+statement = "Apply CarrierKind security tiers to world joins so a world can require a minimum tier or allow only read-only access below one."
+area = "sync-and-transport"
+kind = "idea"
+size = "S"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18621]
+depends_on = "#13929 adapter levels"
+unblocks = "per-world transport policy"
+
+[[idea]]
+id = "IDEA-0466"
+title = "Transport adapters for the world benchmark harness"
+statement = "Add iroh (direct and relayed), WebSocket and SSH-exec adapters to world_bench and record per-carrier join and round-trip baselines, replacing the unsupported cells."
+area = "sync-and-transport"
+kind = "idea"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+issues = [18619]
+depends_on = "—"
+unblocks = "measured latency budgets per transport class"
+
+[[idea]]
+id = "IDEA-0467"
+title = "GraphQL read surface over the graph"
+statement = "A GraphQL read surface over records, documents and graph queries, with subscriptions over graphql-transport-ws on the held session and results filtered by the querier's capability; evaluate against Track C before building."
+area = "sync-and-transport"
+kind = "idea"
+size = "L"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
+depends_on = "IDEA-0458; Track C query-language findings"
+unblocks = "GraphQL-only agents and tools"

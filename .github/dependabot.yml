@@ -179,6 +179,13 @@ updates:
       - dependency-name: "bevy_*"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
+      # jni 0.x minors change the JNIEnv API that id-android-remote's
+      # android_jni.rs calls, and nothing in PR CI compiles that file for an
+      # Android target. Bump it by hand and check it with the id shell
+      # release's Android leg (id-shell-release.yml, platform android).
+      - dependency-name: "jni"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: "pip"
     directory: "/"
     schedule:

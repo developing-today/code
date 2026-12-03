@@ -46,7 +46,12 @@
 //!   attributes its latency without external tooling. Setup and load
 //!   phases also emit `progress many_worlds ...` heartbeat lines on
 //!   stderr at a bounded rate, so a long tier run stays observable
-//!   while it runs instead of silent (#16266, #15056).
+//!   while it runs instead of silent (#16266, #15056). The load phase
+//!   additionally emits `progress many_worlds phase=load_inputs ...`
+//!   lines counting individually acknowledged inputs, because the
+//!   2026-11-30 100x re-run's load-task heartbeat could only report
+//!   whole tasks (0/10,000 in 39 minutes) and could not distinguish
+//!   slow per-input progress from a stall (#13088).
 //! - `fuel_spin_isolation` — F12.10's exit-criterion measurement (#1067): one
 //!   victim world accepts inputs in a calm phase and again while hostile Wasm
 //!   worlds spin until their fuel budget is exhausted. Prints each phase's
@@ -153,7 +158,7 @@
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
@@ -594,9 +599,17 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     let mut pending = tokio::task::JoinSet::new();
     let load_started = Instant::now();
     let interval_nanos = 1_000_000_000 / config.events_per_second as u64;
+    // Per-input load progress (#13088): the load-task heartbeat alone
+    // cannot distinguish slow inputs from a stall — a task only ticks
+    // when all of its inputs are acked. Every acked input increments
+    // this shared counter, and the heartbeat task below reports it at
+    // the same bounded 5-second cadence as `PhaseProgress`.
+    let expected_commands = ticks as usize * config.active_worlds;
+    let inputs_acked = Arc::new(AtomicUsize::new(0));
     for (index, world) in active.iter().enumerate() {
         let handle = world.lease.service().world().clone();
         let token = world.token.clone();
+        let inputs_acked = Arc::clone(&inputs_acked);
         let phase_nanos = index as u64 * interval_nanos / config.active_worlds as u64;
         pending.spawn(async move {
             let mut samples = Vec::with_capacity(ticks as usize);
@@ -607,13 +620,30 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
                 let input_started = Instant::now();
                 let wake_lateness = input_started.saturating_duration_since(deadline);
                 handle.input(token.clone(), b"inc".to_vec()).await?;
+                inputs_acked.fetch_add(1, Ordering::Relaxed);
                 samples.push((deadline.elapsed(), wake_lateness, input_started.elapsed()));
             }
             Ok::<Vec<(Duration, Duration, Duration)>, anyhow::Error>(samples)
         });
     }
+    let load_inputs_heartbeat = {
+        let inputs_acked = Arc::clone(&inputs_acked);
+        tokio::spawn(async move {
+            eprintln!(
+                "progress many_worlds phase=load_inputs done=0/{expected_commands} elapsed_secs=0.0"
+            );
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                eprintln!(
+                    "progress many_worlds phase=load_inputs done={}/{} elapsed_secs={:.1}",
+                    inputs_acked.load(Ordering::Relaxed),
+                    expected_commands,
+                    load_started.elapsed().as_secs_f64()
+                );
+            }
+        })
+    };
 
-    let expected_commands = ticks as usize * config.active_worlds;
     let mut latencies = Vec::with_capacity(expected_commands);
     let mut wake_lateness = Vec::with_capacity(expected_commands);
     let mut input_ack = Vec::with_capacity(expected_commands);
@@ -628,6 +658,13 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
         completed_tasks += 1;
         load_progress.tick(completed_tasks);
     }
+    load_inputs_heartbeat.abort();
+    eprintln!(
+        "progress many_worlds phase=load_inputs done={}/{} elapsed_secs={:.1}",
+        inputs_acked.load(Ordering::Relaxed),
+        expected_commands,
+        load_started.elapsed().as_secs_f64()
+    );
     let load_elapsed_secs = load_started.elapsed().as_secs_f64();
     ensure!(
         latencies.len() == expected_commands,

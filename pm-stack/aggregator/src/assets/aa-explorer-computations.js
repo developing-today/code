@@ -124,7 +124,40 @@ function fmtN(v, d) {
   return v == null ? "—" : String(Math.round(v * Math.pow(10, d)) / Math.pow(10, d));
 }
 
-export function computeRecommendations(rows, R, bandCount, scoreName) {
+// Site 1's "Tune this band" (#1400): the recommendation settings a band
+// may override. An override applies only to its own score tier; an empty
+// value inherits the global setting, and "none" on an absolute limit
+// lifts that limit inside the band. An unknown key or an unreadable
+// number is ignored.
+export var BAND_OVERRIDE_KEYS = ["allow", "speedPriority", "priceAllow", "slowAllow", "altWindow", "diversity", "dominance", "perBand", "maxCost", "maxSec"];
+
+export function bandSettings(R, overrides, tier) {
+  var out = {};
+  Object.keys(R || {}).forEach(function (k) { out[k] = R[k]; });
+  var o = overrides && Object.prototype.hasOwnProperty.call(overrides, String(tier)) ? overrides[String(tier)] : null;
+  var changed = [];
+  if (o && typeof o === "object") {
+    BAND_OVERRIDE_KEYS.forEach(function (k) {
+      if (!Object.prototype.hasOwnProperty.call(o, k)) return;
+      var v = o[k];
+      if (v === "" || v == null) return;
+      if (v === "none") {
+        if (k !== "maxCost" && k !== "maxSec") return;
+        v = "";
+      } else if (k !== "diversity" && k !== "dominance") {
+        // A numeric setting takes only a finite, non-negative number; an
+        // unreadable value is ignored rather than silently disabling a gate.
+        var num = Number(v);
+        if (!isFinite(num) || num < 0) return;
+      }
+      out[k] = v;
+      changed.push(k);
+    });
+  }
+  return { settings: out, overridden: changed };
+}
+
+export function computeRecommendations(rows, R0, bandCount, scoreName, overrides) {
   var scored = rows.filter(function (p) { return p.score != null; });
   if (!scored.length) return { bands: [], empty: "No scored configurations are visible under the current filters." };
   var lo = Math.min.apply(null, scored.map(function (p) { return p.score; }));
@@ -136,6 +169,8 @@ export function computeRecommendations(rows, R, bandCount, scoreName) {
     var bLo = lo + i * w, bHi = i === n - 1 ? hi : lo + (i + 1) * w;
     var members = scored.filter(function (p) { return p.score >= bLo && (i === n - 1 ? p.score <= bHi : p.score < bHi); });
     if (!members.length) continue;
+    var tuned = bandSettings(R0, overrides, i);
+    var R = tuned.settings;
     var best = Math.max.apply(null, members.map(function (p) { return p.score; }));
     var decision = {};
     var candidates = [];
@@ -206,6 +241,7 @@ export function computeRecommendations(rows, R, bandCount, scoreName) {
       label: "Score band " + (bands.length + 1) + " · " + scoreName + " " + fmtN(bLo, 2) + (i === n - 1 ? " to ≤ " : " to < ") + fmtN(bHi, 2),
       members: members, best: best, ref: ref, picks: picks, decision: decision,
       priceCeil: priceCeil, timeCeil: timeCeil, floor: best - Number(R.allow),
+      tier: i, settings: R, overridden: tuned.overridden,
     });
   }
   return { bands: bands, empty: null };

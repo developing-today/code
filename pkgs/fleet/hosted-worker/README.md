@@ -161,8 +161,9 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   result shapes unchanged. Not ported: the claim-flow composite
   (a client-side composite of claim+lane+bind), the sweep /
   quarantine-recheck background verbs (dep-recheck is ported),
-  and the merge-intent stack, creation-outbox, signal-count and
-  coverage verbs of other stacks.
+  and the creation-outbox write, signal-count and coverage verbs
+  of other stacks. The merge-intent stack family is ported
+  (#18276).
 - **Ingestion door** (`src/routes/ingestion.ts`, `src/ingestion.ts`,
   #12590; design §7.3, #9060 §16): the hosted half of dual ingestion
   — the native ingestion of #9076 remains a peer, and both editions

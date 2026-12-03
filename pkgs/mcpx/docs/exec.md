@@ -126,7 +126,7 @@ type ExecOptions = {
   ns?: string[];
   args?: string[];
   export?: string;
-  typecheck?: "off" | "types" | "strict" | "on"; // on is a legacy alias for types
+  typecheck?: "off" | "syntax" | "types" | "strict" | "on"; // syntax parses only; on is a legacy alias for types
   checkOnError?: "fail" | "warn" | "run";
   checkOnUnsupported?: "skip" | "warn" | "switch"; // switch uses Deno only as the checker
   launcher?: string;

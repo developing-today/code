@@ -2368,6 +2368,37 @@ fn test_cli_parse_gallery_dir_and_publish() {
 }
 
 #[test]
+fn test_cli_parse_serve_registry_lists() {
+    match Cli::parse_from([
+        "id",
+        "serve",
+        "--web",
+        "--registry-list",
+        "/lists",
+        "--registry-list",
+        "/more.registry",
+        "--registry-key",
+        "ab",
+    ])
+    .command
+    {
+        Some(Command::Serve(args)) => {
+            assert_eq!(args.registry_lists.len(), 2);
+            assert_eq!(args.registry_keys, ["ab"]);
+        }
+        _ => panic!("Expected Serve command"),
+    }
+    assert!(
+        Cli::try_parse_from(["id", "serve", "--registry-list", "/lists"]).is_err(),
+        "the registry endpoint is a web surface"
+    );
+    assert!(
+        Cli::try_parse_from(["id", "serve", "--web", "--registry-key", "ab"]).is_err(),
+        "a registry key needs a list to filter"
+    );
+}
+
+#[test]
 fn test_cli_parse_world_boot_window() {
     let cli = Cli::parse_from([
         "id",
@@ -3557,6 +3588,72 @@ fn test_cli_parse_gallery_admin() {
         .is_err()
     );
     assert!(Cli::try_parse_from(["id", "gallery", "--dir", "/g", "tag", "board"]).is_err());
+}
+
+#[test]
+fn test_cli_parse_registry_commands() {
+    match Cli::parse_from([
+        "id",
+        "registry",
+        "--list",
+        "/lists",
+        "--list",
+        "/more.registry",
+        "--registry-key",
+        "ab",
+        "search",
+        "harbor",
+        "--tag",
+        "sailing",
+        "--occupancy",
+        "near-full",
+        "--json",
+    ])
+    .command
+    {
+        Some(Command::Registry(RegistryArgs {
+            lists,
+            registry_keys,
+            json,
+            command: RegistryCommand::Search { q, tag, occupancy },
+        })) => {
+            assert_eq!(lists.len(), 2);
+            assert_eq!(registry_keys, ["ab"]);
+            assert!(json);
+            assert_eq!(q, "harbor");
+            assert_eq!(tag.as_deref(), Some("sailing"));
+            assert_eq!(occupancy, Some(id_sync::announcement::Occupancy::NearFull));
+        }
+        _ => panic!("Expected registry search"),
+    }
+    match Cli::parse_from(["id", "registry", "--list", "/l", "browse"]).command {
+        Some(Command::Registry(RegistryArgs {
+            command: RegistryCommand::Browse { occupancy: None },
+            json: false,
+            ..
+        })) => {}
+        _ => panic!("Expected registry browse"),
+    }
+    match Cli::parse_from(["id", "registry", "--list", "/l", "detail", "1a2b"]).command {
+        Some(Command::Registry(RegistryArgs {
+            command: RegistryCommand::Detail { world },
+            ..
+        })) => assert_eq!(world, "1a2b"),
+        _ => panic!("Expected registry detail"),
+    }
+    assert!(Cli::try_parse_from(["id", "registry", "browse"]).is_err());
+    assert!(
+        Cli::try_parse_from([
+            "id",
+            "registry",
+            "--list",
+            "/l",
+            "browse",
+            "--occupancy",
+            "busy"
+        ])
+        .is_err()
+    );
 }
 
 #[test]

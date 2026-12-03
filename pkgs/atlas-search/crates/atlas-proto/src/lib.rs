@@ -316,6 +316,15 @@ fn default_embedder() -> String {
     "auto".to_string()
 }
 
+/// The design maximum for every candidate-depth knob (design
+/// section 2): the per-branch `pool`, and the query-time
+/// `shard_top_k` / `global_top_k` fan-out limits. Single-sourced
+/// here (#5774) so the CLI, the server, and this contract's own
+/// validation enforce the same cap — a guard rail against an
+/// absurd depth melting the shards, defined once rather than as a
+/// hardcoded literal at each enforcement site.
+pub const MAX_POOL_ENTRIES: usize = 400;
+
 /// Query-time controls shared by the CLI, raw JSON request and atlas-core.
 /// The shape and provisional production defaults are versioned together in
 /// `query-parameters-v1.json`. Controls for stages not implemented yet
@@ -363,6 +372,18 @@ pub struct SearchParametersV1 {
     /// still land in the cache (refresh semantics).
     #[serde(default = "default_no_cache")]
     pub no_cache: bool,
+    /// #9092 A2 (issue #18628): serve only a fresh cached entry.
+    /// A stale entry is never served, even inside the staleness
+    /// window (design #9092 s5.2/s5.3): the request runs and
+    /// refreshes the entry. This is the one documented exception
+    /// in `canonical_key_material` — the flag is NOT key
+    /// material, because it changes whether the cache is used,
+    /// never what a correct answer is. In the service, entries
+    /// are snapshot-bound, so a realtime request after a snapshot
+    /// change already runs rather than serves; the staleness
+    /// window the flag guards is the Worker's (A3, A4).
+    #[serde(default = "default_realtime")]
+    pub realtime: bool,
     /// #5668 slice 2: block for the full fused result instead of
     /// returning a job handle + first page. The service protocol
     /// default is false; the CLI one-shot sets it (its mode
@@ -423,6 +444,9 @@ fn default_raw() -> bool {
 }
 fn default_no_cache() -> bool {
     default_bool("no_cache")
+}
+fn default_realtime() -> bool {
+    default_bool("realtime")
 }
 fn default_wait() -> bool {
     default_bool("wait")
@@ -501,8 +525,8 @@ impl SearchParametersV1 {
             ("shard_top_k", self.shard_top_k),
             ("global_top_k", self.global_top_k),
         ] {
-            if !(1..=400).contains(&value) {
-                return Err(format!("{name} must be between 1 and 400"));
+            if !(1..=MAX_POOL_ENTRIES).contains(&value) {
+                return Err(format!("{name} must be between 1 and {MAX_POOL_ENTRIES}"));
             }
         }
         if self.jaccard_depth > 4000 {
@@ -564,7 +588,13 @@ impl SearchParametersV1 {
     /// constructor: the service dedupe key stores it verbatim and
     /// the result cache hashes it (see result_cache_key); a flag
     /// added here must be added to this string, and the flag
-    /// sensitivity tests below fail until it is.
+    /// sensitivity tests below fail until it is. The single
+    /// documented exception is `realtime` (#18628, design #9092
+    /// s5.3 as corrected 2026-12-02T23:12Z): it is deliberately
+    /// absent from this string, so the cache key is identical
+    /// with and without the flag — pinned by
+    /// `realtime_is_excluded_from_the_cache_key` below. (`no_cache`
+    /// stays in the key, per #5668.)
     pub fn canonical_key_material(
         &self,
         expand: usize,
@@ -657,7 +687,7 @@ pub struct SearchRequest {
     #[serde(default = "default_k")]
     pub k: usize,
     /// Per-branch candidate pool depth. The server enforces the
-    /// design maximum of 400.
+    /// design maximum, [`MAX_POOL_ENTRIES`].
     #[serde(default = "default_pool")]
     pub pool: usize,
     #[serde(default)]
@@ -1136,6 +1166,23 @@ mod tests {
         assert!(wire.get("parameters").is_none());
     }
 
+    /// Oracle: design section 2's candidate-depth maximum — the
+    /// single-sourced cap is 400, and the top-k validation message
+    /// names it exactly as the CLI and server messages do.
+    #[test]
+    fn pool_cap_is_the_design_maximum_and_names_it() {
+        assert_eq!(MAX_POOL_ENTRIES, 400);
+        let mut p = SearchParametersV1::default();
+        p.shard_top_k = MAX_POOL_ENTRIES + 1;
+        assert_eq!(
+            p.validate(0).unwrap_err(),
+            "shard_top_k must be between 1 and 400"
+        );
+        let mut p = SearchParametersV1::default();
+        p.global_top_k = MAX_POOL_ENTRIES;
+        assert!(p.validate(0).is_ok());
+    }
+
     #[test]
     fn unsupported_or_invalid_query_parameters_are_rejected() {
         let defaults = SearchParametersV1::default();
@@ -1201,6 +1248,7 @@ mod tests {
     fn flag_defaults_come_from_the_versioned_json() {
         let p = SearchParametersV1::default();
         assert!(!p.no_cache);
+        assert!(!p.realtime);
         assert!(!p.wait);
         assert_eq!(p.hydrate, 0);
         assert_eq!(p.raw_mode, RawMode::Off);
@@ -1316,6 +1364,37 @@ mod tests {
             key(&base, 0, false, true),
             "with_message must be in the key"
         );
+    }
+
+    #[test]
+    fn realtime_is_excluded_from_the_cache_key() {
+        // Oracle: #18628 acceptance — the cache key is identical
+        // with and without the flag (design #9092 s5.3, the one
+        // documented exception in canonical_key_material), while
+        // the flag itself round-trips on the wire and an old
+        // request without the field parses unchanged (covered by
+        // flag_defaults_come_from_the_versioned_json: the pre-A2
+        // shape {"raw": false} still equals the defaults).
+        let base = SearchParametersV1::default();
+        let mut p = base.clone();
+        p.realtime = true;
+        assert_eq!(
+            base.canonical_key_material(0, false, false),
+            p.canonical_key_material(0, false, false),
+            "realtime must not be canonical key material"
+        );
+        assert_eq!(
+            base.result_cache_key("query", "snap1", "personal", &[], 0, false, false),
+            p.result_cache_key("query", "snap1", "personal", &[], 0, false, false),
+            "realtime must not change the result cache key"
+        );
+        let req: SearchRequest =
+            serde_json::from_str("{\"query\":\"atlas\",\"realtime\":true}").unwrap();
+        assert!(req.parameters.realtime);
+        let wire = serde_json::to_value(&req).unwrap();
+        assert_eq!(wire["realtime"], true);
+        let req: SearchRequest = serde_json::from_str("{\"query\":\"atlas\"}").unwrap();
+        assert!(!req.parameters.realtime, "absent field defaults to false");
     }
 
     proptest::proptest! {

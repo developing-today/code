@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Plain mirror sync oracle: destination refs equal the source after a run."""
 
+import io
 import os
 import random
 import subprocess
@@ -333,6 +334,45 @@ class PlainMirrorTests(unittest.TestCase):
         with mock.patch.object(plain_mirror, "_gh", side_effect=["maybe"]):
             with self.assertRaisesRegex(RuntimeError, "unexpected Actions permissions"):
                 plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+
+    def test_ensure_actions_disabled_uses_guard_token_when_provided(self):
+        # #15539 oracle: with GH_GUARD_TOKEN set, guard calls authenticate
+        # as the guard token (GH_TOKEN swapped for the call, then restored)
+        # because the publish token is not granted the guard permissions.
+        seen_tokens = []
+
+        def fake_gh(args):
+            seen_tokens.append(os.environ.get("GH_TOKEN"))
+            return "false"
+
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"GH_TOKEN": "publish-token", "GH_GUARD_TOKEN": "guard-token"},
+            ),
+            mock.patch.object(plain_mirror, "_gh", side_effect=fake_gh),
+        ):
+            self.assertFalse(
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+            )
+            self.assertEqual(os.environ["GH_TOKEN"], "publish-token")
+        self.assertEqual(seen_tokens, ["guard-token"])
+
+    def test_ensure_actions_disabled_skips_loudly_when_guard_token_empty(self):
+        # #15539 oracle: GH_GUARD_TOKEN set but empty means the hosted
+        # guard-token step failed (installation does not grant the guard
+        # permissions); the guard is skipped with a warning and no gh call
+        # is attempted, so the publish is not held hostage.
+        with (
+            mock.patch.dict(os.environ, {"GH_GUARD_TOKEN": ""}),
+            mock.patch.object(plain_mirror, "_gh") as gh,
+            mock.patch("sys.stderr", new_callable=io.StringIO) as stderr,
+        ):
+            self.assertFalse(
+                plain_mirror.ensure_actions_disabled("developing-today/code-mirror")
+            )
+        gh.assert_not_called()
+        self.assertIn("skipping the Actions-policy guard", stderr.getvalue())
 
     def test_rejects_non_bare_source_before_push(self):
         with tempfile.TemporaryDirectory() as root:

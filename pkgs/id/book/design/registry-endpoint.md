@@ -23,9 +23,17 @@ The query layer lives in `id-sync`. `discovery_resolver` holds the landed
 `registry_query` adds the attributed rows of design §6 and the freshness
 fields of §4 (`attributed_search`, `fresh_search`, `list_freshness`);
 `registry_signals` computes the three admitted signals of §5 from signed
-lists alone. The read-only HTTP service (#18467) and the `id registry` CLI
-surface (#18468) are separately scoped follow-ons. This chapter describes
-the views they must present; it does not describe either as shipped.
+lists alone. `registry_view` turns those rows into the one view model every
+surface renders: rows with their keys, attribution, lookalike notices, tag
+hints and freshness, plus each served list's policy and each refused list's
+reason. The `id registry` CLI (#18468) prints it, as lines or with `--json`:
+`id registry --list <file or dir> browse`, `search [Q] --tag T --occupancy
+X` and `detail <world_id or prefix>`. The read-only HTTP routes (#18467)
+answer the same view under `/api/registry` (`worlds`, `worlds/{world}`,
+`lists` and `counters`). An operator serves them with `id serve --web
+--registry-list <file or dir>`, adding `--registry-key <hex>` to serve only
+lists signed by chosen registries. Every list is verified when the server
+starts, and a list that does not verify stops the start.
 
 ## The views (design §9)
 

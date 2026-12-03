@@ -294,10 +294,11 @@ the Cloudflare worker surface (pkgs/atlas-search/worker) forwards to it.
 
 ## `orgs` — GitHub organization registry
 
-| Command           | Purpose                                                                                                                          |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `fleet orgs list` | List the locally stored org/App/installation snapshot as a table or JSON; supports `--app`, `--org`, and `--permission` filters. |
-| `fleet orgs sync` | Refresh the Turso registry from each configured GitHub App's own installation listing.                                           |
+| Command                   | Purpose                                                                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `fleet orgs list`         | List the locally stored org/App/installation snapshot as a table or JSON; supports `--app`, `--org`, and `--permission` filters. |
+| `fleet orgs sync`         | Refresh the Turso registry from each configured GitHub App's own installation listing.                                           |
+| `fleet orgs list --drift` | Re-read GitHub and name every installation whose granted permissions differ from its App's declared set; exits 1 on any drift.   |
 
 The registry only makes coverage claims from `GET /app/installations` authenticated
 with that App's JWT and follows every Link page. OAuth-token
@@ -489,6 +490,13 @@ no answer or an empty view leaves registry-only selection unchanged.
 Unknown hosts or classes with no enrolled offers exit 1;
 usage errors exit 2; a build without the laptop capability exits 69.
 
+Direct iroh offers use I1 (fleet subcommand shape) and I2 (raw command
+shape), separate from the T0–T7 laptop route forms. The resolver only
+emits them for an iroh offer that is present in the host registry and
+enrolled for the requested class. The production `amd` record remains
+without an iroh offer until the host-identity and relay deployment
+criteria are ready.
+
 ## `commander` — tier T1 (commander/fleet)
 
 | Verb                                          | Purpose                                                                                                                                                                                                                                                                |
@@ -589,7 +597,7 @@ without credentials · 4 bind/serve failure.
 
 ## `mcp` — fleet as an MCP server (design #10405)
 
-`fleet mcp serve --standalone` speaks MCP (newline-delimited JSON-RPC 2.0) on stdin/stdout. Its tools are this invocation's effective domain set, one per command, named `fleet_<domain>_<verb>` with hyphens folded to underscores; `mcp` itself is never listed. Each tool takes `{"args": [...]}` and runs `fleet <domain> <verb> <args...>` under the same invocation name with stdin closed, returning stdout and stderr as text and `isError` on a non-zero exit. The server declares `tools.listChanged: true`. Without `--standalone` the command is the mcpx-registering default mode, which is a later slice: it exits 69 naming `--standalone`, with no fallback. Full build only. Book: [fleet mcp](../book/reference/mcp.md).
+`fleet mcp serve --standalone` speaks MCP (newline-delimited JSON-RPC 2.0) on stdin/stdout. Its tools are this invocation's effective domain set, one per command, named `fleet_<domain>_<verb>` with hyphens folded to underscores; `mcp` itself is never listed. Each fleet tool takes `{"args": [...]}` and runs `fleet <domain> <verb> <args...>` under the same invocation name with stdin closed, returning stdout and stderr as text and `isError` on a non-zero exit. The server declares `tools.listChanged: true`. `--attach-id <endpoint>` and `--attach-mcpx <endpoint>` (repeatable; a second attach under an alias in use becomes `mcpx_1`) start a command that speaks MCP on stdio, once, and add its tools as `id_<tool>` / `mcpx_<tool>`, which keep the upstream's own `inputSchema` and are forwarded as given; an upstream's `tools/list_changed`, the `fleet_mcp_refresh` tool (no arguments) and SIGHUP re-read only those upstreams, and the client gets one `tools/list_changed` per real change. A failed attach exits 69; `http(s)://` endpoints are not built yet. Without `--standalone` the command is the mcpx-registering default mode, which is a later slice: it exits 69 naming `--standalone`, with no fallback. Full build only. Book: [fleet mcp](../book/reference/mcp.md).
 
 ## `actions` — live exec sessions in Actions runners
 

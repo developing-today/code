@@ -1899,6 +1899,7 @@ let
               cp -r ${../pkgs/deploy} repo/pkgs/deploy
               cp ${../lib/default.nix} repo/lib/default.nix
               python3 repo/pkgs/deploy/test_iroh_dns_server.py
+              python3 repo/pkgs/deploy/test_pm_aggregator_target.py
               mkdir -p $out
             '';
         deploy-quota-recorder-tests =

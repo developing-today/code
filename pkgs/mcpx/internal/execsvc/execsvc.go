@@ -831,6 +831,10 @@ type Service struct {
 	// (daemon policy, CLI settings) stamps it here, the same way
 	// ModelMaxTokens is stamped.
 	ModelDefault string
+	// PromptModel is the prompt.model override (#1925): the model or
+	// profile a prompt hook that names no model asks for, ahead of
+	// ModelDefault. Stamped the same way ModelDefault is.
+	PromptModel string
 	// PromptAsk is the elicitation broker an ask prompt hook's
 	// question is raised through (#15809): it returns true only when
 	// the question was answered with approval. Nil means no broker

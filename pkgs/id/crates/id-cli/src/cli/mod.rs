@@ -33,6 +33,7 @@
 //!   tag        Manage metadata tags (set, del, list, search) (aliases: label, link)
 //!   world        Mint invites for, and join, multiplayer worlds hosted over Iroh
 //!   gallery      Administer a program gallery directory (removals, appeals, review)
+//!   registry     Browse, search and show worlds in registry lists
 //!   petname      List the petnames one owner gave, read-only, from a petnames journal
 //!   match-audit Export and verify signed match-audit v0 logs
 //!   walk       The #9106 walking skeleton, driven by hand (stored nodes, sync, reports)
@@ -120,6 +121,7 @@ pub mod hosted;
 pub mod match_audit;
 pub mod nav;
 pub mod petname;
+pub mod registry;
 pub mod tag;
 pub mod talk;
 pub mod walk;
@@ -135,6 +137,7 @@ pub use hosted::{HostedCommand, HostedTarget};
 pub use match_audit::MatchAuditCommand;
 pub use nav::{NavArgs, NavOp};
 pub use petname::PetnameCommand;
+pub use registry::{RegistryArgs, RegistryCommand};
 pub use tag::TagCommand;
 pub use talk::TalkCommand;
 pub use walk::WalkCommand;
@@ -526,6 +529,18 @@ pub struct ServeArgs {
     /// then goes through the gallery's admission like any other.
     #[arg(long, env = "ID_GALLERY_ACCEPT_PUBLISH", requires = "gallery_dir")]
     pub gallery_accept_publish: bool,
+    /// Serve this signed registry list, or every list in this directory,
+    /// read-only under `/api/registry` with `--web` (#18467): browse,
+    /// search and detail with every list's standing on every row, the
+    /// same view `id registry` prints. Repeat for several; the order given
+    /// is the attribution order. Every list is verified when the server
+    /// starts, and only aggregate request counters are kept.
+    #[arg(long = "registry-list", value_name = "PATH", requires = "web")]
+    pub registry_lists: Vec<std::path::PathBuf>,
+    /// Serve only registry lists signed by this registry key (hex). Repeat
+    /// for several.
+    #[arg(long = "registry-key", value_name = "HEX", requires = "registry_lists")]
+    pub registry_keys: Vec<String>,
     /// Host a multiplayer world over Iroh (and `/ws/world` with `--web`).
     #[arg(long, requires = "world_admin_token")]
     pub world: bool,
@@ -1498,6 +1513,9 @@ pub enum Command {
     /// Administer a program gallery directory: removals, appeals, review,
     /// posture and operator tags, all on the public transparency list.
     Gallery(GalleryArgs),
+    /// Browse, search and show one world over local copies of registry
+    /// lists, with every list's standing on every row.
+    Registry(RegistryArgs),
     /// List the petnames one owner gave, read-only, from a petnames journal.
     Petname {
         /// Print JSON instead of lines.

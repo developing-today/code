@@ -28,6 +28,7 @@ pub mod social_paging;
 pub mod space_binding;
 pub mod term;
 pub mod version;
+pub mod view;
 
 /// Name of this module root, for registry/coverage tooling.
 pub const ROOT_NAME: &str = "graph";

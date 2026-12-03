@@ -258,6 +258,20 @@ pub fn fresh_search<'a>(
     occupancy: Option<Occupancy>,
     now: u64,
 ) -> FreshSearch<'a> {
+    let (lists, refused, served) = split_fresh(registries, now);
+    FreshSearch {
+        lists,
+        refused,
+        rows: search_over(&served, query, occupancy, now),
+    }
+}
+
+/// The lists fresh enough to serve, with their freshness, and the
+/// refused ones, each in the order given.
+pub(crate) fn split_fresh(
+    registries: &[SignedRegistryList],
+    now: u64,
+) -> (Vec<ListFreshness>, Vec<StaleList>, Vec<&SignedRegistryList>) {
     let mut lists = Vec::new();
     let mut refused = Vec::new();
     let mut served = Vec::new();
@@ -270,11 +284,7 @@ pub fn fresh_search<'a>(
             Err(stale) => refused.push(stale),
         }
     }
-    FreshSearch {
-        lists,
-        refused,
-        rows: search_over(&served, query, occupancy, now),
-    }
+    (lists, refused, served)
 }
 
 /// Search the queried registries and attribute every row (§6).
@@ -301,6 +311,17 @@ fn search_over<'a>(
     now: u64,
 ) -> Vec<AttributedRow<'a>> {
     let query = query.trim().to_lowercase();
+    search_where(registries, |entry| matches(entry, &query, occupancy), now)
+}
+
+/// The attributed union of the live, listed worlds in `registries` that
+/// `keep` accepts, ordered by name then `world_id` (§3, §6). `keep`
+/// sees the entry the row would show, never an older copy.
+pub(crate) fn search_where<'a>(
+    registries: &[&'a SignedRegistryList],
+    keep: impl Fn(&RegistryEntry) -> bool,
+    now: u64,
+) -> Vec<AttributedRow<'a>> {
     // The union of worlds: for each, the highest seq listed live.
     let mut shown: Vec<&RegistryEntry> = Vec::new();
     for list in registries.iter().copied() {
@@ -319,7 +340,7 @@ fn search_over<'a>(
             }
         }
     }
-    shown.retain(|entry| matches(entry, &query, occupancy));
+    shown.retain(|entry| keep(entry));
     shown.sort_by(|a, b| {
         let (a, b) = (&a.announcement.announcement, &b.announcement.announcement);
         a.name.cmp(&b.name).then(a.world_id.cmp(&b.world_id))

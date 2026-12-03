@@ -117,4 +117,5 @@
   - [Design review of the 41 open design-labeled ID issues](research/design-review.md)
   - [Route each open issue to its next proof](research/roadmap-routing.md)
   - [The ID idea inventory: every recorded idea, its dependencies, and the priority order](research/research-idea-inventory.md)
+  - [What an outside agent can reach: REST, WebSocket, GraphQL and the long tail of transports](research/research-transports.md)
   - [Maintaining and publishing the ID book](research/landing.md)

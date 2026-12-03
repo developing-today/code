@@ -50,6 +50,13 @@ jobs:
         run: node --test bin/check-pool-ordering.test.mjs
       - name: Check canonical pool ordering
         run: node bin/check-pool-ordering.mjs .opencode/opencode.jsonc
+      # #18542: the four sampling agents carry their temperature/maxTokens
+      # on opencode-route model variants for OpenCode 2; the pairing and
+      # the values must not drift from the V1 agent fields.
+      - name: Run agent-variant guard fixtures
+        run: node --test bin/check-opencode-agent-variants.test.mjs
+      - name: Check canonical agent variants
+        run: node bin/check-opencode-agent-variants.mjs .opencode/opencode.jsonc
       # The profile uses the pinned v2 SDK and an isolated config directory;
       # the v1 plugin mirror is checked separately by the mcpx workflow.
       - name: Install the pinned OpenCode v2 CLI and plugin SDK

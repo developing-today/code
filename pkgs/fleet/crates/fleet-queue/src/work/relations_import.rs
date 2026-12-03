@@ -261,13 +261,16 @@ mod tests {
         EdgeEnd::FleetWork(WorkRef::new(LOCAL_AUTHORITY_ID, id).unwrap())
     }
 
+    /// A native GitHub issue end as the importer receives it: native
+    /// links always carry the provider's node id, and `Edge::validate`
+    /// refuses a verified edge whose external end lacks one.
     fn issue(repository: &str, number: &str) -> EdgeEnd {
         EdgeEnd::External(ExternalRef {
             provider: Provider::Github,
             repository: repository.to_string(),
             resource_kind: ResourceKind::Issue,
             number: number.to_string(),
-            node_id: None,
+            node_id: Some(format!("I_{number}")),
         })
     }
 

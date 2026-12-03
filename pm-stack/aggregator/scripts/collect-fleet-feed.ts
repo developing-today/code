@@ -454,6 +454,31 @@ async function resolveBwsSecret(key: string): Promise<string | null> {
   }
 }
 
+/**
+ * Build the rejection for a failed `fleet gh` child process (#18583).
+ * The old code rejected with a bare "fleet gh request failed" and
+ * discarded err/stderr entirely, so when every census started failing
+ * at once the journal could not say which leg broke (binary missing
+ * from the service PATH, broker/secrets failure inside fleet, GitHub
+ * error, timeout). The message now carries the failure class (exec
+ * code / exit status / signal) plus the first stderr line, run
+ * through the collection sanitizer so tokens in stderr are redacted
+ * before the message reaches any log or panel field. Oracle: the
+ * returned string names the class and never contains a credential
+ * that was present in the input.
+ */
+export function fleetGhFailure(args: string[], err: unknown, stderr?: string): Error {
+  const e = err as { code?: unknown; status?: unknown; signal?: unknown; message?: unknown } | null;
+  const parts: string[] = ["fleet gh request failed"];
+  if (typeof e?.code === "string" || typeof e?.code === "number") parts.push(`code=${String(e.code)}`);
+  if (typeof e?.status === "number") parts.push(`exit=${e.status}`);
+  if (typeof e?.signal === "string") parts.push(`signal=${e.signal}`);
+  if (parts.length === 1 && typeof e?.message === "string") parts.push(e.message);
+  const detail = (stderr ?? "").split(/\r?\n/).find((line) => line.trim()) ?? "";
+  const message = sanitizeCollectionError(detail ? `${parts.join(" ")}: ${detail}` : parts.join(" "));
+  return new Error(message);
+}
+
 /** Execute gh through the fleet's rotation, preferring the named org's App installations. */
 function runFleetGh(args: string[], owner: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -465,7 +490,7 @@ function runFleetGh(args: string[], owner: string): Promise<string> {
         maxBuffer: 16 * 1024 * 1024,
         timeout: 60_000,
       },
-      (err, stdout) => (err ? reject(new Error("fleet gh request failed")) : resolve(stdout)),
+      (err, stdout, stderr) => (err ? reject(fleetGhFailure(args, err, stderr)) : resolve(stdout)),
     );
   });
 }

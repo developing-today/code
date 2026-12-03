@@ -97,6 +97,25 @@ writer hits first:
   properties — that Node itself runs fine once types are
   transformed. An `enum` in a script is guarded by a test
   (`TestNodeRunsNonErasableTypeScript`), not a limitation.
+- **Syntax checking asks the runtime that will run the script.**
+  `script.check=syntax` parses the program with the selected
+  runtime's own parser before any server starts or any phase runs:
+  Node through `module.stripTypeScriptTypes` and `vm.SourceTextModule`
+  (the same transform `--experimental-transform-types` applies; plain
+  `node --check` would reject valid TypeScript), Bun through
+  `bun build --no-bundle`, Deno through `deno fmt` on the program
+  read from stdin. It resolves no import and checks no type, so it
+  catches what the runtime will refuse to parse (a decorator under
+  Node, a stray token anywhere) and nothing else. The failure names
+  the runtime and says that types were not checked.
+  `script.checkOnError` decides what a syntax error does, as for
+  type checking; `script.checkOnUnsupported` applies when the
+  runtime cannot be asked without running the program (a Node with
+  no `stripTypeScriptTypes`, or a checker not on this PATH), and
+  `switch` parses with Deno instead. `script.checkJs` does not gate
+  it: that setting is about type checking JavaScript. Nothing
+  defaults to `syntax`: `run` still defaults to `types` and `exec` to
+  `off`, so it is always asked for.
 - **Typechecking is Deno-only.** `--typecheck` / `script.typecheck`
   remain accepted as legacy spellings for `--script-check` /
   `script.check`. `types` resolves imports and checks types with `deno check`,

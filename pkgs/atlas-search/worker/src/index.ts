@@ -36,13 +36,18 @@ import { AuditError, compareAudited, pinForAudit } from "./audit_report";
 import { RetainedObjectError } from "./retained_object";
 import { promoteClass, RetentionReportError, runRetentionReport, runScheduledCycle } from "./retention_report";
 import { recordSearch, validSession } from "./search_history";
-import { CEILING, CONTEXT } from "./space";
+import { recordArchivedAnswer, type ArchiveSink } from "./query_archive";
+import { CEILING, CONTEXT, EMBED_MODEL } from "./space";
 import { versionAnswer } from "./version";
+import { WatermarkCoordinator } from "./watermark_do";
 
-export { QueryCache };
+export { QueryCache, WatermarkCoordinator };
 
 export interface Env {
   QUERY_CACHE: DurableObjectNamespace;
+  /** Corpus watermark coordinating DO (#18630, design §5.1): keeps
+   * the highest corpus_watermark the service has reported. */
+  WATERMARK: DurableObjectNamespace;
   /** D1 tenant hot cache binding (#9134 §5, #13100); optional so a
    * deploy without the database provisioned still typechecks and
    * runs the pre-cache path. */
@@ -53,6 +58,10 @@ export interface Env {
    * session, kept only while its class is enabled there, and the admin
    * audit set the comparison report reads. */
   RETAINED?: D1Database;
+  /** Cold-tier archive sink (#9099 §4.2, slice G3): the daily
+   * query-archive files' store, provisioned with the §B backup mesh;
+   * absent until then, in which case no served answer is archived. */
+  ARCHIVE_SINK?: ArchiveSink;
   GATE_TOKEN: string;
   /** Optional secret JSON object mapping stable agent ids to MCP bearer tokens. */
   AGENT_TOKENS?: string;
@@ -65,6 +74,11 @@ export interface Env {
    * blank when the deploy was unstamped, in which case /version
    * answers "unknown". */
   VERSION?: string;
+  /** Cloudflare version metadata for this deploy (G4, #18610),
+   * bound as CF_VERSION_METADATA in wrangler.toml /
+   * cloudflare.config.ts; /version reports its id and tag beside
+   * the stamped commit. Absent on deploys without the binding. */
+  CF_VERSION_METADATA?: { id: string; tag?: string };
   SERVICE_BASE: string;
   SERVICE_TOKEN: string;
   ACCESS_CLIENT_ID: string;
@@ -221,6 +235,28 @@ export default {
       }
       const k = clampK(body.k);
       const { status, payload } = await executeSearch(env, query, k);
+      if (status === 200) {
+        // Query archive (#9099 §4, slice G3) is best effort and covers
+        // every answered search, session or not: it never changes or
+        // fails the answer.
+        try {
+          await recordArchivedAnswer(env.RETAINED, env.ARCHIVE_SINK, {
+            queryId: `q-${crypto.randomUUID()}`,
+            query,
+            parameters: { k, ceiling: CEILING, context: CONTEXT, corpora: [] },
+            versions: {
+              search_build: null,
+              worker: versionAnswer(env).version,
+              embedder: EMBED_MODEL,
+              corpus_watermark: null,
+              registry_digest: null,
+            },
+            result: payload.result,
+          });
+        } catch (error) {
+          console.warn(`query archive not recorded: ${(error as Error).message}`);
+        }
+      }
       if (status === 200 && session !== undefined) {
         // Search history (#9140 slice 3) is best effort: it never changes
         // or fails the answer.

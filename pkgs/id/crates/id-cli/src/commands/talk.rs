@@ -7,10 +7,11 @@
 //! is a new post that supersedes the old one.
 //!
 //! A thread step is one terminal line ([`id_store::thread_text`]). Each subcommand writes its
-//! arguments as that line and parses it with [`parse_command`], so the event it signs passes
-//! the fold's own field checks, and only a member of the group can write one. `accept` is the
+//! arguments as that line and signs it with
+//! [`id_events::local_events::LocalEvents::send_thread_line`], which parses it, so the event it
+//! signs passes the fold's own field checks, and only a member of the group can write one. `accept` is the
 //! note revision that cites the proposal. `threads` prints this node's view of the group
-//! ([`id_events::local_events::LocalEvents::thread_view`]) with [`render_projection`]: a
+//! ([`id_events::local_events::LocalEvents::thread_lines`]): a
 //! proposal still open against a revision that is no longer a head of its note is marked stale.
 //!
 //! # Output
@@ -26,7 +27,6 @@
 //! line=<LINE>`, where `matches_proposal` says whether the revision's bytes are the
 //! proposal's content. `threads` prints the rendered lines, or one JSON array of them.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -39,8 +39,7 @@ use crate::commands::group::hex;
 use id_core::id_shape::{ContentId, Id};
 use id_events::local_events::{LocalEvents, TalkEntry};
 use id_groups::groups::log::hash_from_hex;
-use id_store::chat_anchor::ObjectRef;
-use id_store::thread_text::{ThreadCommand, format_command, parse_command, render_projection};
+use id_store::thread_text::{ThreadCommand, parse_command};
 
 /// Parses a post ID as `--reply-to` and `--supersedes` take it.
 fn post_id(text: &str) -> Result<ContentId> {
@@ -94,7 +93,8 @@ fn word<'a>(text: &'a str, what: &str) -> Result<&'a str> {
     Ok(text)
 }
 
-/// Parses a thread line, signs its event as this node in `group`, and prints the step.
+/// Signs the step `line` names as this node in `group`
+/// ([`LocalEvents::send_thread_line`]), and prints it.
 ///
 /// # Errors
 ///
@@ -108,21 +108,15 @@ fn send_step(
     line: &str,
 ) -> Result<()> {
     let group = hash_from_hex(group)?;
-    let command = parse_command(line)?;
-    let line = format_command(&command)?;
-    let ThreadCommand::Event(event) = command else {
-        bail!("{step} names no thread event");
-    };
-    let kind = event.kind();
-    let id = events.send_thread_event(group, *event)?;
+    let sent = events.send_thread_line(group, line)?;
     print_action(
         json,
         step,
         vec![
             ("group", json!(group.to_hex())),
-            ("kind", json!(kind)),
-            ("event", json!(id.to_hex())),
-            ("line", json!(line)),
+            ("kind", json!(sent.kind)),
+            ("event", json!(sent.event.to_hex())),
+            ("line", json!(sent.line)),
         ],
     );
     Ok(())
@@ -190,42 +184,24 @@ fn accept_step(
 ) -> Result<()> {
     let group = hash_from_hex(group)?;
     let command = parse_command(&format!("accept {}", word(proposal, "proposal")?))?;
-    let line = format_command(&command)?;
     let ThreadCommand::Accept { proposal } = command else {
         bail!("accept names no proposal");
     };
-    let view = events.thread_view(group)?;
-    let record = view
-        .proposals
+    let parents = parents
         .iter()
-        .find(|record| record.id == proposal)
-        .ok_or_else(|| {
-            anyhow!(
-                "no proposal {} in the group's threads that this node can see",
-                proposal.to_hex()
-            )
-        })?;
-    let note = record.proposal.object.object_id;
-    let matches_proposal = record.proposal.content.verify_blob(content).is_ok();
-    let parents = if parents.is_empty() {
-        vec![record.proposal.base]
-    } else {
-        parents
-            .iter()
-            .map(|parent| hash_from_hex(parent))
-            .collect::<Result<Vec<Hash>>>()?
-    };
-    let revision = events.accept_proposal(note, media_type, content, &parents, Some(proposal))?;
+        .map(|parent| hash_from_hex(parent))
+        .collect::<Result<Vec<Hash>>>()?;
+    let accepted = events.accept_thread_proposal(group, proposal, media_type, content, &parents)?;
     print_action(
         json,
         "accept",
         vec![
             ("group", json!(group.to_hex())),
             ("proposal", json!(proposal.to_hex())),
-            ("note", json!(note.to_hex())),
-            ("revision", json!(revision.to_hex())),
-            ("matches_proposal", json!(matches_proposal)),
-            ("line", json!(line)),
+            ("note", json!(accepted.note.to_hex())),
+            ("revision", json!(accepted.revision.to_hex())),
+            ("matches_proposal", json!(accepted.matches_proposal)),
+            ("line", json!(accepted.line)),
         ],
     );
     Ok(())
@@ -238,23 +214,16 @@ fn accept_step(
 ///
 /// Fails if this node is not a member of the group, or the store cannot be read.
 fn threads_step(events: &LocalEvents, json: bool, group: &str) -> Result<()> {
-    let group = hash_from_hex(group)?;
-    let view = events.thread_view(group)?;
-    let heads: BTreeMap<ObjectRef, Vec<Hash>> = events
-        .notes()?
-        .into_iter()
-        .filter_map(|note| {
-            let object = note.object()?;
-            Some((object, note.heads))
-        })
-        .collect();
-    let object_heads = |object: &ObjectRef| heads.get(object).cloned();
-    let text = render_projection(&view, &object_heads);
+    let lines = events.thread_lines(hash_from_hex(group)?)?;
     if json {
-        let lines: Vec<Value> = text.lines().map(|line| json!(line)).collect();
-        println!("{}", Value::Array(lines));
+        println!(
+            "{}",
+            Value::Array(lines.into_iter().map(Value::String).collect())
+        );
     } else {
-        print!("{text}");
+        for line in lines {
+            println!("{line}");
+        }
     }
     Ok(())
 }
