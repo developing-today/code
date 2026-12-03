@@ -230,6 +230,7 @@ var safeMCPX = map[string]struct{}{
 	"MCPX_PRESETS":                              {},
 	"MCPX_PROMPT_CATALOG_BUDGET":                {},
 	"MCPX_PROMPT_MAX_TOKENS":                    {},
+	"MCPX_PROMPT_MODEL":                         {},
 	"MCPX_PROMPT_RUN_TIMEOUT":                   {},
 	"MCPX_PROMPT_SAMPLE":                        {},
 	"MCPX_PROMPT_SAMPLE_TIMEOUT":                {},
