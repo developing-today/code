@@ -315,6 +315,158 @@ impl loadgen::Target<ReplaySession> for ReplayTarget {
     }
 }
 
+/// Build the replay fixture journal for `world_id`: header,
+/// capability issuance, then `events` committed input events. The
+/// fixture-construction shape of `guest_replay` (#1403/#8316),
+/// shared with the cliff-3 long-history workload below.
+fn build_replay_journal(world_id: &str, events: u64) -> Result<Vec<JournalEntry>> {
+    let mut core = WorldCore::new(world_id, WorldLimits::default())?;
+    let (participant, _token) = core.issue_capability(
+        "bench",
+        WorldScopes::GUEST,
+        CapabilityBounds {
+            expires_at: None,
+            uses: None,
+        },
+    )?;
+    let mut journal: Vec<JournalEntry> = vec![JournalEntry::Created {
+        world_id: world_id.to_owned(),
+        version: 1,
+    }];
+    // The Issued entry is constructed from the minted participant's
+    // public fields, exactly as in `guest_replay`'s session setup:
+    // restore validates each committed event against the
+    // participant's guest scopes (JOIN|CHAT|INPUT, #8316).
+    journal.push(JournalEntry::Issued {
+        participant,
+        digest: "0".repeat(64),
+        scopes: WorldScopes::GUEST.bits(),
+        parent: None,
+        expires_at: None,
+        uses: None,
+        used: 0,
+        subject: None,
+        issued_at: None,
+    });
+    for seq in 1..=events {
+        journal.push(JournalEntry::Committed {
+            event: input_event(seq, "replay me"),
+        });
+    }
+    Ok(journal)
+}
+
+/// Cliff 3 of the six-cliff programme (#18847): journal validation
+/// and replay at long history. `guest_replay` measures one restore +
+/// replay at 10⁴ entries; this workload sweeps the chapter's
+/// discriminating sizes (10⁵ / 10⁶ / 10⁷ entries, selected with
+/// `ID_BENCH_REPLAY_ENTRIES`; `--quick` runs 2,000) and splits the
+/// phases the chapter's caveat left merged: fixture construction,
+/// restore (journal validation + fold), and replay (the guest pass
+/// over the restored events) are timed separately.
+///
+/// The checkpoint-position axis is measured as a tail-length sweep:
+/// restore is also timed over journal prefixes whose committed
+/// tails are 1% and 10% of the full history — the tail a checkpoint
+/// cadence leaves behind is what restore pays for, and this fixture
+/// carries no checkpoint entries (the harness cannot construct the
+/// current checkpoint form outside `id-worlds`; see the bench
+/// header's `stress_join` note), so tail length is the honest
+/// measurable axis.
+///
+/// Oracle: the counting guest must see every committed event (the
+/// #1403 guard) and the FNV digest of the restored replay must
+/// equal the digest of the fixture's committed events — the
+/// `hash_equal` pattern of cliff 1's profile line.
+pub fn bench_journal_replay_long(quick: bool) -> Result<()> {
+    let entries: u64 = if quick {
+        2_000
+    } else {
+        mw_env("ID_BENCH_REPLAY_ENTRIES", 1_000_000) as u64
+    };
+
+    // Fixture phase: build the journal ahead of the timed phases,
+    // and digest its committed events as the oracle's reference.
+    let fixture_start = Instant::now();
+    let journal = build_replay_journal("bench-replay-long", entries)?;
+    let fixture_us = fixture_start.elapsed().as_micros();
+    let mut fixture_digest = SUSTAINED_HASH_SEED;
+    for seq in 1..=entries {
+        fixture_digest = sustained_stream_hash(fixture_digest, &input_event(seq, "replay me"));
+    }
+
+    // Tail-length sweep: restore cost against the committed tail
+    // behind a (virtual) checkpoint position.
+    let mut tails: Vec<u64> = vec![entries / 100, entries / 10];
+    tails.retain(|tail| *tail > 0 && *tail < entries);
+    tails.sort_unstable();
+    tails.dedup();
+    for tail in tails {
+        let prefix: Vec<JournalEntry> = journal.iter().take(2 + tail as usize).cloned().collect();
+        let restore_start = Instant::now();
+        let restored = WorldCore::restore("bench-replay-long", WorldLimits::default(), prefix)
+            .map_err(|e| anyhow::anyhow!("restore at tail {tail}: {e:#}"))?;
+        let restore_us = restore_start.elapsed().as_micros();
+        ensure!(
+            restored.replay.len() as u64 == tail,
+            "journal_replay_long: tail {tail} restored {} replay events",
+            restored.replay.len()
+        );
+        println!(
+            "profile journal_replay_long tail_entries={} entries={} restore_us={} restore_us_per_entry={:.3}",
+            tail,
+            entries,
+            restore_us,
+            restore_us as f64 / tail as f64,
+        );
+    }
+
+    // Restore phase at full history (journal cloned ahead of the
+    // timer, so the clone is not attributed to restore).
+    let timed_journal = journal.clone();
+    let restore_start = Instant::now();
+    let restored = WorldCore::restore("bench-replay-long", WorldLimits::default(), timed_journal)
+        .map_err(|e| anyhow::anyhow!("restore: {e:#}"))?;
+    let restore_us = restore_start.elapsed().as_micros();
+
+    // Replay phase: the guest pass over the restored events, with
+    // the digest oracle.
+    let replay_start = Instant::now();
+    let mut guest = CountingProgram::default();
+    let mut replay_digest = SUSTAINED_HASH_SEED;
+    for event in &restored.replay {
+        guest.update(event)?;
+        replay_digest = sustained_stream_hash(replay_digest, event);
+    }
+    let replay_us = replay_start.elapsed().as_micros();
+
+    let hash_equal = replay_digest == fixture_digest;
+    println!(
+        "profile journal_replay_long entries={} fixture_us={} restore_us={} replay_us={} restore_us_per_entry={:.3} replay_us_per_entry={:.3} seen={} requested={} attained={} hash_equal={}",
+        entries,
+        fixture_us,
+        restore_us,
+        replay_us,
+        restore_us as f64 / entries as f64,
+        replay_us as f64 / entries as f64,
+        guest.seen,
+        entries,
+        restored.replay.len(),
+        hash_equal,
+    );
+    ensure!(
+        guest.seen == entries,
+        "journal_replay_long: guest replay saw {} of {} committed events",
+        guest.seen,
+        entries
+    );
+    ensure!(
+        hash_equal,
+        "journal_replay_long: restored replay digest diverged from the fixture digest"
+    );
+    Ok(())
+}
+
 pub fn bench_guest_replay(events: u64, reps: usize) -> Result<Vec<f64>> {
     let mut target = ReplayTarget { events };
     let mut samples = Vec::new();
