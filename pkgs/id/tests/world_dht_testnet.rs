@@ -24,7 +24,7 @@ use id::dht::DhtPolicy;
 use id::world_dht::{WorldAnnouncer, world_infohash};
 use iroh_base::SecretKey;
 use iroh_mainline_endpoint_discovery::AddrIndex;
-use n0_mainline::{Dht, Testnet};
+use n0_mainline_08::{Dht, Testnet};
 
 /// A world announcer on a testnet-bootstrapped Mainline node, with the
 /// address index pointed at a dead local server (see the module docs).

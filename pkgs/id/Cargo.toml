@@ -301,6 +301,10 @@ base64 = "0.23"
 # crate directly for its AddrIndex; the implementation under test is in
 # id-sync behind the same `dht` feature. Dev only.
 iroh-mainline-endpoint-discovery = "0.2"
+# ...and that crate is built on n0-mainline 0.8, so its testnet and Dht come
+# from 0.8 under their own name, beside the 0.7 that tests/dht_testnet.rs
+# needs (#13843).
+n0-mainline-08 = { package = "n0-mainline", version = "0.8" }
 
 # The DHT testnet test needs the `dht` feature (P7.3).
 [[test]]
