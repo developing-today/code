@@ -348,6 +348,21 @@ impl TierCredentials {
     pub fn has(&self, tier: Tier) -> bool {
         self.tokens.contains_key(&tier)
     }
+
+    /// The token source for [`crate::turso::ReplicaTransport::open`]:
+    /// the tier's own read-only token. Secret tier is refused here too,
+    /// even if a secret token is held, so a replica never receives one.
+    pub fn replica_token(&self, tier: Tier) -> Result<String> {
+        if tier == Tier::Secret {
+            return Err(Error::fatal(crate::turso::REPLICA_SECRET_TIER_REFUSED));
+        }
+        self.tokens.get(&tier).cloned().ok_or_else(|| {
+            Error::fatal(format!(
+                "replica: no {tier}-tier credential ({})",
+                tier.token_env()
+            ))
+        })
+    }
 }
 
 /// The production connector: Turso shards over HTTPS with the
