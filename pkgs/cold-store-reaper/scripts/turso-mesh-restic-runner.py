@@ -60,6 +60,7 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -175,21 +176,24 @@ def run(
     work.mkdir(parents=True, exist_ok=True)
     report = {}
     for db in databases:
-        stage = work / db
-        stage.mkdir(parents=True, exist_ok=True)
         try:
-            dump, sqlite = export_one(db, stage, export_cmd)
-            manifest = CLASS_A.build_manifest_from_dump_file(
-                db, str(sqlite), str(dump), exported_at
-            )
-            (stage / "manifest.json").write_text(
-                json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
-            compress_dump(dump, stage / ("%s.sql.zst" % db), compress_cmd)
-            dump.unlink()
-            sqlite.unlink()
-            restic_backup(db, stage, repo, restic_bin, password_env, env)
+            # Each scheduled run gets a private, disposable stage so a
+            # later cycle cannot upload stale artifacts or accumulate
+            # database dumps on the laptop between snapshots.
+            with tempfile.TemporaryDirectory(prefix="%s-" % db, dir=str(work)) as stage_path:
+                stage = Path(stage_path)
+                dump, sqlite = export_one(db, stage, export_cmd)
+                manifest = CLASS_A.build_manifest_from_dump_file(
+                    db, str(sqlite), str(dump), exported_at
+                )
+                (stage / "manifest.json").write_text(
+                    json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8",
+                )
+                compress_dump(dump, stage / ("%s.sql.zst" % db), compress_cmd)
+                dump.unlink()
+                sqlite.unlink()
+                restic_backup(db, stage, repo, restic_bin, password_env, env)
             report[db] = "ok"
             print("turso-mesh-restic: %s: snapshot filed" % db)
         except Exception as exc:  # per-db isolation is the contract

@@ -22,6 +22,7 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "export-turso.sh"
+MESH_EXPORT_ONE = Path(__file__).resolve().parent.parent / "scripts" / "turso-mesh-export-one.sh"
 REPAIR = Path(__file__).resolve().parent.parent / "scripts" / "repair_dump.py"
 
 PLATFORM_TOKEN = "fake-platform-token-SECRET"
@@ -168,9 +169,9 @@ class TestExportTursoArgv(unittest.TestCase):
             **self.env,
             "STUB_DB_LIST": (
                 '{"databases":[{"Name":"db1","Hostname":"db1.example.test"},'
-                '{"Name":"db2","Hostname":"db2.example.test"}]}'
+                '{"Name":"fleet-queue","Hostname":"fleet-queue.example.test"}]}'
             ),
-            "TURSO_EXPORT_ONLY": "db2",
+            "TURSO_EXPORT_ONLY": "fleet-queue",
             "TURSO_EXPORT_SQL_OUT": str(dump_out),
             "TURSO_EXPORT_SQLITE_OUT": str(sqlite_out),
         }
@@ -185,12 +186,63 @@ class TestExportTursoArgv(unittest.TestCase):
 
         with sqlite3.connect(sqlite_out) as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM t").fetchone()[0], 1)
-        # Only db2 reaches the token and dump endpoints.
+        # Only fleet-queue reaches the token and dump endpoints.
         argv_logs = [p.read_text() for p in sorted(self.capture.glob("argv-*.log"))]
         self.assertEqual(len(argv_logs), 3)
-        self.assertTrue(any("/databases/db2/auth/tokens" in line for line in argv_logs[1].splitlines()))
-        self.assertTrue(any("db2.example.test/dump" in line for line in argv_logs[2].splitlines()))
+        self.assertTrue(
+            any("/databases/fleet-queue/auth/tokens" in line for line in argv_logs[1].splitlines())
+        )
+        self.assertTrue(
+            any("fleet-queue.example.test/dump" in line for line in argv_logs[2].splitlines())
+        )
         self.assertFalse((self.capture / "cold-store.log").exists())
+
+    def test_mesh_export_wrapper_routes_one_database_to_runner_outputs(self):
+        root = self.capture.parent
+        dump_out = root / "wrapper.sql"
+        sqlite_out = root / "wrapper.db"
+        env = {
+            **self.env,
+            "STUB_DB_LIST": (
+                '{"databases":[{"Name":"fleet-queue","Hostname":"fleet-queue.example.test"},'
+                '{"Name":"atlas","Hostname":"atlas.example.test"}]}'
+            ),
+        }
+
+        result = subprocess.run(
+            [
+                "bash",
+                str(MESH_EXPORT_ONE),
+                "--db",
+                "fleet-queue",
+                "--dump",
+                str(dump_out),
+                "--sqlite",
+                str(sqlite_out),
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(dump_out.is_file())
+        self.assertTrue(sqlite_out.is_file())
+        self.assertFalse((self.capture / "cold-store.log").exists())
+
+    def test_mesh_export_wrapper_rejects_unknown_arguments_before_network(self):
+        result = subprocess.run(
+            ["bash", str(MESH_EXPORT_ONE), "--unexpected"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unexpected argument: --unexpected", result.stderr)
+        self.assertFalse((self.capture / "count").exists())
 
     def test_incomplete_single_database_output_contract_fails_before_network(self):
         env = {**self.env, "TURSO_EXPORT_ONLY": "db1"}
