@@ -303,6 +303,17 @@ pub enum RegistryStateError {
         /// The core the update named.
         found: CoreKind,
     },
+    /// An update tried to change a namespace's store profile. The
+    /// profile binding is create-time only (#18871): changing engine
+    /// is revoke + re-create, never an update.
+    StoreProfileChange {
+        /// The namespace.
+        namespace: NamespaceId,
+        /// The profile it is bound to.
+        expected: String,
+        /// The profile the update named.
+        found: String,
+    },
     /// A mutation context text is not well formed.
     InvalidContext {
         /// Which field.
@@ -366,6 +377,15 @@ impl fmt::Display for RegistryStateError {
             } => write!(
                 f,
                 "namespace {namespace} is defined on core {expected}; an update cannot move it to {found}"
+            ),
+            Self::StoreProfileChange {
+                namespace,
+                expected,
+                found,
+            } => write!(
+                f,
+                "namespace {namespace} is bound to store profile {expected}; \
+                 an update cannot change it to {found} (revoke and re-create instead)"
             ),
             Self::InvalidContext { field, problem } => {
                 write!(f, "context field {field} {problem}")
@@ -625,6 +645,13 @@ impl RegistryState {
                         namespace: namespace.clone(),
                         expected: existing.core,
                         found: definition.core,
+                    });
+                }
+                if existing.store_profile != definition.store_profile {
+                    return Err(RegistryStateError::StoreProfileChange {
+                        namespace: namespace.clone(),
+                        expected: existing.store_profile.as_str().to_owned(),
+                        found: definition.store_profile.as_str().to_owned(),
                     });
                 }
                 *registry = rebuilt(registry, Some(&definition), None)?;
