@@ -17,3 +17,9 @@ echo "=== non-quiet build ==="
 GITHUB_SHA=probe ./node_modules/.bin/cf build; echo CFBUILD_RC=$?
 echo "--- staged .cloudflare inventory after non-quiet ---"
 find .cloudflare -type f 2>/dev/null | head -n 40
+echo "=== v1 jq gates (the #18906 fix) ==="
+which jq; echo WHICH_JQ_RC=$?
+jq -e '. == {"buildContext":{"isPreview":false}}' .cloudflare/output/v1/config.json > /dev/null; echo GATE1_RC=$?
+jq -e '.name == "pkarr"' .cloudflare/output/v1/workers/default/worker.config.json > /dev/null; echo GATE2_RC=$?
+echo "--- v1 config.json ---"; cat .cloudflare/output/v1/config.json
+echo "--- v1 worker.config.json (head) ---"; head -c 400 .cloudflare/output/v1/workers/default/worker.config.json; echo
