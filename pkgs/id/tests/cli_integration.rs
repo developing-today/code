@@ -3330,8 +3330,14 @@ mod serve_tests {
         let journal =
             fs::read_to_string(server_dir.path().join(".id-worlds/lobby/journal.jsonl")).unwrap();
         assert!(journal.contains("\"entry\":\"checkpoint\""), "{journal}");
+        // Append stamps (#13938) precede each commit after the checkpoint,
+        // so count only the entries that carry world history.
         assert!(
-            journal.lines().count() < 6,
+            journal
+                .lines()
+                .filter(|line| !line.contains("\"entry\":\"append_stamp\""))
+                .count()
+                < 6,
             "history behind the checkpoint is gone:\n{journal}"
         );
         assert!(

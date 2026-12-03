@@ -68,6 +68,7 @@ let
     # package is nixpkgs cloudflared, as in the module.
     pmAggregator = callPackage ../pm-aggregator/package.nix { };
     pmProjector = callPackage ../pm-projector/package.nix { };
+    sigtermWitness = callPackage ../../pkgs/sigterm-witness/package.nix { };
     pmTunnel = cloudflared;
     # Issue #14719, slice 1: the self-hosted iroh relay for the
     # fleet-transport pilot, tunnel mode. nixpkgs carries the binary

@@ -3437,7 +3437,7 @@ mod tests {
         assert_eq!(ack["type"], "module_installed");
         assert_eq!(ack["module_hash"], hash);
 
-        let hash: Hash = hash.parse().unwrap();
+        let hash: iroh_blobs::Hash = hash.parse().unwrap();
         assert!(
             blobs.blobs().has(hash).await.unwrap(),
             "uploaded module is pinned in the blob store"
