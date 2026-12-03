@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-03T18-44-17Z_verification_pool-routing-frontier-8991/` — #19324 slice of #8991: live frontier re-verification after #1352 and #16762 closed — #1334's open frontier is now exactly #1340 (criterion 1 only, wake re-armed on #16904 task 26552) and #1342 (unmoved since 2026-11-29); #16904's incident gate discharged, its broker build/run state and #1340's changed telemetry surface recorded with the evidence table.
+
 - `2026-12-03T13-20-34Z_inventory_mcpx-gateway-server-parity/` — #19163 slice of #8993: checked mcpx gateway-vs-server tool-surface enumeration at main 94741cfc — 12 fixed gateway tools, 98 declared /v1 operations (87 generated tools, 9 covered-by, 1 NoTool, 1 streaming-only), downstream server sets (real-servers subset, examples, GitHub/Atlassian/Datadog login-parity set), and an 11-row diff table where every divergence carries an owner issue (#1990, #8993) or an explicit wontfix.
 
 - `2026-11-30T04-26-27Z_design_mcpx-rust-pilot-definition/` — #13669 mcpx-to-Rust pilot definition packet (lane 2207-I): hot slice recorded (the aggregation/proxy path), a replayable workload (fixed scripted MCP traffic against stub upstreams at 1/10/50 clients), and pre-registered decision thresholds (adopt at >=2x throughput or >=40% p99 gain; reject under 1.25x/15%; one extension only). The benchmark itself is the next slice.
