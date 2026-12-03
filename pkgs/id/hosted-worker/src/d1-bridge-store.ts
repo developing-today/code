@@ -14,13 +14,17 @@
 // (author, seq) order, the order the Durable Object store's pull
 // serves), and fork state: a recorded fork proof keeps both signed
 // headers and freezes the author's chain at the lowest proof, as the
-// Durable Object store does. Deciding which pair is the proof,
-// waiting events, blobs and export stay in `bridge-store.ts`.
+// Durable Object store does. Waiting events are held under the same
+// limits, with their missing dependencies, until each dependency is
+// present. Deciding which pair is the proof, the ingest decision
+// itself, blobs and export stay in `bridge-store.ts`.
 //
 // Oracle: the #15538 acceptance criterion — a D1 adapter appends and
 // reads an event plus chain head through an explicit per-tenant D1
 // binding, using D1's asynchronous binding API, with no Turso
 // credential or broad tenant-path token.
+
+import { DEFAULT_WAITING_LIMITS, type WaitingLimits } from "./bridge-store.ts";
 
 // The small async statement surface this adapter uses. It mirrors
 // the D1 binding API (`prepare`/`bind`/`run`/`all`/`first`), so a
@@ -69,6 +73,20 @@ export interface D1ProofEvent {
   bytes: Uint8Array;
 }
 
+/** An event held until its dependencies are present. */
+export interface D1WaitingEvent extends D1StoredEvent {
+  /** Ids this event still waits for. */
+  deps: string[];
+  /** Parked events wait for a rule outside their dependencies (a
+   * checkpoint predecessor that is present but not yet applied). */
+  parked: boolean;
+  arrivedAt: number;
+  /** Monotonic arrival order within this store. */
+  arrival: number;
+}
+
+export type D1HoldOutcome = "held" | "already" | "full";
+
 /** A bounded page of stored events beyond the caller's frontiers.
  * `more` is true when at least one further event was left out. */
 export interface D1EventPage {
@@ -101,16 +119,35 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS bridge_proof_headers (
      id TEXT PRIMARY KEY, author TEXT NOT NULL, seq INTEGER NOT NULL,
      bytes BLOB NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS bridge_waiting (
+     id TEXT PRIMARY KEY, author TEXT NOT NULL, seq INTEGER NOT NULL,
+     bytes BLOB NOT NULL, arrived_at INTEGER NOT NULL,
+     arrival INTEGER NOT NULL, parked INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_author_seq ON bridge_waiting(author, seq)`,
+  // The missing dependencies are rows, not a JSON list: an id that
+  // becomes present is one DELETE, and "releasable" is a NOT EXISTS.
+  `CREATE TABLE IF NOT EXISTS bridge_waiting_by_dep (
+     dep TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dep, id))`,
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_by_dep_id ON bridge_waiting_by_dep(id)`,
+  `CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)`,
 ];
 
-// The sync set for one author beyond a frontier: stored events plus
-// fork proof headers that are not also stored, keyed once by id.
+// The sync set for one author beyond a frontier: stored events, fork
+// proof headers and waiting events, keyed once by id. Binds
+// (author, from) three times.
 const SYNC_FROM = `
   SELECT seq, id, bytes FROM bridge_events WHERE author = ? AND seq >= ?
   UNION ALL
   SELECT seq, id, bytes FROM bridge_proof_headers
    WHERE author = ? AND seq >= ? AND id NOT IN (SELECT id FROM bridge_events)
+  UNION ALL
+  SELECT seq, id, bytes FROM bridge_waiting
+   WHERE author = ? AND seq >= ?
+     AND id NOT IN (SELECT id FROM bridge_events)
+     AND id NOT IN (SELECT id FROM bridge_proof_headers)
   ORDER BY seq, id`;
+
+const syncBinds = (author: string, from: number) => [author, from, author, from, author, from];
 
 export class D1BridgeStore {
   constructor(private readonly db: D1Binding) {
@@ -151,6 +188,10 @@ export class D1BridgeStore {
       this.db
         .prepare("INSERT OR REPLACE INTO bridge_chains (author, next_seq, head) VALUES (?, ?, ?)")
         .bind(event.author, next.next_seq, next.head),
+      // An applied event is no longer waiting, and is no longer
+      // anyone's missing dependency.
+      ...this.leaveWaiting(event.id),
+      ...this.markPresent(event.id),
     ]);
     return next;
   }
@@ -168,7 +209,7 @@ export class D1BridgeStore {
   async knownAuthors(): Promise<string[]> {
     const { results } = await this.db
       .prepare(
-        "SELECT author FROM bridge_chains UNION SELECT author FROM bridge_events UNION SELECT author FROM bridge_proof_headers ORDER BY author",
+        "SELECT author FROM bridge_chains UNION SELECT author FROM bridge_events UNION SELECT author FROM bridge_proof_headers UNION SELECT author FROM bridge_waiting ORDER BY author",
       )
       .bind()
       .all<{ author: unknown }>();
@@ -201,7 +242,7 @@ export class D1BridgeStore {
       // One row past the page tells us whether more remain.
       const { results } = await this.db
         .prepare(`${SYNC_FROM} LIMIT ?`)
-        .bind(author, Math.max(0, from), author, Math.max(0, from), remaining + 1)
+        .bind(...syncBinds(author, Math.max(0, from)), remaining + 1)
         .all<{ seq: unknown; id: unknown; bytes: unknown }>();
       for (const row of results) {
         if (events.length === maxEvents) return { events, more: true };
@@ -224,7 +265,7 @@ export class D1BridgeStore {
       const from = Math.max(0, positions.get(author) ?? 0);
       const row = await this.db
         .prepare(`${SYNC_FROM} LIMIT 1`)
-        .bind(author, from, author, from)
+        .bind(...syncBinds(author, from))
         .first<{ id: unknown }>();
       if (row !== null) return true;
     }
@@ -262,6 +303,9 @@ export class D1BridgeStore {
       this.db
         .prepare("INSERT OR REPLACE INTO bridge_chains (author, next_seq, head) VALUES (?, ?, ?)")
         .bind(author, next, head),
+      // A proof header is present (native `present`).
+      ...this.markPresent(first.id),
+      ...this.markPresent(second.id),
     ];
     await this.db.batch(statements);
     return { next_seq: next, head };
@@ -296,6 +340,133 @@ export class D1BridgeStore {
       .bind(id, id)
       .first<{ x: unknown }>();
     return row !== null;
+  }
+
+  /** Hold an event until `deps` are present, under the Durable
+   * Object store's waiting limits. Dependencies already present are
+   * dropped here, so a held event waits only for what is missing. */
+  async holdEvent(
+    event: D1StoredEvent,
+    deps: readonly string[],
+    parked: boolean,
+    nowMs: number,
+    limits: WaitingLimits = DEFAULT_WAITING_LIMITS,
+  ): Promise<D1HoldOutcome> {
+    if (!event.author || !event.id || !Number.isSafeInteger(event.seq) || event.seq < 0) {
+      throw new Error("malformed event: author, seq and id are required");
+    }
+    if (!(event.bytes instanceof Uint8Array) || event.bytes.length === 0) {
+      throw new Error("malformed event: bytes are required");
+    }
+    if (!Number.isSafeInteger(nowMs)) throw new Error("nowMs must be an integer");
+    const existing = await this.db
+      .prepare("SELECT 1 AS x FROM bridge_waiting WHERE id = ?")
+      .bind(event.id)
+      .first<{ x: unknown }>();
+    if (existing !== null) return "already";
+    const byAuthor = await this.count("SELECT COUNT(*) AS n FROM bridge_waiting WHERE author = ?", event.author);
+    if (byAuthor >= limits.perAuthor) return "full";
+    if ((await this.count("SELECT COUNT(*) AS n FROM bridge_waiting")) >= limits.total) return "full";
+    const missing: string[] = [];
+    for (const dep of new Set(deps)) {
+      if (dep !== event.id && !(await this.isPresent(dep))) missing.push(dep);
+    }
+    await this.db.batch([
+      this.db
+        .prepare(
+          "INSERT INTO bridge_meta (key, value) VALUES ('arrival', 1) ON CONFLICT(key) DO UPDATE SET value = value + 1",
+        )
+        .bind(),
+      this.db
+        .prepare(
+          "INSERT INTO bridge_waiting (id, author, seq, bytes, arrived_at, arrival, parked) VALUES (?, ?, ?, ?, ?, (SELECT value FROM bridge_meta WHERE key = 'arrival'), ?)",
+        )
+        .bind(event.id, event.author, event.seq, event.bytes, nowMs, parked ? 1 : 0),
+      ...missing.map((dep) =>
+        this.db.prepare("INSERT OR IGNORE INTO bridge_waiting_by_dep (dep, id) VALUES (?, ?)").bind(dep, event.id),
+      ),
+    ]);
+    return "held";
+  }
+
+  /** One held event with the dependencies it still waits for. */
+  async waitingEvent(id: string): Promise<D1WaitingEvent | null> {
+    const row = await this.db
+      .prepare("SELECT author, seq, bytes, arrived_at, arrival, parked FROM bridge_waiting WHERE id = ?")
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (row === null) return null;
+    const { results } = await this.db
+      .prepare("SELECT dep FROM bridge_waiting_by_dep WHERE id = ? ORDER BY dep")
+      .bind(id)
+      .all<{ dep: unknown }>();
+    return {
+      author: String(row.author),
+      seq: Number(row.seq),
+      id,
+      bytes: blobToBytes(row.bytes),
+      deps: results.map((r) => String(r.dep)),
+      parked: Number(row.parked) !== 0,
+      arrivedAt: Number(row.arrived_at),
+      arrival: Number(row.arrival),
+    };
+  }
+
+  /** Held events with no missing dependency and not parked, in
+   * arrival order: the candidates a release pass tries next. */
+  async releasable(): Promise<D1WaitingEvent[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT id FROM bridge_waiting w
+          WHERE w.parked = 0
+            AND NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep d WHERE d.id = w.id)
+          ORDER BY w.arrival`,
+      )
+      .bind()
+      .all<{ id: unknown }>();
+    const out: D1WaitingEvent[] = [];
+    for (const row of results) {
+      const held = await this.waitingEvent(String(row.id));
+      if (held !== null) out.push(held);
+    }
+    return out;
+  }
+
+  /** Stop holding an event (released elsewhere, or refused). */
+  async dropWaiting(id: string): Promise<void> {
+    await this.db.batch(this.leaveWaiting(id));
+  }
+
+  /** Drop every held event that arrived `maxAgeMs` or more before
+   * `nowMs`; returns their ids. */
+  async expireWaiting(nowMs: number, maxAgeMs: number = DEFAULT_WAITING_LIMITS.maxAgeMs): Promise<string[]> {
+    const { results } = await this.db
+      .prepare("SELECT id FROM bridge_waiting WHERE arrived_at + ? <= ? ORDER BY arrival")
+      .bind(maxAgeMs, nowMs)
+      .all<{ id: unknown }>();
+    const ids = results.map((r) => String(r.id));
+    if (ids.length > 0) await this.db.batch(ids.flatMap((id) => this.leaveWaiting(id)));
+    return ids;
+  }
+
+  private leaveWaiting(id: string): D1BoundStatement[] {
+    return [
+      this.db.prepare("DELETE FROM bridge_waiting WHERE id = ?").bind(id),
+      this.db.prepare("DELETE FROM bridge_waiting_by_dep WHERE id = ?").bind(id),
+    ];
+  }
+
+  /** An id became present: it stops being a dependency anywhere. */
+  private markPresent(id: string): D1BoundStatement[] {
+    return [this.db.prepare("DELETE FROM bridge_waiting_by_dep WHERE dep = ?").bind(id)];
+  }
+
+  private async count(query: string, ...values: string[]): Promise<number> {
+    const row = await this.db
+      .prepare(query)
+      .bind(...values)
+      .first<{ n: unknown }>();
+    return row === null ? 0 : Number(row.n);
   }
 
   private async lowestProof(author: string): Promise<{ seq: number } | null> {
