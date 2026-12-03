@@ -11,6 +11,7 @@
 //! This crate depends on `id-core` for [`id_core::json_unique`] only;
 //! the dependency points one way — `id-core` never names this crate.
 
+pub mod abuse_terms;
 pub mod account_quota;
 pub mod agent_delegation;
 pub mod agent_majority;
@@ -22,6 +23,7 @@ pub mod cap_diff;
 pub mod cap_notice;
 pub mod ceiling_audit;
 pub mod composition_purity;
+pub mod creation_cap;
 pub mod declaration;
 pub mod governance;
 pub mod http_fetch_url;
@@ -38,6 +40,7 @@ pub mod platform_declaration;
 pub mod portal;
 pub mod preflight;
 pub mod query_cap;
+pub mod query_ceiling;
 pub mod role_config;
 pub mod shared_review;
 pub mod surface_host;

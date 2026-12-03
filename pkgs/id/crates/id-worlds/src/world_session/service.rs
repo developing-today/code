@@ -375,6 +375,7 @@ impl WorldService {
                 true,
                 Some(provenance),
                 None,
+                None,
             )
             .await
             .map_err(|error| format!("install failed: {error:?}"))?;
@@ -566,6 +567,7 @@ impl WorldService {
             false,
             None,
             signature,
+            None,
         )
         .await
     }
@@ -598,6 +600,9 @@ impl WorldService {
         let signature = bundle.module_signature();
         let provenance = crate::world::ModuleProvenance::Bundle(bundle.provenance());
         let hash = bundle.manifest().content_hash.clone();
+        // The bundle's signed `http.fetch` declaration (#18746) takes
+        // effect with the install and is journaled (#18887).
+        let http_fetch_sources = Some(bundle.manifest().http_fetch_sources.clone());
         let permit = self
             .try_reserve_module_upload()
             .map_err(BundleInstallError::Install)?;
@@ -610,6 +615,7 @@ impl WorldService {
             false,
             Some(provenance),
             Some(&signature),
+            http_fetch_sources,
         )
         .await
         .map_err(BundleInstallError::Install)
@@ -626,6 +632,7 @@ impl WorldService {
         compiled_from_source: bool,
         provenance: Option<crate::world::ModuleProvenance>,
         signature: Option<&ModuleSignature>,
+        http_fetch_sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
     ) -> Result<(String, u64), InstallError> {
         let _profile_operation = self.profile_operation.lock().await;
         self.authorize_admin(supplied_admin)
@@ -798,6 +805,18 @@ impl WorldService {
         ) {
             return Err(InstallError::Unavailable);
         }
+        // The installed program's declared `http.fetch` source set
+        // (#18746) replaces the previous program's, and is journaled
+        // when it changes (#18887): a bundle's signed declaration, or
+        // none for any other module. Until this lands, a fetch is still
+        // bounded by the operator allowlist.
+        self.world
+            .set_http_fetch_sources(http_fetch_sources)
+            .await
+            .map_err(|error| {
+                tracing::error!("recording the declared http fetch sources failed: {error:#}");
+                InstallError::Unavailable
+            })?;
         *self.module_pin.lock().await = pin;
         *self.module_hash.write().await = Some(module_hash.clone());
         *self.module_provenance.write().await = Some(provenance);
@@ -936,6 +955,16 @@ impl WorldService {
         ) {
             return Err(InstallError::Unavailable);
         }
+        // A builder install is never a bundle, so it declares no
+        // `http.fetch` sources and clears the previous program's
+        // declaration (#18887); an unchanged `None` journals nothing.
+        self.world
+            .set_http_fetch_sources(None)
+            .await
+            .map_err(|error| {
+                tracing::error!("clearing the declared http fetch sources failed: {error:#}");
+                InstallError::Unavailable
+            })?;
         *self.module_pin.lock().await = Some(pin);
         *self.module_hash.write().await = Some(module_hash.clone());
         *self.module_provenance.write().await =
