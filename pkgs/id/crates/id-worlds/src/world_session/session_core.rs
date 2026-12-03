@@ -7,6 +7,28 @@
 
 use super::*;
 
+use crate::multi_transport::{CarrierKind, JoinTierDecision};
+
+/// The read-only allowance outcome of the carrier tier decision for
+/// one join (#18665): `Full` joins pass `None`; `ReadOnly` joins pass
+/// the `(carrier, required)` pair the frame gate names in refusals;
+/// `Refused` sends the named downgrade error and ends the session
+/// before it starts.
+async fn carrier_gate<I: SessionIo>(
+    service: &WorldService,
+    io: &mut I,
+    carrier: CarrierKind,
+) -> Option<Option<(CarrierKind, CarrierKind)>> {
+    match service.carrier_join_policy().decide(carrier) {
+        JoinTierDecision::Full => Some(None),
+        JoinTierDecision::ReadOnly { carrier, required } => Some(Some((carrier, required))),
+        JoinTierDecision::Refused(error) => {
+            let _ = send_error(service.frame_meter(), io, &error.to_string()).await;
+            None
+        }
+    }
+}
+
 /// Serve one session against its resolved world, starting from its first frame.
 pub(crate) async fn run_world_session<I: SessionIo>(
     service: &WorldService,
@@ -15,6 +37,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
     world_name: &str,
     documents_store: Option<Store>,
     caller_account: Option<String>,
+    carrier: CarrierKind,
 ) {
     match frame {
         ClientFrame::Join {
@@ -31,6 +54,9 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 let _ = send_error(service.frame_meter(), io, "invalid join capability").await;
                 return;
             }
+            let Some(read_only_carrier) = carrier_gate(service, io, carrier).await else {
+                return;
+            };
             joined(
                 service,
                 io,
@@ -45,6 +71,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 device_input,
                 documents_store,
                 caller_account,
+                read_only_carrier,
             )
             .await;
         }
@@ -125,6 +152,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 world_name,
                 documents_store,
                 caller_account,
+                carrier,
             )
             .await;
         }
@@ -546,6 +574,7 @@ async fn query_session<I: SessionIo>(
     world_name: &str,
     documents_store: Option<Store>,
     caller_account: Option<String>,
+    carrier: CarrierKind,
 ) {
     let mut next = Some(first);
     loop {
@@ -589,6 +618,9 @@ async fn query_session<I: SessionIo>(
                     let _ = send_error(service.frame_meter(), io, "invalid join capability").await;
                     return;
                 }
+                let Some(read_only_carrier) = carrier_gate(service, io, carrier).await else {
+                    return;
+                };
                 joined(
                     service,
                     io,
@@ -603,6 +635,7 @@ async fn query_session<I: SessionIo>(
                     device_input,
                     documents_store.clone(),
                     caller_account.clone(),
+                    read_only_carrier,
                 )
                 .await;
                 return;

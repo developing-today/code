@@ -119,6 +119,14 @@ pub struct SessionConfig {
     /// receives the store directly; D1-040 decision 7). Falls back to
     /// the world service's own blob store when `None`.
     pub documents_store: Option<Store>,
+    /// The carrier this session arrives on, named by the transport
+    /// (#18665): the world's declared
+    /// [`CarrierJoinPolicy`](crate::multi_transport::CarrierJoinPolicy)
+    /// is enforced against its security tier at join. Defaults to
+    /// `IrohQuic`, the primary carrier; the WebSocket/HTTPS transports
+    /// pass `Https`, SSH passes `Ssh`, and a session run by a protocol
+    /// listener names its own carrier.
+    pub carrier: crate::multi_transport::CarrierKind,
 }
 
 impl Default for SessionConfig {
@@ -127,6 +135,7 @@ impl Default for SessionConfig {
             join_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_mins(10),
             documents_store: None,
+            carrier: crate::multi_transport::CarrierKind::IrohQuic,
         }
     }
 }
@@ -989,6 +998,10 @@ pub struct WorldService {
     /// The world's host metrics registry (F11.7), shared with the actor:
     /// the session layer records the frame bytes it sends into it.
     pub(crate) metrics: WorldMetrics,
+    /// The world's declared carrier join policy (#18665): the minimum
+    /// carrier tier for full joins, and whether joins below it may
+    /// come in read-only. Default declares no minimum.
+    pub(crate) carrier_join_policy: crate::multi_transport::CarrierJoinPolicy,
     /// Monotonic, process-local IDs for live connections to this service.
     pub(crate) next_session_id: Arc<AtomicU64>,
     /// Bounded retained screens a reconnecting client may resume from, keyed

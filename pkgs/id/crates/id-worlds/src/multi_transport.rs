@@ -147,6 +147,62 @@ impl AsymmetricRoutePolicy {
     }
 }
 
+/// A world's declared join policy over carrier security tiers
+/// (#18621, slice #18665): the minimum carrier a full (mutating) join
+/// must arrive on, and whether a join below that minimum may still
+/// come in read-only. The default — no minimum — is every world's
+/// behavior before the declaration existed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CarrierJoinPolicy {
+    /// Minimum carrier for a full join; `None` declares no minimum.
+    pub min_carrier: Option<CarrierKind>,
+    /// A join below `min_carrier` joins read-only instead of being
+    /// refused: snapshot, views, presence and query frames proceed;
+    /// mutating frames are refused with a named reason.
+    pub allow_read_only_below_min: bool,
+}
+
+/// What a join arriving on a given carrier gets under a
+/// [`CarrierJoinPolicy`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JoinTierDecision {
+    /// The carrier meets the declared minimum (or none is declared).
+    Full,
+    /// The carrier is below the minimum but the world allows the
+    /// join read-only.
+    ReadOnly {
+        /// The carrier the join arrived on.
+        carrier: CarrierKind,
+        /// The world's declared minimum carrier.
+        required: CarrierKind,
+    },
+    /// The carrier is below the minimum and no read-only allowance
+    /// applies; the error names both tiers.
+    Refused(TransportError),
+}
+
+impl CarrierJoinPolicy {
+    /// Decide what a join on `carrier` gets under this policy.
+    #[must_use]
+    pub fn decide(&self, carrier: CarrierKind) -> JoinTierDecision {
+        let Some(required) = self.min_carrier else {
+            return JoinTierDecision::Full;
+        };
+        if carrier.security_tier() >= required.security_tier() {
+            return JoinTierDecision::Full;
+        }
+        if self.allow_read_only_below_min {
+            return JoinTierDecision::ReadOnly { carrier, required };
+        }
+        JoinTierDecision::Refused(TransportError::CarrierDowngrade {
+            required,
+            required_tier: required.security_tier(),
+            proposed: carrier,
+            proposed_tier: carrier.security_tier(),
+        })
+    }
+}
+
 /// One store-and-forward envelope verified at receipt time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreAndForwardEnvelope {
@@ -275,5 +331,41 @@ mod tests {
             verify_store_and_forward_receipt(&env, &policy, &revoked),
             Err(TransportError::CapabilityRevoked(_))
         ));
+    }
+
+    #[test]
+    fn join_policy_decides_full_read_only_and_refused() {
+        // No declaration: every carrier joins fully (legacy behavior).
+        let open = CarrierJoinPolicy::default();
+        assert_eq!(open.decide(CarrierKind::Gopher), JoinTierDecision::Full);
+        assert_eq!(open.decide(CarrierKind::IrohQuic), JoinTierDecision::Full);
+
+        // Declared minimum, no allowance: at/above joins, below is
+        // refused with the downgrade naming both tiers.
+        let strict = CarrierJoinPolicy {
+            min_carrier: Some(CarrierKind::Https),
+            allow_read_only_below_min: false,
+        };
+        assert_eq!(strict.decide(CarrierKind::Https), JoinTierDecision::Full);
+        assert_eq!(strict.decide(CarrierKind::Ssh), JoinTierDecision::Full);
+        let JoinTierDecision::Refused(error) = strict.decide(CarrierKind::Telnet) else {
+            panic!("telnet is below the https minimum");
+        };
+        let named = error.to_string();
+        assert!(named.contains("Telnet") && named.contains("Https"), "{named}");
+
+        // With the allowance the same join comes in read-only instead.
+        let lenient = CarrierJoinPolicy {
+            allow_read_only_below_min: true,
+            ..strict
+        };
+        assert_eq!(
+            lenient.decide(CarrierKind::Telnet),
+            JoinTierDecision::ReadOnly {
+                carrier: CarrierKind::Telnet,
+                required: CarrierKind::Https,
+            }
+        );
+        assert_eq!(lenient.decide(CarrierKind::Https), JoinTierDecision::Full);
     }
 }

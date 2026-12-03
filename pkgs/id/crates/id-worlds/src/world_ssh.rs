@@ -530,6 +530,7 @@ impl Handler for SshClient {
         tokio::spawn(async move {
             let config = SessionConfig {
                 documents_store: Some(documents_store),
+                carrier: crate::multi_transport::CarrierKind::Ssh,
                 ..SessionConfig::default()
             };
             run_session_with(&hub, &mut io, config).await;
@@ -737,6 +738,7 @@ impl Handler for SshClient {
         tokio::spawn(async move {
             let config = SessionConfig {
                 documents_store: Some(io.blobs.clone()),
+                carrier: crate::multi_transport::CarrierKind::Ssh,
                 ..SessionConfig::default()
             };
             io.enter_display().await;

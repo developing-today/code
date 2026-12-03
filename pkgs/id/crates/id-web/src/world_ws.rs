@@ -24,7 +24,18 @@ use id_directory::directory::Refusal;
 use id_directory::directory_auth::{Caller, Signed};
 use id_directory::directory_view::DirectoryAction;
 use id_worlds::world_hub::{ResolveError, WorldHub};
-use id_worlds::world_session::{Inbound, InviteError, MAX_FRAME_BYTES, SessionIo, run_session};
+use id_worlds::world_session::{
+    Inbound, InviteError, MAX_FRAME_BYTES, SessionConfig, SessionIo, run_session_with,
+};
+
+/// The carrier every web bridge session arrives on (#18665): the
+/// WebSocket bridge and the HTTPS fallback are both TLS carriers.
+fn web_session_config() -> SessionConfig {
+    SessionConfig {
+        carrier: id_worlds::multi_transport::CarrierKind::Https,
+        ..SessionConfig::default()
+    }
+}
 
 use super::wss_https::{MAX_WS_MESSAGE_BYTES, WSS_SUBPROTOCOL, decode_carrier_message};
 
@@ -698,7 +709,7 @@ async fn handler(State(state): State<WorldWebState>, ws: WebSocketUpgrade) -> Re
                 receiver,
                 pending: std::collections::VecDeque::new(),
             };
-            run_session(&hub, &mut io).await;
+            run_session_with(&hub, &mut io, web_session_config()).await;
         })
 }
 
@@ -765,7 +776,7 @@ async fn https_session_post_handler(
         inbound: inbound_rx,
         outbound: outbound_tx,
     };
-    run_session(&hub, &mut io).await;
+    run_session_with(&hub, &mut io, web_session_config()).await;
     drop(io);
     let mut frames = Vec::new();
     while let Ok(frame) = outbound_rx.try_recv() {

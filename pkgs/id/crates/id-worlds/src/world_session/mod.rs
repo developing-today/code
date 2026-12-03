@@ -517,6 +517,7 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         lease.name(),
         config.documents_store.clone(),
         caller_account,
+        config.carrier,
     )
     .await;
 }
@@ -931,6 +932,10 @@ async fn joined<I: SessionIo>(
     device_input: Option<serde_json::Value>,
     documents_store: Option<Store>,
     caller_account: Option<String>,
+    read_only_carrier: Option<(
+        crate::multi_transport::CarrierKind,
+        crate::multi_transport::CarrierKind,
+    )>,
 ) {
     let world = service.world();
     let session_id = service.next_session_id();
@@ -1115,6 +1120,7 @@ async fn joined<I: SessionIo>(
                         world_name,
                         documents_store.as_ref(),
                         caller_account.as_deref(),
+                        read_only_carrier,
                     ).await {
                         break;
                     }
@@ -1336,6 +1342,64 @@ fn semantic_event_change(
 }
 
 /// Handle one frame from a joined participant. Returns `false` to end the session.
+/// Whether a client frame mutates world state or exercises
+/// authority (#18665 read-only carrier gate). The read-only set is
+/// the query/presentation surface — reads, metrics, records,
+/// documents, downloads, viewport and subscription frames; every
+/// other frame (chat, input, installs, admin and policy changes,
+/// delegation, revocation, provider answers) mutates. New frame
+/// kinds default to mutating by landing in the second list's
+/// catch-all arm when this match is extended.
+fn frame_is_mutating(frame: &ClientFrame) -> bool {
+    match frame {
+        ClientFrame::Info { .. }
+        | ClientFrame::Metrics { .. }
+        | ClientFrame::Records { .. }
+        | ClientFrame::RecordsTicket { .. }
+        | ClientFrame::Documents { .. }
+        | ClientFrame::Document { .. }
+        | ClientFrame::DownloadModule { .. }
+        | ClientFrame::WorldState { .. }
+        | ClientFrame::ExecutionProfileInfo { .. }
+        | ClientFrame::PresentationPolicyInfo { .. }
+        | ClientFrame::Caps { .. }
+        | ClientFrame::Resize { .. }
+        | ClientFrame::Hover { .. }
+        | ClientFrame::ScreenSubscribe { .. } => false,
+        ClientFrame::Join { .. }
+        | ClientFrame::Invite { .. }
+        | ClientFrame::Directory { .. }
+        | ClientFrame::ListWorlds { .. }
+        | ClientFrame::CreateWorld { .. }
+        | ClientFrame::SetIsolation { .. }
+        | ClientFrame::SetCrossWorldWrite { .. }
+        | ClientFrame::ForceCrossWorldWrite { .. }
+        | ClientFrame::SetFileScope { .. }
+        | ClientFrame::Compile { .. }
+        | ClientFrame::UpdateCaps { .. }
+        | ClientFrame::SetCapsCeiling { .. }
+        | ClientFrame::SetSchedule { .. }
+        | ClientFrame::CancelSchedule { .. }
+        | ClientFrame::SetExecutionProfile { .. }
+        | ClientFrame::SetPresentationPolicy { .. }
+        | ClientFrame::Chat { .. }
+        | ClientFrame::FormResult { .. }
+        | ClientFrame::Attenuate { .. }
+        | ClientFrame::DelegateToFriend { .. }
+        | ClientFrame::Input { .. }
+        | ClientFrame::Paste { .. }
+        | ClientFrame::Pointer { .. }
+        | ClientFrame::InstallBegin { .. }
+        | ClientFrame::InstallChunk { .. }
+        | ClientFrame::InstallEnd
+        | ClientFrame::Revoke { .. }
+        | ClientFrame::ProviderOffer { .. }
+        | ClientFrame::ProviderReply { .. }
+        | ClientFrame::DownloadModuleAdmin { .. }
+        | ClientFrame::EventHistoryAdmin { .. } => true,
+    }
+}
+
 async fn handle_client_frame<I: SessionIo>(
     service: &WorldService,
     io: &mut I,
@@ -1351,6 +1415,10 @@ async fn handle_client_frame<I: SessionIo>(
     world_name: &str,
     documents_store: Option<&Store>,
     caller_account: Option<&str>,
+    read_only_carrier: Option<(
+        crate::multi_transport::CarrierKind,
+        crate::multi_transport::CarrierKind,
+    )>,
 ) -> bool {
     let world = service.world();
     let Ok(value) = parse_json_without_duplicate_keys(text) else {
@@ -1362,6 +1430,25 @@ async fn handle_client_frame<I: SessionIo>(
     let Ok(frame) = serde_json::from_value::<ClientFrame>(value) else {
         return send_error(service.frame_meter(), io, "invalid world frame").await;
     };
+    // Read-only carrier gate (#18665): a session that joined below
+    // the world's declared carrier minimum under the read-only
+    // allowance may look, but every mutating frame is refused with
+    // the named reason and the session stays up.
+    if let Some((carrier, required)) = read_only_carrier {
+        if frame_is_mutating(&frame) {
+            return send_error(
+                service.frame_meter(),
+                io,
+                &format!(
+                    "session is read-only: carrier {carrier:?} (tier {}) is below this world's \
+                     minimum carrier {required:?} (tier {}); mutating frames are refused",
+                    carrier.security_tier(),
+                    required.security_tier()
+                ),
+            )
+            .await;
+        }
+    }
     // Stale-decision gate (contract revision 11, #6300 section 4.3): an
     // agent input frame carrying `screen_revision` is applied only while
     // that revision is still this session's current screen revision. A

@@ -169,7 +169,27 @@ impl WorldService {
             profile_operation: Arc::new(Mutex::new(())),
             next_session_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             resume_baselines: Arc::new(Mutex::new(super::resume::BaselineCache::default())),
+            carrier_join_policy: crate::multi_transport::CarrierJoinPolicy::default(),
         }
+    }
+
+    /// Declare this world's carrier join policy (#18665): the minimum
+    /// carrier security tier for full joins, and whether joins below
+    /// it may come in read-only. Worlds that never declare one accept
+    /// joins on every carrier, as before.
+    #[must_use]
+    pub const fn with_carrier_join_policy(
+        mut self,
+        policy: crate::multi_transport::CarrierJoinPolicy,
+    ) -> Self {
+        self.carrier_join_policy = policy;
+        self
+    }
+
+    /// This world's declared carrier join policy.
+    #[must_use]
+    pub const fn carrier_join_policy(&self) -> crate::multi_transport::CarrierJoinPolicy {
+        self.carrier_join_policy
     }
 
     /// The world's host metrics registry (F11.7), for metering the

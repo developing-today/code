@@ -1802,6 +1802,7 @@ mod tests {
                 join_timeout: Duration::from_millis(50),
                 idle_timeout: Duration::from_mins(10),
                 documents_store: None,
+                carrier: crate::multi_transport::CarrierKind::IrohQuic,
             },
         );
         let frame = peer.next().await.unwrap();
@@ -1822,6 +1823,7 @@ mod tests {
             join_timeout: Duration::from_secs(1),
             idle_timeout: Duration::from_mins(10),
             documents_store: None,
+            carrier: crate::multi_transport::CarrierKind::IrohQuic,
         };
 
         tokio::time::timeout(
@@ -1851,6 +1853,7 @@ mod tests {
             join_timeout: Duration::from_secs(5),
             idle_timeout: Duration::from_millis(500),
             documents_store: None,
+            carrier: crate::multi_transport::CarrierKind::IrohQuic,
         };
         let mut silent = Peer::connect_hub(hub.clone(), config);
         silent
@@ -1911,6 +1914,7 @@ mod tests {
             join_timeout: Duration::from_secs(5),
             idle_timeout: Duration::from_millis(150),
             documents_store: None,
+            carrier: crate::multi_transport::CarrierKind::IrohQuic,
         };
         let mut peer = Peer::connect_hub(hub, config);
         peer.say(serde_json::json!({"type":"join","capability": capability,"world":"arena"}))
@@ -3908,6 +3912,102 @@ mod tests {
             .await;
         assert_eq!(peer.next().await.unwrap()["type"], "snapshot");
         peer
+    }
+
+    /// A world whose service declares a carrier join policy (#18665),
+    /// plus a guest capability for it.
+    async fn carrier_policy_service(
+        policy: crate::multi_transport::CarrierJoinPolicy,
+    ) -> (WorldService, JoinCapability) {
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let service = WorldService::new(world, None).with_carrier_join_policy(policy);
+        (service, capability)
+    }
+
+    fn carrier_config(carrier: crate::multi_transport::CarrierKind) -> SessionConfig {
+        SessionConfig {
+            carrier,
+            ..SessionConfig::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn join_below_the_declared_carrier_minimum_is_refused_with_the_named_reason() {
+        use crate::multi_transport::CarrierKind;
+        let (service, capability) = carrier_policy_service(crate::multi_transport::CarrierJoinPolicy {
+            min_carrier: Some(CarrierKind::Https),
+            allow_read_only_below_min: false,
+        })
+        .await;
+        let mut peer = Peer::connect(service, carrier_config(CarrierKind::Telnet));
+        peer.say(serde_json::json!({"type": "join", "capability": capability.expose()}))
+            .await;
+        let refusal = peer.next().await.unwrap();
+        assert_eq!(refusal["type"], "error", "{refusal}");
+        let message = refusal["message"].as_str().unwrap();
+        assert!(
+            message.contains("carrier downgrade refused")
+                && message.contains("Telnet")
+                && message.contains("Https"),
+            "the refusal names the downgrade and both tiers: {message}"
+        );
+        assert!(peer.next().await.is_none(), "a refused join ends the session");
+    }
+
+    #[tokio::test]
+    async fn join_below_the_minimum_with_the_allowance_is_read_only() {
+        use crate::multi_transport::CarrierKind;
+        let (service, capability) = carrier_policy_service(crate::multi_transport::CarrierJoinPolicy {
+            min_carrier: Some(CarrierKind::Https),
+            allow_read_only_below_min: true,
+        })
+        .await;
+        let mut peer = Peer::connect(service, carrier_config(CarrierKind::Telnet));
+        peer.say(serde_json::json!({"type": "join", "capability": capability.expose()}))
+            .await;
+        assert_eq!(peer.next().await.unwrap()["type"], "snapshot");
+
+        // A mutating frame is refused with the named read-only reason.
+        peer.say(serde_json::json!({"type": "chat", "text": "hello"}))
+            .await;
+        let refusal = next_error_before(&mut peer, "event").await;
+        let message = refusal["message"].as_str().unwrap();
+        assert!(
+            message.contains("read-only")
+                && message.contains("Telnet")
+                && message.contains("Https"),
+            "the refusal names the read-only carrier gate: {message}"
+        );
+
+        // The session stays up: a second mutating frame meets the same
+        // gate (not a hang-up), and a carrier at the minimum joins
+        // fully and can chat.
+        peer.say(serde_json::json!({"type": "chat", "text": "again"}))
+            .await;
+        let second = next_error_before(&mut peer, "event").await;
+        assert!(
+            second["message"].as_str().unwrap().contains("read-only"),
+            "{second}"
+        );
+    }
+
+    #[tokio::test]
+    async fn join_at_the_declared_carrier_minimum_is_full() {
+        use crate::multi_transport::CarrierKind;
+        let (service, capability) = carrier_policy_service(crate::multi_transport::CarrierJoinPolicy {
+            min_carrier: Some(CarrierKind::Https),
+            allow_read_only_below_min: false,
+        })
+        .await;
+        let mut peer = Peer::connect(service, carrier_config(CarrierKind::Https));
+        peer.say(serde_json::json!({"type": "join", "capability": capability.expose()}))
+            .await;
+        assert_eq!(peer.next().await.unwrap()["type"], "snapshot");
+        peer.say(serde_json::json!({"type": "chat", "text": "full join"}))
+            .await;
+        let event = next_of_type(&mut peer, "event").await;
+        assert!(event.to_string().contains("full join"), "{event}");
     }
 
     /// Read until a frame of `wanted` type arrives (broadcasts and view

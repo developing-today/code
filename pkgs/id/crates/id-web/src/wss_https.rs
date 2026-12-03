@@ -294,7 +294,15 @@ pub async fn https_post_handler(
         inbound: inbound_rx,
         outbound: outbound_tx,
     };
-    id_worlds::world_session::run_session(&hub, &mut io).await;
+    id_worlds::world_session::run_session_with(
+        &hub,
+        &mut io,
+        id_worlds::world_session::SessionConfig {
+            carrier: id_worlds::multi_transport::CarrierKind::Https,
+            ..id_worlds::world_session::SessionConfig::default()
+        },
+    )
+    .await;
     drop(io);
     let mut frames = Vec::new();
     while let Ok(frame) = outbound_rx.try_recv() {
