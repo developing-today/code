@@ -255,6 +255,12 @@ pub fn partition_docs(universe: &[String], shards: usize) -> Vec<Vec<String>> {
 }
 
 /// SHA-256 hex digest of one shard's manifest: the shard's doc
+/// Lowercase hex for a SHA-256 digest (the digest array itself does
+/// not implement `LowerHex`).
+fn hex_of_digest(digest: &[u8]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// ids, sorted, one per line.
 #[must_use]
 pub fn shard_manifest_digest(shard_docs: &[String]) -> String {
@@ -265,7 +271,7 @@ pub fn shard_manifest_digest(shard_docs: &[String]) -> String {
         hasher.update(doc.as_bytes());
         hasher.update(b"\n");
     }
-    format!("{:x}", hasher.finalize())
+    hex_of_digest(&hasher.finalize())
 }
 
 /// The §4.1 corpus digest for a partitioning: SHA-256 over the
@@ -283,7 +289,7 @@ pub fn corpus_digest(partition: &[Vec<String>]) -> String {
         hasher.update(line.as_bytes());
         hasher.update(b"\n");
     }
-    format!("{:x}", hasher.finalize())
+    hex_of_digest(&hasher.finalize())
 }
 
 /// One arm's row in the §4.3 table.
