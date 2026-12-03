@@ -60,7 +60,11 @@ describe("validateConsoleCandidateBatch", () => {
       { candidates: [candidate({ body: "x".repeat(1001) })] },
       { candidates: [candidate()], cleared: [candidate().objectRef] },
       { cleared: ["unit:x"] },
-      { candidates: Array.from({ length: CONSOLE_CANDIDATE_MAX_BATCH + 1 }, (_, i) => candidate({ objectRef: `console:trouble:unit:u${i}` })) },
+      {
+        candidates: Array.from({ length: CONSOLE_CANDIDATE_MAX_BATCH + 1 }, (_, i) =>
+          candidate({ objectRef: `console:trouble:unit:u${i}` }),
+        ),
+      },
     ];
     for (const body of bad) expect(validateConsoleCandidateBatch(body).ok).toBe(false);
   });
@@ -74,7 +78,10 @@ describe("ConsoleCandidateStore", () => {
       expect(file).toBe(join(dir, "console-candidates.json"));
       const store = new ConsoleCandidateStore(file);
       const failed = candidate() as never;
-      const token = candidate({ objectRef: "console:trouble:token:turso.x", stateFingerprint: "soon:2026-12-10" }) as never;
+      const token = candidate({
+        objectRef: "console:trouble:token:turso.x",
+        stateFingerprint: "soon:2026-12-10",
+      }) as never;
       expect(await store.apply({ candidates: [failed, token], cleared: [] }, T0)).toEqual({ active: 2 });
       // A new state for the same thing replaces the old one.
       const mending = candidate({ stateFingerprint: "working-again", breakthrough: false }) as never;
@@ -83,8 +90,13 @@ describe("ConsoleCandidateStore", () => {
         "console:trouble:token:turso.x|soon:2026-12-10",
         "console:trouble:unit:pm-aggregator.service|working-again",
       ]);
-      await store.apply({ candidates: [], cleared: ["console:trouble:token:turso.x", "console:trouble:worker:none"] }, T0 + 3_000);
-      expect((await store.current(T0 + 4_000)).map((c) => c.objectRef)).toEqual(["console:trouble:unit:pm-aggregator.service"]);
+      await store.apply(
+        { candidates: [], cleared: ["console:trouble:token:turso.x", "console:trouble:worker:none"] },
+        T0 + 3_000,
+      );
+      expect((await store.current(T0 + 4_000)).map((c) => c.objectRef)).toEqual([
+        "console:trouble:unit:pm-aggregator.service",
+      ]);
       // A row the console never clears ages out.
       expect(await store.current(T0 + 1_000 + CONSOLE_CANDIDATE_RETENTION_MS)).toEqual([]);
       // A fresh store over the same file sees what was written.
@@ -148,14 +160,18 @@ test("the intake route takes a batch only behind the alerts-intake bearer", asyn
     expect((await send(batch))?.status).toBe(401);
     expect((await send(batch, "Bearer wrong"))?.status).toBe(401);
     expect((await send(batch, "Bearer test-only-intake-token", "GET"))?.status).toBe(405);
-    expect((await send({ candidates: [candidate({ class: "needs-user" })] }, "Bearer test-only-intake-token"))?.status).toBe(400);
+    expect(
+      (await send({ candidates: [candidate({ class: "needs-user" })] }, "Bearer test-only-intake-token"))?.status,
+    ).toBe(400);
     const ok = await send(batch, "Bearer test-only-intake-token");
     expect(ok?.status).toBe(200);
     expect(await ok?.json()).toMatchObject({ accepted: 1, cleared: 0 });
     const stood = await new ConsoleCandidateStore(consoleCandidatesFile(cfg.notificationsFile)).current();
     expect(stood.some((c) => c.objectRef === `console:trouble:unit:route-${T0}`)).toBe(true);
     // Leave the shared store as it was.
-    expect((await send({ cleared: [`console:trouble:unit:route-${T0}`] }, "Bearer test-only-intake-token"))?.status).toBe(200);
+    expect(
+      (await send({ cleared: [`console:trouble:unit:route-${T0}`] }, "Bearer test-only-intake-token"))?.status,
+    ).toBe(200);
   } finally {
     for (const [key, env] of [
       ["PM_AGG_DEV", saved.dev],

@@ -59,7 +59,8 @@ const SEARCH_TOOL = {
       realtime: {
         type: "boolean",
         default: false,
-        description: "Serve only a fresh cache entry; a stale (or unproven-fresh) entry is never served — the search runs and refreshes it.",
+        description:
+          "Serve only a fresh cache entry; a stale (or unproven-fresh) entry is never served — the search runs and refreshes it.",
       },
     },
     required: ["query"],

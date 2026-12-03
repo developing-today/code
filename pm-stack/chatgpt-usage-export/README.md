@@ -25,7 +25,7 @@ Create `~/atlas/chatgpt-usage-export/mapping.jsonl` with one row per
 exported conversation:
 
 ```json
-{"conversation_id":"native-export-id","assigned_session_id":"asg_0123456789abcdef0123456789abcdef","worker_id":"agent-next-27-local"}
+{ "conversation_id": "native-export-id", "assigned_session_id": "asg_0123456789abcdef0123456789abcdef", "worker_id": "agent-next-27-local" }
 ```
 
 `conversation_id` is the export's `conversation_id` field, falling back

@@ -37,7 +37,8 @@ function parseArgs(argv: string[]): Args {
     }
     throw new UsageError(`unexpected argument: ${arg}`);
   }
-  if (!args.annotations) throw new UsageError("usage: backfill-roadmap-annotations-to-turso.ts --annotations PATH [--apply]");
+  if (!args.annotations)
+    throw new UsageError("usage: backfill-roadmap-annotations-to-turso.ts --annotations PATH [--apply]");
   return args;
 }
 

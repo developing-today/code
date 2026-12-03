@@ -230,7 +230,8 @@ export const PAGES: PageDef[] = [
     title: "Outcomes",
     route: "/outcomes",
     api: "/api/outcomes.json",
-    blurb: "Outcome facts rolled up by job, model and session, with quality links and drill-through to the exact facts.",
+    blurb:
+      "Outcome facts rolled up by job, model and session, with quality links and drill-through to the exact facts.",
     group: "work",
     nav: "dropdown",
   },

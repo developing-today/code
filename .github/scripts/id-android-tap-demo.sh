@@ -318,11 +318,11 @@ PY
 }
 
 case $mode in
-  build-apk) build_apk ;;
-  start-host) start_host ;;
-  drive) drive ;;
-  *)
-    usage
-    exit 2
-    ;;
+build-apk) build_apk ;;
+start-host) start_host ;;
+drive) drive ;;
+*)
+  usage
+  exit 2
+  ;;
 esac

@@ -8,10 +8,10 @@
 
 ## Current fork state
 
-| Fork | Supported upstream | Fork main | Upstream | Fork-only / upstream-only commits | Working copy |
-|---|---|---|---|---:|---|
-| OpenCode | `upstream/v2` | `062e66928a` | `4617210822` | 7780 / 0 | Dirty: untracked `packages/posts/` and `services/` |
-| OpenChamber | `upstream/main` | `d17042ade7` | `dec09c332b` | 3660 / 741 | Dirty: five modified files on `queue/6454-session-goal-race` |
+| Fork        | Supported upstream | Fork main    | Upstream     | Fork-only / upstream-only commits | Working copy                                                 |
+| ----------- | ------------------ | ------------ | ------------ | --------------------------------: | ------------------------------------------------------------ |
+| OpenCode    | `upstream/v2`      | `062e66928a` | `4617210822` |                          7780 / 0 | Dirty: untracked `packages/posts/` and `services/`           |
+| OpenChamber | `upstream/main`    | `d17042ade7` | `dec09c332b` |                        3660 / 741 | Dirty: five modified files on `queue/6454-session-goal-race` |
 
 The read-only `check-forks.sh` helper compares OpenCode to upstream `dev`; the sync procedure says the fork tracks `v2`, so this snapshot uses `v2`. No upstream-only `v2` commits remain. Do not merge OpenCode `dev` into the fork.
 
@@ -29,12 +29,12 @@ The code-flake checkout found by the read-only helper is `/home/user/code`; it i
 
 The fork already contains the iOS “New OpenChamber Session” shortcut and Android `NewSessionTileService`. Those are shared with upstream and are not gaps. The following upstream mobile changes are absent from fork `main`:
 
-| Feature | Upstream evidence | Fork evidence | Verdict |
-|---|---|---|---|
-| iOS share extension for sharing text, links, and files into a new session | Commit `e44064ddf0efe2f386e9e3d943dd9da8402a6e6e` adds `OpenChamberShare/ShareViewController.swift`, `ShareInbox.swift`, and related strings and tests. | The share-extension paths are absent from fork `main`. | **Take.** It directly improves the mobile workflow identified in the pass-6 request. |
-| Android dictate shortcut | Commit `3973435c78b8e682bd422b917b0d86259c651fd8` adds `DictateShortcut.java` and its launcher-shortcut resources/tests. | `DictateShortcut.java` and `packages/mobile/android/app/src/main/res/xml/shortcuts.xml` are absent from fork `main`. | **Take.** It adds a one-tap voice-input path to the mobile client. |
-| Android “Waiting on me” shortcut | Commit `338c0ace9ac60bc62ef4cccde7f9a2f1d1b477fd` adds the filtered-session launcher action. | The fork has the New Session tile but not the upstream `shortcuts.xml` resource or this action. | **Take.** It gives mobile users direct access to sessions that need their response. |
-| Clear phone banners after opening a session | Android commit `3c359291fbfd0f02376bfb96fba158bac75ec32b`; iOS commit `0ed221a04f6448cc236479b40e24a94dbe9c6756`. Upstream adds `PushBannersPlugin`, `SeenBanners`, and `PushBanners.swift`. | These banner-tracking paths are absent from fork `main`. | **Take.** It prevents opened-session notifications from remaining stale. |
+| Feature                                                                   | Upstream evidence                                                                                                                                                                            | Fork evidence                                                                                                        | Verdict                                                                              |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| iOS share extension for sharing text, links, and files into a new session | Commit `e44064ddf0efe2f386e9e3d943dd9da8402a6e6e` adds `OpenChamberShare/ShareViewController.swift`, `ShareInbox.swift`, and related strings and tests.                                      | The share-extension paths are absent from fork `main`.                                                               | **Take.** It directly improves the mobile workflow identified in the pass-6 request. |
+| Android dictate shortcut                                                  | Commit `3973435c78b8e682bd422b917b0d86259c651fd8` adds `DictateShortcut.java` and its launcher-shortcut resources/tests.                                                                     | `DictateShortcut.java` and `packages/mobile/android/app/src/main/res/xml/shortcuts.xml` are absent from fork `main`. | **Take.** It adds a one-tap voice-input path to the mobile client.                   |
+| Android “Waiting on me” shortcut                                          | Commit `338c0ace9ac60bc62ef4cccde7f9a2f1d1b477fd` adds the filtered-session launcher action.                                                                                                 | The fork has the New Session tile but not the upstream `shortcuts.xml` resource or this action.                      | **Take.** It gives mobile users direct access to sessions that need their response.  |
+| Clear phone banners after opening a session                               | Android commit `3c359291fbfd0f02376bfb96fba158bac75ec32b`; iOS commit `0ed221a04f6448cc236479b40e24a94dbe9c6756`. Upstream adds `PushBannersPlugin`, `SeenBanners`, and `PushBanners.swift`. | These banner-tracking paths are absent from fork `main`.                                                             | **Take.** It prevents opened-session notifications from remaining stale.             |
 
 This is a selected mobile slice, not the full OpenChamber feature-gap list. The OpenCode row is currently “no upstream `v2` delta”; feature differences on upstream `dev` are out of this fork’s supported sync line.
 

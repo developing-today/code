@@ -71,7 +71,10 @@ describe("WatermarkCoordinator DO — the highest value survives, lower is ignor
     return watermark.get(watermark.idFromName(WATERMARK_COORDINATOR_NAME));
   }
 
-  async function observe(stub: DurableObjectStub, value: unknown): Promise<{ corpus_watermark: number | null; outcome: string }> {
+  async function observe(
+    stub: DurableObjectStub,
+    value: unknown,
+  ): Promise<{ corpus_watermark: number | null; outcome: string }> {
     const resp = await stub.fetch("https://do/observe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

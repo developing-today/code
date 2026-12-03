@@ -1788,10 +1788,15 @@ describe("the owner, at the edge", () => {
     // Oracle: real sign-in verification gates upstream calls; storage writes
     // and host relays are counted at the platform boundaries.
     const seen: Request[] = [];
-    const w = await setup({ decisionEvents: {
-      secret: "decision-server-secret",
-      fetch: async (request) => { seen.push(request); return Response.json({ sets: [] }); },
-    } });
+    const w = await setup({
+      decisionEvents: {
+        secret: "decision-server-secret",
+        fetch: async (request) => {
+          seen.push(request);
+          return Response.json({ sets: [] });
+        },
+      },
+    });
     await w.hostReads();
     await w.link.now.once();
     w.puts.length = 0;

@@ -17,15 +17,15 @@ Roster: **7 native children — 2 closed / 5 open** (unchanged in count since th
 
 ## Evidence table — all native children (read firsthand this slice)
 
-| Child | State | Updated | Title |
-|---|---|---|---|
-| #9491 | CLOSED | 2026-11-30T09:12:45Z | design(pm-orchestration): Pure reference selector in pkgs/fleet/crates/fleet-queue/src/work/selection.rs |
-| #9492 | OPEN | 2026-12-03T16:31:23Z | design(pm-orchestration): Typed claim revalidation in src/work/selection.rs plus existing pkgs/fleet/crates/fleet-queue/src/turso_queue.rs atomic claim |
-| #9493 | OPEN | 2026-12-03T18:03:01Z | design(pm-orchestration): Versioned exploration profile and stable fixed-mass sampler in src/work/selection.rs, initially feature-disabled |
-| #9494 | OPEN | 2026-12-02T20:44:34Z | design(pm-orchestration): Durable run/disposition state machine in src/work/selection.rs with integration in existing src/turso_queue.rs |
-| #9495 | OPEN | 2026-12-02T20:44:39Z | design(pm-orchestration): Seeded offline simulator/reference-model tests in src/work/selection.rs, no production service |
-| #9496 | CLOSED | 2026-11-16T10:25:54Z | design(pm-orchestration): Lane fairness policy interface in src/work/selection.rs |
-| #9497 | OPEN | 2026-12-03T05:45:37Z | design(pm-orchestration): Read-only shadow/disable controls and rollback tests in src/work/selection.rs |
+| Child | State  | Updated              | Title                                                                                                                                                   |
+| ----- | ------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #9491 | CLOSED | 2026-11-30T09:12:45Z | design(pm-orchestration): Pure reference selector in pkgs/fleet/crates/fleet-queue/src/work/selection.rs                                                |
+| #9492 | OPEN   | 2026-12-03T16:31:23Z | design(pm-orchestration): Typed claim revalidation in src/work/selection.rs plus existing pkgs/fleet/crates/fleet-queue/src/turso_queue.rs atomic claim |
+| #9493 | OPEN   | 2026-12-03T18:03:01Z | design(pm-orchestration): Versioned exploration profile and stable fixed-mass sampler in src/work/selection.rs, initially feature-disabled              |
+| #9494 | OPEN   | 2026-12-02T20:44:34Z | design(pm-orchestration): Durable run/disposition state machine in src/work/selection.rs with integration in existing src/turso_queue.rs                |
+| #9495 | OPEN   | 2026-12-02T20:44:39Z | design(pm-orchestration): Seeded offline simulator/reference-model tests in src/work/selection.rs, no production service                                |
+| #9496 | CLOSED | 2026-11-16T10:25:54Z | design(pm-orchestration): Lane fairness policy interface in src/work/selection.rs                                                                       |
+| #9497 | OPEN   | 2026-12-03T05:45:37Z | design(pm-orchestration): Read-only shadow/disable controls and rollback tests in src/work/selection.rs                                                 |
 
 ## Frontier
 
