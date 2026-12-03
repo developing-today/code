@@ -48,6 +48,7 @@ import {
   type FrameTransport,
 } from "./bridge-session.ts";
 import type { IngestOutcome } from "./bridge-store.ts";
+import { custodyReport } from "./custody.ts";
 import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict } from "./sync-coord.ts";
 import { ExportProductionError, exportSetsToWire, produceExportSets } from "./export.ts";
 import {
@@ -1414,6 +1415,31 @@ export class UserDO {
           schema_version: Number(this.meta("schema_version")),
           object_name: this.state.id.name ?? null,
         });
+      }
+      if (url.pathname === "/v1/custody" && req.method === "GET") {
+        // The custody surface (#19097, custody.ts): the book's four
+        // custody words, derived from this object's own evidence.
+        // This route runs only after the identity bind above, whose
+        // transaction committed this object's rows through the DO's
+        // commit boundary — that is the `saved` evidence. The bridge
+        // waiting pool holds events whose delivery is still pending;
+        // applied bridge chains are signed objects this hosted peer
+        // accepted, so the accepting peer is this object, named by
+        // its binding. No retention-commitment source exists on this
+        // plane yet, so retainedUntil stays null here: the vocabulary
+        // and the derivation already carry `retained-until` for when
+        // a commitment source lands.
+        const store = this.bridgeStore();
+        const custody = custodyReport(
+          {
+            committed: true,
+            pendingDelivery: store.waitingCount() > 0,
+            acceptedBy: store.heads().some((h) => h.next_seq > 0) ? bindingId : null,
+            retainedUntil: null,
+          },
+          new Date().toISOString(),
+        );
+        return json({ binding_id: bindingId, jurisdiction, custody });
       }
       // ----- the signed-object bridge (#3818) -----
       // Every bridge route additionally requires the bound ID key

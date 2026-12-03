@@ -1224,4 +1224,139 @@ mod tests {
         with_bad.push(set("set-000.export", ExportSetKind::Incremental, 99, 5));
         assert!(!prune_export_sets(&with_bad, 1).contains(&"set-000.export".to_owned()));
     }
+
+    // #18848 solo-shape validation (slice V1). Oracle: the hosting-shape
+    // contract (pkgs/id/book/design/hosting-shapes.md) owes the solo
+    // server a *complete offline export* — "graph, blobs and journal,
+    // sufficient to restore the world elsewhere", produced with no
+    // network. The export path is pure local file I/O
+    // (`export_world_to_file` / `import_world_from_file` over filesystem
+    // paths; no transport type appears in either signature), so this
+    // file round-trip is the offline case. The byte-for-byte test above
+    // covers the journal; this one asserts the graph leg it does not:
+    // the directory facts (the account/capability facts the snapshot's
+    // chains name) ride the export and the restored world serves the
+    // same facts as the original, and the verified set is bound to the
+    // exact journal bytes it was taken from.
+    // A world whose journal holds an account-bound capability: the
+    // directory facts exist only for accounts, and `busy_world`'s plain
+    // guest capability names no subject, so this fixture builds the
+    // world directory the way a writer host holds it — a directory
+    // with one verified account, and a journal whose `Issued` entry
+    // acts for that account — then opens it as a live service.
+    async fn account_world(dir: &Path) -> WorldService {
+        use crate::world::{CapabilityBounds, JournalEntry, WorldCore, journal_entry_line};
+        std::fs::create_dir_all(dir).unwrap();
+        let mut core = WorldCore::new("w", WorldLimits::default()).unwrap();
+        *core.directory_mut() =
+            crate::directory::Directory::open(&dir.join("directory.jsonl")).unwrap();
+        let (credential, _) = core.directory_mut().sign_up("Ann").unwrap();
+        let ann = core.directory().account_for(&credential).unwrap();
+        core.directory_mut()
+            .verify_account(crate::directory::Actor::Server, &ann)
+            .unwrap();
+        let (owner, _) = core
+            .issue_for_account(
+                &credential,
+                WorldScopes::ALL,
+                CapabilityBounds::default(),
+                "Ann",
+            )
+            .unwrap();
+        let entries = vec![
+            JournalEntry::Created {
+                world_id: "w".to_owned(),
+                version: crate::world::MAX_JOURNAL_VERSION,
+            },
+            core.issued_entry(owner.id).unwrap(),
+        ];
+        let journal_bytes: Vec<u8> = entries.iter().flat_map(journal_entry_line).collect();
+        drop(core);
+        std::fs::write(dir.join("journal.jsonl"), journal_bytes).unwrap();
+        let (service, _) = open_world(
+            dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        service
+    }
+
+    #[tokio::test]
+    async fn an_offline_export_restores_the_directory_facts_with_the_journal() {
+        let root = TempDir::new().unwrap();
+        let world_dir = root.path().join("w");
+        let service = account_world(&world_dir).await;
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let file = root.path().join("w.export");
+        let manifest = export_world_to_file(&service, &key, &file).await.unwrap();
+
+        // The subjects the snapshot's capability chains name, gathered
+        // exactly as `gather_sidecars` gathers them: the `Issued`
+        // entries of the journal.
+        let journal_bytes = std::fs::read(world_dir.join("journal.jsonl")).unwrap();
+        let mut subjects = std::collections::BTreeSet::new();
+        for line in journal_bytes.split_inclusive(|byte| *byte == b'\n') {
+            if let Ok(crate::world::JournalEntry::Issued {
+                subject: Some(subject),
+                ..
+            }) = serde_json::from_slice::<crate::world::JournalEntry>(line)
+            {
+                subjects.insert(subject);
+            }
+        }
+        assert!(!subjects.is_empty(), "fixture world issued no accounts");
+        let (facts_before, _) = service
+            .world()
+            .replica_sidecars(subjects.clone())
+            .await
+            .unwrap();
+        assert!(
+            !facts_before.is_empty(),
+            "fixture world serves no directory facts"
+        );
+        service.world().shutdown().await.unwrap();
+
+        // The manifest binds the export to the exact journal bytes, and
+        // the set verifies whole under the pinned source: no entry is
+        // silently dropped between the world and the file.
+        assert_eq!(
+            manifest.journal_digest,
+            encode_hex(blake3::hash(&journal_bytes).as_bytes())
+        );
+        let source = *key.verifying_key().as_bytes();
+        let bytes = std::fs::read(&file).unwrap();
+        let verified = verify_export_set(&mut &bytes[..], source).await.unwrap();
+        assert_eq!(verified.manifest, manifest);
+
+        // Restore elsewhere: the directory facts land as the restored
+        // world's `directory.jsonl`, byte for byte what the original
+        // served, and the reopened world serves the same facts again.
+        let other = TempDir::new().unwrap();
+        let dest = other.path().join("w");
+        import_world_from_file(&file, &dest, source).await.unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("directory.jsonl")).unwrap(),
+            facts_before
+        );
+        let (restored, _) = open_world(
+            &dest,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (facts_after, _) = restored
+            .world()
+            .replica_sidecars(subjects)
+            .await
+            .unwrap();
+        restored.world().shutdown().await.unwrap();
+        assert_eq!(facts_after, facts_before);
+    }
 }

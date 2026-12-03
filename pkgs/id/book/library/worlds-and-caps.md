@@ -6,7 +6,7 @@ Two crates carry the world system as a library: `id-worlds` owns the runtime —
 
 ## id-worlds
 
-Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 122 `.rs` files it is the second-largest crate in the workspace by file count, after `id-core` (150). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
+Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 123 `.rs` files it is the second-largest crate in the workspace by file count, after `id-core` (150). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
 
 ### Public modules
 
@@ -33,14 +33,13 @@ Features: `default = []`; `sandbox = ["dep:wasmtime", "id-caps/sandbox", "id-cor
 
 ### Embedding example
 
-The facade's game-post path is a real call site. `pkgs/id/src/boards.rs:1592-1594` compiles a guest package through the facade's `id::sandbox` re-export of this crate's `sandbox` module:
+The facade's game-post path is a real call site. `pkgs/id/src/boards.rs:1597-1600` compiles a guest package through the facade's `id::sandbox` re-export of this crate's `sandbox` module:
 
 ```rust
-let sandbox = crate::sandbox::Sandbox::compile(package_bytes,
-    crate::sandbox::SandboxLimits::default())?;
-let mut instance = sandbox.instantiate(0)?;
-let genesis_bytes = instance.snapshot()?;
-instance.restore(&genesis_bytes)?;
+let sandbox = crate::sandbox::Sandbox::compile(
+    package_bytes,
+    crate::sandbox::SandboxLimits::default(),
+)?;
 ```
 
 ## id-caps

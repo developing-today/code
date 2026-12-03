@@ -1509,6 +1509,7 @@ let
         inherit craneLib;
       };
       machinePlacement = pkgs.callPackage ../pkgs/fleet/machine-placement/package.nix { };
+      placementRecord = pkgs.callPackage ../pkgs/fleet/placement/package.nix { };
     in
     {
       packages = {
@@ -1519,6 +1520,9 @@ let
           fleet-brokers
           ;
         fleet-machine-placement = machinePlacement;
+      }
+      // pkgs.lib.optionalAttrs (system == "x86_64-linux" || system == "aarch64-linux") {
+        fleet-placement-record = placementRecord;
       }
       // pkgs.lib.optionalAttrs (system == "x86_64-linux" || system == "aarch64-linux") {
         inherit (fleetPkgs) fleet-connect-static fleet-static;
