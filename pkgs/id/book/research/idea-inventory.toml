@@ -6663,7 +6663,111 @@ depends_on = "stream_subscribe.rs resumable folds; IDEA-0500"
 unblocks = "live graph surfaces without poll loops or ambient store access"
 
 [[idea]]
-id = "IDEA-0506"
+id = "IDEA-0516"
+title = "The six-cliff load-test programme"
+statement = "Run the scale cliff tests as one programme in the pilot style of research-measurement.md — smallest discriminating comparison, cost ceiling, digest oracle, requested/attained recorded — covering participant fan-out, graph query fan-out, journal replay, blob replication, namespace resolution and many-worlds command latency."
+area = "scale"
+kind = "proposal"
+size = "L"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "world_bench harness; #6304 scale spine"
+unblocks = "#13088 100x feasibility; capacity honesty"
+
+[[idea]]
+id = "IDEA-0517"
+title = "Measure the hot-world fan-out curve before raising the participant cap"
+statement = "At 64/128/256 members under sustained input, measure per-input fan-out time and batched journal append throughput; only that curve can ground any experiment above the 256 active-capability cap."
+area = "scale"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "IDEA-0516"
+unblocks = "participant-cap policy; hub admission"
+
+[[idea]]
+id = "IDEA-0518"
+title = "Checkpoint cadence from replay measurements"
+statement = "Measure restore time against journal length (10^6-10^7 entries) and distance from the last checkpoint, with phase-isolated fixtures, and set checkpoint cadence from the curve instead of a constant."
+area = "scale"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "IDEA-0516; world journal checkpoints"
+unblocks = "long-history world restore; drill SLAs"
+
+[[idea]]
+id = "IDEA-0519"
+title = "Blob GC safety under partition"
+statement = "Prove before optimising throughput: during a partition, garbage collection must never collect a blob whose reference may not have replicated; the two-host-plus-backstop test runs GC mid-partition and verifies content-hash inventory equality."
+area = "scale"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "Track B blob design; IDEA-0516"
+unblocks = "terabyte blob stores; whole-world backup/restore"
+
+[[idea]]
+id = "IDEA-0520"
+title = "The hosting-shape contract"
+statement = "One world package runs in four shapes — solo server, friend-by-ticket, community hub, hosted backstop/central — and a shape change is an operations event (export, move, restore, re-announce), never an app change; a feature that works in only one shape is a platform bug."
+area = "hosting"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "hosted worlds; world export/import"
+unblocks = "shape mobility; hub operations"
+
+[[idea]]
+id = "IDEA-0521"
+title = "Capacity honesty for operators"
+statement = "Hosts report distance-to-cap (members, storage, fan-out) derived from measured curves and surface it to operators before refusals happen, replacing silent walls with forecasts."
+area = "hosting"
+kind = "idea"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "IDEA-0516; IDEA-0517"
+unblocks = "operable hubs; fewer surprise refusals"
+
+[[idea]]
+id = "IDEA-0522"
+title = "Budgets for the quiet costs of many small worlds"
+statement = "Directory size, backup windows and GC passes — the costs that grow with world count while nobody watches — each carry a stated per-shape budget, reviewed at every aggregation pass."
+area = "scale"
+kind = "idea"
+size = "S"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "IDEA-0520"
+unblocks = "long-horizon hub operations"
+
+[[idea]]
+id = "IDEA-0523"
+title = "Institutionalise the reflection loop"
+statement = "Each aggregation pass writes one short 'what a routine user would expect next' memo (3 months / 1 year / 2 years / 5 years) and folds its conclusions into the priority order; the practice, not any single memo, is the deliverable."
+area = "programme"
+kind = "proposal"
+size = "S"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+depends_on = "#18437 Phase 2 aggregation"
+unblocks = "a priority order that tracks user expectation"
+
+[[idea]]
+id = "IDEA-0524"
 title = "Component translatability catalogue with named degradations"
 statement = "Grade every component kind ID renders per platform family (HTML/web, native, TUI, Gemini/Gopher, hardware) in one catalogue, with a specified degradation per cell that cannot be honoured; a degradation is part of the component contract, not platform improvisation."
 area = "platform-and-language"
@@ -6676,7 +6780,7 @@ depends_on = "IDEA-0453"
 unblocks = "conformance kit component checks; specialization declarations"
 
 [[idea]]
-id = "IDEA-0507"
+id = "IDEA-0525"
 title = "One platform-declaration format for specializations"
 statement = "Generalise the two landed declaration instances (http.fetch source sets, #18746; purity levels, #18744) into one manifest section — term, platform scope, disclosure text — queryable before connecting; a specialization not in the manifest is not granted."
 area = "platform-and-language"
@@ -6689,7 +6793,7 @@ depends_on = "IDEA-0473; IDEA-0471"
 unblocks = "client pre-flight; conformance capability-honesty checks"
 
 [[idea]]
-id = "IDEA-0508"
+id = "IDEA-0526"
 title = "Capability requirements as preference-ordered clause expressions"
 statement = "Worlds and apps declare requirements as conjunctive clauses of preference-ordered capability terms, each clause required or optional, parameters composed by intersection with operator policy; evaluation is a fold whose trace is the explainable refusal."
 area = "capabilities"
@@ -6698,11 +6802,11 @@ size = "M"
 tier = 1
 status = "recorded"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
-depends_on = "IDEA-0001; IDEA-0507"
+depends_on = "IDEA-0001; IDEA-0525"
 unblocks = "platform generation; client pre-flight; dry-run negotiation"
 
 [[idea]]
-id = "IDEA-0509"
+id = "IDEA-0527"
 title = "Server-generated exact capability sets for a session"
 statement = "Given a world's requirement expression and operator policy, the platform mechanically generates the exact granted set (evaluated, intersected, journaled like the capability ceiling) with per-user / per-world / per-world-user storage scope parameters chosen by the operator and disclosed."
 area = "capabilities"
@@ -6711,11 +6815,11 @@ size = "M"
 tier = 2
 status = "recorded"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
-depends_on = "IDEA-0508"
+depends_on = "IDEA-0526"
 unblocks = "least-privilege sessions; journal reconstruction of reachability"
 
 [[idea]]
-id = "IDEA-0510"
+id = "IDEA-0528"
 title = "Client pre-flight with symmetric evaluation"
 statement = "A client fetches a world's manifest without joining and evaluates the same expression with the same evaluator as the server, yielding start / start-degraded (named losses) / refuse (named failed clauses); expose the same evaluation as author-facing dry-run negotiation and introspection."
 area = "clients-and-shells"
@@ -6724,11 +6828,11 @@ size = "M"
 tier = 2
 status = "recorded"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
-depends_on = "IDEA-0508; IDEA-0507"
+depends_on = "IDEA-0526; IDEA-0525"
 unblocks = "explainable refusals; author tooling"
 
 [[idea]]
-id = "IDEA-0511"
+id = "IDEA-0529"
 title = "Kitty + companion-process platform"
 statement = "Build the two-process terminal platform: a thin Kitty-graphics-protocol terminal (frames and input only, no arbitrary local access) and a companion platform process holding simulation and arbitrary-code work, generalising the id-bevy-bridge/id-bevy-presenter split, with the companion's grants generated per session and its latency budget declared in the platform profile."
 area = "clients-and-shells"
@@ -6737,11 +6841,11 @@ size = "L"
 tier = 2
 status = "recorded"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
-depends_on = "IDEA-0509; IDEA-0506"
+depends_on = "IDEA-0527; IDEA-0524"
 unblocks = "high-frame-rate terminal worlds; engine-backed apps"
 
 [[idea]]
-id = "IDEA-0512"
+id = "IDEA-0530"
 title = "ECS as a rebuildable projection of the world graph"
 statement = "For very large simulations, treat an ECS as a per-session rebuildable projection of the touched graph subgraph (the graph stays the durable truth), with interest management as graph queries and per-interest replication rates; prove it with the projection-cost and frame-path measurement plans in the Track D chapter, reusing the world_bench harness family."
 area = "worlds-and-runtime"
@@ -6754,7 +6858,7 @@ depends_on = "Track C live queries"
 unblocks = "thousand-user worlds; companion simulation"
 
 [[idea]]
-id = "IDEA-0513"
+id = "IDEA-0531"
 title = "Platform conformance kit: honesty, semantics, journal"
 statement = "A fixed check corpus any new platform must pass: capability honesty (granted set equals evaluated expression intersected with policy, refusal reason codes included), component semantics (the declared vocabulary renders its golden corpus with its declared degradations — the starter-library apps are the corpus), and the journal contract (sessions replay to the same state, including the embed/vector case)."
 area = "platform-and-language"
@@ -6763,5 +6867,5 @@ size = "M"
 tier = 2
 status = "recorded"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
-depends_on = "IDEA-0506; IDEA-0508"
+depends_on = "IDEA-0524; IDEA-0526"
 unblocks = "third-party platforms users can trust"

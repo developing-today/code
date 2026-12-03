@@ -123,5 +123,6 @@
   - [Apps: kinds not yet built, a starter library, and fantasy consoles](research/research-apps.md)
   - [Data: store pluralism, graph access patterns, and namespaces](research/research-data.md)
   - [Graph access, live query, and OCAP: who may ask the graph what](research/research-graph-access.md)
+  - [Scale, hosting shapes, and the long horizon](research/research-scale-hosting.md)
   - [Platforms: components, specializations, and capability composition](research/research-platforms.md)
   - [Maintaining and publishing the ID book](research/landing.md)
