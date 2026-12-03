@@ -85,3 +85,88 @@ test("a non-contiguous append is refused, never silently stored", async () => {
   await assert.rejects(store.appendEvent({ author: AUTHOR, seq: 1, id: EVENT_ID, bytes: EVENT_BYTES }), /sequence_gap/);
   assert.equal(await store.storedEvent(AUTHOR, 1), null);
 });
+
+const AUTHOR_B = "cc".repeat(32);
+
+function eventId(author: string, seq: number): string {
+  return `${author.slice(0, 2)}${seq.toString(16).padStart(2, "0")}`.repeat(16);
+}
+
+async function seeded(): Promise<D1BridgeStore> {
+  const store = new D1BridgeStore(fakeD1Binding());
+  await store.ensureSchema();
+  // Appended out of author order: the reads must sort, not echo.
+  for (const author of [AUTHOR_B, AUTHOR]) {
+    for (let seq = 0; seq < 3; seq++) {
+      await store.appendEvent({
+        author,
+        seq,
+        id: eventId(author, seq),
+        bytes: new TextEncoder().encode(`${author.slice(0, 2)}-${seq}`),
+      });
+    }
+  }
+  return store;
+}
+
+test("known authors and heads cover every author, sorted (#15538 pull leg)", async () => {
+  const store = await seeded();
+  assert.deepEqual(await store.knownAuthors(), [AUTHOR, AUTHOR_B]);
+  assert.deepEqual(await store.heads(), [
+    { author: AUTHOR, next_seq: 3, head: eventId(AUTHOR, 2) },
+    { author: AUTHOR_B, next_seq: 3, head: eventId(AUTHOR_B, 2) },
+  ]);
+  const unknown = "dd".repeat(32);
+  assert.deepEqual(await store.heads([unknown]), [{ author: unknown, next_seq: 0, head: null }]);
+});
+
+test("eventsFrom pages stored events beyond each frontier in (author, seq) order (#15538 pull leg)", async () => {
+  const store = await seeded();
+  const keys = (page: { events: { author: string; seq: number }[] }) =>
+    page.events.map((e) => `${e.author.slice(0, 2)}:${e.seq}`);
+
+  let page = await store.eventsFrom(new Map(), 10);
+  assert.deepEqual(keys(page), ["aa:0", "aa:1", "aa:2", "cc:0", "cc:1", "cc:2"]);
+  assert.equal(page.more, false);
+  assert.equal(new TextDecoder().decode(page.events[4].bytes), "cc-1");
+
+  page = await store.eventsFrom(new Map([[AUTHOR, 2]]), 2);
+  assert.deepEqual(keys(page), ["aa:2", "cc:0"]);
+  assert.equal(page.more, true, "cc:1 and cc:2 remain");
+
+  // A full page ending exactly at one author's tail still reports the
+  // next author's events as more.
+  page = await store.eventsFrom(new Map(), 3);
+  assert.deepEqual(keys(page), ["aa:0", "aa:1", "aa:2"]);
+  assert.equal(page.more, true);
+
+  page = await store.eventsFrom(
+    new Map([
+      [AUTHOR, 3],
+      [AUTHOR_B, 1],
+    ]),
+    2,
+  );
+  assert.deepEqual(keys(page), ["cc:1", "cc:2"]);
+  assert.equal(page.more, false, "the page ends at the last stored event");
+
+  page = await store.eventsFrom(
+    new Map([
+      [AUTHOR, 3],
+      [AUTHOR_B, 3],
+    ]),
+    5,
+  );
+  assert.deepEqual(page, { events: [], more: false });
+
+  await assert.rejects(store.eventsFrom(new Map(), 0), /maxEvents/);
+});
+
+test("eventsFrom reads only the binding it was given (#15538)", async () => {
+  const store = await seeded();
+  const other = new D1BridgeStore(fakeD1Binding());
+  await other.ensureSchema();
+  assert.equal((await store.eventsFrom(new Map(), 100)).events.length, 6);
+  assert.deepEqual(await other.eventsFrom(new Map(), 100), { events: [], more: false });
+  assert.deepEqual(await other.knownAuthors(), []);
+});
