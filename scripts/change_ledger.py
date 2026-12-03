@@ -43,13 +43,16 @@ Usage:
   python3 -I scripts/change_ledger.py check \
     --ledger ~/workspace/goals/keep-the-four-repos-healthy/hidden_files/pool-change-ledger.md \
     --changes /tmp/config-changes.json
+  python3 -I scripts/change_ledger.py correlate \
+    --ledger ~/workspace/goals/keep-the-four-repos-healthy/hidden_files/pool-change-ledger.md \
+    --changes /tmp/config-changes.json
 """
 
 import argparse
 import json
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 REQUIRED_TEXT_FIELDS = (
     "timestamp",
@@ -93,6 +96,14 @@ def build_parser():
         "--ledger", required=True, help="path to a JSONL or steward Markdown ledger"
     )
     check.add_argument("--changes", required=True, help="path to the changes JSON file")
+    correlate = sub.add_parser(
+        "correlate",
+        help="find config changes bracketed by unique ledger observations",
+    )
+    correlate.add_argument(
+        "--ledger", required=True, help="path to a Markdown or JSONL ledger"
+    )
+    correlate.add_argument("--changes", required=True, help="path to the changes JSON file")
     return parser
 
 
@@ -104,6 +115,14 @@ def _valid_timestamp(value):
     except ValueError:
         return False
     return True
+
+
+def _parse_timestamp(value):
+    """Parse ISO-8601 values, treating a date-only value as UTC midnight."""
+    if not _valid_timestamp(value):
+        return None
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
 
 def _event_defects(line_no, event):
@@ -253,6 +272,111 @@ def _markdown_events(lines):
     return events
 
 
+def correlate(ledger_path, changes_path):
+    """Report changes bracketed by consecutive ledger observations.
+
+    A unique interval is a review candidate, not a ledger match: the
+    surrounding observations do not prove that the recorded snapshot was
+    captured for that change. The report preserves both source line numbers
+    so a reviewer can inspect the contemporaneous evidence before recording
+    an event.
+    """
+    doc = load_changes(changes_path)
+    with open(ledger_path, encoding="utf-8") as fh:
+        ledger_text = fh.read()
+    lines = ledger_text.splitlines()
+    if ledger_path.lower().endswith(".md") or ledger_text.lstrip().startswith(
+        "# Pool change-event ledger"
+    ):
+        events = _markdown_events(lines)
+        ledger_format = "markdown"
+    else:
+        events = []
+        ledger_format = "jsonl"
+        for line_no, raw in enumerate(lines, start=1):
+            if not raw.strip():
+                continue
+            try:
+                event = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict):
+                events.append((line_no, event))
+
+    observations = []
+    for line_no, event in events:
+        stamp = event.get("timestamp")
+        if not _valid_timestamp(stamp):
+            continue
+        at = _parse_timestamp(stamp)
+        observations.append((at, line_no, event))
+    observations.sort(key=lambda item: (item[0], item[1]))
+
+    dated_changes = []
+    for entry in doc["changes"]:
+        raw_date = entry.get("date") or entry.get("mergedAt")
+        if not _valid_timestamp(raw_date):
+            continue
+        dated_changes.append((_parse_timestamp(raw_date), entry))
+    dated_changes.sort(key=lambda item: item[0])
+
+    candidates = []
+    ambiguous = []
+    unbracketed = []
+    for change_at, change in dated_changes:
+        before = [o for o in observations if o[0] < change_at]
+        after = [o for o in observations if o[0] > change_at]
+        if not before or not after:
+            unbracketed.append(change)
+            continue
+        prior = before[-1]
+        following = after[0]
+        interval_changes = [
+            entry
+            for at, entry in dated_changes
+            if prior[0] < at < following[0]
+        ]
+        if len(interval_changes) != 1:
+            ambiguous.append(
+                {
+                    "change": change,
+                    "before_line": prior[1],
+                    "after_line": following[1],
+                    "changes_in_interval": len(interval_changes),
+                }
+            )
+            continue
+        snapshot = prior[2].get("before_snapshot")
+        if not isinstance(snapshot, dict) or not snapshot:
+            unbracketed.append(change)
+            continue
+        candidates.append(
+            {
+                "change": change,
+                "before_line": prior[1],
+                "before_at": prior[2]["timestamp"],
+                "before_snapshot": snapshot,
+                "after_line": following[1],
+                "after_at": following[2]["timestamp"],
+                "interval_change_count": 1,
+                "review_required": True,
+            }
+        )
+
+    return {
+        "config": doc.get("config", ""),
+        "window": doc.get("window", {}),
+        "ledger": {"path": ledger_path, "format": ledger_format},
+        "total_changes": len(doc["changes"]),
+        "dated_changes": len(dated_changes),
+        "unique_interval_candidates": candidates,
+        "unique_interval_count": len(candidates),
+        "ambiguous_intervals": ambiguous,
+        "unbracketed_changes": unbracketed,
+        "note": "Candidates need human source review and do not count as ledger matches.",
+    }
+
+
 def check(ledger_path, changes_path):
     """Check the ledger; return the report dict (includes exit_code)."""
     doc = load_changes(changes_path)
@@ -355,6 +479,29 @@ def check(ledger_path, changes_path):
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if args.command == "correlate":
+        try:
+            report = correlate(args.ledger, args.changes)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(
+                "change_ledger.py: error: cannot read correlation inputs: %s" % exc,
+                file=sys.stderr,
+            )
+            return 2
+        print(json.dumps(report, indent=2))
+        print(
+            (
+                "change-event correlation: %d unique interval candidate(s), "
+                "%d ambiguous, %d unbracketed; candidates are not ledger matches"
+            )
+            % (
+                report["unique_interval_count"],
+                len(report["ambiguous_intervals"]),
+                len(report["unbracketed_changes"]),
+            ),
+            file=sys.stderr,
+        )
+        return 0
     if args.command == "check":
         try:
             report = check(args.ledger, args.changes)

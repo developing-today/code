@@ -56,6 +56,70 @@ def event(change, **overrides):
     return base
 
 
+class CorrelateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        self.changes = os.path.join(self.tmp.name, "changes.json")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_correlate(self, changes):
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "## 2026-11-20T09:00Z — no-change — first read",
+                    "- Pools before: {\"workhorse\": {\"remaining_pct\": 62}}",
+                    "## 2026-11-20T11:00Z — no-change — second read",
+                    "- Pools before: {\"workhorse\": {\"remaining_pct\": 57}}",
+                ]
+            ),
+        )
+        write(self.changes, json.dumps(changes_doc(changes)))
+        return cl.correlate(self.ledger, self.changes)
+
+    def test_single_change_between_observations_is_review_candidate(self):
+        # Oracle: exactly one dated config change falls between the two
+        # fixture snapshots, so the prior snapshot can be surfaced for review.
+        report = self.run_correlate(
+            [change(pr=13838, date="2026-11-20T10:00:00Z")]
+        )
+        self.assertEqual(report["unique_interval_count"], 1)
+        candidate = report["unique_interval_candidates"][0]
+        self.assertEqual(candidate["change"]["pr"], 13838)
+        self.assertEqual(candidate["before_line"], 3)
+        self.assertEqual(candidate["after_line"], 5)
+        self.assertEqual(
+            candidate["before_snapshot"]["markdown"],
+            '{"workhorse": {"remaining_pct": 62}}',
+        )
+        self.assertTrue(candidate["review_required"])
+
+    def test_date_only_change_is_unbracketed_without_timezone_error(self):
+        # Oracle: a date-only ISO value normalizes to UTC midnight and is
+        # reported as unbracketed when the first snapshot is later that day.
+        report = self.run_correlate([change(pr=13838, date="2026-11-20")])
+        self.assertEqual(report["dated_changes"], 1)
+        self.assertEqual(report["unique_interval_count"], 0)
+        self.assertEqual(len(report["unbracketed_changes"]), 1)
+
+    def test_multiple_changes_between_observations_are_not_candidates(self):
+        # Oracle: two changes in one snapshot interval cannot be assigned a
+        # single before snapshot without guessing which change it describes.
+        report = self.run_correlate(
+            [
+                change(pr=13838, date="2026-11-20T09:30:00Z"),
+                change(pr=13839, date="2026-11-20T10:30:00Z"),
+            ]
+        )
+        self.assertEqual(report["unique_interval_count"], 0)
+        self.assertEqual(len(report["ambiguous_intervals"]), 2)
+        self.assertEqual(report["ambiguous_intervals"][0]["changes_in_interval"], 2)
+
+
 class CheckTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
