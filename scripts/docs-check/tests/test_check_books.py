@@ -683,6 +683,28 @@ class CheckBooksTests(unittest.TestCase):
             rc, out, err = _run_cli(["--repo-root", str(repo), "--json"])
             self.assertEqual(rc, 0, msg=f"stderr={err}\nstdout={out}")
 
+    def test_atlas_search_prose_closing_mention_is_not_a_copy(self) -> None:
+        # The #9101 design note also names the CLOSING marker in
+        # backticks in its copy rules, between the fenced opening
+        # example and the real section. A marker counts only as a
+        # whole line, so that prose mention must not pair with the
+        # example opening and read as a short, drifted copy: the
+        # file's only complete section is the verbatim one, so the
+        # repo passes. (Regression: the live note failed the live
+        # check on exactly this pairing.)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_synthetic_repo(Path(tmp))
+            note = repo / "doc/design-note.md"
+            note.write_text(
+                "# Design\n\nThe marker is:\n\n```\n<!-- atlas-search-section r1 -->\n```\n\n"
+                "- Every surface carries the text between the marker and `<!-- /atlas-search-section -->` **verbatim**.\n\n"
+                "The section itself:\n\n"
+                + _ATLAS_SECTION_FIXTURE,
+                encoding="utf-8",
+            )
+            rc, out, err = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 0, msg=f"stderr={err}\nstdout={out}")
+
     def test_malformed_table_separator_caught(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = _create_synthetic_repo(Path(tmp))

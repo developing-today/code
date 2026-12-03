@@ -169,26 +169,30 @@ def check_repo_invariants(repo_root: Path) -> list[ValidationFinding]:
 
 ATLAS_SEARCH_CANONICAL_REL = "doc/agents/atlas-search.md"
 ATLAS_SEARCH_SKILL_REL = ".agents/skills/fleet-operations/SKILL.md"
-_ATLAS_OPEN_RE = re.compile(r"<!-- atlas-search-section r(\d+) -->")
-_ATLAS_CLOSE_MARKER = "<!-- /atlas-search-section -->"
+_ATLAS_OPEN_RE = re.compile(r"^<!-- atlas-search-section r(\d+) -->$", re.MULTILINE)
+_ATLAS_CLOSE_RE = re.compile(r"^<!-- /atlas-search-section -->$", re.MULTILINE)
 _ATLAS_MARKER_PREFIX = "<!-- atlas-search-section r"
 
 
 def _atlas_sections(text: str) -> list[tuple[int, str]]:
     """Every complete atlas-search section in a file, as
-    (revision, verbatim span) pairs. Each closing marker pairs
-    with the NEAREST preceding opening marker: documents that
-    mention the opening marker on its own (the #9101 design note
-    shows it in section 2 before the full text in section 3)
-    must not pair that mention with the real section's close."""
+    (revision, verbatim span) pairs. A marker counts only when it
+    is a whole line: documents ABOUT the section (the #9101 design
+    note) mention both markers in prose — the opening shown in a
+    fence in section 2, the closing named in backticks in the
+    copy rules — and a mention is not a copy. Each closing marker
+    pairs with the NEAREST preceding opening marker, so a fenced
+    example opening does not pair with the real section's close
+    either."""
     sections: list[tuple[int, str]] = []
     openings = [(m.start(), int(m.group(1)), m.end()) for m in _ATLAS_OPEN_RE.finditer(text)]
     pos = 0
     while True:
-        close = text.find(_ATLAS_CLOSE_MARKER, pos)
-        if close < 0:
+        close_match = _ATLAS_CLOSE_RE.search(text, pos)
+        if close_match is None:
             return sections
-        close_end = close + len(_ATLAS_CLOSE_MARKER)
+        close = close_match.start()
+        close_end = close_match.end()
         preceding = [o for o in openings if o[0] < close]
         if preceding:
             start, rev, _ = preceding[-1]
