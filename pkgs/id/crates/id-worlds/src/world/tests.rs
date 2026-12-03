@@ -11076,6 +11076,93 @@ mod tests {
         assert_eq!(replayed_inputs, 1, "{:?}", restored.replay);
     }
 
+    /// A program whose whole state is one text blob, for carried states
+    /// larger than a replication payload.
+    struct BlobState(String);
+
+    impl WorldProgram for BlobState {
+        fn records(&mut self) -> Result<Option<String>> {
+            Ok(Some(format!("{{\"bytes\":{}}}", self.0.len())))
+        }
+
+        fn snapshot(&mut self) -> Result<Option<String>> {
+            Ok(Some(self.0.clone()))
+        }
+
+        fn restore_state(&mut self, snapshot: &str) -> Result<()> {
+            snapshot.clone_into(&mut self.0);
+            Ok(())
+        }
+    }
+
+    /// A transaction journal that can also be compacted, like `FileJournal`.
+    #[derive(Clone)]
+    struct CompactingJournal(TransactionJournal);
+
+    impl WorldJournal for CompactingJournal {
+        fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+            self.0.append(entry)
+        }
+
+        fn append_transaction(&mut self, entries: &[JournalEntry]) -> Result<()> {
+            self.0.append_transaction(entries)
+        }
+
+        fn compact(&mut self, entries: &[JournalEntry]) -> Result<()> {
+            *self.0.0.0.lock().unwrap() = entries.to_vec();
+            Ok(())
+        }
+    }
+
+    /// #8546: a carried state too large for one replication payload is
+    /// folded into a checkpoint at once, so no journal line a replica must
+    /// receive exceeds the payload bound, and the state survives restore.
+    #[tokio::test]
+    async fn an_oversized_carried_state_is_checkpointed_at_once() {
+        let bound = super::replication::MAX_REPLICATION_PAYLOAD_BYTES;
+        let journal = CompactingJournal(TransactionJournal::for_world("w"));
+        let handle = WorldHandle::spawn_durable(
+            WorldCore::new("w", WorldLimits::default()).unwrap(),
+            Box::<EmptyWorldProgram>::default(),
+            Some(Box::new(journal.clone())),
+        );
+        let state = "x".repeat(bound + 4096);
+        handle
+            .install_program("blob-v1".to_owned(), 1, Box::new(BlobState(state.clone())))
+            .await
+            .unwrap();
+        handle
+            .upgrade_program(
+                "blob-v2".to_owned(),
+                2,
+                None,
+                None,
+                None,
+                Box::new(BlobState(String::new())),
+            )
+            .await
+            .expect("the upgrade commits");
+
+        let entries = journal.0.entries();
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| matches!(entry, JournalEntry::ProgramStateCarried { .. })),
+            "the oversized carried entry was folded into a checkpoint"
+        );
+        for entry in &entries {
+            let line = serde_json::to_vec(entry).unwrap().len() + 1;
+            assert!(
+                line <= bound,
+                "a {line}-byte journal line exceeds the bound"
+            );
+        }
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        let program = restored.program.expect("the upgraded program is restored");
+        assert_eq!(program.module_hash, "blob-v2");
+        assert_eq!(program.snapshot.as_deref(), Some(state.as_str()));
+    }
+
     #[tokio::test]
     async fn upgrade_is_refused_when_the_replacement_cannot_take_the_state() {
         let (handle, token, journal) = upgrade_world().await;
