@@ -46,10 +46,10 @@ Named connections to other fleet instances (design #10393 D3).
 
 Run any subcommand on remotes with
   fleet --on <selector> [--mode map|collect|any|some|first] [--only ok|failed]
-        [--tee FILE] <subcommand> [args]
+        [--tee FILE] [--select EXPR] <subcommand> [args]
 The selector is an alias, a comma list, a glob or `all`. Each result is one
 fleet.result/v1 JSON line with remote, path and depth; collect prints one
-array. ssh endpoints are dialled today; iroh and HTTP endpoints are recorded
+array. --select applies a jq filter to each line's data. ssh endpoints are dialled today; iroh and HTTP endpoints are recorded
 and dial as `unreachable` until pass 2's identity code lands.";
 
 /// The alias every pinned host key is filed under in a dial's private
@@ -916,6 +916,7 @@ pub(crate) struct FanOut {
     mode: Mode,
     only: Option<Only>,
     tee: Option<PathBuf>,
+    select: Option<String>,
     argv: Vec<String>,
 }
 
@@ -924,8 +925,63 @@ pub(crate) struct FanOut {
 pub(crate) enum FanOutError {
     /// A usage error (exit 2).
     Usage(String),
-    /// A part of D4 this build does not have yet (exit 69).
-    NotBuilt(String),
+}
+
+/// D4's projection: a jq filter (jaq) applied to each result line's
+/// `data` before it prints. One output replaces `data`; none gives
+/// `null`; several give an array of them. A filter that errors on a line
+/// marks that line `failed` with the error and the run goes on.
+pub(crate) struct Projection {
+    filter: jaq_core::compile::Filter<jaq_core::Native<jaq_core::data::JustLut<jaq_json::Val>>>,
+}
+
+impl Projection {
+    /// Parse and compile `expr`, once, before any dial.
+    pub(crate) fn compile(expr: &str) -> Result<Projection, String> {
+        use jaq_core::load::{Arena, File, Loader};
+        let defs = jaq_core::defs()
+            .chain(jaq_std::defs())
+            .chain(jaq_json::defs());
+        let funs = jaq_core::funs()
+            .chain(jaq_std::funs())
+            .chain(jaq_json::funs());
+        let loader = Loader::new(defs);
+        let arena = Arena::default();
+        let program = File {
+            code: expr,
+            path: (),
+        };
+        let modules = loader
+            .load(&arena, program)
+            .map_err(|_| format!("--select `{expr}` does not parse as a jq filter"))?;
+        let filter = jaq_core::Compiler::default()
+            .with_funs(funs)
+            .compile(modules)
+            .map_err(|_| {
+                format!("--select `{expr}` names a filter or variable that is not defined")
+            })?;
+        Ok(Projection { filter })
+    }
+
+    /// Run the filter over `data`.
+    pub(crate) fn apply(&self, data: &Value) -> Result<Value, String> {
+        use jaq_core::{Ctx, Vars, data::JustLut, unwrap_valr};
+        use jaq_json::Val;
+        let input = jaq_json::read::parse_single(data.to_string().as_bytes())
+            .map_err(|e| format!("select: input: {e}"))?;
+        let ctx = Ctx::<JustLut<Val>>::new(&self.filter.lut, Vars::new([]));
+        let mut outs = Vec::new();
+        for out in self.filter.id.run((ctx, input)).map(unwrap_valr) {
+            let v = out.map_err(|e| format!("select: {e}"))?;
+            let text = v.to_string();
+            outs.push(serde_json::from_str(&text).unwrap_or(Value::String(text)));
+        }
+        Ok(match outs.len() {
+            0 => Value::Null,
+            1 => outs.pop().expect("one output"),
+            _ => Value::Array(outs),
+        })
+    }
 }
 
 const FAN_OUT_FLAGS: &[&str] = &["--on", "--mode", "--only", "--tee", "--select"];
@@ -949,6 +1005,7 @@ pub(crate) fn parse_fan_out(args: &[String]) -> Result<FanOut, FanOutError> {
         mode: Mode::Map,
         only: None,
         tee: None,
+        select: None,
         argv: Vec::new(),
     };
     let usage = |s: String| FanOutError::Usage(s);
@@ -964,11 +1021,7 @@ pub(crate) fn parse_fan_out(args: &[String]) -> Result<FanOut, FanOutError> {
                 })
             }
             "--tee" => fo.tee = Some(PathBuf::from(value)),
-            _ => {
-                return Err(FanOutError::NotBuilt(
-                    "--select is not built yet (design #10393 S3b, the jq projection)".into(),
-                ));
-            }
+            _ => fo.select = Some(value.to_string()),
         }
         Ok(())
     };
@@ -1082,14 +1135,29 @@ fn select(remotes: &[Remote], selector: &str) -> Result<Vec<Remote>, String> {
 
 /// One result line: a `fleet.result/v1` envelope with the remote, its
 /// path from the caller and its depth. `data` is the remote's stdout,
-/// as JSON when it parses and as text otherwise.
-fn envelope(remote: &Remote, result: &DialResult) -> Value {
+/// as JSON when it parses and as text otherwise, then put through
+/// `--select` when one is given. A projection error turns the line
+/// `failed`, with the error as its detail.
+fn envelope(remote: &Remote, result: &mut DialResult, projection: Option<&Projection>) -> Value {
     let out = result.stdout.trim();
-    let data = if out.is_empty() {
+    let mut data = if out.is_empty() {
         Value::Null
     } else {
         serde_json::from_str(out).unwrap_or_else(|_| Value::String(out.to_string()))
     };
+    if let Some(p) = projection {
+        match p.apply(&data) {
+            Ok(v) => data = v,
+            Err(why) => {
+                data = Value::Null;
+                if result.outcome == Outcome::Ok {
+                    result.outcome = Outcome::Failed;
+                    result.exit = Some(1);
+                }
+                result.detail = why;
+            }
+        }
+    }
     json!({
         "schema_version": "fleet.result/v1",
         "remote": remote.alias,
@@ -1134,6 +1202,14 @@ pub(crate) fn fan_out(
     ctx_prefix: &str,
     sink: &mut Sink,
 ) -> i32 {
+    let projection = match fo.select.as_deref().map(Projection::compile) {
+        None => None,
+        Some(Ok(p)) => Some(p),
+        Some(Err(why)) => {
+            eprintln!("fleet --on: {why}");
+            return 2;
+        }
+    };
     let cancel = AtomicBool::new(false);
     // Auth routes resolve here, on this thread, per connection.
     let prepared: Vec<Result<Prepared, DialResult>> =
@@ -1157,12 +1233,12 @@ pub(crate) fn fan_out(
             });
         }
         drop(tx);
-        for (i, r) in rx {
+        for (i, mut r) in rx {
             let remote = &targets[i];
             if let Some(st) = store {
                 let _ = record(st, &remote.alias, &r);
             }
-            let line = envelope(remote, &r);
+            let line = envelope(remote, &mut r, projection.as_ref());
             let kept = fo.only.is_none_or(|o| o.keeps(r.outcome));
             let failure = matches!(r.outcome, Outcome::Failed | Outcome::Unreachable);
             match fo.mode {
@@ -1221,10 +1297,6 @@ pub fn run_on(config: &Config, args: &[String]) -> i32 {
         Err(FanOutError::Usage(why)) => {
             eprintln!("fleet --on: {why}");
             return 2;
-        }
-        Err(FanOutError::NotBuilt(why)) => {
-            eprintln!("fleet --on: {why}");
-            return 69;
         }
     };
     let store = Store::default_paths();
@@ -2156,6 +2228,61 @@ exit 9
     }
 
     #[test]
+    fn select_error_marks_one_line_failed() {
+        let fleet = ["ok1", "ok2", "ok3"];
+        let dir = tmpdir("select");
+        let (lines, _, code, _) = run_fan(
+            &dir,
+            &fleet,
+            &[
+                "--on",
+                "ok*",
+                "kv",
+                "get",
+                "--select",
+                r#"if .v == "ok2" then error("boom") else .v end"#,
+            ],
+        );
+        assert_eq!(code, 1, "the failed line sets the exit");
+        assert_eq!(
+            outcomes(&lines),
+            pairs(&[("ok1", "ok"), ("ok2", "failed"), ("ok3", "ok")])
+        );
+        for l in &lines {
+            match l["remote"].as_str().unwrap() {
+                "ok2" => {
+                    assert_eq!(l["data"], Value::Null);
+                    assert!(l["detail"].as_str().unwrap().contains("boom"), "{l}");
+                }
+                other => assert_eq!(l["data"], json!(other)),
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+
+        // Several outputs become an array; none becomes null.
+        let p = Projection::compile(".v, .v").unwrap();
+        assert_eq!(p.apply(&json!({"v": 1})).unwrap(), json!([1, 1]));
+        let p = Projection::compile("empty").unwrap();
+        assert_eq!(p.apply(&json!({"v": 1})).unwrap(), Value::Null);
+        let p = Projection::compile(".a.b | keys").unwrap();
+        assert_eq!(
+            p.apply(&json!({"a": {"b": {"y": 1, "x": 2}}})).unwrap(),
+            json!(["x", "y"])
+        );
+        // A filter that does not compile stops the run before any dial.
+        assert!(Projection::compile(".[").is_err());
+        assert!(Projection::compile("no_such_filter").is_err());
+        let dir = tmpdir("select-bad");
+        let (lines, _, code, _) = run_fan(
+            &dir,
+            &fleet,
+            &["--on", "ok1", "--select", "no_such_filter", "x"],
+        );
+        assert_eq!((code, lines.len()), (2, 0));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn fan_out_parsing_and_selection() {
         let fo = parse_fan_out(&args(&["--on", "a,b", "--", "kv", "--only", "x"])).unwrap();
         assert_eq!(fo.argv, args(&["kv", "--only", "x"]));
@@ -2166,10 +2293,9 @@ exit 9
         // A trailing flag never eats the subcommand itself.
         let fo = parse_fan_out(&args(&["--on", "a", "--only", "ok"])).unwrap_err();
         assert!(matches!(fo, FanOutError::Usage(_)), "{fo:?}");
-        assert!(matches!(
-            parse_fan_out(&args(&["--on", "a", "--select", ".x", "kv"])),
-            Err(FanOutError::NotBuilt(_))
-        ));
+        let fo = parse_fan_out(&args(&["--on", "a", "kv", "get", "--select", ".x"])).unwrap();
+        assert_eq!(fo.select.as_deref(), Some(".x"));
+        assert_eq!(fo.argv, args(&["kv", "get"]));
         assert!(matches!(
             parse_fan_out(&args(&["--on", "a", "--mode", "all", "kv"])),
             Err(FanOutError::Usage(_))

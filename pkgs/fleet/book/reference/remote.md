@@ -78,7 +78,7 @@ Each dial runs remote `fleet` with the caller's argv, once:
 ## Running on remotes (`--on`)
 
 ```
-fleet --on <selector> [--mode map|collect|any|some|first] [--only ok|failed] [--tee FILE] <subcommand> [args]
+fleet --on <selector> [--mode map|collect|any|some|first] [--only ok|failed] [--tee FILE] [--select EXPR] <subcommand> [args]
 ```
 
 `--on` comes first. The other fan-out flags may sit beside it or at the end
@@ -115,5 +115,21 @@ everything is passed to the remote verbatim.
 remote's exit code, `unreachable` gives 69 and `cancelled` gives 1. A
 cancelled dial kills its ssh process and counts as `cancelled` in the stats.
 
-`--select` (a jq filter over each line) is not built yet: it answers
-"not built yet" with exit 69 until slice S3b.
+## Projection (`--select`)
+
+`--select EXPR` runs a jq filter over each line's `data` before the line
+prints (slice S3b, using the jaq evaluator):
+
+```
+fleet --on 'box-*' kv get build-state --select '.status'
+```
+
+- One output replaces `data`; no output gives `null`; several give an
+  array of them.
+- The filter is compiled once, before any dial. A filter that does not
+  parse, or names a filter that does not exist, is a usage error (exit 2).
+- A filter that errors on one line (`.a.b` on a string, `error("...")`)
+  marks that line `failed`, with exit 1, `data` null and the error as
+  `detail`. The run goes on, and the line counts toward the mode's exit and
+  stop rules like any other failure.
+- `--only` filters on the outcome after projection.
