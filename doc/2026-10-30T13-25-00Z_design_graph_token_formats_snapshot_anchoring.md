@@ -686,8 +686,11 @@ keep their existing encoding and IDs.
 
 The swap agreement itself is `token.swap_agreement`: both parties sign the
 identical body `{offer, offerer, taker, from, to, from_amount, to_amount,
-window_ends}` (the #2037 pattern), and the agreement ID is the hash of that
-body. It folds nothing. A graph-native agreement carries no spread leg in this
+window_ends, nonce}` (the #2037 pattern), and the agreement ID is the hash of that
+body. The `nonce` is the taker's, distinct for every conversion it proposes
+(the client uses the sequence number of its own agreement signature), so two
+conversions on the same terms are two agreements and one's legs never execute
+the other. It folds nothing. A graph-native agreement carries no spread leg in this
 first cut: with the offerer as liquidity provider the spread credit nets against
 its own debit (§2). A third-party spread destination is not implemented yet.
 Code: `pkgs/id/src/currency/offer.rs` and `pkgs/id/src/currency/swap.rs`.
@@ -696,6 +699,13 @@ The §5 step 6 mutual cancellation is `token.swap_cancel`, with body
 `{agreement}`, signed by one party. Once both parties have signed one for the
 same agreement and no leg exists, the swap is released before its window
 closes. A cancellation never undoes a leg that landed.
+
+A matching leg the fold still holds as pending (its ancestry not yet observed)
+is not absence: it may yet apply. While one exists for a side with no applied
+leg, neither the window closing nor a mutual cancellation releases the
+reservation; after the window the swap is `Settling` until the leg is decided
+(§5 step 6, "a reservation is never silently expired while its legs are
+unaccounted for").
 
 The §4 graph-binding risk tier is `RiskTier { unfolded_below }` on the client's
 `accept_payment_tiered`. A payment the fold holds as pending (its ancestry not

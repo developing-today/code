@@ -209,6 +209,14 @@ updates:
       - dependency-name: "iroh-gossip"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
+      # n0-mainline must move with iroh-mainline-address-lookup, which pins
+      # it for tests/dht_testnet.rs. The same grouped bump (#19398) moved the
+      # plain dev-dependency to 0.8, the version the renamed n0-mainline-08
+      # already names, and cargo metadata refused the workspace ("depends on
+      # crate n0-mainline v0.8.0 multiple times with different names").
+      - dependency-name: "n0-mainline"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
