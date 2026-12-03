@@ -28,9 +28,9 @@ JSON shapes, field order, note placement and fatal messages mirror the
 Python, and the parity tests diff rendered envelopes and SQL strings against
 fixtures recorded from the production Python module.
 
-## The 73 public modules, grouped by job
+## The 74 public modules, grouped by job
 
-`lib.rs` declares 73 public modules. Grouped by the job they do:
+`lib.rs` declares 74 public modules. Grouped by the job they do:
 
 ### Retrieval
 
@@ -122,6 +122,7 @@ fixtures recorded from the production Python module.
 | Module               | Job                                                                                                                                                                                                |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `eval`               | The offline retrieval evaluation harness: saved rankings from any signal scored against judged qrels (nDCG@10, Recall@100, Recall@1000, MRR@10), with dev/test split discipline                    |
+| `latency`            | The local latency harness for the search benchmark protocol (#18632): `WorkloadSpec` as a code type, monolith vs locally re-partitioned fan-out arms timed over the eval scoring path, the section 4.3 report shape with raw samples and the corpus digest named; no local timing is a performance result |
 | `feedback`           | Feedback capture in the `atlas-feedback/v1` schema: votes attached to a query and chunk identity, the append-only JSONL sink, and the derived supersede view                                       |
 | `feedback_normalise` | The normalisation pass over raw feedback: categories, summaries, self-feedback detection and requester weighting, emitted as derived records — the raw store is never rewritten                    |
 | `query_embed`        | The query-embed store (`atlas-query-embed/v1`, #18608): persists the query vector the vector branch computed, once per distinct (query text hash, model), as daily JSONL in the trace sink's directory; the section 3.3 retention gate withholds the vector when the surface may not keep the query text |
