@@ -158,12 +158,49 @@ impl RemoteWorldSession {
         Ok(())
     }
 
-    /// Record one frame in suite transcript shape. A join frame's
-    /// capability is redacted to [`RECORDED_CAPABILITY_PLACEHOLDER`]:
-    /// recordings are committed artifacts and must not carry a secret.
+    /// Ask the host which module is active (`info`, answered by
+    /// `module_info`), for the join to name it.
+    async fn active_module_hash(&mut self, capability: &str) -> Result<Option<String>> {
+        let info_frame = json!({ "type": "info", "capability": capability });
+        self.client
+            .send_json(&info_frame)
+            .await
+            .context("send world-session info")?;
+        self.record("client", &info_frame);
+        loop {
+            let frame = self
+                .client
+                .recv_json()
+                .await
+                .context("receive world-session frame")?
+                .context("world host closed before answering info")?;
+            self.record("server", &frame);
+            match frame.get("type").and_then(Value::as_str) {
+                Some("module_info") => {
+                    return Ok(frame
+                        .get("active_module_hash")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned));
+                }
+                Some("error") => bail!(
+                    "world host refused the session: {}",
+                    frame["message"].as_str().unwrap_or("unspecified error")
+                ),
+                _ => {}
+            }
+        }
+    }
+
+    /// Record one frame in suite transcript shape. A join or info
+    /// frame's capability is redacted to
+    /// [`RECORDED_CAPABILITY_PLACEHOLDER`]: recordings are committed
+    /// artifacts and must not carry a secret.
     fn record(&mut self, from: &str, frame: &Value) {
         let mut frame = frame.clone();
-        if frame.get("type").and_then(Value::as_str) == Some("join") {
+        if matches!(
+            frame.get("type").and_then(Value::as_str),
+            Some("join" | "info")
+        ) {
             frame["capability"] = Value::String(RECORDED_CAPABILITY_PLACEHOLDER.to_owned());
         }
         self.recorded.push(json!({ "from": from, "frame": frame }));
@@ -322,15 +359,28 @@ pub async fn join_world_session(
         .await
         .context("connect to world host")?;
     client = client.with_world(world.filter(|name| !name.trim().is_empty()));
-    let join_frame = json!({
-        "type": "join",
-        "capability": capability,
-        "after": null,
-    });
     let mut session = RemoteWorldSession {
         client,
         recorded: Vec::new(),
     };
+    // The host admits a join only for the module the client names
+    // (#19253): it binds a verified release preflight to admission, so
+    // a join that names no module is refused once one is active. The
+    // bridge asks which module is active with `info` and joins that
+    // one; if an install lands in between, the join is refused rather
+    // than attached to a module the bridge never saw.
+    let expected_module_hash =
+        tokio::time::timeout(INITIAL_VIEW_TIMEOUT, session.active_module_hash(capability))
+            .await
+            .context("timed out waiting for the host's module info")??;
+    let mut join_frame = json!({
+        "type": "join",
+        "capability": capability,
+        "after": null,
+    });
+    if let Some(hash) = expected_module_hash {
+        join_frame["expected_module_hash"] = Value::String(hash);
+    }
     session
         .client
         .send_json(&join_frame)
