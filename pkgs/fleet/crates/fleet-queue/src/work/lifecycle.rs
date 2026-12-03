@@ -1083,6 +1083,14 @@ pub enum ReceiptStepKind {
     Claim,
     /// A hydration.
     Hydrate,
+    /// A journal checkpoint write (CLI-05).
+    Checkpoint,
+    /// A lifecycle state transition (CLI-05).
+    Transition,
+    /// A lease release (CLI-05).
+    ReleaseLease,
+    /// A lease transfer to another worker (CLI-05).
+    TransferLease,
 }
 
 /// One step's entry in the receipt: which step ran and its code.
@@ -1431,6 +1439,492 @@ pub fn work_open(
         }
     }
     receipt
+}
+
+// ---------------------------------------------------------------------
+// CLI-05 (#9502): lifecycle transitions with checkpoint / park /
+// resume / handoff receipts, per the #9206 design component
+// (9206-work-item-lifecycle-fleet-subcommands.md, rows for
+// active -> parked and parked -> active, and the `fleet work park`
+// contract: checkpoint -> transition -> release lease under one
+// versioned service operation).
+//
+// The service owns ordering and the receipt and nothing else, like
+// CLI-04. Durable effects sit behind [`LifecyclePort`]; tests drive
+// the service with fake ports. Three rules hold throughout:
+//
+// * A park that releases the lease requires a durable checkpoint
+//   first: the checkpoint step runs before the transition, and the
+//   lease is released only after the checkpoint is durable and the
+//   transition has landed. A checkpoint failure reports no park.
+// * Every transition defines its partial recovery: when a later step
+//   fails, the receipt is `partial`, names the step that failed, and
+//   records the single recovery step that remains — never a blind
+//   retry of the whole operation.
+// * The receipt separates delivery, acknowledgement and start: a
+//   transition the store accepted delivery of but never acknowledged
+//   is `uncertain`, never `accepted`, and a delivered/acknowledged
+//   transition whose execution never started is `partial`.
+// ---------------------------------------------------------------------
+
+use super::journal::CheckpointRef;
+
+/// One CLI-05 lifecycle verb (`work.block/unblock/park/resume/
+/// release/handoff/checkpoint`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LifecycleVerb {
+    Block,
+    Unblock,
+    Park,
+    Resume,
+    Release,
+    Handoff,
+    Checkpoint,
+}
+
+impl LifecycleVerb {
+    /// The `work.*` spelling of this verb.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Block => "work.block",
+            Self::Unblock => "work.unblock",
+            Self::Park => "work.park",
+            Self::Resume => "work.resume",
+            Self::Release => "work.release",
+            Self::Handoff => "work.handoff",
+            Self::Checkpoint => "work.checkpoint",
+        }
+    }
+
+    /// The workflow state this verb moves the item to, when it is a
+    /// state transition at all. `Release` and `Checkpoint` are
+    /// ownership/journal operations: they change no workflow state.
+    pub fn target(self, current: WorkflowState, has_owner: bool) -> Option<WorkflowState> {
+        match self {
+            Self::Block => Some(WorkflowState::Blocked),
+            // Unblocking returns the item to the pool, or to active
+            // when an owner still holds its claim.
+            Self::Unblock => Some(if has_owner {
+                WorkflowState::Active
+            } else {
+                WorkflowState::Open
+            }),
+            Self::Park => Some(WorkflowState::Parked),
+            Self::Resume => Some(WorkflowState::Active),
+            Self::Handoff => Some(WorkflowState::Active),
+            Self::Release | Self::Checkpoint => None,
+        }
+    }
+}
+
+/// The lifecycle record one transition acts on: the item's current
+/// workflow state and its ownership facts. Execution evidence is
+/// deliberately not here — a lease is not proof a session started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LifecycleRecord {
+    pub work: WorkRef,
+    pub state: WorkflowState,
+    /// The current lease generation (the fence), when claimed.
+    pub lease_generation: Option<u64>,
+    /// The worker holding the claim, when claimed.
+    pub owner: Option<String>,
+}
+
+/// Options for one CLI-05 invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LifecycleOptions {
+    /// The invocation's operation identity (REL-03). A repeat
+    /// invocation returns the stored receipt; no effect runs twice.
+    pub operation_id: String,
+    pub verb: LifecycleVerb,
+    /// `--reason`: required for `block` and `park`.
+    pub reason: Option<String>,
+    /// `--checkpoint`: a checkpoint to make durable as part of this
+    /// operation (required before a lease-releasing park).
+    pub checkpoint: Option<CheckpointRef>,
+    /// `--release-lease`: release the claim's lease as the final
+    /// step of a park.
+    pub release_lease: bool,
+    /// The lease generation the caller read. A mismatch with the
+    /// record is a conflict before any effect runs.
+    pub expected_lease_generation: Option<u64>,
+    /// Whether the actor is authorized for this item. An
+    /// unauthorized actor mutates nothing.
+    pub actor_authorized: bool,
+    /// The receiving worker for `handoff`.
+    pub to_worker: Option<String>,
+    /// Resume/unblock blocker recheck: every blocker resolved.
+    pub blockers_clear: bool,
+}
+
+/// How far one delivered transition got, recorded as three separate
+/// facts on the receipt — never collapsed into one "done".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExecutionPhases {
+    /// The store took delivery of the transition intent.
+    pub delivered: bool,
+    /// The store acknowledged the transition as recorded.
+    pub acknowledged: bool,
+    /// Execution of the transition's effects started.
+    pub started: bool,
+}
+
+/// The one recovery step a partial receipt leaves behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryStep {
+    /// Only the lease release remains; do not re-run the transition.
+    ReleaseLeaseOnly,
+    /// Only the lease transfer remains; the state already moved.
+    TransferLeaseOnly,
+    /// Re-run the checkpoint write; nothing else ran.
+    CheckpointOnly,
+}
+
+/// The CLI-05 receipt: one entry per step that ran, in order, plus
+/// the before/after state and the separated execution phases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LifecycleReceipt {
+    pub operation_id: String,
+    pub verb: LifecycleVerb,
+    pub outcome: Outcome,
+    pub code: Option<String>,
+    pub steps: Vec<ReceiptStep>,
+    pub state_before: WorkflowState,
+    pub state_after: WorkflowState,
+    /// The lease generation in force after the operation, when any.
+    pub lease_generation_after: Option<u64>,
+    /// The durable checkpoint's id, when a checkpoint step ran.
+    pub checkpoint_id: Option<String>,
+    pub execution: ExecutionPhases,
+    /// The single remaining recovery step, when `outcome` is
+    /// `Partial`.
+    pub recovery: Option<RecoveryStep>,
+}
+
+/// What the transition store reports for one delivered transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransitionAck {
+    /// Delivered, acknowledged, and execution started.
+    Completed,
+    /// Delivered but never acknowledged: the effect is unknown.
+    DeliveredUnacknowledged,
+    /// Delivered and acknowledged, but execution never started.
+    AcknowledgedNotStarted,
+    /// The store refused the transition (e.g. stale version).
+    Refused,
+}
+
+/// The durable effects a CLI-05 operation needs, behind one port.
+/// The CLI drives it with the real queue/journal stores; tests drive
+/// it with fakes.
+pub trait LifecyclePort {
+    /// The stored receipt for this operation, when it already ran.
+    fn stored_receipt(&mut self, operation_id: &str) -> Option<LifecycleReceipt>;
+    /// Persist the receipt under its operation identity.
+    fn store_receipt(&mut self, receipt: &LifecycleReceipt);
+    /// Make a checkpoint durable. `Err` means not durable: nothing
+    /// that depends on the checkpoint may proceed.
+    fn write_checkpoint(&mut self, checkpoint: &CheckpointRef) -> Result<(), String>;
+    /// Deliver one workflow transition to the store.
+    fn transition(&mut self, work: &WorkRef, to: WorkflowState) -> TransitionAck;
+    /// Release the lease at `generation`. `false` is a failed
+    /// release: the lease still stands.
+    fn release_lease(&mut self, work: &WorkRef, generation: u64) -> bool;
+    /// Transfer the lease to `to_worker`, returning the new lease
+    /// generation (strictly greater, per the resume/handoff fence
+    /// rule). `None` is a failed transfer.
+    fn transfer_lease(&mut self, work: &WorkRef, to_worker: &str) -> Option<u64>;
+}
+
+fn lifecycle_receipt(options: &LifecycleOptions, record: &LifecycleRecord) -> LifecycleReceipt {
+    LifecycleReceipt {
+        operation_id: options.operation_id.clone(),
+        verb: options.verb,
+        outcome: Outcome::Rejected,
+        code: None,
+        steps: Vec::new(),
+        state_before: record.state,
+        state_after: record.state,
+        lease_generation_after: record.lease_generation,
+        checkpoint_id: None,
+        execution: ExecutionPhases::default(),
+        recovery: None,
+    }
+}
+
+fn refuse(receipt: &mut LifecycleReceipt, kind: ReceiptStepKind, code: &str) {
+    receipt.steps.push(step(kind, code));
+    receipt.outcome = Outcome::Rejected;
+    receipt.code = Some(code.to_string());
+}
+
+/// Run one CLI-05 lifecycle operation against `record`, ordering its
+/// steps per the design contract and returning its receipt. Refusals
+/// raised before the first effect mutate nothing.
+pub fn work_lifecycle(
+    port: &mut dyn LifecyclePort,
+    record: &LifecycleRecord,
+    options: &LifecycleOptions,
+) -> LifecycleReceipt {
+    if let Some(stored) = port.stored_receipt(&options.operation_id) {
+        return stored;
+    }
+    let mut receipt = lifecycle_receipt(options, record);
+    let finish = |port: &mut dyn LifecyclePort, receipt: LifecycleReceipt| {
+        port.store_receipt(&receipt);
+        receipt
+    };
+
+    // Gates that precede every effect: authorization, the fence the
+    // caller read, and the transition table itself.
+    if !options.actor_authorized {
+        refuse(&mut receipt, ReceiptStepKind::Transition, "unauthorized_actor");
+        return finish(port, receipt);
+    }
+    if let Some(expected) = options.expected_lease_generation {
+        if Some(expected) != record.lease_generation {
+            receipt.steps.push(step(
+                ReceiptStepKind::Transition,
+                "stale_lease_generation",
+            ));
+            receipt.outcome = Outcome::Conflict;
+            receipt.code = Some("stale_lease_generation".to_string());
+            return finish(port, receipt);
+        }
+    }
+    let target = options.verb.target(record.state, record.owner.is_some());
+    if let Some(to) = target {
+        if to != record.state && !is_valid_transition(record.state, to) {
+            refuse(&mut receipt, ReceiptStepKind::Transition, "invalid_transition");
+            return finish(port, receipt);
+        }
+    }
+    match options.verb {
+        LifecycleVerb::Block | LifecycleVerb::Park => {
+            if options.reason.as_deref().unwrap_or("").trim().is_empty() {
+                refuse(&mut receipt, ReceiptStepKind::Transition, "reason_required");
+                return finish(port, receipt);
+            }
+        }
+        LifecycleVerb::Resume | LifecycleVerb::Unblock => {
+            if !options.blockers_clear {
+                refuse(
+                    &mut receipt,
+                    ReceiptStepKind::Transition,
+                    "blockers_unresolved",
+                );
+                return finish(port, receipt);
+            }
+        }
+        LifecycleVerb::Handoff => {
+            if options.to_worker.as_deref().unwrap_or("").trim().is_empty() {
+                refuse(&mut receipt, ReceiptStepKind::TransferLease, "handoff_target_required");
+                return finish(port, receipt);
+            }
+        }
+        LifecycleVerb::Release => {
+            if record.lease_generation.is_none() {
+                refuse(&mut receipt, ReceiptStepKind::ReleaseLease, "no_lease_held");
+                return finish(port, receipt);
+            }
+        }
+        LifecycleVerb::Checkpoint => {
+            if options.checkpoint.is_none() {
+                refuse(
+                    &mut receipt,
+                    ReceiptStepKind::Checkpoint,
+                    "checkpoint_required",
+                );
+                return finish(port, receipt);
+            }
+        }
+    }
+
+    // The park gate (the CLI-05 oracle): a park that releases the
+    // lease requires a checkpoint, and the checkpoint must be
+    // durable before the transition — and therefore before the
+    // release — runs. Without one the park is refused outright.
+    let needs_checkpoint = options.checkpoint.is_some()
+        || options.verb == LifecycleVerb::Checkpoint
+        || (options.verb == LifecycleVerb::Park && options.release_lease);
+    if options.verb == LifecycleVerb::Park && options.release_lease && options.checkpoint.is_none()
+    {
+        refuse(
+            &mut receipt,
+            ReceiptStepKind::Checkpoint,
+            "checkpoint_required_before_release",
+        );
+        return finish(port, receipt);
+    }
+    if needs_checkpoint {
+        let checkpoint = options
+            .checkpoint
+            .as_ref()
+            .expect("checkpoint presence checked above");
+        if let Err(error) = checkpoint.validate() {
+            receipt
+                .steps
+                .push(step(ReceiptStepKind::Checkpoint, error.code()));
+            receipt.outcome = Outcome::Rejected;
+            receipt.code = Some(error.code().to_string());
+            receipt.recovery = Some(RecoveryStep::CheckpointOnly);
+            return finish(port, receipt);
+        }
+        match port.write_checkpoint(checkpoint) {
+            Ok(()) => {
+                receipt
+                    .steps
+                    .push(step(ReceiptStepKind::Checkpoint, "durable"));
+                receipt.checkpoint_id = Some(checkpoint.checkpoint_id.clone());
+            }
+            Err(_) => {
+                // If the checkpoint fails, do not report parked and
+                // do not release: nothing else has run.
+                refuse(
+                    &mut receipt,
+                    ReceiptStepKind::Checkpoint,
+                    "checkpoint_not_durable",
+                );
+                receipt.recovery = Some(RecoveryStep::CheckpointOnly);
+                return finish(port, receipt);
+            }
+        }
+        if options.verb == LifecycleVerb::Checkpoint {
+            receipt.outcome = Outcome::Accepted;
+            return finish(port, receipt);
+        }
+    }
+
+    // The transition itself, with delivery / acknowledgement / start
+    // kept separate on the receipt.
+    if let Some(to) = target {
+        if to != record.state {
+            receipt.execution.delivered = true;
+            match port.transition(&record.work, to) {
+                TransitionAck::Completed => {
+                    receipt.execution.acknowledged = true;
+                    receipt.execution.started = true;
+                    receipt
+                        .steps
+                        .push(step(ReceiptStepKind::Transition, "transitioned"));
+                    receipt.state_after = to;
+                }
+                TransitionAck::DeliveredUnacknowledged => {
+                    receipt
+                        .steps
+                        .push(step(ReceiptStepKind::Transition, "delivered_unacknowledged"));
+                    receipt.outcome = Outcome::Uncertain;
+                    receipt.code = Some("transition_unacknowledged".to_string());
+                    return finish(port, receipt);
+                }
+                TransitionAck::AcknowledgedNotStarted => {
+                    receipt.execution.acknowledged = true;
+                    receipt
+                        .steps
+                        .push(step(ReceiptStepKind::Transition, "acknowledged_not_started"));
+                    receipt.outcome = Outcome::Partial;
+                    receipt.code = Some("transition_not_started".to_string());
+                    receipt.state_after = to;
+                    return finish(port, receipt);
+                }
+                TransitionAck::Refused => {
+                    refuse(&mut receipt, ReceiptStepKind::Transition, "transition_refused");
+                    return finish(port, receipt);
+                }
+            }
+        }
+    }
+
+    // Final ownership step: release or transfer, after the
+    // transition. A failure here is partial — the state already
+    // moved — and the recovery is that step alone.
+    match options.verb {
+        LifecycleVerb::Park if options.release_lease => {
+            let generation = record
+                .lease_generation
+                .expect("a lease-releasing park acts on a claimed item");
+            if port.release_lease(&record.work, generation) {
+                receipt
+                    .steps
+                    .push(step(ReceiptStepKind::ReleaseLease, "released"));
+                receipt.lease_generation_after = None;
+                receipt.outcome = Outcome::Accepted;
+            } else {
+                receipt
+                    .steps
+                    .push(step(ReceiptStepKind::ReleaseLease, "release_failed"));
+                receipt.outcome = Outcome::Partial;
+                receipt.code = Some("lease_release_failed".to_string());
+                receipt.recovery = Some(RecoveryStep::ReleaseLeaseOnly);
+            }
+        }
+        LifecycleVerb::Release => {
+            let generation = record.lease_generation.expect("checked above");
+            if port.release_lease(&record.work, generation) {
+                receipt
+                    .steps
+                    .push(step(ReceiptStepKind::ReleaseLease, "released"));
+                receipt.lease_generation_after = None;
+                receipt.outcome = Outcome::Accepted;
+            } else {
+                receipt
+                    .steps
+                    .push(step(ReceiptStepKind::ReleaseLease, "release_failed"));
+                receipt.outcome = Outcome::Partial;
+                receipt.code = Some("lease_release_failed".to_string());
+                receipt.recovery = Some(RecoveryStep::ReleaseLeaseOnly);
+            }
+        }
+        LifecycleVerb::Handoff => {
+            let to_worker = options.to_worker.as_deref().expect("checked above");
+            match port.transfer_lease(&record.work, to_worker) {
+                Some(new_generation) if record.lease_generation.is_none_or(|g| new_generation > g) => {
+                    receipt
+                        .steps
+                        .push(step(ReceiptStepKind::TransferLease, "transferred"));
+                    receipt.lease_generation_after = Some(new_generation);
+                    receipt.outcome = Outcome::Accepted;
+                }
+                _ => {
+                    receipt
+                        .steps
+                        .push(step(ReceiptStepKind::TransferLease, "transfer_failed"));
+                    receipt.outcome = Outcome::Partial;
+                    receipt.code = Some("lease_transfer_failed".to_string());
+                    receipt.recovery = Some(RecoveryStep::TransferLeaseOnly);
+                }
+            }
+        }
+        LifecycleVerb::Resume => {
+            // A resume claims a strictly greater fence; the prior
+            // generation (released at park, or lapsed) is never
+            // reused. Modelled as a transfer to the resuming owner.
+            let resumer = record.owner.clone().unwrap_or_default();
+            match port.transfer_lease(&record.work, &resumer) {
+                Some(new_generation)
+                    if record.lease_generation.is_none_or(|g| new_generation > g) =>
+                {
+                    receipt
+                        .steps
+                        .push(step(ReceiptStepKind::TransferLease, "new_fence"));
+                    receipt.lease_generation_after = Some(new_generation);
+                    receipt.outcome = Outcome::Accepted;
+                }
+                _ => {
+                    receipt
+                        .steps
+                        .push(step(ReceiptStepKind::TransferLease, "transfer_failed"));
+                    receipt.outcome = Outcome::Partial;
+                    receipt.code = Some("resume_fence_failed".to_string());
+                    receipt.recovery = Some(RecoveryStep::TransferLeaseOnly);
+                }
+            }
+        }
+        _ => {
+            receipt.outcome = Outcome::Accepted;
+        }
+    }
+    finish(port, receipt)
 }
 
 #[cfg(test)]
@@ -2702,5 +3196,319 @@ mod cli04_tests {
         assert_eq!(receipt.code.as_deref(), Some("stale_item"));
         assert!(receipt.claimed.is_none());
         assert!(hydrate.calls.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod cli05_tests {
+    use super::super::journal::{
+        CommitRef, JournalVisibility, TestState, CHECKPOINT_SCHEMA_VERSION,
+    };
+    use super::*;
+
+    fn checkpoint(id: &str) -> CheckpointRef {
+        CheckpointRef {
+            schema_version: CHECKPOINT_SCHEMA_VERSION.to_string(),
+            checkpoint_id: id.to_string(),
+            work: WorkRef::new("local", "9502").unwrap(),
+            sequence: "7".to_string(),
+            objective: "Land CLI-05".to_string(),
+            completed_steps: vec!["claim".to_string()],
+            outstanding_work: vec!["verify".to_string()],
+            important_paths: vec![],
+            commit: CommitRef {
+                branch: "xaltha/9502-cli05-lifecycle".to_string(),
+                head_sha: "ac59375f7e111111111111111111111111111111".to_string(),
+            },
+            tests: TestState {
+                run_ref: None,
+                passed: vec![],
+                pending: vec![],
+                failed: vec![],
+            },
+            blockers: vec![],
+            cursors: vec![],
+            hydration: None,
+            next_action: "Resume and verify".to_string(),
+            session_ref: None,
+            worker_ref: Some("xaltha".to_string()),
+            created_at: "2026-12-03T02:00:00Z".to_string(),
+            supersedes: None,
+            visibility: JournalVisibility::Private,
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeLifecycle {
+        stored: Option<LifecycleReceipt>,
+        checkpoint_result: Result<(), String>,
+        ack: Option<TransitionAck>,
+        release_ok: bool,
+        transfer_to: Option<u64>,
+        calls: Vec<&'static str>,
+    }
+
+    impl Default for FakeLifecycle {
+        fn default() -> Self {
+            Self {
+                stored: None,
+                checkpoint_result: Ok(()),
+                ack: None,
+                release_ok: true,
+                transfer_to: None,
+                calls: Vec::new(),
+            }
+        }
+    }
+
+    impl LifecyclePort for FakeLifecycle {
+        fn stored_receipt(&mut self, _: &str) -> Option<LifecycleReceipt> {
+            self.stored.clone()
+        }
+        fn store_receipt(&mut self, receipt: &LifecycleReceipt) {
+            self.stored = Some(receipt.clone());
+        }
+        fn write_checkpoint(&mut self, _: &CheckpointRef) -> Result<(), String> {
+            self.calls.push("checkpoint");
+            self.checkpoint_result.clone()
+        }
+        fn transition(&mut self, _: &WorkRef, _: WorkflowState) -> TransitionAck {
+            self.calls.push("transition");
+            self.ack.unwrap_or(TransitionAck::Completed)
+        }
+        fn release_lease(&mut self, _: &WorkRef, _: u64) -> bool {
+            self.calls.push("release");
+            self.release_ok
+        }
+        fn transfer_lease(&mut self, _: &WorkRef, _: &str) -> Option<u64> {
+            self.calls.push("transfer");
+            self.transfer_to
+        }
+    }
+
+    fn active_record() -> LifecycleRecord {
+        LifecycleRecord {
+            work: WorkRef::new("local", "9502").unwrap(),
+            state: WorkflowState::Active,
+            lease_generation: Some(3),
+            owner: Some("xaltha".to_string()),
+        }
+    }
+
+    fn options(verb: LifecycleVerb) -> LifecycleOptions {
+        LifecycleOptions {
+            operation_id: "op-cli05-1".to_string(),
+            verb,
+            reason: Some("waiting on a runner".to_string()),
+            checkpoint: None,
+            release_lease: false,
+            expected_lease_generation: Some(3),
+            actor_authorized: true,
+            to_worker: None,
+            blockers_clear: true,
+        }
+    }
+
+    /// CLI-05 oracle: a park that releases the lease requires a
+    /// durable checkpoint before the release. No checkpoint — or a
+    /// checkpoint that does not become durable — means no
+    /// transition and no release; a durable checkpoint orders the
+    /// steps checkpoint -> transition -> release.
+    #[test]
+    fn work_park_requires_durable_checkpoint_before_release() {
+        let record = active_record();
+        let mut opts = options(LifecycleVerb::Park);
+        opts.release_lease = true;
+
+        // No checkpoint at all: refused before any effect.
+        let mut port = FakeLifecycle::default();
+        let receipt = work_lifecycle(&mut port, &record, &opts);
+        assert_eq!(receipt.outcome, Outcome::Rejected);
+        assert_eq!(
+            receipt.code.as_deref(),
+            Some("checkpoint_required_before_release")
+        );
+        assert_eq!(receipt.state_after, WorkflowState::Active);
+        assert!(port.calls.is_empty(), "no effect may run: {:?}", port.calls);
+
+        // Checkpoint presented but the durable write fails: still no
+        // transition, no release, and the item is not reported parked.
+        opts.checkpoint = Some(checkpoint("ckpt-9502-1"));
+        let mut port = FakeLifecycle {
+            checkpoint_result: Err("store unavailable".to_string()),
+            ..FakeLifecycle::default()
+        };
+        let receipt = work_lifecycle(&mut port, &record, &opts);
+        assert_eq!(receipt.outcome, Outcome::Rejected);
+        assert_eq!(receipt.code.as_deref(), Some("checkpoint_not_durable"));
+        assert_eq!(receipt.state_after, WorkflowState::Active);
+        assert_eq!(port.calls, ["checkpoint"]);
+
+        // Durable checkpoint: park lands, lease released, step order
+        // is checkpoint -> transition -> release.
+        let mut port = FakeLifecycle::default();
+        let receipt = work_lifecycle(&mut port, &record, &opts);
+        assert_eq!(receipt.outcome, Outcome::Accepted);
+        assert_eq!(receipt.state_after, WorkflowState::Parked);
+        assert_eq!(receipt.lease_generation_after, None);
+        assert_eq!(receipt.checkpoint_id.as_deref(), Some("ckpt-9502-1"));
+        assert_eq!(port.calls, ["checkpoint", "transition", "release"]);
+        assert!(receipt.execution.delivered);
+        assert!(receipt.execution.acknowledged);
+        assert!(receipt.execution.started);
+    }
+
+    #[test]
+    fn work_park_release_failure_is_partial_with_release_only_recovery() {
+        let record = active_record();
+        let mut opts = options(LifecycleVerb::Park);
+        opts.release_lease = true;
+        opts.checkpoint = Some(checkpoint("ckpt-9502-2"));
+        let mut port = FakeLifecycle {
+            release_ok: false,
+            ..FakeLifecycle::default()
+        };
+        let receipt = work_lifecycle(&mut port, &record, &opts);
+        assert_eq!(receipt.outcome, Outcome::Partial);
+        assert_eq!(receipt.code.as_deref(), Some("lease_release_failed"));
+        assert_eq!(receipt.state_after, WorkflowState::Parked);
+        assert_eq!(receipt.lease_generation_after, Some(3));
+        assert_eq!(receipt.recovery, Some(RecoveryStep::ReleaseLeaseOnly));
+    }
+
+    #[test]
+    fn work_lifecycle_receipt_separates_delivery_ack_and_start() {
+        let record = active_record();
+        let opts = options(LifecycleVerb::Block);
+        // Delivered but unacknowledged: uncertain, never accepted,
+        // and the state is not asserted moved.
+        let mut port = FakeLifecycle {
+            ack: Some(TransitionAck::DeliveredUnacknowledged),
+            ..FakeLifecycle::default()
+        };
+        let receipt = work_lifecycle(&mut port, &record, &opts);
+        assert_eq!(receipt.outcome, Outcome::Uncertain);
+        assert!(receipt.execution.delivered);
+        assert!(!receipt.execution.acknowledged);
+        assert!(!receipt.execution.started);
+        assert_eq!(receipt.state_after, WorkflowState::Active);
+        // Acknowledged but not started: partial.
+        let mut port = FakeLifecycle {
+            ack: Some(TransitionAck::AcknowledgedNotStarted),
+            ..FakeLifecycle::default()
+        };
+        let receipt = work_lifecycle(&mut port, &record, &opts);
+        assert_eq!(receipt.outcome, Outcome::Partial);
+        assert!(receipt.execution.acknowledged);
+        assert!(!receipt.execution.started);
+    }
+
+    #[test]
+    fn work_lifecycle_negative_cases_mutate_nothing() {
+        let record = active_record();
+        // Unauthorized actor.
+        let mut opts = options(LifecycleVerb::Block);
+        opts.actor_authorized = false;
+        let mut port = FakeLifecycle::default();
+        let receipt = work_lifecycle(&mut port, &record, &opts);
+        assert_eq!(receipt.code.as_deref(), Some("unauthorized_actor"));
+        assert!(port.calls.is_empty());
+        // Stale lease generation the caller read.
+        let mut opts = options(LifecycleVerb::Block);
+        opts.expected_lease_generation = Some(2);
+        let mut port = FakeLifecycle::default();
+        let receipt = work_lifecycle(&mut port, &record, &opts);
+        assert_eq!(receipt.outcome, Outcome::Conflict);
+        assert_eq!(receipt.code.as_deref(), Some("stale_lease_generation"));
+        assert!(port.calls.is_empty());
+        // Block without a reason.
+        let mut opts = options(LifecycleVerb::Block);
+        opts.reason = None;
+        let mut port = FakeLifecycle::default();
+        let receipt = work_lifecycle(&mut port, &record, &opts);
+        assert_eq!(receipt.code.as_deref(), Some("reason_required"));
+        assert!(port.calls.is_empty());
+        // Invalid transition: park a completed item.
+        let done = LifecycleRecord {
+            state: WorkflowState::Completed,
+            lease_generation: None,
+            owner: None,
+            ..active_record()
+        };
+        let mut opts = options(LifecycleVerb::Park);
+        opts.expected_lease_generation = None;
+        let mut port = FakeLifecycle::default();
+        let receipt = work_lifecycle(&mut port, &done, &opts);
+        assert_eq!(receipt.code.as_deref(), Some("invalid_transition"));
+        assert!(port.calls.is_empty());
+        // Resume with unresolved blockers stays parked.
+        let parked = LifecycleRecord {
+            state: WorkflowState::Parked,
+            lease_generation: None,
+            owner: None,
+            ..active_record()
+        };
+        let mut opts = options(LifecycleVerb::Resume);
+        opts.expected_lease_generation = None;
+        opts.blockers_clear = false;
+        let mut port = FakeLifecycle::default();
+        let receipt = work_lifecycle(&mut port, &parked, &opts);
+        assert_eq!(receipt.code.as_deref(), Some("blockers_unresolved"));
+        assert_eq!(receipt.state_after, WorkflowState::Parked);
+        assert!(port.calls.is_empty());
+    }
+
+    #[test]
+    fn work_lifecycle_replay_returns_stored_receipt_without_effects() {
+        let record = active_record();
+        let opts = options(LifecycleVerb::Block);
+        let mut port = FakeLifecycle::default();
+        let first = work_lifecycle(&mut port, &record, &opts);
+        assert_eq!(first.outcome, Outcome::Accepted);
+        let calls_after_first = port.calls.len();
+        let second = work_lifecycle(&mut port, &record, &opts);
+        assert_eq!(second, first);
+        assert_eq!(port.calls.len(), calls_after_first);
+    }
+
+    #[test]
+    fn work_resume_and_handoff_take_a_strictly_greater_fence() {
+        // Resume from parked: new fence issued, checkpoint retained
+        // as history (no checkpoint step runs on resume).
+        let parked = LifecycleRecord {
+            state: WorkflowState::Parked,
+            lease_generation: None,
+            owner: Some("xaltha".to_string()),
+            ..active_record()
+        };
+        let mut opts = options(LifecycleVerb::Resume);
+        opts.expected_lease_generation = None;
+        let mut port = FakeLifecycle {
+            transfer_to: Some(1),
+            ..FakeLifecycle::default()
+        };
+        let receipt = work_lifecycle(&mut port, &parked, &opts);
+        assert_eq!(receipt.outcome, Outcome::Accepted);
+        assert_eq!(receipt.state_after, WorkflowState::Active);
+        assert_eq!(receipt.lease_generation_after, Some(1));
+        // Handoff: a fence that does not increase is a failure.
+        let mut opts = options(LifecycleVerb::Handoff);
+        opts.to_worker = Some("felix".to_string());
+        let mut port = FakeLifecycle {
+            transfer_to: Some(3),
+            ..FakeLifecycle::default()
+        };
+        let receipt = work_lifecycle(&mut port, &active_record(), &opts);
+        assert_eq!(receipt.outcome, Outcome::Partial);
+        assert_eq!(receipt.code.as_deref(), Some("lease_transfer_failed"));
+        assert_eq!(receipt.recovery, Some(RecoveryStep::TransferLeaseOnly));
+        // A greater fence succeeds and the state stays active.
+        let mut port = FakeLifecycle {
+            transfer_to: Some(4),
+            ..FakeLifecycle::default()
+        };
+        let receipt = work_lifecycle(&mut port, &active_record(), &opts);
+        assert_eq!(receipt.outcome, Outcome::Accepted);
+        assert_eq!(receipt.lease_generation_after, Some(4));
     }
 }
