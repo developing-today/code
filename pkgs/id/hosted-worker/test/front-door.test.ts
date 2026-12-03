@@ -479,3 +479,107 @@ test("a client cannot reach migration control: the front door strips the princip
   const write = await worker.fetch(front("/v1/kv/note", { method: "PUT", body: "still open" }), env);
   assert.equal(write.status, 200, "nothing was frozen");
 });
+
+test("the front door refuses a suspended or export-only tenant's writes before dispatch, and keeps reads open (#15538)", async () => {
+  for (const tenant_state of ["suspended", "export_only"]) {
+    const error = tenant_state === "suspended" ? "tenant_suspended" : "tenant_export_only";
+    const tenancy = registryDb((bindingId) => ({
+      binding_id: bindingId,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state,
+    }));
+    for (const [method, path] of [
+      ["POST", "/v1/bridge/push"],
+      ["PUT", "/v1/blobs"],
+      ["GET", "/v1/bridge/ws"],
+      ["POST", "/v1/publications/publish"],
+    ]) {
+      const { env, calls } = makeEnv({}, tenancy);
+      const response = await worker.fetch(front(path, method === "GET" ? { method } : { method, body: "{}" }), env);
+      assert.equal(response.status, 403, `${tenant_state} ${method} ${path}`);
+      assert.equal(((await response.json()) as { error: string }).error, error);
+      assert.equal(calls.stub, 0, "no data-plane object is reached");
+    }
+    for (const [method, path] of [
+      ["GET", "/v1/state"],
+      ["GET", "/v1/export"],
+      ["POST", "/v1/bridge/pull"],
+    ]) {
+      const { env, calls } = makeEnv({}, tenancy);
+      await worker.fetch(front(path, method === "GET" ? { method } : { method, body: "{}" }), env);
+      assert.equal(calls.stub, 1, `${tenant_state} ${method} ${path} still reaches the tenant's object`);
+    }
+  }
+});
+
+test("the front door refuses every data-plane request for a tenant being deleted, but not its lifecycle routes (#15538)", async () => {
+  for (const tenant_state of ["deleting", "deleted"]) {
+    const tenancy = registryDb((bindingId) => ({
+      binding_id: bindingId,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state,
+    }));
+    const { env, calls } = makeEnv({}, tenancy);
+    const response = await worker.fetch(front("/v1/state"), env);
+    assert.equal(response.status, 403);
+    assert.equal(((await response.json()) as { error: string }).error, "tenant_deleted");
+    assert.equal(calls.stub, 0);
+
+    const lifecycle = await worker.fetch(front("/v1/tenant/state"), env);
+    assert.notEqual(((await lifecycle.json()) as { error?: string }).error, "tenant_deleted");
+  }
+});
+
+test("the front door reads the tenant's lifecycle from the central tenancy schema (#15538)", async () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(new URL("../tenancy/migrations/0001_tenancy_baseline.sql", import.meta.url), "utf8"));
+  db.prepare(
+    "INSERT INTO account (account_id, sub, email_contact, created_at, state, tier) VALUES ('acct-1', 'subject-1', NULL, '2026-11-26T00:00:00Z', 'active', 'standard')",
+  ).run();
+  db.prepare(
+    "INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at, superseded_by) VALUES (?, 'acct-1', 'iroh-public-key', 'active', '2026-11-26T00:00:00Z', NULL)",
+  ).run(A);
+  const { env, calls } = makeEnv({}, sqliteTenancyDb(db));
+
+  try {
+    // No tenant row yet: the binding routes as before.
+    let response = await worker.fetch(front("/v1/state"), env);
+    assert.equal(response.status, 200);
+    assert.equal(calls.stub, 1);
+
+    db.prepare(
+      "INSERT INTO tenant_db (tenant_id, participant_kind, jurisdiction, backend, state, schema_version, created_at) VALUES (?, 'user_hosted', 'us', 'd1', 'suspended', 3, '2026-11-26T00:00:00Z')",
+    ).run(A);
+    response = await worker.fetch(front("/v1/bridge/push", { method: "POST", body: "{}" }), env);
+    assert.equal(response.status, 403);
+    assert.equal(((await response.json()) as { error: string }).error, "tenant_suspended");
+    response = await worker.fetch(front("/v1/state"), env);
+    assert.equal(response.status, 200, "a suspended tenant's state stays readable");
+    assert.equal(calls.stub, 2);
+
+    db.prepare("UPDATE tenant_db SET state = 'active' WHERE tenant_id = ?").run(A);
+    response = await worker.fetch(front("/v1/state"), env);
+    assert.equal(response.status, 200);
+    assert.equal(calls.stub, 3);
+  } finally {
+    db.close();
+  }
+});
+
+test("the front door fails closed on a malformed tenant state (#15538)", async () => {
+  const { env, calls } = makeEnv(
+    {},
+    registryDb((bindingId) => ({
+      binding_id: bindingId,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state: 7,
+    })),
+  );
+  const response = await worker.fetch(front("/v1/state"), env);
+  assert.equal(response.status, 503);
+  assert.equal(((await response.json()) as { error: string }).error, "invalid_tenancy_registry_record");
+  assert.equal(calls.stub, 0);
+});

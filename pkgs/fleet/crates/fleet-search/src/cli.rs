@@ -101,6 +101,14 @@ translates to the wire request or to routing):
   --with-message        include the parent message text
   --no-cache            bypass the service cache reads (the fresh
                         result still lands in the cache)
+  --realtime            serve only a fresh service cache entry; a
+                        stale one is never served, even inside the
+                        staleness window (not part of the cache key)
+  --context LV          disclosure context of the destination:
+                        fleet-internal (default) | hosted-per-user |
+                        public-surface | local-owner. Use
+                        public-surface for anything bound for GitHub:
+                        it returns only shareable results
   --no-wait             do not block: print the service job handle
                         and return (the one-shot default waits)
   --hydrate N           hydrate the top N results to full content
@@ -210,6 +218,8 @@ struct SearchArgs {
     expand: i64,
     with_message: bool,
     no_cache: bool,
+    realtime: bool,
+    context: Option<String>,
     no_wait: bool,
     hydrate: i64,
     raw_rows: Option<String>,
@@ -241,6 +251,8 @@ impl Default for SearchArgs {
             expand: 0,
             with_message: false,
             no_cache: false,
+            realtime: false,
+            context: None,
             no_wait: false,
             hydrate: 0,
             raw_rows: None,
@@ -334,6 +346,17 @@ fn no_inline(flag: &str, inline: &Option<String>) -> Result<(), CliError> {
     }
 }
 
+/// The disclosure contexts (#12404) `--context` accepts, spelled as
+/// atlas-core's `DisclosureContext::name()` spells them. The client
+/// surface does not link atlas-core, so the list is pinned here and
+/// checked against atlas-search's own `--context` values by test.
+const DISCLOSURE_CONTEXTS: [&str; 4] = [
+    "fleet-internal",
+    "hosted-per-user",
+    "public-surface",
+    "local-owner",
+];
+
 /// Parse the search arguments (everything after the optional
 /// `search` subcommand token). Exactly one positional: the query.
 /// Both spellings of a value flag are accepted — `--flag value`
@@ -384,6 +407,11 @@ fn parse_search_args(args: &[String]) -> Result<SearchArgs, CliError> {
                 no_inline("--no-cache", &inline)?;
                 out.no_cache = true;
             }
+            "--realtime" => {
+                no_inline("--realtime", &inline)?;
+                out.realtime = true;
+            }
+            "--context" => out.context = Some(flag_value(args, &mut i, "--context", inline)?),
             "--no-wait" => {
                 no_inline("--no-wait", &inline)?;
                 out.no_wait = true;
@@ -439,6 +467,14 @@ fn parse_search_args(args: &[String]) -> Result<SearchArgs, CliError> {
         return Err(usage_err(
             "--via-service and --standalone are mutually exclusive",
         ));
+    }
+    if let Some(context) = out.context.as_deref() {
+        if !DISCLOSURE_CONTEXTS.contains(&context) {
+            return Err(usage_err(format!(
+                "invalid --context {context:?}: expected one of {}",
+                DISCLOSURE_CONTEXTS.join(", ")
+            )));
+        }
     }
     Ok(out)
 }
@@ -525,6 +561,7 @@ fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
         expand,
         with_message: parsed.with_message,
         no_cache: parsed.no_cache,
+        realtime: parsed.realtime,
         // The one-shot implies --wait (design s3.3); --no-wait
         // is the opt-out.
         wait: !parsed.no_wait,
@@ -535,6 +572,7 @@ fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
         trunc,
         vector_backend,
         page_limit: None,
+        context: parsed.context.clone(),
     })
 }
 
@@ -805,6 +843,40 @@ mod tests {
                 "{flag}"
             );
         }
+    }
+
+    #[test]
+    fn realtime_and_context_reach_the_request() {
+        // #18936: both flags parse and land on the wire request.
+        let p = parse_search_args(&args(&["q"])).unwrap();
+        assert!(!p.realtime);
+        assert_eq!(p.context, None);
+        let req = proto_request(&p).unwrap();
+        assert!(!req.realtime);
+        assert_eq!(req.context, None);
+
+        let p =
+            parse_search_args(&args(&["q", "--realtime", "--context", "public-surface"])).unwrap();
+        assert!(p.realtime);
+        assert_eq!(p.context.as_deref(), Some("public-surface"));
+        let req = proto_request(&p).unwrap();
+        assert!(req.realtime);
+        assert_eq!(req.context.as_deref(), Some("public-surface"));
+
+        for context in DISCLOSURE_CONTEXTS {
+            let p = parse_search_args(&args(&["q", &format!("--context={context}")])).unwrap();
+            assert_eq!(p.context.as_deref(), Some(context));
+        }
+    }
+
+    #[test]
+    fn invalid_context_and_valued_realtime_are_usage_errors() {
+        let err = parse_search_args(&args(&["q", "--context", "public"])).unwrap_err();
+        assert_eq!(err.0, EXIT_USAGE);
+        assert!(err.1.contains("invalid --context"), "{}", err.1);
+        let err = parse_search_args(&args(&["q", "--realtime=yes"])).unwrap_err();
+        assert_eq!(err, (EXIT_USAGE, "--realtime takes no value".to_string()));
+        assert!(parse_search_args(&args(&["q", "--context"])).is_err());
     }
 
     #[test]

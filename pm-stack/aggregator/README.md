@@ -674,6 +674,13 @@ rows, and unsupported links fail the outcomes endpoint visibly rather than
 silently dropping or inventing quality data. A missing sidecar means there
 are no curated links yet.
 
+Curate one record from a JSON file with
+`bun scripts/curate-outcome-quality-link.ts --record PATH`; this validates the
+schema and prints the record without writing. Add `--apply` to append it to the
+configured sidecar. The writer validates the existing file first, treats an
+identical ID/value as an idempotent retry, refuses an ID reused for different
+content, and reads the appended record back before reporting success.
+
 ### Store backend: Turso (#6815)
 
 Four stores that used to live only as laptop-local JSON under the
