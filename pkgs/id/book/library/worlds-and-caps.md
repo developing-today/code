@@ -47,11 +47,11 @@ instance.restore(&genesis_bytes)?;
 
 Purpose (from its `Cargo.toml`): "Capability catalog, execution limits and world manifest of the id crate (pkgs/id crate split step 1, #4403)". Its `lib.rs` describes the crate as the capability data model of `id`: the capability catalog, execution limits, and the declarative world manifest. It depends on `id-core` for `id_core::json_unique` only.
 
-The `lib.rs` doc header is stale in the same pattern as the facade's: it describes only the original three moved modules — `world_caps` and `world_limits` from `id-core`, `world_manifest` from the facade package. The crate publishes 31 public modules, not three (disagreement LIB-14).
+The `lib.rs` doc header is stale in the same pattern as the facade's: it describes only the original three moved modules — `world_caps` and `world_limits` from `id-core`, `world_manifest` from the facade package. The crate publishes 34 public modules, not three (disagreement LIB-14).
 
 ### Public modules
 
-`account_quota`, `agent_delegation`, `agent_majority`, `agent_quota_ledger`, `cap_baseline`, `cap_class`, `cap_diff`, `cap_notice`, `ceiling_audit`, `composition_purity`, `declaration`, `http_fetch_url`, `library_attach`, `library_gate`, `library_manifest`, `library_resolution`, `mcp_bridge`, `mcp_policy`, `owner_review`, `portal`, `role_config`, `shared_review`, `surface_host`, `task_delegation`, `used_caps`, `work_surfaces`, `world_agents`, `world_caps`, `world_limits`, `world_manifest`, `world_scopes`.
+`account_quota`, `agent_delegation`, `agent_majority`, `agent_quota_ledger`, `app_level`, `cap_baseline`, `cap_class`, `cap_diff`, `cap_notice`, `ceiling_audit`, `composition_purity`, `declaration`, `http_fetch_url`, `library_attach`, `library_gate`, `library_manifest`, `library_resolution`, `mcp_attach`, `mcp_bridge`, `mcp_gateway`, `mcp_policy`, `owner_review`, `portal`, `role_config`, `shared_review`, `surface_host`, `task_delegation`, `used_caps`, `work_surfaces`, `world_agents`, `world_caps`, `world_limits`, `world_manifest`, `world_scopes`.
 
 The modules fall into families:
 
