@@ -65,7 +65,10 @@ describe("extractCorpusWatermark — versions.corpus_watermark on an answer", ()
 
 describe("WatermarkCoordinator DO — the highest value survives, lower is ignored and logged", () => {
   function coordinator() {
-    return env.WATERMARK.get(env.WATERMARK.idFromName(WATERMARK_COORDINATOR_NAME));
+    // The Workers test pool's generated global Env is missing this local
+    // binding from its inferred type; index.ts declares it as required.
+    const watermarkEnv = env as typeof env & { WATERMARK: DurableObjectNamespace };
+    return watermarkEnv.WATERMARK.get(watermarkEnv.WATERMARK.idFromName(WATERMARK_COORDINATOR_NAME));
   }
 
   async function observe(stub: DurableObjectStub, value: unknown): Promise<{ corpus_watermark: number | null; outcome: string }> {
