@@ -719,6 +719,36 @@ func TestScriptCompileAlwaysBundlesUnderWorkRoot(t *testing.T) {
 	}
 }
 
+// TestScriptCompileAutoLeavesNativeNodeTypesDirect guards the auto boundary:
+// Node's transform-types parser accepts an enum, so auto must run the source
+// directly rather than create a compiled bundle.
+func TestScriptCompileAutoLeavesNativeNodeTypesDirect(t *testing.T) {
+	testsupport.RequireBinary(t, "node")
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := exec.Command(node, "--no-warnings", "--experimental-transform-types", "-e", "enum Probe { A }; console.log(Probe.A)")
+	if out, err := probe.CombinedOutput(); err != nil {
+		t.Skipf("node lacks transform-types support: %v: %s", err, out)
+	}
+	e := newEnv(t, oneServer)
+	e.setenv("MCPX_SCRIPT_RUNTIME=node")
+	e.setenv("MCPX_SCRIPT_IMPORTS=off")
+	e.setenv("MCPX_SCRIPT_COMPILE=auto")
+	out, err := e.try("exec", `enum Flavor { Vanilla = "native-ok" }; emit({entry: process.env.MCPX_ENTRY, value: Flavor.Vanilla})`)
+	if err != nil || !strings.Contains(out, "native-ok") {
+		t.Fatalf("Node should run supported non-erasable TypeScript directly: %v\n%s", err, out)
+	}
+	match := regexp.MustCompile(`"entry"\s*:\s*"([^"]+\.ts)"`).FindStringSubmatch(out)
+	if len(match) != 2 {
+		t.Fatalf("result should name the direct TypeScript entry path: %s", out)
+	}
+	if strings.Contains(filepath.Base(match[1]), "compiled-") {
+		t.Fatalf("auto should leave supported Node TypeScript on the direct path, got %q", match[1])
+	}
+}
+
 // TestScriptCheckSyntaxRefusesBeforeAnySideEffect shows script.check=syntax
 // (#1911 slice 3) stopping a program the selected runtime cannot parse
 // before anything the run does has happened. The oracle is Node's own
