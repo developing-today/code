@@ -3,7 +3,7 @@
 - Slice: #19361 (lane 1322-I, delta PRESS 2026-12-03, programme-slices)
 - Tracker: #9209 — design(pm-orchestration): leases, fencing, transactional outbox & direct verified completion
 - Baseline: triage of 2026-12-02 (queue task 26649, comment at 2026-12-02T19:51:32Z)
-- Reads: firsthand GraphQL reads this lane, 2026-12-03 ~19:37–20:35Z (tracker body + all 16 comments; native sub-issue roster with state + updated_at per child)
+- Reads: firsthand GraphQL reads this lane, 2026-12-03 ~19:37–19:47Z (tracker body + all 16 comments; native sub-issue roster with state + updated_at per child)
 
 ## Headline
 
