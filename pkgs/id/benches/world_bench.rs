@@ -152,7 +152,10 @@
 //! (#18726, slice of #18619): it serves the real WebSocket bridge on a
 //! loopback port and measures chat round trips, so its `websocket`
 //! cell is `measured` in web-feature builds; the iroh and ssh-exec
-//! adapters remain #18619's open work. The legacy
+//! adapters remain #18619's open work. Bench builds are release
+//! profile, and the root build script requires `web/dist` to hold
+//! assets in release+web builds (#7152) — a stub `web/dist/index.html`
+//! suffices for this workload, which never serves the UI assets. The legacy
 //! `bench` lines remain the compatibility view; the JSONL bundle is the
 //! source of truth for matrix consumers (#5897's comparator keys on the
 //! full matrix identity). The two async workloads (`many_worlds`,
