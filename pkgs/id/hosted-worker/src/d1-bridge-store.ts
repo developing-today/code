@@ -247,6 +247,38 @@ export class D1BridgeStore {
     return { author, seq, id: String(row.id), bytes: blobToBytes(row.bytes) };
   }
 
+  /** Every stored chain event with its exact signed bytes, in
+   * (author, seq) order — `BridgeStore.appliedEvents`, the event
+   * source of a two-source export once the log is D1-resident. */
+  async appliedEvents(): Promise<D1StoredEvent[]> {
+    const { results } = await this.db
+      .prepare("SELECT author, seq, id, bytes FROM bridge_events ORDER BY author, seq")
+      .bind()
+      .all<{ author: unknown; seq: unknown; id: unknown; bytes: unknown }>();
+    return results.map((r) => ({
+      author: String(r.author),
+      seq: Number(r.seq),
+      id: String(r.id),
+      bytes: blobToBytes(r.bytes),
+    }));
+  }
+
+  /** Bytes this store holds, for the tenant D1 plane of the budget
+   * ladder (#15538) — `BridgeStore.storedBytes`, measured the same
+   * way: the signed bytes of stored, waiting and proof-header events. */
+  async storedBytes(): Promise<number> {
+    const row = await this.db
+      .prepare(
+        `SELECT
+         (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_events) AS events,
+         (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_waiting) AS waiting,
+         (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_proof_headers) AS proofs`,
+      )
+      .bind()
+      .first<{ events: unknown; waiting: unknown; proofs: unknown }>();
+    return row === null ? 0 : Number(row.events) + Number(row.waiting) + Number(row.proofs);
+  }
+
   /** Every author this store holds a chain or an event for, sorted. */
   async knownAuthors(): Promise<string[]> {
     const { results } = await this.db

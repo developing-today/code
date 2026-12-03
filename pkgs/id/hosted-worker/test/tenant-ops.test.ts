@@ -31,6 +31,8 @@ import {
   type TenantDatabaseHandle,
   type TenantDatabaseProvider,
 } from "../src/tenant-ops.ts";
+import { TenancyRegistry } from "../src/tenancy-registry.ts";
+import { FailClosed } from "../src/routing.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = join(here, "..", "tenancy", "migrations");
@@ -938,4 +940,160 @@ test("a restricting transition the registry cannot record changes nothing; a lif
   res = await post(ops, "/v1/tenant/resume", OPERATOR);
   assert.equal(res.status, 200);
   assert.equal(centralState(central), "active", "the idempotent retry publishes");
+});
+
+// #15538: "at any moment a tenant's log is DO-resident or D1-resident,
+// and the registry row is where that fact is read from." The flip
+// records a verified rehome's outcome on the central row first, then
+// on the tenant's own row.
+const REPORT = { snapshot: 12, delta: 2, authors: 4 };
+const FLIP_AT = "2026-12-03T00:00:00.000Z";
+
+function residency(db: DatabaseSync, binding: string = BINDING) {
+  const row = db.prepare("SELECT event_log, event_log_rehomed_at FROM tenant_db WHERE tenant_id = ?").get(binding) as
+    | { event_log: string; event_log_rehomed_at: string | null }
+    | undefined;
+  return row === undefined ? undefined : { ...row };
+}
+
+test("a verified rehome flips the event log to D1 on the central row and the tenant's own (#15538)", async () => {
+  const tenantStorage = freshTenancyDb();
+  const central = freshTenancyDb();
+  seedBinding(central);
+  const ops = makeOps(tenantStorage, { TENANCY_DB: fakeTenancyDb(central), TENANT_DB_PROVIDER: new FakeProvider() });
+  await provisionedToActive(tenantStorage, ops);
+
+  let res = await call(ops, "GET", "/v1/tenant/state", OWNER);
+  assert.equal(res.body.event_log, "do", "a provisioned tenant's log starts in its DO");
+  assert.equal(res.body.event_log_rehomed_at, null);
+  assert.deepEqual(residency(central), { event_log: "do", event_log_rehomed_at: null });
+
+  res = await post(ops, "/v1/tenant/event-log/flip", PLATFORM, { at: FLIP_AT, report: REPORT });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.event_log, "d1");
+  assert.equal(res.body.event_log_rehomed_at, FLIP_AT);
+  assert.equal(res.body.state, "active", "the flip leaves the lifecycle state alone");
+  assert.deepEqual(residency(tenantStorage), { event_log: "d1", event_log_rehomed_at: FLIP_AT });
+  assert.deepEqual(residency(central), { event_log: "d1", event_log_rehomed_at: FLIP_AT });
+
+  const journal = tenantStorage.prepare("SELECT event, detail FROM ops_journal WHERE event = 'event_log_d1'").all() as {
+    event: string;
+    detail: string;
+  }[];
+  assert.equal(journal.length, 1);
+  assert.deepEqual(JSON.parse(journal[0].detail), { rehome: REPORT });
+
+  // A repeat after the flip republishes the recorded fact: the first
+  // flip's time stands, and no second journal entry is written.
+  central
+    .prepare("UPDATE tenant_db SET event_log = 'do', event_log_rehomed_at = NULL WHERE tenant_id = ?")
+    .run(BINDING);
+  res = await post(ops, "/v1/tenant/event-log/flip", PLATFORM, { at: "2026-12-09T00:00:00.000Z", report: REPORT });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.event_log_rehomed_at, FLIP_AT);
+  assert.deepEqual(residency(central), { event_log: "d1", event_log_rehomed_at: FLIP_AT });
+  assert.equal(
+    (tenantStorage.prepare("SELECT COUNT(*) AS n FROM ops_journal WHERE event = 'event_log_d1'").get() as { n: number })
+      .n,
+    1,
+  );
+});
+
+test("the event-log flip is the platform's, needs a report, a d1 backend and a live tenant (#15538)", async () => {
+  const db = freshTenancyDb();
+  seedBinding(db);
+  const ops = makeOps(db, { TENANT_DB_PROVIDER: new FakeProvider() });
+  await provisionedToActive(db, ops);
+
+  for (const actor of [OWNER, OPERATOR, ABUSE]) {
+    const res = await post(ops, "/v1/tenant/event-log/flip", actor, { report: REPORT });
+    assert.equal(res.status, 403, `${actor.role} may not flip`);
+  }
+  for (const report of [undefined, {}, { ...REPORT, delta: -1 }, { ...REPORT, authors: 1.5 }, [1, 2, 3]]) {
+    const res = await post(ops, "/v1/tenant/event-log/flip", PLATFORM, { report });
+    assert.equal(res.status, 400);
+    assert.equal(res.body.error, "rehome_report_missing");
+  }
+  assert.equal(residency(db)?.event_log, "do", "no refused flip changed the residency");
+
+  // Suspended is a live state: a rehome may run behind a suspension.
+  await post(ops, "/v1/tenant/suspend", OPERATOR);
+  let res = await post(ops, "/v1/tenant/event-log/flip", PLATFORM, { at: FLIP_AT, report: REPORT });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.state, "suspended");
+  assert.equal(res.body.event_log, "d1");
+
+  // Export-only is not: its log is on its way out, not moving.
+  const other = freshTenancyDb();
+  seedBinding(other);
+  const exporting = makeOps(other, { TENANT_DB_PROVIDER: new FakeProvider() });
+  await provisionedToActive(other, exporting);
+  await post(exporting, "/v1/tenant/export-only", OWNER);
+  res = await post(exporting, "/v1/tenant/event-log/flip", PLATFORM, { report: REPORT });
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error, "invalid_transition");
+
+  // A tenant on an older backend has no D1 database to move into.
+  const turso = freshTenancyDb();
+  seedBinding(turso);
+  const tursoOps = makeOps(turso, { TENANT_DB_PROVIDER: new FakeProvider() });
+  await post(tursoOps, "/v1/tenant/request", OWNER, { jurisdiction: "us", backend: "turso", at: T0 });
+  res = await post(tursoOps, "/v1/tenant/event-log/flip", PLATFORM, { report: REPORT });
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error, "not_a_d1_tenant");
+  assert.equal(residency(turso)?.event_log, "do");
+});
+
+test("a flip the central registry cannot record changes nothing and heals on retry (#15538)", async () => {
+  const tenantStorage = freshTenancyDb();
+  const central = freshTenancyDb();
+  seedBinding(central);
+  let refuseWrites = false;
+  const base = fakeTenancyDb(central);
+  const flaky = {
+    prepare(query: string) {
+      const stmt = base.prepare(query);
+      return {
+        bind(...values: Array<string | number | null>) {
+          stmt.bind(...values);
+          return this;
+        },
+        first: stmt.first.bind(stmt),
+        async run(): Promise<unknown> {
+          if (refuseWrites) throw new Error("registry offline");
+          return stmt.run();
+        },
+      };
+    },
+  };
+  const ops = makeOps(tenantStorage, { TENANCY_DB: flaky, TENANT_DB_PROVIDER: new FakeProvider() });
+  await provisionedToActive(tenantStorage, ops);
+
+  refuseWrites = true;
+  let res = await post(ops, "/v1/tenant/event-log/flip", PLATFORM, { at: FLIP_AT, report: REPORT });
+  assert.equal(res.status, 503);
+  assert.equal(res.body.error, "tenancy_registry_unavailable");
+  assert.equal(residency(tenantStorage)?.event_log, "do", "the flip was not recorded locally");
+  assert.equal(residency(central)?.event_log, "do");
+
+  refuseWrites = false;
+  res = await post(ops, "/v1/tenant/event-log/flip", PLATFORM, { at: FLIP_AT, report: REPORT });
+  assert.equal(res.status, 200);
+  assert.deepEqual(residency(central), { event_log: "d1", event_log_rehomed_at: FLIP_AT });
+  assert.deepEqual(residency(tenantStorage), { event_log: "d1", event_log_rehomed_at: FLIP_AT });
+});
+
+test("the registry reads residency per tenant and refuses to invent a row it never published (#15538)", async () => {
+  const central = freshTenancyDb();
+  const registry = new TenancyRegistry(fakeTenancyDb(central) as never);
+  assert.equal(await registry.eventLogResidency(BINDING), null, "no row, no residency");
+  await assert.rejects(
+    registry.publishEventLogResidency(BINDING, { eventLog: "d1", rehomedAt: FLIP_AT }),
+    (e: unknown) => e instanceof FailClosed && e.code === "tenancy_registry_unavailable",
+  );
+  assert.equal(await registry.eventLogResidency(BINDING), null, "the failed publish created nothing");
+  await assert.rejects(
+    registry.publishEventLogResidency(BINDING, { eventLog: "turso" as never, rehomedAt: null }),
+    (e: unknown) => e instanceof FailClosed && e.code === "invalid_event_log",
+  );
 });
