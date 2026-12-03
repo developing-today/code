@@ -242,6 +242,12 @@ pub struct SearchRequest {
     /// server flattens into the request).
     #[serde(default)]
     pub no_cache: bool,
+    /// Serve only a fresh cache entry (#18628, design #9092 s5.3):
+    /// a stale entry is never served, even inside the staleness
+    /// window. Flattened like `no_cache`; omitted from the wire when
+    /// unset, so older services see the request unchanged (#18936).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub realtime: bool,
     #[serde(default = "default_wait")]
     pub wait: bool,
     #[serde(default)]
@@ -259,6 +265,12 @@ pub struct SearchRequest {
     /// One-shot endpoint only; job submissions leave this unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_limit: Option<usize>,
+    /// The disclosure context of the destination surface (#12404),
+    /// mirroring atlas-proto's request field: `fleet-internal`,
+    /// `hosted-per-user`, `public-surface` or `local-owner`. Absent
+    /// = the service's default (`fleet-internal`) (#18936).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
 }
 
 impl Default for SearchRequest {
@@ -275,6 +287,7 @@ impl Default for SearchRequest {
             expand: 0,
             with_message: false,
             no_cache: false,
+            realtime: false,
             wait: true,
             hydrate: 0,
             raw_mode: RawMode::Off,
@@ -283,6 +296,7 @@ impl Default for SearchRequest {
             trunc: 0,
             vector_backend: VectorBackend::default(),
             page_limit: None,
+            context: None,
         }
     }
 }
@@ -408,6 +422,26 @@ mod tests {
         assert_eq!(req.k, 10);
         assert_eq!(req.pool, 100);
         assert_eq!(req.vector_backend, VectorBackend::Scan);
+    }
+
+    #[test]
+    fn realtime_and_context_are_omitted_until_set() {
+        // #18936: unset flags stay off the wire, so older services
+        // keep parsing the body; set flags round-trip.
+        let bare = serde_json::to_value(SearchRequest::new("atlas")).unwrap();
+        assert!(bare.get("realtime").is_none());
+        assert!(bare.get("context").is_none());
+        let set = SearchRequest {
+            realtime: true,
+            context: Some("public-surface".to_string()),
+            ..SearchRequest::new("atlas")
+        };
+        let value = serde_json::to_value(&set).unwrap();
+        assert_eq!(value["realtime"], serde_json::json!(true));
+        assert_eq!(value["context"], serde_json::json!("public-surface"));
+        let back: SearchRequest = serde_json::from_value(value).unwrap();
+        assert!(back.realtime);
+        assert_eq!(back.context.as_deref(), Some("public-surface"));
     }
 
     #[test]

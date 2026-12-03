@@ -11,6 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
+use id_core::graph::link_display::{GraphData, LinkData, ObjectData, Readers};
 use id_store::note_checkpoints::NoteRole;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -447,6 +448,55 @@ impl KnowledgeState {
                 nests: vec!["nest-research".to_owned(), "nest-inbox".to_owned()],
                 pinned_snapshot_body: "Initial Cobweb source paragraph".to_owned(),
             });
+    }
+
+    /// The core graph as D5 link-display input for one viewer. Objects the
+    /// viewer may read sit in an area everyone reads and the rest in an
+    /// area no one reads, so the frame builder hides them and any link that
+    /// touches them. Inner embeds become `embed` links.
+    pub(crate) fn d5_link_graph(&self, viewer: &str) -> GraphData {
+        const READABLE: &str = "d5:readable";
+        const HIDDEN: &str = "d5:hidden";
+        let cg = self
+            .core_graph
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let area = |readable: bool| if readable { READABLE } else { HIDDEN }.to_owned();
+        let present = |text: &str| (!text.is_empty()).then(|| text.to_owned());
+        let mut objects = Vec::new();
+        let mut links = Vec::new();
+        for obj in cg.objects.values() {
+            let readable = can_read_cg_object(obj, viewer);
+            objects.push(ObjectData {
+                object_id: obj.id.clone(),
+                kind: "note".to_owned(),
+                author: obj.owner.clone(),
+                area: area(readable),
+                created_claim: String::new(),
+                title: present(&obj.title),
+                body: present(&obj.body),
+            });
+            for embed in &obj.inner_embeds {
+                links.push(LinkData {
+                    object_id: embed.link_id.clone(),
+                    verb: "embed".to_owned(),
+                    source: obj.id.clone(),
+                    target: embed.target_id.clone(),
+                    author: obj.owner.clone(),
+                    area: area(readable),
+                    created_claim: String::new(),
+                });
+            }
+        }
+        let areas = BTreeMap::from([
+            (READABLE.to_owned(), Readers::Everyone("public".to_owned())),
+            (HIDDEN.to_owned(), Readers::Only(Vec::new())),
+        ]);
+        GraphData {
+            areas,
+            objects,
+            links,
+        }
     }
 
     /// Resolve D5 focus access and collect any denied inline node IDs in a single read lock.
