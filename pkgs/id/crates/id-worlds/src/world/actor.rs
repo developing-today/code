@@ -878,13 +878,19 @@ impl WorldActor {
                 };
                 let _ = reply.send(result);
             }
-            WorldCommand::ParticipantId { token, reply } => {
-                let result =
-                    self.core
-                        .authorize(&token, WorldScopes::JOIN)
-                        .and_then(|participant| {
-                            self.check_admission(participant).map(|()| participant)
-                        });
+            WorldCommand::ParticipantId {
+                token,
+                expected_module_hash,
+                require_expected_module,
+                reply,
+            } => {
+                let result = if require_expected_module {
+                    self.check_expected_module_hash(expected_module_hash.as_deref())
+                } else {
+                    Ok(())
+                }
+                .and_then(|()| self.core.authorize(&token, WorldScopes::JOIN))
+                .and_then(|participant| self.check_admission(participant).map(|()| participant));
                 let _ = reply.send(result);
             }
             WorldCommand::AuthorizeScope {
@@ -1207,15 +1213,23 @@ impl WorldActor {
                 );
                 let _ = reply.send(result);
             }
-            WorldCommand::Snapshot { token, reply } => {
+            WorldCommand::Snapshot {
+                token,
+                expected_module_hash,
+                require_expected_module,
+                reply,
+            } => {
                 // Admission resolves the same JOIN authorization the
                 // snapshot itself performs, so the gate sees exactly
                 // the participant the snapshot would serve.
-                let result = self
-                    .core
-                    .authorize(&token, WorldScopes::JOIN)
-                    .and_then(|participant| self.check_admission(participant))
-                    .and_then(|()| self.core.snapshot(&token));
+                let result = (if require_expected_module {
+                    self.check_expected_module_hash(expected_module_hash.as_deref())
+                } else {
+                    Ok(())
+                })
+                .and_then(|()| self.core.authorize(&token, WorldScopes::JOIN))
+                .and_then(|participant| self.check_admission(participant))
+                .and_then(|()| self.core.snapshot(&token));
                 let _ = reply.send(result);
             }
             WorldCommand::HostView { reply } => {

@@ -455,6 +455,19 @@ pub struct BundleProvenance {
     pub licence: Option<String>,
     /// The verified bundle signature, lower-case hex.
     pub bundle_signature: String,
+    /// Exact signed manifest bytes needed by a client-side release verifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_manifest: Option<String>,
+    /// Browser-verifiable signature over the manifest and SHA-256 of the
+    /// installed module bytes. Absent on legacy bundles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_proof_signature: Option<String>,
+    /// Signature that proves the installed module bytes came from the author.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module_signature: Option<String>,
+    /// The server trust-list decision that admitted this installed bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher_trust: Option<TrustDecision>,
     /// How this install follows later versions.
     #[serde(default)]
     pub policy: InstallPolicy,

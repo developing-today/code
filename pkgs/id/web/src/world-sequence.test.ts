@@ -99,7 +99,7 @@ describe("world page snapshot/event sequence shapes (#10401)", () => {
     root = document.querySelector<HTMLElement>("[data-world-app]") as HTMLElement;
     expect(root.dataset.initialized).toBe("true");
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    clickWorldJoin(root);
+    await clickWorldJoin(root);
     expect(FakeSocket.all).toHaveLength(1);
     socket = FakeSocket.all[0];
     socket.open();

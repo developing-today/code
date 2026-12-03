@@ -28,6 +28,7 @@ import {
   type DashActionVerb,
 } from "./actions.ts";
 import type { AskSourceRow } from "./ask.ts";
+import { esc } from "./esc.ts";
 import type { DashAuthor } from "./model.ts";
 
 export interface AskProposal {
@@ -183,14 +184,6 @@ export function proposalActionBody(proposal: AskProposal, claimedAuthor: DashAut
       proposalId: proposal.proposalId,
     },
   };
-}
-
-function esc(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }
 
 /** The confirmation section rendered on /ask for one proposal: target,

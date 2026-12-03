@@ -262,6 +262,18 @@ impl WorldActor {
             })
     }
 
+    /// Bind a browser join to the exact active module it checked before
+    /// connecting. Called in the same actor command as participant admission
+    /// or snapshot creation, so an intervening install cannot pass on stale
+    /// preflight state.
+    pub(super) fn check_expected_module_hash(&self, expected: Option<&str>) -> Result<()> {
+        if self.core.active_module_hash.as_deref() == expected {
+            Ok(())
+        } else {
+            Err(anyhow::anyhow!("active module differs from verified join"))
+        }
+    }
+
     pub(super) fn record_issued(
         &mut self,
         issued: (Participant, JoinCapability),

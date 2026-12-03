@@ -910,6 +910,7 @@ async fn joined<I: SessionIo>(
     io: &mut I,
     world_name: &str,
     token: JoinCapability,
+    expected_module_hash: Option<String>,
     after: Option<u64>,
     screen_patches: bool,
     screen_msgpack: bool,
@@ -927,11 +928,17 @@ async fn joined<I: SessionIo>(
     let mut events = world.subscribe();
     let mut revocations = world.subscribe_revocations();
     let mut provider_requests = world.shared_provider_broker().subscribe_requests();
-    let Ok(participant_id) = world.participant_id(token.clone()).await else {
+    let Ok(participant_id) = world
+        .participant_id_for_module(token.clone(), expected_module_hash.clone())
+        .await
+    else {
         let _ = send_error(service.frame_meter(), io, "join denied").await;
         return;
     };
-    let Ok(snapshot) = world.snapshot(token.clone()).await else {
+    let Ok(snapshot) = world
+        .snapshot_for_module(token.clone(), expected_module_hash)
+        .await
+    else {
         let _ = send_error(service.frame_meter(), io, "join denied").await;
         return;
     };
