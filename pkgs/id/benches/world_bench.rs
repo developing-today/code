@@ -1899,6 +1899,7 @@ async fn bench_session_roundtrip_iroh(
     };
 
     let mut samples = Vec::new();
+    let mut join_samples = Vec::with_capacity(reps);
     let chat_interval = chat_pacing::session_chat_interval();
     for rep in 0..reps {
         let (_, capability) = lobby
@@ -1916,17 +1917,7 @@ async fn bench_session_roundtrip_iroh(
             }))
             .await?;
         await_frame(&mut client, "snapshot", "").await?;
-        if rep == 0 {
-            let line = if relayed {
-                "session_roundtrip_join_iroh_relay"
-            } else {
-                "session_roundtrip_join_iroh"
-            };
-            println!(
-                "bench {line} unit=us_per_join median={:.3}",
-                join_start.elapsed().as_micros() as f64
-            );
-        }
+        join_samples.push(join_start.elapsed().as_micros() as f64);
         for round in 0..rounds {
             if round > 0 {
                 tokio::time::sleep(chat_interval).await;
@@ -1940,6 +1931,17 @@ async fn bench_session_roundtrip_iroh(
             samples.push(start.elapsed().as_micros() as f64);
         }
     }
+    let join_line = if relayed {
+        "session_roundtrip_join_iroh_relay"
+    } else {
+        "session_roundtrip_join_iroh"
+    };
+    let join_min = join_samples.iter().copied().fold(f64::INFINITY, f64::min);
+    println!(
+        "bench {join_line} unit=us_per_join median={:.3} min={join_min:.3} reps={}",
+        median(join_samples),
+        reps
+    );
     client_endpoint.close().await;
     router.shutdown().await?;
     host.close().await;
@@ -2029,6 +2031,7 @@ async fn bench_session_roundtrip_ssh(root: &Path, rounds: u64, reps: usize) -> R
     };
 
     let mut samples = Vec::new();
+    let mut join_samples = Vec::with_capacity(reps);
     let chat_interval = chat_pacing::session_chat_interval();
     for rep in 0..reps {
         let (_, capability) = lobby
@@ -2047,12 +2050,7 @@ async fn bench_session_roundtrip_ssh(root: &Path, rounds: u64, reps: usize) -> R
         });
         write_frame_to(&mut send, join.to_string().as_bytes()).await?;
         await_frame(&mut recv, "snapshot", "").await?;
-        if rep == 0 {
-            println!(
-                "bench session_roundtrip_join_ssh unit=us_per_join median={:.3}",
-                join_start.elapsed().as_micros() as f64
-            );
-        }
+        join_samples.push(join_start.elapsed().as_micros() as f64);
         for round in 0..rounds {
             if round > 0 {
                 tokio::time::sleep(chat_interval).await;
@@ -2068,6 +2066,12 @@ async fn bench_session_roundtrip_ssh(root: &Path, rounds: u64, reps: usize) -> R
         drop(recv);
         drop(connection);
     }
+    let join_min = join_samples.iter().copied().fold(f64::INFINITY, f64::min);
+    println!(
+        "bench session_roundtrip_join_ssh unit=us_per_join median={:.3} min={join_min:.3} reps={}",
+        median(join_samples),
+        reps
+    );
     server.abort();
     Ok(samples)
 }
@@ -2116,6 +2120,7 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
     });
 
     let mut samples = Vec::new();
+    let mut join_samples = Vec::with_capacity(reps);
     let chat_interval = chat_pacing::session_chat_interval();
     for rep in 0..reps {
         let (_, capability) = lobby
@@ -2153,12 +2158,7 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
                 }
             }
         }
-        if rep == 0 {
-            println!(
-                "bench session_roundtrip_join unit=us_per_join median={:.3}",
-                join_start.elapsed().as_micros() as f64
-            );
-        }
+        join_samples.push(join_start.elapsed().as_micros() as f64);
         for round in 0..rounds {
             if round > 0 {
                 tokio::time::sleep(chat_interval).await;
@@ -2192,6 +2192,12 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
         }
         let _ = socket.close(None).await;
     }
+    let join_min = join_samples.iter().copied().fold(f64::INFINITY, f64::min);
+    println!(
+        "bench session_roundtrip_join unit=us_per_join median={:.3} min={join_min:.3} reps={}",
+        median(join_samples),
+        reps
+    );
     server.abort();
     Ok(samples)
 }
