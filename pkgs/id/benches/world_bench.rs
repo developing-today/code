@@ -2103,6 +2103,7 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
         "lobby",
         HubLimits::default(),
     );
+    let lobby = hub.open_default().await?;
     let app = world_routes().with_state(WorldWebState {
         hub: Some(hub),
         cookie_secure: false,
@@ -2117,12 +2118,23 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
     let mut samples = Vec::new();
     let chat_interval = chat_pacing::session_chat_interval();
     for rep in 0..reps {
+        let (_, capability) = lobby
+            .world()
+            .issue(format!("bench-roundtrip-ws-{rep}"), WorldScopes::GUEST)
+            .await
+            .context("issue a guest capability for the WebSocket bench")?;
         let (mut socket, _) =
             tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world")).await?;
         let join_start = Instant::now();
         socket
             .send(Message::Text(
-                r#"{"type":"join","display_name":"bench-roundtrip"}"#.into(),
+                serde_json::json!({
+                    "type": "join",
+                    "capability": capability.expose(),
+                    "after": null,
+                })
+                .to_string()
+                .into(),
             ))
             .await?;
         // The join is answered by the session snapshot; other frame
