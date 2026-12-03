@@ -390,7 +390,7 @@ mod tests {
             .as_str())
         );
         let records = read_records(&dir);
-        assert_eq!(records.len(), 1, "one line per distinct key: {records}");
+        assert_eq!(records.len(), 1, "one line per distinct key: {records:?}");
         let rec = &records[0];
         assert_eq!(rec["schema"], json!(QUERY_EMBED_SCHEMA));
         assert_eq!(rec["embed_id"], json!(first.embed_id));
