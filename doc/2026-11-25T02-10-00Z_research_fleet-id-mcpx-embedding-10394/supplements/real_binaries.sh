@@ -48,7 +48,7 @@ id_bin=
 id_status=not-built
 if [ "${SKIP_ID:-0}" = 1 ]; then
   id_status=skipped-by-request
-elif id_out=$(build id ".#packages.$system.id" ".#packages.$system.id-cli" "./pkgs/id#packages.$system.default"); then
+elif id_out=$(build id ".#packages.$system.id-web" ".#packages.$system.id-lib" ".#packages.$system.id" ".#packages.$system.id-cli" "./pkgs/id#packages.$system.default"); then
   id_bin="$id_out/bin/id"
   [ -x "$id_bin" ] || { echo "missing $id_bin; bin/ holds: $(ls "$(dirname "$id_bin")")" >&2; exit 1; }
   id_status=built
