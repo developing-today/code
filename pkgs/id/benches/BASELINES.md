@@ -963,3 +963,68 @@ checkpoint, eviction, and reopen assertions for all 100 active worlds.
 This is the reference-machine confirmation requested after the 2026-11-30
 fleet-runner result; #557's latency criterion is now met on the reference
 laptop.
+
+## F12.10 fair-scheduler recheck (2026-12-03)
+
+Machine class: reference laptop `amd` — AMD Ryzen 7 7840U (16 logical
+CPUs), NixOS 26.11, Linux 6.18.60, rustc/cargo 1.99.1. The clean checkout
+was current `origin/main` at `c7ca26fd933f8b8fc552a733f94e606bc333ec11`.
+Before the first measured run, load averages were 1.14 / 3.16 / 3.79;
+there was no compiler running. The lane ran outside `opencode.service` and
+`openchamber.service`.
+
+The benchmark was built from `pkgs/id` under `fleet shell --target local
+--build` (the host's `fleet-build-lock`), then each workload was run five
+times under the same lock with a distinct home-volume `TMPDIR`:
+
+```sh
+rustup run 1.99.1 cargo bench --manifest-path Cargo.toml \
+  --bench world_bench --no-run
+TMPDIR=/home/user/bench15577-<unique> ~/tools/fleet-build-lock \
+  /home/user/build-cache/broker-pool/id-test-rf38f621c.2/release/deps/world_bench-7042176386624f48 \
+  --only fuel_spin_isolation
+TMPDIR=/home/user/bench15577-<unique> ~/tools/fleet-build-lock \
+  /home/user/build-cache/broker-pool/id-test-rf38f621c.2/release/deps/world_bench-7042176386624f48 \
+  --only fuel_spin_persistent
+```
+
+Each run paired 300 calm and 300 spinning victim samples at 100 offered
+commands/s with 15 spinner worlds and 20,000,000 fuel per spin. All ten
+runs completed all 300 spinning-phase samples. The median delivered victim
+throughput was 96.34 commands/s (range 96.28–96.43) for isolation and
+96.93 commands/s (range 96.90–96.93) for persistent spinning.
+
+Fleet verification used `cargo +1.99.1 test --manifest-path
+pkgs/id/Cargo.toml -p id-worlds --lib guest_burn`: [run 47112941143](https://github.com/dezren39/fleet/actions/runs/47112941143)
+passed 13, failed 0, ignored 0 (1,449 filtered out).
+
+| Workload | Calm victim p99, ms (median; range) | Spinning victim p99, ms (median; range) | p99 ratio (median; range) | Runs at or below 1.10x |
+| --- | ---: | ---: | ---: | ---: |
+| `fuel_spin_isolation` | 2.219 (1.494–2.413) | 7.616 (6.188–12.217) | 3.432 (2.667–8.175) | 0/5 |
+| `fuel_spin_persistent` | 2.376 (1.856–2.944) | 3.142 (2.225–3.580) | 1.067 (0.915–1.929) | 3/5 |
+
+Per-run latency and completed throughput (300 spinning samples in every
+run):
+
+| Workload | Run | Calm p99, ms | Spinning p99, ms | Ratio | Commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `fuel_spin_isolation` | 1 | 2.092 | 10.494 | 5.017 | 96.28 |
+| `fuel_spin_isolation` | 2 | 1.494 | 12.217 | 8.175 | 96.34 |
+| `fuel_spin_isolation` | 3 | 2.219 | 7.616 | 3.432 | 96.37 |
+| `fuel_spin_isolation` | 4 | 2.320 | 6.188 | 2.667 | 96.34 |
+| `fuel_spin_isolation` | 5 | 2.413 | 7.178 | 2.975 | 96.43 |
+| `fuel_spin_persistent` | 1 | 2.376 | 2.225 | 0.936 | 96.93 |
+| `fuel_spin_persistent` | 2 | 1.856 | 3.580 | 1.929 | 96.93 |
+| `fuel_spin_persistent` | 3 | 2.069 | 3.276 | 1.584 | 96.90 |
+| `fuel_spin_persistent` | 4 | 2.582 | 2.362 | 0.915 | 96.93 |
+| `fuel_spin_persistent` | 5 | 2.944 | 3.142 | 1.067 | 96.90 |
+
+The isolation result remains above the F12.10 1.10x target in all five
+repetitions. Its profile attributes most of the added tail to victim input
+acknowledgement (median p99 5.981 ms spinning vs 0.267 ms calm); wake
+lateness also rose (4.187 ms vs 2.076 ms). Journal appends were zero and
+the victim queue depth stayed zero. Persistent spinning met 1.10x in three
+of five repetitions, but its 1.929x worst run means the median alone does
+not establish a stable pass. These are repeatable reference-host bounds
+for the current scheduler and workload, not a claim that the hardware is
+the sole limit; the F12.10 isolation target remains unmet.
