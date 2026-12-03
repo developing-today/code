@@ -102,6 +102,7 @@ pub fn world_routes_at(socket: &str) -> axum::Router<WorldWebState> {
 pub fn world_http_routes() -> axum::Router<WorldWebState> {
     axum::Router::new()
         .route("/api/world/invite", axum::routing::post(invite_handler))
+        .route("/api/world/current-release", axum::routing::get(current_release_handler))
         .route(
             "/api/world/host-view",
             axum::routing::get(host_view_handler),
@@ -127,6 +128,12 @@ pub fn world_http_routes() -> axum::Router<WorldWebState> {
 struct HostViewQuery {
     world: Option<String>,
     after: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct CurrentReleaseResponse {
+    active_module_hash: Option<String>,
+    active_module_provenance: Option<id_worlds::world::ModuleProvenance>,
 }
 
 #[derive(Debug, Serialize)]
@@ -325,6 +332,30 @@ async fn host_view_handler(
             records_sequence,
             records,
             next_after,
+        }),
+    )
+        .into_response()
+}
+
+/// Public, read-only release pointer used before a participant socket is
+/// constructed. Legacy or unsigned provenance remains an unknown state in the client.
+async fn current_release_handler(
+    State(state): State<WorldWebState>,
+    Query(query): Query<HostViewQuery>,
+) -> Response {
+    let Some(hub) = state.hub else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let lease = match hub.lease(query.world.as_deref(), None).await {
+        Ok(lease) => lease,
+        Err(error) => return lease_failure_response(&error),
+    };
+    let service = lease.service();
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(CurrentReleaseResponse {
+            active_module_hash: service.active_module_hash().await,
+            active_module_provenance: service.active_module_provenance().await,
         }),
     )
         .into_response()
@@ -1437,6 +1468,30 @@ mod tests {
             cache.revision(&Arc::new(records));
         }
         assert!(cache.entries.lock().unwrap().len() <= MAX_CACHED_RECORDS_REVISIONS);
+    }
+
+    #[tokio::test]
+    async fn current_release_is_public_and_uncached() {
+        let router = app(Some(lobby()), None);
+        let response = router
+            .oneshot(
+                Request::get("/api/world/current-release")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(value["active_module_hash"].is_null());
+        assert!(value["active_module_provenance"].is_null());
     }
 
     #[tokio::test]
@@ -3263,6 +3318,7 @@ mod tests {
         // document's stated scope).
         let expected: std::collections::BTreeMap<&str, &[&str]> = [
             ("/api/world/invite", &["post"][..]),
+            ("/api/world/current-release", &["get"][..]),
             ("/api/world/host-view", &["get"][..]),
             ("/api/world/metrics", &["get"][..]),
             ("/api/world/directory", &["get", "post"][..]),

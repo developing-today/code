@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   advanceHostViewCursor,
   HOST_VIEW_MAX_PAGES,
+  openAfterVerifiedCurrentRelease,
   parseWorldHostViewPage,
   parseWorldInviteResponse,
+  verifyCurrentReleasePayload,
 } from "./world-http";
 
 // Oracle: the server contracts in pkgs/id/src/web/world_ws.rs —
@@ -122,5 +124,88 @@ describe("advanceHostViewCursor (#9043)", () => {
       /^Host view unavailable: records paging exceeded/,
     );
     expect(advanceHostViewCursor({ previous: "a", next: "b", page: HOST_VIEW_MAX_PAGES - 1 })).toBe("b");
+  });
+});
+
+
+describe("verified current release gate", () => {
+  const hash = "ab".repeat(32);
+  const manifest = JSON.stringify({
+    author: "cd".repeat(32),
+    content_hash: hash,
+    capability_message_set: { table_version: 3, classes: ["chat.read"] },
+  });
+  const payload = {
+    active_module_hash: hash,
+    active_module_provenance: {
+      origin: "bundle",
+      build: {
+        program: { author: "cd".repeat(32), content_hash: hash },
+        release_manifest: manifest,
+        release_signature: "00",
+      },
+    },
+  };
+
+  it("accepts a matching signed release and returns the declared message set", async () => {
+    await expect(verifyCurrentReleasePayload(payload, async () => true)).resolves.toEqual({
+      releaseIdentity: hash, tableVersion: 3, messageSet: ["chat.read"],
+    });
+  });
+
+  it("verifies the browser signature against the exact manifest and module hash", async () => {
+    const pair = await crypto.subtle.generateKey(
+      { name: "Ed25519" },
+      true,
+      ["sign", "verify"],
+    ) as CryptoKeyPair;
+    const authorBytes = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+    const author = Array.from(authorBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const signedManifest = JSON.stringify({
+      author,
+      content_hash: hash,
+      capability_message_set: { table_version: 3, classes: ["chat.read"] },
+    });
+    const domain = new TextEncoder().encode("developing-today/id-program-release-declaration/v1\0");
+    const manifestBytes = new TextEncoder().encode(signedManifest);
+    const digest = Uint8Array.from(hash.match(/../g) ?? [], (byte) => Number.parseInt(byte, 16));
+    const message = new Uint8Array(domain.length + manifestBytes.length + digest.length);
+    message.set(domain);
+    message.set(manifestBytes, domain.length);
+    message.set(digest, domain.length + manifestBytes.length);
+    const signatureBytes = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, message));
+    const signature = Array.from(signatureBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const signedPayload = {
+      active_module_hash: hash,
+      active_module_provenance: {
+        origin: "bundle",
+        build: {
+          program: { author, content_hash: hash },
+          release_manifest: signedManifest,
+          release_signature: signature,
+        },
+      },
+    };
+    await expect(verifyCurrentReleasePayload(signedPayload)).resolves.toMatchObject({
+      releaseIdentity: hash, messageSet: ["chat.read"],
+    });
+  });
+
+  it("holds when the signed manifest does not match the installed module", async () => {
+    await expect(verifyCurrentReleasePayload({ ...payload, active_module_hash: "ef".repeat(32) }, async () => true))
+      .rejects.toThrow(/identity does not match/);
+  });
+
+  it("holds when release provenance or the declaration is missing", async () => {
+    await expect(verifyCurrentReleasePayload({ active_module_hash: hash }, async () => true)).rejects.toThrow(/provenance/);
+    await expect(verifyCurrentReleasePayload({ ...payload, active_module_provenance: null }, async () => true)).rejects.toThrow(/provenance/);
+  });
+
+  it("does not construct the socket when release verification fails", async () => {
+    const open = vi.fn(() => "socket");
+    await expect(openAfterVerifiedCurrentRelease("arena", open, async () => {
+      throw new Error("unverified");
+    })).rejects.toThrow("unverified");
+    expect(open).not.toHaveBeenCalled();
   });
 });

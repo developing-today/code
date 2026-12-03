@@ -12,7 +12,9 @@
 //! - the **module signature**, the F12.17 world-module signature over the
 //!   payload ([`module_signing_message`]), so a sideloaded bundle installs
 //!   into a world that keeps a publisher trust list without a second signing
-//!   step.
+//!   step; and
+//! - an optional **release declaration signature**, which binds the exact
+//!   manifest and module hash for browser-side connect verification.
 //!
 //! Everything here is a pure function over bytes: export, verify and fork
 //! need no server, registry or network (invariant 1, "sideloading always
@@ -32,6 +34,8 @@
 //! never depends on re-serialising it. Both JSON segments refuse duplicated
 //! keys (#8794) and unknown fields.
 
+use std::collections::BTreeSet;
+
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +51,10 @@ pub const BUNDLE_MAGIC: &[u8] = b"developing-today/id-program-bundle/v1\n";
 /// prefix, the BLAKE3 digest of the exact manifest bytes, then the BLAKE3
 /// digest of the payload.
 const BUNDLE_SIGNING_DOMAIN: &[u8] = b"developing-today/id-program-bundle/v1\0";
+/// Signature that lets browsers verify a release declaration without a
+/// bundled BLAKE3 implementation.
+pub const RELEASE_DECLARATION_SIGNING_DOMAIN: &[u8] =
+    b"developing-today/id-program-release-declaration/v1\0";
 
 /// Largest manifest segment accepted, in bytes.
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
@@ -175,6 +183,19 @@ pub struct BundleManifest {
     /// level refuses the install.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<id_caps::app_level::DeclaredLevel>,
+    /// Signed declaration for connect-time capability comparison.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_message_set: Option<CapabilityMessageSet>,
+}
+
+/// The capability classes a release declares, under a versioned class table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilityMessageSet {
+    /// Version of the class table used to produce this set.
+    pub table_version: u32,
+    /// Sorted, unique class ids.
+    pub classes: Vec<String>,
 }
 
 impl BundleManifest {
@@ -202,6 +223,8 @@ impl BundleManifest {
 struct Seal {
     bundle_signature: String,
     module_signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    release_signature: Option<String>,
 }
 
 /// What the author states when exporting or forking a program.
@@ -309,6 +332,9 @@ pub struct BundleRecord {
     pub manifest: String,
     /// The bundle signature, lower-case hex.
     pub bundle_signature: String,
+    /// Browser-verifiable signature over the release declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_signature: Option<String>,
 }
 
 impl BundleRecord {
@@ -340,6 +366,15 @@ impl BundleRecord {
                 &signature,
             )
             .map_err(|_| BundleError::BundleSignature)?;
+        if let Some(signature) = &self.release_signature {
+            let signature = parse_signature(signature).ok_or(BundleError::BundleSignature)?;
+            author
+                .verify_strict(
+                    &release_declaration_signing_message(self.manifest.as_bytes(), &digest),
+                    &signature,
+                )
+                .map_err(|_| BundleError::BundleSignature)?;
+        }
         Ok(manifest)
     }
 
@@ -347,6 +382,27 @@ impl BundleRecord {
     #[must_use]
     pub fn describes(&self, bundle: &ProgramBundle) -> bool {
         *self == bundle.record()
+    }
+}
+
+/// Production resolver over a signed installed-bundle record. A missing or
+/// invalid declaration, signature, or table version is an unknown result.
+pub struct BundleRecordMessageSetLookup<'a> {
+    /// The installed release record.
+    pub record: &'a BundleRecord,
+}
+
+impl id_directory::invites::ReleaseMessageSetLookup for BundleRecordMessageSetLookup<'_> {
+    fn message_set(&self, pin: &id_directory::invites::CapabilityPin) -> Option<BTreeSet<String>> {
+        self.record.release_signature.as_ref()?;
+        let manifest = self.record.verify().ok()?;
+        if parse_hex::<32>(&manifest.content_hash)? != pin.release_identity {
+            return None;
+        }
+        let declaration = manifest.capability_message_set?;
+        (declaration.table_version == pin.table_version
+            && declaration.table_version == id_caps::cap_class::CAP_CLASS_TABLE_VERSION)
+            .then(|| declaration.classes.into_iter().collect())
     }
 }
 
@@ -415,6 +471,17 @@ impl ProgramBundle {
         author
             .verify_strict(&module_signing_message(payload), &module_signature)
             .map_err(|_| BundleError::ModuleSignature)?;
+        if let Some(signature) = &seal.release_signature {
+            let digest = parse_hex::<32>(&manifest.content_hash)
+                .ok_or_else(|| BundleError::Manifest("content_hash is invalid".to_owned()))?;
+            let signature = parse_signature(signature).ok_or(BundleError::BundleSignature)?;
+            author
+                .verify_strict(
+                    &release_declaration_signing_message(manifest_bytes, &digest),
+                    &signature,
+                )
+                .map_err(|_| BundleError::BundleSignature)?;
+        }
         Ok(Self {
             manifest,
             manifest_bytes: manifest_bytes.to_vec(),
@@ -463,6 +530,7 @@ impl ProgramBundle {
         BundleRecord {
             manifest: String::from_utf8_lossy(&self.manifest_bytes).into_owned(),
             bundle_signature: self.seal.bundle_signature.clone(),
+            release_signature: self.seal.release_signature.clone(),
         }
     }
 
@@ -483,6 +551,8 @@ impl ProgramBundle {
             lineage: self.manifest.lineage.clone(),
             licence: self.manifest.licence.clone(),
             bundle_signature: self.seal.bundle_signature.clone(),
+            release_manifest: String::from_utf8_lossy(&self.manifest_bytes).into_owned(),
+            release_signature: self.seal.release_signature.clone(),
             policy: crate::world::InstallPolicy::Pinned,
         }
     }
@@ -509,7 +579,17 @@ pub fn export(
     spec: ProgramSpec<'_>,
     author: &SigningKey,
 ) -> Result<ProgramBundle, BundleError> {
-    seal(payload, spec, Vec::new(), author)
+    seal(payload, spec, Vec::new(), author, None)
+}
+
+/// Export a bundle with a versioned capability declaration for live connect.
+pub fn export_with_capability_message_set(
+    payload: Vec<u8>,
+    spec: ProgramSpec<'_>,
+    declaration: CapabilityMessageSet,
+    author: &SigningKey,
+) -> Result<ProgramBundle, BundleError> {
+    seal(payload, spec, Vec::new(), author, Some(declaration))
 }
 
 /// Fork `parent` as a new program signed by `author` (D3).
@@ -533,7 +613,20 @@ pub fn fork(
 ) -> Result<ProgramBundle, BundleError> {
     let mut lineage = parent.manifest.lineage.clone();
     lineage.push(parent.identity());
-    seal(payload, spec, lineage, author)
+    seal(payload, spec, lineage, author, None)
+}
+
+/// Fork a program and include a new signed capability declaration.
+pub fn fork_with_capability_message_set(
+    parent: &ProgramBundle,
+    payload: Vec<u8>,
+    spec: ProgramSpec<'_>,
+    declaration: CapabilityMessageSet,
+    author: &SigningKey,
+) -> Result<ProgramBundle, BundleError> {
+    let mut lineage = parent.manifest.lineage.clone();
+    lineage.push(parent.identity());
+    seal(payload, spec, lineage, author, Some(declaration))
 }
 
 fn seal(
@@ -541,6 +634,7 @@ fn seal(
     spec: ProgramSpec<'_>,
     lineage: Vec<ProgramIdentity>,
     author: &SigningKey,
+    capability_message_set: Option<CapabilityMessageSet>,
 ) -> Result<ProgramBundle, BundleError> {
     let manifest = BundleManifest {
         author: encode_hex(&author.verifying_key().to_bytes()),
@@ -554,6 +648,7 @@ fn seal(
         categories: spec.categories.iter().map(|c| (*c).to_owned()).collect(),
         http_fetch_sources: spec.http_fetch_sources.to_vec(),
         level: spec.level.cloned(),
+        capability_message_set,
     };
     check_manifest(&manifest)?;
     check_payload(&payload)?;
@@ -572,6 +667,17 @@ fn seal(
                 .to_bytes(),
         ),
         module_signature: encode_hex(&author.sign(&module_signing_message(&payload)).to_bytes()),
+        release_signature: manifest.capability_message_set.as_ref().map(|_| {
+            let payload_digest = blake3::hash(&payload);
+            encode_hex(
+                &author
+                    .sign(&release_declaration_signing_message(
+                        &manifest_bytes,
+                        payload_digest.as_bytes(),
+                    ))
+                    .to_bytes(),
+            )
+        }),
     };
     Ok(ProgramBundle {
         manifest,
@@ -579,6 +685,16 @@ fn seal(
         seal,
         payload,
     })
+}
+
+fn release_declaration_signing_message(
+    manifest_bytes: &[u8],
+    payload_digest: &[u8; 32],
+) -> Vec<u8> {
+    let mut message = RELEASE_DECLARATION_SIGNING_DOMAIN.to_vec();
+    message.extend_from_slice(manifest_bytes);
+    message.extend_from_slice(payload_digest);
+    message
 }
 
 fn bundle_signing_message(manifest_bytes: &[u8], payload: &[u8]) -> Vec<u8> {
@@ -669,6 +785,33 @@ fn check_manifest(manifest: &BundleManifest) -> Result<VerifyingKey, BundleError
     }
     check_discovery(manifest).map_err(BundleError::Manifest)?;
     check_http_fetch_sources(manifest).map_err(BundleError::Manifest)?;
+    if let Some(declaration) = &manifest.capability_message_set {
+        if declaration.table_version != id_caps::cap_class::CAP_CLASS_TABLE_VERSION {
+            return Err(BundleError::Manifest(format!(
+                "capability message set uses table version {}, expected {}",
+                declaration.table_version,
+                id_caps::cap_class::CAP_CLASS_TABLE_VERSION
+            )));
+        }
+        if declaration
+            .classes
+            .windows(2)
+            .any(|pair| pair[0] >= pair[1])
+        {
+            return Err(BundleError::Manifest(
+                "capability message set classes must be sorted and unique".to_owned(),
+            ));
+        }
+        if declaration.classes.iter().any(|class| {
+            !id_caps::cap_class::CAP_CLASSES
+                .iter()
+                .any(|entry| entry.id == class)
+        }) {
+            return Err(BundleError::Manifest(
+                "capability message set contains an unknown class".to_owned(),
+            ));
+        }
+    }
     if manifest.abi != AbiDescriptor::plaza_v1() {
         return Err(BundleError::Abi(format!(
             "the payload targets {} v{}; this build hosts {PLAZA_ABI_FAMILY} v{PLAZA_ABI_VERSION}",
@@ -1029,7 +1172,8 @@ mod tests {
         let err = check_declared_level(&manifest, &scan(&["kv.get"], true), registry).unwrap_err();
         assert_eq!(err.check(), "declared_level");
         assert!(
-            err.to_string().contains(id_caps::app_level::DECLARED_LEVEL_UNCOVERED),
+            err.to_string()
+                .contains(id_caps::app_level::DECLARED_LEVEL_UNCOVERED),
             "{err}"
         );
         assert!(err.to_string().contains("journal"), "{err}");

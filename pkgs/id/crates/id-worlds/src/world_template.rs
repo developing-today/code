@@ -1240,6 +1240,8 @@ mod tests {
                 lineage: Vec::new(),
                 licence: None,
                 bundle_signature: "cd".repeat(64),
+                release_manifest: String::new(),
+                release_signature: None,
                 policy: InstallPolicy::Pinned,
             })
         }

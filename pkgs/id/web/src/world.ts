@@ -1,7 +1,12 @@
 /** Browser presentation for the server-authoritative world session. */
 
 import { createFormPresenter, type FormPresenter, type FormSurface } from "./world-form";
-import { advanceHostViewCursor, parseWorldHostViewPage, parseWorldInviteResponse } from "./world-http";
+import {
+  advanceHostViewCursor,
+  openAfterVerifiedCurrentRelease,
+  parseWorldHostViewPage,
+  parseWorldInviteResponse,
+} from "./world-http";
 import { richTerminalBytesForKey, terminalBytesForKey } from "./world-keyboard";
 import { decodeViewPatchAsync } from "./screen-codec";
 import { parseWorldSeed } from "./world-seed";
@@ -886,10 +891,29 @@ function initWorld(): void {
   };
   hostViewButton?.addEventListener("click", () => void refreshHostView());
 
-  const connect = () => {
+  let connectGeneration = 0;
+  const connect = async () => {
+    const generation = ++connectGeneration;
     const token = capability.value.trim();
     if (!token) {
       setStatus("Create or paste a guest capability first", "error");
+      return;
+    }
+    setStatus("Verifying current release…");
+    let ws: WebSocket;
+    try {
+      ws = await openAfterVerifiedCurrentRelease(selectedWorld(), () => {
+        const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+        return new WebSocket(`${scheme}//${location.host}${worldSocketPath}`);
+      });
+    } catch (error) {
+      if (generation === connectGeneration) {
+        setStatus(error instanceof Error ? error.message : "Release unavailable: verification failed", "error");
+      }
+      return;
+    }
+    if (generation !== connectGeneration) {
+      ws.close();
       return;
     }
     intentionalClose = false;
@@ -919,14 +943,12 @@ function initWorld(): void {
     // answers with a catch-up patch against exactly this surface — or
     // a full view when the token misses, which replaces the unit
     // wholesale. Clearing it here is what wasted the patch round-trip.
-    const scheme = location.protocol === "https:" ? "wss:" : "ws:";
     // #1461: every handler captures THIS connection's socket (`ws`) and
     // ignores events once it is no longer the current one. The handlers
     // used to read the shared mutable `socket`, so a retired socket's
     // async close event (dispatched after a rejoin had already replaced
     // it) scheduled a duplicate reconnect, and a stale socket's open
     // sent its join frame on the newer socket.
-    const ws = new WebSocket(`${scheme}//${location.host}${worldSocketPath}`);
     ws.binaryType = "arraybuffer";
     socket = ws;
     setStatus("Connecting…");
@@ -986,7 +1008,7 @@ function initWorld(): void {
       setStatus("Disconnected; retrying…", "error");
       const wait = Math.min(500 * 2 ** reconnects++, 10_000);
       window.setTimeout(() => {
-        if (!intentionalClose && socket === null && capability.value.trim()) connect();
+        if (!intentionalClose && socket === null && capability.value.trim()) void connect();
       }, wait);
     });
   };
@@ -1268,7 +1290,7 @@ function initWorld(): void {
       retired.close();
     }
     intentionalClose = false;
-    connect();
+    void connect();
   });
 
   // #10930: the service worker forwards a notification click as a
@@ -1332,7 +1354,7 @@ function initWorld(): void {
   // any connection exists; a stored capability auto-joins on top of
   // the restored state and resumes from the stored sequence.
   restoreOfflineSnapshot(selectedWorld());
-  if (capability.value) connect();
+  if (capability.value) void connect();
 }
 
 if (document.readyState === "loading") {

@@ -453,6 +453,13 @@ pub struct BundleProvenance {
     pub licence: Option<String>,
     /// The verified bundle signature, lower-case hex.
     pub bundle_signature: String,
+    /// Exact signed manifest bytes, retained so a joining client can verify
+    /// the installed release without trusting a gallery or server projection.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub release_manifest: String,
+    /// Browser-verifiable release declaration signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_signature: Option<String>,
     /// How this install follows later versions.
     #[serde(default)]
     pub policy: InstallPolicy,
