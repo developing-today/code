@@ -295,6 +295,7 @@ impl RemoteWorldSession {
         Ok(refusals)
     }
 
+    /// Wait for the host's next view frame and decode it.
     pub async fn next_view(&mut self) -> Result<RemoteView> {
         loop {
             let frame = self
