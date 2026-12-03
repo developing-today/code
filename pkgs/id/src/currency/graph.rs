@@ -788,6 +788,12 @@ mod tests {
 
     #[test]
     fn receipts_are_closed_non_monetary_bodies() {
+        #[derive(Serialize, Deserialize)]
+        struct WithAmount {
+            payment: Hash,
+            effect: String,
+            amount: u128,
+        }
         let receipt = TokenReceipt {
             payment: Hash::digest(b"payment"),
             effect: "match:42".to_owned(),
@@ -802,12 +808,6 @@ mod tests {
         };
         assert!(matches!(empty.body(), Err(TokenError::EmptyEffect)));
 
-        #[derive(Serialize, Deserialize)]
-        struct WithAmount {
-            payment: Hash,
-            effect: String,
-            amount: u128,
-        }
         let monetary = canonical_body(&WithAmount {
             payment: receipt.payment,
             effect: receipt.effect.clone(),

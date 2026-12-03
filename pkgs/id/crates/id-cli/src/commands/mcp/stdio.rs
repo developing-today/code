@@ -8,6 +8,9 @@
 //! [`StdioEndpointClient`] starts each endpoint's command with `sh -c` the
 //! first time it is needed, runs the MCP handshake, and keeps the child for
 //! later calls. A child that has exited is started again on the next use.
+//! When the client was built [`StdioEndpointClient::with_change_signal`],
+//! an endpoint's own `notifications/tools/list_changed` calls that signal,
+//! so the gateway can re-read tool lists and tell its client.
 //! Dropping the client closes every child's stdin, then stops its process
 //! group.
 
@@ -111,11 +114,33 @@ impl McpPublicationResolver for StdioEndpoints {
     }
 }
 
+/// Called when an endpoint says its tool list changed.
+#[derive(Clone)]
+pub struct ChangeSignal(Arc<dyn Fn() + Send + Sync>);
+
+impl ChangeSignal {
+    /// A signal that runs `notify`.
+    pub fn new(notify: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(Arc::new(notify))
+    }
+
+    fn raise(&self) {
+        (self.0)();
+    }
+}
+
+impl std::fmt::Debug for ChangeSignal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChangeSignal")
+    }
+}
+
 /// Talks to configured stdio endpoints, one child per endpoint name.
 #[derive(Debug)]
 pub struct StdioEndpointClient {
     endpoints: StdioEndpoints,
     sessions: Mutex<HashMap<String, Arc<StdioSession>>>,
+    on_change: Option<ChangeSignal>,
 }
 
 impl StdioEndpointClient {
@@ -125,6 +150,17 @@ impl StdioEndpointClient {
         Self {
             endpoints,
             sessions: Mutex::new(HashMap::new()),
+            on_change: None,
+        }
+    }
+
+    /// A client for `endpoints` that raises `on_change` whenever one of
+    /// them sends `notifications/tools/list_changed`.
+    #[must_use]
+    pub fn with_change_signal(endpoints: StdioEndpoints, on_change: ChangeSignal) -> Self {
+        Self {
+            on_change: Some(on_change),
+            ..Self::new(endpoints)
         }
     }
 
@@ -143,7 +179,8 @@ impl StdioEndpointClient {
             .command(endpoint)
             .ok_or_else(|| format!("no stdio endpoint named {endpoint} is configured"))?;
         let session = Arc::new(
-            StdioSession::start(command).map_err(|e| format!("stdio endpoint {endpoint}: {e}"))?,
+            StdioSession::start(command, self.on_change.clone())
+                .map_err(|e| format!("stdio endpoint {endpoint}: {e}"))?,
         );
         sessions.insert(endpoint.to_owned(), Arc::clone(&session));
         Ok(session)
@@ -216,7 +253,7 @@ struct StdioSession {
 impl StdioSession {
     /// Start `command` with `sh -c` in its own process group, leave a
     /// reader thread routing responses, and run the MCP handshake.
-    fn start(command: &str) -> Result<Self, String> {
+    fn start(command: &str, on_change: Option<ChangeSignal>) -> Result<Self, String> {
         let mut shell = Command::new("sh");
         #[cfg(unix)]
         {
@@ -243,7 +280,9 @@ impl StdioSession {
             let stdin = Arc::clone(&stdin);
             let pending = Arc::clone(&pending);
             let alive = Arc::clone(&alive);
-            std::thread::spawn(move || read_endpoint(stdout, &stdin, &pending, &alive));
+            std::thread::spawn(move || {
+                read_endpoint(stdout, &stdin, &pending, &alive, on_change.as_ref());
+            });
         }
         let session = Self {
             child: Mutex::new(child),
@@ -386,8 +425,15 @@ fn write_line(stdin: &SharedStdin, message: &Value) -> Result<(), String> {
 
 /// The reader thread of one endpoint: route responses to their waiting
 /// request and answer the endpoint's own requests (`ping`; anything else
-/// is `-32601`). Notifications are ignored.
-fn read_endpoint(stdout: ChildStdout, stdin: &SharedStdin, pending: &Pending, alive: &AtomicBool) {
+/// is `-32601`). `notifications/tools/list_changed` raises `on_change`;
+/// other notifications are ignored.
+fn read_endpoint(
+    stdout: ChildStdout,
+    stdin: &SharedStdin,
+    pending: &Pending,
+    alive: &AtomicBool,
+    on_change: Option<&ChangeSignal>,
+) {
     for line in BufReader::new(stdout).lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
@@ -416,6 +462,11 @@ fn read_endpoint(stdout: ChildStdout, stdin: &SharedStdin, pending: &Pending, al
                 let waiting = id.as_u64().and_then(|id| lock(pending).remove(&id));
                 if let Some(reply_to) = waiting {
                     let _ = reply_to.send(message);
+                }
+            }
+            (Some("notifications/tools/list_changed"), None) => {
+                if let Some(signal) = on_change {
+                    signal.raise();
                 }
             }
             _ => {}
@@ -495,6 +546,31 @@ done"#;
         );
         // The same child serves both requests: one handshake, then ids 2 and 3.
         assert_eq!(result["content"][0]["text"], "called 3");
+    }
+
+    #[test]
+    fn an_endpoint_list_changed_raises_the_change_signal() {
+        // FAKE, plus a list_changed notification sent after every tools/list.
+        let noisy = FAKE.replace(
+            r#"*'"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}}\n' "$id" ;;"#,
+            r#"*'"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}}\n{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n' "$id" ;;"#,
+        );
+        assert_ne!(noisy, FAKE);
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let client = StdioEndpointClient::with_change_signal(
+            StdioEndpoints::parse([format!("fake={noisy}")]).unwrap(),
+            ChangeSignal::new(move || {
+                let _ = lock(&tx).send(());
+            }),
+        );
+        assert_eq!(client.list_tools("fake").unwrap().len(), 1);
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("the endpoint's list_changed raised the signal");
+        // A client built without a signal ignores the same notification.
+        let quiet =
+            StdioEndpointClient::new(StdioEndpoints::parse([format!("fake={noisy}")]).unwrap());
+        assert_eq!(quiet.list_tools("fake").unwrap().len(), 1);
     }
 
     #[test]

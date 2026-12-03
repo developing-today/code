@@ -5,8 +5,9 @@
 //! observed set. This is an experimental API, not a production wallet or
 //! payment processor: the current fold is not yet conformant with the spec
 //! rules for causal funding, causal cap checks, or unresolved-fork treatment.
-//! Outcomes may change as events arrive; only payment acceptance is idempotent
-//! across restarts (through its receipts); callers must not use balances, supply, snapshots, or `Applied`
+//! Outcomes may change as events arrive; retries are idempotent across
+//! restarts only through [`GraphCurrencyClient::submit`] with persisted
+//! idempotency records, and through payment receipts; callers must not use balances, supply, snapshots, or `Applied`
 //! verdicts for authorization or external effects. Gateway submission and
 //! ledger-bound currencies intentionally live elsewhere.
 
@@ -49,6 +50,70 @@ pub enum ClientError {
     /// A chain has multiple observed events at the same highest sequence.
     #[error("cannot author against an unresolved author-chain fork")]
     UnresolvedFork,
+    /// An idempotency ID was reused for a different intent. This is never
+    /// retried into a second operation.
+    #[error("idempotency ID was already used for a different intent")]
+    IdempotencyConflict,
+}
+
+/// A mutating call the client can replay safely under an idempotency ID.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Intent {
+    /// [`GraphCurrencyClient::issue`].
+    Issue {
+        /// Currency to issue.
+        currency: CurrencyId,
+        /// First holder.
+        to: IssuerId,
+        /// Minor units.
+        amount: u128,
+        /// Optional description.
+        memo: Option<String>,
+    },
+    /// [`GraphCurrencyClient::pay`].
+    Pay {
+        /// Currency to pay in.
+        currency: CurrencyId,
+        /// Recipient.
+        to: IssuerId,
+        /// Minor units.
+        amount: u128,
+        /// Optional description.
+        memo: Option<String>,
+    },
+    /// [`GraphCurrencyClient::award`].
+    Award {
+        /// Currency to award in.
+        currency: CurrencyId,
+        /// Recipient.
+        to: IssuerId,
+        /// Minor units.
+        amount: u128,
+        /// The cause, such as a match ID.
+        memo: String,
+    },
+    /// [`GraphCurrencyClient::burn`].
+    Burn {
+        /// Currency to burn.
+        currency: CurrencyId,
+        /// Minor units.
+        amount: u128,
+    },
+}
+
+/// One idempotency ID bound to its intent and signed event.
+///
+/// Persist these beside the client's events to keep retries safe across
+/// restarts, and hand them back with
+/// [`GraphCurrencyClient::restore_idempotency`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdempotencyRecord {
+    /// Caller-generated idempotency ID, persisted before the first attempt.
+    pub id: Hash,
+    /// The intent the ID was first used for.
+    pub intent: Intent,
+    /// Event ID signed for that intent.
+    pub event_id: Hash,
 }
 
 /// Result of a signed mutation.
@@ -78,7 +143,8 @@ pub struct AcceptedPayment {
 
 /// An in-memory graph-native view over a caller-provided signing key.
 ///
-/// This type offers no persistence or retry idempotency. Its balances, supply,
+/// This type offers no persistence; retry idempotency is opt-in through
+/// [`Self::submit`]. Its balances, supply,
 /// snapshots, and mutation outcomes are experimental local projections; the
 /// current fold does not yet implement the spec's causal-funding, causal-cap,
 /// and unresolved-fork rules. Do not use them for authorization or external
@@ -88,6 +154,7 @@ pub struct GraphCurrencyClient {
     key: SigningKey,
     events: Vec<Event>,
     bodies: BTreeMap<Hash, Vec<u8>>,
+    requests: BTreeMap<Hash, IdempotencyRecord>,
 }
 
 impl GraphCurrencyClient {
@@ -98,6 +165,7 @@ impl GraphCurrencyClient {
             key,
             events: Vec::new(),
             bodies: BTreeMap::new(),
+            requests: BTreeMap::new(),
         }
     }
 
@@ -296,9 +364,8 @@ impl GraphCurrencyClient {
         Ok(state)
     }
 
-    /// Find applied transfers matching a payment predicate. The caller's
-    /// effect/receipt lifecycle is deliberately a host concern, not performed
-    /// by this pure graph client.
+    /// Find applied transfers matching a payment predicate, to any recipient.
+    /// [`Self::accept_payment`] builds the effect and receipt lifecycle on top.
     pub fn matching_payments(
         &self,
         currency: &CurrencyId,
@@ -331,6 +398,88 @@ impl GraphCurrencyClient {
             })
             .map(|event| event.id)
             .collect())
+    }
+
+    /// Run `intent` at most once under the caller's idempotency ID.
+    ///
+    /// The first call signs the intent and binds `id` to it and to the signed
+    /// event. A retry with the same `id` and the same intent signs nothing and
+    /// reports that event's current fold verdict (`Pending` if the event is not
+    /// in the observed set). Reusing `id` for a different intent is
+    /// [`ClientError::IdempotencyConflict`]. Persist `id` before the first call
+    /// and the records from [`Self::idempotency_records`] together with the
+    /// events, so a restarted client cannot sign the intent twice.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::IdempotencyConflict`], or the errors of the method the
+    /// intent names. A failed first attempt binds nothing, so it can be retried.
+    pub fn submit(&mut self, id: Hash, intent: Intent) -> Result<MutationResult, ClientError> {
+        if let Some(record) = self.requests.get(&id) {
+            if record.intent != intent {
+                return Err(ClientError::IdempotencyConflict);
+            }
+            let event_id = record.event_id;
+            return Ok(MutationResult {
+                event_id,
+                outcome: self
+                    .fold()
+                    .outcome(&event_id)
+                    .unwrap_or(FoldOutcome::Pending),
+            });
+        }
+        let result = match &intent {
+            Intent::Issue {
+                currency,
+                to,
+                amount,
+                memo,
+            } => self.issue(currency, *to, *amount, memo.clone())?,
+            Intent::Pay {
+                currency,
+                to,
+                amount,
+                memo,
+            } => self.pay(currency, *to, *amount, memo.clone())?,
+            Intent::Award {
+                currency,
+                to,
+                amount,
+                memo,
+            } => self.award(currency, *to, *amount, memo.clone())?,
+            Intent::Burn { currency, amount } => self.burn(currency, *amount)?,
+        };
+        self.requests.insert(
+            id,
+            IdempotencyRecord {
+                id,
+                intent,
+                event_id: result.event_id,
+            },
+        );
+        Ok(result)
+    }
+
+    /// Every idempotency binding this client holds, in ID order.
+    pub fn idempotency_records(&self) -> impl Iterator<Item = &IdempotencyRecord> {
+        self.requests.values()
+    }
+
+    /// Restore a persisted idempotency binding after a restart.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::IdempotencyConflict`] if the ID is already bound to a
+    /// different intent or event.
+    pub fn restore_idempotency(&mut self, record: IdempotencyRecord) -> Result<(), ClientError> {
+        match self.requests.get(&record.id) {
+            Some(held) if *held != record => Err(ClientError::IdempotencyConflict),
+            Some(_) => Ok(()),
+            None => {
+                self.requests.insert(record.id, record);
+                Ok(())
+            }
+        }
     }
 
     /// Acknowledge applied payments to this client's key (spec §4, graph binding).
@@ -1005,7 +1154,7 @@ mod tests {
                 panic!("an acknowledged payment must not be offered again")
             })
             .unwrap();
-        assert!(again.is_empty());
+        assert_eq!(again.len(), 0);
 
         let mut restarted = GraphCurrencyClient::new(key(7));
         copy_new_events(&shop, &mut restarted);
@@ -1014,7 +1163,7 @@ mod tests {
                 panic!("a receipt on the chain must survive a restart")
             })
             .unwrap();
-        assert!(after_restart.is_empty());
+        assert_eq!(after_restart.len(), 0);
     }
 
     #[test]
@@ -1033,7 +1182,7 @@ mod tests {
         let declined = shop
             .accept_payment(&currency, 1, None, |_, _| None)
             .unwrap();
-        assert!(declined.is_empty());
+        assert_eq!(declined.len(), 0);
         assert!(
             shop.events()
                 .iter()
@@ -1071,5 +1220,115 @@ mod tests {
             stranger.accept_payment(&currency, 1, None, |_, _| Some("x".to_owned())),
             Err(ClientError::UnknownCurrency)
         ));
+    }
+
+    #[test]
+    fn worked_example_a_issues_one_hundred_self_tokens_to_another_id() {
+        // Oracle: #2041 §8, graph-native variant — Alice defines
+        // "alice-credits" at scale 2 capped at 10000 and gives Bob 100.00.
+        let mut alice = GraphCurrencyClient::new(key(7));
+        let bob = issuer_id(&key(9));
+        let currency = alice
+            .define_currency(
+                "alice-credits",
+                "AC",
+                2,
+                SupplyCap { capped: 10_000 },
+                CurrencyBinding::Graph,
+            )
+            .unwrap();
+        let issued = alice
+            .issue(&currency, bob, 10_000, Some("welcome".to_owned()))
+            .unwrap();
+        assert_eq!(issued.outcome, FoldOutcome::Applied);
+        assert_eq!(currency.issuer(), issuer_id(&key(7)));
+
+        let mut bob_wallet = GraphCurrencyClient::new(key(9));
+        copy_new_events(&alice, &mut bob_wallet);
+        assert_eq!(bob_wallet.balance(&currency, &bob).unwrap(), 10_000);
+        assert_eq!(bob_wallet.supply(&currency).unwrap(), (10_000, 0, 10_000));
+        let snapshot = alice.snapshot(&currency).unwrap();
+        assert_eq!((snapshot.issued, snapshot.burned), (10_000, 0));
+        assert_ne!(snapshot.frontier.len(), 0);
+    }
+
+    #[test]
+    fn submit_replays_a_retry_and_refuses_a_reused_id() {
+        let (mut shop, mut customer, currency) = shop_with_paying_customer();
+        let shop_id = issuer_id(&key(7));
+        let request = Hash::digest(b"order-7 checkout");
+        let intent = Intent::Pay {
+            currency,
+            to: shop_id,
+            amount: 40,
+            memo: Some("order-7".to_owned()),
+        };
+        let first = customer.submit(request, intent.clone()).unwrap();
+        assert_eq!(first.outcome, FoldOutcome::Applied);
+        let signed = customer.events().len();
+
+        let retry = customer.submit(request, intent.clone()).unwrap();
+        assert_eq!(retry, first);
+        assert_eq!(customer.events().len(), signed);
+        assert_eq!(customer.balance(&currency, &shop_id).unwrap(), 40);
+
+        let changed = Intent::Pay {
+            currency,
+            to: shop_id,
+            amount: 41,
+            memo: Some("order-7".to_owned()),
+        };
+        assert!(matches!(
+            customer.submit(request, changed),
+            Err(ClientError::IdempotencyConflict)
+        ));
+        assert_eq!(customer.events().len(), signed);
+
+        let records: Vec<IdempotencyRecord> = customer.idempotency_records().cloned().collect();
+        let mut restarted = GraphCurrencyClient::new(key(9));
+        copy_new_events(&customer, &mut restarted);
+        for record in records {
+            restarted.restore_idempotency(record).unwrap();
+        }
+        assert_eq!(restarted.submit(request, intent).unwrap(), first);
+        assert_eq!(restarted.events().len(), signed);
+        assert_eq!(restarted.balance(&currency, &shop_id).unwrap(), 40);
+
+        copy_new_events(&customer, &mut shop);
+        assert_eq!(shop.balance(&currency, &shop_id).unwrap(), 40);
+    }
+
+    #[test]
+    fn submit_binds_nothing_on_a_failed_first_attempt() {
+        let (_, mut customer, currency) = shop_with_paying_customer();
+        let request = Hash::digest(b"bad issue");
+        let not_ours = Intent::Issue {
+            currency,
+            to: issuer_id(&key(9)),
+            amount: 5,
+            memo: None,
+        };
+        assert!(matches!(
+            customer.submit(request, not_ours),
+            Err(ClientError::NotIssuer)
+        ));
+        assert_eq!(customer.idempotency_records().count(), 0);
+
+        let burn = Intent::Burn {
+            currency,
+            amount: 5,
+        };
+        let burned = customer.submit(request, burn).unwrap();
+        assert_eq!(burned.outcome, FoldOutcome::Applied);
+        let held = customer.idempotency_records().next().unwrap().clone();
+        assert_eq!(held.event_id, burned.event_id);
+        assert!(matches!(
+            customer.restore_idempotency(IdempotencyRecord {
+                event_id: Hash::digest(b"other"),
+                ..held.clone()
+            }),
+            Err(ClientError::IdempotencyConflict)
+        ));
+        customer.restore_idempotency(held).unwrap();
     }
 }
