@@ -34,6 +34,7 @@ import { activityCoverageHtml, gapsHtml, ACTIVITY_SOURCE_COVERAGE } from "./acti
 import { unconfiguredGithubStatus } from "./github-hot-list.ts";
 import { buildOutcomeView, drillOutcomeFacts, type OutcomeDrillSelector } from "./outcome-view.ts";
 import { OutcomeFactStore } from "./outcome-attribution.ts";
+import { FileOutcomeQualityLinkSource } from "./outcome-quality-links.ts";
 import { itemServiceLinks } from "./service-links.ts";
 import { sectionPoolIdsFromConfig } from "./aa.ts";
 import { listOpenNeedsUser } from "./needs-drew.ts";
@@ -926,14 +927,20 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // ledger is an explicit error, never an empty view: a gap in the
     // evidence must not render as zero activity.
     let outcomeFacts: Awaited<ReturnType<OutcomeFactStore["readFacts"]>>;
+    let qualityLinks: Awaited<ReturnType<FileOutcomeQualityLinkSource["read"]>>;
     try {
       outcomeFacts = await new OutcomeFactStore(cfg.outcomeFile).readFacts();
     } catch {
       return json({ error: "outcome_fact_store_corrupt" }, 500);
     }
+    try {
+      qualityLinks = await new FileOutcomeQualityLinkSource(cfg.outcomeQualityLinksFile).read();
+    } catch {
+      return json({ error: "outcome_quality_link_source_corrupt" }, 500);
+    }
     const drill = url.searchParams.get("drill");
     if (drill === null) {
-      return json({ generatedAt: new Date().toISOString(), ...buildOutcomeView(outcomeFacts) });
+      return json({ generatedAt: new Date().toISOString(), ...buildOutcomeView(outcomeFacts, qualityLinks) });
     }
     let selector: OutcomeDrillSelector | null = null;
     if (drill === "job" || drill === "session") {

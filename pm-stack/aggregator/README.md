@@ -653,6 +653,27 @@ historical ranges) is documented in `ACTIVITY_SOURCE_COVERAGE` in
 with rows retained in the hot list; upstream webhook deliveries the
 projector never received and pre-hot-list history remain unsupported.
 
+### Outcome quality links (#2072 requirement 6)
+
+`/api/outcomes.json` includes `qualityLinks` from the optional
+`PM_AGG_OUTCOME_QUALITY_LINKS_FILE` JSONL sidecar. The default is
+`outcome-quality-links.jsonl` in the aggregator state directory. Records
+are explicit evidence links; the aggregator does not infer that a PR caused
+a bug or was reverted from actors, branches, titles, or timestamps. Each
+line has exactly these fields:
+
+```json
+{"id":"pr-41-reverted-by-52","kind":"pr-reverted-by","subjectRef":"developing-today/code#41","relatedPullRequests":["developing-today/code#52"],"evidenceUrl":"https://github.com/developing-today/code/pull/52"}
+```
+
+`pr-redone-by` has the same one-follow-up-PR shape. `issue-contributors`
+uses an issue as `subjectRef` and requires at least two distinct PR refs in
+`relatedPullRequests`. All refs use `owner/repo#number`; evidence URLs must
+point to GitHub issues, PRs, or their comments. Duplicate IDs, malformed
+rows, and unsupported links fail the outcomes endpoint visibly rather than
+silently dropping or inventing quality data. A missing sidecar means there
+are no curated links yet.
+
 ### Store backend: Turso (#6815)
 
 Four stores that used to live only as laptop-local JSON under the

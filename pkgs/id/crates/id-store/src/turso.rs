@@ -185,6 +185,10 @@ pub const STORE_TABLES: &[StoreTable] = &[
         name: "compacted",
         kind: TableKind::Single,
     },
+    StoreTable {
+        name: "first_receipts",
+        kind: TableKind::Single,
+    },
 ];
 
 /// The kind of the named store table.
