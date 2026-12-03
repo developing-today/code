@@ -35,7 +35,7 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 
 use atlas_core::filters::{Filters, split_csv};
-use atlas_core::shards::{ShardedBackend, TierCeiling, open_from_spec};
+use atlas_core::shards::{ShardedBackend, TierCeiling, open_from_spec_with_options};
 use atlas_core::turso::{TURSO_HOST, resolve_turso_token};
 use atlas_core::{
     AtlasEmbedder, CachingEmbedder, DisclosureContext, Error as CoreError, FeedbackInput,
@@ -723,6 +723,47 @@ impl QueryEmbedder for CliEmbedder {
     }
 }
 
+/// The binary's per-model query embedder for mixed-model shard
+/// sets (#18703, follow-on of #18634): the binary registers exactly
+/// one production embedder — the mandated model's
+/// ([`atlas_core::shards::EMBEDDING_MODEL_ID`]) — so a shard set in
+/// that one space embeds through the shared CLI/Shared embedder,
+/// and a set carrying any other model fails loudly naming the
+/// unregistered model. Registering a second production embedder
+/// (design #9092 section 6.2/6.3 adoption) is a new arm here, not
+/// a code change anywhere else in the binary.
+struct MandatedModelEmbedder<E> {
+    inner: std::sync::Arc<E>,
+}
+
+impl<E> MandatedModelEmbedder<E> {
+    fn new(inner: std::sync::Arc<E>) -> MandatedModelEmbedder<E> {
+        MandatedModelEmbedder { inner }
+    }
+}
+
+impl<E: QueryEmbedder + Send + Sync> atlas_core::embed::ModelQueryEmbedder
+    for MandatedModelEmbedder<E>
+{
+    fn embed_query_for_model(
+        &self,
+        model: &str,
+        text: &str,
+        trunc: usize,
+    ) -> Result<Vec<f32>, CoreError> {
+        if model == atlas_core::shards::EMBEDDING_MODEL_ID {
+            return self.inner.embed_query(text, trunc);
+        }
+        Err(CoreError::fatal(format!(
+            "atlas-search: no embedder registered for embedding model `{model}`; \
+             this binary registers only the mandated `{}` — a corpus adopting \
+             another model must register its embedder in the binary before its \
+             shards can be served (#18703)",
+            atlas_core::shards::EMBEDDING_MODEL_ID
+        )))
+    }
+}
+
 /// Build the production embedder, with the Python's loud-failure
 /// shape for the combinations it also refuses (an embedder it
 /// cannot construct is a die(), never a silent downgrade).
@@ -1155,15 +1196,27 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
     )
     .map_err(map_err)?;
     filters.generic = args.generic_filters.clone();
+    let embedder = std::sync::Arc::new(CliEmbedder::new(
+        args.vector.model.clone(),
+        args.vector.embedder,
+    ));
     let mut backend = pick_backend(&args.backend, &args.vector.vec_table, trunc)?;
     if let Some(spec) = args.shards.as_deref() {
-        let set = open_from_spec(
+        // Mixed-model wiring (#18703): discovery admits shards of a
+        // second recorded model, and the backend carries the
+        // binary's per-model embedder (the mandated model's only);
+        // single-model sets behave exactly as the strict path did.
+        let set = open_from_spec_with_options(
             spec,
             TierCeiling::from_sensitivity(filters.max_sensitivity),
             &args.vector.vec_table,
+            true,
         )
         .map_err(map_err)?;
-        let mut sharded = ShardedBackend::new(backend, set);
+        let mut sharded = ShardedBackend::new(backend, set)
+            .with_model_embedder(std::sync::Arc::new(MandatedModelEmbedder::new(
+                embedder.clone(),
+            )));
         if let Some(path) = args.source_registry.as_deref() {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             sharded = sharded.with_source_registry(conn);
@@ -1174,7 +1227,6 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
         }
         backend = Box::new(sharded);
     }
-    let embedder = CliEmbedder::new(args.vector.model.clone(), args.vector.embedder);
     let opts = SearchOptions {
         query: args.query.clone(),
         mode: match args.mode {
@@ -1214,7 +1266,7 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
     trace_ctx.retain_query_text = true;
     let mut out = run_search_traced_with_query_embeds(
         backend.as_ref(),
-        &embedder,
+        embedder.as_ref(),
         &filters,
         &opts,
         &trace_sink,
@@ -1299,12 +1351,17 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
     // without one the monolith serves exactly as before.
     if let Some(spec) = &settings.shards {
         let ceiling = serve_discovery_ceiling(&settings.clients);
-        let set = open_from_spec(spec, ceiling, &settings.vec_table).map_err(map_err)?;
-        let mut backend = ShardedBackend::new(backend, set).with_refresh(
-            spec.clone(),
-            ceiling,
-            settings.shard_refresh,
-        );
+        // Mixed-model wiring (#18703), same as the CLI path:
+        // discovery admits a second recorded model, the backend
+        // carries the mandated-model embedder, and refresh
+        // re-opens with the same opt-in.
+        let set =
+            open_from_spec_with_options(spec, ceiling, &settings.vec_table, true).map_err(map_err)?;
+        let mut backend = ShardedBackend::new(backend, set)
+            .with_model_embedder(std::sync::Arc::new(MandatedModelEmbedder::new(
+                shared.clone(),
+            )))
+            .with_refresh_options(spec.clone(), ceiling, settings.shard_refresh, true);
         if let Some(path) = &settings.source_registry {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             backend = backend.with_source_registry(conn);
