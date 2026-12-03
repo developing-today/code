@@ -292,6 +292,11 @@ toml = "1"
 # pinning this test dependency to 0.8 makes the builder types disagree (E0308).
 # Keep the test on 0.7 until the lookup crate moves to 0.8.
 n0-mainline = "0.7"
+# The world-discovery testnet test (#18519) needs the 0.8 line instead:
+# id-sync's world_dht and iroh-mainline-endpoint-discovery 0.2 are built
+# on n0-mainline 0.8, so that test names the same crate under a renamed
+# dependency rather than fighting dht_testnet.rs over the shared name.
+n0-mainline-08 = { version = "0.8", package = "n0-mainline" }
 # The lookup under test in tests/dht_testnet.rs (P7.3); the root package
 # only names it for that test, so it is a dev-dependency.
 iroh-mainline-address-lookup = "0.6"

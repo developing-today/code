@@ -19,12 +19,11 @@ use std::time::Duration;
 use anyhow::Context as _;
 use futures_lite::StreamExt as _;
 use iroh_blobs::{
-    BlobFormat, Hash,
+    BlobFormat,
     api::{Store, blobs::AddBytesOptions},
 };
 use rand::RngExt as _;
 use serde::Serialize;
-use subtle::ConstantTimeEq as _;
 use tokio::sync::broadcast;
 
 use crate::directory_auth::Signed;
@@ -73,8 +72,13 @@ mod hex;
 mod install;
 /// Session core loop (split from this module, #8594).
 mod session_core;
+
+mod signing;
 /// View state and view sending (split from this module, #8594).
 mod view;
+/// Read-only carrier join wrapper (split from this module, #19013).
+mod read_only;
+pub(crate) use read_only::ReadOnlyIo;
 pub use hex::{decode_hex, encode_hex};
 pub(crate) use install::{ACTOR_DENIED, install_module_session, install_module_session_joined};
 
@@ -104,59 +108,9 @@ pub use types::{
     SessionIo, WorldService, check_invite_bounds,
 };
 
-/// Canonical content identifier expected in an install-begin frame.
-#[must_use]
-pub fn module_hash(wasm: &[u8]) -> String {
-    Hash::new(wasm).to_string()
-}
 
-/// The exact message a [`ModuleSignature`] signs for `wasm`.
-///
-/// It is `b"developing-today/id-world-module/v1\0"` followed by the 32-byte
-/// BLAKE3 digest of the module bytes. Program bundles (#8280) sign their
-/// payload with this same message so a bundle installs into a trust-listed
-/// world.
-#[must_use]
-pub fn module_signing_message(wasm: &[u8]) -> Vec<u8> {
-    let mut message = b"developing-today/id-world-module/v1\0".to_vec();
-    message.extend_from_slice(blake3::hash(wasm).as_bytes());
-    message
-}
-
-/// Verify an upload against the configured publisher trust list. Signatures
-/// cover a domain-separated BLAKE3 digest, not a transport-specific encoding.
-pub(crate) fn verify_module_signature(
-    trusted_keys: &[[u8; 32]],
-    wasm: &[u8],
-    signature: Option<&ModuleSignature>,
-) -> Result<(), InstallError> {
-    if trusted_keys.is_empty() {
-        return Ok(());
-    }
-    let signature = signature.ok_or(InstallError::UntrustedModule)?;
-    let public_key = decode_hex(&signature.public_key).ok_or(InstallError::UntrustedModule)?;
-    let public_key: [u8; 32] = public_key
-        .try_into()
-        .map_err(|_| InstallError::UntrustedModule)?;
-    if !trusted_keys.contains(&public_key) {
-        return Err(InstallError::UntrustedModule);
-    }
-    let signature_bytes = decode_hex(&signature.signature).ok_or(InstallError::UntrustedModule)?;
-    let signature_bytes: [u8; 64] = signature_bytes
-        .try_into()
-        .map_err(|_| InstallError::UntrustedModule)?;
-    let key = ed25519_dalek::VerifyingKey::from_bytes(&public_key)
-        .map_err(|_| InstallError::UntrustedModule)?;
-    let signature = ed25519_dalek::Signature::from_bytes(&signature_bytes);
-    key.verify_strict(&module_signing_message(wasm), &signature)
-        .map_err(|_| InstallError::UntrustedModule)
-}
-
-/// Constant-time (for equal lengths) secret comparison.
-#[must_use]
-pub fn secret_eq(expected: &[u8], supplied: &[u8]) -> bool {
-    expected.len() == supplied.len() && bool::from(expected.ct_eq(supplied))
-}
+pub use signing::{module_hash, module_signing_message, secret_eq};
+pub(crate) use signing::verify_module_signature;
 
 /// Run one session to completion with default settings.
 pub async fn run_session<I: SessionIo>(hub: &WorldHub, io: &mut I) {
@@ -556,99 +510,6 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
     }
 }
 
-/// Frame `type` tags that mutate world or session state. A read-only
-/// carrier session (#18621) refuses each of these with a named reason
-/// instead of delivering it; view-only frames (`resize`,
-/// `screen_subscribe`, reads) pass through.
-const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
-    "attenuate",
-    "cancel_schedule",
-    "chat",
-    "compile",
-    "create_world",
-    "delegate_to_friend",
-    "force_cross_world_write",
-    "form_result",
-    "input",
-    "install_begin",
-    "install_chunk",
-    "install_finish",
-    "invite",
-    "paste",
-    "pointer",
-    "set_caps_ceiling",
-    "set_cross_world_write",
-    "set_execution_profile",
-    "set_file_scope",
-    "set_isolation",
-    "set_presentation_policy",
-    "set_schedule",
-    "update_caps",
-];
-
-/// [`SessionIo`] wrapper enforcing a read-only carrier join (#18621):
-/// mutating client frames are answered with an `error` frame naming the
-/// refusal and are never delivered to the session.
-struct ReadOnlyIo<'a, I> {
-    inner: &'a mut I,
-}
-
-impl<I: SessionIo> SessionIo for ReadOnlyIo<'_, I> {
-    fn recv(&mut self) -> impl std::future::Future<Output = Inbound> + Send {
-        async move {
-            loop {
-                match self.inner.recv().await {
-                    Inbound::Text(text) => {
-                        let frame_type = serde_json::from_str::<serde_json::Value>(&text)
-                            .ok()
-                            .as_ref()
-                            .and_then(|value| value.get("type"))
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_owned);
-                        if let Some(frame_type) = frame_type
-                            && READ_ONLY_REFUSED_FRAME_TYPES.contains(&frame_type.as_str())
-                        {
-                            let refusal = serde_json::json!({
-                                "type": "error",
-                                "message": format!(
-                                    "read-only carrier session: '{frame_type}' frames are \
-                                     refused — this join arrived on a carrier below the \
-                                     world's minimum tier for writes (#18621)"
-                                ),
-                            });
-                            if !self.inner.send(refusal.to_string()).await {
-                                return Inbound::Closed;
-                            }
-                            continue;
-                        }
-                        return Inbound::Text(text);
-                    }
-                    inbound => return inbound,
-                }
-            }
-        }
-    }
-
-    fn send(&mut self, frame: String) -> impl std::future::Future<Output = bool> + Send {
-        self.inner.send(frame)
-    }
-
-    fn supports_bytes(&self) -> bool {
-        self.inner.supports_bytes()
-    }
-
-    fn send_bytes(&mut self, frame: Vec<u8>) -> impl std::future::Future<Output = bool> + Send {
-        self.inner.send_bytes(frame)
-    }
-
-    fn mark_authorized(&mut self) {
-        self.inner.mark_authorized();
-    }
-
-    fn authenticated_caller_account(&self) -> Option<&str> {
-        self.inner.authenticated_caller_account()
-    }
-}
 
 /// Apply an isolation change for the admin token, or for a signed request
 /// whose account moderates the world.

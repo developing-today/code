@@ -26,6 +26,15 @@ jobs:
       ID_TAP_DEMO_OUT: ${{ github.workspace }}/id-android-tap-demo
     steps:
       - uses: actions/checkout@v7
+      # Keep Gradle's dependency downloads between runs: Maven Central
+      # rate-limits runners, and a warm cache asks it for nothing.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: id-android-gradle-${{ hashFiles('pkgs/id/android/**/*.gradle.kts') }}
+          restore-keys: id-android-gradle-
       - name: Build the APK
         run: bash .github/scripts/id-android-tap-demo.sh build-apk
       - name: Start the live host

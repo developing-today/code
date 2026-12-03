@@ -8,7 +8,7 @@
 //! this crate merely carries the requested ceiling and the server's
 //! reported effective ceiling.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -41,9 +41,9 @@ impl Sensitivity {
 
     /// Parse a requested ceiling (#13506): a legacy spelling or a
     /// canonical ladder name (`public < internal < private <
-    /// sensitive`). Stored and reported values stay on
-    /// [`Sensitivity::from_name`] and [`Sensitivity::name`]; reported
-    /// `effective_ceiling` fields are read in either spelling.
+    /// sensitive`). Stored labels stay on [`Sensitivity::from_name`];
+    /// reported `effective_ceiling` fields are read in either spelling
+    /// and serialize with [`Sensitivity::canonical_name`].
     pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
         Sensitivity::from_name(name).or(match name {
             "public" => Some(Sensitivity::Shareable),
@@ -95,10 +95,9 @@ const CEILING_NAMES: [&str; 8] = [
 /// Deserialize a ceiling, accepting either spelling. Request
 /// ceilings and the reported `effective_ceiling` fields use this, so
 /// a reader is ready for a service that reports canonical names
-/// (#13506 stage 4). The service itself keeps reporting the legacy
-/// name until the atlas-search Worker that checks it is redeployed
-/// with its either-spelling check; every other sensitivity field
-/// keeps the strict legacy serde names.
+/// (#13506 stage 4). Effective ceilings serialize canonically after
+/// the atlas-search Worker accepts either spelling; every other
+/// sensitivity field keeps the strict legacy serde names.
 fn deserialize_ceiling<'de, D>(deserializer: D) -> Result<Sensitivity, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -106,6 +105,19 @@ where
     let name = String::deserialize(deserializer)?;
     Sensitivity::from_ceiling_name(&name)
         .ok_or_else(|| serde::de::Error::unknown_variant(&name, &CEILING_NAMES))
+}
+
+/// Serialize only `effective_ceiling` protocol fields using the
+/// canonical rung spelling. Other sensitivity fields keep their
+/// legacy serde representation until their own stage-4 slice.
+fn serialize_canonical_ceiling<S>(
+    sensitivity: &Sensitivity,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_str(sensitivity.canonical_name())
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -829,7 +841,10 @@ pub struct JobCreated {
     /// credential and cannot submit work.
     pub job_token: String,
     pub status: JobStatus,
-    #[serde(deserialize_with = "deserialize_ceiling")]
+    #[serde(
+        deserialize_with = "deserialize_ceiling",
+        serialize_with = "serialize_canonical_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope the job runs under (#16880), in canonical
     /// (sorted, deduplicated) form; empty = unscoped.
@@ -895,7 +910,10 @@ pub struct JobStatusResponse {
     pub job_id: String,
     pub status: JobStatus,
     pub branch_states: BranchStates,
-    #[serde(deserialize_with = "deserialize_ceiling")]
+    #[serde(
+        deserialize_with = "deserialize_ceiling",
+        serialize_with = "serialize_canonical_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope the job runs under (#16880), canonical
     /// form; empty = unscoped.
@@ -929,7 +947,10 @@ pub struct JobStatusResponse {
 pub struct SearchPage {
     pub job_id: String,
     pub status: JobStatus,
-    #[serde(deserialize_with = "deserialize_ceiling")]
+    #[serde(
+        deserialize_with = "deserialize_ceiling",
+        serialize_with = "serialize_canonical_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope this page was computed under (#16880),
     /// canonical form; empty = unscoped. Callers that requested a
@@ -957,7 +978,10 @@ pub struct JobSummary {
     pub query: String,
     pub mode: SearchMode,
     pub pool: usize,
-    #[serde(deserialize_with = "deserialize_ceiling")]
+    #[serde(
+        deserialize_with = "deserialize_ceiling",
+        serialize_with = "serialize_canonical_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     pub submitted_at_ms: u64,
     pub expires_at_ms: u64,
@@ -1122,18 +1146,54 @@ mod tests {
     }
 
     #[test]
-    fn effective_ceiling_reads_either_spelling_and_still_reports_legacy() {
-        // #13506 stage 4: readers accept the canonical ladder name
-        // (public < internal < private < sensitive) and the legacy
-        // one. Emission stays legacy until the atlas-search Worker's
-        // either-spelling ceiling check is deployed; a deployed Worker
-        // that only knows the legacy name would refuse every search.
+    fn effective_ceiling_reads_both_spellings_and_reports_canonical() {
+        // #13506 stage 4 oracle: the design record's rung map is the
+        // golden corpus for every effective_ceiling response field.
+        // Readers keep accepting both forms while emission is canonical.
         for (rung, legacy, canonical) in [
             (Sensitivity::Shareable, "shareable", "public"),
             (Sensitivity::Personal, "personal", "internal"),
             (Sensitivity::LocalOnly, "local-only", "private"),
             (Sensitivity::SecretBearing, "secret-bearing", "sensitive"),
         ] {
+            let created = JobCreated {
+                job_id: "j".into(),
+                job_token: "t".into(),
+                status: JobStatus::Done,
+                effective_ceiling: rung,
+                effective_corpora: Vec::new(),
+                queue_depth: 0,
+                queue_position: None,
+                submitted_at_ms: 0,
+                expires_at_ms: 1,
+            };
+            let status = JobStatusResponse {
+                job_id: "j".into(),
+                status: JobStatus::Done,
+                branch_states: BranchStates::default(),
+                effective_ceiling: rung,
+                effective_corpora: Vec::new(),
+                pool: 1,
+                queue_depth: 0,
+                queue_position: None,
+                notes: Vec::new(),
+                error: None,
+                result_count: None,
+                submitted_at_ms: 0,
+                started_at_ms: None,
+                completed_at_ms: None,
+                expires_at_ms: 1,
+            };
+            let page = SearchPage {
+                job_id: "j".into(),
+                status: JobStatus::Done,
+                effective_ceiling: rung,
+                effective_corpora: Vec::new(),
+                envelope: serde_json::json!({}),
+                results: Vec::new(),
+                next_cursor: None,
+                total_results: 0,
+            };
             let summary = JobSummary {
                 job_id: "j".into(),
                 status: JobStatus::Done,
@@ -1145,8 +1205,15 @@ mod tests {
                 expires_at_ms: 1,
                 queue_position: None,
             };
+            for wire in [
+                serde_json::to_value(&created).unwrap(),
+                serde_json::to_value(&status).unwrap(),
+                serde_json::to_value(&page).unwrap(),
+                serde_json::to_value(&summary).unwrap(),
+            ] {
+                assert_eq!(wire["effective_ceiling"], canonical);
+            }
             let wire = serde_json::to_value(&summary).unwrap();
-            assert_eq!(wire["effective_ceiling"], legacy);
             for spelling in [legacy, canonical] {
                 let mut w = wire.clone();
                 w["effective_ceiling"] = serde_json::json!(spelling);

@@ -15,6 +15,12 @@
 //! claim `a=rw` regardless), so minting goes through the `turso`
 //! CLI, whose tokens carry `a=ro`, and the named Bitwarden
 //! secrets hold CLI-minted tokens (#13284).
+//!
+//! [`ReplicaTransport`] is the embedded-replica form of the same seam
+//! (design 5.5, decision #12868): one process owns a pull-only local
+//! replica of a public or internal scan shard and reads it in-process.
+//! A secret-tier replica is refused before any token, file or network
+//! access. The sync engine plugs in through [`ReplicaConnector`].
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -33,6 +39,7 @@ use crate::filters::{
     turso_allowed_session_stmt, vector_top_k_stmt,
 };
 use crate::manifest::{LoadedManifest, Manifest, builtin_manifest, parse_manifest_rows};
+use crate::shards::{Tier, parse_shard_name};
 use crate::types::{
     BranchHit, BranchPools, BranchQuery, ChunkDetail, MessageRow, NeighborRow, Row, Stmt, Value,
     detail_from_row,
@@ -293,6 +300,132 @@ fn parse_pipeline_response(out: &Json) -> Result<(Vec<Vec<Row>>, Vec<Option<Stat
         usage.push(meter);
     }
     Ok((results, usage))
+}
+
+// --------------------------------------------------- embedded replica ---
+
+/// The named refusal for a secret-tier replica (decision #12868,
+/// design 5.5). A secret shard never leaves its home node, so a
+/// request for its replica fails with this message before any token
+/// is read, any replica file is opened, or any network call is made.
+pub const REPLICA_SECRET_TIER_REFUSED: &str = "replica: secret tier refused";
+
+/// One pull-only embedded replica of a scan shard: the tier the caller
+/// asked for, the shard's database name, its remote URL, and the
+/// absolute path of the local replica file the sync owner keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplicaTarget {
+    pub tier: Tier,
+    pub database: String,
+    pub remote_url: String,
+    pub local_path: PathBuf,
+}
+
+/// Check a replica request before anything touches a credential, a file
+/// or the network. The secret-tier refusal comes first, so a later
+/// field that is also wrong cannot mask it; then the database must name
+/// a scan shard of the requested tier (never a content store or the
+/// monolith), the URL must point at that same database, and the local
+/// path must be absolute.
+pub fn validate_replica_target(target: &ReplicaTarget) -> Result<()> {
+    let named_tier = parse_shard_name(&target.database).map(|(tier, _, _)| tier);
+    if target.tier == Tier::Secret || named_tier == Some(Tier::Secret) {
+        return Err(Error::fatal(REPLICA_SECRET_TIER_REFUSED));
+    }
+    if named_tier != Some(target.tier) {
+        return Err(Error::fatal(format!(
+            "replica: {} is not a {}-tier scan shard",
+            target.database, target.tier
+        )));
+    }
+    let url = target.remote_url.trim();
+    let host_prefix = format!("{}-", target.database);
+    let matches = ["libsql://", "turso://", "https://"]
+        .iter()
+        .filter_map(|scheme| url.strip_prefix(scheme))
+        .any(|host| host.starts_with(&host_prefix));
+    if !matches {
+        return Err(Error::fatal(format!(
+            "replica: remote URL does not name {}",
+            target.database
+        )));
+    }
+    if !target.local_path.is_absolute() {
+        return Err(Error::fatal("replica: local path must be absolute"));
+    }
+    Ok(())
+}
+
+/// The sync engine behind a replica. `open` bootstraps a new replica
+/// file or resumes an existing one; it is the only call that receives
+/// the token.
+pub trait ReplicaConnector {
+    type Replica: ReplicaHandle;
+    fn open(&self, target: &ReplicaTarget, token: &str) -> Result<Self::Replica>;
+}
+
+/// An open replica. Reads run on the local copy; `pull` is the one
+/// network operation and fetches remote changes, returning whether any
+/// arrived. Nothing here pushes: replicas are pull-only.
+pub trait ReplicaHandle: Send {
+    fn pull(&mut self) -> Result<bool>;
+    fn query(&mut self, stmt: &Stmt) -> Result<Vec<Row>>;
+}
+
+/// A [`PipelineTransport`] over an embedded replica, owned by the one
+/// process that syncs it (decision #12868). Reads and pulls share one
+/// handle behind a mutex, so no read overlaps a pull and no second
+/// connection reads a replica while it syncs. Being `Send + Sync`, it
+/// serves as a [`crate::shards::ShardTransport`] in the fan-out like the
+/// HTTP and local transports.
+pub struct ReplicaTransport<R: ReplicaHandle> {
+    target: ReplicaTarget,
+    replica: std::sync::Mutex<R>,
+}
+
+impl<R: ReplicaHandle> ReplicaTransport<R> {
+    /// Validate `target`, then ask `token` for the tier's credential,
+    /// then open the replica through `connector`, in that order. A
+    /// refused target never reaches the token source or the connector.
+    pub fn open<C>(
+        connector: &C,
+        target: ReplicaTarget,
+        token: impl FnOnce(Tier) -> Result<String>,
+    ) -> Result<ReplicaTransport<R>>
+    where
+        C: ReplicaConnector<Replica = R>,
+    {
+        validate_replica_target(&target)?;
+        let token = token(target.tier)?;
+        let replica = connector.open(&target, &token)?;
+        Ok(ReplicaTransport {
+            target,
+            replica: std::sync::Mutex::new(replica),
+        })
+    }
+
+    pub fn target(&self) -> &ReplicaTarget {
+        &self.target
+    }
+
+    /// One incremental pull from the remote shard; true when rows
+    /// changed.
+    pub fn pull(&self) -> Result<bool> {
+        self.lock()?.pull()
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, R>> {
+        self.replica
+            .lock()
+            .map_err(|_| Error::backend(format!("replica {}: lock poisoned", self.target.database)))
+    }
+}
+
+impl<R: ReplicaHandle> PipelineTransport for ReplicaTransport<R> {
+    fn pipeline(&self, stmts: &[Stmt]) -> Result<Vec<Vec<Row>>> {
+        let mut replica = self.lock()?;
+        stmts.iter().map(|s| replica.query(s)).collect()
+    }
 }
 
 // ------------------------------------------------------------- token ----

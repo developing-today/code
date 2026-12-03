@@ -397,6 +397,7 @@ mod tests {
             issued_at: NOW - 60,
             expires_at: NOW + 3_600,
             seq,
+            facts_hash: None,
         }
     }
 
@@ -441,6 +442,7 @@ mod tests {
                 issued_at: NOW - 60,
                 expires_at: NOW + 3_600,
                 seq,
+            facts_hash: None,
             },
         )
         .unwrap()

@@ -101,7 +101,7 @@ Secrets are uploaded with each new version by the Atlas programme workflow; valu
 
 The main-only `atlas-search-production` GitHub environment holds these runtime secrets, sourced by name from Fleet: `atlas.search-worker-gate-token`, `atlas.search-cf-worker-token`, `cloudflare.access-atlas-search-client-id`, and `cloudflare.access-atlas-search-client-secret`. The `cf` CLI uses the existing `CLOUDFLARE_API_TOKEN` and account ID. The Worker holds **no Turso credentials and no shard list**: fan-out, shard discovery, manifest reads, and merging all live in the laptop service.
 
-Outbound, the Worker pins its identity at compile time: ceiling `personal`, disclosure context `hosted-per-user`, model `Snowflake/snowflake-arctic-embed-m-v2.0` at 768 dimensions. No request field, header, or environment variable can change any of them, and the Worker verifies the service's reported `effective_ceiling` is `personal` before anything is cached. There are no application-level timeouts in the Worker — outbound calls run unbounded, subject only to Cloudflare platform limits.
+Outbound, the Worker pins its identity at compile time: ceiling `personal`, disclosure context `hosted-per-user`, model `Snowflake/snowflake-arctic-embed-m-v2.0` at 768 dimensions. No request field, header, or environment variable can change any of them. The service reports the clamped ceiling as its canonical rung name (`internal` for this pinned `personal` ceiling); the Worker accepts either spelling and verifies the exact rung before anything is cached. There are no application-level timeouts in the Worker — outbound calls run unbounded, subject only to Cloudflare platform limits.
 
 ### Deploying and rolling back the Worker
 
