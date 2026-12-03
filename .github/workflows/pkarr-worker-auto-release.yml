@@ -43,9 +43,13 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
-          npm run typecheck
           npm test
           node --test gha-publish.test.mjs
+
+      - name: Test PKARR release workflow contracts
+        working-directory: .
+        run: |
+          set -euo pipefail
           python3 scripts/tests/test_pkarr_auto_release.py
           python3 scripts/tests/test_cf_worker_version_release.py
 

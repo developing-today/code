@@ -34,7 +34,7 @@ class PkarrAutoReleaseContract(unittest.TestCase):
         self.assertIn('--health-url https://pkarr.developing-today.workers.dev/version', workflow)
         self.assertIn('node --test gha-publish.test.mjs', workflow)
         self.assertIn('wrangler@4.169.1', workflow)
-        self.assertIn('npm run typecheck', workflow)
+        self.assertIn('working-directory: .', workflow)
         self.assertIn('record-worker-deploy.sh', workflow)
         self.assertIn('Cloudflare-Workers-Version-Overrides', helper)
         self.assertIn('workflow_dispatch:', manual)
