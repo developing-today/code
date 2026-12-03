@@ -268,6 +268,24 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Delete a world everywhere the host holds it (#18856,
+    /// world-archive contract §3): remove its live state and every
+    /// snapshot set under the host's snapshot root, drop it from the
+    /// host file, and append the deletion tombstone to `.drills.jsonl`
+    /// that a later restore is refused against. The tombstone is
+    /// recorded first, bound from a fresh signed export of the live
+    /// journal, so a deletion that cannot record it does not proceed.
+    /// Acts on the data root directly, with no host running; stop the
+    /// host first.
+    DeleteWorld {
+        /// The data root.
+        root: PathBuf,
+        /// The world to delete.
+        world: String,
+        /// Print the deletion report as JSON instead of a line.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show or set scheduled snapshots (#13739): how often a running
     /// host takes a signed export of each live world, and how many sets
     /// it keeps. With no `--world` this is the host-wide default; with
