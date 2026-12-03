@@ -116,6 +116,8 @@ The 10 HTTP paths in this table are merged into the main router always. The WebS
 | DELETE    | `/id/session/{id}`           | HTTPS fallback carrier (#18618): the leave — ends the held session the way closing a WebSocket does. Unknown session IDs answer `404`. A held session also ends on the session idle timeout or when the world ends it; a POST to an ended ID starts a fresh session under the same ID. |
 | WS        | `/ws/world` (default socket) | World session bridge; the frame protocol is in [WebSocket protocols](websockets.md).                                            |
 
+The three admin routes — `POST /api/world/invite`, `GET /api/world/host-view`, and `GET /api/world/metrics` — take the world admin secret, and all three accept it the same way (#18622): in the `x-world-admin-token` header, or as `Authorization: Bearer <secret>`. The dedicated header is the original spelling and is kept as an alias; either form alone is sufficient on every admin route. The `/api/world/*` and `/id/session/*` routes also have a machine-readable description: the OpenAPI document at `contract/world-openapi.v1.json`, beside the shell contract, guarded by a drift test in `world_ws.rs` that fails when a route changes without the document changing.
+
 ## Program gallery routes
 
 These 7 paths are merged into the main router always. Every one of them answers `404` unless a gallery was wired in with `--gallery-dir` or `ID_GALLERY_DIR`. The operator commands behind them are in [Gallery, match-audit and walk](cli-gallery-walk.md).
