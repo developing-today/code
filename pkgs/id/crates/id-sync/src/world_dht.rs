@@ -363,7 +363,10 @@ mod tests {
             announcer.announced_infohashes(),
             vec![world_infohash("world-a")]
         );
-        assert_eq!(announcer.announced_worlds().collect::<Vec<_>>(), ["world-a"]);
+        assert_eq!(
+            announcer.announced_worlds().collect::<Vec<_>>(),
+            ["world-a"]
+        );
     }
 
     /// The private-world acceptance shape: a membership-gated world is
