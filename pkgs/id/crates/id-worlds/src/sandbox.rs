@@ -182,8 +182,8 @@ fn sandbox_engine() -> Result<Engine> {
 /// The burn scheduler's epoch-check interval (#15577). Long guest
 /// calls reach the fuel-slice check at least this often; short calls
 /// below `MIN_GUEST_YIELD_FUEL` finish without a permit queue round trip.
-const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_micros(250);
-const MIN_GUEST_YIELD_FUEL: u64 = 3_000_000;
+const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_micros(125);
+const MIN_GUEST_YIELD_FUEL: u64 = 2_500_000;
 
 /// Advance the epoch of `engine`, and of every other live sandbox
 /// engine, once per [`GUEST_QUANTUM`], from one background thread
