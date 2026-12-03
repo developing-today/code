@@ -290,10 +290,7 @@ fn backend_matches_the_memory_contract() {
         backend.put("hist/v1/a", None, b"h".to_vec()).unwrap();
         let scanned = backend.scan("rec/v1/").unwrap();
         assert_eq!(
-            scanned
-                .iter()
-                .map(|(key, _)| key.as_str())
-                .collect::<Vec<_>>(),
+            scanned.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(),
             ["rec/v1/a", "rec/v1/b"]
         );
         // Delete is conditional too.
@@ -343,9 +340,7 @@ fn reopen_reads_back_the_same_snapshot_and_pages() {
             .unwrap();
         let mut cursor = Some(parent.first_cursor());
         while let Some(next) = cursor {
-            let page = parent
-                .sign_page(next, "ranker", &SigningKey::from_bytes(&[1; 32]))
-                .unwrap();
+            let page = parent.sign_page(next, "ranker", &SigningKey::from_bytes(&[1; 32])).unwrap();
             store.admit_page(&principal, page.envelope.clone()).unwrap();
             cursor = page.next_cursor();
         }

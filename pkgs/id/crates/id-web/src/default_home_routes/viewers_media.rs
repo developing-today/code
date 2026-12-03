@@ -3,15 +3,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{PoisonError, RwLock};
 
+use axum::{Json, Router};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
@@ -27,7 +28,6 @@ use super::apps_common::{
     blake3_bytes, blake3_hex, detect_image_magic, evaluate_read_authority, hex_encode,
     html_nosniff, image_magic_matches, json_nosniff, parse_png_ihdr_dims, unix_now_ms,
 };
-use super::viewers_wasm::{apps_wasm_file_handler, static_wasm_file_handler};
 
 const MAX_IMAGE_PIXELS: u64 = 67_108_864;
 const MAX_BUNDLE_MANIFEST_BYTES: usize = 1_048_576;
@@ -315,7 +315,10 @@ async fn api_docs_pdf(Json(req): Json<DocsPdfRequest>) -> Response {
         .into_iter()
         .filter_map(|v| match v {
             Value::String(s) => Some(s),
-            Value::Object(map) => map.get("text").and_then(Value::as_str).map(str::to_owned),
+            Value::Object(map) => map
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             _ => None,
         })
         .collect();
@@ -344,10 +347,7 @@ const fn is_pdf_ws(b: u8) -> bool {
 }
 
 const fn is_pdf_delim(b: u8) -> bool {
-    matches!(
-        b,
-        b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
-    )
+    matches!(b, b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%')
 }
 
 /// Parse a PDF literal string at `bytes[start] == b'('` with balanced parens & escapes.
@@ -366,9 +366,7 @@ fn parse_pdf_literal_string(bytes: &[u8], start: usize) -> Option<(String, usize
                     let mut val = d - b'0';
                     i += 1;
                     for _ in 0..2 {
-                        let Some(&nd @ b'0'..=b'7') = bytes.get(i) else {
-                            break;
-                        };
+                        let Some(&nd @ b'0'..=b'7') = bytes.get(i) else { break };
                         val = val.wrapping_mul(8).wrapping_add(nd - b'0');
                         i += 1;
                     }
@@ -416,9 +414,7 @@ fn extract_pdf_stream_texts(stream: &[u8], out: &mut Vec<String>) {
                 i += 1;
             }
         } else if b == b'(' {
-            let Some((lit, next)) = parse_pdf_literal_string(stream, i) else {
-                break;
-            };
+            let Some((lit, next)) = parse_pdf_literal_string(stream, i) else { break };
             if in_array {
                 arr_buf.push_str(&lit);
             } else {
@@ -438,10 +434,7 @@ fn extract_pdf_stream_texts(stream: &[u8], out: &mut Vec<String>) {
         } else if is_pdf_delim(b) {
             i += 1;
             if b == b'/' {
-                while stream
-                    .get(i)
-                    .is_some_and(|&c| !is_pdf_ws(c) && !is_pdf_delim(c))
-                {
+                while stream.get(i).is_some_and(|&c| !is_pdf_ws(c) && !is_pdf_delim(c)) {
                     i += 1;
                 }
             }
@@ -450,10 +443,7 @@ fn extract_pdf_stream_texts(stream: &[u8], out: &mut Vec<String>) {
             }
         } else {
             let start = i;
-            while stream
-                .get(i)
-                .is_some_and(|&c| !is_pdf_ws(c) && !is_pdf_delim(c))
-            {
+            while stream.get(i).is_some_and(|&c| !is_pdf_ws(c) && !is_pdf_delim(c)) {
                 i += 1;
             }
             if !in_array {
@@ -474,10 +464,7 @@ fn extract_pdf_stream_texts(stream: &[u8], out: &mut Vec<String>) {
 /// Scan uncompressed `stream ... endstream` sections of a PDF and extract text runs.
 fn extract_pdf_text(raw: &[u8]) -> Vec<String> {
     let (mut extracted, mut cursor) = (Vec::new(), 0usize);
-    while let Some(rel) = raw
-        .get(cursor..)
-        .and_then(|r| r.windows(6).position(|w| w == b"stream"))
-    {
+    while let Some(rel) = raw.get(cursor..).and_then(|r| r.windows(6).position(|w| w == b"stream")) {
         let (pos, after_kw) = (cursor + rel, cursor + rel + 6);
         let boundary_ok = pos == 0 || raw.get(pos - 1).is_some_and(|&p| is_pdf_ws(p) || p == b'>');
         let skip_eol = match raw.get(after_kw..after_kw + 2) {
@@ -490,10 +477,7 @@ fn extract_pdf_text(raw: &[u8]) -> Vec<String> {
             continue;
         }
         let start = after_kw + skip_eol;
-        let Some(end_rel) = raw
-            .get(start..)
-            .and_then(|t| t.windows(9).position(|w| w == b"endstream"))
-        else {
+        let Some(end_rel) = raw.get(start..).and_then(|t| t.windows(9).position(|w| w == b"endstream")) else {
             break;
         };
         if let Some(slice) = raw.get(start..start + end_rel) {
@@ -568,7 +552,9 @@ async fn api_docs_parse(Json(req): Json<DocsParseRequest>) -> Response {
         }
         "epub" => {
             let is_zip = raw.len() >= 4 && raw[0..4] == [0x50, 0x4b, 0x03, 0x04];
-            let has_mime = raw.windows(20).any(|w| w == b"application/epub+zip");
+            let has_mime = raw
+                .windows(20)
+                .any(|w| w == b"application/epub+zip");
             if !is_zip || !has_mime {
                 return json_nosniff(
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -624,7 +610,9 @@ const DECK_SLIDES: [DeckSlide; 3] = [
 ];
 
 fn clamp_slide_index(raw: Option<&str>) -> (i64, usize) {
-    let requested = raw.and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0);
+    let requested = raw
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(0);
     let max_idx = i64::try_from(DECK_SLIDES.len().saturating_sub(1)).unwrap_or(0);
     let clamped_i64 = requested.clamp(0, max_idx);
     let clamped_usize = usize::try_from(clamped_i64).unwrap_or(0);
@@ -791,8 +779,8 @@ async fn api_image_inspect(Json(req): Json<ImageInspectRequest>) -> Response {
         );
     }
 
-    let (ihdr_w, ihdr_h) =
-        parse_png_ihdr_dims(&raw).map_or((1u64, 1u64), |(w, h)| (u64::from(w), u64::from(h)));
+    let (ihdr_w, ihdr_h) = parse_png_ihdr_dims(&raw)
+        .map_or((1u64, 1u64), |(w, h)| (u64::from(w), u64::from(h)));
     let width = req.width.unwrap_or(ihdr_w);
     let height = req.height.unwrap_or(ihdr_h);
 
@@ -1206,10 +1194,7 @@ async fn api_media_artifacts(State(state): State<AppState>) -> Response {
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    json_nosniff(
-        StatusCode::OK,
-        json!({ "ok": true, "artifacts": artifacts }),
-    )
+    json_nosniff(StatusCode::OK, json!({ "ok": true, "artifacts": artifacts }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1450,9 +1435,7 @@ fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static str> {
     if manifest_len > MAX_BUNDLE_MANIFEST_BYTES {
         return Err("manifest_too_large");
     }
-    let manifest_end = 14usize
-        .checked_add(manifest_len)
-        .ok_or("truncated_manifest")?;
+    let manifest_end = 14usize.checked_add(manifest_len).ok_or("truncated_manifest")?;
     if manifest_end > buf.len() {
         return Err("truncated_manifest");
     }
@@ -1657,8 +1640,7 @@ fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static str> {
 
     // Step 5: Object payloads verified by BLAKE3-256
     let mut obj_pos = sig_end;
-    let mut verified_payloads: Vec<(&BundleContentEntry, &[u8])> =
-        Vec::with_capacity(entries.len());
+    let mut verified_payloads: Vec<(&BundleContentEntry, &[u8])> = Vec::with_capacity(entries.len());
     let mut present_digests = BTreeSet::new();
     let mut imported_digests = Vec::with_capacity(entries.len());
 
@@ -1693,7 +1675,10 @@ fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static str> {
             && val.get("verb").and_then(Value::as_str) == Some("mention")
             && let Some(target) = val.get("target").and_then(Value::as_str)
         {
-            let bare = target.rsplit("raw-blake3-256.").next().unwrap_or(target);
+            let bare = target
+                .rsplit("raw-blake3-256.")
+                .next()
+                .unwrap_or(target);
             if !present_digests.contains(target) && !present_digests.contains(bare) {
                 dangling_mentions.push(json!({
                     "target": target,
@@ -2111,10 +2096,7 @@ async fn html_viewer_page(Query(query): Query<HtmlViewerQuery>) -> Response {
         let hostile_links = [
             ("JS Scheme Link", "javascript:window.__xss=1"),
             ("VBScript Link", "vbscript:msgbox(1)"),
-            (
-                "Data HTML Link",
-                "data:text/html,<script>window.__xss=2</script>",
-            ),
+            ("Data HTML Link", "data:text/html,<script>window.__xss=2</script>"),
             ("Protocol Relative Link", "//evil.invalid/phish"),
             ("Backslash Relative Link", "/\\evil.invalid/phish"),
         ];
@@ -2203,9 +2185,7 @@ struct D1ParseRequest {
 }
 
 fn is_lower_hex64(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 async fn api_d1_parse(Json(req): Json<D1ParseRequest>) -> Response {
@@ -2349,4 +2329,168 @@ async fn api_transport_receive(
             "authenticated_sender": env.authenticated_sender,
         }),
     )
+}
+
+// =============================================================================
+// Real Disk-Compiled Web ABI v1 `.wasm` Asset Delivery
+// =============================================================================
+
+fn is_valid_wasm_app_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && slug.len() <= 64
+        && !slug.contains("..")
+        && slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn read_valid_wasm_file(path: &std::path::Path) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(path).ok()?;
+    bytes
+        .starts_with(&[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])
+        .then_some(bytes)
+}
+
+fn find_disk_web_wasm(app: &str) -> Option<Vec<u8>> {
+    // If `ID_APPS_DIR` is explicitly set (non-empty), search ONLY inside it
+    // (canonicalized confinement) and fail closed with 404 when missing.
+    if let Some(dir) = std::env::var_os("ID_APPS_DIR").filter(|v| !v.is_empty()) {
+        let base = PathBuf::from(dir);
+        let base_real = std::fs::canonicalize(&base).ok()?;
+        let scoped = [
+            base_real.join(app).join("web").join(format!("{app}-web.wasm")),
+            base_real.join(format!("{app}-web.wasm")),
+        ];
+        for cand in scoped {
+            if let Ok(cand_real) = std::fs::canonicalize(&cand)
+                && cand_real.starts_with(&base_real)
+                && cand_real.is_file()
+                && let Some(bytes) = read_valid_wasm_file(&cand_real)
+            {
+                return Some(bytes);
+            }
+        }
+        return None;
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let filename = format!("{app}-web.wasm");
+
+    // 1. Relative to current working directory (repo root or `pkgs/id`)
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(
+            cwd.join("pkgs")
+                .join("id")
+                .join("apps")
+                .join(app)
+                .join("web")
+                .join(&filename),
+        );
+        candidates.push(cwd.join("apps").join(app).join("web").join(&filename));
+        candidates.push(
+            cwd.join("pkgs")
+                .join("id")
+                .join("examples")
+                .join("roc-web-wasm")
+                .join("web")
+                .join("apps")
+                .join(&filename),
+        );
+        candidates.push(
+            cwd.join("examples")
+                .join("roc-web-wasm")
+                .join("web")
+                .join("apps")
+                .join(&filename),
+        );
+    }
+
+    // 2. Relative to current executable ancestors (works when `id serve` runs from `/tmp/...`)
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(5) {
+            candidates.push(ancestor.join("apps").join(app).join("web").join(&filename));
+            candidates.push(
+                ancestor
+                    .join("pkgs")
+                    .join("id")
+                    .join("apps")
+                    .join(app)
+                    .join("web")
+                    .join(&filename),
+            );
+            candidates.push(
+                ancestor
+                    .join("examples")
+                    .join("roc-web-wasm")
+                    .join("web")
+                    .join("apps")
+                    .join(&filename),
+            );
+        }
+    }
+
+    // 3. Compile-time `CARGO_MANIFEST_DIR` fallback (`.../pkgs/id/crates/id-web` -> `.../pkgs/id`)
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    if let Some(pkgs_id_dir) = manifest_dir.parent().and_then(|p| p.parent()) {
+        candidates.push(
+            pkgs_id_dir
+                .join("apps")
+                .join(app)
+                .join("web")
+                .join(&filename),
+        );
+        candidates.push(
+            pkgs_id_dir
+                .join("examples")
+                .join("roc-web-wasm")
+                .join("web")
+                .join("apps")
+                .join(&filename),
+        );
+    }
+
+    for path in candidates {
+        if let Some(bytes) = read_valid_wasm_file(&path) {
+            return Some(bytes);
+        }
+    }
+    None
+}
+
+fn serve_web_wasm_file(file: &str) -> Response {
+    let Some(raw_app) = file.strip_suffix("-web.wasm") else {
+        return json_nosniff(
+            StatusCode::NOT_FOUND,
+            json!({ "ok": false, "error": "not_found" }),
+        );
+    };
+    if !is_valid_wasm_app_slug(raw_app) {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "invalid_wasm_slug" }),
+        );
+    }
+    let Some(bytes) = find_disk_web_wasm(raw_app) else {
+        return json_nosniff(
+            StatusCode::NOT_FOUND,
+            json!({ "ok": false, "error": "wasm_not_found" }),
+        );
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/wasm"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+async fn static_wasm_file_handler(Path(file): Path<String>) -> Response {
+    serve_web_wasm_file(&file)
+}
+
+async fn apps_wasm_file_handler(Path(file): Path<String>) -> Response {
+    serve_web_wasm_file(&file)
 }

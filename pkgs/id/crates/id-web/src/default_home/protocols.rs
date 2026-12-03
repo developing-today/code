@@ -81,9 +81,9 @@ fn is_valid_alias(s: &str) -> bool {
     !bytes.is_empty()
         && bytes.len() <= 63
         && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && bytes.iter().all(|&b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
-        })
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 fn is_valid_via_kind(s: &str) -> bool {
@@ -562,11 +562,7 @@ async fn api_qr_encode(Json(req): Json<QrEncodeRequest>) -> impl IntoResponse {
 
     let all_alnum = id_core::qr::is_qr_alphanumeric(&payload_text);
     let (mode, cap_table, len) = if all_alnum {
-        (
-            "Alphanumeric",
-            &QR_ALNUM_CAP_M,
-            payload_text.chars().count(),
-        )
+        ("Alphanumeric", &QR_ALNUM_CAP_M, payload_text.chars().count())
     } else {
         ("Byte", &QR_BYTE_CAP_M, payload_text.len())
     };
@@ -629,7 +625,9 @@ async fn api_qr_decode(Json(req): Json<QrDecodeRequest>) -> impl IntoResponse {
     };
     let treat_as_d1 = req.as_d1_uri || text.starts_with("ID://ANY/GRAPH/V2/");
     let canonical_uri = if treat_as_d1 {
-        if text != text.to_ascii_uppercase() || !text.chars().all(|c| QR_ALNUM_CHARS.contains(c)) {
+        if text != text.to_ascii_uppercase()
+            || !text.chars().all(|c| QR_ALNUM_CHARS.contains(c))
+        {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "ok": false, "error": "not_qr_alphanumeric_form" })),
@@ -1180,7 +1178,10 @@ async fn api_transport_dispatch(
             || matches!(env.reply_route, Some(Value::String(_))));
 
     if is_store_and_forward {
-        let sender = env.authenticated_sender.as_deref().unwrap_or("anonymous");
+        let sender = env
+            .authenticated_sender
+            .as_deref()
+            .unwrap_or("anonymous");
         if let Some(ref spoofed) = env.spoofed_from_header
             && spoofed != sender
         {
@@ -1190,7 +1191,8 @@ async fn api_transport_dispatch(
             );
         }
         let action = env.action.as_deref().unwrap_or("read");
-        if action == "write" && matches!(env.send_adapter.as_str(), "gopher" | "gopher-read-relay")
+        if action == "write"
+            && matches!(env.send_adapter.as_str(), "gopher" | "gopher-read-relay")
         {
             return (
                 StatusCode::FORBIDDEN,
@@ -1203,7 +1205,9 @@ async fn api_transport_dispatch(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
-        let recv_adapter = env.recv_adapter.unwrap_or_else(|| env.send_adapter.clone());
+        let recv_adapter = env
+            .recv_adapter
+            .unwrap_or_else(|| env.send_adapter.clone());
         let cap_token = env.cap_token.unwrap_or_default();
         let stored = state
             .default_home
@@ -1362,6 +1366,7 @@ async fn api_transport_dispatch(
     )
 }
 
+
 pub(super) fn router() -> Router<AppState> {
     Router::new()
         .route("/api/qr/d1/parse", post(api_qr_d1_parse))
@@ -1374,10 +1379,7 @@ pub(super) fn router() -> Router<AppState> {
         )
         .route("/api/gopher-viewer/parse", post(api_gopher_viewer_parse))
         .route("/api/gemini-viewer/check", post(api_gemini_viewer_check))
-        .route(
-            "/api/telnet-viewer/connect",
-            post(api_telnet_viewer_connect),
-        )
+        .route("/api/telnet-viewer/connect", post(api_telnet_viewer_connect))
         .route("/api/ssh-viewer/connect", post(api_ssh_viewer_connect))
         .route("/api/transport/adapters", get(api_transport_adapters))
         .route("/api/transport/sign", post(api_transport_sign))

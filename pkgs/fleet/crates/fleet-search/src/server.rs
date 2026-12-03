@@ -3025,11 +3025,11 @@ mod tests {
             json!({"query": "secret canary", "ceiling": "secret-bearing"}),
         );
         assert_eq!(created.status, 202, "{}", created.body);
-        assert_eq!(created.body["effective_ceiling"], "personal");
+        assert_eq!(created.body["effective_ceiling"], "internal");
         let job_id = created.body["job_id"].as_str().unwrap().to_string();
         let job_token = created.body["job_token"].as_str().unwrap().to_string();
         let status = wait_done(addr, &job_id, &job_token);
-        assert_eq!(status["effective_ceiling"], "personal");
+        assert_eq!(status["effective_ceiling"], "internal");
 
         let page = http(
             addr,
@@ -3039,6 +3039,7 @@ mod tests {
             None,
         );
         assert_eq!(page.status, 200);
+        assert_eq!(page.body["effective_ceiling"], "internal");
         assert!(!result_ids(&page.body).contains(&3));
 
         // No token and a wrong token are rejected; another job's
@@ -3097,7 +3098,7 @@ mod tests {
             SECRET_TOKEN,
             json!({"query": "secret canary", "ceiling": "secret-bearing"}),
         );
-        assert_eq!(secret_job.body["effective_ceiling"], "secret-bearing");
+        assert_eq!(secret_job.body["effective_ceiling"], "sensitive");
         let secret_id = secret_job.body["job_id"].as_str().unwrap().to_string();
         let secret_token = secret_job.body["job_token"].as_str().unwrap().to_string();
         wait_done(addr, &secret_id, &secret_token);
@@ -3405,7 +3406,7 @@ mod tests {
         let summary = mine[0];
         assert_eq!(summary["status"], "done");
         assert_eq!(summary["query"], "alpha");
-        assert_eq!(summary["effective_ceiling"], "personal");
+        assert_eq!(summary["effective_ceiling"], "internal");
         assert!(
             summary.get("results").is_none(),
             "list must not carry results"
@@ -3537,7 +3538,7 @@ mod tests {
             SECRET_TOKEN,
             json!({"query": "secret canary", "ceiling": "secret-bearing", "context": "local-owner"}),
         );
-        assert_eq!(high.body["effective_ceiling"], "secret-bearing");
+        assert_eq!(high.body["effective_ceiling"], "sensitive");
         let high_id = high.body["job_id"].as_str().unwrap().to_string();
         let high_tok = high.body["job_token"].as_str().unwrap().to_string();
         wait_done(addr, &high_id, &high_tok);
@@ -3625,6 +3626,51 @@ mod tests {
         assert!(
             result_ids(&owner_page.body).contains(&3),
             "owner-context job sees its own canary"
+        );
+    }
+
+    #[cfg(feature = "client")]
+    #[test]
+    fn client_context_public_surface_returns_shareable_only() {
+        // #18936: the body `fleet search --context public-surface
+        // --realtime` puts on the wire is accepted, and the public
+        // surface caps disclosure at shareable, so the personal
+        // `alpha` rows never come back. The fleet-internal body
+        // still sees them.
+        let (handle, _calls) = start(RuntimeLimits::default(), None);
+        let addr = handle.addr;
+        let ids_for = |context: &str| {
+            let request = crate::proto::SearchRequest {
+                mode: crate::proto::SearchMode::Fts,
+                realtime: true,
+                context: Some(context.to_string()),
+                ..crate::proto::SearchRequest::new("alpha")
+            };
+            let job = submit(
+                addr,
+                PERSONAL_TOKEN,
+                serde_json::to_value(&request).unwrap(),
+            );
+            let id = job.body["job_id"].as_str().unwrap().to_string();
+            let tok = job.body["job_token"].as_str().unwrap().to_string();
+            wait_done(addr, &id, &tok);
+            let page = http(
+                addr,
+                "GET",
+                &format!("/v1/search/jobs/{id}/results"),
+                Some(&tok),
+                None,
+            );
+            result_ids(&page.body)
+        };
+        assert!(
+            ids_for("public-surface").is_empty(),
+            "personal rows must not reach the public surface"
+        );
+        let internal = ids_for("fleet-internal");
+        assert!(
+            internal.contains(&1) && internal.contains(&2),
+            "{internal:?}"
         );
     }
 

@@ -18,15 +18,18 @@
 //!
 //! Slice 1 (#18877) is this pure core over synthetic inputs. The
 //! offered record mirrors the field shape of #18876's
-//! `PlatformDeclaration` (`components`, `offered_capabilities`) so a
-//! conversion is a field copy when that artefact lands; the declared
-//! record mirrors the app manifest's stated capability/component
-//! requirements. The starter-library fixture acceptance (real apps
-//! against the Roc platform declaration) waits on #18876 landing and
-//! #18744's scan emitting [`UsedCaps`] for those apps.
+//! `PlatformDeclaration` (`components`, `offered_capabilities`), and
+//! [`OfferedSide`] converts from a filed declaration by field copy;
+//! the declared record mirrors the app manifest's stated
+//! capability/component requirements. The starter-library fixture
+//! acceptance (real apps against the platform declaration) is the
+//! `starter_apps_fixture_acceptance` test below: it scans the in-tree starter
+//! apps with #18744's scan and runs this checker over the three real
+//! sides.
 
 use std::collections::BTreeSet;
 
+use crate::platform_declaration::PlatformDeclaration;
 use crate::used_caps::UsedCaps;
 
 /// The declared side: what the app's manifest states it requires.
@@ -79,6 +82,23 @@ pub struct OfferedSide {
     pub capabilities: BTreeSet<String>,
     /// Components the platform provides.
     pub components: BTreeSet<String>,
+}
+
+impl From<&PlatformDeclaration> for OfferedSide {
+    /// The offered side of a filed platform declaration (#18876): its
+    /// `offered_capabilities` and `components`, as sets — the field
+    /// copy the slice-1 note promised, so a caller never re-derives
+    /// the mapping by hand.
+    fn from(declaration: &PlatformDeclaration) -> Self {
+        Self {
+            capabilities: declaration
+                .offered_capabilities
+                .iter()
+                .cloned()
+                .collect(),
+            components: declaration.components.iter().cloned().collect(),
+        }
+    }
 }
 
 /// Which side of the comparison a disagreement subject was expected
@@ -158,7 +178,9 @@ impl PreflightReport {
 
     /// The blocking disagreements only.
     pub fn blocking(&self) -> impl Iterator<Item = &Disagreement> {
-        self.disagreements.iter().filter(|d| d.kind.is_blocking())
+        self.disagreements
+            .iter()
+            .filter(|d| d.kind.is_blocking())
     }
 }
 
@@ -236,6 +258,7 @@ pub fn preflight(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -345,6 +368,210 @@ mod tests {
         );
         assert!(report.disagreements[0].is_component);
         assert_eq!(report.disagreements[0].subject, "tls-server");
+    }
+
+    #[test]
+    fn offered_side_is_a_field_copy_of_the_platform_declaration() {
+        use crate::declaration::ProviderIdentity;
+        use crate::platform_declaration::gemini_platform_declaration;
+        use ed25519_dalek::SigningKey;
+
+        let key = SigningKey::from_bytes(&[7_u8; 32]);
+        let declaration = gemini_platform_declaration(
+            ProviderIdentity::from_verifying_key(&key.verifying_key()),
+            1,
+            1_700_000_000,
+        );
+        let offered = OfferedSide::from(&declaration);
+        assert_eq!(
+            offered.capabilities,
+            declaration.offered_capabilities.iter().cloned().collect::<BTreeSet<_>>()
+        );
+        assert_eq!(
+            offered.components,
+            declaration.components.iter().cloned().collect::<BTreeSet<_>>()
+        );
+    }
+
+    /// The starter-library fixture set of #18877's acceptance sketch:
+    /// the in-tree apps of `book/research/starter-catalogue.md`.
+    const STARTER_APPS: &[&str] = &[
+        "qr",
+        "chess",
+        "checkers",
+        "tic-tac-toe",
+        "asteroids",
+        "space-invaders",
+        "pacifism",
+        "decks",
+        "cells",
+        "colony",
+        "orbit",
+        "chip8",
+    ];
+
+    /// The declared side of one starter app, read from its manifest:
+    /// the `[platforms] permissions` list is the app's stated
+    /// capability requirement (see `id-cli`'s `app_manifest`); the
+    /// starter manifests declare no required platform components.
+    fn starter_declared(app_dir: &std::path::Path) -> DeclaredSide {
+        let text = std::fs::read_to_string(app_dir.join("app.toml")).unwrap();
+        let manifest: toml::Value = toml::from_str(&text).unwrap();
+        let permissions = manifest
+            .get("platforms")
+            .and_then(|platforms| platforms.get("permissions"))
+            .and_then(toml::Value::as_array)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(toml::Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        DeclaredSide {
+            capabilities: permissions,
+            components: BTreeSet::new(),
+        }
+    }
+
+    /// One starter app's expected fixture outcome against the gemini
+    /// platform declaration: the capability its scan derives (and its
+    /// manifest declares), or `None` for a capability-free app.
+    /// Measured firsthand on the real tree (lane 1811-B-HC, dispatch
+    /// run 47064784398, head `27355d2ca`): every app's scan is
+    /// certified, and every manifest's declared set equals its scanned
+    /// set exactly.
+    fn starter_expected(app: &str) -> Option<&'static str> {
+        match app {
+            "chess" | "checkers" => Some("players"),
+            "asteroids" | "space-invaders" | "pacifism" => Some("time.tick"),
+            _ => None,
+        }
+    }
+
+    // The starter-library fixture acceptance of #18877: the twelve
+    // in-tree starter apps, scanned for real and checked three ways
+    // against the one filed platform declaration (gemini, #18876).
+    //
+    // The oracle is the acceptance sketch read against what gemini
+    // *is*: a presentation platform for pure Roc apps, offering only
+    // the presentation family (`layout.self`, `embed.slot`,
+    // `layout.inspect.page`). So the capability-free apps pass, and
+    // the five apps that reach a subscription capability are blocked
+    // for exactly that one capability — `players` for the two-player
+    // games, `time.tick` for the real-time games — and nothing else:
+    // no manifest over- or under-declares, and no scan is uncertified.
+    // The companion fixture below runs the same twelve apps against
+    // the roc-world declaration, the platform these apps are actually
+    // written for, under which all twelve pass.
+    #[test]
+    fn starter_apps_fixture_acceptance() {
+        use crate::declaration::ProviderIdentity;
+        use crate::platform_declaration::gemini_platform_declaration;
+        use crate::used_caps::{FsSources, derive_used_caps};
+        use ed25519_dalek::SigningKey;
+
+        let apps_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+        let key = SigningKey::from_bytes(&[7_u8; 32]);
+        let declaration = gemini_platform_declaration(
+            ProviderIdentity::from_verifying_key(&key.verifying_key()),
+            1,
+            1_700_000_000,
+        );
+        let offered = OfferedSide::from(&declaration);
+        for app in STARTER_APPS {
+            let app_dir = apps_dir.join(app);
+            let entry = app_dir.join("program/main.roc");
+            let scan = derive_used_caps(&FsSources, &entry, None)
+                .unwrap_or_else(|error| panic!("{app}: scan failed: {error:?}"));
+            assert!(scan.certified(), "{app}: scan not certified");
+            let declared = starter_declared(&app_dir);
+            let scanned = ScannedSide::from_used_caps(&scan);
+            assert_eq!(
+                declared.capabilities, scanned.capabilities,
+                "{app}: manifest declares exactly what the scan finds"
+            );
+            let report = preflight(&declared, &scanned, &offered);
+            match starter_expected(app) {
+                None => {
+                    assert!(
+                        report.passes() && report.disagreements.is_empty(),
+                        "{app}: expected a clean pass, got {:?}",
+                        report.disagreements
+                    );
+                }
+                Some(capability) => {
+                    assert!(!report.passes(), "{app}: expected a block");
+                    assert_eq!(
+                        report.disagreements.len(),
+                        1,
+                        "{app}: expected exactly the one not-offered disagreement, got {:?}",
+                        report.disagreements
+                    );
+                    let disagreement = &report.disagreements[0];
+                    assert_eq!(disagreement.subject, capability, "{app}");
+                    assert_eq!(
+                        disagreement.kind,
+                        DisagreementKind::NotOffered,
+                        "{app}"
+                    );
+                    assert_eq!(disagreement.present_on, Some(Side::Scanned), "{app}");
+                }
+            }
+        }
+    }
+
+    // The roc-world half of the #18877 fixture acceptance: the twelve
+    // starter apps are roc-world programs (their `program/main.roc`
+    // headers name `examples/roc-world/platform.roc` as their
+    // platform, and their manifests list `roc-world` first among
+    // supported platforms), so against the roc-world platform
+    // declaration the acceptance sketch's outcome is a clean pass for
+    // every app: each manifest declares exactly what its scan finds,
+    // and the platform's runtime provider catalog (ABI.md) offers
+    // both subscription capabilities the apps use — `players` for the
+    // two-player games, `time.tick` for the real-time games — as well
+    // as every request capability. This test is what completed the
+    // declaration's offered set: the first transcription (PR #18913)
+    // carried only the `RocCap.roc` request builders, and chess,
+    // checkers, asteroids, space-invaders and pacifism were blocked
+    // here on exactly the missing subscription names until the
+    // declaration was completed against ABI.md's catalog.
+    #[test]
+    fn starter_apps_fixture_acceptance_roc_world() {
+        use crate::declaration::ProviderIdentity;
+        use crate::platform_declaration::roc_world_platform_declaration;
+        use crate::used_caps::{FsSources, derive_used_caps};
+        use ed25519_dalek::SigningKey;
+
+        let apps_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
+        let key = SigningKey::from_bytes(&[7_u8; 32]);
+        let declaration = roc_world_platform_declaration(
+            ProviderIdentity::from_verifying_key(&key.verifying_key()),
+            1,
+            1_700_000_000,
+        );
+        let offered = OfferedSide::from(&declaration);
+        for app in STARTER_APPS {
+            let app_dir = apps_dir.join(app);
+            let entry = app_dir.join("program/main.roc");
+            let scan = derive_used_caps(&FsSources, &entry, None)
+                .unwrap_or_else(|error| panic!("{app}: scan failed: {error:?}"));
+            assert!(scan.certified(), "{app}: scan not certified");
+            let declared = starter_declared(&app_dir);
+            let scanned = ScannedSide::from_used_caps(&scan);
+            assert_eq!(
+                declared.capabilities, scanned.capabilities,
+                "{app}: manifest declares exactly what the scan finds"
+            );
+            let report = preflight(&declared, &scanned, &offered);
+            assert!(
+                report.passes() && report.disagreements.is_empty(),
+                "{app}: expected a clean pass against roc-world, got {:?}",
+                report.disagreements
+            );
+        }
     }
 
     #[test]

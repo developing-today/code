@@ -109,8 +109,7 @@ pub(super) fn resolve_program_wasm(app: &DiscoveredApp) -> Option<PathBuf> {
         return None;
     }
     let metadata = fs::metadata(&canonical_wasm).ok()?;
-    let max_bytes =
-        u64::try_from(id_caps::world_limits::MAX_WORLD_MODULE_BYTES).unwrap_or(u64::MAX);
+    let max_bytes = u64::try_from(id_caps::world_limits::MAX_WORLD_MODULE_BYTES).unwrap_or(u64::MAX);
     if !metadata.is_file() || metadata.len() > max_bytes {
         return None;
     }
@@ -255,9 +254,8 @@ impl ServeAppDriver {
             if let Some(inst) = guard.as_mut() {
                 match inst.view() {
                     Ok(bytes) => {
-                        return String::from_utf8(bytes).unwrap_or_else(|err| {
-                            String::from_utf8_lossy(err.as_bytes()).into_owned()
-                        });
+                        return String::from_utf8(bytes)
+                            .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned());
                     }
                     Err(err) => {
                         warn!(
@@ -655,10 +653,7 @@ impl BoundProtocolListeners {
                 "platform gemini: gemini://{} ({} app(s))",
                 gemini.addr, gemini.app_count
             ));
-            lines.push(format!(
-                "platform gemini tls sha256: {}",
-                gemini.fingerprint
-            ));
+            lines.push(format!("platform gemini tls sha256: {}", gemini.fingerprint));
         }
         if let Some(telnet) = &self.telnet {
             lines.push(format!(
@@ -1070,11 +1065,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(fp, gemini_fp);
-        assert!(
-            String::from_utf8(omni_gem)
-                .unwrap()
-                .starts_with("20 text/gemini\r\n")
-        );
+        assert!(String::from_utf8(omni_gem).unwrap().starts_with("20 text/gemini\r\n"));
         for rejected in ["webonly", "legacy"] {
             let (_, raw) = fetch_gemini_tofu(
                 gemini_addr,
@@ -1136,11 +1127,10 @@ mod tests {
             telnet_bind: Some(non_local_ip),
             ..ProtocolServeOptions::default()
         };
-        let err_remote =
-            bind_protocol_listeners(&opts_remote, IpAddr::V4(Ipv4Addr::LOCALHOST), &[])
-                .await
-                .err()
-                .expect("203.0.113.10 must be rejected before bind");
+        let err_remote = bind_protocol_listeners(&opts_remote, IpAddr::V4(Ipv4Addr::LOCALHOST), &[])
+            .await
+            .err()
+            .expect("203.0.113.10 must be rejected before bind");
         assert!(
             err_remote.to_string().contains("#13929 Q4 plaintext gate"),
             "unexpected error: {err_remote:#}"
@@ -1151,11 +1141,10 @@ mod tests {
             telnet_bind: Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
             ..ProtocolServeOptions::default()
         };
-        let err_unspec =
-            bind_protocol_listeners(&opts_unspec, IpAddr::V4(Ipv4Addr::LOCALHOST), &[])
-                .await
-                .err()
-                .expect("0.0.0.0 must be rejected under default policy");
+        let err_unspec = bind_protocol_listeners(&opts_unspec, IpAddr::V4(Ipv4Addr::LOCALHOST), &[])
+            .await
+            .err()
+            .expect("0.0.0.0 must be rejected under default policy");
         assert!(err_unspec.to_string().contains("#13929 Q4 plaintext gate"));
 
         let opts_bad_app = ProtocolServeOptions {
@@ -1213,31 +1202,11 @@ mod tests {
         let lock = bound.lock_info();
         let status = bound.status_lines();
         assert_eq!(status.len(), 5, "status lines: {status:?}");
-        assert!(
-            status
-                .iter()
-                .any(|l| l.starts_with("platform html: http://"))
-        );
-        assert!(
-            status
-                .iter()
-                .any(|l| l.starts_with("platform gopher: gopher://"))
-        );
-        assert!(
-            status
-                .iter()
-                .any(|l| l.starts_with("platform gemini: gemini://"))
-        );
-        assert!(
-            status
-                .iter()
-                .any(|l| l.starts_with("platform gemini tls sha256: "))
-        );
-        assert!(
-            status
-                .iter()
-                .any(|l| l.starts_with("platform telnet: telnet://"))
-        );
+        assert!(status.iter().any(|l| l.starts_with("platform html: http://")));
+        assert!(status.iter().any(|l| l.starts_with("platform gopher: gopher://")));
+        assert!(status.iter().any(|l| l.starts_with("platform gemini: gemini://")));
+        assert!(status.iter().any(|l| l.starts_with("platform gemini tls sha256: ")));
+        assert!(status.iter().any(|l| l.starts_with("platform telnet: telnet://")));
 
         let html_addr: SocketAddr = lock.html_addr.as_deref().unwrap().parse().unwrap();
         let gopher_addr: SocketAddr = lock.gopher_addr.as_deref().unwrap().parse().unwrap();
@@ -1340,13 +1309,10 @@ mod tests {
         assert!(gopher_ttt.contains("---------  plays=0 next=X"));
 
         // 3. Gemini: real TLS TOFU SHA-256 verification, root Gemtext, status routes, apps
-        let (fp_root, gem_root_bytes) = fetch_gemini_tofu(
-            gemini_addr,
-            "localhost",
-            &format!("gemini://{gemini_addr}/"),
-        )
-        .await
-        .unwrap();
+        let (fp_root, gem_root_bytes) =
+            fetch_gemini_tofu(gemini_addr, "localhost", &format!("gemini://{gemini_addr}/"))
+                .await
+                .unwrap();
         assert_eq!(fp_root, gemini_fp);
         let gem_root = String::from_utf8(gem_root_bytes).unwrap();
         assert!(gem_root.starts_with("20 text/gemini\r\n"));
@@ -1410,12 +1376,7 @@ mod tests {
             ])
             .await
             .unwrap();
-        read_telnet_until(
-            &mut telnet,
-            &mut tbuf,
-            &[IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE],
-        )
-        .await;
+        read_telnet_until(&mut telnet, &mut tbuf, &[IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE]).await;
         read_telnet_until(&mut telnet, &mut tbuf, b"NAWS=80x24\r\n").await;
 
         let mut ttype_frame = vec![IAC, SB, OPT_TTYPE, TTYPE_IS];
@@ -1441,10 +1402,7 @@ mod tests {
         read_telnet_until(&mut telnet, &mut tbuf, b"X---O----  plays=2 next=X\r\n").await;
 
         // Switching to a semantic/1 app (`qotd`) must render projected text, never raw JSON.
-        telnet
-            .write_all(b"/use qotd\r\nnext\r\n/quit\r\n")
-            .await
-            .unwrap();
+        telnet.write_all(b"/use qotd\r\nnext\r\n/quit\r\n").await.unwrap();
         read_telnet_until(&mut telnet, &mut tbuf, b"ACTIVE: qotd\r\n").await;
         read_telnet_until(&mut telnet, &mut tbuf, b"Quote of the Day").await;
         read_telnet_until(&mut telnet, &mut tbuf, b"ECHO:next\r\n").await;
@@ -1473,8 +1431,7 @@ mod tests {
         assert!(projected_semantic.contains("[Action next] Next"));
         assert!(!projected_semantic.contains("\"kind\":\"semantic\""));
 
-        let screen_json =
-            r#"{"kind":"screen","version":1,"width":4,"height":2,"rows":["OK  ","DONE"]}"#;
+        let screen_json = r#"{"kind":"screen","version":1,"width":4,"height":2,"rows":["OK  ","DONE"]}"#;
         let projected_screen = driver.render_app_view(screen_json);
         assert!(projected_screen.contains("OK"));
         assert!(projected_screen.contains("DONE"));

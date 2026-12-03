@@ -14,9 +14,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::canonical_cbor::{Value, encode_canonical};
-use id_core::namespace_definition::{
-    CoreKind, NamespaceDefinition, NamespaceId, RegistryId, Token,
-};
+use id_core::namespace_definition::{CoreKind, NamespaceDefinition, NamespaceId, RegistryId, Token};
 use id_store::namespace_registry::{
     AdminScopeAuthorizer, LeaseRecord, MutationContext, MutationKind, RegistryState,
     RegistryStateError,
@@ -34,6 +32,7 @@ fn definition(name: &str) -> NamespaceDefinition {
         write_policy: Token::new("write", "owner").unwrap(),
         shorthand_policy: Token::new("shorthand", "none").unwrap(),
         schema_version: 1,
+        store_profile: Token::new("store_profile", "redb").unwrap(),
     }
 }
 
@@ -72,7 +71,9 @@ fn granted_lease_bounds_directory_reads_to_its_term() {
     assert_eq!(generation, 2);
     assert_eq!(
         state.lease(&worlds()),
-        Some(LeaseRecord { expires_at: 1_060 })
+        Some(LeaseRecord {
+            expires_at: 1_060
+        })
     );
 
     // Live for the whole term, absent from directory reads at and
@@ -116,7 +117,9 @@ fn renewal_extends_from_the_current_expiry() {
         .unwrap();
     assert_eq!(
         state.lease(&worlds()),
-        Some(LeaseRecord { expires_at: 1_120 })
+        Some(LeaseRecord {
+            expires_at: 1_120
+        })
     );
     assert!(state.resolve_live(&worlds(), 1_100).is_ok());
     assert_eq!(state.audit_log().len(), 3);
@@ -145,7 +148,9 @@ fn expired_lease_cannot_renew_but_can_be_regranted() {
         .unwrap();
     assert_eq!(
         state.lease(&worlds()),
-        Some(LeaseRecord { expires_at: 2_030 })
+        Some(LeaseRecord {
+            expires_at: 2_030
+        })
     );
 }
 
@@ -226,7 +231,9 @@ fn revoke_clears_the_lease() {
     state
         .grant_lease(&authorizer(), &admin(), 1, &worlds(), 1_000, 60)
         .unwrap();
-    state.revoke(&authorizer(), &admin(), 2, &worlds()).unwrap();
+    state
+        .revoke(&authorizer(), &admin(), 2, &worlds())
+        .unwrap();
     assert_eq!(state.lease(&worlds()), None);
     // Re-created, the name starts permanent again.
     state
@@ -247,7 +254,9 @@ fn leases_survive_a_persistence_round_trip() {
     assert_eq!(decoded, state);
     assert_eq!(
         decoded.lease(&worlds()),
-        Some(LeaseRecord { expires_at: 1_060 })
+        Some(LeaseRecord {
+            expires_at: 1_060
+        })
     );
 }
 

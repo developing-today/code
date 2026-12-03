@@ -29,10 +29,11 @@ use id_store::tags::TagStore;
 use id_sync::fileops::{FileOpError, FileOps, claim_archive_name, snapshot_provenance_tags};
 use iroh_base::EndpointId;
 
-pub(crate) mod block_handlers;
 pub(crate) mod file_handlers;
-use block_handlers::*;
 use file_handlers::*;
+
+pub(crate) mod talk_threads;
+use talk_threads::*;
 
 /// Default number of files per page.
 const DEFAULT_PER_PAGE: usize = 50;
@@ -1290,432 +1291,212 @@ async fn blocked_peer_ids(state: &AppState) -> std::collections::HashSet<String>
     }
 }
 
-/// Query for `GET /api/talk/threads`: the conversation group, as 64 hex characters.
+/// Which block rows a list/unblock form addresses (#2245).
+fn parse_block_kind(raw: Option<&str>) -> Result<BlockKind, String> {
+    match raw.unwrap_or("peer_key") {
+        "peer_key" => Ok(BlockKind::PeerKey),
+        "ip" => Ok(BlockKind::Ip),
+        "topic_tag" => Ok(BlockKind::TopicTag),
+        other => Err(format!(
+            "unknown block kind {other:?}; want peer_key, ip, or topic_tag"
+        )),
+    }
+}
+
+/// Raw row value for `kind` from the operator's text: a peer key parses
+/// as an endpoint ID (its 32 key bytes are the row, matching
+/// [`BlockList::peer_blocked`](id_events::event_store::BlockList::peer_blocked)),
+/// an IP parses and stores in text form (the form
+/// [`BlockList::ip_blocked`](id_events::event_store::BlockList::ip_blocked)
+/// checks), a topic tag stores verbatim.
+fn parse_block_value(kind: BlockKind, raw: &str) -> Result<Vec<u8>, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("block value must not be empty".to_owned());
+    }
+    match kind {
+        BlockKind::PeerKey => raw
+            .parse::<EndpointId>()
+            .map(|id| id.as_bytes().to_vec())
+            .map_err(|_| "peer key must be an endpoint ID (64 hex characters)".to_owned()),
+        BlockKind::Ip => raw
+            .parse::<std::net::IpAddr>()
+            .map(|ip| ip.to_string().into_bytes())
+            .map_err(|_| "IP must parse as an IP address".to_owned()),
+        BlockKind::TopicTag => Ok(raw.as_bytes().to_vec()),
+    }
+}
+
+/// Only a local path on this host is a valid post-action destination;
+/// anything else falls back to the Blocks page (no open redirects).
+fn sanitize_return_to(raw: Option<&str>) -> String {
+    match raw {
+        Some(path) if path.starts_with('/') && !path.starts_with("//") => path.to_owned(),
+        _ => "/blocks".to_owned(),
+    }
+}
+
+/// One operator block form, from a peer row or the Blocks page (#2245).
 #[derive(Debug, Deserialize)]
-struct TalkThreadsQuery {
-    group: String,
+struct BlockForm {
+    /// Peer endpoint ID, IP text, or topic tag (per `kind`).
+    value: String,
+    /// `peer_key` (default), `ip`, or `topic_tag`.
+    kind: Option<String>,
+    /// Operator's reason; stored on the row.
+    reason: Option<String>,
+    /// Optional expiry as unix milliseconds.
+    expires_at_ms: Option<String>,
+    /// Where to land after the write.
+    return_to: Option<String>,
 }
 
-/// Reads this node's view of `raw`'s threads (#7849): the lines `id talk threads`
-/// prints, from [`LocalEvents::thread_lines`](id_events::local_events::LocalEvents::thread_lines),
-/// so a web view keeps the same no-leak cut.
-///
-/// A group that is not 64 hex characters is a 400. A group this node is not a
-/// member of is a 403, as the CLI refuses the read. A store failure is a 500.
-async fn read_thread_lines(
-    state: &AppState,
-    raw: &str,
-) -> Result<(p2panda_core::Hash, Vec<String>), (StatusCode, String)> {
-    let group = id_groups::groups::log::hash_from_hex(raw)
-        .map_err(|err| (StatusCode::BAD_REQUEST, format!("{err:#}")))?;
-    let events = state.local_events.lock().await;
-    let lines = match events.is_member(group) {
-        Ok(true) => events.thread_lines(group),
-        Ok(false) => {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "this node is not a member of the group, so its threads are not readable here"
-                    .to_owned(),
-            ));
-        }
-        Err(err) => Err(err),
-    };
-    lines.map(|lines| (group, lines)).map_err(|err| {
-        tracing::error!("[routes] Could not read the group's threads: {err:#}");
-        (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
-    })
-}
-
-/// This node's view of a group's thread resolutions and change proposals
-/// (`GET /api/talk/threads?group=<hex>`, #7849), as `{group, lines}`. Read-only;
-/// the statuses are [`read_thread_lines`]'s.
-async fn talk_threads_handler(
-    State(state): State<AppState>,
-    Query(query): Query<TalkThreadsQuery>,
-) -> Response {
-    match read_thread_lines(&state, &query.group).await {
-        Ok((group, lines)) => {
-            Json(serde_json::json!({ "group": group.to_hex(), "lines": lines })).into_response()
-        }
-        Err((status, error)) => {
-            (status, Json(serde_json::json!({ "error": error }))).into_response()
-        }
-    }
-}
-
-/// One thread step to sign: the conversation group, as 64 hex characters, and the
-/// step's terminal line, as `id talk` writes it (`POST /api/talk/threads` as JSON,
-/// `POST /talk/threads` as a form).
-#[derive(Debug, Deserialize)]
-struct TalkThreadStepForm {
-    group: String,
-    line: String,
-}
-
-/// Signs the thread step `line` names as this node in `raw`'s group (#7849), by
-/// [`LocalEvents::send_thread_line`](id_events::local_events::LocalEvents::send_thread_line),
-/// the same path `id talk propose`, `resolve`, `reject` and `withdraw` take.
-///
-/// A malformed group or line, or an `accept` line, is a 400: accepting is a revision
-/// of the proposal's note, which `id talk accept` makes with the new content. A
-/// group this node is not a member of is a 403, as the library refuses the write. A
-/// store failure is a 500.
-async fn send_thread_step(
-    state: &AppState,
-    raw: &str,
-    line: &str,
-) -> Result<(p2panda_core::Hash, id_events::local_events::SentThreadStep), (StatusCode, String)> {
-    use id_store::thread_text::{ThreadCommand, parse_command};
-
-    let group = id_groups::groups::log::hash_from_hex(raw.trim())
-        .map_err(|err| (StatusCode::BAD_REQUEST, format!("{err:#}")))?;
-    match parse_command(line) {
-        Ok(ThreadCommand::Event(_)) => {}
-        Ok(ThreadCommand::Accept { .. }) => {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "accepting a proposal is a revision of its note with the new content; \
-                 use `id talk accept`"
-                    .to_owned(),
-            ));
-        }
-        Err(err) => return Err((StatusCode::BAD_REQUEST, err.to_string())),
-    }
-    let mut events = state.local_events.lock().await;
-    match events.is_member(group) {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "this node is not a member of the group, so it cannot write a thread step there"
-                    .to_owned(),
-            ));
-        }
-        Err(err) => {
-            tracing::error!("[routes] Could not read the group's roster: {err:#}");
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}")));
-        }
-    }
-    events
-        .send_thread_line(group, line)
-        .map(|sent| (group, sent))
-        .map_err(|err| {
-            tracing::error!("[routes] Could not sign the thread step: {err:#}");
-            (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
-        })
-}
-
-/// Signs one thread step (`POST /api/talk/threads`, #7849) and answers
-/// `{group, kind, event, line}`, or `{error}` with [`send_thread_step`]'s status.
-async fn talk_thread_step_handler(
-    State(state): State<AppState>,
-    Json(form): Json<TalkThreadStepForm>,
-) -> Response {
-    match send_thread_step(&state, &form.group, &form.line).await {
-        Ok((group, sent)) => Json(serde_json::json!({
-            "group": group.to_hex(),
-            "kind": sent.kind,
-            "event": sent.event.to_hex(),
-            "line": sent.line,
-        }))
-        .into_response(),
-        Err((status, error)) => {
-            (status, Json(serde_json::json!({ "error": error }))).into_response()
-        }
-    }
-}
-
-/// Query for the `/talk/threads` page: the group is optional, since the page
-/// without one is the form that asks for it.
-#[derive(Debug, Deserialize)]
-struct TalkThreadsPageQuery {
-    group: Option<String>,
-}
-
-/// What a refused form sent, so the page can show it again for correction.
-#[derive(Debug, Default)]
-struct ThreadsPageDraft {
-    /// The step form's line.
-    line: String,
-    /// The accept form's proposal, media type and content.
-    proposal: String,
-    media_type: String,
-    content: String,
-}
-
-/// The `/talk/threads` page for `raw`: the group form, the group's thread lines
-/// when one is named, and the step and accept forms. `notice` leads the page with the outcome
-/// of a step the form just sent; an error notice sets the page's status.
-async fn threads_page(
-    state: &AppState,
-    raw: &str,
-    draft: &ThreadsPageDraft,
-    notice: Option<Result<String, (StatusCode, String)>>,
-) -> Response {
-    use std::fmt::Write as _;
-
-    let escape = super::templates::html_escape;
-    let mut content = String::from(
-        "<h1>Threads</h1>\
-         <p>Thread resolutions and change proposals in a conversation group, as this node \
-         may see them.</p>",
+/// Refusal page for a bad block form: the reason plus a way back. The
+/// message carries operator input, so it renders escaped.
+fn bad_block_request(message: &str, return_to: &str, assets: &AssetUrls) -> Response {
+    let content = format!(
+        "<h1>Blocks</h1><p>Could not write the block: {}</p><p><a href=\"{}\">Back</a></p>",
+        super::templates::html_escape(message),
+        super::templates::html_escape(return_to),
     );
-    let mut status = StatusCode::OK;
-    match notice {
-        Some(Ok(text)) => {
-            content.push_str("<p class=\"notice\">");
-            content.push_str(&escape(&text));
-            content.push_str("</p>");
-        }
-        Some(Err((code, error))) => {
-            status = code;
-            content.push_str("<p class=\"error\">");
-            content.push_str(&escape(&error));
-            content.push_str("</p>");
-        }
-        None => {}
-    }
-    let _ = write!(
-        content,
-        "<form method=\"get\" action=\"/talk/threads\">\
-         <label>Group <input name=\"group\" value=\"{}\" size=\"66\" \
-         placeholder=\"64 hex characters\"></label> <button type=\"submit\">Show</button>\
-         </form>",
-        escape(raw)
-    );
-    if !raw.is_empty() {
-        match read_thread_lines(state, raw).await {
-            Ok((_, lines)) if lines.is_empty() => {
-                content.push_str("<p>No resolutions or proposals in this group yet.</p>");
-            }
-            Ok((_, lines)) => {
-                content.push_str("<pre class=\"thread-lines\">");
-                for line in &lines {
-                    content.push_str(&escape(line));
-                    content.push('\n');
-                }
-                content.push_str("</pre>");
-            }
-            Err((code, error)) => {
-                if status == StatusCode::OK {
-                    status = code;
-                }
-                content.push_str("<p class=\"error\">");
-                content.push_str(&escape(&error));
-                content.push_str("</p>");
-            }
-        }
-        let _ = write!(
-            content,
-            "<h2>Send a step</h2>\
-             <p>One line, as <code>id talk</code> writes it: \
-             <code>propose &lt;object&gt; base &lt;revision&gt; content &lt;blob&gt; thread \
-             &lt;thread&gt;</code>, <code>resolve &lt;thread&gt; no-action</code> (or \
-             <code>decision &lt;blob&gt;</code>, or <code>edit &lt;object&gt; \
-             &lt;edit&gt;</code>), <code>reject &lt;proposal&gt; because &lt;blob&gt;</code>, \
-             or <code>withdraw &lt;proposal&gt;</code>. Accepting a proposal is the form \
-             below.</p>\
-             <form method=\"post\" action=\"/talk/threads\">\
-             <input type=\"hidden\" name=\"group\" value=\"{}\">\
-             <label>Step <input name=\"line\" value=\"{}\" size=\"100\"></label> \
-             <button type=\"submit\">Send</button></form>",
-            escape(raw),
-            escape(&draft.line)
-        );
-        let media_type = if draft.media_type.is_empty() {
-            DEFAULT_ACCEPT_MEDIA_TYPE
-        } else {
-            draft.media_type.as_str()
-        };
-        let _ = write!(
-            content,
-            "<h2>Accept a proposal</h2>\
-             <p>Accepting revises the proposal's note with the content below, citing the \
-             proposal, on the revision the proposal was made against. It counts when this \
-             node may write the note.</p>\
-             <form method=\"post\" action=\"/talk/threads/accept\">\
-             <input type=\"hidden\" name=\"group\" value=\"{}\">\
-             <label>Proposal <input name=\"proposal\" value=\"{}\" size=\"66\" \
-             placeholder=\"64 hex characters\"></label> \
-             <label>Media type <input name=\"media_type\" value=\"{}\"></label>\
-             <label>Content <textarea name=\"content\" rows=\"8\" cols=\"80\">{}</textarea>\
-             </label> <button type=\"submit\">Accept</button></form>",
-            escape(raw),
-            escape(&draft.proposal),
-            escape(media_type),
-            escape(&draft.content)
-        );
-    }
     (
-        status,
-        Html(render_page("Threads", &content, "", &state.assets)),
+        StatusCode::BAD_REQUEST,
+        Html(render_page("Blocks", &content, "", assets)),
     )
         .into_response()
 }
 
-/// `GET /talk/threads?group=<hex>` (#7849): the page form of
-/// [`talk_threads_handler`]. It asks for a group and shows that group's thread
-/// lines, one per resolution head and per proposal, with the same statuses, and a
-/// form that sends a step there.
-async fn talk_threads_page_handler(
+/// Handler to write one operator block row (`POST /api/blocks`, #2245).
+async fn block_create_handler(
     State(state): State<AppState>,
-    Query(query): Query<TalkThreadsPageQuery>,
+    Form(form): Form<BlockForm>,
 ) -> Response {
-    let raw = query.group.as_deref().map_or("", str::trim);
-    threads_page(&state, raw, &ThreadsPageDraft::default(), None).await
-}
-
-/// `POST /talk/threads` (#7849): the page form of [`talk_thread_step_handler`].
-/// It signs the step and shows the group's page again, led by the outcome. A
-/// refused step keeps its line in the form, so it can be corrected.
-async fn talk_thread_step_page_handler(
-    State(state): State<AppState>,
-    Form(form): Form<TalkThreadStepForm>,
-) -> Response {
-    let raw = form.group.trim();
-    match send_thread_step(&state, raw, &form.line).await {
-        Ok((_, sent)) => {
-            let notice = format!("Sent {} {}: {}", sent.kind, sent.event.to_hex(), sent.line);
-            threads_page(&state, raw, &ThreadsPageDraft::default(), Some(Ok(notice))).await
-        }
-        Err(refused) => {
-            let draft = ThreadsPageDraft {
-                line: form.line,
-                ..ThreadsPageDraft::default()
-            };
-            threads_page(&state, raw, &draft, Some(Err(refused))).await
-        }
-    }
-}
-
-/// The media type the accept form and route assume when none is given.
-const DEFAULT_ACCEPT_MEDIA_TYPE: &str = "text/markdown";
-
-/// One proposal to accept: the conversation group and the proposal, as 64 hex
-/// characters each, the new content's media type (default `text/markdown`), and the
-/// content (`POST /api/talk/threads/accept` as JSON, `POST /talk/threads/accept` as
-/// a form).
-#[derive(Debug, Deserialize)]
-struct TalkThreadAcceptForm {
-    group: String,
-    proposal: String,
-    #[serde(default)]
-    media_type: Option<String>,
-    content: String,
-}
-
-/// Accepts a proposal as this node (#7849), by
-/// [`LocalEvents::accept_thread_proposal`](id_events::local_events::LocalEvents::accept_thread_proposal),
-/// the path `id talk accept` takes: the note's new revision cites the proposal and
-/// builds on the revision the proposal was made against.
-///
-/// A malformed group or proposal is a 400. A group this node is not a member of is
-/// a 403, and a proposal this node cannot see there is a 404. A refused revision or
-/// a store failure is a 500.
-async fn accept_thread_step(
-    state: &AppState,
-    form: &TalkThreadAcceptForm,
-) -> Result<
-    (
-        p2panda_core::Hash,
-        id_events::local_events::AcceptedThreadProposal,
-    ),
-    (StatusCode, String),
-> {
-    use id_groups::groups::log::hash_from_hex;
-
-    let group = hash_from_hex(form.group.trim())
-        .map_err(|err| (StatusCode::BAD_REQUEST, format!("group: {err:#}")))?;
-    let proposal = hash_from_hex(form.proposal.trim())
-        .map_err(|err| (StatusCode::BAD_REQUEST, format!("proposal: {err:#}")))?;
-    let media_type = form
-        .media_type
-        .as_deref()
-        .map(str::trim)
-        .filter(|media_type| !media_type.is_empty())
-        .unwrap_or(DEFAULT_ACCEPT_MEDIA_TYPE);
-    let mut events = state.local_events.lock().await;
-    let server_error = |err: anyhow::Error| {
-        tracing::error!("[routes] Could not accept the proposal: {err:#}");
-        (StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
+    let return_to = sanitize_return_to(form.return_to.as_deref());
+    let kind = match parse_block_kind(form.kind.as_deref()) {
+        Ok(kind) => kind,
+        Err(message) => return bad_block_request(&message, &return_to, &state.assets),
     };
-    if !events.is_member(group).map_err(server_error)? {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "this node is not a member of the group, so it cannot accept a proposal there"
-                .to_owned(),
-        ));
-    }
-    let view = events.thread_view(group).map_err(server_error)?;
-    if !view.proposals.iter().any(|record| record.id == proposal) {
-        return Err((
-            StatusCode::NOT_FOUND,
-            format!(
-                "no proposal {} in the group's threads that this node can see",
-                proposal.to_hex()
-            ),
-        ));
-    }
-    events
-        .accept_thread_proposal(group, proposal, media_type, form.content.as_bytes(), &[])
-        .map(|accepted| (group, accepted))
-        .map_err(server_error)
-}
-
-/// Accepts one proposal (`POST /api/talk/threads/accept`, #7849) and answers
-/// `{group, proposal, note, revision, matches_proposal, line}`, or `{error}` with
-/// [`accept_thread_step`]'s status.
-async fn talk_thread_accept_handler(
-    State(state): State<AppState>,
-    Json(form): Json<TalkThreadAcceptForm>,
-) -> Response {
-    match accept_thread_step(&state, &form).await {
-        Ok((group, accepted)) => Json(serde_json::json!({
-            "group": group.to_hex(),
-            "proposal": form.proposal.trim(),
-            "note": accepted.note.to_hex(),
-            "revision": accepted.revision.to_hex(),
-            "matches_proposal": accepted.matches_proposal,
-            "line": accepted.line,
-        }))
-        .into_response(),
-        Err((status, error)) => {
-            (status, Json(serde_json::json!({ "error": error }))).into_response()
+    let value = match parse_block_value(kind, &form.value) {
+        Ok(value) => value,
+        Err(message) => return bad_block_request(&message, &return_to, &state.assets),
+    };
+    let expires_at_ms = match form.expires_at_ms.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(raw) => match raw.parse::<u64>() {
+            Ok(ts) => Some(ts),
+            Err(_) => {
+                return bad_block_request(
+                    "expiry must be unix milliseconds, or left blank for a permanent block",
+                    &return_to,
+                    &state.assets,
+                );
+            }
+        },
+    };
+    let block = Block {
+        kind,
+        value,
+        added_at_ms: id_core::time::unix_ms(),
+        reason: form.reason.as_deref().unwrap_or("").trim().to_owned(),
+        expires_at_ms,
+    };
+    match state.local_events.lock().await.add_block(&block) {
+        Ok(()) => {
+            tracing::info!("[routes] Operator block written: {kind:?}");
+            Redirect::to(&return_to).into_response()
+        }
+        Err(err) => {
+            tracing::error!("[routes] Could not write the operator block: {err:#}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Html(format!(
+                    "<h1>Blocks</h1><p>Could not write the block: {}</p>",
+                    super::templates::html_escape(&format!("{err:#}")),
+                )),
+            )
+                .into_response()
         }
     }
 }
 
-/// `POST /talk/threads/accept` (#7849): the page form of
-/// [`talk_thread_accept_handler`]. It accepts the proposal and shows the group's
-/// page again, led by the outcome. A refused accept keeps what was typed.
-async fn talk_thread_accept_page_handler(
+/// Form that names the row an unblock removes (`POST /api/blocks/remove`).
+#[derive(Debug, Deserialize)]
+struct UnblockForm {
+    /// The blocked value exactly as the Blocks page rendered it.
+    value: String,
+    /// `peer_key` (default), `ip`, or `topic_tag`.
+    kind: Option<String>,
+    /// Where to land after the removal.
+    return_to: Option<String>,
+}
+
+/// Handler to remove one operator block row (`POST /api/blocks/remove`,
+/// #2245). Removing a row that is not there still lands back on the page.
+async fn block_remove_handler(
     State(state): State<AppState>,
-    Form(form): Form<TalkThreadAcceptForm>,
+    Form(form): Form<UnblockForm>,
 ) -> Response {
-    let raw = form.group.trim().to_owned();
-    match accept_thread_step(&state, &form).await {
-        Ok((_, accepted)) => {
-            let notice = format!(
-                "Accepted: revision {} of note {}, {} the proposal's content",
-                accepted.revision.to_hex(),
-                accepted.note.to_hex(),
-                if accepted.matches_proposal {
-                    "matching"
-                } else {
-                    "differing from"
-                }
+    let return_to = sanitize_return_to(form.return_to.as_deref());
+    let kind = match parse_block_kind(form.kind.as_deref()) {
+        Ok(kind) => kind,
+        Err(message) => return bad_block_request(&message, &return_to, &state.assets),
+    };
+    let value = match parse_block_value(kind, &form.value) {
+        Ok(value) => value,
+        Err(message) => return bad_block_request(&message, &return_to, &state.assets),
+    };
+    match state.local_events.lock().await.remove_block(kind, &value) {
+        Ok(removed) => {
+            tracing::info!("[routes] Operator block removed: {kind:?} (row present: {removed})");
+            Redirect::to(&return_to).into_response()
+        }
+        Err(err) => {
+            tracing::error!("[routes] Could not remove the operator block: {err:#}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Html(format!(
+                    "<h1>Blocks</h1><p>Could not remove the block: {}</p>",
+                    super::templates::html_escape(&format!("{err:#}")),
+                )),
+            )
+                .into_response()
+        }
+    }
+}
+
+/// Blocks page handler - every operator block row with unblock actions.
+async fn blocks_page_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let blocks = match state.local_events.lock().await.blocks() {
+        Ok(blocks) => blocks,
+        Err(err) => {
+            let content = format!(
+                "<h1>Blocks</h1><p>Could not read the block list: {}</p>",
+                super::templates::html_escape(&format!("{err:#}")),
             );
-            threads_page(&state, &raw, &ThreadsPageDraft::default(), Some(Ok(notice))).await
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Html(render_page("Blocks", &content, "", &state.assets)),
+            )
+                .into_response();
         }
-        Err(refused) => {
-            let draft = ThreadsPageDraft {
-                proposal: form.proposal,
-                media_type: form.media_type.unwrap_or_default(),
-                content: form.content,
-                ..ThreadsPageDraft::default()
-            };
-            threads_page(&state, &raw, &draft, Some(Err(refused))).await
-        }
+    };
+    let content = render_blocks(&blocks);
+    if is_partial_request(&headers) {
+        Html(render_main_page_wrapper(&content)).into_response()
+    } else {
+        Html(render_page("Blocks", &content, "", &state.assets)).into_response()
+    }
+}
+
+/// API handler for the blocks partial (the Blocks page fragment).
+async fn blocks_partial_handler(State(state): State<AppState>) -> Response {
+    match state.local_events.lock().await.blocks() {
+        Ok(blocks) => Html(render_blocks(&blocks)).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Could not read the block list: {err:#}"),
+        )
+            .into_response(),
     }
 }
 

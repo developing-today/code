@@ -325,6 +325,13 @@ working set:
   `--since` / `--until` (session dates), `--mode hybrid|fts|vector`,
   `--group-by-session`, `--expand N` (neighboring chunks),
   `--hydrate N` (full content for the top N), `--with-message`.
+- Freshness and disclosure (#18936): `--realtime` serves only a
+  cache entry fresh against the current snapshot (else it runs);
+  `--context fleet-internal|hosted-per-user|public-surface|local-owner`
+  names the destination surface, and the service filters results to
+  that context's ceiling — use `--context public-surface` for anything
+  headed to GitHub (shareable only). Both are off by default; an
+  unknown context is a usage error (exit 2).
 - `fleet search get-chunk 112081 --neighbors 2 --text` — one chunk
   with its provenance. get-chunk always runs through the standalone
   atlas-search artifact (it is job-scoped in the protocol), with a
@@ -601,7 +608,7 @@ without credentials · 4 bind/serve failure.
 
 ## `remote` — named connections to other fleet instances (design #10393)
 
-`fleet remote add <alias> <endpoint> [--identity KEY] [--auth ROUTE] [--promotable] [--replace]`, `remove <alias>`, `list [--json]`, `show <alias> [--json]` and `stats [<alias>] [--json]` keep the remotes file (`remotes.json` beside `fleet.toml`, owner-only, written atomically) and per-remote counters (`remote-stats.json` in the state dir). An alias matches `[A-Za-z_][A-Za-z0-9_-]*`; an endpoint is `ssh://[user@]host[:port]`, an http(s) URL or an iroh node ID or ticket; `--auth` stores a fleet secret route name, never its value; `--identity` pins the peer's ssh host key or iroh node ID, and an `ssh://` remote needs one. The dial S3's `--on` will use runs remote `fleet` with the same argv once over ssh with the pinned key (`StrictHostKeyChecking=yes`, a private known_hosts, `BatchMode=yes`): a mismatch is `unreachable` with no retry, an unresolved auth route is `failed` naming the route without a dial, and iroh and HTTP endpoints are `unreachable` until pass 2's identity code lands. Full build only. Book: [fleet remote](../book/reference/remote.md).
+`fleet remote add <alias> <endpoint> [--identity KEY] [--auth ROUTE] [--promotable] [--replace]`, `remove <alias>`, `list [--json]`, `show <alias> [--json]` and `stats [<alias>] [--json]` keep the remotes file (`remotes.json` beside `fleet.toml`, owner-only, written atomically) and per-remote counters (`remote-stats.json` in the state dir). An alias matches `[A-Za-z_][A-Za-z0-9_-]*`; an endpoint is `ssh://[user@]host[:port]`, an http(s) URL or an iroh node ID or ticket; `--auth` stores a fleet secret route name, never its value; `--identity` pins the peer's ssh host key or iroh node ID, and an `ssh://` remote needs one. Each dial runs remote `fleet` with the same argv once over ssh with the pinned key (`StrictHostKeyChecking=yes`, a private known_hosts, `BatchMode=yes`): a mismatch is `unreachable` with no retry, an unresolved auth route is `failed` naming the route without a dial, and iroh and HTTP endpoints are `unreachable` until pass 2's identity code lands. `fleet --on <selector> [--mode map|collect|any|some|first] [--only ok|failed] [--tee FILE] [--select EXPR] [--walk [--max-depth N]] <subcommand> ...` (slice S3) dials every remote the selector matches (`all`, aliases, globs, comma lists) in parallel and prints one `fleet.result/v1` NDJSON line per target; `collect` prints one array, `any`/`some` stops on the first `ok`, `first` stops on the first failure, and the exit is 0 when the mode succeeds, else the first non-zero code. `--select EXPR` (slice S3b) runs a jq filter (jaq) over each line's `data`: one output replaces it, none gives `null`, several give an array; a filter that does not compile exits 2 before any dial, and one that errors on a line marks only that line `failed`. A selector part may be a dotted path (`B.C`), run through B. `--walk` (slice S4) also runs on each `ok` target's own remotes through it, breadth first to `--max-depth` (default 3), once per machine by identity; a second path prints `duplicate` with `duplicate_of`. `fleet remote promote B.D [--as ALIAS]` makes B's connection D addressable here, only when this fleet's record of B and B's record of D are both `promotable`; the refusal names the owner, and a promoted remote reports its real path. Full build only. Book: [fleet remote](../book/reference/remote.md).
 
 ## `actions` — live exec sessions in Actions runners
 

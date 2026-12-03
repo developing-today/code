@@ -260,9 +260,7 @@ fn batch_for(rows: &[VfsRow], generation: &str) -> Result<RecordBatch, SnapshotE
         text(&|row| &row.sidecar_ref),
         Arc::new(Int64Array::from(asserted_generation)),
         opt_text(&|row| &row.tombstone_ref),
-        Arc::new(StringArray::from_iter_values(
-            rows.iter().map(|_| generation),
-        )),
+        Arc::new(StringArray::from_iter_values(rows.iter().map(|_| generation))),
     ];
     Ok(RecordBatch::try_new(Arc::new(snapshot_schema()), columns)?)
 }
@@ -338,10 +336,7 @@ pub struct SnapshotRow {
     pub generation: String,
 }
 
-fn column<'a>(
-    batch: &'a RecordBatch,
-    name: &'static str,
-) -> Result<&'a StringArray, SnapshotError> {
+fn column<'a>(batch: &'a RecordBatch, name: &'static str) -> Result<&'a StringArray, SnapshotError> {
     let index = COLUMNS
         .iter()
         .position(|column| *column == name)
@@ -359,10 +354,7 @@ fn column<'a>(
         })
 }
 
-fn int_column<'a>(
-    batch: &'a RecordBatch,
-    name: &'static str,
-) -> Result<&'a Int64Array, SnapshotError> {
+fn int_column<'a>(batch: &'a RecordBatch, name: &'static str) -> Result<&'a Int64Array, SnapshotError> {
     let index = COLUMNS
         .iter()
         .position(|column| *column == name)
@@ -380,11 +372,7 @@ fn int_column<'a>(
         })
 }
 
-fn required(
-    array: &StringArray,
-    index: usize,
-    name: &'static str,
-) -> Result<String, SnapshotError> {
+fn required(array: &StringArray, index: usize, name: &'static str) -> Result<String, SnapshotError> {
     if array.is_null(index) {
         return Err(SnapshotError::Column {
             column: name,
@@ -414,11 +402,7 @@ fn optional(array: &StringArray, index: usize) -> Option<String> {
 pub fn read_snapshot(bytes: &[u8]) -> Result<Vec<SnapshotRow>, SnapshotError> {
     let builder = ParquetRecordBatchReaderBuilder::try_new(bytes::Bytes::copy_from_slice(bytes))?;
     let schema = builder.schema();
-    let names: Vec<&str> = schema
-        .fields()
-        .iter()
-        .map(|field| field.name().as_str())
-        .collect();
+    let names: Vec<&str> = schema.fields().iter().map(|field| field.name().as_str()).collect();
     if names != COLUMNS {
         return Err(SnapshotError::Column {
             column: "generation",
@@ -506,14 +490,8 @@ pub fn read_snapshot(bytes: &[u8]) -> Result<Vec<SnapshotRow>, SnapshotError> {
 /// # Errors
 ///
 /// The first failed check, as a [`SnapshotError`].
-pub fn verify_snapshot(
-    bytes: &[u8],
-    manifest: &ManifestBody,
-) -> Result<Vec<VfsRow>, SnapshotError> {
-    let offline = manifest
-        .offline
-        .as_ref()
-        .ok_or(SnapshotError::OfflineMissing)?;
+pub fn verify_snapshot(bytes: &[u8], manifest: &ManifestBody) -> Result<Vec<VfsRow>, SnapshotError> {
+    let offline = manifest.offline.as_ref().ok_or(SnapshotError::OfflineMissing)?;
     let object = offline["object"]
         .as_str()
         .ok_or(SnapshotError::OfflineField { field: "object" })?;
@@ -646,16 +624,10 @@ pub fn orphan_scan(
     }
     let mut out = Vec::new();
     for (content_id, locations) in by_content {
-        if locations
-            .iter()
-            .any(|row| row.state == LocationState::Fresh)
-        {
+        if locations.iter().any(|row| row.state == LocationState::Fresh) {
             continue;
         }
-        let class = if locations
-            .iter()
-            .all(|row| row.state == LocationState::Deleted)
-        {
+        let class = if locations.iter().all(|row| row.state == LocationState::Deleted) {
             OrphanClass::AllDeleted
         } else {
             OrphanClass::NoFresh
@@ -663,11 +635,7 @@ pub fn orphan_scan(
         out.push(OrphanCandidate {
             content_id: content_id.to_owned(),
             tenant_scope: tenant_scope.to_owned(),
-            last_seen: locations
-                .iter()
-                .map(|row| row.observed_at)
-                .max()
-                .unwrap_or(0),
+            last_seen: locations.iter().map(|row| row.observed_at).max().unwrap_or(0),
             location_rows: locations.len(),
             class,
         });

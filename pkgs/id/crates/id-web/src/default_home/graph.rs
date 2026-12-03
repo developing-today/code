@@ -369,9 +369,7 @@ fn d5_assign_angles(
         let ang_u128 = (mid_num.saturating_mul(65536) / mid_den) % 65536;
         let ang = u32::try_from(ang_u128).unwrap_or(0);
         angles.insert(k.clone(), ang);
-        d5_assign_angles(
-            k, cur_num, k_width, next_denom, children, leaf_count, angles,
-        );
+        d5_assign_angles(k, cur_num, k_width, next_denom, children, leaf_count, angles);
         cur_num = cur_num.saturating_add(k_width);
     }
 }
@@ -435,10 +433,12 @@ pub(super) fn compute_d5_frame(req: &D5FrameRequest, dataset: &D5Dataset) -> Val
     let radius = usize::try_from(radius_i).unwrap_or(2);
     let budget = usize::try_from(budget_i).unwrap_or(200);
 
-    let requested_verbs: Vec<String> = req
-        .verbs
-        .clone()
-        .unwrap_or_else(|| D5_DRAWN_VERBS.iter().map(|v| (*v).to_owned()).collect());
+    let requested_verbs: Vec<String> = req.verbs.clone().unwrap_or_else(|| {
+        D5_DRAWN_VERBS
+            .iter()
+            .map(|v| (*v).to_owned())
+            .collect()
+    });
     for v in &requested_verbs {
         if !D5_DRAWN_VERBS.contains(&v.as_str()) {
             return json!({ "ok": false, "error": "verb_not_drawable" });
@@ -692,10 +692,7 @@ pub(super) fn compute_d5_frame(req: &D5FrameRequest, dataset: &D5Dataset) -> Val
                         via: Some((inc.link.id.clone(), inc.link.verb.clone(), inc.direction)),
                     },
                 );
-                children
-                    .entry(cur.clone())
-                    .or_default()
-                    .push(inc.other.clone());
+                children.entry(cur.clone()).or_default().push(inc.other.clone());
                 children.entry(inc.other.clone()).or_default();
                 queue.push_back(inc.other.clone());
             }
@@ -1028,6 +1025,7 @@ async fn api_graph_intent(Json(req): Json<D5IntentRequest>) -> impl IntoResponse
     };
     (status, Json(res))
 }
+
 
 pub(super) fn router() -> Router<AppState> {
     Router::new()

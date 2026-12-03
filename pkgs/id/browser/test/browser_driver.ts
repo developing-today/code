@@ -20,7 +20,11 @@ import {
   negotiate,
   resolveOutcome,
 } from "../src/indexeddb_store.ts";
-import { DRAFT_DB_NAME, DraftStore, draftSyncDecision } from "../../web/src/draft-store.ts";
+import {
+  DRAFT_DB_NAME,
+  DraftStore,
+  draftSyncDecision,
+} from "../../web/src/draft-store.ts";
 
 interface FixtureStep {
   op: string;

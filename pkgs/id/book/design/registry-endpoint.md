@@ -64,12 +64,12 @@ subscribed lists, no crawl and no aggregation feed.
 
 The filters are all optional and conjunctive:
 
-| Filter       | Matches                                                         | Notes                                                                              |
-| ------------ | --------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `q`          | Case-insensitive substring over `name` and `description`        | An empty `q` lists everything live                                                 |
-| `tag`        | Exact, case-insensitive match against the announcement's `tags` | A tag is a discovery hint, never a claim the endpoint vouches for                  |
-| `occupancy`  | Exactly one of `has_room`, `near_full`, `full`                  | Coarse on purpose; the endpoint never invents precision the announcements withhold |
-| `visibility` | `listed` only, always                                           | Unlisted worlds are refused at inclusion and again at read time                    |
+| Filter | Matches | Notes |
+| --- | --- | --- |
+| `q` | Case-insensitive substring over `name` and `description` | An empty `q` lists everything live |
+| `tag` | Exact, case-insensitive match against the announcement's `tags` | A tag is a discovery hint, never a claim the endpoint vouches for |
+| `occupancy` | Exactly one of `has_room`, `near_full`, `full` | Coarse on purpose; the endpoint never invents precision the announcements withhold |
+| `visibility` | `listed` only, always | Unlisted worlds are refused at inclusion and again at read time |
 
 Ordering is fixed: by name, then by `world_id`. There is no relevance
 ranking to tune.

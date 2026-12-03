@@ -1022,6 +1022,7 @@ impl AdmissionPipeline {
     }
 }
 
+
 // ---------------------------------------------------------------------------
 // Durable policy-epoch source (issue #17179, slice 1)
 // ---------------------------------------------------------------------------
@@ -1168,9 +1169,10 @@ impl FilePolicyEpochSource {
             problem: error.to_string(),
         };
         let counter = EPOCH_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp_path = self
-            .path
-            .with_extension(format!("tmp-{}-{counter}", std::process::id()));
+        let tmp_path = self.path.with_extension(format!(
+            "tmp-{}-{counter}",
+            std::process::id()
+        ));
         let write_result = (|| {
             let mut tmp = fs::File::create(&tmp_path).map_err(io_error)?;
             std::io::Write::write_all(&mut tmp, format!("{epoch}\n").as_bytes())
@@ -1431,19 +1433,19 @@ fn ledger_encode_record(operation_id: &OperationId, entry: &LedgerEntry) -> Stri
             " akey={}",
             ledger_hex_encode(annotation.key().as_bytes())
         ));
-        line.push_str(&format!(" aval={}", ledger_hex_encode(annotation.value())));
+        line.push_str(&format!(
+            " aval={}",
+            ledger_hex_encode(annotation.value())
+        ));
     }
     line.push_str(&format!(" fu={}", entry.follow_ups.len()));
     for follow_up in &entry.follow_ups {
-        let canonical = follow_up
-            .envelope
-            .canonical_bytes()
-            .unwrap_or_else(|error| {
-                ledger_fail_closed(format!(
-                    "follow-up envelope for operation {} does not encode: {error:?}",
-                    follow_up.operation_id
-                ))
-            });
+        let canonical = follow_up.envelope.canonical_bytes().unwrap_or_else(|error| {
+            ledger_fail_closed(format!(
+                "follow-up envelope for operation {} does not encode: {error:?}",
+                follow_up.operation_id
+            ))
+        });
         line.push_str(&format!(
             " fop={}",
             ledger_hex_encode(follow_up.operation_id.as_str().as_bytes())
@@ -1453,7 +1455,11 @@ fn ledger_encode_record(operation_id: &OperationId, entry: &LedgerEntry) -> Stri
     line
 }
 
-fn ledger_next<'a>(tokens: &[&'a str], pos: &mut usize, key: &str) -> Result<&'a str, String> {
+fn ledger_next<'a>(
+    tokens: &[&'a str],
+    pos: &mut usize,
+    key: &str,
+) -> Result<&'a str, String> {
     let token = tokens
         .get(*pos)
         .ok_or_else(|| format!("record ends before the {key} token"))?;
@@ -1466,16 +1472,15 @@ fn ledger_next<'a>(tokens: &[&'a str], pos: &mut usize, key: &str) -> Result<&'a
 
 fn ledger_text_field(tokens: &[&str], pos: &mut usize, key: &str) -> Result<String, String> {
     let hex = ledger_next(tokens, pos, key)?;
-    let bytes = ledger_hex_decode(hex).ok_or_else(|| format!("{key} value {hex:?} is not hex"))?;
+    let bytes =
+        ledger_hex_decode(hex).ok_or_else(|| format!("{key} value {hex:?} is not hex"))?;
     String::from_utf8(bytes).map_err(|_| format!("{key} value is not UTF-8"))
 }
 
 fn ledger_parse_record(line: &str) -> Result<(OperationId, LedgerEntry), String> {
     let tokens: Vec<&str> = line.split(' ').collect();
     if tokens.first() != Some(&"adm-ledger-v1") {
-        return Err(format!(
-            "record does not start with adm-ledger-v1: {line:?}"
-        ));
+        return Err(format!("record does not start with adm-ledger-v1: {line:?}"));
     }
     let mut pos = 1;
     let operation_id = OperationId::new(ledger_text_field(&tokens, &mut pos, "op")?)
@@ -1485,10 +1490,14 @@ fn ledger_parse_record(line: &str) -> Result<(OperationId, LedgerEntry), String>
         .parse()
         .map_err(|_| "recorded prepare cursor is not a number".to_owned())?;
     let envelope_id = EnvelopeId::from_content_id(ledger_parse_content_id(ledger_next(
-        &tokens, &mut pos, "env",
+        &tokens,
+        &mut pos,
+        "env",
     )?)?);
     let payload_id = PayloadId::from_content_id(ledger_parse_content_id(ledger_next(
-        &tokens, &mut pos, "pay",
+        &tokens,
+        &mut pos,
+        "pay",
     )?)?);
     let signer_id = ledger_text_field(&tokens, &mut pos, "signer")?;
     let tenant_scope = ledger_text_field(&tokens, &mut pos, "tenant")?;
@@ -1735,7 +1744,10 @@ fn outbox_encode_pending(pending: &PendingDelivery) -> String {
             " akey={}",
             ledger_hex_encode(annotation.key().as_bytes())
         ));
-        line.push_str(&format!(" aval={}", ledger_hex_encode(annotation.value())));
+        line.push_str(&format!(
+            " aval={}",
+            ledger_hex_encode(annotation.value())
+        ));
     }
     line
 }
@@ -1753,9 +1765,7 @@ fn outbox_parse_record(
 ) -> Result<(bool, (String, HookId), Option<PendingDelivery>), String> {
     let tokens: Vec<&str> = line.split(' ').collect();
     if tokens.first() != Some(&"adm-outbox-v1") {
-        return Err(format!(
-            "record does not start with adm-outbox-v1: {line:?}"
-        ));
+        return Err(format!("record does not start with adm-outbox-v1: {line:?}"));
     }
     let mut pos = 1;
     let kind = ledger_next(&tokens, &mut pos, "kind")?;
@@ -1776,12 +1786,12 @@ fn outbox_parse_record(
         "pending" => {
             let operation_id = OperationId::new(ledger_text_field(&tokens, &mut pos, "op")?)
                 .map_err(|error| format!("recorded operation ID is invalid: {error}"))?;
-            let envelope_id = EnvelopeId::from_content_id(ledger_parse_content_id(ledger_next(
-                &tokens, &mut pos, "env",
-            )?)?);
-            let payload_id = PayloadId::from_content_id(ledger_parse_content_id(ledger_next(
-                &tokens, &mut pos, "pay",
-            )?)?);
+            let envelope_id = EnvelopeId::from_content_id(ledger_parse_content_id(
+                ledger_next(&tokens, &mut pos, "env")?,
+            )?);
+            let payload_id = PayloadId::from_content_id(ledger_parse_content_id(
+                ledger_next(&tokens, &mut pos, "pay")?,
+            )?);
             let signer_id = ledger_text_field(&tokens, &mut pos, "signer")?;
             let tenant_scope = ledger_text_field(&tokens, &mut pos, "tenant")?;
             let payload_length: u64 = ledger_next(&tokens, &mut pos, "plen")?
@@ -2535,8 +2545,10 @@ mod epoch_tests {
         assert_eq!(source.current_epoch(), Err(PolicyEpochError::Missing));
 
         let (receipt, context) = receipt_and_context();
-        let reauthorizer =
-            DurableEpochReauthorizer::new(FilePolicyEpochSource::new(&path), AlwaysOk);
+        let reauthorizer = DurableEpochReauthorizer::new(
+            FilePolicyEpochSource::new(&path),
+            AlwaysOk,
+        );
         assert_eq!(reauthorizer.policy_epoch(), POLICY_EPOCH_UNREADABLE);
         match reauthorizer.reauthorize(&receipt, &context) {
             Err(AdmissionRejection::Policy { problem }) => {
@@ -2710,11 +2722,7 @@ mod ledger_tests {
     fn missing_file_is_an_empty_ledger() {
         let path = temp_ledger_path("missing");
         let ledger = FileOperationLedger::new(&path);
-        assert!(
-            ledger
-                .entry(&OperationId::new("op-none").unwrap())
-                .is_none()
-        );
+        assert!(ledger.entry(&OperationId::new("op-none").unwrap()).is_none());
     }
 
     #[test]

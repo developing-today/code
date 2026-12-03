@@ -8,6 +8,8 @@
 // identity_link tables, the SSO relying-party design record
 // (doc/2026-11-24T04-50-00Z_design_sso-relying-party-9086) section
 // 4.3 — migration 0002 adds them and bumps schema_version to 2.
+// Migration 0003 (#15538) adds tenant_db.database_id for D1 tenants
+// and bumps schema_version to 3.
 //
 // The suite applies every migration under ../tenancy/migrations to
 // an in-memory SQLite database (the tenancy DB is a Turso/SQLite
@@ -150,6 +152,7 @@ const EXPECTED_SCHEMA: Record<string, string[]> = {
     "schema_version",
     "created_at",
     "deleted_at",
+    "database_id",
   ],
 };
 
@@ -191,7 +194,7 @@ test("migrations apply cleanly and create exactly the schema-of-record tables", 
   const row = db.prepare("SELECT value FROM meta WHERE name = 'schema_version'").get() as {
     value: string;
   };
-  assert.equal(row.value, "2");
+  assert.equal(row.value, "3");
 });
 
 test("schema matches the section 2.1 baseline (plus the H2 link tables) column for column", () => {

@@ -458,7 +458,8 @@ pub(crate) fn verify_freshness_token_json(
 
 /// PNG 8-byte signature followed by the mandatory 13-byte `IHDR` chunk header (`00 00 00 0D "IHDR"`).
 const PNG_SIG_WITH_IHDR_HEADER: [u8; 16] = [
-    0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R',
+    0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D',
+    b'R',
 ];
 
 /// Detect raster image MIME type from magic-byte signatures (`#5342`).

@@ -236,12 +236,7 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
         opts.wasm_embed_script
             .as_deref()
             .and_then(sanitize_url)
-            .map(|src| {
-                format!(
-                    "<script type=\"module\" src=\"{}\"></script>",
-                    escape_html(&src)
-                )
-            })
+            .map(|src| format!("<script type=\"module\" src=\"{}\"></script>", escape_html(&src)))
             .unwrap_or_default()
     } else {
         String::new()
@@ -347,11 +342,7 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                     .unwrap_or("Submit");
                 let action = attrs.get("action").map(String::as_str).unwrap_or("");
                 if action.is_empty() {
-                    let _ = write!(
-                        out,
-                        "<button type=\"submit\">{}</button>",
-                        escape_html(label)
-                    );
+                    let _ = write!(out, "<button type=\"submit\">{}</button>", escape_html(label));
                 } else {
                     let _ = write!(
                         out,
@@ -408,12 +399,7 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                         escape_html(alt)
                     );
                 } else {
-                    let _ = write!(
-                        out,
-                        "<figure aria-label=\"{}\">{}</figure>",
-                        escape_html(alt),
-                        escape_html(alt)
-                    );
+                    let _ = write!(out, "<figure aria-label=\"{}\">{}</figure>", escape_html(alt), escape_html(alt));
                 }
             }
             "list" => {
@@ -483,11 +469,7 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</div>");
             }
             "panel" | "card" => {
-                let cls = if kind == "card" {
-                    "id-card"
-                } else {
-                    "id-panel"
-                };
+                let cls = if kind == "card" { "id-card" } else { "id-panel" };
                 let _ = write!(out, "<section class=\"{cls}\">");
                 if let Some(title) = attrs.get("title") {
                     let _ = write!(out, "<h3>{}</h3>", escape_html(title));
@@ -511,10 +493,7 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</footer>");
             }
             "nav" => {
-                let label = attrs
-                    .get("title")
-                    .map(String::as_str)
-                    .unwrap_or("Navigation");
+                let label = attrs.get("title").map(String::as_str).unwrap_or("Navigation");
                 let _ = write!(out, "<nav aria-label=\"{}\">", escape_html(label));
                 for child in children {
                     lower_html_node(child, opts, out);
@@ -590,7 +569,9 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
 }
 
 fn strip_ctrl(s: &str) -> String {
-    s.chars().filter(|&c| !c.is_control() || c == ' ').collect()
+    s.chars()
+        .filter(|&c| !c.is_control() || c == ' ')
+        .collect()
 }
 
 fn flatten_text(node: &SemanticDocNode, out: &mut String) {
@@ -611,10 +592,7 @@ fn flatten_text(node: &SemanticDocNode, out: &mut String) {
 /// strictly escape-free plain text (`opts.ansi == false`, zero `0x1B` bytes),
 /// numbering links `[1]`, `[2]`, ... for keyboard navigation.
 #[must_use]
-pub fn lower_semantic_terminal(
-    doc: &SemanticDoc,
-    opts: TerminalLowerOptions,
-) -> TerminalLowerOutput {
+pub fn lower_semantic_terminal(doc: &SemanticDoc, opts: TerminalLowerOptions) -> TerminalLowerOutput {
     let mut lines = Vec::new();
     let mut links = Vec::new();
     let rule = "─".repeat(opts.width.clamp(16, 120));
@@ -702,7 +680,11 @@ fn lower_term_node(
                     .unwrap_or("field");
                 let label = attrs.get("label").map(String::as_str).unwrap_or(name);
                 let val = attrs.get("value").map(String::as_str).unwrap_or("");
-                lines.push(format!("{pad}{}: [{}]", strip_ctrl(label), strip_ctrl(val)));
+                lines.push(format!(
+                    "{pad}{}: [{}]",
+                    strip_ctrl(label),
+                    strip_ctrl(val)
+                ));
             }
             "button" => {
                 let label = text
@@ -714,11 +696,7 @@ fn lower_term_node(
             "embed-slot" => {
                 let app = attrs.get("app").map(String::as_str).unwrap_or("app");
                 let fb = attrs.get("fallback").map(String::as_str).unwrap_or("");
-                lines.push(format!(
-                    "{pad}[Embed: {}] {}",
-                    strip_ctrl(app),
-                    strip_ctrl(fb)
-                ));
+                lines.push(format!("{pad}[Embed: {}] {}", strip_ctrl(app), strip_ctrl(fb)));
             }
             "item" => {
                 let mut t = String::new();
@@ -884,9 +862,7 @@ fn lower_gopher_node(
                 let action = attrs
                     .get("action")
                     .and_then(|u| sanitize_url(u))
-                    .unwrap_or_else(|| {
-                        format!("{}/input", opts.base_selector.trim_end_matches('/'))
-                    });
+                    .unwrap_or_else(|| format!("{}/input", opts.base_selector.trim_end_matches('/')));
                 let _ = write!(
                     out,
                     "7{}\t{}\t{host}\t{port}\r\n",
@@ -1149,11 +1125,7 @@ mod tests {
         assert!(gemini.body.contains("=> /thread/1 Read Thread"));
         assert_eq!(
             gemini.input_prompts,
-            vec![(
-                "/forum/input/pass".to_owned(),
-                "Passphrase".to_owned(),
-                true
-            )]
+            vec![("/forum/input/pass".to_owned(), "Passphrase".to_owned(), true)]
         );
     }
 }

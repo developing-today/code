@@ -101,7 +101,6 @@ pub mod host_snapshots;
 pub mod input_framing;
 pub mod kitty_graphics;
 pub mod kitty_still;
-pub mod multi_transport;
 #[cfg(unix)]
 pub mod node_control;
 pub mod program_bundle;
@@ -117,6 +116,7 @@ pub mod safety_appeal;
 pub mod safety_report;
 pub mod safety_review_queue;
 pub mod safety_transparency;
+pub mod multi_transport;
 #[cfg(feature = "sandbox")]
 pub mod sandbox;
 mod session_host;

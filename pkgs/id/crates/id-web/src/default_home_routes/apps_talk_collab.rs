@@ -6,12 +6,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{PoisonError, RwLock};
 
+use axum::{Json, Router};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
 use ed25519_dalek::{Signature, Signer as _};
+use id_core::graph::link_display::{
+    FrameError, Graph, QueryIn, build_frame, floor_lines, sanitise,
+};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_store::talk_page::{
     CHANGELOG_ENTRY_DOMAIN, MAX_BODY_BYTES, MAX_OBJECT_ID_BYTES, TALK_POST_DOMAIN, TALK_POST_KIND,
@@ -20,6 +24,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::AppState;
+use crate::default_home::escape_json_for_script;
 
 use super::apps_common::{
     blake3_hex, canonical_json, hex_decode, hex_encode, json_nosniff, parse_ed25519_pubkey,
@@ -48,7 +53,9 @@ impl ClientTalkPost {
         let carried_from = viewing_version
             .filter(|v| *v != self.pinned_version)
             .map(|_| self.pinned_version.clone());
-        let attribution_badge = carried_from.as_deref().map(|pv| format!("Pinned to {pv}"));
+        let attribution_badge = carried_from
+            .as_deref()
+            .map(|pv| format!("Pinned to {pv}"));
         json!({
             "post_id": self.post_id,
             "domain": TALK_POST_DOMAIN,
@@ -176,6 +183,12 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/d2/grant", post(api_d2_grant))
         // D5 graph query (`/api/d5/graph/query`)
         .route("/api/d5/graph/query", post(api_d5_graph_query))
+        // D5 frame over the core graph, built by the shared frame builder
+        .route("/api/d5/frame", post(api_d5_frame))
+        // The core graph app page and its scripts
+        .route("/apps/graph", get(d5_graph_page))
+        .route("/apps/graph/renderer.js", get(d5_graph_renderer_js))
+        .route("/apps/graph/boot.js", get(d5_graph_boot_js))
 }
 
 // =============================================================================
@@ -499,7 +512,10 @@ async fn api_talk_page_verify_chain(
 ) -> Response {
     if let Some(list) = req.changelog {
         return match verify_client_chain_slice(&list) {
-            Ok(n) => json_nosniff(StatusCode::OK, json!({ "ok": true, "verified_entries": n })),
+            Ok(n) => json_nosniff(
+                StatusCode::OK,
+                json!({ "ok": true, "verified_entries": n }),
+            ),
             Err((idx, reason)) => json_nosniff(
                 StatusCode::OK,
                 json!({ "ok": false, "broken_index": idx, "reason": reason }),
@@ -550,9 +566,7 @@ fn server_talk_canonical(
     body_hash: &str,
     prev_hash: &str,
 ) -> String {
-    format!(
-        "{TALK_POST_DOMAIN}\0{id}\0{object_id}\0{pinned_version}\0{author}\0{body_hash}\0{prev_hash}"
-    )
+    format!("{TALK_POST_DOMAIN}\0{id}\0{object_id}\0{pinned_version}\0{author}\0{body_hash}\0{prev_hash}")
 }
 
 #[derive(Debug, Deserialize)]
@@ -600,14 +614,8 @@ async fn api_talk_post(
         .and_then(|chain| chain.last())
         .map_or_else(|| "0".repeat(64), |last| last.entry_hash.clone());
 
-    let canonical = server_talk_canonical(
-        &id,
-        &object_id,
-        &pinned_version,
-        &author,
-        &body_hash,
-        &prev_hash,
-    );
+    let canonical =
+        server_talk_canonical(&id, &object_id, &pinned_version, &author, &body_hash, &prev_hash);
     let sig = state
         .default_home
         .carrier_signing_key()
@@ -682,7 +690,11 @@ async fn api_talk_supersede(
         .talk_engine
         .read()
         .unwrap_or_else(PoisonError::into_inner);
-    let Some(orig) = eng.server_posts.iter().find(|p| p.id == req.target_post_id) else {
+    let Some(orig) = eng
+        .server_posts
+        .iter()
+        .find(|p| p.id == req.target_post_id)
+    else {
         return json_nosniff(
             StatusCode::NOT_FOUND,
             json!({ "ok": false, "error": "post_not_found" }),
@@ -694,7 +706,10 @@ async fn api_talk_supersede(
             json!({ "ok": false, "error": "supersede_forbidden" }),
         );
     }
-    json_nosniff(StatusCode::OK, json!({ "ok": true, "superseded": orig.id }))
+    json_nosniff(
+        StatusCode::OK,
+        json!({ "ok": true, "superseded": orig.id }),
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -711,7 +726,11 @@ async fn api_talk_redact(
         .talk_engine
         .write()
         .unwrap_or_else(PoisonError::into_inner);
-    let Some(post) = eng.server_posts.iter_mut().find(|p| p.id == req.post_id) else {
+    let Some(post) = eng
+        .server_posts
+        .iter_mut()
+        .find(|p| p.id == req.post_id)
+    else {
         return json_nosniff(
             StatusCode::NOT_FOUND,
             json!({ "ok": false, "error": "post_not_found" }),
@@ -837,28 +856,26 @@ struct CollabObsidianReq {
 
 async fn api_collab_obsidian(Json(req): Json<CollabObsidianReq>) -> Response {
     let lines: Vec<&str> = req.markdown.split('\n').collect();
-    let (has_frontmatter, frontmatter, body) = if lines
-        .first()
-        .is_some_and(|l| l.trim_end_matches('\r') == "---")
-    {
-        let closing = lines
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find(|(_, l)| l.trim_end_matches('\r') == "---")
-            .map(|(i, _)| i);
-        if let Some(end_idx) = closing {
-            (
-                true,
-                Some(lines[1..end_idx].join("\n")),
-                lines[end_idx + 1..].join("\n"),
-            )
+    let (has_frontmatter, frontmatter, body) =
+        if lines.first().is_some_and(|l| l.trim_end_matches('\r') == "---") {
+            let closing = lines
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find(|(_, l)| l.trim_end_matches('\r') == "---")
+                .map(|(i, _)| i);
+            if let Some(end_idx) = closing {
+                (
+                    true,
+                    Some(lines[1..end_idx].join("\n")),
+                    lines[end_idx + 1..].join("\n"),
+                )
+            } else {
+                (false, None, req.markdown.clone())
+            }
         } else {
             (false, None, req.markdown.clone())
-        }
-    } else {
-        (false, None, req.markdown.clone())
-    };
+        };
     let wikilinks = extract_wikilinks(&body);
     json_nosniff(
         StatusCode::OK,
@@ -946,7 +963,10 @@ async fn api_collab_mindmap_reparent(
         if !visited.insert(cur) {
             break;
         }
-        cursor = collab.mindmap_parent.get(cur).and_then(Option::as_deref);
+        cursor = collab
+            .mindmap_parent
+            .get(cur)
+            .and_then(Option::as_deref);
     }
     collab
         .mindmap_parent
@@ -1108,15 +1128,10 @@ struct D5GraphQueryReq {
     edges: Option<Vec<D5EdgeIn>>,
 }
 
+/// Labels go through the D5 floor sanitiser, so C0/C1 controls, line and
+/// paragraph separators, and bidi controls never reach a renderer.
 fn sanitize_d5_label(raw: &str) -> String {
-    raw.chars()
-        .map(|c| {
-            let code = u32::from(c);
-            let is_cc = code <= 0x1F || (0x7F..=0x9F).contains(&code);
-            let is_bidi = (0x202A..=0x202E).contains(&code) || (0x2066..=0x2069).contains(&code);
-            if is_cc || is_bidi { '\u{FFFD}' } else { c }
-        })
-        .collect()
+    sanitise(raw)
 }
 
 async fn api_d5_graph_query(
@@ -1259,7 +1274,8 @@ async fn api_d5_graph_query(
                 if denied_ids.contains(&edge.src) || denied_ids.contains(&edge.dst) {
                     continue;
                 }
-                if enforce_kept && (!kept_ids.contains(&edge.src) || !kept_ids.contains(&edge.dst))
+                if enforce_kept
+                    && (!kept_ids.contains(&edge.src) || !kept_ids.contains(&edge.dst))
                 {
                     continue;
                 }
@@ -1303,4 +1319,123 @@ async fn api_d5_graph_query(
             "claims_untrusted": claims_untrusted,
         }),
     )
+}
+
+// =============================================================================
+// D5 Frame (`/api/d5/frame`)
+// =============================================================================
+
+#[derive(Debug, Deserialize)]
+struct D5FrameReq {
+    viewer: Option<String>,
+    #[serde(flatten)]
+    query: QueryIn,
+}
+
+/// Build a D5 frame over the core graph with `id_core`'s frame builder: the
+/// same layout, cuts and floor lines as the design's reference. A focus the
+/// viewer can't read answers exactly like a missing one.
+async fn api_d5_frame(State(state): State<AppState>, Json(req): Json<D5FrameReq>) -> Response {
+    let viewer = req.viewer.as_deref().unwrap_or("outsider");
+    let data = state
+        .default_home
+        .routes_state()
+        .knowledge
+        .d5_link_graph(viewer);
+    let graph = Graph::new(data);
+    match build_frame(&graph, viewer, &req.query) {
+        Ok(mut frame) => {
+            let floor = floor_lines(&frame);
+            for node in &mut frame.nodes {
+                node.label = sanitise(&node.label);
+            }
+            json_nosniff(
+                StatusCode::OK,
+                json!({ "ok": true, "frame": frame, "floor": floor }),
+            )
+        }
+        Err(err) => {
+            let status = if err == FrameError::FocusUnavailable {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            json_nosniff(status, json!({ "ok": false, "error": err.code() }))
+        }
+    }
+}
+
+// =============================================================================
+// Core graph app page (`/apps/graph`)
+// =============================================================================
+
+const D5_GRAPH_RENDERER_JS: &str = include_str!("d5_graph_renderer.js");
+const D5_GRAPH_BOOT_JS: &str = include_str!("d5_graph_boot.js");
+const D5_GRAPH_PAGE_CSP: &str = "default-src 'none'; script-src 'self'; connect-src 'self'; \
+                                 style-src 'unsafe-inline'; frame-ancestors 'none'; \
+                                 base-uri 'none'; form-action 'none'";
+const D5_GRAPH_WIDTH: u32 = 640;
+const D5_GRAPH_HEIGHT: u32 = 480;
+
+#[derive(Debug, Deserialize)]
+struct D5GraphPageQuery {
+    focus: Option<String>,
+    viewer: Option<String>,
+}
+
+/// The core graph app: the shared D5 renderer over frames from
+/// `/api/d5/frame`. The page itself carries only the focus and viewer; its
+/// scripts are same-origin files, so the CSP allows no inline script.
+async fn d5_graph_page(Query(query): Query<D5GraphPageQuery>) -> Response {
+    let data = json!({
+        "focus": query.focus.unwrap_or_else(|| "pub-focus".to_owned()),
+        "viewer": query.viewer.unwrap_or_else(|| "outsider".to_owned()),
+        "width": D5_GRAPH_WIDTH,
+        "height": D5_GRAPH_HEIGHT,
+    });
+    let data = escape_json_for_script(&data.to_string());
+    let html = format!(
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <title>Graph</title>\
+         <style>svg{{max-width:100%;height:auto}}line{{stroke:#888}}\
+         g.selected circle{{stroke:#000;stroke-width:2}}circle{{fill:#36c}}\
+         g.focus circle{{fill:#c63}}</style></head><body><h1>Graph</h1>\
+         <svg id=\"graph\" viewBox=\"0 0 {D5_GRAPH_WIDTH} {D5_GRAPH_HEIGHT}\" tabindex=\"0\" \
+         role=\"application\" aria-label=\"graph: arrow keys move, Enter opens, f focuses\" \
+         aria-describedby=\"floor\"></svg>\
+         <p id=\"status\" role=\"status\" aria-live=\"polite\"></p><pre id=\"floor\"></pre>\
+         <script id=\"graph-data\" type=\"application/json\">{data}</script>\
+         <script src=\"/apps/graph/renderer.js\"></script>\
+         <script src=\"/apps/graph/boot.js\"></script></body></html>\n"
+    );
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CONTENT_SECURITY_POLICY, D5_GRAPH_PAGE_CSP),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        html,
+    )
+        .into_response()
+}
+
+fn d5_graph_script(body: &'static str) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn d5_graph_renderer_js() -> Response {
+    d5_graph_script(D5_GRAPH_RENDERER_JS)
+}
+
+async fn d5_graph_boot_js() -> Response {
+    d5_graph_script(D5_GRAPH_BOOT_JS)
 }

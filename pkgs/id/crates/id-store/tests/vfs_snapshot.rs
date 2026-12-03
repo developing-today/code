@@ -66,7 +66,15 @@ impl Harness {
         for record in records {
             publish(&mut self.bucket, &self.layout, record).unwrap();
         }
-        run(&mut self.store, NAMESPACE, TENANT, records, 1, &dispatch()).unwrap();
+        run(
+            &mut self.store,
+            NAMESPACE,
+            TENANT,
+            records,
+            1,
+            &dispatch(),
+        )
+        .unwrap();
     }
 
     fn seal(&mut self) -> EpochKey {
@@ -148,10 +156,7 @@ fn golden_m0_snapshot_matches_manifest_and_scans_empty() {
     // Verification passes once the linkage is on the manifest.
     let mut linked = manifest.clone();
     linked.offline = Some(export.offline.clone());
-    assert_eq!(
-        verify_snapshot(&export.bytes, &linked).unwrap(),
-        rebuilt.rows
-    );
+    assert_eq!(verify_snapshot(&export.bytes, &linked).unwrap(), rebuilt.rows);
     // The orphan scan is empty at M0.
     let read = read_snapshot(&export.bytes).unwrap();
     assert_eq!(
@@ -171,10 +176,7 @@ fn golden_m1_snapshot_matches_manifest_and_scans_empty() {
     assert_eq!(export.rows, 7);
     let mut linked = manifest.clone();
     linked.offline = Some(export.offline.clone());
-    assert_eq!(
-        verify_snapshot(&export.bytes, &linked).unwrap(),
-        rebuilt.rows
-    );
+    assert_eq!(verify_snapshot(&export.bytes, &linked).unwrap(), rebuilt.rows);
     let read = read_snapshot(&export.bytes).unwrap();
     assert_eq!(orphan_scan(&read, NAMESPACE, TENANT, &m1), Vec::new());
 }
@@ -221,10 +223,7 @@ fn golden_extension_all_deleted_yields_one_candidate() {
     let candidates = orphan_scan(&read, NAMESPACE, TENANT, &m2);
     assert_eq!(candidates.len(), 1, "{candidates:?}");
     let candidate = &candidates[0];
-    assert_eq!(
-        candidate.content_id,
-        vector("laptop-photos").content.to_string()
-    );
+    assert_eq!(candidate.content_id, vector("laptop-photos").content.to_string());
     assert_eq!(candidate.tenant_scope, TENANT);
     assert_eq!(candidate.location_rows, 6);
     assert_eq!(candidate.class, OrphanClass::AllDeleted);
@@ -380,12 +379,7 @@ fn serving_sources_do_not_depend_on_the_offline_tier() {
     // serving sources are read as text; the offline module's name
     // and Parquet must not appear in them.
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for serving in [
-        "vfs_rows.rs",
-        "vfs_rebuild.rs",
-        "vfs_projector.rs",
-        "location_index.rs",
-    ] {
+    for serving in ["vfs_rows.rs", "vfs_rebuild.rs", "vfs_projector.rs", "location_index.rs"] {
         let text = std::fs::read_to_string(src.join(serving)).unwrap();
         assert!(
             !text.contains("vfs_snapshot") && !text.to_lowercase().contains("parquet"),

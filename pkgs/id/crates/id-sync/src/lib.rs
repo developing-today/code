@@ -57,3 +57,4 @@ pub mod snapshot_serving;
 pub mod transfer;
 #[cfg(feature = "dht")]
 pub mod world_dht;
+pub mod world_facts_pkarr;

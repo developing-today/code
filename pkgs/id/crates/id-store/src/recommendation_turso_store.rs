@@ -104,7 +104,10 @@ impl<T: PipelineTransport> TursoRecordBackend<T> {
     }
 
     /// The record at `key` on an already-borrowed connection.
-    fn current_on(conn: &mut Connection<T>, key: &str) -> Result<Option<Versioned>, StoreError> {
+    fn current_on(
+        conn: &mut Connection<T>,
+        key: &str,
+    ) -> Result<Option<Versioned>, StoreError> {
         let result = conn
             .execute(&Statement::with_args(
                 "SELECT generation, bytes FROM recommendation_records WHERE key = ?",
@@ -142,7 +145,12 @@ impl<T: PipelineTransport> RecordBackend for TursoRecordBackend<T> {
         Self::current_on(&mut conn, key)
     }
 
-    fn put(&mut self, key: &str, expected: Option<u64>, bytes: Vec<u8>) -> Result<u64, StoreError> {
+    fn put(
+        &mut self,
+        key: &str,
+        expected: Option<u64>,
+        bytes: Vec<u8>,
+    ) -> Result<u64, StoreError> {
         let mut conn = self.conn.borrow_mut();
         conn.begin().map_err(|_| unavailable())?;
         let outcome = (|| {

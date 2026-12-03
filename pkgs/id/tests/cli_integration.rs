@@ -695,8 +695,8 @@ mod cli_tests {
         // Tamper only the header records: both replays still agree with
         // each other, but they now mismatch the fixture header.
         let tampered = fixture_text.replace(
-            r#""records":{"board":"XXXOO----","plays":5,"winner":"X"}"#,
-            r#""records":{"board":"XXXXXXXXX","plays":9,"winner":"X"}"#,
+            r#""records":{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#,
+            r#""records":{"board":"XXXXXXXXX","plays":9,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 9 plays"}}"#,
         );
         assert_ne!(tampered, fixture_text);
         let bad = tmp.path().join("tampered.jsonl");
@@ -3330,8 +3330,14 @@ mod serve_tests {
         let journal =
             fs::read_to_string(server_dir.path().join(".id-worlds/lobby/journal.jsonl")).unwrap();
         assert!(journal.contains("\"entry\":\"checkpoint\""), "{journal}");
+        // Append stamps (#13938) precede each commit after the checkpoint,
+        // so count only the entries that carry world history.
         assert!(
-            journal.lines().count() < 6,
+            journal
+                .lines()
+                .filter(|line| !line.contains("\"entry\":\"append_stamp\""))
+                .count()
+                < 6,
             "history behind the checkpoint is gone:\n{journal}"
         );
         assert!(
@@ -4870,7 +4876,8 @@ mod serve_tests {
                 .with_no_client_auth();
             let sni = ServerName::try_from("localhost".to_owned()).unwrap();
             let conn = rustls::ClientConnection::new(Arc::new(config), sni).unwrap();
-            let tcp = StdTcpStream::connect_timeout(&gemini_addr, Duration::from_secs(5)).unwrap();
+            let tcp =
+                StdTcpStream::connect_timeout(&gemini_addr, Duration::from_secs(5)).unwrap();
             tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut tls = rustls::StreamOwned::new(conn, tcp);
             let req = format!("gemini://{gemini_addr}/\r\n");
@@ -4883,17 +4890,10 @@ mod serve_tests {
                     "unexpected TLS read error: {err}"
                 );
             }
-            let leaf_sha = captured
-                .lock()
-                .unwrap()
-                .clone()
-                .expect("captured leaf sha256");
+            let leaf_sha = captured.lock().unwrap().clone().expect("captured leaf sha256");
             assert_eq!(leaf_sha, gemini_fp);
             let gem_text = String::from_utf8(gem_bytes).unwrap();
-            assert!(
-                gem_text.starts_with("20 text/gemini\r\n"),
-                "got: {gem_text}"
-            );
+            assert!(gem_text.starts_with("20 text/gemini\r\n"), "got: {gem_text}");
             assert!(gem_text.contains("# id Gemini Platform"));
             assert!(gem_text.contains("=> /apps/tic-tac-toe tic-tac-toe"));
         }

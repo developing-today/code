@@ -33,6 +33,8 @@ import {
 } from "./routing.ts";
 import { issueNonce, verifyProof, type AuthContext } from "./bridge-auth.ts";
 import { BRIDGE_SCHEMA, BridgeStore, DEFAULT_WAITING_LIMITS, type WaitingLimits } from "./bridge-store.ts";
+import { D1BlobRefStore } from "./d1-blob-refs.ts";
+import type { D1Binding } from "./d1-bridge-store.ts";
 import {
   BridgeSessionServer,
   parseSessionSnapshot,
@@ -46,6 +48,7 @@ import {
   type FrameTransport,
 } from "./bridge-session.ts";
 import type { IngestOutcome } from "./bridge-store.ts";
+import { custodyReport } from "./custody.ts";
 import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict } from "./sync-coord.ts";
 import { ExportProductionError, exportSetsToWire, produceExportSets } from "./export.ts";
 import {
@@ -192,6 +195,12 @@ interface Env extends BlobsEnv {
   BRIDGE_WAITING_PER_AUTHOR?: string;
   BRIDGE_WAITING_TOTAL?: string;
   BRIDGE_WAITING_MAX_AGE_MS?: string;
+  /** #15538: the tenant's own D1 database, once provisioning has
+   * bound one. When present, blob uploads and deletes write the
+   * authoritative reference record there before the local `blobs`
+   * serving index. Absent = the serving index is the only record,
+   * as before. */
+  TENANT_DB?: D1Binding;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -203,6 +212,20 @@ function json(body: unknown, status = 200): Response {
 
 /** Default request-cap window: one day. */
 export const DEFAULT_REQUEST_WINDOW_SECONDS = 86_400;
+
+/** Retry hint when the tenant's D1 database cannot be reached. */
+export const TENANT_DB_RETRY_AFTER_SECONDS = 5;
+
+/** The tenant's D1 record could not be read or written (#15538). The
+ * request changed nothing in the serving index and may be retried. */
+function tenantDbUnavailable(): RetryableRefusal {
+  return new RetryableRefusal(
+    503,
+    "tenant_db_unavailable",
+    "the tenant database could not be reached; nothing was changed, retry shortly",
+    TENANT_DB_RETRY_AFTER_SECONDS,
+  );
+}
 
 /** A refusal the caller may retry after `retryAfterSeconds`; the
  * response carries it as `Retry-After` (#15485). */
@@ -300,6 +323,9 @@ export class UserDO {
   private liveSessions = new Map<WsSocketLike, HibernatingTransport>();
 
   private env: Env;
+  /** The per-tenant D1 reference record, schema ensured once per
+   * instance; null when no TENANT_DB is bound. */
+  private tenantRefs: Promise<D1BlobRefStore> | null = null;
 
   constructor(state: DOState, env: Env) {
     this.state = state;
@@ -616,6 +642,28 @@ export class UserDO {
         : "this store is frozen for a migration; reads and export remain available",
       FENCE_RETRY_AFTER_SECONDS,
     );
+  }
+
+  /** The tenant's D1 blob-reference record (#15538), or null when no
+   * tenant database is bound. A failure to reach it, now or when the
+   * schema is first ensured, refuses the request (503, retryable)
+   * before any serving-index change. */
+  private async tenantBlobRefs(): Promise<D1BlobRefStore | null> {
+    const db = this.env.TENANT_DB;
+    if (!db) return null;
+    if (this.tenantRefs === null) {
+      const store = new D1BlobRefStore(db);
+      this.tenantRefs = store.ensureSchema().then(() => store);
+      // A failed bootstrap is retried on the next request.
+      this.tenantRefs.catch(() => {
+        this.tenantRefs = null;
+      });
+    }
+    try {
+      return await this.tenantRefs;
+    } catch {
+      throw tenantDbUnavailable();
+    }
   }
 
   /** The commit point of a mutation: check the fence, then count the
@@ -1368,6 +1416,31 @@ export class UserDO {
           object_name: this.state.id.name ?? null,
         });
       }
+      if (url.pathname === "/v1/custody" && req.method === "GET") {
+        // The custody surface (#19097, custody.ts): the book's four
+        // custody words, derived from this object's own evidence.
+        // This route runs only after the identity bind above, whose
+        // transaction committed this object's rows through the DO's
+        // commit boundary — that is the `saved` evidence. The bridge
+        // waiting pool holds events whose delivery is still pending;
+        // applied bridge chains are signed objects this hosted peer
+        // accepted, so the accepting peer is this object, named by
+        // its binding. No retention-commitment source exists on this
+        // plane yet, so retainedUntil stays null here: the vocabulary
+        // and the derivation already carry `retained-until` for when
+        // a commitment source lands.
+        const store = this.bridgeStore();
+        const custody = custodyReport(
+          {
+            committed: true,
+            pendingDelivery: store.waitingCount() > 0,
+            acceptedBy: store.heads().some((h) => h.next_seq > 0) ? bindingId : null,
+            retainedUntil: null,
+          },
+          new Date().toISOString(),
+        );
+        return json({ binding_id: bindingId, jurisdiction, custody });
+      }
       // ----- the signed-object bridge (#3818) -----
       // Every bridge route additionally requires the bound ID key
       // in the routing context and, for the HTTPS legs, a fresh
@@ -1560,6 +1633,21 @@ export class UserDO {
         const key = blobObjectKey(bindingId, hash, clientSideEncryption);
         const existing = await bucket.head(key);
         if (!existing) await bucket.put(key, bytes);
+        const createdAt = new Date().toISOString();
+        // #15538: the tenant's D1 record is authoritative, so it is
+        // written first. If it fails, no serving row is added and the
+        // bytes stay invisible to this user, as below. If the serving
+        // row then fails (a freeze), the record holds a reference the
+        // index lacks, which reconcileServingIndex adds back.
+        const refs = await this.tenantBlobRefs();
+        if (refs !== null) {
+          this.assertNotFenced();
+          try {
+            await refs.record({ hash, size: bytes.byteLength, owner: bindingId, created_at: createdAt });
+          } catch {
+            throw tenantDbUnavailable();
+          }
+        }
         // Re-checked after the R2 awaits: a freeze may have landed
         // while they ran. Bytes put above with no reference row stay
         // invisible to this user and are left to the safe GC.
@@ -1569,7 +1657,7 @@ export class UserDO {
           hash,
           bytes.byteLength,
           bindingId,
-          new Date().toISOString(),
+          createdAt,
         );
         if (priorRef.length === 0) this.commit();
         return json({
@@ -1600,6 +1688,18 @@ export class UserDO {
         const hash = blobHashMatch[1];
         const rows = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray();
         if (rows.length === 0) return json({ error: "not_found" }, 404);
+        // #15538: remove from the authoritative D1 record first. If
+        // that fails the serving row stays and the delete is refused;
+        // if the serving delete then fails, reconcile drops the row.
+        const refs = await this.tenantBlobRefs();
+        if (refs !== null) {
+          this.assertNotFenced();
+          try {
+            await refs.remove(hash);
+          } catch {
+            throw tenantDbUnavailable();
+          }
+        }
         this.commitPoint();
         this.state.storage.sql.exec("DELETE FROM blobs WHERE hash = ?", hash);
         this.commit();

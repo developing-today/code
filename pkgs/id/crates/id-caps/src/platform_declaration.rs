@@ -310,7 +310,10 @@ impl SignedPlatformDeclaration {
     /// Verify the signature AND validate the declaration (including the
     /// forward-only epoch rule when `previous_epoch` is given). This is
     /// the full admission check of this slice.
-    pub fn verify_and_validate(&self, previous_epoch: Option<u64>) -> Result<(), PlatformRefusal> {
+    pub fn verify_and_validate(
+        &self,
+        previous_epoch: Option<u64>,
+    ) -> Result<(), PlatformRefusal> {
         self.verify_signature()?;
         validate_platform_declaration(&self.declaration, previous_epoch)
     }
@@ -341,11 +344,81 @@ pub fn gemini_platform_declaration(
         version: ContractVersion { major: 1, minor: 0 },
         issued_at,
         expires_at: None,
-        components: vec!["gemini-tls-server".to_string(), "html-gateway".to_string()],
+        components: vec![
+            "gemini-tls-server".to_string(),
+            "html-gateway".to_string(),
+        ],
         offered_capabilities: vec![
             "layout.self".to_string(),
             "embed.slot".to_string(),
             "layout.inspect.page".to_string(),
+        ],
+        reserved_extensions: RESERVED_EXTENSIONS
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect(),
+    }
+}
+
+/// The complete v1 declaration of the Roc world platform: `roc-world`.
+///
+/// Transcribed from the platform's own source,
+/// `pkgs/id/examples/roc-world/platform.roc` (#18877, the #18876
+/// follow-on B-HD's verdict named): the components are the modules the
+/// platform header `exposes` — the surface an app program is written
+/// against — and the offered capabilities are the platform's full
+/// runtime provider catalog, as attested by the platform's own ABI
+/// record (`pkgs/id/examples/roc-world/ABI.md`, "The runtime provider
+/// catalog is:"): the one-shot requests the capability protocol module
+/// (`RocCap.roc`) builds documents for — `time.now` (clock),
+/// `random.u64`, `players.list` (presence), `chat.say` / `chat.history`
+/// (chat), `records.read` (the records surface), `schedule.at` /
+/// `schedule.cancel` (scheduled wakeups), `world.info` (world facts) —
+/// plus the two subscription providers the host serves, `time.tick`
+/// and `players`, which an app names in its `wants` document rather
+/// than through `RocCap.roc`. (The first transcription of this
+/// declaration, PR #18913, carried only the `RocCap.roc` request
+/// builders and so understated the offered set by those three; the
+/// #18877 roc fixture slice completed it against ABI.md.) Every
+/// offered name is in the `world_caps` catalogue, as the validator
+/// requires.
+#[must_use]
+pub fn roc_world_platform_declaration(
+    identity: ProviderIdentity,
+    epoch: u64,
+    issued_at: u64,
+) -> PlatformDeclaration {
+    PlatformDeclaration {
+        format_version: PLATFORM_FORMAT_VERSION,
+        platform: "roc-world".to_string(),
+        identity,
+        epoch,
+        version: ContractVersion { major: 1, minor: 0 },
+        issued_at,
+        expires_at: None,
+        components: vec![
+            "screen".to_string(),
+            "key".to_string(),
+            "roc-json".to_string(),
+            "roc-grid".to_string(),
+            "roc-cap".to_string(),
+            "roc-text".to_string(),
+            "term".to_string(),
+            "ui".to_string(),
+            "line".to_string(),
+        ],
+        offered_capabilities: vec![
+            "time.now".to_string(),
+            "time.tick".to_string(),
+            "random.u64".to_string(),
+            "players".to_string(),
+            "players.list".to_string(),
+            "chat.say".to_string(),
+            "chat.history".to_string(),
+            "records.read".to_string(),
+            "schedule.at".to_string(),
+            "schedule.cancel".to_string(),
+            "world.info".to_string(),
         ],
         reserved_extensions: RESERVED_EXTENSIONS
             .iter()
@@ -369,6 +442,58 @@ mod tests {
             1,
             1_700_000_000,
         )
+    }
+
+    fn roc_world() -> PlatformDeclaration {
+        roc_world_platform_declaration(
+            ProviderIdentity::from_verifying_key(&key().verifying_key()),
+            1,
+            1_700_000_000,
+        )
+    }
+
+    #[test]
+    fn roc_world_declaration_validates_and_verifies() {
+        let signed = SignedPlatformDeclaration::sign(roc_world(), &key());
+        assert_eq!(signed.verify_and_validate(None), Ok(()));
+        assert_eq!(signed.declaration.platform, "roc-world");
+        assert_eq!(signed.declaration.digest(), roc_world().digest());
+        assert_eq!(signed.declaration.digest().len(), 64);
+        // The transcription names a different platform than gemini, so
+        // the two declarations never share a content address.
+        assert_ne!(signed.declaration.digest(), gemini().digest());
+    }
+
+    #[test]
+    fn roc_world_surface_matches_the_platform_source() {
+        // platform.roc `exposes [Screen, Key, RocJson, RocGrid, RocCap,
+        // RocText, Term, Ui, Line]`, transcribed kebab-case in order.
+        assert_eq!(
+            roc_world().components,
+            vec![
+                "screen", "key", "roc-json", "roc-grid", "roc-cap", "roc-text", "term", "ui",
+                "line"
+            ]
+        );
+        // The full runtime provider catalog of ABI.md, in its table
+        // order: one-shot requests plus the `time.tick` / `players`
+        // subscription providers.
+        assert_eq!(
+            roc_world().offered_capabilities,
+            vec![
+                "time.now",
+                "time.tick",
+                "random.u64",
+                "players",
+                "players.list",
+                "chat.say",
+                "chat.history",
+                "records.read",
+                "schedule.at",
+                "schedule.cancel",
+                "world.info"
+            ]
+        );
     }
 
     #[test]

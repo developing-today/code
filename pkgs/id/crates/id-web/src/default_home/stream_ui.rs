@@ -114,10 +114,7 @@ pub fn render_default_home_html_with_doc(
     let mut stream_html = String::new();
     for entry in &stream_entries {
         let reply_badge = entry.reply_to.as_deref().map_or_else(String::new, |r| {
-            format!(
-                " <span class=\"reply-ref\">in reply to {}</span>",
-                html_escape(r)
-            )
+            format!(" <span class=\"reply-ref\">in reply to {}</span>", html_escape(r))
         });
         let extra = if entry.kind == "app_result" {
             let rk = entry.result_kind.as_deref().unwrap_or("score");
@@ -162,8 +159,8 @@ pub fn render_default_home_html_with_doc(
                 html_escape(label),
                 html_escape(kind),
             );
-            let rad =
-                (f64::from(u32::try_from(angle).unwrap_or(0)) / 65536.0) * std::f64::consts::TAU;
+            let rad = (f64::from(u32::try_from(angle).unwrap_or(0)) / 65536.0)
+                * std::f64::consts::TAU;
             let dist = f64::from(u32::try_from(ring).unwrap_or(0)) * 52.0;
             let cx = dist.mul_add(rad.cos(), 140.0);
             let cy = dist.mul_add(rad.sin(), 90.0);
@@ -415,8 +412,8 @@ pub fn render_default_home_html_with_doc(
         }))
         .unwrap_or_else(|_err| r#"{"nextId":2,"sessions":[]}"#.to_owned());
         let safe_pool_json = escape_json_for_script(&pool_json);
-        let doc_json =
-            serde_json::to_string(&safe_doc_id).unwrap_or_else(|_err| "\"note-17070\"".to_owned());
+        let doc_json = serde_json::to_string(&safe_doc_id)
+            .unwrap_or_else(|_err| "\"note-17070\"".to_owned());
         let safe_doc_json = escape_json_for_script(&doc_json);
         let mut script = String::with_capacity(
             SCRIPT_PREFIX.len()
@@ -835,7 +832,9 @@ fn validate_custom_stream_id(raw: Option<&str>) -> Result<Option<String>, &'stat
     if trimmed.is_empty()
         || trimmed.len() > 128
         || is_reserved_prefix
-        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
     {
         return Err("invalid_stream_id");
     }
@@ -939,7 +938,8 @@ async fn api_stream_post(
             Some(_) => (false, true),
         };
         let explicit_false = obj.get("attested").and_then(Value::as_bool) == Some(false);
-        let attested = !explicit_false && !has_forged_witness && (has_audit || has_valid_witness);
+        let attested =
+            !explicit_false && !has_forged_witness && (has_audit || has_valid_witness);
         let badge = if attested { "signed" } else { "unattested" };
         obj.insert("attested".to_owned(), Value::Bool(attested));
         obj.insert("badge".to_owned(), Value::String(badge.to_owned()));
@@ -998,11 +998,7 @@ async fn api_stream_post(
         } else {
             StatusCode::CREATED
         };
-        (
-            status,
-            Json(json!({ "ok": true, "entry": entry, "item": item })),
-        )
-            .into_response()
+        (status, Json(json!({ "ok": true, "entry": entry, "item": item }))).into_response()
     } else {
         Redirect::to("/?view=stream").into_response()
     }
@@ -1240,9 +1236,15 @@ async fn api_stream_post_v2(
             .to_owned();
         let author = req.author.unwrap_or_else(|| "host".to_owned());
         let reply_to = req.reply_to;
-        let app_id = ar.get("app_id").and_then(Value::as_str).map(str::to_owned);
+        let app_id = ar
+            .get("app_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let result_kind = Some(rk.to_owned());
-        let outcome = ar.get("outcome").and_then(Value::as_str).map(str::to_owned);
+        let outcome = ar
+            .get("outcome")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let app_result = Some(Value::Object(enriched));
         return match state
             .default_home
@@ -1286,11 +1288,9 @@ async fn api_stream_post_v2(
         })
         .await
     {
-        Ok(item) => (
-            StatusCode::CREATED,
-            Json(json!({ "ok": true, "item": item })),
-        )
-            .into_response(),
+        Ok(item) => {
+            (StatusCode::CREATED, Json(json!({ "ok": true, "item": item }))).into_response()
+        }
         Err(err) => persistence_error_response(&err).into_response(),
     }
 }
@@ -1568,6 +1568,7 @@ async fn api_home_sidebar(Query(query): Query<ViewerQuery>) -> impl IntoResponse
         })),
     )
 }
+
 
 pub(super) fn router() -> Router<AppState> {
     Router::new()

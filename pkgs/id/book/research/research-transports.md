@@ -20,12 +20,12 @@ The world session is defined once. `crates/id-worlds/src/world_session/mod.rs` d
 
 The shell contract (`contract/shell-contract.v1.json`, version 1, revision 17, frames up to 1 MiB) declares three transports:
 
-| Carrier        | Where                                                      | Framing                                                                                    | Session                  | Status                                                |
-| -------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------ | ----------------------------------------------------- |
-| iroh QUIC      | ALPN `/id-world/1` (`crates/id-worlds/src/world_net.rs`)   | u32 big-endian length prefix                                                               | one bidirectional stream | shipped server and client (`id world join`)           |
-| WebSocket      | `/ws/world` (`crates/id-web/src/world_ws.rs`)              | one JSON frame per text message; binary messages for negotiated MessagePack screen patches | one connection           | shipped server; browser client in `web/src/world.ts`  |
-| SSH exec       | command `id-world/1` (`crates/id-worlds/src/world_ssh.rs`) | u32 big-endian length prefix                                                               | one SSH channel          | shipped server and client (`id world join --via ssh`) |
-| HTTPS fallback | `POST /id/session/{id}`, `GET /id/session/{id}/stream`     | length-prefixed binary batch up; JSON `{"frames":[…]}` down                                | **none held**            | partial (below); not in the contract's transport list |
+| Carrier | Where | Framing | Session | Status |
+| --- | --- | --- | --- | --- |
+| iroh QUIC | ALPN `/id-world/1` (`crates/id-worlds/src/world_net.rs`) | u32 big-endian length prefix | one bidirectional stream | shipped server and client (`id world join`) |
+| WebSocket | `/ws/world` (`crates/id-web/src/world_ws.rs`) | one JSON frame per text message; binary messages for negotiated MessagePack screen patches | one connection | shipped server; browser client in `web/src/world.ts` |
+| SSH exec | command `id-world/1` (`crates/id-worlds/src/world_ssh.rs`) | u32 big-endian length prefix | one SSH channel | shipped server and client (`id world join --via ssh`) |
+| HTTPS fallback | `POST /id/session/{id}`, `GET /id/session/{id}/stream` | length-prefixed binary batch up; JSON `{"frames":[…]}` down | **none held** | partial (below); not in the contract's transport list |
 
 The CLI's world client knows only iroh and SSH (`WorldVia` in `crates/id-cli/src/cli/world.rs`). There is no stdio carrier.
 
@@ -75,19 +75,19 @@ Absent. No GraphQL server or client crate appears in any `Cargo.toml` or `packag
 
 ### The long tail
 
-| Transport                             | State at `222aabceb2`                                                  | Where                                                                               |
-| ------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| iroh relays                           | shipped; n0 public relays by default                                   | `crates/id-core/src/connectivity.rs`; chained relay ALPN `/id-chained-relay/1`      |
-| SSH                                   | shipped server and client                                              | `world_ssh.rs`, `world_ssh/client.rs`                                               |
-| Telnet                                | shipped server                                                         | `world_telnet.rs`, wired in `crates/id-cli/src/commands/serve/protocols.rs`         |
-| Gopher, Gemini, semantic HTML         | shipped servers; Gemini client used only in tests                      | `crates/id-platform-gopher`, `crates/id-platform-gemini`, `crates/id-platform-html` |
-| SMTP                                  | shipped client to a loopback relay                                     | `crates/id-directory/src/directory_mail.rs`                                         |
-| ATProto                               | shipped read-only HTTP ingest; the caller supplies any firehose socket | `crates/id-import-atproto`                                                          |
-| MQTT                                  | proof of concept against an in-memory broker                           | `src/device_bridge.rs`                                                              |
-| MCP                                   | translator and policy library; no server, no transport                 | `crates/id-caps/src/mcp_bridge.rs`; `book/reference/mcp.md`                         |
-| IRC, Zulip, Slack, Discord            | demo HTTP routes and a trait; no wire client                           | `crates/id-worlds/src/multi_transport.rs`                                           |
-| Sneakernet bundles                    | HTTP pack and import routes                                            | `multi_transport.rs` policy                                                         |
-| Tor, Noise, Veilid, ActivityPub, NATS | not in code                                                            | `doc/2026-11-24T01-04-53Z_design_multi-transport-reach/`                            |
+| Transport | State at `222aabceb2` | Where |
+| --- | --- | --- |
+| iroh relays | shipped; n0 public relays by default | `crates/id-core/src/connectivity.rs`; chained relay ALPN `/id-chained-relay/1` |
+| SSH | shipped server and client | `world_ssh.rs`, `world_ssh/client.rs` |
+| Telnet | shipped server | `world_telnet.rs`, wired in `crates/id-cli/src/commands/serve/protocols.rs` |
+| Gopher, Gemini, semantic HTML | shipped servers; Gemini client used only in tests | `crates/id-platform-gopher`, `crates/id-platform-gemini`, `crates/id-platform-html` |
+| SMTP | shipped client to a loopback relay | `crates/id-directory/src/directory_mail.rs` |
+| ATProto | shipped read-only HTTP ingest; the caller supplies any firehose socket | `crates/id-import-atproto` |
+| MQTT | proof of concept against an in-memory broker | `src/device_bridge.rs` |
+| MCP | translator and policy library; no server, no transport | `crates/id-caps/src/mcp_bridge.rs`; `book/reference/mcp.md` |
+| IRC, Zulip, Slack, Discord | demo HTTP routes and a trait; no wire client | `crates/id-worlds/src/multi_transport.rs` |
+| Sneakernet bundles | HTTP pack and import routes | `multi_transport.rs` policy |
+| Tor, Noise, Veilid, ActivityPub, NATS | not in code | `doc/2026-11-24T01-04-53Z_design_multi-transport-reach/` |
 
 The production `id serve` router registers these iroh ALPNs: `/iroh-meta/3`, iroh-blobs, iroh-gossip, iroh-docs, `/id-range-sync/1`, `/id-world/1`, `/id-world-replication/1`, `/id-envelope/1`, `/id-artifact-push/1`, `/id-artifact-pull/1`, `/id-ssh-tunnel/1`, `/id-program-registry/1` and `/id-chained-relay/1` (`crates/id-cli/src/commands/serve.rs`). `/id-sync/1` has a client dial in `crates/id-sync/src/log_sync.rs` but its accept side is registered only in that file's tests.
 
@@ -122,21 +122,25 @@ Three outside anchors set the scale:
 
 Two facts about the carriers matter as well. iroh starts every connection through a relay and moves to a direct path after hole punching, which its documentation says works in roughly nine of ten network configurations, falling back to the relay otherwise ([iroh, "Holepunching"](https://docs.iroh.computer/concepts/holepunching)); a relayed path adds the relay's round trip. Server-sent events reconnect on their own and send `Last-Event-ID`, and the HTML standard suggests a comment line about every 15 seconds so idle proxies keep the stream open ([WHATWG HTML §9.2](https://html.spec.whatwg.org/multipage/server-sent-events.html)).
 
-| Class                           | ID carriers                                       | Added latency per server-to-client frame (model)                          | Fits                                                                         | Does not fit                    |
-| ------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------- |
-| In-process                      | tests, benches, embedded hosts                    | microseconds (measured)                                                   | everything                                                                   | —                               |
-| Persistent bidirectional stream | iroh direct, WebSocket, SSH exec                  | one network transit                                                       | real-time play within the 100 ms anchor on a near network; everything slower | nothing, if the network is near |
-| Relayed stream                  | iroh via relay, any stream through a proxy        | one transit plus the relay detour                                         | the same, with a tighter real-time margin                                    | twitch play across continents   |
-| HTTP push (SSE down, POST up)   | the #5811 fallback, once its session is held      | one transit down; a request per client frame up                           | turn-based play, chat, dashboards, agents that act every second or slower    | fast continuous input           |
-| Long-poll                       | declared, not built                               | average about one transit, worst case above three; headers on every frame | turn-based play and notifications                                            | real-time play                  |
-| Plain polling                   | an agent re-POSTing on a timer                    | half the poll interval on average                                         | slow turn-based play                                                         | anything interactive            |
-| Store-and-forward               | email, MQTT through an offline broker, sneakernet | minutes to days                                                           | asynchronous play, mail-style games, delivery of invites and results         | any live session                |
+| Class | ID carriers | Added latency per server-to-client frame (model) | Fits | Does not fit |
+| --- | --- | --- | --- | --- |
+| In-process | tests, benches, embedded hosts | microseconds (measured) | everything | — |
+| Persistent bidirectional stream | iroh direct, WebSocket, SSH exec | one network transit | real-time play within the 100 ms anchor on a near network; everything slower | nothing, if the network is near |
+| Relayed stream | iroh via relay, any stream through a proxy | one transit plus the relay detour | the same, with a tighter real-time margin | twitch play across continents |
+| HTTP push (SSE down, POST up) | the #5811 fallback, once its session is held | one transit down; a request per client frame up | turn-based play, chat, dashboards, agents that act every second or slower | fast continuous input |
+| Long-poll | declared, not built | average about one transit, worst case above three; headers on every frame | turn-based play and notifications | real-time play |
+| Plain polling | an agent re-POSTing on a timer | half the poll interval on average | slow turn-based play | anything interactive |
+| Store-and-forward | email, MQTT through an offline broker, sneakernet | minutes to days | asynchronous play, mail-style games, delivery of invites and results | any live session |
 
 Proposed guidance for app authors, once measured: a world that needs direct manipulation (pointer drags, real-time movement) should declare that it needs a persistent stream; a world that is turn-based should declare that it tolerates HTTP push or long-poll; a world that works by mail should say so and accept the store-and-forward class. The declaration belongs in the capability-requirement language Track D designs, so a client can know before joining whether its transport is good enough.
 
 **Measurement plan.** Add transport adapters to the `world_bench` harness for iroh (loopback direct, and through a local relay), WebSocket and SSH exec, then record join latency and per-frame round trip at the existing S1 scale. Repeat over a real network path between two machines. Record the cells in `benches/baseline.jsonl` so `unsupported` turns into numbers, and only then write the budgets above into platform guidance as fact.
 
 _Update (2026-12-02, [#18726](https://github.com/developing-today/code/issues/18726)): the first adapter has landed. The `session_roundtrip` workload in `world_bench` serves the real WebSocket bridge on a loopback port and measures chat-frame round trips (join→snapshot printed as its own line), so the `websocket` cell for that workload is `measured` in web-feature builds. The iroh and SSH-exec adapters and the two-machine run remain open on [#18619](https://github.com/developing-today/code/issues/18619); the snapshot findings above are unchanged._
+
+_Update (2026-12-03, [#18619](https://github.com/developing-today/code/issues/18619)): the iroh adapter has landed. `session_roundtrip` now also serves the same hub over the real `/id-world/1` protocol on a loopback iroh endpoint with relays off, joins with a guest capability and measures chat-frame round trips, so its `iroh` cell is `measured` in every build. A first smoke run (`--quick`, 60 round trips, GitHub-hosted runner, not a reference-class machine) gave a 497 µs median round trip and a 765 µs join. That is a loopback smoke figure, not an S1 baseline. Relayed iroh, the SSH-exec adapter and the two-machine run remain open on #18619._
+
+_Update (2026-12-03, [#18619](https://github.com/developing-today/code/issues/18619)): the SSH-exec adapter has landed. `session_roundtrip` now also serves the same hub with the world SSH server on a loopback port, opens a frame session over an exec channel, joins with a guest capability and measures chat-frame round trips. Its `ssh-exec` cell is `measured` in `ssh`-feature builds. A first smoke run (`--quick --features ssh`, 60 round trips each, GitHub-hosted runner, not a reference-class machine) gave a 528 µs median round trip and a 139 µs join over SSH exec. In the same run, iroh gave 576 µs and a 736 µs join. These are loopback smoke figures, not S1 baselines. Relayed iroh and the two-machine run remain open on #18619._
 
 ## Reflection: what a routine user would want next
 
@@ -149,17 +153,17 @@ _Update (2026-12-02, [#18726](https://github.com/developing-today/code/issues/18
 
 Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0458 to IDEA-0467; IDEA-0454 (this audit) is updated to point here.
 
-| ID        | Idea                                                                                                                                                                                                                                              |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| IDEA-0458 | Hold world sessions on the server, keyed by session ID with a last-seen sequence, so frames can enter and leave by different carriers and a dropped connection resumes.                                                                           |
-| IDEA-0459 | A JSON-bodied HTTP door for world sessions: POST frames as JSON, receive by SSE with `Last-Event-ID` resume and 15-second keepalive comments, built on the held session.                                                                          |
-| IDEA-0460 | Implement the declared long-poll mode on the held session with a 30-second request timeout.                                                                                                                                                       |
-| IDEA-0461 | Publish an OpenAPI description of the world HTTP routes, generated from the code, beside the shell contract.                                                                                                                                      |
-| IDEA-0462 | Server keepalive pings on `/ws/world` so idle agents and proxies do not drop the session before the idle timeout.                                                                                                                                 |
-| IDEA-0463 | Add the HTTPS carrier to the shell contract's transport list once it holds sessions, and test it against the recorded shell transcripts.                                                                                                          |
-| IDEA-0464 | Run the Telnet, Gopher, Gemini and semantic-HTML listeners as world-session carriers, or declare in the world's capability statement that those platforms are not the same world.                                                                 |
-| IDEA-0465 | Apply the carrier security tier to world joins, so a world can require a minimum tier or allow only read-only access below one.                                                                                                                   |
-| IDEA-0466 | Transport adapters for the `world_bench` harness (iroh direct and relayed, WebSocket, SSH exec) and measured per-carrier baselines.                                                                                                               |
+| ID | Idea |
+| --- | --- |
+| IDEA-0458 | Hold world sessions on the server, keyed by session ID with a last-seen sequence, so frames can enter and leave by different carriers and a dropped connection resumes. |
+| IDEA-0459 | A JSON-bodied HTTP door for world sessions: POST frames as JSON, receive by SSE with `Last-Event-ID` resume and 15-second keepalive comments, built on the held session. |
+| IDEA-0460 | Implement the declared long-poll mode on the held session with a 30-second request timeout. |
+| IDEA-0461 | Publish an OpenAPI description of the world HTTP routes, generated from the code, beside the shell contract. |
+| IDEA-0462 | Server keepalive pings on `/ws/world` so idle agents and proxies do not drop the session before the idle timeout. |
+| IDEA-0463 | Add the HTTPS carrier to the shell contract's transport list once it holds sessions, and test it against the recorded shell transcripts. |
+| IDEA-0464 | Run the Telnet, Gopher, Gemini and semantic-HTML listeners as world-session carriers, or declare in the world's capability statement that those platforms are not the same world. |
+| IDEA-0465 | Apply the carrier security tier to world joins, so a world can require a minimum tier or allow only read-only access below one. |
+| IDEA-0466 | Transport adapters for the `world_bench` harness (iroh direct and relayed, WebSocket, SSH exec) and measured per-carrier baselines. |
 | IDEA-0467 | A GraphQL read surface over records, documents and graph queries, with subscriptions carried as `graphql-transport-ws` on the held session, filtered by the querier's capability; evaluate against Track C's query-language work before building. |
 
 ## Candidate issues

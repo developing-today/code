@@ -28,6 +28,35 @@
 //! - `session_fanout` — one committed chat event delivered to K session
 //!   subscribers through the actor's broadcast channel: spawn a world,
 //!   subscribe K receivers, publish, drain all K.
+//! - `journal_replay_long` — cliff 3 of the six-cliff programme (#18847):
+//!   journal validation and replay at long history. The fixture journal
+//!   (header + issuance + N committed input events) is built ahead of the
+//!   timed phases; restore and replay are timed separately, restore is
+//!   also timed over 1% / 10% journal prefixes (the tail-length axis a
+//!   checkpoint cadence decides), and one `profile journal_replay_long`
+//!   line records the phases, the counting-guest total, and the replay
+//!   digest oracle (`hash_equal`). Sizes are parameterizable via
+//!   `ID_BENCH_REPLAY_ENTRIES` (default 1,000,000; `--quick` runs 2,000).
+//! - `hot_world_sustained` — cliff 1 of the six-cliff programme (#18847):
+//!   one hot world with N subscribed members under a sustained chat
+//!   input stream at a stated rate for a stated duration. Inputs rotate
+//!   across several sender participants so the per-participant chat
+//!   abuse cap (50 messages / 10 s window) never refuses the stream —
+//!   the sender count is recorded in the profile line, because a run
+//!   that silently eats refusals measures the abuse evaluator, not the
+//!   fan-out curve. Pacing is enforced by the target: the loadgen
+//!   core's scheduler is closed-loop in this step (open-loop pacing is
+//!   its later step), so the target sleeps to the next input slot
+//!   before each send and the measured latency starts after the sleep.
+//!   Prints one `profile hot_world_sustained ...` line: per-input
+//!   fan-out percentiles (send → delivered to every member), the
+//!   world's journal-append histogram on the batched path, requested
+//!   vs attained inputs, and `hash_equal` — every member's received
+//!   event stream (FNV-1a over sequence, participant, and kind)
+//!   identical to the acknowledged stream's hash. Sizes are
+//!   parameterizable via `ID_BENCH_HWS_MEMBERS`, `ID_BENCH_HWS_SENDERS`,
+//!   `ID_BENCH_HWS_INPUTS_PER_SECOND`, and `ID_BENCH_HWS_DURATION_SECS`;
+//!   `--quick` runs 4 members for 1 s.
 //! - `many_worlds` — 1,000 durable idle worlds plus 100 leased worlds at
 //!   20 counter inputs/s each; report command latency percentiles and verify
 //!   recent checkpoints plus records/sequence across idle eviction and reopen.
@@ -151,8 +180,14 @@
 //! transport adapter lands with the `session_roundtrip` workload
 //! (#18726, slice of #18619): it serves the real WebSocket bridge on a
 //! loopback port and measures chat round trips, so its `websocket`
-//! cell is `measured` in web-feature builds; the iroh and ssh-exec
-//! adapters remain #18619's open work. The legacy
+//! cell is `measured` in web-feature builds. Its `iroh` cell is
+//! `measured` in every build: the same hub is served over the real
+//! `/id-world/1` protocol on a loopback iroh endpoint with relays
+//! disabled (#18619). Its `ssh-exec` cell is `measured` in
+//! ssh-feature builds: the same hub is served by the world SSH server
+//! on a loopback port and dialled over an exec channel carrying the
+//! same frames (#18619). Relayed iroh remains #18619's open work. The
+//! legacy
 //! `bench` lines remain the compatibility view; the JSONL bundle is the
 //! source of truth for matrix consumers (#5897's comparator keys on the
 //! full matrix identity). The two async workloads (`many_worlds`,
@@ -198,11 +233,6 @@ mod stress_output;
 // Scale-program stress workloads (split from this file, #13057).
 #[path = "world_bench/stress.rs"]
 mod stress;
-
-// The results.jsonl writer (split from this file, #1411).
-#[path = "world_bench/matrix_jsonl.rs"]
-mod matrix_jsonl;
-use matrix_jsonl::write_results_jsonl;
 
 /// The fixed seed of every bench run on the core: a bench run must
 /// be replayable from its spec (#5891, determinism before realism).
@@ -1616,14 +1646,19 @@ fn record_matrix_cells(name: &str, unit: &str, samples: &[f64], cells: &mut Vec<
 
 /// The `session_roundtrip` workload's matrix cells (#18726, slice of
 /// #18619): the workload is defined over a real transport, so the
-/// `websocket` cell carries the measured samples and the other
-/// interfaces stay unsupported with named reasons — `in_process` is
-/// what the four loadgen workloads already measure, and the iroh /
-/// ssh-exec adapters are #18619's remaining work. Without the `web`
-/// feature the bench cannot serve the bridge, so the websocket cell
-/// degrades to unsupported with that reason instead of failing the
-/// build (the bench target declares no required-features).
-fn record_roundtrip_cells(samples: Option<Vec<f64>>, cells: &mut Vec<MatrixCell>) {
+/// `iroh` and `websocket` cells carry the measured samples and the
+/// other interfaces stay unsupported with named reasons — `in_process`
+/// is what the four loadgen workloads already measure. The
+/// `ssh-exec` cell is measured too in ssh-feature builds. Without the
+/// `web` (or `ssh`) feature the bench cannot serve that carrier, so its
+/// cell degrades to unsupported with that reason instead of failing
+/// the build (the bench target declares no required-features).
+fn record_roundtrip_cells(
+    iroh_samples: Vec<f64>,
+    ws_samples: Option<Vec<f64>>,
+    ssh_samples: Option<Vec<f64>>,
+    cells: &mut Vec<MatrixCell>,
+) {
     let unsupported = |interface: &str, reason: String| MatrixCell {
         workload_id: "session_roundtrip".to_owned(),
         interface_id: interface.to_owned(),
@@ -1638,13 +1673,15 @@ fn record_roundtrip_cells(samples: Option<Vec<f64>>, cells: &mut Vec<MatrixCell>
          surface is measured by the loadgen workloads"
             .to_owned(),
     ));
-    cells.push(unsupported(
-        "iroh",
-        "no iroh transport adapter in the world_bench harness yet; \
-         tracked on #18619"
-            .to_owned(),
-    ));
-    match samples {
+    cells.push(MatrixCell {
+        workload_id: "session_roundtrip".to_owned(),
+        interface_id: "iroh".to_owned(),
+        status: "measured",
+        reason: None,
+        unit: Some("us_per_roundtrip".to_owned()),
+        samples: iroh_samples,
+    });
+    match ws_samples {
         Some(samples) => cells.push(MatrixCell {
             workload_id: "session_roundtrip".to_owned(),
             interface_id: "websocket".to_owned(),
@@ -1660,12 +1697,252 @@ fn record_roundtrip_cells(samples: Option<Vec<f64>>, cells: &mut Vec<MatrixCell>
                 .to_owned(),
         )),
     }
-    cells.push(unsupported(
-        "ssh-exec",
-        "no ssh-exec transport adapter in the world_bench harness yet; \
-         tracked on #18619"
-            .to_owned(),
-    ));
+    match ssh_samples {
+        Some(samples) => cells.push(MatrixCell {
+            workload_id: "session_roundtrip".to_owned(),
+            interface_id: "ssh-exec".to_owned(),
+            status: "measured",
+            reason: None,
+            unit: Some("us_per_roundtrip".to_owned()),
+            samples,
+        }),
+        None => cells.push(unsupported(
+            "ssh-exec",
+            "world_bench built without the ssh feature: the ssh-exec \
+             transport adapter needs the world SSH server (run with \
+             --features ssh)"
+                .to_owned(),
+        )),
+    }
+}
+
+/// The iroh transport adapter for `session_roundtrip` (#18619): serve
+/// the same hub shape as the WebSocket adapter (the bench's durable
+/// opener, default world `lobby`) over the real `/id-world/1` protocol
+/// on a loopback iroh endpoint with relays disabled, then dial it from
+/// a second endpoint by its direct socket addresses. Per rep the
+/// client opens a session, joins with a guest capability the world
+/// issued, and per round sends one chat frame and waits for that
+/// chat's own event frame. The sample is the full carrier round trip:
+/// QUIC stream out, session driver, world journal + broadcast, QUIC
+/// stream back. Join→snapshot latency is printed as a bench line.
+/// Relayed iroh (through a local relay) is not measured here.
+async fn bench_session_roundtrip_iroh(root: &Path, rounds: u64, reps: usize) -> Result<Vec<f64>> {
+    use id::world::WorldScopes;
+    use id::world_net::{WORLD_ALPN, WorldClient, WorldProtocol};
+    use iroh::endpoint::{RelayMode, presets};
+    use iroh::protocol::Router;
+    use iroh::{Endpoint, EndpointAddr, TransportAddr};
+
+    async fn loopback_endpoint() -> Result<Endpoint> {
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .context("bind a loopback iroh endpoint")
+    }
+
+    /// Read frames until one of `kind` arrives whose text contains
+    /// `needle`; view frames and other classes interleave.
+    async fn await_frame(client: &mut WorldClient, kind: &str, needle: &str) -> Result<()> {
+        loop {
+            let frame = client
+                .recv_json()
+                .await?
+                .context("iroh session closed before the awaited frame")?;
+            if frame.get("type").and_then(serde_json::Value::as_str) == Some(kind)
+                && frame.to_string().contains(needle)
+            {
+                return Ok(());
+            }
+        }
+    }
+
+    let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+    let opener = Arc::new(DurableBenchOpener {
+        root: root.to_owned(),
+        limits: WorldLimits::default(),
+        runtime: RuntimeLimits::default(),
+        blobs,
+        counter_hash: module_hash(COUNTER_WASM),
+    });
+    let hub = WorldHub::new(
+        opener,
+        Some("bench-roundtrip".to_owned()),
+        "lobby",
+        HubLimits::default(),
+    );
+    let lobby = hub.open_default().await?;
+
+    let host = loopback_endpoint().await?;
+    let router = Router::builder(host.clone())
+        .accept(WORLD_ALPN, WorldProtocol::new(hub))
+        .spawn();
+    let addr = EndpointAddr::from_parts(
+        host.id(),
+        host.bound_sockets().iter().map(|socket| {
+            let ip = if socket.ip().is_unspecified() {
+                std::net::Ipv4Addr::LOCALHOST.into()
+            } else {
+                socket.ip()
+            };
+            TransportAddr::Ip(std::net::SocketAddr::new(ip, socket.port()))
+        }),
+    );
+    let client_endpoint = loopback_endpoint().await?;
+
+    let mut samples = Vec::new();
+    for rep in 0..reps {
+        let (_, capability) = lobby
+            .world()
+            .issue(format!("bench-roundtrip-{rep}"), WorldScopes::GUEST)
+            .await
+            .context("issue a guest capability")?;
+        let mut client = WorldClient::connect(&client_endpoint, addr.clone()).await?;
+        let join_start = Instant::now();
+        client
+            .send_json(&serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+                "after": null,
+            }))
+            .await?;
+        await_frame(&mut client, "snapshot", "").await?;
+        if rep == 0 {
+            println!(
+                "bench session_roundtrip_join_iroh unit=us_per_join median={:.3}",
+                join_start.elapsed().as_micros() as f64
+            );
+        }
+        for round in 0..rounds {
+            let text = format!("roundtrip rep {rep} round {round}");
+            let start = Instant::now();
+            client
+                .send_json(&serde_json::json!({"type": "chat", "text": text}))
+                .await?;
+            await_frame(&mut client, "event", &text).await?;
+            samples.push(start.elapsed().as_micros() as f64);
+        }
+    }
+    client_endpoint.close().await;
+    router.shutdown().await?;
+    host.close().await;
+    Ok(samples)
+}
+
+/// The ssh-exec transport adapter for `session_roundtrip` (#18619):
+/// serve the same hub shape as the other adapters (the bench's durable
+/// opener, default world `lobby`) with the real world SSH server on an
+/// ephemeral loopback port, then open a frame session over an SSH exec
+/// channel with `connect_frames`, trusting the host key by its
+/// fingerprint. Per rep the client opens a fresh SSH connection, joins
+/// with a guest capability the world issued, and per round sends one
+/// chat frame and waits for that chat's own event frame. The sample is
+/// the full carrier round trip: SSH channel data out, session driver,
+/// world journal + broadcast, SSH channel data back. Join→snapshot
+/// latency is printed as a bench line, not a cell.
+#[cfg(feature = "ssh")]
+async fn bench_session_roundtrip_ssh(root: &Path, rounds: u64, reps: usize) -> Result<Vec<f64>> {
+    use id::frames::{read_frame_from, write_frame_to};
+    use id::world_ssh::{
+        HostKeyCheck, SshTarget, connect_frames, host_key_fingerprint, load_or_create_host_key,
+    };
+
+    /// Read frames until one of `kind` arrives whose text contains
+    /// `needle`; view frames and other classes interleave, and frames
+    /// that are not JSON (binary view payloads) are skipped.
+    async fn await_frame<R: tokio::io::AsyncRead + Unpin>(
+        recv: &mut R,
+        kind: &str,
+        needle: &str,
+    ) -> Result<()> {
+        loop {
+            let body = read_frame_from(recv)
+                .await?
+                .context("ssh exec session closed before the awaited frame")?;
+            let Ok(frame) = serde_json::from_slice::<serde_json::Value>(&body) else {
+                continue;
+            };
+            if frame.get("type").and_then(serde_json::Value::as_str) == Some(kind)
+                && frame.to_string().contains(needle)
+            {
+                return Ok(());
+            }
+        }
+    }
+
+    std::fs::create_dir_all(root)?;
+    let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+    let opener = Arc::new(DurableBenchOpener {
+        root: root.to_owned(),
+        limits: WorldLimits::default(),
+        runtime: RuntimeLimits::default(),
+        blobs: blobs.clone(),
+        counter_hash: module_hash(COUNTER_WASM),
+    });
+    let hub = WorldHub::new(
+        opener,
+        Some("bench-roundtrip".to_owned()),
+        "lobby",
+        HubLimits::default(),
+    );
+    let lobby = hub.open_default().await?;
+
+    let key_path = root.join("ssh_host_key");
+    let host_key = load_or_create_host_key(
+        key_path
+            .to_str()
+            .context("the bench directory is not valid UTF-8")?,
+    )
+    .await?;
+    let fingerprint = host_key_fingerprint(&host_key);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let server = tokio::spawn(id::world_ssh::serve(listener, hub, host_key, blobs));
+    let target = SshTarget {
+        user: "id".to_owned(),
+        host: "127.0.0.1".to_owned(),
+        port,
+    };
+
+    let mut samples = Vec::new();
+    for rep in 0..reps {
+        let (_, capability) = lobby
+            .world()
+            .issue(format!("bench-roundtrip-ssh-{rep}"), WorldScopes::GUEST)
+            .await
+            .context("issue a guest capability")?;
+        let (connection, stream) =
+            connect_frames(&target, HostKeyCheck::Fingerprint(fingerprint.clone())).await?;
+        let (mut recv, mut send) = tokio::io::split(stream);
+        let join_start = Instant::now();
+        let join = serde_json::json!({
+            "type": "join",
+            "capability": capability.expose(),
+            "after": null,
+        });
+        write_frame_to(&mut send, join.to_string().as_bytes()).await?;
+        await_frame(&mut recv, "snapshot", "").await?;
+        if rep == 0 {
+            println!(
+                "bench session_roundtrip_join_ssh unit=us_per_join median={:.3}",
+                join_start.elapsed().as_micros() as f64
+            );
+        }
+        for round in 0..rounds {
+            let text = format!("roundtrip rep {rep} round {round}");
+            let chat = serde_json::json!({"type": "chat", "text": text});
+            let start = Instant::now();
+            write_frame_to(&mut send, chat.to_string().as_bytes()).await?;
+            await_frame(&mut recv, "event", &text).await?;
+            samples.push(start.elapsed().as_micros() as f64);
+        }
+        drop(send);
+        drop(recv);
+        drop(connection);
+    }
+    server.abort();
+    Ok(samples)
 }
 
 /// The WebSocket transport adapter for `session_roundtrip` (#18726):
@@ -1767,463 +2044,147 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
     Ok(samples)
 }
 
-/// The `journal_append_fsync` workload on the loadgen core (#5891
-/// step 1): one actor, a single-family journal-append mix, the
-/// `InProcess` surface as direct `FileJournal` calls.
-struct AppendTarget {
-    dir: PathBuf,
-    rep: usize,
-}
-
-struct AppendSession {
-    journal: FileJournal,
-    seq: u64,
-}
-
-impl loadgen::Target<AppendSession> for AppendTarget {
-    fn connect(
-        &mut self,
-        _seed: u64,
-        _actor: &loadgen::Actor,
-    ) -> Result<AppendSession, loadgen::OpError> {
-        let path = self.dir.join(format!("append-{}.jsonl", self.rep));
-        self.rep += 1;
-        let (journal, _) = FileJournal::open(&path, "bench-append")
-            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        Ok(AppendSession { journal, seq: 0 })
-    }
-
-    fn execute(
-        &mut self,
-        session: &mut AppendSession,
-        op: loadgen::OpKind,
-        _payload: &[u8],
-    ) -> Result<Duration, loadgen::OpError> {
-        match op {
-            loadgen::OpKind::JournalAppend => {
-                session.seq += 1;
-                let start = Instant::now();
-                session
-                    .journal
-                    .append(&JournalEntry::Committed {
-                        event: chat_event(session.seq, "benchmark chat payload"),
-                    })
-                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-                Ok(start.elapsed())
-            }
-            other => Err(loadgen::OpError::Unsupported(other)),
+fn json_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if (ch as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", ch as u32)),
+            ch => out.push(ch),
         }
     }
-
-    fn disconnect(&mut self, session: AppendSession) -> Result<(), loadgen::OpError> {
-        black_box(session.journal);
-        Ok(())
-    }
+    out
 }
 
-fn bench_journal_append(dir: &PathBuf, entries: u64, reps: usize) -> Result<Vec<f64>> {
-    let mut target = AppendTarget {
-        dir: dir.clone(),
-        rep: 0,
+/// Days-from-civil algorithm (Howard Hinnant) — the inverse: convert
+/// Unix epoch seconds to an ISO-8601 UTC timestamp without a date
+/// crate, so the manifest's `started_at_utc` is human-readable.
+fn iso8601_utc(epoch_secs: u64) -> String {
+    let days = (epoch_secs / 86_400) as i64;
+    let secs = epoch_secs % 86_400;
+    let (hour, minute, second) = (secs / 3600, (secs % 3600) / 60, secs % 60);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+/// Write the #5896 `results.jsonl` bundle: a run-manifest record
+/// followed by one record per planned matrix cell. The comparison
+/// identity of a measured metric is (machine_class, workload_id,
+/// interface_id, configuration_id, metric, statistic) — consumers
+/// must not compare across machine classes, configurations, units,
+/// or workload/interface IDs.
+fn write_results_jsonl(cells: &[MatrixCell], quick: bool) -> Result<()> {
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let run_id = format!("{}-{}", started, std::process::id());
+    // The canonical machine classes are #5894's: `fleet-laptop` (the
+    // reference class of BASELINES.md) and `ci-runner` (relative-only
+    // series). The workflow sets ci-runner explicitly; a bare local
+    // run is on the reference machine by fleet convention.
+    let machine_class =
+        std::env::var("ID_BENCH_MACHINE_CLASS").unwrap_or_else(|_| "fleet-laptop".to_owned());
+    let git_sha = std::env::var("ID_BENCH_GIT_SHA")
+        .or_else(|_| std::env::var("GITHUB_SHA"))
+        .unwrap_or_else(|_| "unknown".to_owned());
+    let toolchain = std::env::var("ID_BENCH_TOOLCHAIN").unwrap_or_else(|_| "unknown".to_owned());
+    let build_profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
     };
-    let mut samples = Vec::new();
-    for _ in 0..reps {
-        let summary = loadgen::run(
-            &mut target,
-            &loadgen::RunSpec {
-                seed: BENCH_SEED,
-                workload: loadgen::Workload {
-                    name: "journal_append_fsync".to_owned(),
-                    mix: loadgen::MixTable::single(loadgen::OpKind::JournalAppend),
-                    ops_per_actor: entries,
-                    warm_up_ops: 0,
-                    payload_bytes: 0,
-                },
-                profile: loadgen::Profile::honest("bench"),
-                scale: "S0".to_owned(),
-                surface: loadgen::Surface::InProcess,
-                actors: 1,
-            },
-        )
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let stats = summary.stats(loadgen::OpKind::JournalAppend);
-        samples.push(stats.total().as_secs_f64() * 1e6 / entries as f64);
-    }
-    Ok(samples)
-}
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let scale = if quick { "smoke" } else { "S1" };
 
-/// The `checkpoint_compaction` workload on the loadgen core: the
-/// journal fill is session setup (untimed, as before); the measured
-/// operation is the single compaction.
-struct CompactTarget {
-    dir: PathBuf,
-    entries: u64,
-    rep: usize,
-}
-
-struct CompactSession {
-    journal: FileJournal,
-    compacted: Vec<JournalEntry>,
-}
-
-impl loadgen::Target<CompactSession> for CompactTarget {
-    fn connect(
-        &mut self,
-        _seed: u64,
-        _actor: &loadgen::Actor,
-    ) -> Result<CompactSession, loadgen::OpError> {
-        let path = self.dir.join(format!("compact-{}.jsonl", self.rep));
-        self.rep += 1;
-        let (mut journal, _) = FileJournal::open(&path, "bench-compact")
-            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        for seq in 1..=self.entries {
-            journal
-                .append(&JournalEntry::Committed {
-                    event: chat_event(seq, "benchmark chat payload"),
-                })
-                .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+    let mut out = String::new();
+    out.push_str(&format!(
+        "{{\"type\":\"manifest\",\"schema_version\":1,\"run_id\":\"{}\",\"git_sha\":\"{}\",\"started_at_utc\":\"{}\",\"machine_class\":\"{}\",\"os\":\"{}\",\"arch\":\"{}\",\"cpu_threads\":{},\"toolchain\":\"{}\",\"build_profile\":\"{}\",\"generator_version\":{},\"seed\":{}}}\n",
+        json_escape(&run_id),
+        json_escape(&git_sha),
+        iso8601_utc(started),
+        json_escape(&machine_class),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        threads,
+        json_escape(&toolchain),
+        build_profile,
+        loadgen::GENERATOR_VERSION,
+        BENCH_SEED,
+    ));
+    for cell in cells {
+        let mut line = format!(
+            "{{\"type\":\"cell\",\"run_id\":\"{}\",\"workload_id\":\"{}\",\"interface_id\":\"{}\",\"configuration_id\":\"{}\",\"scale\":\"{}\",\"status\":\"{}\"",
+            json_escape(&run_id),
+            json_escape(&cell.workload_id),
+            json_escape(&cell.interface_id),
+            MATRIX_CONFIGURATION,
+            scale,
+            cell.status,
+        );
+        if let Some(reason) = &cell.reason {
+            line.push_str(&format!(",\"reason\":\"{}\"", json_escape(reason)));
         }
-        // The set a real compaction writes: header + participants +
-        // checkpoint, far smaller than the journal it replaces. 64
-        // stand-in entries keep the payload honest without building
-        // a full checkpoint state here.
-        let compacted: Vec<JournalEntry> = (1..=64)
-            .map(|seq| JournalEntry::Committed {
-                event: chat_event(seq, "checkpoint stand-in payload"),
-            })
-            .collect();
-        Ok(CompactSession { journal, compacted })
-    }
-
-    fn execute(
-        &mut self,
-        session: &mut CompactSession,
-        op: loadgen::OpKind,
-        _payload: &[u8],
-    ) -> Result<Duration, loadgen::OpError> {
-        match op {
-            loadgen::OpKind::JournalCompact => {
-                let start = Instant::now();
-                session
-                    .journal
-                    .compact(&session.compacted)
-                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-                Ok(start.elapsed())
-            }
-            other => Err(loadgen::OpError::Unsupported(other)),
-        }
-    }
-
-    fn disconnect(&mut self, session: CompactSession) -> Result<(), loadgen::OpError> {
-        black_box(session.journal);
-        Ok(())
-    }
-}
-
-fn bench_compaction(dir: &PathBuf, entries: u64, reps: usize) -> Result<Vec<f64>> {
-    let mut target = CompactTarget {
-        dir: dir.clone(),
-        entries,
-        rep: 0,
-    };
-    let mut samples = Vec::new();
-    for _ in 0..reps {
-        let summary = loadgen::run(
-            &mut target,
-            &loadgen::RunSpec {
-                seed: BENCH_SEED,
-                workload: loadgen::Workload {
-                    name: "checkpoint_compaction".to_owned(),
-                    mix: loadgen::MixTable::single(loadgen::OpKind::JournalCompact),
-                    ops_per_actor: 1,
-                    warm_up_ops: 0,
-                    payload_bytes: 0,
-                },
-                profile: loadgen::Profile::honest("bench"),
-                scale: "S0".to_owned(),
-                surface: loadgen::Surface::InProcess,
-                actors: 1,
-            },
-        )
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let stats = summary.stats(loadgen::OpKind::JournalCompact);
-        samples.push(stats.total().as_secs_f64() * 1e6);
-    }
-    Ok(samples)
-}
-
-/// The `guest_replay` workload on the loadgen core: building the
-/// journal is session setup; the measured operation is one
-/// restore + replay of the whole journal (a journal read).
-struct ReplayTarget {
-    events: u64,
-}
-
-struct ReplaySession {
-    journal: Vec<JournalEntry>,
-    events: u64,
-}
-
-impl loadgen::Target<ReplaySession> for ReplayTarget {
-    fn connect(
-        &mut self,
-        _seed: u64,
-        _actor: &loadgen::Actor,
-    ) -> Result<ReplaySession, loadgen::OpError> {
-        // Build the journal once: world created, one participant
-        // issued, then N committed input events — the committed
-        // kind restore() actually puts in the replay list after a
-        // restart. (Committed chat is applied to core state
-        // directly and never replayed, which is how the slice-2
-        // baseline came to measure an empty guest pass; #1403.)
-        let mut core = WorldCore::new("bench-replay", WorldLimits::default())
-            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        let (participant, _token) = core
-            .issue_capability(
-                "bench",
-                WorldScopes::GUEST,
-                CapabilityBounds {
-                    expires_at: None,
-                    uses: None,
-                },
-            )
-            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        let mut journal: Vec<JournalEntry> = vec![JournalEntry::Created {
-            world_id: "bench-replay".to_owned(),
-            version: 1,
-        }];
-        // Rebuild the Issued entry from the minted participant via
-        // restore's own expectations: committed events only need a
-        // participant id that exists, and restore validates the
-        // header + ordering + each event kind against the
-        // participant's scopes, so the participant is issued the
-        // guest set (JOIN|CHAT|INPUT): an INPUT-less Issued entry
-        // makes restore refuse the first committed input event
-        // (#8316). Issue the capability in the restored core's
-        // place by using participant 1 events after an Issued entry
-        // we construct from the scratch participant's public fields.
-        journal.push(JournalEntry::Issued {
-            participant,
-            digest: "0".repeat(64),
-            scopes: WorldScopes::GUEST.bits(),
-            parent: None,
-            expires_at: None,
-            uses: None,
-            used: 0,
-            subject: None,
-            issued_at: None,
-        });
-        for seq in 1..=self.events {
-            journal.push(JournalEntry::Committed {
-                event: input_event(seq, "replay me"),
-            });
-        }
-        Ok(ReplaySession {
-            journal,
-            events: self.events,
-        })
-    }
-
-    fn execute(
-        &mut self,
-        session: &mut ReplaySession,
-        op: loadgen::OpKind,
-        _payload: &[u8],
-    ) -> Result<Duration, loadgen::OpError> {
-        match op {
-            loadgen::OpKind::JournalRead => {
-                let start = Instant::now();
-                let restored = WorldCore::restore(
-                    "bench-replay",
-                    WorldLimits::default(),
-                    session.journal.clone(),
-                )
-                .map_err(|e| loadgen::OpError::Failed(format!("restore: {e:#}")))?;
-                let mut guest = CountingProgram::default();
-                for event in &restored.replay {
-                    guest
-                        .update(event)
-                        .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+        line.push_str(",\"metrics\":[");
+        if cell.status == "measured" {
+            let unit = cell.unit.as_deref().unwrap_or("");
+            let samples_json = cell
+                .samples
+                .iter()
+                .map(|s| format!("{s:.3}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            for (i, (statistic, value)) in [
+                ("median", median(cell.samples.clone())),
+                (
+                    "min",
+                    cell.samples.iter().copied().fold(f64::INFINITY, f64::min),
+                ),
+            ]
+            .iter()
+            .enumerate()
+            {
+                if i > 0 {
+                    line.push(',');
                 }
-                // The guest must have seen every committed event: an
-                // empty or short replay is a harness bug (#1403
-                // shipped a baseline whose guest saw zero events),
-                // never a timing to record.
-                if guest.seen != session.events {
-                    return Err(loadgen::OpError::Failed(format!(
-                        "guest replay saw {} of {} committed events",
-                        guest.seen, session.events
-                    )));
-                }
-                let elapsed = start.elapsed();
-                black_box(guest.seen);
-                black_box(restored.replay.len());
-                Ok(elapsed)
+                line.push_str(&format!(
+                    "{{\"metric\":\"latency\",\"statistic\":\"{statistic}\",\"unit\":\"{}\",\"value\":{value:.3},\"sample_count\":{},\"samples\":[{samples_json}]}}",
+                    json_escape(unit),
+                    cell.samples.len(),
+                ));
             }
-            other => Err(loadgen::OpError::Unsupported(other)),
         }
+        line.push_str("]}\n");
+        out.push_str(&line);
     }
 
-    fn disconnect(&mut self, _session: ReplaySession) -> Result<(), loadgen::OpError> {
-        Ok(())
-    }
+    let path = std::env::var("ID_BENCH_RESULTS").unwrap_or_else(|_| "results.jsonl".to_owned());
+    std::fs::write(&path, out)
+        .with_context(|| format!("write benchmark matrix results to {path}"))?;
+    println!("matrix results={path} cells={}", cells.len());
+    Ok(())
 }
 
-fn bench_guest_replay(events: u64, reps: usize) -> Result<Vec<f64>> {
-    let mut target = ReplayTarget { events };
-    let mut samples = Vec::new();
-    for _ in 0..reps {
-        let summary = loadgen::run(
-            &mut target,
-            &loadgen::RunSpec {
-                seed: BENCH_SEED,
-                workload: loadgen::Workload {
-                    name: "guest_replay".to_owned(),
-                    mix: loadgen::MixTable::single(loadgen::OpKind::JournalRead),
-                    ops_per_actor: 1,
-                    warm_up_ops: 0,
-                    payload_bytes: 0,
-                },
-                profile: loadgen::Profile::honest("bench"),
-                scale: "S0".to_owned(),
-                surface: loadgen::Surface::InProcess,
-                actors: 1,
-            },
-        )
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let stats = summary.stats(loadgen::OpKind::JournalRead);
-        samples.push(stats.total().as_secs_f64() * 1e6 / events as f64);
-    }
-    Ok(samples)
-}
+/// Loadgen-core workloads (split from this file, #19013 S5).
+#[path = "world_bench/load_workloads.rs"]
+mod load_workloads;
 
-/// The `session_fanout` workload on the loadgen core: session setup
-/// spawns the world and subscribes every client; the measured
-/// operation is one chat round delivered to all of them (a sync
-/// round).
-struct FanoutTarget {
-    runtime: tokio::runtime::Runtime,
-    clients: usize,
-}
-
-struct FanoutSession {
-    handle: WorldHandle,
-    tokens: Vec<JoinCapability>,
-    receivers: Vec<tokio::sync::broadcast::Receiver<WorldEvent>>,
-    round: u64,
-}
-
-impl loadgen::Target<FanoutSession> for FanoutTarget {
-    fn connect(
-        &mut self,
-        _seed: u64,
-        _actor: &loadgen::Actor,
-    ) -> Result<FanoutSession, loadgen::OpError> {
-        // WorldHandle::spawn starts the world's task on the runtime,
-        // so session setup runs inside block_on, as the pre-core
-        // bench did for the whole workload.
-        let clients = self.clients;
-        self.runtime.block_on(async move {
-            let mut core = WorldCore::new("bench-fanout", WorldLimits::default())
-                .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-            // Rotate across several senders: the per-participant chat
-            // rate limit (50 messages / 10 s window) would otherwise
-            // refuse the full-size workload (100 rounds from one sender)
-            // partway through. Four senders x 25 rounds stay under the
-            // burst cap while measuring the same delivery path.
-            let mut tokens = Vec::new();
-            for sender in ["bench-0", "bench-1", "bench-2", "bench-3"] {
-                let (_participant, token) = core
-                    .issue_capability(
-                        sender,
-                        WorldScopes::JOIN.union(WorldScopes::CHAT),
-                        CapabilityBounds {
-                            expires_at: None,
-                            uses: None,
-                        },
-                    )
-                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-                tokens.push(token);
-            }
-            let handle = WorldHandle::spawn(core);
-            let receivers: Vec<_> = (0..clients).map(|_| handle.subscribe()).collect();
-            Ok(FanoutSession {
-                handle,
-                tokens,
-                receivers,
-                round: 0,
-            })
-        })
-    }
-
-    fn execute(
-        &mut self,
-        session: &mut FanoutSession,
-        op: loadgen::OpKind,
-        _payload: &[u8],
-    ) -> Result<Duration, loadgen::OpError> {
-        match op {
-            loadgen::OpKind::WorldSync => {
-                let round = session.round;
-                session.round += 1;
-                let start = Instant::now();
-                self.runtime.block_on(async {
-                    let token = session.tokens[(round as usize) % session.tokens.len()].clone();
-                    session
-                        .handle
-                        .chat(token, format!("fanout {round}"))
-                        .await
-                        .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-                    for receiver in &mut session.receivers {
-                        let event = receiver
-                            .recv()
-                            .await
-                            .map_err(|e| loadgen::OpError::Failed(format!("fanout recv: {e}")))?;
-                        black_box(event.sequence);
-                    }
-                    Ok::<(), loadgen::OpError>(())
-                })?;
-                Ok(start.elapsed())
-            }
-            other => Err(loadgen::OpError::Unsupported(other)),
-        }
-    }
-
-    fn disconnect(&mut self, _session: FanoutSession) -> Result<(), loadgen::OpError> {
-        Ok(())
-    }
-}
-
-fn bench_fanout(clients: usize, rounds: u64, reps: usize) -> Result<Vec<f64>> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let mut target = FanoutTarget { runtime, clients };
-    let mut samples = Vec::new();
-    for _ in 0..reps {
-        let summary = loadgen::run(
-            &mut target,
-            &loadgen::RunSpec {
-                seed: BENCH_SEED,
-                workload: loadgen::Workload {
-                    name: "session_fanout".to_owned(),
-                    mix: loadgen::MixTable::single(loadgen::OpKind::WorldSync),
-                    ops_per_actor: rounds,
-                    warm_up_ops: 0,
-                    payload_bytes: 0,
-                },
-                profile: loadgen::Profile::honest("bench"),
-                scale: "S0".to_owned(),
-                surface: loadgen::Surface::InProcess,
-                actors: 1,
-            },
-        )
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let stats = summary.stats(loadgen::OpKind::WorldSync);
-        samples.push(stats.total().as_secs_f64() * 1e6 / (rounds * clients as u64) as f64);
-    }
-    Ok(samples)
-}
+use load_workloads::{
+    bench_compaction, bench_fanout, bench_guest_replay, bench_hot_world_sustained,
+    bench_journal_append, bench_journal_replay_long,
+};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -2243,11 +2204,13 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 13] = [
+    const BENCHMARKS: [&str; 15] = [
         "journal_append_fsync",
         "checkpoint_compaction",
         "guest_replay",
+        "journal_replay_long",
         "session_fanout",
+        "hot_world_sustained",
         "session_roundtrip",
         "many_worlds",
         "fuel_spin_isolation",
@@ -2296,6 +2259,9 @@ fn main() -> Result<()> {
             &mut cells,
         );
     }
+    if run("journal_replay_long") {
+        bench_journal_replay_long(quick)?;
+    }
     if run("session_fanout") {
         report(
             "session_fanout",
@@ -2304,14 +2270,29 @@ fn main() -> Result<()> {
             &mut cells,
         );
     }
+    if run("hot_world_sustained") {
+        bench_hot_world_sustained(quick)?;
+    }
     if run("session_roundtrip") {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        // The iroh transport adapter (#18619): loopback, relays off.
+        let iroh_samples = runtime.block_on(bench_session_roundtrip_iroh(
+            &dir.join("roundtrip-iroh"),
+            rounds,
+            reps,
+        ))?;
+        let med = median(iroh_samples.clone());
+        let min = iroh_samples.iter().copied().fold(f64::INFINITY, f64::min);
+        println!(
+            "bench session_roundtrip_iroh unit=us_per_roundtrip median={med:.3} min={min:.3} reps={}",
+            iroh_samples.len()
+        );
         // The WebSocket transport adapter (#18726): measured only in
-        // a web-feature build; otherwise the cells record why not.
+        // a web-feature build; otherwise the cell records why not.
         #[cfg(feature = "web")]
-        {
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()?;
+        let ws_samples = {
             let samples = runtime.block_on(bench_session_roundtrip_ws(
                 &dir.join("roundtrip"),
                 rounds,
@@ -2323,12 +2304,30 @@ fn main() -> Result<()> {
                 "bench session_roundtrip unit=us_per_roundtrip median={med:.3} min={min:.3} reps={}",
                 samples.len()
             );
-            record_roundtrip_cells(Some(samples), &mut cells);
-        }
+            Some(samples)
+        };
         #[cfg(not(feature = "web"))]
-        {
-            record_roundtrip_cells(None, &mut cells);
-        }
+        let ws_samples = None;
+        // The ssh-exec transport adapter (#18619): measured only in an
+        // ssh-feature build; otherwise the cell records why not.
+        #[cfg(feature = "ssh")]
+        let ssh_samples = {
+            let samples = runtime.block_on(bench_session_roundtrip_ssh(
+                &dir.join("roundtrip-ssh"),
+                rounds,
+                reps,
+            ))?;
+            let med = median(samples.clone());
+            let min = samples.iter().copied().fold(f64::INFINITY, f64::min);
+            println!(
+                "bench session_roundtrip_ssh unit=us_per_roundtrip median={med:.3} min={min:.3} reps={}",
+                samples.len()
+            );
+            Some(samples)
+        };
+        #[cfg(not(feature = "ssh"))]
+        let ssh_samples = None;
+        record_roundtrip_cells(iroh_samples, ws_samples, ssh_samples, &mut cells);
     }
     if run("many_worlds") {
         let worker_threads = std::thread::available_parallelism().map_or(1, usize::from);

@@ -147,6 +147,7 @@ func (p *Pool) monitor(in *Instance) {
 	<-in.Client.Done()
 	p.mu.Lock()
 	closed := p.closed
+	retiring := in.retiring
 	p.mu.Unlock()
 	p.watchMu.Lock()
 	wanted := len(p.watched) > 0
@@ -154,7 +155,10 @@ func (p *Pool) monitor(in *Instance) {
 	root := p.watchRoot
 	cwd := p.watchCwd
 	p.watchMu.Unlock()
-	if closed || !wanted {
+	// Intentional retirements are replaced by their caller (restart or
+	// executable change). Treating their close as a crash can race that
+	// caller and attach a second daemon before its supervisor restart dial.
+	if closed || retiring || !wanted {
 		return
 	}
 	// Acquire starts the replacement, and start() subscribes it. A failure

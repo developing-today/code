@@ -353,14 +353,15 @@ impl DefaultHomeStore {
             }
         };
 
-        let db =
-            match Database::builder().create_with_backend(redb::backends::FileBackend::new(file)) {
-                Ok(db) => db,
-                Err(err) => {
-                    let _ = std::fs::remove_file(&temp);
-                    return Err(redb_err(err));
-                }
-            };
+        let db = match Database::builder()
+            .create_with_backend(redb::backends::FileBackend::new(file))
+        {
+            Ok(db) => db,
+            Err(err) => {
+                let _ = std::fs::remove_file(&temp);
+                return Err(redb_err(err));
+            }
+        };
 
         if let Err(err) = init_new_schema(&db) {
             drop(db);
@@ -464,11 +465,7 @@ impl DefaultHomeStore {
 
     /// Append a Quote of the Day entry atomically, allocating its monotonic
     /// `q-{N}` ID inside the `redb` write transaction.
-    pub fn add_qotd(
-        &self,
-        author: String,
-        text: String,
-    ) -> Result<QotdQuote, DefaultHomeStoreError> {
+    pub fn add_qotd(&self, author: String, text: String) -> Result<QotdQuote, DefaultHomeStoreError> {
         let wtxn = self.db.begin_write().map_err(redb_err)?;
         let quote = {
             let mut meta = wtxn.open_table(DH_META).map_err(redb_err)?;
@@ -574,19 +571,14 @@ impl DefaultHomeStore {
             let mut new_next = if entry.id == suggested {
                 next_id
                     .checked_add(1)
-                    .ok_or(DefaultHomeStoreError::CorruptMeta(
-                        "next_stream_id overflow",
-                    ))?
+                    .ok_or(DefaultHomeStoreError::CorruptMeta("next_stream_id overflow"))?
             } else {
                 next_id
             };
             if let Some(explicit_num) = parse_prefixed_u64(&entry.id, "st-") {
-                let floor =
-                    explicit_num
-                        .checked_add(1)
-                        .ok_or(DefaultHomeStoreError::CorruptMeta(
-                            "next_stream_id overflow",
-                        ))?;
+                let floor = explicit_num
+                    .checked_add(1)
+                    .ok_or(DefaultHomeStoreError::CorruptMeta("next_stream_id overflow"))?;
                 new_next = new_next.max(floor);
             }
 
@@ -676,12 +668,11 @@ impl DefaultHomeStore {
                 next_num
             };
             if let Some(explicit_num) = parse_prefixed_u64(&desc.session_id, "sess-live-") {
-                let floor =
-                    explicit_num
-                        .checked_add(1)
-                        .ok_or(DefaultHomeStoreError::CorruptMeta(
-                            "next_session_num overflow",
-                        ))?;
+                let floor = explicit_num
+                    .checked_add(1)
+                    .ok_or(DefaultHomeStoreError::CorruptMeta(
+                        "next_session_num overflow",
+                    ))?;
                 new_next = new_next.max(floor);
             }
 
@@ -801,11 +792,7 @@ impl DefaultHomeStore {
     }
 
     /// Persist a Gemini TLS TOFU fingerprint pin for `"host:port"`.
-    pub fn pin_tofu(
-        &self,
-        host_port: &str,
-        fingerprint: &str,
-    ) -> Result<(), DefaultHomeStoreError> {
+    pub fn pin_tofu(&self, host_port: &str, fingerprint: &str) -> Result<(), DefaultHomeStoreError> {
         let payload_bytes = serde_json::to_vec(&json!({
             "host_port": host_port,
             "fingerprint": fingerprint,
@@ -1064,8 +1051,14 @@ fn seed_in_txn(
             .get(META_CARRIER_SIGNING_KEY)
             .map_err(redb_err)?
             .is_none()
-        && meta.get(META_NEXT_STREAM_ID).map_err(redb_err)?.is_none()
-        && meta.get(META_NEXT_SESSION_NUM).map_err(redb_err)?.is_none()
+        && meta
+            .get(META_NEXT_STREAM_ID)
+            .map_err(redb_err)?
+            .is_none()
+        && meta
+            .get(META_NEXT_SESSION_NUM)
+            .map_err(redb_err)?
+            .is_none()
         && meta.get(META_QOTD_SEQ).map_err(redb_err)?.is_none()
         && meta.get(META_STREAM_SEQ).map_err(redb_err)?.is_none()
         && meta.get(META_SESSION_SEQ).map_err(redb_err)?.is_none()
@@ -1117,9 +1110,7 @@ fn seed_in_txn(
     }
     let stream_floor = max_stream_num
         .checked_add(1)
-        .ok_or(DefaultHomeStoreError::CorruptMeta(
-            "next_stream_id overflow",
-        ))?;
+        .ok_or(DefaultHomeStoreError::CorruptMeta("next_stream_id overflow"))?;
     let next_stream_id = seed.next_stream_id.max(stream_floor);
 
     let mut session_seq = 0u64;
@@ -1136,12 +1127,11 @@ fn seed_in_txn(
             max_session_num = max_session_num.max(num);
         }
     }
-    let session_floor =
-        max_session_num
-            .checked_add(1)
-            .ok_or(DefaultHomeStoreError::CorruptMeta(
-                "next_session_num overflow",
-            ))?;
+    let session_floor = max_session_num
+        .checked_add(1)
+        .ok_or(DefaultHomeStoreError::CorruptMeta(
+            "next_session_num overflow",
+        ))?;
     let next_session_num = seed.next_session_num.max(session_floor);
 
     let mut scoped_count = 0usize;
@@ -1421,7 +1411,9 @@ fn read_verified_blob(
     Ok(Some(bytes))
 }
 
-fn verify_journal_in_txn(rtxn: &ReadTransaction) -> Result<(u64, [u8; 32]), DefaultHomeStoreError> {
+fn verify_journal_in_txn(
+    rtxn: &ReadTransaction,
+) -> Result<(u64, [u8; 32]), DefaultHomeStoreError> {
     let meta = rtxn.open_table(DH_META).map_err(redb_err)?;
     let blobs = rtxn.open_table(DH_BLOBS).map_err(redb_err)?;
     let journal = rtxn.open_table(DH_JOURNAL).map_err(redb_err)?;
@@ -2013,9 +2005,7 @@ mod tests {
             expected_hash_hex = h_a;
 
             // Empty payload in scoped hash
-            let (h_empty, _) = store
-                .put_scoped_hash("scope-empty", "empty.txt", "")
-                .unwrap();
+            let (h_empty, _) = store.put_scoped_hash("scope-empty", "empty.txt", "").unwrap();
             expected_empty_hex = h_empty;
 
             // TOFU pin & revoked cap
@@ -2063,15 +2053,16 @@ mod tests {
         );
 
         assert_eq!(
-            snap.tofu_pins
-                .get("gemini.example:1965")
-                .map(String::as_str),
+            snap.tofu_pins.get("gemini.example:1965").map(String::as_str),
             Some("SHA256:pinned-cert-1")
         );
         assert!(snap.revoked_caps.contains("cap-revoked-after-send"));
         assert!(snap.revoked_caps.contains("cap-custom-revoked"));
         assert_eq!(snap.carrier_signing_key_bytes, expected_key_bytes);
-        assert_eq!(snap.carrier_signing_key().to_bytes(), expected_key_bytes);
+        assert_eq!(
+            snap.carrier_signing_key().to_bytes(),
+            expected_key_bytes
+        );
         assert_eq!(snap.journal_seq, expected_journal_seq);
         assert_eq!(store2.verify_journal().unwrap(), expected_journal_seq);
 
@@ -2293,10 +2284,7 @@ mod tests {
             .try_collect()
             .await
             .unwrap();
-        assert!(
-            tags2.is_empty(),
-            "expected zero tags after reopen, found {tags2:?}"
-        );
+        assert!(tags2.is_empty(), "expected zero tags after reopen, found {tags2:?}");
 
         drop(store2);
         drop(api_store2);
@@ -2362,18 +2350,8 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(ingested.newly_stored);
-        let tags: Vec<_> = mem
-            .tags()
-            .list()
-            .await
-            .unwrap()
-            .try_collect()
-            .await
-            .unwrap();
-        assert!(
-            tags.is_empty(),
-            "expected zero in-memory tags, found {tags:?}"
-        );
+        let tags: Vec<_> = mem.tags().list().await.unwrap().try_collect().await.unwrap();
+        assert!(tags.is_empty(), "expected zero in-memory tags, found {tags:?}");
 
         store.pin_tofu("mem.local:1965", "SHA256:mem").unwrap();
         store.revoke_cap("cap-mem").unwrap();
@@ -2424,12 +2402,7 @@ mod tests {
                 let mut meta = wtxn.open_table(DH_META).unwrap();
                 meta.remove(META_INITIALIZED).unwrap();
                 let mut blobs = wtxn.open_table(DH_BLOBS).unwrap();
-                let mut corrupted = blobs
-                    .get(scoped_digest.as_slice())
-                    .unwrap()
-                    .unwrap()
-                    .value()
-                    .to_vec();
+                let mut corrupted = blobs.get(scoped_digest.as_slice()).unwrap().unwrap().value().to_vec();
                 corrupted[0] ^= 0xFF;
                 blobs
                     .insert(scoped_digest.as_slice(), corrupted.as_slice())
@@ -2541,9 +2514,7 @@ mod tests {
                 content: "hello".to_owned(),
             },
         );
-        bad_seed
-            .scoped_hashes
-            .insert("scope-a".to_owned(), scope_map);
+        bad_seed.scoped_hashes.insert("scope-a".to_owned(), scope_map);
         let err = store.load_or_seed(bad_seed).unwrap_err();
         assert!(matches!(
             err,
@@ -3142,10 +3113,7 @@ mod tests {
             let rtxn = raw_db.begin_read().unwrap();
             let journal = rtxn.open_table(DH_JOURNAL).unwrap();
             assert_eq!(journal.len().unwrap(), 7);
-            assert_eq!(
-                journal.get(3).unwrap().unwrap().value(),
-                orig_seq3_bytes.as_slice()
-            );
+            assert_eq!(journal.get(3).unwrap().unwrap().value(), orig_seq3_bytes.as_slice());
             let pins = rtxn.open_table(DH_TOFU_PINS).unwrap();
             assert!(pins.get("attacker.example:1965").unwrap().is_none());
         }
@@ -3278,10 +3246,7 @@ mod tests {
         assert_eq!(same_entries[0].content, "version-two");
         assert!(!ov.contains_key(&h_v1));
         assert_eq!(ov[&h_v2].content, "version-two");
-        assert!(
-            ov.values()
-                .any(|r| r.alias == "other.txt" && r.content == "unrelated-content")
-        );
+        assert!(ov.values().any(|r| r.alias == "other.txt" && r.content == "unrelated-content"));
 
         let ov_rev = &snap.scoped_hashes["ov-rev"];
         let rev_entries: Vec<_> = ov_rev.values().filter(|r| r.alias == "same.txt").collect();

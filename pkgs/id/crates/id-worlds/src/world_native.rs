@@ -1166,7 +1166,8 @@ int main(void) {
             .unwrap();
         assert!(status.success(), "zig cc failed to build layout_probe");
 
-        let mut program = spawn_program_for_layout_test(&bin, 42, NativeLimits::default()).unwrap();
+        let mut program =
+            spawn_program_for_layout_test(&bin, 42, NativeLimits::default()).unwrap();
         let viewer = crate::world::Participant {
             id: 1,
             display_name: "ann".to_owned(),
@@ -1222,7 +1223,8 @@ int main(void) {
             .unwrap();
         assert!(status.success(), "roc build --target=x64musl failed");
 
-        let mut program = spawn_program_for_layout_test(&bin, 7, NativeLimits::default()).unwrap();
+        let mut program =
+            spawn_program_for_layout_test(&bin, 7, NativeLimits::default()).unwrap();
         let viewer = crate::world::Participant {
             id: 1,
             display_name: "ann".to_owned(),

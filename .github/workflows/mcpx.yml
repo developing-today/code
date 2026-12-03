@@ -1,9 +1,10 @@
 # ── Over-budget runbook (#1995) ──────────────────────────────────────
 # The final `budget` job in this file reports wall / longest-leg /
 # queue timings every run and gates on the longest leg against
-# BUDGET_SECONDS (default 420: p90 361s + ~15%, measured 2026-10-30
-# over the 7 then-successful main runs; ratchet it as the shape
-# changes, #1985/#1998). When a run goes over budget, read it here:
+# BUDGET_SECONDS (default 1600: p90 ~1385s + ~15%, measured 2026-12-03
+# over the five latest completed scheduled main test legs; ratchet
+# it as the shape changes, #1985/#1998). When a run goes over budget,
+# read it here:
 #   1. Read the budget table in the run's job summary first.
 #   2. Queue branch (run-created -> job start large): runners are
 #      saturated or the branch sat queued behind main pushes — check
@@ -60,7 +61,7 @@ on:
       budget_seconds:
         description: "Time-budget override in seconds (demo the warn/fail gates with a tiny value)"
         required: false
-        default: "420"
+        default: "1600"
       seed:
         description: "Run seed override (#1949): replay a previous run exactly with this seed id"
         required: false
@@ -705,7 +706,7 @@ jobs:
       actions: read
       issues: write
     env:
-      BUDGET_SECONDS: ${{ inputs.budget_seconds || '420' }}
+      BUDGET_SECONDS: ${{ inputs.budget_seconds || '1600' }}
     steps:
       - name: Measure legs, gate inputs, check sustained overrun
         id: measure
@@ -726,7 +727,7 @@ jobs:
 
           repo = os.environ["REPO"]
           run_id = os.environ["RUN_ID"]
-          budget = int(os.environ.get("BUDGET_SECONDS") or 420)
+          budget = int(os.environ.get("BUDGET_SECONDS") or 1600)
           is_main = os.environ.get("EVENT") == "push" and os.environ.get("REF") == "refs/heads/main"
 
           # Legs the budget owns: the push test leg and the PR
@@ -933,7 +934,7 @@ jobs:
         run: |
           set -euo pipefail
           title="mcpx CI over budget (rolling)"
-          body="Median longest leg ${{ needs.budget.outputs.median_5 }}s over the last ${{ needs.budget.outputs.median_n }} completed main runs exceeds the ${{ inputs.budget_seconds || '420' }}s budget (triggered by run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT). Latest run table is in that run's budget-job summary. Work the over-budget runbook at the top of .github/workflows/mcpx.yml (#1995); do not file per-run issues."
+          body="Median longest leg ${{ needs.budget.outputs.median_5 }}s over the last ${{ needs.budget.outputs.median_n }} completed main runs exceeds the ${{ inputs.budget_seconds || '1600' }}s budget (triggered by run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT). Latest run table is in that run's budget-job summary. Work the over-budget runbook at the top of .github/workflows/mcpx.yml (#1995); do not file per-run issues."
           num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$title in:title" --json number --jq '.[0].number // empty')
           if [ -n "$num" ]; then
             gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$body"

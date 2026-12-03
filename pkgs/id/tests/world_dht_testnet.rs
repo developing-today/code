@@ -10,10 +10,10 @@
 //! private worlds are refused, opt-outs are removed.
 //!
 //! The live resolve leg (a second node turning the announcement back
-//! into this endpoint's ID through a real address-index server) needs a
-//! running `udp-addr-index` server, which #18519 puts out of scope; it
-//! is covered by the discovery crate's own test suite, and
-//! `WorldResolver` is a typed wrapper over it.
+//! into this endpoint's ID through a real address-index server) runs
+//! against the local `udp-addr-index` server below, and the final test
+//! continues from the resolved endpoint through the #2260 holder
+//! query to an actual blob fetch from the holder.
 //! Run with `cargo test --features dht --test world_dht_testnet`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -22,9 +22,17 @@ use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::{Duration, Instant};
 
+use id::commands::put::add_raw;
 use id::dht::DhtPolicy;
+use id::holders::{ProviderTable, announce};
 use id::world_dht::{WorldAnnouncer, WorldResolver, world_infohash};
+use iroh::{
+    Endpoint,
+    endpoint::{RelayMode, presets},
+    protocol::Router,
+};
 use iroh_base::SecretKey;
+use iroh_blobs::{BlobsProtocol, api::Store, get::request::get_blob, store::mem::MemStore};
 use iroh_mainline_endpoint_discovery::AddrIndex;
 use n0_mainline_08::{Dht, Testnet};
 use udp_addr_index::{Limits, Server, UdpHandle};
@@ -148,4 +156,117 @@ async fn world_resolver_returns_the_public_publisher_endpoint_id() {
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
+}
+
+#[tokio::test]
+async fn reader_fetches_a_blob_from_the_resolved_holder() {
+    // The last #18519 acceptance leg, end to end: reader B starts with
+    // only the world id. B resolves the world's publisher EndpointId
+    // through the testnet announcement (as in the resolve test above),
+    // asks the #2260 provider-table holder query who holds the blob,
+    // dials that holder, and fetches the blob's bytes from it. The
+    // oracle is the payload itself: the bytes B receives are exactly
+    // the bytes A put in its store, and the connection's remote id is
+    // the resolved holder — no other endpoint is ever contacted.
+    //
+    // The holder announcement is applied to B's table directly: the
+    // #2260 machinery under test here is the table plus its query, and
+    // announcement transport is covered by the holders module's own
+    // tests. Dialing uses A's harness-known endpoint address (the
+    // loopback transport bootstrap, as in `blob_gate.rs`); ID-only
+    // dialing through a lookup is proven by `dht_testnet.rs`.
+    let testnet = Testnet::new(3).await.unwrap();
+    let (index_addr, _index_server) = testnet_address_index(&testnet).await;
+
+    // Publisher A: one secret key behind both the announcer and the
+    // blobs endpoint, so the announced identity is the serving one.
+    let publisher_key = SecretKey::generate();
+    let publisher_id = publisher_key.public();
+    let store: Store = MemStore::new().into();
+    let payload: &[u8] = b"world-a blob, fetched end to end by a reader who knew only the world id";
+    let (hash, _tag) = add_raw(&store, payload.to_vec()).await.unwrap();
+    let publisher_endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .secret_key(publisher_key.clone())
+        .bind()
+        .await
+        .unwrap();
+    let _router = Router::builder(publisher_endpoint.clone())
+        .accept(iroh_blobs::ALPN, BlobsProtocol::new(&store, None))
+        .spawn();
+
+    let mut publisher_builder = Dht::builder();
+    publisher_builder.bootstrap(&testnet.bootstrap);
+    let publisher_dht = publisher_builder.build().unwrap();
+    let publisher_index = AddrIndex::udp(publisher_dht.clone(), index_addr)
+        .await
+        .unwrap();
+    let mut announcer = WorldAnnouncer::new(publisher_key, publisher_dht, publisher_index);
+    assert_eq!(announcer.endpoint_id(), publisher_id);
+    announcer.sync(
+        &DhtPolicy::from_worlds(["world-a"]),
+        &BTreeSet::new(),
+        |_| true,
+    );
+    tokio::time::timeout(RESOLVE_LIMIT, announcer.sink().wait_published())
+        .await
+        .expect("publisher did not publish its address-index record and infohash");
+
+    // Reader B: knows only the world id (and, as any reader of the
+    // world would, the blob hash it wants).
+    let mut reader_builder = Dht::builder();
+    reader_builder.bootstrap(&testnet.bootstrap);
+    let reader_dht = reader_builder.build().unwrap();
+    let reader_index = AddrIndex::udp(reader_dht.clone(), index_addr)
+        .await
+        .unwrap();
+    let resolver = WorldResolver::new(reader_dht, reader_index);
+
+    let started = Instant::now();
+    let resolved = loop {
+        let endpoints = resolver.resolve("world-a").await.unwrap_or_default();
+        if endpoints.contains(&publisher_id) {
+            break endpoints;
+        }
+        assert!(
+            started.elapsed() < RESOLVE_LIMIT,
+            "world DHT resolve did not return publisher endpoint {publisher_id} within {RESOLVE_LIMIT:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    assert_eq!(resolved, [publisher_id]);
+
+    // The #2260 holder query: A's announcement, applied to B's
+    // provider table, names exactly the resolved endpoint for the blob
+    // in this world — and nobody for the same blob in another world.
+    let table = ProviderTable::new();
+    table.apply_announcement(
+        &announce(publisher_id, Some("world-a".to_owned()), [hash]),
+        Instant::now(),
+    );
+    let holders = table.holders(Some("world-a"), &hash);
+    assert_eq!(holders.len(), 1);
+    assert_eq!(holders[0].endpoint, publisher_id);
+    assert!(table.holders(Some("world-b"), &hash).is_empty());
+
+    // Fetch: dial the holder the query returned and pull the blob.
+    let reader_endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let conn = tokio::time::timeout(
+        RESOLVE_LIMIT,
+        reader_endpoint.connect(publisher_endpoint.addr(), iroh_blobs::ALPN),
+    )
+    .await
+    .expect("dial to the resolved holder timed out")
+    .unwrap();
+    assert_eq!(conn.remote_id(), holders[0].endpoint);
+    let bytes = tokio::time::timeout(RESOLVE_LIMIT, get_blob(conn.clone(), hash).bytes())
+        .await
+        .expect("blob fetch from the resolved holder timed out")
+        .unwrap();
+    assert_eq!(&bytes[..], payload);
+    conn.close(0u32.into(), b"done");
 }

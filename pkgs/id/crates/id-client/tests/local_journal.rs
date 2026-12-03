@@ -182,8 +182,9 @@ async fn test_a_full_journal_refuses_a_save_and_stays_readable() {
 
     // Storage-full, injected as a zero budget: the store the open
     // itself created already meets it, so every save is refused.
-    let full = ClientJournal::open_with_storage_budget(dir.path(), SigningKey::from_bytes(&key), 0)
-        .unwrap();
+    let full =
+        ClientJournal::open_with_storage_budget(dir.path(), SigningKey::from_bytes(&key), 0)
+            .unwrap();
     let refused = full.save("text/plain", b"never written").await;
     let error = refused.expect_err("a full journal accepted a save");
     assert!(
@@ -205,10 +206,7 @@ async fn test_a_full_journal_refuses_a_save_and_stays_readable() {
         reopened.unsynchronized().await.unwrap(),
         vec![first, second]
     );
-    let third = reopened
-        .save("text/plain", b"after recovery")
-        .await
-        .unwrap();
+    let third = reopened.save("text/plain", b"after recovery").await.unwrap();
     assert_eq!(
         reopened.unsynchronized().await.unwrap(),
         vec![first, second, third]

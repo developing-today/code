@@ -11,7 +11,9 @@
 
 use std::collections::BTreeSet;
 
-use id::device_bridge::{Bridge, FakeDevice, JournalGapSignal, Verdict, example_manifest};
+use id::device_bridge::{
+    Bridge, FakeDevice, JournalGapSignal, Verdict, example_manifest,
+};
 use id_firmware::{
     Authenticator, BrokerError, Credential, FakeBroker, FirmwareDevice, JitteredBackoff,
     MIN_TIME_TICK_MS, backoff_delay_ms, device::is_closed_subset, topics,
@@ -90,7 +92,10 @@ fn full_flow_wants_in_result_out() {
     let mut device = firmware(&cred);
     device.connect(&mut broker).unwrap();
     device
-        .publish_wants(&mut broker, &[("r1", "device.info", serde_json::json!({}))])
+        .publish_wants(
+            &mut broker,
+            &[("r1", "device.info", serde_json::json!({}))],
+        )
         .unwrap();
     assert_eq!(broker.received_wants.len(), 1);
     let bridge = Bridge::new(BTreeSet::from(["device.info".to_owned()]));
@@ -145,10 +150,7 @@ fn oversize_wants_is_rejected() {
             &[("r1", "device.info", serde_json::json!({"pad": big}))],
         )
         .unwrap_err();
-    assert!(
-        format!("{error}").contains("exceeds its wire bound"),
-        "{error}"
-    );
+    assert!(format!("{error}").contains("exceeds its wire bound"), "{error}");
 }
 
 #[test]
@@ -188,9 +190,13 @@ fn gap_after_reconnect_matches_the_fake_device_model() {
     let (auth, cred) = provisioned();
     let mut broker = FakeBroker::new(auth);
     let capacity = 4;
-    let mut model =
-        FakeDevice::with_journal_capacity("device-1", "worlds/abc", example_manifest(), capacity)
-            .unwrap();
+    let mut model = FakeDevice::with_journal_capacity(
+        "device-1",
+        "worlds/abc",
+        example_manifest(),
+        capacity,
+    )
+    .unwrap();
     let mut device = FirmwareDevice::with_journal_capacity(
         "device-1",
         "worlds/abc",
@@ -259,10 +265,7 @@ fn failed_connects_drive_the_reconnect_delay() {
     let second = device.reconnect_delay_ms();
     device.connect(&mut broker).unwrap_err();
     let third = device.reconnect_delay_ms();
-    assert!(
-        first <= second && second <= third,
-        "{first} {second} {third}"
-    );
+    assert!(first <= second && second <= third, "{first} {second} {third}");
     assert!(third > first);
 }
 

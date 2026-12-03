@@ -6,7 +6,7 @@ _Phase 2 update, 2026-12-03: all nine Phase 1 tracks have landed and the invento
 
 ## What this is
 
-The ID programme has been designing in public for two months: dated design records, book chapters, code comments, and over a hundred open issues. The ideas were all recorded _somewhere_, but nowhere together — so nobody could answer "what do we think we should build, in what order, and what depends on what?" This inventory is that answer's first edition. It expands the collection this research section already kept (the theme chapters, the issue routes in [Route each open issue to its next proof](roadmap-routing.md), the [Current ID issue map](current-issue-map.md)) into a single structured list with stable IDs; it does not replace those chapters, and where they disagree with a one-line inventory statement, the chapter's fuller text wins.
+The ID programme has been designing in public for two months: dated design records, book chapters, code comments, and over a hundred open issues. The ideas were all recorded *somewhere*, but nowhere together — so nobody could answer "what do we think we should build, in what order, and what depends on what?" This inventory is that answer's first edition. It expands the collection this research section already kept (the theme chapters, the issue routes in [Route each open issue to its next proof](roadmap-routing.md), the [Current ID issue map](current-issue-map.md)) into a single structured list with stable IDs; it does not replace those chapters, and where they disagree with a one-line inventory statement, the chapter's fuller text wins.
 
 **The counts.** Six mining shards extracted **512 candidate entries**: the book's research chapters (115), the book's other chapters (105), the dated `doc/` records plus `pkgs/id` architecture/TODO/roadmap sources (140), code-level future work in `pkgs/id` (74), all open ID issues clustered by idea (66 entries covering 113 unique open issues), and closed ID issues carrying a rejection, deferral or remainder (13, from a full enumeration of 1,705 closed `app/id` issues). Cross-shard duplicates of the same idea were merged (67 absorptions; a merged entry keeps every source). The result is **457 canonical entries**: 21 foundations, 34 programmes, 393 items, and 9 set-asides — plus 16 gap-pass entries marked inferred (below). Status at mining time: 67 entries are carried by at least one open issue, 365 rest on documents and code alone (no issue), 9 are set-asides, 16 are inferred.
 
@@ -58,29 +58,29 @@ Within a tier, an item that unblocks an open issue outranks one that rests on do
 
 **Tier 1 — the foundations, in order:**
 
-| Order | ID        | Foundation                                                          |
-| ----- | --------- | ------------------------------------------------------------------- |
-| 1     | IDEA-0012 | Model peer, link, storage, tier and namespace planes independently  |
-| 2     | IDEA-0017 | Signed-record substrate end-to-end slice (#9106)                    |
-| 3     | IDEA-0006 | Reconstruction is admission                                         |
-| 4     | IDEA-0001 | Capability model: requested vs discovered-used sets                 |
-| 5     | IDEA-0004 | The provider registry and declaration lifecycle                     |
-| 6     | IDEA-0014 | Store port boundaries: separate ports per store kind, no flattening |
-| 7     | IDEA-0007 | Store abstraction: lifecycle hooks and admission pipeline (#10192)  |
-| 8     | IDEA-0011 | Adopt the IndexedDB request-batch profile                           |
-| 9     | IDEA-0010 | Pin the guest/library profile (#5955)                               |
-| 10    | IDEA-0013 | One /id-sync/1 handshake with range-store seam                      |
-| 11    | IDEA-0005 | Accept-all ingest with writer-set views as the trust model          |
-| 12    | IDEA-0008 | Writer sets v2: view-as-object and set algebra                      |
-| 13    | IDEA-0019 | The id:// URI scheme                                                |
-| 14    | IDEA-0009 | Namespace resolution contract                                       |
-| 15    | IDEA-0016 | One receipt contract for all artifacts                              |
-| 16    | IDEA-0003 | SQL/PGQ graph query as a capability boundary                        |
-| 17    | IDEA-0015 | Falcor-style path-set navigation                                    |
-| 18    | IDEA-0018 | Knowledge layer: stable notes, signed revisions, typed links        |
-| 19    | IDEA-0002 | ID core v1: app model and minimum capabilities                      |
-| 20    | IDEA-0020 | Residency framework: declarations, evidence, enforcement            |
-| 21    | IDEA-0021 | Peer/hosted equivalence fixture                                     |
+| Order | ID | Foundation |
+| --- | --- | --- |
+| 1 | IDEA-0012 | Model peer, link, storage, tier and namespace planes independently |
+| 2 | IDEA-0017 | Signed-record substrate end-to-end slice (#9106) |
+| 3 | IDEA-0006 | Reconstruction is admission |
+| 4 | IDEA-0001 | Capability model: requested vs discovered-used sets |
+| 5 | IDEA-0004 | The provider registry and declaration lifecycle |
+| 6 | IDEA-0014 | Store port boundaries: separate ports per store kind, no flattening |
+| 7 | IDEA-0007 | Store abstraction: lifecycle hooks and admission pipeline (#10192) |
+| 8 | IDEA-0011 | Adopt the IndexedDB request-batch profile |
+| 9 | IDEA-0010 | Pin the guest/library profile (#5955) |
+| 10 | IDEA-0013 | One /id-sync/1 handshake with range-store seam |
+| 11 | IDEA-0005 | Accept-all ingest with writer-set views as the trust model |
+| 12 | IDEA-0008 | Writer sets v2: view-as-object and set algebra |
+| 13 | IDEA-0019 | The id:// URI scheme |
+| 14 | IDEA-0009 | Namespace resolution contract |
+| 15 | IDEA-0016 | One receipt contract for all artifacts |
+| 16 | IDEA-0003 | SQL/PGQ graph query as a capability boundary |
+| 17 | IDEA-0015 | Falcor-style path-set navigation |
+| 18 | IDEA-0018 | Knowledge layer: stable notes, signed revisions, typed links |
+| 19 | IDEA-0002 | ID core v1: app model and minimum capabilities |
+| 20 | IDEA-0020 | Residency framework: declarations, evidence, enforcement |
+| 21 | IDEA-0021 | Peer/hosted equivalence fixture |
 
 **Tier 2 — the programmes** (IDEA-0022…IDEA-0055 in the TOML): the first provider family; the OCapN/keyhive decentralised-capabilities direction; the speech capability family; hosted worlds and always-on hosting; the SAML IdP chain and our own OIDC/SAML/SSO provider; shells v2 and the native TUI/GUI lines; ID apps on one graph; the Turso EventStoreBackend port; Roc-defined multiplayer worlds; staged store decomposition; the adapter certification pack; hot-world sharding; the scale programme and the #5685 tiered-CI system; spill v2; the grant lifecycle system; discovery/registry/federation v1; the program ecosystem ladder (share/fork → gallery → open discovery); currencies v1 and production currencies; market and escrow; metered fuel budgets; jurisdiction fenced migration and partitioned hosted worlds; the Cloudflare hosted edition; the DoS/benchmark programme; group encryption long-term; and the product lines held behind named triggers.
 
@@ -92,7 +92,7 @@ Sixteen entries (IDEA-0442…IDEA-0457, `status = "inferred"`) state ideas the c
 
 - **Storage breadth the corpus gestures at but never names**: GraphBLAS-class graph analytics (IDEA-0442), Redpanda as a graph-change feed (IDEA-0443 — the corpus has the NATS adapter but not its log-store sibling), and Parquet/S3 object-bucket backends (IDEA-0444). The store-port design (IDEA-0014) makes all three cheap to try; none had an entry.
 - **The Rust Falcor check** (IDEA-0445): the corpus designs Falcor-style navigation (IDEA-0015) without ever evaluating the existing Rust implementation the prompt names.
-- **Drew's platform-contract layer**: the corpus has capability ceilings, change diffs and permission UX, but never states the _requirement expression language_ (required/optional, all-of/any-of, preference-ordered — IDEA-0446), the _specialization declaration + client pre-flight_ that tells a client before connecting whether a world behaves differently on its platform (IDEA-0447), or the _declared purity-level taxonomy_ for apps (IDEA-0451). These three are the contract half of several recorded designs.
+- **Drew's platform-contract layer**: the corpus has capability ceilings, change diffs and permission UX, but never states the *requirement expression language* (required/optional, all-of/any-of, preference-ordered — IDEA-0446), the *specialization declaration + client pre-flight* that tells a client before connecting whether a world behaves differently on its platform (IDEA-0447), or the *declared purity-level taxonomy* for apps (IDEA-0451). These three are the contract half of several recorded designs.
 - **The two-process terminal platform** (IDEA-0448): Kitty graphics work exists in the shell, but the companion-process split (terminal renders; a local-or-remote companion holds engine/DLL access) is nowhere stated.
 - **The graph-native journal and blob objects** (IDEA-0449, IDEA-0450): journal replication and blob GC exist; the journal-as-linked-list contract for app logs (starting ID, latest ID, forgery-resistant next link) and the blob-object model (hash metadata, successor links) do not.
 - **The starter library as conformance suite** (IDEA-0452): six playbook apps exist, but the deliberate library — calculators, calendars, a few dozen classic games — as the platform's conformance instrument is unstated, as are further fantasy consoles beyond the Pico-8 reference point (IDEA-0453).

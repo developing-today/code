@@ -24,7 +24,7 @@ First local-only vertical slice of the hosted data plane (slice 3 of
 - `src/user-do.ts` — `UserDO`: versioned SQLite schema bootstrapped
   idempotently in `blockConcurrencyWhile` before serving; the first
   routed request binds the object immutably to its
-  (binding*id, jurisdiction); a common guard runs before every read or
+  (binding_id, jurisdiction); a common guard runs before every read or
   write and fails closed on unrouted requests, identity mismatch, or a
   runtime-reported jurisdiction mismatch. Routes (14 paths,
   16 method routes): `GET /v1/state`; `GET /v1/usage` (usage,
@@ -33,21 +33,21 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   capability flags, declared limits and budget — see the storage
   contract section below); `GET /v1/export` (full KV plus blob index;
   stays available at cap); `PUT|GET|DELETE /v1/kv/<key>` (per-tenant
-  store; the key must match `[A-Za-z0-9.*-]{1,128}`); `PUT /v1/blobs`,
-  `GET|DELETE /v1/blobs/<64-hex>`(content-addressed blobs in
-  jurisdiction-bound R2 —`BLOBS_US`/`BLOBS_EU`/`BLOBS_FEDRAMP` picked
+  store; the key must match `[A-Za-z0-9._-]{1,128}`); `PUT /v1/blobs`,
+  `GET|DELETE /v1/blobs/<64-hex>` (content-addressed blobs in
+  jurisdiction-bound R2 — `BLOBS_US`/`BLOBS_EU`/`BLOBS_FEDRAMP` picked
   strictly from the authoritative jurisdiction and deduped within each
   bucket — except client-encrypted blobs (§7 of the #2258 spec), whose
   R2 keys are scoped to the owning binding and dedupe only per user.
   DELETE drops only this user's reference); and the signed-object bridge routes (`GET
-  /v1/bridge/challenge`, `GET /v1/bridge/heads`, `POST
-  /v1/bridge/pull`, `GET /v1/bridge/export`, `GET /v1/bridge/ws`),
+/v1/bridge/challenge`, `GET /v1/bridge/heads`, `POST
+/v1/bridge/pull`, `GET /v1/bridge/export`, `GET /v1/bridge/ws`),
   covered in the bridge section below. Storage
   metering and the per-user ceiling (`USER_CEILING_BYTES`) are
   implemented, not later steps. So is the per-binding request cap
-  (#15485): with `USER_REQUEST_CEILING`set, requests past that many
-  in a`USER_REQUEST_WINDOW_SECONDS`window (default one day) get a
-  retryable 429 with`Retry-After`; `GET /v1/usage` stays available
+  (#15485): with `USER_REQUEST_CEILING` set, requests past that many
+  in a `USER_REQUEST_WINDOW_SECONDS` window (default one day) get a
+  retryable 429 with `Retry-After`; `GET /v1/usage` stays available
   and reports the window. A malformed value fails requests closed.
 - The durable source fence for jurisdiction migration (#3404,
   `src/migration-fence.ts`): the migration principal (an internal

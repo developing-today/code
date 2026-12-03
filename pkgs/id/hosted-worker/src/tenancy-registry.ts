@@ -18,6 +18,26 @@ export interface RegistryBinding {
   bindingId: string;
   bindingStatus: string;
   accountState: string;
+  /** The tenant's lifecycle state as the central `tenant_db` row
+   * records it (#15538), or null when the binding has no tenant
+   * row yet. Present on `binding()` reads; the front door refuses
+   * data-plane traffic from it. */
+  tenantState?: string | null;
+}
+
+/** The lifecycle fields TenantOpsDO publishes to the central
+ * `tenant_db` row so the front door can refuse a suspended,
+ * export-only or deleted tenant before dispatch (#15538). Provider
+ * handles stay in the tenant's own record; the door needs none. */
+export interface TenantGateProjection {
+  tenantId: string;
+  participantKind: string;
+  jurisdiction: string;
+  backend: string;
+  state: string;
+  schemaVersion: number;
+  createdAt: string;
+  deletedAt: string | null;
 }
 
 export interface RegistryAccount {
@@ -52,6 +72,7 @@ type RegistryRow = Record<string, unknown> & {
   binding_id: string;
   binding_status: string;
   account_state: string;
+  tenant_state?: string | null;
 };
 
 type AccountRow = Record<string, unknown> & {
@@ -72,10 +93,23 @@ type BindingDetailsRow = Record<string, unknown> & {
 const LOOKUP_BINDING = `
   SELECT b.binding_id AS binding_id,
          b.status AS binding_status,
-         a.state AS account_state
+         a.state AS account_state,
+         t.state AS tenant_state
     FROM binding b
     JOIN account a ON a.account_id = b.account_id
+    LEFT JOIN tenant_db t ON t.tenant_id = b.binding_id
    WHERE b.binding_id = ?
+`;
+
+// The central row is keyed by tenant id (= binding id). The first
+// publish creates it; later ones move only the lifecycle fields.
+const UPSERT_TENANT_GATE = `
+  INSERT INTO tenant_db (tenant_id, participant_kind, turso_db_id, turso_db_url, jurisdiction, backend, state, schema_version, created_at, deleted_at)
+  VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(tenant_id) DO UPDATE SET
+    state = excluded.state,
+    schema_version = excluded.schema_version,
+    deleted_at = excluded.deleted_at
 `;
 
 const INSERT_ACCOUNT = `
@@ -304,11 +338,13 @@ export class TenancyRegistry {
       );
     }
     if (row === null) return null;
+    const tenantState = row.tenant_state ?? null;
     if (
       typeof row.binding_id !== "string" ||
       row.binding_id !== validatedBindingId ||
       typeof row.binding_status !== "string" ||
-      typeof row.account_state !== "string"
+      typeof row.account_state !== "string" ||
+      (tenantState !== null && typeof tenantState !== "string")
     ) {
       throw new FailClosed(
         503,
@@ -320,7 +356,45 @@ export class TenancyRegistry {
       bindingId: row.binding_id,
       bindingStatus: row.binding_status,
       accountState: row.account_state,
+      tenantState,
     };
+  }
+
+  /** Publish a tenant's lifecycle state to the central row the
+   * front door reads (#15538). Throws a retryable 503 when the
+   * registry cannot take the write; the caller decides what that
+   * means for its own transition. */
+  async publishTenantGate(gate: TenantGateProjection): Promise<void> {
+    const tenantId = parseBindingId(gate.tenantId);
+    const database = this.requireDatabase();
+    const upsert = database
+      .prepare(UPSERT_TENANT_GATE)
+      .bind(
+        tenantId,
+        gate.participantKind,
+        gate.jurisdiction,
+        gate.backend,
+        gate.state,
+        gate.schemaVersion,
+        gate.createdAt,
+        gate.deletedAt,
+      );
+    if (!upsert.run) {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry cannot write tenant state; failing closed",
+      );
+    }
+    try {
+      await upsert.run();
+    } catch {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry rejected a tenant state write; retry",
+      );
+    }
   }
 
   private requireDatabase(): TenancyDatabase {

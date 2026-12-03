@@ -5,12 +5,12 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{PoisonError, RwLock};
 
+use axum::{Json, Router};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, post};
-use axum::{Json, Router};
 use id_core::freshness::FreshnessVerdict;
 use id_core::social_object::{DEFAULT_MAX_DEPTH, SOCIAL_SCHEMA_VERSION};
 use serde::Deserialize;
@@ -760,7 +760,11 @@ async fn api_boards_games_fork(
             json!({ "ok": false, "error": "not_found" }),
         );
     };
-    let author = req.fork.get("author").and_then(Value::as_str).unwrap_or("");
+    let author = req
+        .fork
+        .get("author")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let Some(participant) = game
         .participants
         .iter()
@@ -917,9 +921,12 @@ async fn api_boards_game_lifecycle(Json(body): Json<Value>) -> Response {
                     json!({ "ok": false, "error": "empty_participants" }),
                 );
             }
-            let turn_index =
-                usize::try_from(body.get("turn_index").and_then(Value::as_u64).unwrap_or(0))
-                    .unwrap_or(0);
+            let turn_index = usize::try_from(
+                body.get("turn_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            )
+            .unwrap_or(0);
             let signer = body.get("signer").and_then(Value::as_str).unwrap_or("");
             let expected = participants[turn_index % participants.len()]
                 .get("author")
@@ -1054,9 +1061,12 @@ async fn api_boards_game_lifecycle(Json(body): Json<Value>) -> Response {
                     json!({ "ok": false, "error": "seat_layout_mismatch" }),
                 );
             }
-            let turn_index =
-                usize::try_from(body.get("turn_index").and_then(Value::as_u64).unwrap_or(0))
-                    .unwrap_or(0);
+            let turn_index = usize::try_from(
+                body.get("turn_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            )
+            .unwrap_or(0);
             let next_signer = fork_parts[turn_index % fork_parts.len()]
                 .get("author")
                 .and_then(Value::as_str)
@@ -1191,7 +1201,10 @@ async fn api_irc_command(
             json!({ "ok": false, "error": "verb_not_allowed_in_chat" }),
         );
     }
-    let effective_verb: Option<String> = req.verb.clone().or_else(|| link_verb.map(str::to_owned));
+    let effective_verb: Option<String> = req
+        .verb
+        .clone()
+        .or_else(|| link_verb.map(str::to_owned));
 
     let seq = gs.next_irc_seq.fetch_add(1, Ordering::Relaxed);
     let object_id = req
@@ -1509,9 +1522,7 @@ fn phpbb_str_is_executable(raw: &str) -> bool {
         .chars()
         .filter(|c| !matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0C' | '\0'))
         .collect();
-    COMPACT_NEEDLES
-        .iter()
-        .any(|needle| compact.contains(needle))
+    COMPACT_NEEDLES.iter().any(|needle| compact.contains(needle))
 }
 
 fn phpbb_value_is_executable(val: &Value) -> bool {
@@ -1618,28 +1629,29 @@ async fn api_phpbb_topic(
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    let req: PhpbbTopicReq =
-        if content_type.contains("application/json") || raw.first() == Some(&b'{') {
-            match serde_json::from_slice(&raw) {
-                Ok(v) => v,
-                Err(_err) => {
-                    return json_nosniff(
-                        StatusCode::BAD_REQUEST,
-                        json!({ "ok": false, "error": "invalid_json" }),
-                    );
-                }
+    let req: PhpbbTopicReq = if content_type.contains("application/json")
+        || raw.first() == Some(&b'{')
+    {
+        match serde_json::from_slice(&raw) {
+            Ok(v) => v,
+            Err(_err) => {
+                return json_nosniff(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "ok": false, "error": "invalid_json" }),
+                );
             }
-        } else {
-            let form = parse_form_urlencoded(&raw);
-            PhpbbTopicReq {
-                object_id: form.get("object_id").cloned(),
-                board: form.get("board").cloned(),
-                author: form.get("author").cloned(),
-                created_claim: None,
-                title: form.get("title").cloned(),
-                body: form.get("body").cloned(),
-            }
-        };
+        }
+    } else {
+        let form = parse_form_urlencoded(&raw);
+        PhpbbTopicReq {
+            object_id: form.get("object_id").cloned(),
+            board: form.get("board").cloned(),
+            author: form.get("author").cloned(),
+            created_claim: None,
+            title: form.get("title").cloned(),
+            body: form.get("body").cloned(),
+        }
+    };
 
     let gs = &state.default_home.routes_state().games_social;
     let mut phpbb = gs.phpbb.write().unwrap_or_else(PoisonError::into_inner);

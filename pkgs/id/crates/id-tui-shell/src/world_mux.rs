@@ -25,9 +25,9 @@ use id_caps::composition_purity::{
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use id_caps::world_limits::MAX_WORLD_MODULE_BYTES;
 use id_core::layout::{
-    EmbedMode, IntrospectionTier, IntrospectionView, LayoutError, LayoutNode, MAX_DEPTH,
-    Rect as LayoutRect, ResolvedSlot, SessionDescriptor, SessionStatus, SplitDir, collect_slots,
-    inspect_sessions, preset, preset_single, solve,
+    EmbedMode, IntrospectionTier, IntrospectionView, LayoutError, LayoutNode, LeafData,
+    MAX_DEPTH, Rect as LayoutRect, ResolvedSlot, SessionDescriptor, SessionStatus, SplitDir,
+    collect_slots, inspect_sessions, preset, preset_single, solve,
 };
 use id_core::world_presentation::{
     MAX_SCREEN_HEIGHT, MAX_SCREEN_WIDTH, MAX_SEMANTIC_BYTES, ScreenSurface, StyleToken,
@@ -52,14 +52,6 @@ use crate::default_view::{
 };
 use crate::keys::Key;
 use crate::present::escape_free;
-
-mod tree;
-
-use tree::{
-    activate_tab_containing, apply_launch_placement, bind_leaf, clear_all_leaf_bindings,
-    clear_leaf_binding, find_first_unoccupied_leaf, find_leaf, first_slot_id, leaf_depth,
-    make_leaf, slot_viewport_in_tree, split_leaf_in_tree,
-};
 
 /// Ordered presets cycled by `'p'` in shell navigation mode.
 pub const PRESET_CYCLE: &[&str] = &["single", "split_h", "split_v", "quarters", "1m3", "2m3"];
@@ -111,14 +103,8 @@ fn sanitize_lines(text: &str) -> Vec<String> {
 }
 
 fn rect_inner_vp(rect: LayoutRect) -> (u16, u16) {
-    let w = u16::try_from(rect.width)
-        .unwrap_or(u16::MAX)
-        .saturating_sub(2)
-        .max(1);
-    let h = u16::try_from(rect.height)
-        .unwrap_or(u16::MAX)
-        .saturating_sub(2)
-        .max(1);
+    let w = u16::try_from(rect.width).unwrap_or(u16::MAX).saturating_sub(2).max(1);
+    let h = u16::try_from(rect.height).unwrap_or(u16::MAX).saturating_sub(2).max(1);
     ChildPaneSession::clamp_viewport((w, h))
 }
 
@@ -174,19 +160,13 @@ impl AppCatalog {
     /// Construct an empty app catalog.
     #[must_use]
     pub const fn empty() -> Self {
-        Self {
-            entries: Vec::new(),
-            errors: Vec::new(),
-        }
+        Self { entries: Vec::new(), errors: Vec::new() }
     }
 
     /// Construct a catalog directly from pre-built entries.
     #[must_use]
     pub const fn from_entries(entries: Vec<AppCatalogEntry>) -> Self {
-        Self {
-            entries,
-            errors: Vec::new(),
-        }
+        Self { entries, errors: Vec::new() }
     }
 
     /// Discover `roc-world`-compatible apps under `apps_root` via
@@ -226,8 +206,7 @@ impl AppCatalog {
                 ));
             }
             let supported_platforms = m.platforms.map_or_else(Vec::new, |p| p.supported);
-            let (app_dir, wasm_path) =
-                resolve_confined_wasm(&discovered.path, &app_id, &mut errors);
+            let (app_dir, wasm_path) = resolve_confined_wasm(&discovered.path, &app_id, &mut errors);
 
             entries.push(AppCatalogEntry {
                 app_id,
@@ -315,9 +294,7 @@ impl AppCatalog {
     /// escapes its app directory via symlink, is empty, or exceeds
     /// `MAX_WORLD_MODULE_BYTES`.
     pub fn load_wasm(&self, app_id: &str) -> anyhow::Result<Vec<u8>> {
-        let entry = self
-            .get(app_id)
-            .ok_or_else(|| anyhow!("unknown catalog app `{app_id}`"))?;
+        let entry = self.get(app_id).ok_or_else(|| anyhow!("unknown catalog app `{app_id}`"))?;
         if let Some(bytes) = &entry.wasm_bytes {
             if bytes.is_empty() || bytes.len() > MAX_WORLD_MODULE_BYTES {
                 bail!(
@@ -344,9 +321,7 @@ fn resolve_purity(
     if let (Some(a), Some(p)) = (app_purity, platform_purity)
         && a != p
     {
-        errors.push(format!(
-            "app `{app_id}`: conflicting purity (`{a}` vs `{p}`); failing closed"
-        ));
+        errors.push(format!("app `{app_id}`: conflicting purity (`{a}` vs `{p}`); failing closed"));
         return false;
     }
     platform_purity.or(app_purity) == Some("pure")
@@ -382,22 +357,16 @@ fn resolve_confined_wasm(
     }
     match fs::canonicalize(&candidate) {
         Ok(wasm) if !wasm.starts_with(&canonical_dir) => {
-            errors.push(format!(
-                "app `{app_id}`: program WASM escapes app directory confinement"
-            ));
+            errors.push(format!("app `{app_id}`: program WASM escapes app directory confinement"));
             (Some(canonical_dir), None)
         }
         Ok(wasm) if !wasm.is_file() => {
-            errors.push(format!(
-                "app `{app_id}`: program WASM path is not a regular file"
-            ));
+            errors.push(format!("app `{app_id}`: program WASM path is not a regular file"));
             (Some(canonical_dir), None)
         }
         Ok(wasm) => (Some(canonical_dir), Some(wasm)),
         Err(err) => {
-            errors.push(format!(
-                "app `{app_id}`: cannot resolve program WASM symlink: {err}"
-            ));
+            errors.push(format!("app `{app_id}`: cannot resolve program WASM symlink: {err}"));
             (Some(canonical_dir), None)
         }
     }
@@ -408,10 +377,7 @@ fn open_confined_file(path: &Path) -> std::io::Result<fs::File> {
     {
         use std::os::unix::fs::OpenOptionsExt as _;
         const LINUX_O_NONBLOCK: i32 = 0o4000;
-        fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(LINUX_O_NONBLOCK)
-            .open(path)
+        fs::OpenOptions::new().read(true).custom_flags(LINUX_O_NONBLOCK).open(path)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -454,9 +420,7 @@ fn read_confined_wasm_file(
             meta.len()
         );
     }
-    let cap = usize::try_from(meta.len())
-        .unwrap_or(MAX_WORLD_MODULE_BYTES)
-        .min(MAX_WORLD_MODULE_BYTES);
+    let cap = usize::try_from(meta.len()).unwrap_or(MAX_WORLD_MODULE_BYTES).min(MAX_WORLD_MODULE_BYTES);
     let mut bytes = Vec::with_capacity(cap);
     file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)
@@ -479,11 +443,7 @@ struct LocalPaneOpener {
 
 impl LocalPaneOpener {
     fn new(admin_token: String) -> Self {
-        Self {
-            admin_token,
-            blobs: MemStore::new().into(),
-            known: StdMutex::new(BTreeSet::new()),
-        }
+        Self { admin_token, blobs: MemStore::new().into(), known: StdMutex::new(BTreeSet::new()) }
     }
 
     fn lock_known(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
@@ -501,10 +461,7 @@ impl WorldOpener for LocalPaneOpener {
             if !self.lock_known().contains(name) && !create {
                 return Ok(None);
             }
-            let limits = WorldLimits {
-                presentation_bytes: MAX_SEMANTIC_BYTES,
-                ..WorldLimits::default()
-            };
+            let limits = WorldLimits { presentation_bytes: MAX_SEMANTIC_BYTES, ..WorldLimits::default() };
             let world = WorldHandle::spawn(WorldCore::new(name, limits)?);
             let service = WorldService::new(world, Some(self.admin_token.clone()))
                 .with_blob_store(self.blobs.clone());
@@ -675,10 +632,7 @@ impl ChildPaneSession {
     pub fn to_summary(&self) -> DefaultLiveSession {
         DefaultLiveSession {
             session_id: self.session_id.clone(),
-            slot_id: self
-                .slot_id
-                .clone()
-                .unwrap_or_else(|| "background".to_owned()),
+            slot_id: self.slot_id.clone().unwrap_or_else(|| "background".to_owned()),
             app_id: self.app_id.clone(),
             counter: self.tick_count,
             restart_count: self.restart_count,
@@ -709,11 +663,7 @@ pub enum InputTarget {
 
 enum LaunchPlacement {
     ExistingSlot(String),
-    AutoSplit {
-        parent_slot: String,
-        dir: SplitDir,
-        new_slot: String,
-    },
+    AutoSplit { parent_slot: String, dir: SplitDir, new_slot: String },
 }
 
 /// Coordinator owning an in-process `WorldHub`, an [`AppCatalog`], a recursive
@@ -746,18 +696,9 @@ impl WorldPaneMux {
     pub fn new(catalog: AppCatalog) -> Self {
         let admin_token = DEFAULT_ADMIN_TOKEN.to_owned();
         let opener = Arc::new(LocalPaneOpener::new(admin_token.clone()));
-        let limits = HubLimits {
-            max_open_worlds: 64,
-            max_sessions: 128,
-            ..HubLimits::default()
-        };
+        let limits = HubLimits { max_open_worlds: 64, max_sessions: 128, ..HubLimits::default() };
         let opener_for_hub = Arc::clone(&opener);
-        let hub = WorldHub::new(
-            opener_for_hub,
-            Some(admin_token.clone()),
-            "tui-root",
-            limits,
-        );
+        let hub = WorldHub::new(opener_for_hub, Some(admin_token.clone()), "tui-root", limits);
         let mut workspace_tree = preset_single();
         clear_all_leaf_bindings(&mut workspace_tree);
         let focused_slot_id = first_slot_id(&workspace_tree);
@@ -854,14 +795,10 @@ impl WorldPaneMux {
 
     /// Set the Explorer selection cursor by `app_id`, returning `true` if found.
     pub fn select_catalog_app(&mut self, app_id: &str) -> bool {
-        self.catalog
-            .entries()
-            .iter()
-            .position(|e| e.app_id == app_id)
-            .is_some_and(|idx| {
-                self.explorer_selected = idx;
-                true
-            })
+        self.catalog.entries().iter().position(|e| e.app_id == app_id).is_some_and(|idx| {
+            self.explorer_selected = idx;
+            true
+        })
     }
 
     /// Currently focused leaf `slot_id` inside `workspace_tree`.
@@ -921,9 +858,7 @@ impl WorldPaneMux {
             return Some(sid.as_str());
         }
         let leaf = find_leaf(&self.workspace_tree, self.focused_slot_id.as_deref()?)?;
-        self.sessions
-            .contains_key(&leaf.session_id)
-            .then_some(leaf.session_id.as_str())
+        self.sessions.contains_key(&leaf.session_id).then_some(leaf.session_id.as_str())
     }
 
     /// Borrow the currently focused [`ChildPaneSession`], if any.
@@ -945,12 +880,8 @@ impl WorldPaneMux {
     pub fn set_workspace_rect(&mut self, explore_graph: Rect) {
         let ws = self.workspace_rect_for_area(explore_graph);
         if ws.width > 0 && ws.height > 0 {
-            self.last_workspace_rect = LayoutRect::new(
-                u32::from(ws.x),
-                u32::from(ws.y),
-                u32::from(ws.width),
-                u32::from(ws.height),
-            );
+            self.last_workspace_rect =
+                LayoutRect::new(u32::from(ws.x), u32::from(ws.y), u32::from(ws.width), u32::from(ws.height));
         }
     }
 
@@ -1033,9 +964,8 @@ impl WorldPaneMux {
         activate_tab_containing(&mut preview_tree, &assigned_slot);
         let pane_vp = slot_viewport_in_tree(&preview_tree, &assigned_slot, viewport);
 
-        let (lease, capability) = self
-            .spawn_installed_world(&world_name, &entry.app_id, wasm_bytes)
-            .await?;
+        let (lease, capability) =
+            self.spawn_installed_world(&world_name, &entry.app_id, wasm_bytes).await?;
 
         let is_pure = entry.is_pure && caps_are_pure(&entry.requested_caps);
         let mut session = ChildPaneSession {
@@ -1084,8 +1014,7 @@ impl WorldPaneMux {
         self.sync_input_target_with_focus();
 
         if did_split {
-            self.refresh_visible_panes_except(viewport, Some(&session_id))
-                .await;
+            self.refresh_visible_panes_except(viewport, Some(&session_id)).await;
         }
         Ok(session_id)
     }
@@ -1143,9 +1072,7 @@ impl WorldPaneMux {
         let new_slot_id = format!("slot-{}", self.next_slot_num);
         self.next_slot_num = self.next_slot_num.saturating_add(1);
         let empty_leaf = make_leaf(new_slot_id.clone(), "", "", "", EmbedMode::Embed);
-        if let Err(err) =
-            split_leaf_in_tree(&mut self.workspace_tree, &target_slot, dir, empty_leaf, 0)
-        {
+        if let Err(err) = split_leaf_in_tree(&mut self.workspace_tree, &target_slot, dir, empty_leaf, 0) {
             self.workspace_tree = prev_tree;
             self.focused_slot_id = prev_focus;
             self.next_slot_num = prev_slot_num;
@@ -1157,8 +1084,7 @@ impl WorldPaneMux {
         if let Some(id) = app_id {
             match self.launch_app(id, Some(&new_slot_id), viewport).await {
                 Ok(sid) => {
-                    self.refresh_visible_panes_except(viewport, Some(&sid))
-                        .await;
+                    self.refresh_visible_panes_except(viewport, Some(&sid)).await;
                     Ok(sid)
                 }
                 Err(err) => {
@@ -1188,10 +1114,7 @@ impl WorldPaneMux {
     ) -> anyhow::Result<()> {
         let mut next_tree = preset(preset_name)?;
         clear_all_leaf_bindings(&mut next_tree);
-        let leaves: Vec<String> = collect_slots(&next_tree)
-            .into_iter()
-            .map(|l| l.slot_id)
-            .collect();
+        let leaves: Vec<String> = collect_slots(&next_tree).into_iter().map(|l| l.slot_id).collect();
         let prev_focused_sid = self.focused_session_id().map(str::to_owned);
         let ordered = self.prioritized_session_ids();
         let mut new_focused_slot = None;
@@ -1199,14 +1122,7 @@ impl WorldPaneMux {
         for (idx, sid) in ordered.into_iter().enumerate() {
             if let Some(slot_id) = leaves.get(idx) {
                 if let Some(s) = self.sessions.get_mut(&sid) {
-                    bind_leaf(
-                        &mut next_tree,
-                        slot_id,
-                        &s.app_id,
-                        &s.session_id,
-                        &s.title,
-                        s.mode,
-                    );
+                    bind_leaf(&mut next_tree, slot_id, &s.app_id, &s.session_id, &s.title, s.mode);
                     s.slot_id = Some(slot_id.clone());
                     s.status = SessionStatus::Foreground;
                     if prev_focused_sid.as_deref() == Some(sid.as_str()) {
@@ -1294,27 +1210,15 @@ impl WorldPaneMux {
         }
         let dest_slot = self.resolve_foreground_slot(session_id, target_slot)?;
         let already_mounted = self.sessions.get(session_id).is_some_and(|s| {
-            s.status == SessionStatus::Foreground
-                && s.slot_id.as_deref() == Some(dest_slot.as_str())
+            s.status == SessionStatus::Foreground && s.slot_id.as_deref() == Some(dest_slot.as_str())
         });
         if !already_mounted {
-            if let Some(old) = self
-                .sessions
-                .get(session_id)
-                .and_then(|s| s.slot_id.clone())
-            {
+            if let Some(old) = self.sessions.get(session_id).and_then(|s| s.slot_id.clone()) {
                 clear_leaf_binding(&mut self.workspace_tree, &old);
             }
             self.demote_slot_occupant(&dest_slot, Some(session_id));
             if let Some(s) = self.sessions.get_mut(session_id) {
-                bind_leaf(
-                    &mut self.workspace_tree,
-                    &dest_slot,
-                    &s.app_id,
-                    &s.session_id,
-                    &s.title,
-                    s.mode,
-                );
+                bind_leaf(&mut self.workspace_tree, &dest_slot, &s.app_id, &s.session_id, &s.title, s.mode);
                 s.status = SessionStatus::Foreground;
                 s.slot_id = Some(dest_slot.clone());
             }
@@ -1422,8 +1326,7 @@ impl WorldPaneMux {
         text: &str,
         viewport: (u16, u16),
     ) -> anyhow::Result<()> {
-        self.send_input_bytes(session_id, text.as_bytes().to_vec(), viewport)
-            .await
+        self.send_input_bytes(session_id, text.as_bytes().to_vec(), viewport).await
     }
 
     /// Send bare UTF-8 input bytes to the currently focused child pane, if any.
@@ -1457,8 +1360,7 @@ impl WorldPaneMux {
         &mut self,
         workspace_viewport: (u16, u16),
     ) -> anyhow::Result<()> {
-        self.refresh_visible_panes_except(workspace_viewport, None)
-            .await;
+        self.refresh_visible_panes_except(workspace_viewport, None).await;
         Ok(())
     }
 
@@ -1530,10 +1432,7 @@ impl WorldPaneMux {
 
     /// Cycle `focused_slot_id` across leaves of `workspace_tree`.
     pub fn cycle_focus(&mut self, forward: bool) {
-        let slots: Vec<String> = collect_slots(&self.workspace_tree)
-            .into_iter()
-            .map(|l| l.slot_id)
-            .collect();
+        let slots: Vec<String> = collect_slots(&self.workspace_tree).into_iter().map(|l| l.slot_id).collect();
         if slots.is_empty() {
             self.focused_slot_id = None;
             self.sync_input_target_with_focus();
@@ -1544,11 +1443,7 @@ impl WorldPaneMux {
             .as_deref()
             .and_then(|id| slots.iter().position(|s| s == id))
             .unwrap_or(0);
-        let next = if forward {
-            (cur + 1) % slots.len()
-        } else {
-            (cur + slots.len() - 1) % slots.len()
-        };
+        let next = if forward { (cur + 1) % slots.len() } else { (cur + slots.len() - 1) % slots.len() };
         let target = slots[next].clone();
         activate_tab_containing(&mut self.workspace_tree, &target);
         self.focused_slot_id = Some(target);
@@ -1557,12 +1452,10 @@ impl WorldPaneMux {
 
     /// Switch keyboard routing into the currently focused child pane.
     pub fn enter_pane_input(&mut self) -> bool {
-        self.focused_session_id()
-            .map(str::to_owned)
-            .is_some_and(|sid| {
-                self.input_target = InputTarget::ChildPane(sid);
-                true
-            })
+        self.focused_session_id().map(str::to_owned).is_some_and(|sid| {
+            self.input_target = InputTarget::ChildPane(sid);
+            true
+        })
     }
 
     /// Escape keyboard routing back to shell navigation controls.
@@ -1629,11 +1522,10 @@ impl WorldPaneMux {
         requested_tier: IntrospectionTier,
         granted_caps: &[&str],
     ) -> Result<IntrospectionView, LayoutError> {
-        let slot_rects: BTreeMap<String, LayoutRect> =
-            solve(&self.workspace_tree, self.last_workspace_rect)
-                .into_iter()
-                .map(|slot| (slot.slot_id, slot.rect))
-                .collect();
+        let slot_rects: BTreeMap<String, LayoutRect> = solve(&self.workspace_tree, self.last_workspace_rect)
+            .into_iter()
+            .map(|slot| (slot.slot_id, slot.rect))
+            .collect();
         let descriptors: Vec<SessionDescriptor> = self
             .session_order
             .iter()
@@ -1649,12 +1541,7 @@ impl WorldPaneMux {
                 session.to_descriptor(focused, rect)
             })
             .collect();
-        inspect_sessions(
-            requested_tier,
-            granted_caps.iter().copied(),
-            requester_session_id,
-            &descriptors,
-        )
+        inspect_sessions(requested_tier, granted_caps.iter().copied(), requester_session_id, &descriptors)
     }
 
     fn plan_launch_placement(
@@ -1707,12 +1594,7 @@ impl WorldPaneMux {
         let claimed = module_hash(&wasm_bytes);
         if let Err(err) = lease
             .service()
-            .install_wasm(
-                Some(&self.admin_token),
-                wasm_bytes,
-                self.default_seed,
-                &claimed,
-            )
+            .install_wasm(Some(&self.admin_token), wasm_bytes, self.default_seed, &claimed)
             .await
         {
             drop(lease);
@@ -1720,12 +1602,7 @@ impl WorldPaneMux {
             self.opener.closed(world_name);
             bail!("install_wasm failed for `{app_id}`: {err:?}");
         }
-        match lease
-            .service()
-            .world()
-            .issue("tui", WorldScopes::GUEST)
-            .await
-        {
+        match lease.service().world().issue("tui", WorldScopes::GUEST).await {
             Ok((_, cap)) => Ok((lease, cap)),
             Err(err) => {
                 drop(lease);
@@ -1776,10 +1653,7 @@ impl WorldPaneMux {
             }
             return Ok(slot.to_owned());
         }
-        if let Some(existing) = self
-            .sessions
-            .get(session_id)
-            .and_then(|s| s.slot_id.as_deref())
+        if let Some(existing) = self.sessions.get(session_id).and_then(|s| s.slot_id.as_deref())
             && find_leaf(&self.workspace_tree, existing).is_some()
         {
             return Ok(existing.to_owned());
@@ -1809,10 +1683,7 @@ impl WorldPaneMux {
     }
 
     fn solve_in_vp(&self, vp: (u16, u16)) -> Vec<ResolvedSlot> {
-        solve(
-            &self.workspace_tree,
-            LayoutRect::new(0, 0, u32::from(vp.0), u32::from(vp.1)),
-        )
+        solve(&self.workspace_tree, LayoutRect::new(0, 0, u32::from(vp.0), u32::from(vp.1)))
     }
 
     fn slot_viewport(&self, slot_id: &str, vp: (u16, u16)) -> (u16, u16) {
@@ -1856,10 +1727,7 @@ impl DefaultViewMuxSession {
     /// Compute the current `(width, height)` viewport of the split-tree workspace.
     #[must_use]
     pub fn workspace_viewport(&self) -> (u16, u16) {
-        let areas = compute_areas(
-            Rect::new(0, 0, self.state.cols, self.state.rows),
-            &self.state,
-        );
+        let areas = compute_areas(Rect::new(0, 0, self.state.cols, self.state.rows), &self.state);
         let ws = self.mux.workspace_rect_for_area(areas.explore_graph);
         if ws.width > 0 && ws.height > 0 {
             (ws.width, ws.height)
@@ -1871,15 +1739,11 @@ impl DefaultViewMuxSession {
     /// Synchronize outer [`DefaultViewState`] session summaries, workspace rect,
     /// and page-driven pane visibility.
     pub fn sync_state(&mut self) {
-        let areas = compute_areas(
-            Rect::new(0, 0, self.state.cols, self.state.rows),
-            &self.state,
-        );
+        let areas = compute_areas(Rect::new(0, 0, self.state.cols, self.state.rows), &self.state);
         let visible = areas.explore_graph.width > 0 && areas.explore_graph.height > 0;
         self.mux.set_workspace_rect(areas.explore_graph);
         self.mux.sync_page_visibility(visible);
-        self.state
-            .sync_live_sessions(self.mux.live_session_summaries(), self.mux.restarts());
+        self.state.sync_live_sessions(self.mux.live_session_summaries(), self.mux.restarts());
     }
 
     /// Handle one terminal [`Key`] asynchronously across shell navigation and
@@ -2006,8 +1870,7 @@ impl DefaultViewMuxSession {
             return Ok(DefaultViewAction::Redraw);
         }
         let (cmd, rest) = split_command_head(trimmed);
-        self.dispatch_line_command(&cmd.to_ascii_lowercase(), rest)
-            .await?;
+        self.dispatch_line_command(&cmd.to_ascii_lowercase(), rest).await?;
         self.sync_state();
         Ok(DefaultViewAction::Redraw)
     }
@@ -2043,10 +1906,7 @@ impl DefaultViewMuxSession {
                 self.mux.refresh_visible_panes(vp).await?;
             }
             "send" => {
-                let _ = self
-                    .mux
-                    .send_input_to_focused(rest.as_bytes().to_vec(), vp)
-                    .await?;
+                let _ = self.mux.send_input_to_focused(rest.as_bytes().to_vec(), vp).await?;
             }
             "bg" => {
                 let sid = self.resolve_session_arg(rest)?;
@@ -2054,9 +1914,7 @@ impl DefaultViewMuxSession {
             }
             "fg" => {
                 let mut parts = rest.split_whitespace();
-                let sid = parts
-                    .next()
-                    .ok_or_else(|| anyhow!("fg requires a session_id"))?;
+                let sid = parts.next().ok_or_else(|| anyhow!("fg requires a session_id"))?;
                 self.mux.foreground_session(sid, parts.next(), vp).await?;
             }
             "close" => {
@@ -2067,10 +1925,7 @@ impl DefaultViewMuxSession {
             "resize" => {
                 let mut parts = rest.split_whitespace();
                 if let Some(cols) = parts.next().and_then(|s| s.parse::<u16>().ok()) {
-                    let rows = parts
-                        .next()
-                        .and_then(|s| s.parse::<u16>().ok())
-                        .unwrap_or(self.state.rows);
+                    let rows = parts.next().and_then(|s| s.parse::<u16>().ok()).unwrap_or(self.state.rows);
                     self.resize_and_refresh(cols, rows).await;
                 }
             }
@@ -2092,9 +1947,7 @@ impl DefaultViewMuxSession {
 
     async fn handle_split_command(&mut self, rest: &str, vp: (u16, u16)) -> anyhow::Result<()> {
         let mut parts = rest.split_whitespace();
-        let dir_tok = parts
-            .next()
-            .ok_or_else(|| anyhow!("split requires direction `h` or `v`"))?;
+        let dir_tok = parts.next().ok_or_else(|| anyhow!("split requires direction `h` or `v`"))?;
         let dir = match dir_tok.to_ascii_lowercase().as_str() {
             "h" | "horz" | "horizontal" => SplitDir::Horizontal,
             "v" | "vert" | "vertical" => SplitDir::Vertical,
@@ -2107,11 +1960,7 @@ impl DefaultViewMuxSession {
     async fn step_page(&mut self, forward: bool) {
         let len = DefaultViewPage::ALL.len();
         let idx = self.state.active_page as usize;
-        let next = if forward {
-            (idx + 1) % len
-        } else {
-            (idx + len - 1) % len
-        };
+        let next = if forward { (idx + 1) % len } else { (idx + len - 1) % len };
         self.select_page_and_sync(DefaultViewPage::ALL[next]).await;
     }
 
@@ -2127,10 +1976,7 @@ impl DefaultViewMuxSession {
 
     async fn refresh_if_explore_visible(&mut self) {
         self.sync_state();
-        let areas = compute_areas(
-            Rect::new(0, 0, self.state.cols, self.state.rows),
-            &self.state,
-        );
+        let areas = compute_areas(Rect::new(0, 0, self.state.cols, self.state.rows), &self.state);
         if areas.explore_graph.width > 0 && areas.explore_graph.height > 0 {
             let vp = self.workspace_viewport();
             self.mux.refresh_visible_panes_except(vp, None).await;
@@ -2153,25 +1999,14 @@ impl DefaultViewMuxSession {
             self.mux.restarts()
         );
         for sid in self.mux.session_order() {
-            let Some(s) = self.mux.session(sid) else {
-                continue;
-            };
+            let Some(s) = self.mux.session(sid) else { continue };
             let slot = s.slot_id.as_deref().unwrap_or("background");
             let hdr = format!(
                 "PANE session={} app={} slot={} status={} restarts={}",
-                s.session_id,
-                s.app_id,
-                slot,
-                status_tag(s.status),
-                s.restart_count
+                s.session_id, s.app_id, slot, status_tag(s.status), s.restart_count
             );
             let _ = writeln!(out, "{}", escape_free(&hdr));
-            for line in s
-                .last_lines
-                .iter()
-                .filter(|l| !l.trim().is_empty())
-                .take(TEXT_MODE_MAX_LINES_PER_PANE)
-            {
+            for line in s.last_lines.iter().filter(|l| !l.trim().is_empty()).take(TEXT_MODE_MAX_LINES_PER_PANE) {
                 let _ = writeln!(out, "  | {}", escape_free(line));
             }
         }
@@ -2180,17 +2015,10 @@ impl DefaultViewMuxSession {
 }
 
 fn split_command_head(trimmed: &str) -> (&str, &str) {
-    trimmed
-        .find(char::is_whitespace)
-        .map_or((trimmed, ""), |idx| {
-            let after = &trimmed[idx..];
-            (
-                &trimmed[..idx],
-                after
-                    .strip_prefix(' ')
-                    .unwrap_or_else(|| after.trim_start()),
-            )
-        })
+    trimmed.find(char::is_whitespace).map_or((trimmed, ""), |idx| {
+        let after = &trimmed[idx..];
+        (&trimmed[..idx], after.strip_prefix(' ').unwrap_or_else(|| after.trim_start()))
+    })
 }
 
 fn key_to_pane_bytes(key: &Key) -> Option<Vec<u8>> {
@@ -2234,10 +2062,7 @@ fn draw_explore_mux_region(
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let outer = region_block(
-        REGION_EXPLORE_GRAPH,
-        state.active_page == DefaultViewPage::ExploreGraph,
-    );
+    let outer = region_block(REGION_EXPLORE_GRAPH, state.active_page == DefaultViewPage::ExploreGraph);
     let inner = outer.inner(area);
     frame.render_widget(outer, area);
     if inner.width == 0 || inner.height == 0 {
@@ -2279,27 +2104,16 @@ fn draw_explorer_sidebar(frame: &mut Frame<'_>, area: Rect, mux: &WorldPaneMux) 
             .iter()
             .enumerate()
             .map(|(idx, e)| {
-                let mark = if idx == mux.explorer_selected() {
-                    '>'
-                } else {
-                    ' '
-                };
-                let purity = if e.is_pure && caps_are_pure(&e.requested_caps) {
-                    'P'
-                } else {
-                    'I'
-                };
+                let mark = if idx == mux.explorer_selected() { '>' } else { ' ' };
+                let purity = if e.is_pure && caps_are_pure(&e.requested_caps) { 'P' } else { 'I' };
                 format!("{mark} [{purity}] {}", escape_free(&e.app_id))
             })
             .collect()
     };
     let visible_rows = usize::from(area.height.saturating_sub(2)).max(1);
-    let scroll_y = u16::try_from(
-        mux.explorer_selected()
-            .saturating_add(1)
-            .saturating_sub(visible_rows),
-    )
-    .unwrap_or(u16::MAX);
+    let scroll_y =
+        u16::try_from(mux.explorer_selected().saturating_add(1).saturating_sub(visible_rows))
+            .unwrap_or(u16::MAX);
     let title = format!(" Explorer ({}) ", mux.catalog().len());
     frame.render_widget(
         Paragraph::new(lines_text(&lines))
@@ -2315,13 +2129,9 @@ fn draw_workspace_tree(frame: &mut Frame<'_>, workspace_rect: Rect, mux: &WorldP
             continue;
         }
         let (Ok(x), Ok(y), Ok(w), Ok(h)) = (
-            u16::try_from(slot.rect.x),
-            u16::try_from(slot.rect.y),
-            u16::try_from(slot.rect.width),
-            u16::try_from(slot.rect.height),
-        ) else {
-            continue;
-        };
+            u16::try_from(slot.rect.x), u16::try_from(slot.rect.y),
+            u16::try_from(slot.rect.width), u16::try_from(slot.rect.height),
+        ) else { continue };
         let pane_rect = Rect::new(x, y, w, h).intersection(workspace_rect);
         if pane_rect.width > 0 && pane_rect.height > 0 {
             draw_single_pane(frame, pane_rect, &slot, mux);
@@ -2329,33 +2139,14 @@ fn draw_workspace_tree(frame: &mut Frame<'_>, workspace_rect: Rect, mux: &WorldP
     }
 }
 
-fn draw_single_pane(
-    frame: &mut Frame<'_>,
-    pane_rect: Rect,
-    slot: &ResolvedSlot,
-    mux: &WorldPaneMux,
-) {
+fn draw_single_pane(frame: &mut Frame<'_>, pane_rect: Rect, slot: &ResolvedSlot, mux: &WorldPaneMux) {
     let session = mux.session(&slot.session_id);
     let focused = mux.focused_slot_id() == Some(slot.slot_id.as_str());
-    let input_active = session
-        .is_some_and(|s| *mux.input_target() == InputTarget::ChildPane(s.session_id.clone()));
-    let badge = if input_active {
-        " [INPUT]"
-    } else if focused {
-        " *"
-    } else {
-        ""
-    };
+    let input_active = session.is_some_and(|s| *mux.input_target() == InputTarget::ChildPane(s.session_id.clone()));
+    let badge = if input_active { " [INPUT]" } else if focused { " *" } else { "" };
     let title = session.map_or_else(
         || format!(" (empty) [{}]{badge} ", escape_free(&slot.slot_id)),
-        |s| {
-            format!(
-                " {} [{}:{}]{badge} ",
-                escape_free(&s.app_id),
-                escape_free(&slot.slot_id),
-                escape_free(&s.session_id)
-            )
-        },
+        |s| format!(" {} [{}:{}]{badge} ", escape_free(&s.app_id), escape_free(&slot.slot_id), escape_free(&s.session_id)),
     );
     let block = region_block(&title, focused || input_active);
     let inner = block.inner(pane_rect);
@@ -2367,17 +2158,11 @@ fn draw_single_pane(
         if let Some(WorldSurface::Screen(screen)) = &session.last_surface {
             render_screen_surface(frame, inner, screen);
         } else {
-            frame.render_widget(
-                Paragraph::new(lines_text(&session.last_lines)).wrap(Wrap { trim: false }),
-                inner,
-            );
+            frame.render_widget(Paragraph::new(lines_text(&session.last_lines)).wrap(Wrap { trim: false }), inner);
         }
     } else {
         let hint = vec!["Empty slot: press Enter or 'l' to launch".to_owned()];
-        frame.render_widget(
-            Paragraph::new(lines_text(&hint)).wrap(Wrap { trim: false }),
-            inner,
-        );
+        frame.render_widget(Paragraph::new(lines_text(&hint)).wrap(Wrap { trim: false }), inner);
     }
 }
 
@@ -2401,48 +2186,28 @@ pub fn render_screen_surface(frame: &mut Frame<'_>, inner: Rect, screen: &Screen
             break;
         };
         for col in 0..fw {
-            let Some(cell) = fitted.cells.get(row * fw + col) else {
-                continue;
-            };
+            let Some(cell) = fitted.cells.get(row * fw + col) else { continue };
             if cell.columns == 0 {
                 continue;
             }
             let Some(dst_x) = u16::try_from(col).ok().and_then(|c| inner.x.checked_add(c)) else {
                 break;
             };
-            let Some(dst) = buf.cell_mut((dst_x, dst_y)) else {
-                continue;
-            };
-            let (fg_idx, bold) = cell
-                .token
-                .map_or((cell.fg, cell.bold), StyleToken::ansi_style);
-            let fg = if fg_idx == 0 {
-                Color::Reset
-            } else {
-                Color::Indexed(fg_idx)
-            };
-            let bg = if cell.bg == 0 {
-                Color::Reset
-            } else {
-                Color::Indexed(cell.bg)
-            };
+            let Some(dst) = buf.cell_mut((dst_x, dst_y)) else { continue };
+            let (fg_idx, bold) = cell.token.map_or((cell.fg, cell.bold), StyleToken::ansi_style);
+            let fg = if fg_idx == 0 { Color::Reset } else { Color::Indexed(fg_idx) };
+            let bg = if cell.bg == 0 { Color::Reset } else { Color::Indexed(cell.bg) };
             let mut style = Style::new().fg(fg).bg(bg);
             if bold {
                 style = style.add_modifier(Modifier::BOLD);
             }
             let safe = escape_free(&cell.symbol);
-            dst.set_symbol(if safe.is_empty() { " " } else { safe.as_str() })
-                .set_style(style);
+            dst.set_symbol(if safe.is_empty() { " " } else { safe.as_str() }).set_style(style);
         }
     }
 }
 
-fn draw_apps_strip_with_mux(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    state: &DefaultViewState,
-    mux: &WorldPaneMux,
-) {
+fn draw_apps_strip_with_mux(frame: &mut Frame<'_>, area: Rect, state: &DefaultViewState, mux: &WorldPaneMux) {
     if area.width == 0 || area.height == 0 {
         return;
     }
@@ -2452,37 +2217,255 @@ fn draw_apps_strip_with_mux(
         .iter()
         .filter_map(|sid| mux.session(sid))
         .map(|s| {
-            if matches!(
-                s.status,
-                SessionStatus::Background | SessionStatus::Detached
-            ) {
+            if matches!(s.status, SessionStatus::Background | SessionStatus::Detached) {
                 bg_count += 1;
             }
             format!(
                 "[{}] {} ({} #{} r={})",
-                status_tag(s.status),
-                escape_free(&s.app_id),
-                escape_free(&s.session_id),
-                s.tick_count,
-                s.restart_count
+                status_tag(s.status), escape_free(&s.app_id), escape_free(&s.session_id), s.tick_count, s.restart_count
             )
         })
         .collect();
-    let mut line = format!(
-        "Background ({bg_count}) total={} restarts={}",
-        mux.session_count(),
-        mux.restarts()
-    );
+    let mut line = format!("Background ({bg_count}) total={} restarts={}", mux.session_count(), mux.restarts());
     if !chips.is_empty() {
         let _ = write!(line, " | {}", chips.join(" | "));
     }
     frame.render_widget(
-        Paragraph::new(Line::raw(escape_free(&line))).block(region_block(
-            REGION_APPS,
-            state.active_page == DefaultViewPage::Apps,
-        )),
+        Paragraph::new(Line::raw(escape_free(&line)))
+            .block(region_block(REGION_APPS, state.active_page == DefaultViewPage::Apps)),
         area,
     );
+}
+
+fn first_slot_id(tree: &LayoutNode) -> Option<String> {
+    collect_slots(tree).first().map(|leaf| leaf.slot_id.clone())
+}
+
+fn leaf_depth(node: &LayoutNode, slot_id: &str) -> Option<usize> {
+    leaf_depth_inner(node, slot_id, 0)
+}
+
+fn leaf_depth_inner(node: &LayoutNode, slot_id: &str, depth: usize) -> Option<usize> {
+    if depth >= MAX_DEPTH {
+        return None;
+    }
+    match node {
+        LayoutNode::Leaf(leaf) => (leaf.slot_id == slot_id).then_some(depth),
+        LayoutNode::Split { children: nodes, .. } | LayoutNode::Grid { cells: nodes, .. } => {
+            nodes.iter().find_map(|c| leaf_depth_inner(c, slot_id, depth + 1))
+        }
+        LayoutNode::SidePanel { sides, center } => sides
+            .iter()
+            .find_map(|s| leaf_depth_inner(&s.node, slot_id, depth + 1))
+            .or_else(|| leaf_depth_inner(center, slot_id, depth + 1)),
+        LayoutNode::Tabs { tabs, .. } => {
+            tabs.iter().find_map(|t| leaf_depth_inner(&t.node, slot_id, depth + 1))
+        }
+    }
+}
+
+fn find_leaf<'a>(node: &'a LayoutNode, slot_id: &str) -> Option<&'a LeafData> {
+    match node {
+        LayoutNode::Leaf(leaf) => (leaf.slot_id == slot_id).then_some(leaf),
+        LayoutNode::Split { children: nodes, .. } | LayoutNode::Grid { cells: nodes, .. } => {
+            nodes.iter().find_map(|c| find_leaf(c, slot_id))
+        }
+        LayoutNode::SidePanel { sides, center } => sides
+            .iter()
+            .find_map(|s| find_leaf(&s.node, slot_id))
+            .or_else(|| find_leaf(center, slot_id)),
+        LayoutNode::Tabs { tabs, .. } => tabs.iter().find_map(|t| find_leaf(&t.node, slot_id)),
+    }
+}
+
+fn find_leaf_mut<'a>(node: &'a mut LayoutNode, slot_id: &str) -> Option<&'a mut LeafData> {
+    match node {
+        LayoutNode::Leaf(leaf) => (leaf.slot_id == slot_id).then_some(leaf),
+        LayoutNode::Split { children: nodes, .. } | LayoutNode::Grid { cells: nodes, .. } => {
+            nodes.iter_mut().find_map(|c| find_leaf_mut(c, slot_id))
+        }
+        LayoutNode::SidePanel { sides, center } => sides
+            .iter_mut()
+            .find_map(|s| find_leaf_mut(&mut s.node, slot_id))
+            .or_else(|| find_leaf_mut(center, slot_id)),
+        LayoutNode::Tabs { tabs, .. } => {
+            tabs.iter_mut().find_map(|t| find_leaf_mut(&mut t.node, slot_id))
+        }
+    }
+}
+
+fn find_first_unoccupied_leaf(
+    node: &LayoutNode,
+    sessions: &BTreeMap<String, ChildPaneSession>,
+) -> Option<String> {
+    collect_slots(node)
+        .into_iter()
+        .find(|leaf| leaf.app_id.is_empty() || !sessions.contains_key(&leaf.session_id))
+        .map(|leaf| leaf.slot_id)
+}
+
+fn bind_leaf(
+    node: &mut LayoutNode,
+    slot_id: &str,
+    app_id: &str,
+    session_id: &str,
+    title: &str,
+    mode: EmbedMode,
+) {
+    if let Some(leaf) = find_leaf_mut(node, slot_id) {
+        app_id.clone_into(&mut leaf.app_id);
+        session_id.clone_into(&mut leaf.session_id);
+        title.clone_into(&mut leaf.title);
+        leaf.mode = mode;
+    }
+}
+
+fn clear_leaf_binding(node: &mut LayoutNode, slot_id: &str) {
+    if let Some(leaf) = find_leaf_mut(node, slot_id) {
+        leaf.app_id.clear();
+        leaf.session_id.clear();
+        leaf.title.clear();
+    }
+}
+
+fn clear_all_leaf_bindings(node: &mut LayoutNode) {
+    match node {
+        LayoutNode::Leaf(leaf) => {
+            leaf.app_id.clear();
+            leaf.session_id.clear();
+            leaf.title.clear();
+        }
+        LayoutNode::Split { children: nodes, .. } | LayoutNode::Grid { cells: nodes, .. } => {
+            nodes.iter_mut().for_each(clear_all_leaf_bindings);
+        }
+        LayoutNode::SidePanel { sides, center } => {
+            for side in sides {
+                clear_all_leaf_bindings(&mut side.node);
+            }
+            clear_all_leaf_bindings(center);
+        }
+        LayoutNode::Tabs { tabs, .. } => {
+            for tab in tabs {
+                clear_all_leaf_bindings(&mut tab.node);
+            }
+        }
+    }
+}
+
+fn split_leaf_in_tree(
+    node: &mut LayoutNode,
+    target_slot_id: &str,
+    dir: SplitDir,
+    new_leaf: LeafData,
+    depth: usize,
+) -> Result<bool, LayoutError> {
+    if depth >= MAX_DEPTH {
+        return Err(LayoutError::MaxDepthExceeded);
+    }
+    match node {
+        LayoutNode::Leaf(leaf) => {
+            if leaf.slot_id != target_slot_id {
+                return Ok(false);
+            }
+            if depth + 1 >= MAX_DEPTH {
+                return Err(LayoutError::MaxDepthExceeded);
+            }
+            *node = LayoutNode::Split {
+                dir,
+                weights: vec![50, 50],
+                children: vec![LayoutNode::Leaf(leaf.clone()), LayoutNode::Leaf(new_leaf)],
+            };
+            Ok(true)
+        }
+        LayoutNode::Split { children: nodes, .. } | LayoutNode::Grid { cells: nodes, .. } => {
+            for child in nodes {
+                if leaf_depth_inner(child, target_slot_id, depth + 1).is_some() {
+                    return split_leaf_in_tree(child, target_slot_id, dir, new_leaf, depth + 1);
+                }
+            }
+            Ok(false)
+        }
+        LayoutNode::SidePanel { sides, center } => {
+            for side in sides {
+                if leaf_depth_inner(&side.node, target_slot_id, depth + 1).is_some() {
+                    return split_leaf_in_tree(&mut side.node, target_slot_id, dir, new_leaf, depth + 1);
+                }
+            }
+            split_leaf_in_tree(center, target_slot_id, dir, new_leaf, depth + 1)
+        }
+        LayoutNode::Tabs { tabs, .. } => {
+            for tab in tabs {
+                if leaf_depth_inner(&tab.node, target_slot_id, depth + 1).is_some() {
+                    return split_leaf_in_tree(&mut tab.node, target_slot_id, dir, new_leaf, depth + 1);
+                }
+            }
+            Ok(false)
+        }
+    }
+}
+
+fn activate_tab_containing(node: &mut LayoutNode, target_slot: &str) -> bool {
+    match node {
+        LayoutNode::Leaf(leaf) => leaf.slot_id == target_slot,
+        LayoutNode::Split { children: nodes, .. } | LayoutNode::Grid { cells: nodes, .. } => {
+            nodes.iter_mut().any(|c| activate_tab_containing(c, target_slot))
+        }
+        LayoutNode::SidePanel { sides, center } => {
+            sides.iter_mut().any(|s| activate_tab_containing(&mut s.node, target_slot))
+                || activate_tab_containing(center, target_slot)
+        }
+        LayoutNode::Tabs { active_idx, tabs, .. } => {
+            for (idx, tab) in tabs.iter_mut().enumerate() {
+                if activate_tab_containing(&mut tab.node, target_slot) {
+                    if let Ok(i) = u32::try_from(idx) {
+                        *active_idx = i;
+                    }
+                    return true;
+                }
+            }
+            false
+        }
+    }
+}
+
+fn slot_viewport_in_tree(tree: &LayoutNode, slot_id: &str, vp: (u16, u16)) -> (u16, u16) {
+    solve(tree, LayoutRect::new(0, 0, u32::from(vp.0), u32::from(vp.1)))
+        .into_iter()
+        .find(|s| s.slot_id == slot_id && s.active && s.rect.width > 0 && s.rect.height > 0)
+        .map_or_else(|| ChildPaneSession::clamp_viewport(vp), |s| rect_inner_vp(s.rect))
+}
+
+fn make_leaf(slot_id: String, app_id: &str, session_id: &str, title: &str, mode: EmbedMode) -> LeafData {
+    LeafData {
+        slot_id,
+        app_id: app_id.to_owned(),
+        session_id: session_id.to_owned(),
+        title: title.to_owned(),
+        min_w: 0,
+        min_h: 0,
+        mode,
+    }
+}
+
+fn apply_launch_placement(
+    tree: &mut LayoutNode,
+    placement: &LaunchPlacement,
+    app_id: &str,
+    session_id: &str,
+    title: &str,
+    mode: EmbedMode,
+) -> anyhow::Result<(String, bool)> {
+    match placement {
+        LaunchPlacement::ExistingSlot(slot_id) => {
+            bind_leaf(tree, slot_id, app_id, session_id, title, mode);
+            Ok((slot_id.clone(), false))
+        }
+        LaunchPlacement::AutoSplit { parent_slot, dir, new_slot } => {
+            let leaf = make_leaf(new_slot.clone(), app_id, session_id, title, mode);
+            split_leaf_in_tree(tree, parent_slot, *dir, leaf, 0).map_err(anyhow::Error::new)?;
+            Ok((new_slot.clone(), true))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2490,8 +2473,7 @@ fn draw_apps_strip_with_mux(
 mod tests {
     use super::*;
 
-    const COUNTER_WASM: &[u8] =
-        include_bytes!("../../../examples/roc-text-counter/text-counter.wasm");
+    const COUNTER_WASM: &[u8] = include_bytes!("../../../examples/roc-text-counter/text-counter.wasm");
 
     #[tokio::test]
     async fn opener_known_set_cleans_up_on_close_rollback_and_shutdown() {

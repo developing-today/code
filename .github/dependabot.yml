@@ -132,22 +132,9 @@ updates:
     groups:
       npm-atlas-search-worker:
         patterns: ["*"]
-  # The id e2e suite runs Playwright against nixpkgs' playwright-driver
-  # browsers, so @playwright/test must stay on the nixpkgs driver version
-  # (1.63.0 today). A bump past it looks for browser revisions the Nix
-  # link farm doesn't have and fails every e2e spec (#13843). Move it
-  # with the flake's nixpkgs, not on its own.
-  - package-ecosystem: "bun"
-    directory: "/pkgs/id/e2e"
-    schedule:
-      interval: "weekly"
-    groups:
-      bun:
-        patterns: ["*"]
-    ignore:
-      - dependency-name: "@playwright/test"
   - package-ecosystem: "bun"
     directories:
+      - "/pkgs/id/e2e"
       - "/pkgs/id/web"
       - "/pkgs/mcpx/plugin/opencode"
       - "/pm-stack/aggregator"
@@ -197,13 +184,6 @@ updates:
       # Android target. Bump it by hand and check it with the id shell
       # release's Android leg (id-shell-release.yml, platform android).
       - dependency-name: "jni"
-        update-types:
-          ["version-update:semver-minor", "version-update:semver-major"]
-      # n0-mainline must match the version iroh-mainline-address-lookup is
-      # built on: tests/dht_testnet.rs hands its DhtBuilder to that crate,
-      # so a lone bump to a newer n0-mainline splits it in the lock and the
-      # test fails with E0308 (#15143, #13843). Move both together by hand.
-      - dependency-name: "n0-mainline"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: "pip"
