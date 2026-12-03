@@ -253,7 +253,7 @@ export function promptPacket(
   return {
     title: `Owner ${as.named} ${repo}#${number}: ${first}`.slice(0, 180),
     body: `Instruction from the owner, sent from the PM console: ${url}`,
-    priority: 10,
+    priority: 1,
     dedupe_key: `repo-health:v1:triage:${repo}:issue:${number}`,
     payload: {
       schema: "repo-task/v1",
@@ -270,7 +270,7 @@ export function promptPacket(
         exclude: as.exclude,
       },
       risk: { level: "low", flags: ["owner-prompt"] },
-      priority_reason: "Owner prompt from the console: top band (10).",
+      priority_reason: "Owner prompt from the console: top band (1).",
       timebox_minutes: as.minutes,
       max_attempts: 1000,
       context_refs: [url],

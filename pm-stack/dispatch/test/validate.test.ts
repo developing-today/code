@@ -17,58 +17,57 @@ import {
 
 describe("priority mapping", () => {
   test("names map to the design bands", () => {
-    expect(resolvePriority("critical")).toBe(10);
-    expect(resolvePriority("high")).toBe(20);
-    expect(resolvePriority("normal")).toBe(40);
-    expect(resolvePriority("low")).toBe(70);
-    expect(resolvePriority("HIGH")).toBe(20);
+    expect(resolvePriority("critical")).toBe(1);
+    expect(resolvePriority("high")).toBe(2);
+    expect(resolvePriority("normal")).toBe(4);
+    expect(resolvePriority("low")).toBe(7);
+    expect(resolvePriority("HIGH")).toBe(2);
   });
 
-  test("absent defaults to normal (40)", () => {
-    expect(resolvePriority(undefined)).toBe(40);
-    expect(resolvePriority(null)).toBe(40);
+  test("absent defaults to normal (4)", () => {
+    expect(resolvePriority(undefined)).toBe(4);
+    expect(resolvePriority(null)).toBe(4);
   });
 
   test("scale numbers pass through", () => {
-    for (const v of [10, 20, 30, 40, 50, 70, 90]) expect(resolvePriority(v)).toBe(v);
+    for (const v of [1, 2, 3, 4, 5, 6, 7, 8, 9]) expect(resolvePriority(v)).toBe(v);
   });
 
-  test("resolve_priority_preserves_ratified_15_25_without_snapping", () => {
-    // DST-02 (#9452): ratified expedite=15 and next-up=25 are preserved
-    // losslessly — never aliased to 10/20 or to each other.
-    expect(resolvePriority(15)).toBe(15);
-    expect(resolvePriority(25)).toBe(25);
-    expect(resolvePriority("15")).toBe(15);
-    expect(resolvePriority("25")).toBe(25);
-    expect(RATIFIED_BAND_VALUES).toContain(15);
-    expect(RATIFIED_BAND_VALUES).toContain(25);
+  test("resolve_priority_preserves_ratified_1_2_without_snapping", () => {
+    // DST-02 (#9452) on the #19177 dense scale: ratified expedite=1
+    // and next-up=2 are preserved losslessly — never aliased to each
+    // other or to a neighbouring step.
+    expect(resolvePriority(1)).toBe(1);
+    expect(resolvePriority(2)).toBe(2);
+    expect(resolvePriority("1")).toBe(1);
+    expect(resolvePriority("2")).toBe(2);
+    expect(RATIFIED_BAND_VALUES).toContain(1);
+    expect(RATIFIED_BAND_VALUES).toContain(2);
   });
 
   test("decimal integer strings follow the numeric scale and validation", () => {
-    for (const v of [10, 15, 20, 25, 30, 40, 50, 70, 90]) expect(resolvePriority(String(v))).toBe(resolvePriority(v));
-    for (const v of ["5", "95", "50.5", "", "0x32", "5e1"]) {
+    for (const v of [1, 2, 3, 4, 5, 6, 7, 8, 9]) expect(resolvePriority(String(v))).toBe(resolvePriority(v));
+    for (const v of ["15", "95", "50.5", "", "0x32", "5e1"]) {
       expect(() => resolvePriority(v)).toThrow(ValidationError);
     }
   });
 
-  test("off-profile integers are rejected, never snapped (fleet.queue v1 shared contract)", () => {
-    // #16859 / #9199: one contract at every producer boundary. The
-    // fleet.queue v1 profile rejects off-profile values
-    // (PriorityError::OffProfile, pkgs/fleet/crates/fleet-queue/src/work/priority.rs)
-    // and the packet validator rejects them identically
+  test("out-of-range integers are rejected, never snapped (fleet.queue v2 shared contract)", () => {
+    // #19177 / #9199: one contract at every producer boundary. The
+    // fleet.queue v2 profile accepts exactly 1-9
+    // (pkgs/fleet/crates/fleet-queue/src/work/priority.rs)
+    // and the packet validator rejects out-of-range values identically
     // (pkgs/fleet/crates/fleet-queue/src/validate.rs). This dispatch
     // adapter pins the same contract: rejection, never silent snapping.
-    // (16 is the survey case from #16859: it used to snap to 20 here while
-    // both Rust boundaries rejected it.)
-    for (const v of [16, 24, 26, 45, 60, 80, 89]) {
+    for (const v of [10, 15, 16, 24, 26, 45, 60, 80, 89, 90]) {
       expect(() => resolvePriority(v)).toThrow(ValidationError);
-      expect(() => resolvePriority(v)).toThrow(/not on the fleet\.queue v1 profile scale/);
+      expect(() => resolvePriority(v)).toThrow(/out of range on the fleet\.queue v2 profile scale/);
       expect(() => resolvePriority(String(v))).toThrow(ValidationError);
     }
   });
 
   test("out-of-range and non-numeric priorities are rejected", () => {
-    expect(() => resolvePriority(5)).toThrow(ValidationError);
+    expect(() => resolvePriority(0)).toThrow(ValidationError);
     expect(() => resolvePriority(95)).toThrow(ValidationError);
     expect(() => resolvePriority(40.5)).toThrow(ValidationError);
     expect(() => resolvePriority("urgent")).toThrow(ValidationError);

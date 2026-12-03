@@ -47,9 +47,9 @@ non-empty RFC 3339 timestamp no more than 366 days in the future. Durations
 and limits throughout the queue are **rejected, never clamped**, identically
 at client and broker.
 
-Two stored-priority exceptions: at enqueue, a payload whose `labels` array
-contains `expedite` stores priority **15**, else `next-up` stores **25**.
-These stored values are deliberately not on the packet scale.
+Label-band derivations at enqueue: a payload whose `labels` array
+contains `expedite` stores priority **1**, else `next-up` stores **2**
+(the #19177 dense-scale equivalents of the #7030 bands).
 
 **Dedupe.** Enqueue dedupes on `(queue, dedupe_key)` among _live_ rows, and
 separately on work identity (repo, issue, kind family): a live task already
@@ -70,14 +70,14 @@ present: the broker works across the one fleet queue.
 ## Priority: urgency, importance, and pressure
 
 A task's stored `priority` is its **intrinsic urgency** — how soon
-it must move — under the versioned profile `fleet.queue` v1. The
-profile has nine steps (lower = sooner): 10 critical, 15 expedite,
-20 high, 25 next-up, 30, 40 normal (the default), 50, 70 low, 90.
-The named steps are the GitHub bands projected by name — `priority/critical`
-→ 10, `expedite` → 15, `priority/high` → 20, `next-up` → 25,
-`priority/normal` → 40, `priority/low` → 70 — and the two ratified
-bands (15, 25, #7030) are stored exactly, never snapped to the
-packet scale. A NULL priority means explicitly untriaged and sorts
+it must move — under the versioned profile `fleet.queue` v2 (#19177).
+The profile is the dense 1–9 scale (lower = sooner): 1 immediate,
+2 now, 3 critical, 4 urgent (the default), 5 very-high, 6 high,
+7 medium, 8 low, 9 minimal; every integer in range is a valid step.
+The GitHub bands project by category — `priority/critical` → 1,
+`priority/high` → 2, `priority/normal` → 4, `priority/low` → 7 —
+and the two ratified bands (#7030) store at 1 (`expedite`) and
+2 (`next-up`) exactly, never snapped. A NULL priority means explicitly untriaged and sorts
 last; no read path may substitute a default for it.
 
 Priority is not one number, and the other two axes are not stored

@@ -104,6 +104,16 @@ pub const QUEUE_PROFILE_VERSION: &str = "1";
 pub const EXPEDITE_VALUE: i64 = 15;
 /// #7030 ratified stored band for the `next-up` label.
 pub const NEXT_UP_VALUE: i64 = 25;
+
+/// Version of the #19177 dense-scale queue/dispatch profile.
+pub const QUEUE_PROFILE_VERSION_V2: &str = "2";
+/// #19177: the `expedite` band's stored value on the v2 dense
+/// scale (Drew's 2026-12-03 ruling: the expedite band is 1-2,
+/// prescribed value 1).
+pub const EXPEDITE_VALUE_V2: i64 = 1;
+/// #19177: the `next-up` band's stored value on the v2 dense
+/// scale (prescribed value 2).
+pub const NEXT_UP_VALUE_V2: i64 = 2;
 /// Wire schema identifier of a temporary opportunity boost.
 pub const OPPORTUNITY_BOOST_SCHEMA_VERSION: &str = "fleet.priority-opportunity-boost/v1";
 /// The most scale steps one opportunity boost may move an item.
@@ -820,6 +830,96 @@ pub fn check_priority_write(
     } else {
         Err(ContractError::OwnerPolicyProtected.into())
     }
+}
+
+impl PriorityProfile {
+    /// The #19177 queue/dispatch profile v2: the dense 1-9 scale
+    /// Drew ordered 2026-12-03 (issue #19177), replacing the sparse
+    /// trailing-zero scale. Every integer in 1..=9 is a member, so
+    /// no in-range value can be off-profile. Names are the #14100
+    /// vocabulary the ruling kept, mapped by the issue's
+    /// divide-by-10 table: 1 immediate, 2 now, 3 critical, 4 urgent,
+    /// 5 very-high, 6 high, 7 medium, 8 low, 9 minimal. The #7030
+    /// bands coincide with scale values here (expedite = 1,
+    /// next-up = 2) instead of sitting between steps, so they are
+    /// recorded as label derivations in `validate.rs`, not as
+    /// separate profile entries. Default `urgent` — the v2 position
+    /// of v1's default `normal` (40 → 4).
+    pub fn queue_v2() -> PriorityProfile {
+        let scale = |value: i64, name: &str| ProfileEntry {
+            value,
+            name: name.to_string(),
+            kind: EntryKind::Scale,
+            evidence_refs: Vec::new(),
+        };
+        PriorityProfile {
+            schema_version: PRIORITY_PROFILE_SCHEMA_VERSION.to_string(),
+            profile_id: QUEUE_PROFILE_ID.to_string(),
+            version: QUEUE_PROFILE_VERSION_V2.to_string(),
+            default_name: Some("urgent".to_string()),
+            entries: vec![
+                scale(1, "immediate"),
+                scale(2, "now"),
+                scale(3, "critical"),
+                scale(4, "urgent"),
+                scale(5, "very-high"),
+                scale(6, "high"),
+                scale(7, "medium"),
+                scale(8, "low"),
+                scale(9, "minimal"),
+            ],
+        }
+    }
+}
+
+/// The explicit, dated, named-intent v1 → v2 profile mapping
+/// (#19177, Drew's ruling 2026-12-03). This is the only sanctioned
+/// translation of a stored v1 value onto the dense scale: each
+/// entry names the v1 intent and the v2 name carrying that intent
+/// (expedite and next-up fold onto the top two v2 steps, where the
+/// bands now live). A v1 name with no entry would be unmapped;
+/// every v1 name has one.
+pub fn queue_v1_to_v2_mapping() -> ProfileMapping {
+    let entry = |from_name: &str, to_name: &str| NamedMappingEntry {
+        from_name: from_name.to_string(),
+        to_name: to_name.to_string(),
+    };
+    ProfileMapping {
+        schema_version: PROFILE_MAPPING_SCHEMA_VERSION.to_string(),
+        mapping_id: "fleet.queue-v1-to-v2-19177".to_string(),
+        version: "1".to_string(),
+        policy_ref: "code#19177".to_string(),
+        from_profile_id: QUEUE_PROFILE_ID.to_string(),
+        from_profile_version: QUEUE_PROFILE_VERSION.to_string(),
+        to_profile_id: QUEUE_PROFILE_ID.to_string(),
+        to_profile_version: QUEUE_PROFILE_VERSION_V2.to_string(),
+        entries: vec![
+            entry("critical", "immediate"),
+            entry("expedite", "immediate"),
+            entry("high", "now"),
+            entry("next-up", "now"),
+            entry("scale-30", "critical"),
+            entry("normal", "urgent"),
+            entry("scale-50", "very-high"),
+            entry("low", "medium"),
+            entry("scale-90", "minimal"),
+        ],
+    }
+}
+
+/// Golden ordering of the v2 queue profile, value → name.
+pub fn queue_v2_golden() -> BTreeMap<i64, &'static str> {
+    BTreeMap::from([
+        (1, "immediate"),
+        (2, "now"),
+        (3, "critical"),
+        (4, "urgent"),
+        (5, "very-high"),
+        (6, "high"),
+        (7, "medium"),
+        (8, "low"),
+        (9, "minimal"),
+    ])
 }
 
 /// Golden ordering of the queue profile, value → name, for fixtures
@@ -2346,6 +2446,52 @@ mod tests {
                     to_name: t.to_string(),
                 })
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn queue_v2_dense_scale_and_v1_mapping() {
+        // #19177 acceptance: the full 1-9 range is valid on v2.
+        let v2 = PriorityProfile::queue_v2();
+        v2.validate().unwrap();
+        let golden = queue_v2_golden();
+        let members: Vec<(i64, &str)> = v2
+            .entries
+            .iter()
+            .map(|e| (e.value, e.name.as_str()))
+            .collect();
+        let expected: Vec<(i64, &str)> = golden.iter().map(|(v, n)| (*v, *n)).collect();
+        assert_eq!(members, expected);
+        for n in 1..=9 {
+            assert_eq!(v2.validate_value(n).unwrap().value, n);
+        }
+        for bad in [0, 10, 15, 90] {
+            assert!(v2.validate_value(bad).is_err(), "{bad}");
+        }
+        assert_eq!(v2.default_name.as_deref(), Some("urgent"));
+
+        // The v1 -> v2 mapping validates against both profiles and
+        // carries every v1 member to its divide-by-10 value,
+        // preserving order (bands fold onto 1 and 2).
+        let v1 = PriorityProfile::queue_v1();
+        let mapping = queue_v1_to_v2_mapping();
+        mapping.validate(&v1, &v2).unwrap();
+        let cases = [
+            (10, 1),
+            (15, 1),
+            (20, 2),
+            (25, 2),
+            (30, 3),
+            (40, 4),
+            (50, 5),
+            (70, 7),
+            (90, 9),
+        ];
+        for (from, to) in cases {
+            let mapped = mapping
+                .map_value(&v1, &v2, &v1.validate_value(from).unwrap())
+                .unwrap();
+            assert_eq!(mapped.value, to, "{from}");
         }
     }
 

@@ -16,6 +16,13 @@ nothing against them):
 - #7030 — Drew's ratification of the stored queue bands
   `expedite = 15` and `next-up = 25` (comments 6715673367 and
   6786217364), and the protected owner priority policy.
+- #19177 — Drew's 2026-12-03 ruling replacing the trailing-zero
+  scale with the dense 1–9 scale; the bands' equivalents on the
+  new scale are `expedite = 1` and `next-up = 2`. This ruling
+  supersedes the numeric half of the #14100 named-scale amendment
+  and is the one deliberate renumbering of stored values: the
+  v1 → v2 translation is the explicit profile mapping in
+  `work/priority.rs` (`queue_v1_to_v2_mapping`).
 - #9199 / #9200 — the distributed priority design
   (`doc/2026-11-13T03-20-24Z_design_pm-stack-fleet-orchestration/`),
   whose contract the queue profile implements.
@@ -53,7 +60,7 @@ this model exists to prevent.
 
 Lifecycle facts are not axes: workflow state, ownership, leases,
 and one-shot directives (`do_now`, direct session) are separate
-things. `expedite = 15` is a stored band, never a directive.
+things. `expedite = 1` is a stored band, never a directive.
 
 ## The bands (GitHub) and the profile (queue)
 
@@ -67,28 +74,40 @@ band per issue:
 | `priority/normal`   | Ordinary priority (the default)                                   |
 | `priority/low`      | Nice to have; do when convenient                                  |
 
-The queue's stored urgency is finer — profile **`fleet.queue` v1**
-(`pkgs/fleet/crates/fleet-queue/src/work/priority.rs`), nine steps,
-lower = sooner. Bands map to the profile **by name, never by
-arithmetic**; stored values are exact and are never snapped to a
-neighbour:
+The queue's stored urgency is finer — profile **`fleet.queue` v2**
+(`pkgs/fleet/crates/fleet-queue/src/work/priority.rs`), the dense
+1–9 scale of #19177, lower = sooner. Every integer in range is a
+step, so no in-range value can be off-profile or quarantined;
+out-of-range values are rejected at enqueue with a clear error.
+Bands map to the profile **by name, never by arithmetic**; stored
+values are exact and are never snapped to a neighbour:
 
 | Profile value | Name                            | GitHub projection   |
 | ------------- | ------------------------------- | ------------------- |
-| 10            | critical                        | `priority/critical` |
-| 15            | expedite (ratified band, #7030) | `expedite`          |
-| 20            | high                            | `priority/high`     |
-| 25            | next-up (ratified band, #7030)  | `next-up`           |
-| 30            | (unnamed step)                  | —                   |
-| 40            | normal — the profile default    | `priority/normal`   |
-| 50            | (unnamed step)                  | —                   |
-| 70            | low                             | `priority/low`      |
-| 90            | (unnamed step)                  | —                   |
+| 1             | immediate (expedite band, #7030)| `expedite`          |
+| 2             | now (next-up band, #7030)       | `next-up`           |
+| 3             | critical                        | `priority/high`     |
+| 4             | urgent — the profile default    | `priority/normal`   |
+| 5             | very-high                       | `priority/normal`   |
+| 6             | high                            | `priority/low`      |
+| 7             | medium                          | `priority/low`      |
+| 8             | low                             | `priority/low`      |
+| 9             | minimal                         | `priority/low`      |
+
+The GitHub category of a value is derived by range (≤1 critical ·
+2–3 high · 4–5 normal · ≥6 low — the divide-by-10 carry of the v1
+ranges, so every migrated value keeps its category); the table's
+projection column names the *band* label where one exists. On the
+dense scale the expedite band coincides with the top step: a
+reprioritize to 1 projects the `expedite` label. (Profile v1 —
+10 critical, 15 expedite, 20 high, 25 next-up, 30, 40 normal,
+50, 70 low, 90 — is retained as a historical profile; v1 values
+reach v2 only through the explicit mapping.)
 
 Rules that follow:
 
 - **Label → value** happens at enqueue (a payload labelled
-  `expedite` stores 15, else `next-up` stores 25, overriding the
+  `expedite` stores 1, else `next-up` stores 2, overriding the
   packet's stated value) and through named dispatch inputs.
 - **Removing the last priority label does not change a stored
   queue value.** It raises a triage need on the item
@@ -120,8 +139,8 @@ related, and duplicate edges transmit nothing.
   `effective(B) = min(intrinsic(B), min over dependents D of
 (effective(D) + discount(B, D)))`, discount ≥ 0 growing with B's
   effort and falling with D's actionability.)
-- **Cap: inheritance alone never produces critical (10) or
-  expedite (15).** Those values require their own evidence (main
+- **Cap: inheritance alone never produces critical (3) or
+  expedite (1).** Those values require their own evidence (main
   broken, security exposure, repo-wide outage) or Drew's protected
   ruling. Pressure cannot manufacture critical out of a graph.
 - A blocked issue keeps its intrinsic band. Being blocked changes
@@ -210,8 +229,8 @@ Honest state, so nobody has to discover it:
 
 - **Live today:** one stored integer per queue task; claim order
   `(priority IS NULL), priority ASC, created_at ASC`; the label-band
-  override at enqueue (15/25); the dispatch name table
-  (critical 10, high 20, normal 40, low 70).
+  override at enqueue (1/2 since #19177; 15/25 on v1); the dispatch
+  name table (critical 1, high 2, normal 4, low 7 since #19177).
 - **Landed as a pure contract, not yet wired into the broker:**
   the `fleet.queue` v1 profile, the V2 candidate comparator, the
   protected-write gate, aging / boost / hysteresis evaluation, and
@@ -225,7 +244,8 @@ Honest state, so nobody has to discover it:
   issue, per the rule above.
 - **Known defects filed from the 2026-11-29 survey:** reprioritize
   cannot set 15/25 and its label write-back erases expedite /
-  next-up (#16857); the PM console files expedite at 10 and next
+  next-up (#16857 — closed by the v2 scale, on which the bands are
+  ordinary settable steps); the PM console files expedite at 10 and next
   at 30 (#16858); off-scale input has three different contracts
   at three boundaries (#16859); the aggregator fabricates a
   priority of 0 for untriaged tasks and its Today ranks drop

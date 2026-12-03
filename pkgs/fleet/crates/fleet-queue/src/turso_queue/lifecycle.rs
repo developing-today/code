@@ -2504,8 +2504,8 @@ mod reprioritize_tests {
     fn terminal_tasks_are_refused() {
         let (t, _) = fake_backend();
         for status in ["done", "failed", "cancelled"] {
-            let id = seed_task(&t, status, 90, json!({}), None);
-            let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 20, "worker": "w"}));
+            let id = seed_task(&t, status, 9, json!({}), None);
+            let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 2, "worker": "w"}));
             assert_eq!(out["ok"], false, "{status}: {out}");
             assert!(
                 out["error"].as_str().unwrap_or("").contains("terminal"),
@@ -2515,14 +2515,15 @@ mod reprioritize_tests {
         }
     }
 
-    /// T6b: off-profile targets are refused with the profile error.
-    /// The ratified bands 15/25 are on the profile since #16857 and
-    /// are covered by `ratified_band_targets_round_trip` below.
+    /// T6b: out-of-range targets are refused with the profile error.
+    /// The ratified bands coincide with scale values 1/2 on the
+    /// #19177 dense scale and are covered by
+    /// `ratified_band_targets_round_trip` below.
     #[test]
     fn off_scale_targets_are_refused() {
         let (t, _) = fake_backend();
-        let id = seed_task(&t, "queued", 90, json!({}), None);
-        for bad in [json!(5), json!(99), json!("high")] {
+        let id = seed_task(&t, "queued", 9, json!({}), None);
+        for bad in [json!(0), json!(15), json!(99), json!("high")] {
             let out =
                 verb_reprioritize(&t, &json!({"task_id": id, "priority": bad, "worker": "w"}));
             assert_eq!(out["ok"], false, "{bad}: {out}");
@@ -2530,32 +2531,33 @@ mod reprioritize_tests {
                 out["error"]
                     .as_str()
                     .unwrap_or("")
-                    .contains("fleet.queue v1 profile"),
+                    .contains("fleet.queue v2 profile"),
                 "{bad}: {out}"
             );
         }
         // The row is untouched by every refusal.
         let row = get_task(&t, id).unwrap().unwrap();
-        assert_eq!(row["priority"], 90);
+        assert_eq!(row["priority"], 9);
         assert!(events_for(&t, id, "reprioritized").is_empty());
     }
 
-    /// #16857: the ratified bands are settable targets, and the
-    /// sync intent the verb commits projects them faithfully —
-    /// 15 → the `expedite` label, 25 → `next-up`, never
-    /// `priority/high`. The stored row, the packet mirror and the
-    /// outbox label all carry the band the operator asked for.
+    /// #16857 on the #19177 dense scale: the ratified bands are
+    /// settable targets, and the sync intent the verb commits
+    /// projects them faithfully — 1 → the `expedite` label, 2 →
+    /// `next-up`, never `priority/high`. The stored row, the packet
+    /// mirror and the outbox label all carry the band the operator
+    /// asked for.
     #[test]
     fn ratified_band_targets_round_trip() {
         let (t, _) = fake_backend();
         let id = seed_task(
             &t,
             "queued",
-            40,
-            json!({"priority": 40, "repo": "developing-today/code", "issue": {"number": 7030}}),
+            4,
+            json!({"priority": 4, "repo": "developing-today/code", "issue": {"number": 7030}}),
             None,
         );
-        for (target, label) in [(15, "expedite"), (25, "next-up"), (10, "priority/critical")] {
+        for (target, label) in [(1, "expedite"), (2, "next-up"), (3, "priority/high")] {
             let out = verb_reprioritize(
                 &t,
                 &json!({"task_id": id, "priority": target, "worker": "w"}),
@@ -2584,20 +2586,20 @@ mod reprioritize_tests {
         let id = seed_task(
             &t,
             "queued",
-            90,
+            9,
             json!({"repo": "developing-today/code", "issue": {"number": 1}}),
             None,
         );
         let out = verb_reprioritize(
             &t,
-            &json!({"task_id": id, "priority": 20, "worker": "conductor", "reason": "hot"}),
+            &json!({"task_id": id, "priority": 2, "worker": "conductor", "reason": "hot"}),
         );
         assert_eq!(out["ok"], true, "{out}");
         let evs = events_for(&t, id, "reprioritized");
         assert_eq!(evs.len(), 1, "{evs:?}");
         let detail: Value = serde_json::from_str(evs[0]["detail"].as_str().unwrap()).unwrap();
-        assert_eq!(detail["from"], 90);
-        assert_eq!(detail["to"], 20);
+        assert_eq!(detail["from"], 9);
+        assert_eq!(detail["to"], 2);
         assert_eq!(detail["category"], "high");
         assert_eq!(detail["actor"], "conductor");
         assert_eq!(detail["reason"], "hot");
@@ -2610,7 +2612,7 @@ mod reprioritize_tests {
     #[test]
     fn claimed_task_changes_priority_only() {
         let (t, _) = fake_backend();
-        let id = seed_task(&t, "claimed", 90, json!({}), Some("holder-1"));
+        let id = seed_task(&t, "claimed", 9, json!({}), Some("holder-1"));
         t.exec(
             "UPDATE tasks SET attempts = 3 WHERE id = ?",
             &[Arg::Int(id)],
@@ -2619,11 +2621,11 @@ mod reprioritize_tests {
         let before = get_task(&t, id).unwrap().unwrap();
         let out = verb_reprioritize(
             &t,
-            &json!({"task_id": id, "priority": 30, "worker": "conductor"}),
+            &json!({"task_id": id, "priority": 3, "worker": "conductor"}),
         );
         assert_eq!(out["ok"], true, "{out}");
         let after = get_task(&t, id).unwrap().unwrap();
-        assert_eq!(after["priority"], 30);
+        assert_eq!(after["priority"], 3);
         for k in ["worker_id", "lease_until", "attempts", "status"] {
             assert_eq!(after[k], before[k], "column {k} moved");
         }
@@ -2637,15 +2639,15 @@ mod reprioritize_tests {
         let id = seed_task(
             &t,
             "queued",
-            90,
-            json!({"priority": 90, "repo": "developing-today/code", "issue": {"number": 2}}),
+            9,
+            json!({"priority": 9, "repo": "developing-today/code", "issue": {"number": 2}}),
             None,
         );
-        let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 40, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 4, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let row = get_task(&t, id).unwrap().unwrap();
-        assert_eq!(row["priority"], 40);
-        assert_eq!(row["payload"]["priority"], 40);
+        assert_eq!(row["priority"], 4);
+        assert_eq!(row["payload"]["priority"], 4);
         // Claim-guard revalidation: the row priority is on-scale and
         // the packet mirror agrees.
         assert!(crate::validate::PRIORITY_SCALE.contains(&row["priority"].as_i64().unwrap()));
@@ -2653,14 +2655,14 @@ mod reprioritize_tests {
         let bare = seed_task(
             &t,
             "parked",
-            90,
+            9,
             json!({"repo": "developing-today/code"}),
             None,
         );
-        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 20, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 2, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let row = get_task(&t, bare).unwrap().unwrap();
-        assert_eq!(row["priority"], 20);
+        assert_eq!(row["priority"], 2);
         assert!(row["payload"].get("priority").is_none());
         // Queue-only change notes that no issue is linked.
         let evs = events_for(&t, bare, "reprioritized");
@@ -2674,8 +2676,8 @@ mod reprioritize_tests {
     #[test]
     fn reprioritize_flips_claim_order() {
         let (t, _) = fake_backend();
-        let early = seed_task(&t, "queued", 70, json!({}), None);
-        let late = seed_task(&t, "queued", 90, json!({}), None);
+        let early = seed_task(&t, "queued", 7, json!({}), None);
+        let late = seed_task(&t, "queued", 9, json!({}), None);
         let first_before: Vec<Value> = t
             .query_objs(
                 "SELECT id FROM tasks WHERE status = 'queued' ORDER BY priority ASC, id ASC LIMIT 1",
@@ -2684,7 +2686,7 @@ mod reprioritize_tests {
             )
             .unwrap();
         assert_eq!(first_before[0]["id"], early);
-        let out = verb_reprioritize(&t, &json!({"task_id": late, "priority": 20, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": late, "priority": 2, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let first_after: Vec<Value> = t
             .query_objs(
@@ -2705,16 +2707,16 @@ mod reprioritize_tests {
         let id = seed_task(
             &t,
             "blocked",
-            90,
-            json!({"priority": 90, "repo": "developing-today/code", "issue": {"number": 14100}}),
+            9,
+            json!({"priority": 9, "repo": "developing-today/code", "issue": {"number": 14100}}),
             None,
         );
-        let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 10, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 1, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         // The row carries the visible pending marker fleet queue show reads.
         // (json_set stores the boolean as 1 — the production readback shape.)
         let row = get_task(&t, id).unwrap().unwrap();
-        assert_eq!(row["priority"], 10);
+        assert_eq!(row["priority"], 1);
         assert!(
             row["progress"]["reprioritize_sync_pending"] == json!(1)
                 || row["progress"]["reprioritize_sync_pending"] == json!(true),
@@ -2733,11 +2735,14 @@ mod reprioritize_tests {
         assert_eq!(rows[0]["repo"], "developing-today/code");
         assert_eq!(rows[0]["issue"], 14100);
         assert_eq!(rows[0]["category"], "critical");
-        assert_eq!(rows[0]["label"], "priority/critical");
+        // #19177: on the dense scale the top value 1 IS the expedite
+        // band, so the band label — not priority/critical — is the
+        // projection of a reprioritize to 1.
+        assert_eq!(rows[0]["label"], "expedite");
         assert_eq!(rows[0]["state"], "pending");
         // Queue-only tasks produce no sync row and no pending marker.
-        let bare = seed_task(&t, "queued", 90, json!({}), None);
-        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 20, "worker": "w"}));
+        let bare = seed_task(&t, "queued", 9, json!({}), None);
+        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 2, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let row = get_task(&t, bare).unwrap().unwrap();
         assert!(row["progress"].get("reprioritize_sync_pending").is_none());
@@ -2756,7 +2761,7 @@ mod reprioritize_tests {
     /// Park one claimed task with a caller-supplied ready
     /// condition; returns (task id, park envelope).
     fn park_with_condition(t: &TursoBackend) -> (i64, Value) {
-        let id = seed_task(t, "claimed", 90, json!({}), Some("w"));
+        let id = seed_task(t, "claimed", 9, json!({}), Some("w"));
         let out = verb_park(
             t,
             &json!({
