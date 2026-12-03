@@ -87,9 +87,9 @@ use std::time::{Duration, Instant};
 const ATTAINED_HALF_LIFE: Duration = Duration::from_secs(1);
 
 /// Guest updates below this spend have completed as short calls in
-/// the reference workload; once a key exceeds it, keep slicing that
-/// key's later calls.
-pub(crate) const SHORT_GUEST_CALL_FUEL: u64 = 2_500_000;
+/// the reference workload (about 2.3M fuel); once a key exceeds it,
+/// keep slicing that key's later calls.
+pub(crate) const SHORT_GUEST_CALL_FUEL: u64 = 3_000_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum CallClass {
