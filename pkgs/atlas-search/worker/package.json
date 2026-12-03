@@ -12,6 +12,7 @@
   "private": true,
   "scripts": {
     "deploy": "cf workers versions create",
+    "record-deploy": "node scripts/record-deploy.mjs",
     "dev": "wrangler dev",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
