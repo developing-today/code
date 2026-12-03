@@ -47,6 +47,21 @@ pub enum LoginCommand {
     /// id login register --server https://login.example --opaque alice --audience id-login
     /// ```
     Register(LoginRegisterArgs),
+    /// Log in with a password and save the ID key the authorizer holds for the account.
+    ///
+    /// Prompts for the password once, runs an OPAQUE login and opens the wrapped ID key the
+    /// server returns with a key only the password can rebuild. The password and the opened key
+    /// never leave this machine. When the account is bound, the opened key must be the bound
+    /// one. The key is written to the key file only if none exists; an existing different key
+    /// is never replaced.
+    ///
+    /// # Examples
+    ///
+    /// ```bash
+    /// id login unlock --server https://login.example --opaque alice
+    /// id login unlock --server https://login.example --opaque alice --client --json
+    /// ```
+    Unlock(LoginUnlockArgs),
 }
 
 /// The authorizer and account for `id login binding`.
@@ -99,6 +114,20 @@ pub struct LoginRegisterArgs {
     #[arg(long, value_name = "AUDIENCE")]
     pub audience: Option<String>,
     /// Wrap the client key instead of the server key.
+    #[arg(long)]
+    pub client: bool,
+}
+
+/// The authorizer and OPAQUE account for `id login unlock`.
+#[derive(Args, Debug)]
+pub struct LoginUnlockArgs {
+    /// The authorizer's base URL: https, or http on a loopback host.
+    #[arg(long, value_name = "URL")]
+    pub server: String,
+    /// The OPAQUE (password) account identifier.
+    #[arg(long, value_name = "ACCOUNT_ID")]
+    pub opaque: String,
+    /// Save to the client key file instead of the server key file.
     #[arg(long)]
     pub client: bool,
 }

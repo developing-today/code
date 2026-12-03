@@ -12,14 +12,16 @@ use id_core::key_envelope::MIN_PASSPHRASE_BYTES;
 use id_core::login_binding::{
     AuthAccount, BindingAuthority, Challenge, ChallengePurpose, StoredBinding, VerifiedChallenge,
 };
-use id_core::opaque_login::{OFFLINE_GUESSING_DISCLOSURE, client_registration_start};
+use id_core::opaque_login::{
+    OFFLINE_GUESSING_DISCLOSURE, client_login_start, client_registration_start,
+};
 use id_store::LoginHttpClient;
 use id_store::login_authorizer::{LoginRequest, LoginResponse};
-use id_store::store::load_or_create_keypair;
+use id_store::store::{load_or_create_keypair, write_private_file};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use crate::cli::login::{LoginBindingArgs, LoginCommand, LoginRegisterArgs};
+use crate::cli::login::{LoginBindingArgs, LoginCommand, LoginRegisterArgs, LoginUnlockArgs};
 use crate::{CLIENT_KEY_FILE, KEY_FILE};
 
 /// Run an `id login` command.
@@ -68,6 +70,160 @@ pub async fn cmd_login(command: LoginCommand, json: bool) -> Result<()> {
             }
             Ok(())
         }
+        LoginCommand::Unlock(args) => {
+            let path = if args.client {
+                CLIENT_KEY_FILE
+            } else {
+                KEY_FILE
+            };
+            let password = Zeroizing::new(rpassword::prompt_password("Login password: ")?);
+            let unlocked = unlock(&args, password.as_bytes()).await?;
+            let saved = save_unlocked(path, &unlocked.key).await?;
+            println!(
+                "{}",
+                render_unlocked(&args.opaque, &unlocked, saved, path, json)
+            );
+            Ok(())
+        }
+    }
+}
+
+/// The ID key an OPAQUE login opened.
+pub struct UnlockedKey {
+    /// The opened ID signing key.
+    pub key: SigningKey,
+    /// Whether the account is bound (to this key; any other is refused).
+    pub bound: bool,
+}
+
+impl std::fmt::Debug for UnlockedKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnlockedKey")
+            .field("bound", &self.bound)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Log in to the OPAQUE account with `password` and open the ID key
+/// the server holds for it, wrapped under the login's export key.
+///
+/// The login's single-use session is not used: unlocking enrols
+/// nothing. When the account is bound, the opened key must be the
+/// bound one.
+///
+/// # Errors
+///
+/// A bad account or server, a failed request (a wrong password fails
+/// the login), a wrapped key that does not open, or an opened key that
+/// is not the account's bound key.
+pub async fn unlock(args: &LoginUnlockArgs, password: &[u8]) -> Result<UnlockedKey> {
+    let account = AuthAccount::opaque(&args.opaque).map_err(|err| anyhow!("--opaque: {err}"))?;
+    let server = args.server.clone();
+    let password = Zeroizing::new(password.to_vec());
+    tokio::task::spawn_blocking(move || {
+        let client = LoginHttpClient::new(&server)?;
+        let (request, pending) = client_login_start(&password)
+            .map_err(|err| anyhow!("could not start the OPAQUE login: {err}"))?;
+        let LoginResponse::OpaqueLoginStarted { handle, response } =
+            client.call(&LoginRequest::OpaqueLoginStart {
+                account: account.clone(),
+                request,
+            })?
+        else {
+            bail!("login server answered a login start with another response");
+        };
+        let (finalization, unwrapper) = pending
+            .finish(&password, &response)
+            .map_err(|err| anyhow!("the OPAQUE login failed: {err}"))?;
+        let LoginResponse::OpaqueLoggedIn { wrapped_id_key, .. } =
+            client.call(&LoginRequest::OpaqueLoginFinish {
+                handle,
+                finalization,
+            })?
+        else {
+            bail!("login server answered a login finish with another response");
+        };
+        let key = unwrapper
+            .unwrap_id_key(&wrapped_id_key)
+            .map_err(|err| anyhow!("could not open the wrapped ID key: {err}"))?;
+        let LoginResponse::CurrentBinding(binding) =
+            client.call(&LoginRequest::Read { account })?
+        else {
+            bail!("login server answered a binding read with another response");
+        };
+        let bound = check_unlocked(binding.as_ref(), &key)?;
+        Ok(UnlockedKey { key, bound })
+    })
+    .await
+    .context("login request task failed")?
+}
+
+/// Whether the account is bound, refusing an opened key that is not
+/// the bound one.
+///
+/// # Errors
+///
+/// The account is bound to another key.
+pub fn check_unlocked(binding: Option<&StoredBinding>, key: &SigningKey) -> Result<bool> {
+    match binding {
+        None => Ok(false),
+        Some(binding) if binding.statement.id_public_key == key.verifying_key().to_bytes() => {
+            Ok(true)
+        }
+        Some(_) => bail!(
+            "the key the server returned is not the account's bound ID key; nothing was saved"
+        ),
+    }
+}
+
+/// Write `key` to `path` if no key file exists. Returns `false` when
+/// the same key is already there.
+///
+/// # Errors
+///
+/// A different key is already at `path` (it is never replaced), or the
+/// file cannot be read or written.
+pub async fn save_unlocked(path: &str, key: &SigningKey) -> Result<bool> {
+    match write_private_file(path, &key.to_bytes()).await {
+        Ok(()) => Ok(true),
+        Err(err)
+            if err
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|err| err.kind() == std::io::ErrorKind::AlreadyExists) =>
+        {
+            let existing = load_or_create_keypair(path).await?;
+            if existing.to_bytes() == key.to_bytes() {
+                Ok(false)
+            } else {
+                bail!("a different ID key is already at {path}; refusing to replace it")
+            }
+        }
+        Err(err) => Err(err.context(format!("could not write {path}"))),
+    }
+}
+
+/// The result of `id login unlock` as one line, or as JSON.
+pub fn render_unlocked(
+    account_id: &str,
+    unlocked: &UnlockedKey,
+    saved: bool,
+    path: &str,
+    json: bool,
+) -> String {
+    let public_key = hex_encode(&unlocked.key.verifying_key().to_bytes());
+    if json {
+        json!({
+            "account": format!("opaque:{account_id}"),
+            "public_key": public_key,
+            "bound": unlocked.bound,
+            "saved": saved,
+            "path": path,
+        })
+        .to_string()
+    } else {
+        let what = if saved { "saved to" } else { "already at" };
+        let bound = if unlocked.bound { "bound" } else { "unbound" };
+        format!("unlocked account=opaque:{account_id} key={public_key} ({bound}) {what} {path}")
     }
 }
 
@@ -833,5 +989,109 @@ mod tests {
             seen.lock().unwrap().as_slice(),
             ["POST /login/challenges HTTP/1.1"]
         );
+    }
+
+    fn unlock_args(server: &str) -> LoginUnlockArgs {
+        LoginUnlockArgs {
+            server: server.to_owned(),
+            opaque: "alice".to_owned(),
+            client: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn unlock_saves_the_registered_key_once_and_never_replaces_another() {
+        let directory = tempfile::tempdir().unwrap();
+        let (base, seen) = login_server(&directory, "id-login", false);
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let password = b"correct horse battery";
+        register(&register_args(&base, None), password, key.clone())
+            .await
+            .unwrap();
+        seen.lock().unwrap().clear();
+
+        let unlocked = unlock(&unlock_args(&base), password).await.unwrap();
+        assert_eq!(unlocked.key.to_bytes(), key.to_bytes());
+        assert!(!unlocked.bound);
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            [
+                "POST /login/opaque/login/start HTTP/1.1",
+                "POST /login/opaque/login/finish HTTP/1.1",
+                "GET /login/bindings HTTP/1.1",
+            ]
+        );
+
+        let path = directory.path().join("key");
+        let path = path.to_str().unwrap();
+        assert!(save_unlocked(path, &unlocked.key).await.unwrap());
+        assert_eq!(std::fs::read(path).unwrap(), key.to_bytes());
+        // The same key again is left as it is.
+        assert!(!save_unlocked(path, &unlocked.key).await.unwrap());
+
+        // A different key already on disk is never replaced.
+        let other = directory.path().join("other");
+        let other = other.to_str().unwrap();
+        std::fs::write(other, [8; 32]).unwrap();
+        assert!(save_unlocked(other, &unlocked.key).await.is_err());
+        assert_eq!(std::fs::read(other).unwrap(), [8; 32]);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_opens_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let (base, _) = login_server(&directory, "id-login", false);
+        let key = SigningKey::from_bytes(&[9; 32]);
+        register(&register_args(&base, None), b"correct horse battery", key)
+            .await
+            .unwrap();
+        assert!(
+            unlock(&unlock_args(&base), b"wrong horse battery")
+                .await
+                .is_err()
+        );
+        // An account with no record logs in to nothing either.
+        let mut bob = unlock_args(&base);
+        bob.opaque = "bob".to_owned();
+        assert!(unlock(&bob, b"correct horse battery").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn unlock_reports_the_bound_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let (base, _) = bound_server(&directory, "id-login");
+        let key = SigningKey::from_bytes(&[9; 32]);
+        register(
+            &register_args(&base, Some("id-login")),
+            b"new password!",
+            key.clone(),
+        )
+        .await
+        .unwrap();
+        let unlocked = unlock(&unlock_args(&base), b"new password!").await.unwrap();
+        assert_eq!(unlocked.key.to_bytes(), key.to_bytes());
+        assert!(unlocked.bound);
+        let line = render_unlocked("alice", &unlocked, true, "/tmp/key", false);
+        assert_eq!(
+            line,
+            format!(
+                "unlocked account=opaque:alice key={} (bound) saved to /tmp/key",
+                hex_encode(&key.verifying_key().to_bytes())
+            )
+        );
+        let parsed: Value = serde_json::from_str(&render_unlocked(
+            "alice", &unlocked, false, "/tmp/key", true,
+        ))
+        .unwrap();
+        assert_eq!(parsed["bound"], true);
+        assert_eq!(parsed["saved"], false);
+    }
+
+    #[test]
+    fn an_opened_key_must_be_the_bound_one() {
+        let bound = stored();
+        assert!(check_unlocked(None, &SigningKey::from_bytes(&[8; 32])).is_ok_and(|bound| !bound));
+        assert!(check_unlocked(Some(&bound), &SigningKey::from_bytes(&[9; 32])).is_ok_and(|b| b));
+        assert!(check_unlocked(Some(&bound), &SigningKey::from_bytes(&[8; 32])).is_err());
     }
 }
