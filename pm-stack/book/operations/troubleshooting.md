@@ -40,9 +40,9 @@ Symptom → cause → fix. Each entry names the check that confirms the cause be
 ## A phone answer goes nowhere: the relay routes return 404
 
 - **Symptom:** An answer sent to the notify relay's edge routes — `POST /mirror/event`, `GET /answer/&lt;ledgerId&gt;`, `POST /api/needs-drew/&lt;ledgerId&gt;/answer` on the relay — returns 404, or the relay sends nothing when the laptop is silent.
-- **Cause:** Those routes are not routed, and the relay is not deployed (D5). `pm-stack/notify-relay/src/index.ts` states it in its header: the mirror route arrives with step 2 of the relay build and the answer routes with step 3; everything else 404s. `pm-stack/platform/workers.json` records `pm-notify` as "not deployed" with a null address. The relay README's route table lists the unrouted routes beside the live ones, separated only by a "Lands in" column — the table reads as availability and is not.
+- **Cause:** In the current code those routes ARE routed (D5, resolved as to deployment and routing): `pm-stack/notify-relay/src/index.ts` lists the mirror route and the answer routes in its closed route list in its header; everything else 404s. The relay Worker is deployed — `pm-stack/platform/workers.json` records `pm-notify` as in service, deployed by hand on 2026-11-26 (#14950). A 404 on a listed route therefore means the answering deployment predates the route landing, or the request path is outside the closed list; and with no `PM_AGG_NOTIFY_RELAY_URL` configured on the laptop, no heartbeats arrive, so the relay sends nothing when the laptop is silent. The relay README's route table lists the unrouted routes beside the live ones, separated only by a "Lands in" column — the table reads as availability and is not.
 - **Confirm:** Read the registry entry for `pm-notify` in `workers.json`, and the header of `notify-relay/src/index.ts`. Both say the same thing; the README table is the outlier.
-- **Fix:** Route the answer to the laptop aggregator. Phone answers land through the aggregator's own `POST /api/needs-drew/&lt;ledgerId&gt;/answer` and the decision-set pages, as in [Tutorial: answer a waiting question end to end](../tutorials/answer-a-question.md). There is no operator fix that makes the relay live; deploying it is build work (relay steps 2–3 and the deploy step), not a setting.
+- **Fix:** Route the answer to the laptop aggregator. Phone answers land through the aggregator's own `POST /api/needs-drew/&lt;ledgerId&gt;/answer` and the decision-set pages, as in [Tutorial: answer a waiting question end to end](../tutorials/answer-a-question.md). There is no operator fix for a stale deployment or the missing laptop wiring; both are build/deploy work, not a setting.
 
 ## The quota view disagrees with the provider
 
@@ -51,12 +51,12 @@ Symptom → cause → fix. Each entry names the check that confirms the cause be
 - **Confirm:** Refresh through `POST /quota/refresh` (or `POST /api/quota/refresh`) and re-read `/api/quota.json`. Check the collection scripts' last runs on `/health`, which reports last job runs and feed section ages.
 - **Fix:** Take the post-refresh read as the view's state. If the refresh itself fails, the fault is in collection — the gather scripts and, for browser-dependent sources, the exporter watchdog's failure class and ladder rung in `pm-stack/exporters/src/watchdog-state.ts`, with the rung-4 hand-off in `watchdog-escalation.ts` (incident issue first, then a queue task, then the NEEDS DREW line). Do not patch the page's numbers by hand; figures carry dates and live with the dated reads. See [Tutorial: read the quota and usage views](../tutorials/read-the-quota-view.md).
 
-## Worker counts disagree: 18, 20, 22
+## Worker counts disagree: 18, 22, 23
 
-- **Symptom:** Three documents give three Worker counts: the platform README says eighteen, `workers.json` lists 20, and the programme census counts 22.
-- **Cause:** Staleness in the README, and two different counting scopes (D6). `workers.json` lists 20 Workers, counted directly, and its own test, `workers.test.ts`, holds the JSON to the repository's wrangler files — the JSON is the live list. The README's "eighteen", "fourteen answered", and "two Actions-deployed" figures are stale as of the file's own checked date, 2026-11-23. The census count of 22 covers the estate scope of its ledger, a wider scope than the platform registry.
+- **Symptom:** Three documents give three Worker counts: the platform README says eighteen, `workers.json` lists 24, and the programme census counts 22.
+- **Cause:** Staleness in the README, and two different counting scopes (D6). `workers.json` lists 24 Workers, counted directly, and its own test, `workers.test.ts`, holds the JSON to the repository's wrangler files — the JSON is the live list. The README's "eighteen", "fourteen answered", and "two Actions-deployed" figures were stale as of the file's own checked date, 2026-11-23; the README was corrected on 2026-11-30 and now states the registry figures (twenty-four listed, nineteen in service, seventeen Actions-deployed, two deployed by hand). The census count of 22 covers the estate scope of its ledger, a wider scope than the platform registry.
 - **Confirm:** Count `workers.json` and run its test. Read the census ledger's Table A for its scope.
-- **Fix:** Cite the count with its source: 20 in the platform registry, 22 in the census ledger's estate scope. Correct the README figure in the platform docs; do not edit `workers.json` to match the README — the test holds the JSON to the wrangler files, and the JSON is right.
+- **Fix:** Cite the count with its source: 23 in the platform registry, 22 in the census ledger's estate scope. Correct the README figure in the platform docs; do not edit `workers.json` to match the README — the test holds the JSON to the wrangler files, and the JSON is right.
 
 ## The board is not the fork the program page describes
 
@@ -68,7 +68,7 @@ Symptom → cause → fix. Each entry names the check that confirms the cause be
 ## A decision set answers through an API its manifest page denies, or its page is missing from health
 
 - **Symptom:** A reader of `pages.ts` concludes the decision sets have no API, or `/health` shows no render record for a decision-set detail page that plainly renders.
-- **Cause:** Two manifest gaps (D7, D8). The `decisions` entry in `pages.ts` declares no `api:` twin — one of only three pages without one — while `server.ts` implements the full decisions API. And `SUBROUTE_PARENTS` omits `/decisions/&lt;setId&gt;`, so `manifestRouteFor` returns null for it and its renders sit outside the #1147 render registry `/api/health` reports.
+- **Cause:** Two manifest gaps (D7, D8). The `decisions` entry in `pages.ts` declares no `api:` twin — one of only two pages without one — while `server.ts` implements the full decisions API. And `SUBROUTE_PARENTS` omits `/decisions/&lt;setId&gt;`, so `manifestRouteFor` returns null for it and its renders sit outside the #1147 render registry `/api/health` reports.
 - **Confirm:** Read the routes in `aggregator/src/server.ts` for the API, and `SUBROUTE_PARENTS` in `pages.ts` for the missing sub-route.
 - **Fix:** For the reader: use the server as the authority for the decisions API — submit, defer, request-info, and events per set, plus the decision-sets list and submit routes. For the registry gap: the fix is a manifest change (add the sub-route parent), not a health-check change. Until that change lands, a missing render record for `/decisions/&lt;setId&gt;` is the known gap, not an outage.
 

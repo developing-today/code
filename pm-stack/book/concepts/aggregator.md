@@ -36,12 +36,12 @@ Reads become typed items in `pm-stack/aggregator/src/model.ts`. Subjects join th
 
 ## Publication: pages and twins
 
-The page manifest in `pm-stack/aggregator/src/pages.ts` registers 23 pages in four nav groups — Overview, Work, Ops, System — with a primary-or-dropdown curation per page. Six sub-route and detail pages bring the aggregator total to 29 routes: item detail, discuss, one project page, one quota service page, alert preferences, and the decision-set page. Most pages declare a machine twin (`/api/overview.json`, `/api/board.json`, `/api/roadmap.json`, and so on) serving the same data; Datastar fragments under `/frag/` serve partial renders, and `/freshness/stream` is a server-sent-events stream.
+The page manifest in `pm-stack/aggregator/src/pages.ts` registers 26 pages in four nav groups — Overview, Work, Ops, System — with a primary-or-dropdown curation per page. Seven sub-route and detail pages bring the aggregator total to 33 routes: item detail, discuss, one project page, one quota service page, alert preferences, the decision-set page, and the C6 incident pages. Most pages declare a machine twin (`/api/overview.json`, `/api/board.json`, `/api/roadmap.json`, and so on) serving the same data; Datastar fragments under `/frag/` serve partial renders, and `/freshness/stream` is a server-sent-events stream.
 
 Two manifest gaps are part of the reconciled behaviour, not errors to smooth over:
 
-- The decisions page declares no API twin in the manifest, one of only three pages without one — yet the server implements the full decisions write API (`/api/decisions/&lt;setId&gt;/submit`, `/defer`, `/request-info`, `/events`, and `/api/decision-sets`). A reader of the manifest alone would miss the entire write surface (D7).
-- The decision-set page `/decisions/&lt;setId&gt;` is missing from the manifest's sub-route parent map, so `manifestRouteFor` returns null for it and its renders sit outside the render registry that `/api/health` reports (D8). The page exists; the health accounting does not cover it.
+- The decisions page declares no API twin in the manifest, one of only two pages without one (the other is the all-pages index) — yet the server implements the full decisions write API (`/api/decisions/&lt;setId&gt;/submit`, `/defer`, `/request-info`, `/events`, and `/api/decision-sets`). A reader of the manifest alone would miss the entire write surface (D7).
+- The decision-set page `/decisions/&lt;setId&gt;` was missing from the manifest's sub-route parent map, so `manifestRouteFor` returned null for it and its renders sat outside the render registry that `/api/health` reports (D8; fixed 2026-11-30, #17449 — the `decisions-detail` entry in `SUBROUTE_PARENTS` now counts those renders toward `/decisions`).
 
 In public, the dashboard is reached only behind the console gate at `pm.security.cab`: the console proxies non-`/console` requests to the dashboard for a signed-in owner.
 

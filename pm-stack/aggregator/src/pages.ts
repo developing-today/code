@@ -124,6 +124,26 @@ export const PAGES: PageDef[] = [
     nav: "dropdown",
   },
   {
+    id: "spaces",
+    title: "Project spaces",
+    route: "/spaces",
+    api: "/api/spaces.json",
+    blurb:
+      "The four stable project landings — Fleet, PM stack, Atlas, ID — with missing source sections visibly unavailable, never invented (#12351).",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
+    id: "timeline",
+    title: "Timeline",
+    route: "/timeline",
+    api: "/api/timeline.json",
+    blurb:
+      "The reports timeline over the stored C7 records: quarter, then month, week, day — the current quarter first and always discoverable (#12351).",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
     id: "board",
     title: "Board",
     route: "/board",
@@ -222,6 +242,16 @@ export const PAGES: PageDef[] = [
     api: "/api/prompt/threads",
     blurb:
       "The prompt chat/session surface (#10035): every prompt submission in its thread — reply, cross-references, archive — plus the unread count behind the nav badge.",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
+    id: "ask",
+    title: "Ask",
+    route: "/ask",
+    api: "/api/ask.json",
+    blurb:
+      "The grounded conversational surface (#1255 v1 slice 1, #18557): read-only answers from registered aggregator sources only, every factual item carrying its canonical citation plus observedAt/freshness; no action can be submitted from here.",
     group: "work",
     nav: "dropdown",
   },
@@ -326,6 +356,10 @@ export const SUBROUTE_PARENTS: { name: string; prefix: string; parent: string }[
   // on /alerts (threshold-meeting health-hook incidents link there);
   // the pages also cross-link each other from Related incidents.
   { name: "reports-incident", prefix: "/reports/incident/", parent: "/alerts" },
+  // #17449 (book gap D8): each decision set's own page is reached
+  // from the /decisions index rows. Without this entry its renders
+  // sat outside the #1147 render registry /api/health reports.
+  { name: "decisions-detail", prefix: "/decisions/", parent: "/decisions" },
 ];
 
 /**

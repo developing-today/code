@@ -37,6 +37,7 @@
 //! graphical list renders line for line.
 
 pub mod audio;
+pub mod commands;
 pub mod directory;
 pub mod events;
 pub mod form;

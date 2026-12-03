@@ -1324,28 +1324,140 @@ mod tests {
         assert!(app.registry.is_live("lobby"));
     }
 
+    fn rendered_rows(app: &mut App) -> Vec<String> {
+        let mut query = app.world_mut().query::<(&DirectoryRow, &Text)>();
+        query
+            .iter(app.world())
+            .map(|(_, text)| text.0.clone())
+            .collect()
+    }
+
     #[test]
-    fn headless_plugin_renders_the_table_and_hides_it_in_session() {
+    fn headless_plugin_renders_the_table_beside_the_session() {
         let mut app = headless_app();
         app.world_mut()
             .resource_mut::<DirectoryApp>()
             .set_listing("lobby", &listing());
         app.update();
-        let mut query = app.world_mut().query::<(&DirectoryRow, &Text)>();
-        let rows: Vec<String> = query
-            .iter(app.world())
-            .map(|(_, text)| text.0.clone())
-            .collect();
         // Oracle: the graphical rows are exactly the accessible
         // table's lines, in order.
         let table = app.world().resource::<DirectoryApp>().text_table();
-        assert_eq!(rows, table.lines().map(str::to_string).collect::<Vec<_>>());
-        // Entering a session hides the directory rows.
+        assert_eq!(
+            rendered_rows(&mut app),
+            table.lines().map(str::to_string).collect::<Vec<_>>()
+        );
+        // Composition (#15790): entering a session keeps the
+        // directory visible as the left panel beside the session,
+        // still rendering exactly the accessible table — now with
+        // the entered world marked as in session.
         app.world_mut()
             .resource_mut::<DirectoryApp>()
             .handle_key(DirectoryKey::Activate);
         app.update();
-        let mut query = app.world_mut().query::<(&DirectoryRow, &Text)>();
-        assert_eq!(query.iter(app.world()).count(), 0);
+        let table = app.world().resource::<DirectoryApp>().text_table();
+        let rows = rendered_rows(&mut app);
+        assert_eq!(rows, table.lines().map(str::to_string).collect::<Vec<_>>());
+        assert!(
+            rows.iter().any(|row| row.contains("(in session)")),
+            "rows: {rows:?}"
+        );
+        // Leaving back to the directory keeps the same parity.
+        app.world_mut()
+            .resource_mut::<DirectoryApp>()
+            .handle_key(DirectoryKey::Leave);
+        app.update();
+        let table = app.world().resource::<DirectoryApp>().text_table();
+        assert_eq!(
+            rendered_rows(&mut app),
+            table.lines().map(str::to_string).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn headless_plugin_keyboard_navigates_the_composed_panels() {
+        let mut app = headless_app();
+        app.insert_resource(ButtonInput::<KeyCode>::default());
+        app.world_mut()
+            .resource_mut::<DirectoryApp>()
+            .set_listing("lobby", &listing());
+        app.update();
+        // Drive the plugin through Bevy's ButtonInput, the way
+        // the binary's window does: one frame with the key in the
+        // just-pressed set, then a quiet frame (a fresh resource
+        // per frame stands in for the input clearing
+        // MinimalPlugins does not run; the quiet frame lets the
+        // row rebuild settle regardless of system order).
+        fn press(app: &mut App, code: KeyCode) {
+            let mut input = ButtonInput::<KeyCode>::default();
+            input.press(code);
+            app.insert_resource(input);
+            app.update();
+            app.insert_resource(ButtonInput::<KeyCode>::default());
+            app.update();
+        }
+        // The cursor starts on the default world (lobby); Down
+        // moves it to workshop, and the rendered cursor row
+        // follows the model.
+        press(&mut app, KeyCode::ArrowDown);
+        let directory = app.world().resource::<DirectoryApp>();
+        assert_eq!(
+            directory.directory().unwrap().selected().unwrap().name,
+            "workshop"
+        );
+        let rows = rendered_rows(&mut app);
+        assert!(
+            rows.iter()
+                .any(|row| row.starts_with('>') && row.contains("workshop")),
+            "rows: {rows:?}"
+        );
+        press(&mut app, KeyCode::ArrowUp);
+        let directory = app.world().resource::<DirectoryApp>();
+        assert_eq!(
+            directory.directory().unwrap().selected().unwrap().name,
+            "lobby"
+        );
+        // Enter opens the selected world: focus switches to the
+        // session, the EnterWorld effect is queued, and the
+        // directory rows stay rendered beside the session.
+        press(&mut app, KeyCode::Enter);
+        {
+            let mut directory = app.world_mut().resource_mut::<DirectoryApp>();
+            assert_eq!(directory.focus, DirectoryFocus::Session);
+            assert_eq!(
+                directory.take_effects(),
+                vec![
+                    DirectoryEffect::MarksChanged,
+                    DirectoryEffect::EnterWorld("lobby".to_string()),
+                ]
+            );
+        }
+        let rows = rendered_rows(&mut app);
+        assert!(
+            rows.iter().any(|row| row.contains("(in session)")),
+            "rows: {rows:?}"
+        );
+        // In session focus an arrow key is the session's, not the
+        // directory's: the cursor does not move.
+        press(&mut app, KeyCode::ArrowDown);
+        let directory = app.world().resource::<DirectoryApp>();
+        assert_eq!(directory.focus, DirectoryFocus::Session);
+        assert_eq!(
+            directory.directory().unwrap().selected().unwrap().name,
+            "lobby"
+        );
+        // Esc returns to the directory with the session still
+        // live, and navigation works again. Entering lobby made
+        // it the recent row on top, so Down lands on annex, the
+        // next row.
+        press(&mut app, KeyCode::Escape);
+        let directory = app.world().resource::<DirectoryApp>();
+        assert_eq!(directory.focus, DirectoryFocus::Directory);
+        assert!(directory.registry.is_live("lobby"));
+        press(&mut app, KeyCode::ArrowDown);
+        let directory = app.world().resource::<DirectoryApp>();
+        assert_eq!(
+            directory.directory().unwrap().selected().unwrap().name,
+            "annex"
+        );
     }
 }

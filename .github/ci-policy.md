@@ -77,6 +77,31 @@ A red `host-eval` therefore means "fix work is filed and routed", never
 - `main-broken` keeps its `workflow_run` filter `branches: [main]`; no
   completion from an unrelated branch triggers that chain. Its main-failure
   monitoring and schedule/manual entrypoints remain.
+- **Sanctioned exception — `rebuild-flake-lock`** (#12520; recorded
+  2026-12-01 via #17965). This workflow is automation, not CI: it is the
+  receiving half of the laptop repo-keeper handoff — on a push to
+  `rebuild/**` it opens a pull request to main and merges it itself when
+  the diff is flake.lock alone. The branch push is its input mechanism,
+  so its `push` trigger on `branches: [rebuild/**]` is sanctioned here
+  and excepted by name in `check-ci-policy-agreement.sh`. It runs no
+  test CI, and no other non-main push trigger is sanctioned.
+- **Conformance pass, 2026-12-01 (#17965).** The `pull_request` legs
+  that had accumulated on eleven test/deploy workflows
+  (atlas-search-python-tests, d1-gateway-deploy,
+  desktop-commander-worker-tests, fleet-python-tests,
+  fleet-queue-backup-tests, fleet-search-parity-guard,
+  laptop-agent-tests, mcpx-worker-tests, pm-cloudflare-config,
+  queue-backup-tests, transport-adapter-schema) were removed to conform
+  to this contract; each keeps its `push: branches: [main]` leg with
+  its existing path filters (and `workflow_dispatch` where it already
+  had one).
+- **Conformance follow-up, 2026-12-01 (#18187).** The `pull_request`
+  legs that 2fe68467cf had wired into the seven docs workflows
+  (atlas-docs, code-book-docs, fleet-docs, id-docs, lab-docs,
+  mcpx-docs, pm-docs) were removed on the same terms; each keeps its
+  `push: branches: [main]` leg, its nightly schedule, and
+  `workflow_dispatch`. With this, `check-ci-policy-agreement.sh`
+  passes over the full workflow directory again.
 - Do not change Actions enablement, runner/security settings, credentials or
   in-flight runs as part of this trigger policy.
 

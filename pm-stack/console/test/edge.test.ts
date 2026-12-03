@@ -109,8 +109,15 @@ const SECTION_NAMES = [
   "more",
 ];
 
-async function setup(options: { direct?: boolean; kinds?: readonly string[]; bridge?: boolean;
-  decisionEvents?: { secret?: string; fetch: (request: Request) => Promise<Response> } } = {}) {
+async function setup(
+  options: {
+    direct?: boolean;
+    kinds?: readonly string[];
+    bridge?: boolean;
+    ownTree?: string;
+    decisionEvents?: { secret?: string; fetch: (request: Request) => Promise<Response> };
+  } = {},
+) {
   const now = { t: START };
   const clock = () => now.t;
   const access = await signer("k1");
@@ -606,7 +613,15 @@ async function setup(options: { direct?: boolean; kinds?: readonly string[]; bri
     }
     if (method === "GET" && path === "contents/pm-stack/platform/workers.json") {
       // The repository's own list, as it stands in this checkout.
-      return ok({ content: btoa(readFileSync(join(import.meta.dir, "..", "..", "platform", "workers.json"), "utf8")) });
+      return ok({
+        content: btoa(
+          String.fromCharCode(
+            ...new TextEncoder().encode(
+              readFileSync(join(import.meta.dir, "..", "..", "platform", "workers.json"), "utf8"),
+            ),
+          ),
+        ),
+      });
     }
     if (method === "GET" && path === "contents/planning/roadmaps/pm-stack.md") {
       const file =
@@ -974,6 +989,7 @@ async function setup(options: { direct?: boolean; kinds?: readonly string[]; bri
       kv,
       now: clock,
       decisionEvents: options.decisionEvents,
+      ...(options.ownTree ? { ownTree: options.ownTree } : {}),
       // As the Worker runtime's fetch is: not to be called as a method.
       fetchImpl: asThePlatformFetch(outward) as never,
       direct: direct
@@ -1305,6 +1321,7 @@ async function setup(options: { direct?: boolean; kinds?: readonly string[]; bri
   const makeLink = () =>
     new EdgeLink({
       version: "0123abcd4567",
+      tree: "a".repeat(40),
       ...(machineSays.now ? { machine: () => machineSays.now as { name: string; actions: string[] } } : {}),
       ...(adopts.now ? { adopt: adopts.now } : {}),
       apk: async () => {
@@ -1502,6 +1519,7 @@ describe("before the host's first report", () => {
       github: { answers: 0, unchanged: 0, since: w.now.t, kept: 0, quiet: { core: null, search: null } },
       hostSeen: null,
       hostVersion: null,
+      hostTree: null,
       listening: 0,
       machineSettingsDiffer: null,
       settingsInForce: PLATFORM_SETTING_NAMES.map((name) => ({ name, source: "repository", since: null })),
@@ -1589,10 +1607,12 @@ describe("before the host's first report", () => {
     await w.hostReads();
     await w.link.now.once();
     expect((await health()).hostVersion).toBe("0123abcd4567");
+    expect((await health()).hostTree).toBe("a".repeat(40));
     // It is remembered across the edge's own restarts.
     w.edge.now = w.makeEdge();
     expect((await health()).hostVersion).toBe("0123abcd4567");
-    // Anything that is not a commit's name is not repeated to the public.
+    expect((await health()).hostTree).toBe("a".repeat(40));
+    // Anything that is not a commit's name or a full tree OID is not repeated to the public.
     const kept = JSON.parse(w.keys.text() as string) as { privateJwk: JsonWebKey };
     w.now.t += 1_000;
     const body = new TextEncoder().encode(
@@ -1600,6 +1620,7 @@ describe("before the host's first report", () => {
         v: 1,
         at: w.now.t,
         version: "<b>not a commit</b>",
+        tree: "<b>not a tree</b>",
         config: w.edgeConfig,
         sections: [],
         have: {},
@@ -1620,6 +1641,79 @@ describe("before the host's first report", () => {
     );
     expect(res.status).toBe(200);
     expect((await health()).hostVersion).toBeNull();
+    expect((await health()).hostTree).toBeNull();
+  });
+
+  // Oracle: #13833 — the edge can tell by itself when a machine runs
+  // other console code than Cloudflare, and the Machines answer says
+  // so once that has lasted a few minutes, not before.
+  test("machines: a machine on other code than the Worker's is said so once it has lasted, and not before", async () => {
+    const w = await setup({ ownTree: "b".repeat(40) });
+    const machines = async () => (await (await w.browse("/console/api/machines")).json()) as MachinesAnswer;
+    await w.hostReads();
+    await w.link.now.once();
+    // The host runs tree "a"… and this Worker was deployed from "b"…:
+    // the two differ, but only just — nothing is said yet.
+    expect((await machines()).machines[0].treeDivergedFor).toBeUndefined();
+    w.now.t += 4 * 60_000;
+    await w.link.now.once();
+    expect((await machines()).machines[0].treeDivergedFor).toBeUndefined();
+    w.now.t += 2 * 60_000;
+    await w.link.now.once();
+    expect((await machines()).machines[0].treeDivergedFor).toBe(6 * 60_000);
+    // Kept across the edge's own restarts: when it began is in storage,
+    // not in this object's memory.
+    w.edge.now = w.makeEdge();
+    expect((await machines()).machines[0].treeDivergedFor).toBe(6 * 60_000);
+    // The machine comes onto the Worker's tree: the saying ends with
+    // its next report.
+    const kept = JSON.parse(w.keys.text() as string) as { privateJwk: JsonWebKey };
+    w.now.t += 1_000;
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        v: 1,
+        at: w.now.t,
+        version: "0123abcd4567",
+        tree: "b".repeat(40),
+        config: w.edgeConfig,
+        sections: [],
+        have: {},
+        acks: [],
+      }),
+    );
+    const res = await route(
+      new Request(`https://${HOST}/console/edge/sync`, {
+        method: "POST",
+        body,
+        headers: {
+          "x-pm-key": await keyId(await w.link.now.publicKey()),
+          "x-pm-signature": await sign(kept.privateJwk, body),
+          "cf-ray": "1",
+        },
+      }),
+      w.io,
+    );
+    expect(res.status).toBe(200);
+    expect((await machines()).machines[0].treeDivergedFor).toBeUndefined();
+  });
+
+  test("machines: a machine on the Worker's own tree, or a Worker that does not know its tree, is never said to diverge", async () => {
+    const same = await setup({ ownTree: "a".repeat(40) });
+    await same.hostReads();
+    await same.link.now.once();
+    same.now.t += 30 * 60_000;
+    await same.link.now.once();
+    const sameMachines = (await (await same.browse("/console/api/machines")).json()) as MachinesAnswer;
+    expect(sameMachines.machines[0].treeDivergedFor).toBeUndefined();
+
+    clearJwksCache();
+    const unstamped = await setup();
+    await unstamped.hostReads();
+    await unstamped.link.now.once();
+    unstamped.now.t += 30 * 60_000;
+    await unstamped.link.now.once();
+    const unstampedMachines = (await (await unstamped.browse("/console/api/machines")).json()) as MachinesAnswer;
+    expect(unstampedMachines.machines[0].treeDivergedFor).toBeUndefined();
   });
 
   // The platform's own settings are the repository's (src/settings.ts),
@@ -2350,6 +2444,7 @@ describe("actions", () => {
         seen: w.now.t,
         quiet: false,
         version: "0123abcd4567",
+        tree: "a".repeat(40),
         // What it said it can do: the kinds of action it has, and every section it reads.
         actions: [
           "agent.mint-credential",
@@ -2473,6 +2568,7 @@ describe("actions", () => {
         seen: w.now.t,
         quiet: false,
         version: "0123abcd4567",
+        tree: "a".repeat(40),
         actions: [],
         sections: [],
         settingsRev: null,

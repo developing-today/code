@@ -381,7 +381,7 @@ id walk serve <DIR>
 
 | Flag    | Argument       | Default             | Meaning                                                                 |
 | ------- | -------------- | ------------------- | ----------------------------------------------------------------------- |
-| `<DIR>` | directory path | required positional | The node directory. This command takes no flags beyond this positional. | It runs until interrupted (Ctrl+C). |
+| `<DIR>` | directory path | required positional | The node directory. This command takes no flags beyond this positional. It runs until interrupted (Ctrl+C). |
 
 Example:
 

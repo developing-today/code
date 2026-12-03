@@ -670,19 +670,49 @@ impl ReportLog {
 }
 
 fn append_line(path: &Path, fact: &ReportFact) -> Result<(), ReportError> {
+    append_line_with_parent_sync(path, fact, |dir| std::fs::File::open(dir)?.sync_all())
+}
+
+/// [`append_line`] with the parent-directory sync step supplied by the
+/// caller, so a test can inject the post-create sync failure that must be
+/// reported as [`ReportError::Storage`] instead of acknowledged as
+/// durable. Appends to an existing file are durable once the file data is
+/// synced, but a freshly created report log is a new directory entry:
+/// without a parent sync after creation, a crash can lose the whole log
+/// even though `file` reported success — and [`ReportLog::load`] treats
+/// the missing file as an empty log, so the report would disappear. The
+/// creation path therefore syncs the parent and propagates a failure,
+/// which also keeps the in-memory log unchanged (`file` pushes only
+/// after this returns).
+fn append_line_with_parent_sync(
+    path: &Path,
+    fact: &ReportFact,
+    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), ReportError> {
     let dir = path
         .parent()
         .ok_or_else(|| ReportError::Storage(format!("{} has no parent", path.display())))?;
     std::fs::create_dir_all(dir).map_err(|e| storage(dir, &e))?;
     let mut line = serde_json::to_vec(fact).map_err(|e| ReportError::Storage(e.to_string()))?;
     line.push(b'\n');
+    let created = !path.exists();
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
         .map_err(|e| storage(path, &e))?;
     std::io::Write::write_all(&mut file, &line).map_err(|e| storage(path, &e))?;
-    file.sync_all().map_err(|e| storage(path, &e))
+    file.sync_all().map_err(|e| storage(path, &e))?;
+    if created {
+        sync_parent(dir).map_err(|e| {
+            ReportError::Storage(format!(
+                "{}: {e} (after create; the new file at {} is not durable)",
+                dir.display(),
+                path.display()
+            ))
+        })?;
+    }
+    Ok(())
 }
 
 fn storage(path: &Path, error: &std::io::Error) -> ReportError {
@@ -1091,5 +1121,70 @@ mod tests {
             assert_eq!(reason.as_str().parse::<ReportReason>().unwrap(), reason);
         }
         assert!("takedown".parse::<ReportReason>().is_err());
+    }
+
+    fn report_fact(world: &str, sequence: u64) -> ReportFact {
+        let signed = report(
+            ReportTarget::HostedWorld {
+                world_id: world.to_owned(),
+            },
+            ReportReason::Spam,
+        );
+        let id = signed.id();
+        ReportFact {
+            sequence,
+            id,
+            received_at_ms: NOW,
+            signed,
+        }
+    }
+
+    // Oracle (#16702): creating reports.jsonl is a new directory entry
+    // and needs a parent-directory sync after the file sync; appending to
+    // an existing log does not (the file-data sync already covers it).
+    #[test]
+    fn append_line_syncs_the_parent_only_when_it_creates_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(REPORTS_FILE);
+        let fact = report_fact("quiz-hall", 1);
+
+        let syncs = std::cell::Cell::new(0_u32);
+        append_line_with_parent_sync(&path, &fact, |synced_dir| {
+            assert_eq!(synced_dir, dir.path());
+            assert!(path.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        append_line_with_parent_sync(&path, &report_fact("chat-den", 2), |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "append to an existing log must not re-sync");
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 2);
+    }
+
+    // Oracle (#16702): a parent-directory sync failure on first creation
+    // is returned to the caller as a storage error, not acknowledged as a
+    // durable filing — and `file` pushes to the in-memory log only after
+    // the append returns, so a failed append leaves it unchanged.
+    #[test]
+    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(REPORTS_FILE);
+        let fact = report_fact("quiz-hall", 1);
+        let error = append_line_with_parent_sync(&path, &fact, |_| {
+            Err(std::io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            matches!(&error, ReportError::Storage(message) if message.contains("not durable")),
+            "creation sync failure must propagate, got {error:?}"
+        );
     }
 }

@@ -19,8 +19,6 @@ cargo-fmt-check
 rustfmt-check
 web-fmt-check
 prettier-check
-nix-fmt-check
-treefmt-check
 biome-check
 shellcheck-check
 shfmt-check

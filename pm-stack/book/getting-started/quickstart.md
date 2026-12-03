@@ -11,7 +11,7 @@ Then read the other two daily views:
 - `#next` — Next: the next-up work and an operations preview.
 - `#more` — More: the index of the remaining console views, plus links to every aggregator dashboard page grouped by the dashboard's own page groups (Overview, Work, Ops, System).
 
-The console has 21 hash views in total. The daily three are Now, Next, and Needs. The rest — queue, pull requests, ranked issues, agents, services, notifications, phones, roadmap, intake, and the platform and machine views — are reference material, listed view by view in the reference part of this book.
+The console has 27 hash views in total. The daily three are Now, Next, and Needs. The rest — Done, Ask, and the More index with its 21 sub-views (queue, pull requests, ranked issues, agents, messages, services, notifications, phones, sign-in, Cloudflare, machines, platform, on-this-device, appearance, releases, roadmap, bugs, intake, trends, reports, and components) — are reference material, listed view by view in the reference part of this book.
 
 On the aggregator side, the front door is `/`, the Overview page: needs-you, projects, quotas, and health at a glance. Its machine twin is `/api/overview.json`. Every aggregator page has a twin of the same data unless the chapter for that page says otherwise; the decisions index is one of the exceptions in the manifest, although the server does implement a decisions write API (D7).
 

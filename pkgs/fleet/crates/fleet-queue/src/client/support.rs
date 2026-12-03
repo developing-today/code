@@ -192,14 +192,17 @@ Run `repo-queue <verb> --help` for flags:\n\
   list [--queue <name>] [--status <s>] [--limit <n>] [--not-before <ts>] [--lane <l>] [--worker <w>] [--task <id>] [--meta key=value]... [--label <name|prefix*>] [--json]\n\
   meta <get|set|unset|keys> ...\n\
   staleness [--queue <name>] [--older-than-seconds <n>] [--lease-cap-seconds <n>] [--limit <n>]\n\
+  lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]\n\
   needs-user [--queue <name>] [--state <s>] [--limit <n>]\n\
-  claim [--queue <name>] [--worker <id>] [--lease-seconds <n>] [--lane <l>] [--task <id>] [--manual-override <reason>] [--count <n>] [--from-session <id>] [--platform <p>] [--session-id <id>] [--model-provider <p>] [--model-id <id>] [--model-variant <v>] [--filter <f>] [--pool <p>] [--launched-by <who>] [--remaining-budget-minutes <n>] [--handoff] [--bind]\n\
+  claim [--queue <name>] [--worker <id>] [--lease-seconds <n>] [--lane <l>] [--task <id>]... [--tasks <id,id,...>] [--take-over] [--manual-override <reason>] [--count <n>] [--from-session <id>] [--platform <p>] [--session-id <id>] [--model-provider <p>] [--model-id <id>] [--model-variant <v>] [--filter <f>] [--pool <p>] [--launched-by <who>] [--remaining-budget-minutes <n>] [--handoff] [--bind]\n\
   release <task-id> [--worker <id>] [--lane <id>] --reason <text> [--limit-platform <p> --limit-reason <text>]\n\
   lane <task-id> [--worker <id>] [--exclusion-reason <text>] [--opencode-reason <text>] [--limit-platform <p>] [--limit-reason <text>] [--clear-platform-limit]\n\
   bind <task-id> [--worker <id>] --session-id <id> [--launched-by <who>] [--model-provider <p>] [--model-id <id>] [--model-variant <v>]\n\
   heartbeat <task-id> [--worker <id>] [--lane <id>] [--extend-seconds <n>] [--progress <p>] [--progress-file <f>]\n\
   checkpoint <task-id> [--worker <id>] [--lane <id>] --stage <s> [--progress <p>] [--progress-file <f>]\n\
   reprioritize <task-id> <priority> [--worker <id>] [--reason <text>]\n\
+  resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]\n\
+  manual-only-update <task-id> [--set | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]\n\
   park <task-id> [--worker <id>] [--lane <id>] --reason <text> [--delay-seconds <n>] [--not-before <ts>] [--progress <p>] [--progress-file <f>] [--ready-condition <c>] [--execution <id>] [--required-budget-minutes <n>] [--hands <kind> --action <text>]\n\
   wake <task-id> [--worker <id>] [--reason <text>]\n\
   block <task-id> [--worker <id>] [--lane <id>] --reason-class <c> --blocker <b> [--progress <p>] [--progress-file <f>] [--ledger-id <id>] [--question <text>] [--context <text>] [--options-json <json>] [--links-json <json>] [--blocked-by-pr <n>] [--blocked-by-issue <n>] [--blocked-by-task <id>] [--blocked-by-ci <ref>] [--dep-recheck-seconds <n>] [--dep-max-ttl-seconds <n>] [--hands <kind> --action <text>]\n\
@@ -248,11 +251,14 @@ pub(crate) fn usage(verb: &str) -> &'static str {
         "staleness" => {
             "usage: repo-queue staleness [--queue <name>] [--older-than-seconds <n>] [--lease-cap-seconds <n>] [--limit <n>]\n\nThe stewardship staleness read: one broker query returns actionable tasks whose last task_history transition is older than --older-than-seconds (default 86400), oldest first, plus claimed tasks whose lease expires within --lease-cap-seconds (default 900). Tasks with no history row fall back to their updated_at and report a null last_history_id."
         }
+        "lane-share" => {
+            "usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]\n\nThe daily lane-share measurement (#1657): reads the broker's terminal-task lane rows for an inclusive date range (default: --days 8 ending today, UTC), tallies them per day and per queue, and prints the lane-share.json document — rolling 7-day executed share (opencode / (opencode + direct)), exclusions and fallbacks broken out by reason, and the below-floor alert fire dates. --out also writes the document to a file."
+        }
         "needs-user" => {
             "usage: repo-queue needs-user [--queue <name>] [--state <s>] [--limit <n>]\n\nThe stewardship needs-user read: blocked/parked tasks carrying a question metadata entry, oldest last transition first, with the question object and a blocked-by count read from the blocked_deps cache (superseded by task_deps counts when Q6 lands)."
         }
         "claim" => {
-            "usage: repo-queue claim [--queue <name>] [--worker <id>] [--lease-seconds <n>] [--lane <l>] [--task <id>] [--manual-override <reason>] [--count <n>] [--from-session <id>] [--platform <p>] [--session-id <id>] [--model-provider <p>] [--model-id <id>] [--model-variant <v>] [--filter <f>] [--pool <p>] [--launched-by <who>] [--remaining-budget-minutes <n>] [--handoff] [--bind]\n\nClaims the highest-priority eligible task. With --task, --manual-override requires a non-empty reason and claims only an under-cap parked task, preserving attempts and auditing the prior park state. Cannot combine with transfer, handoff, or batch."
+            "usage: repo-queue claim [--queue <name>] [--worker <id>] [--lease-seconds <n>] [--lane <l>] [--task <id>]... [--tasks <id,id,...>] [--take-over] [--manual-override <reason>] [--count <n>] [--from-session <id>] [--platform <p>] [--session-id <id>] [--model-provider <p>] [--model-id <id>] [--model-variant <v>] [--filter <f>] [--pool <p>] [--launched-by <who>] [--remaining-budget-minutes <n>] [--handoff] [--bind]\n\nClaims the highest-priority eligible task. With --task, --manual-override requires a non-empty reason and claims only an under-cap parked task, preserving attempts and auditing the prior park state. Cannot combine with transfer, handoff, or batch. With --tasks <id,id,...> (#9178 §3), claims several named tasks for this session in one operation and reports a per-task outcome (claimed / already-owned-by-this-session / skipped-claimed / not-found / failed); --take-over transfers named live-claimed tasks from their recorded holder session instead of skipping them. --tasks combines with neither a single --task, --count, --from-session, --manual-override, --handoff, nor --bind; repeating --task <id> names the same batch as --tasks."
         }
         "release" => {
             "usage: repo-queue release <task-id> [--worker <id>] [--lane <id>] --reason <text> [--limit-platform <p> --limit-reason <text>]\n\nReleases a held claim. With --limit-platform and --limit-reason, the release also limits the task to that platform family (a route mismatch the releaser cannot serve), so the draw stops offering it to other families."
@@ -271,6 +277,12 @@ pub(crate) fn usage(verb: &str) -> &'static str {
         }
         "reprioritize" => {
             "usage: repo-queue reprioritize <task-id> <priority> [--worker <id>] [--reason <text>]\n\nChanges a live task priority (one of 10, 20, 30, 40, 50, 70, 90) and synchronizes its linked issue category."
+        }
+        "resume-update" => {
+            "usage: repo-queue resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]\n\nSets, replaces, or clears a live task's resume hint (resume_session_id, #9178 §1). Only the task creator, its bound worker/session, or an operator action with a reason may change it; every change is audit-logged."
+        }
+        "manual-only-update" => {
+            "usage: repo-queue manual-only-update <task-id> [--set | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]\n\nSets or clears a live task's manual_only flag (#9178 §4, #16666). Only the task creator, its bound worker/session, or an operator action with a reason may change it; every change is audit-logged."
         }
         "park" => {
             "usage: repo-queue park <task-id> [--worker <id>] [--lane <id>] --reason <text> [--delay-seconds <n>] [--not-before <ts>] [--progress <p>] [--progress-file <f>] [--ready-condition <c>] [--execution <id>] [--required-budget-minutes <n>] [--hands <kind> --action <text>]\n\nParks a task. A park that waits on a person is refused unless it is a hands item (FDR-0013): --hands physical|interactive-login|payment|signature with --action, one sentence a person can do in five minutes."
@@ -447,11 +459,26 @@ pub(super) fn usage_error(verb: &str, msg: &str) -> ! {
 /// duplicate flag, flag without its value) prints the error plus
 /// the verb's usage and exits 2.
 pub(super) fn parse_verb_args(verb: &str, rest: &[String], flags: &[&str], bools: &[&str]) -> Args {
+    parse_verb_args_multi(verb, rest, flags, bools, &[])
+}
+
+/// `parse_verb_args` with repeatable value flags (#9178 §3, ported
+/// from PR #16396): a flag named in `repeatable` may appear several
+/// times (`--task 1 --task 2`) and its values accumulate
+/// comma-joined, so `Args::get_list` reads every occurrence. Any
+/// other duplicate stays a usage error.
+pub(super) fn parse_verb_args_multi(
+    verb: &str,
+    rest: &[String],
+    flags: &[&str],
+    bools: &[&str],
+    repeatable: &[&str],
+) -> Args {
     if wants_help(rest, flags) {
         println!("{}", usage(verb));
         exit(0);
     }
-    match parse_args_inner(rest, flags, bools) {
+    match parse_args_inner_multi(rest, flags, bools, repeatable) {
         Ok(args) => args,
         Err(msg) => usage_error(verb, &msg),
     }
@@ -473,6 +500,19 @@ pub(super) fn parse_args_inner(
     flags: &[&str],
     bools: &[&str],
 ) -> Result<Args, String> {
+    parse_args_inner_multi(rest, flags, bools, &[])
+}
+
+/// Pure core of `parse_verb_args_multi`: `repeatable` names the
+/// value flags whose repeats accumulate comma-joined instead of
+/// erroring as duplicates (#9178 §3 `--task`). A repeated boolean,
+/// or a repeat naming an unknown flag, stays a usage error.
+pub(super) fn parse_args_inner_multi(
+    rest: &[String],
+    flags: &[&str],
+    bools: &[&str],
+    repeatable: &[&str],
+) -> Result<Args, String> {
     let mut pos = Vec::new();
     let mut opts = Map::new();
     let mut i = 0;
@@ -484,7 +524,29 @@ pub(super) fn parse_args_inner(
                 None => (long.to_string(), None),
             };
             if opts.contains_key(&name) {
-                return Err(format!("argument --{name}: duplicate flag"));
+                if !repeatable.contains(&name.as_str())
+                    || !flags.contains(&name.as_str())
+                    || bools.contains(&name.as_str())
+                {
+                    return Err(format!("argument --{name}: duplicate flag"));
+                }
+                let v = if let Some(v) = inline {
+                    v
+                } else if i + 1 < rest.len() && !rest[i + 1].starts_with("--") {
+                    let v = rest[i + 1].clone();
+                    i += 1;
+                    v
+                } else {
+                    return Err(format!("argument --{name}: expected one argument"));
+                };
+                let prev = opts
+                    .get(&name)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                opts.insert(name, Value::String(format!("{prev},{v}")));
+                i += 1;
+                continue;
             }
             if bools.contains(&name.as_str()) {
                 if let Some(v) = inline {
@@ -527,6 +589,20 @@ impl Args {
     }
     pub(super) fn has(&self, name: &str) -> bool {
         self.opts.contains_key(name)
+    }
+    /// Every value of a (possibly repeated) flag: the raw
+    /// comma-joined value split on commas, trimmed, empties dropped
+    /// (#9178 §3: `--task 1 --task 2` and `--task 1,2` read alike).
+    pub(super) fn get_list(&self, name: &str) -> Vec<String> {
+        match self.opts.get(name).and_then(|v| v.as_str()) {
+            None => Vec::new(),
+            Some(raw) => raw
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .collect(),
+        }
     }
     pub(super) fn get_i64(&self, name: &str) -> Option<i64> {
         match self.get(name) {
@@ -828,8 +904,9 @@ pub(super) fn bare_claim_refusal(args: &Args, queue_scope: &Option<String>) -> O
     if queue_scope.is_some() || args.has("handoff") || args.has("bind") {
         return None;
     }
-    const INTENT_FLAGS: [&str; 11] = [
+    const INTENT_FLAGS: [&str; 12] = [
         "task",
+        "tasks",
         "filter",
         "queue",
         "count",
@@ -1296,6 +1373,65 @@ pub(super) fn derive_claim_model_stamp(
 ) -> Option<(String, String, Option<String>)> {
     let session = fetch_session_record(session_id)?;
     session_model_stamp(&session)
+}
+
+/// #16904: the agent profile's recorded model stamp (#4919,
+/// stamped at enrolment per #14843), parsed from the profile
+/// record: provider and model (`id`) together, the variant
+/// optional — the same rule fleet-agent's enrolment parse keeps,
+/// so a record naming only one half stamps nothing. Pure: the
+/// caller supplies the parsed profile.
+pub(super) fn profile_model_stamp(profile: &Value) -> Option<(String, String, Option<String>)> {
+    let m = profile.get("model")?;
+    let field = |key: &str| {
+        m.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    Some((field("provider")?, field("id")?, field("variant")))
+}
+
+/// The profile path the claim stamp of last resort reads,
+/// mirroring fleet-agent's profile_path resolution:
+/// $FLEET_AGENT_PROFILE, else $XDG_CONFIG_HOME/fleet/agent.json,
+/// else ~/.config/fleet/agent.json.
+fn profile_stamp_path() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var("FLEET_AGENT_PROFILE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(std::path::PathBuf::from(p));
+    }
+    if let Some(xdg) = std::env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(
+            std::path::PathBuf::from(xdg)
+                .join("fleet")
+                .join("agent.json"),
+        );
+    }
+    let home = crate::home::from_env().ok()?;
+    Some(std::path::PathBuf::from(home).join(".config/fleet/agent.json"))
+}
+
+/// #16904: the claim stamp of last resort — the enrolled agent
+/// profile's recorded model. `fleet agent next` forwards that
+/// stamp into its own claims (#1334), but a direct `queue claim`
+/// (the lane surfaces' form) never consulted the profile, so its
+/// claims landed unstamped even on a seat whose enrolment
+/// recorded the serving leaf — #16904's live measurement: every
+/// sampled claim on the broker carried null stamps. FAIL-SOFT
+/// like every other derivation here: any miss — no profile, no
+/// recorded model, malformed record — returns None and the claim
+/// proceeds exactly as an unstamped claim always has.
+pub(super) fn derive_profile_claim_model_stamp() -> Option<(String, String, Option<String>)> {
+    let text = std::fs::read_to_string(profile_stamp_path()?).ok()?;
+    let profile: Value = serde_json::from_str(&text).ok()?;
+    profile_model_stamp(&profile)
 }
 
 /// Read one session record from the OpenCode server (its GET

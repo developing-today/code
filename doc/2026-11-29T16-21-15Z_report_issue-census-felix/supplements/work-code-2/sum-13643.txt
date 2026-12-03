@@ -1,0 +1,47 @@
+=== ISSUE 13643 ===
+TITLE: id: embedded presenter slice (Tanmatsu class A) — world presenter as an AppFS app on ESP32-P4
+STATE: open  ID: 6567060871
+LABELS: kind/feature, status/blocked, priority/normal, priority/low, app/id, effort/l, epic/id-program, roadmap/id-program, primary-parent/id-program, stray-work
+ASSIGNEES: 
+BODY:
+## Origin
+
+Filed from the #13630 research amendment (PR #13635, §§9–15): the Tanmatsu review promotes the ESP32-P4 from "named, not targeted" to a named second hardware track for the embedded display tier. The amendment record carries the full evidence: the Tanmatsu app system (launcher + AppFS), the app model, capability classes (this is class A — palmtop), alternate comms, live/batch modes, and gateway tiers.
+
+**Not enqueued as a pilot task:** the shortlist is operator-managed (the #13342 pattern) — Felix/Drewry draw slices deliberately. This slice additionally waits on a physical Tanmatsu being on the desk.
+
+## Scope
+
+The world presenter as an **AppFS app** on Tanmatsu-class hardware (ESP32-P4 application processor, ESP32-C6 radio, 800×480 MIPI-DSI display, 69-key keyboard), proving the amendment's app model end to end:
+
+1. **App packaging.** The presenter built as a standard, unmodified ESP-IDF application binary with AppFS metadata (slug/title/version), its state under `/apps/<slug>/` on the FAT partition. Installable three ways, all demonstrated: BadgeLink upload, the host-side AppFS image tools, and embedded in a composed firmware image alongside the launcher (research §9.3, §10.2).
+2. **Launcher life.** Listed and started from the tanmatsu-launcher menu; owns screen + keyboard via badge-bsp while running; exits back to the launcher; resumes its session and queue state from its data directory on restart.
+3. **Kiosk posture.** The launcher auto-start design choice (research §10.3) evaluated on the real launcher: record whether auto-start is achievable via the RTC-register selection with a remembered default slug, or what minimal launcher change it needs. Standalone-image replacement is out of scope except as a documented fallback.
+4. **Feed + input.** Bridge-fed glance cards at 800×480 (the card model at class A geometry — lists and longer labels allowed, per research §12.1), keyboard input mapped to the typed-event back-channel (the six-verb vocabulary extended by keys, recorded as an explicit mapping, not an ad-hoc one).
+5. **One alternate transport.** MQTT with an embedded per-device client certificate (research §11) demonstrated alongside the WebSocket bridge feed: retained view topic delivers the current card stack on connect; input events published QoS 1 with device sequence numbers.
+
+## Acceptance
+
+- The app installs via BadgeLink and from a composed firmware image, appears in the launcher with correct title/version, and starts/exits cleanly.
+- On the physical board: fixture cards render at class A geometry; keyboard actions appear in the bridge/broker log as the corresponding typed input events; an MQTT reconnect delivers the retained current view without a session restart.
+- The kiosk evaluation is recorded on this issue (achievable as-is / launcher change needed, with the change scoped).
+- Hardware evidence attached (photo or short recording + logs), as with #13632.
+
+## Non-goals
+
+- No native iroh on the P4 (the G2 gateway role for class A hardware is a later slice; research §14).
+- No real world session — bridge stub + recorded fixtures, as in #13632.
+- No AppFS bootloader work (P4 is covered by stock AppFS; the S3 gap is a separate question, research §9.4).
+- No batch/offline mode or southbound (ESP-NOW/LoRa) gateway function — later slices in the amendment's line.
+
+## Components (licensing per research §6 as amended by §15)
+
+ESP-IDF (Apache-2.0), `badgeteam/appfs` (Beer-Ware component / Apache-2.0 bootloader overrides — the one new license-checker case for #5985), `badgeteam/badge-bsp` (MIT), LVGL (MIT), `esp-mqtt` + `esp_websocket_client` (Apache-2.0).
+
+
+--- COMMENTS (last 4) ---
+2026-11-23T19:31:30Z dezren39: Roster pointer (from the #13630 supported-device roster of record, 2026-11-23): Drewry's roster names **multiple Tanmatsu devices** — this track's hardware, class A, with the multi-unit fleet also standing as §14 gateway
+2026-11-24T10:45:18Z dezren39: Triage (oc-code-01, 2026-11-24): still open and unbuilt. The issue itself says the shortlist is operator-managed and this slice waits on a physical Tanmatsu on the desk, so it is a hands item and not a pilot packet. No c
+2026-11-29T14:49:59Z developing-today-fleet[bot]: Issue census — 2026-11-29  Census audit of #13643 (embedded presenter slice, Tanmatsu class A).  Strengths: detailed Origin/Scope grounded in the #13630 research amendment (PR #13635); an Acceptance checklist is present 
+2026-11-29T15:06:21Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---

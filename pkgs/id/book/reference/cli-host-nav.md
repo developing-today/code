@@ -12,7 +12,9 @@ The lifecycle verbs fall into three groups:
 
 - **Read-only** — `list`, `inspect`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
 - **Host-file editors** — `pin`, `wake-mode`, and `snapshots` act on the running host when one answers on `host.sock` in the data root; otherwise they edit the host file directly, which `id serve --world-host` and the next `id host run` pick up.
-- **Running-host verbs** — `start`, `stop`, `archive`, `restore`, `export`, and `drill` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
+- **Adoption** — `adopt` records a world directory copied into the data root as an asleep world. It reaches the running host when one answers; otherwise it records the world in the host file directly.
+- **Running-host verbs** — `start`, `stop`, `archive`, `restore`, and `export` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
+- **Offline verbs** — `drill` works on the data root directly, without the running host, so it can drill only a world no host holds live.
 
 Every verb takes the data root as its first positional argument. The transition verbs take `--actor` (default `operator`), recorded on the transition they make, and most take `--json` to print the host's answer as JSON instead of a line.
 
@@ -47,6 +49,14 @@ The four lifecycle transitions, all on the running host:
 - `stop` — live → asleep: the world is drained, then recorded asleep.
 - `archive` — asleep → archived: the world no longer wakes on its own, and an operator must restore it first.
 - `restore` — archived → asleep.
+
+### `id host adopt`
+
+```
+id host adopt <ROOT> <WORLD> [--actor <ACTOR>] [--json]
+```
+
+Adopt a world directory copied into the data root while the world was asleep (#10697): the host file records it as an asleep world, so it appears in `host list` and can be started. `<WORLD>` is the directory's name under the root; the directory must hold a `journal.jsonl`. A world the host already records, a missing directory, and a directory without a journal are all refused, and nothing is recorded then. This is the copy-in step of the deployment pack: stop the world at its source, copy its directory in, adopt it here.
 
 ### `id host pin`
 
@@ -88,7 +98,15 @@ id host import <ROOT> <FILE> --source <KEY> [--actor <ACTOR>] [--json]
 id host drill <ROOT> <WORLD> [--json]
 ```
 
-Run a one-shot restore drill for a hosted world (#13744): replay the world, export its latest signed snapshot, restore the export into a fresh scratch world outside the data root, replay the scratch to the same journal head, and compare. The source world is never mutated and the scratch is never adopted; the attempt is appended to `.drills.jsonl` in the data root. Scheduling and the missing-success alarm are follow-ups, not part of this verb.
+Run a one-shot restore drill for a hosted world (#13744): replay the world, export its latest signed snapshot, restore the export into a fresh scratch world outside the data root, replay the scratch to the same journal head, and compare. The source world is never mutated and the scratch is never adopted; the attempt is appended to `.drills.jsonl` in the data root, and a failed drill exits non-zero after recording it. The drill opens the world itself rather than asking a running host, so drill an asleep or archived world: a live world's journal is locked by its host and the drill fails at its `open-source` stage. Scheduling is a follow-up, not part of this verb; `drill-status` is the missing-success alarm.
+
+### `id host drill-status`
+
+```
+id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>] [--json]
+```
+
+The missing-success alarm for restore drills (#13744). Reads `.drills.jsonl` and prints one line per world, `drill-status <world> <fresh|stale> last-pass=<age|never> last-attempt=<age|never> [pass|fail]`, for one world or every world the host file records (archived ones included). A world is fresh when its newest *passing* drill is no older than `--max-age` (default `7d`); a newer failed attempt is shown but does not hide an older pass inside the window. The command exits non-zero, naming the stale worlds, when any checked world has no passing drill in the window, so a timer or monitor can run it as-is. It only reads and never runs a drill.
 
 ### `id host snapshots`
 
@@ -129,26 +147,26 @@ id nav <OP> <TARGET> --graph <FILE> [--edge <KIND>]... [--direction <DIR>]
 
 The five operations:
 
-| Op          | Meaning                                             |
-| ----------- | --------------------------------------------------- |
-| `neighbors` | The edges at a node and the node at each far end.   |
-| `backlinks` | The content that points at a node.                  |
-| `threads`   | The discussion threads a node takes part in.        |
-| `history`   | A node's edit states and forks.                     |
-| `path`      | The shortest path to `--to`, within a depth bound.  |
+| Op          | Meaning                                            |
+| ----------- | -------------------------------------------------- |
+| `neighbors` | The edges at a node and the node at each far end.  |
+| `backlinks` | The content that points at a node.                 |
+| `threads`   | The discussion threads a node takes part in.       |
+| `history`   | A node's edit states and forks.                    |
+| `path`      | The shortest path to `--to`, within a depth bound. |
 
 Flags:
 
-| Flag            | Argument | Default | Meaning                                                                                          |
-| --------------- | -------- | ------- | ------------------------------------------------------------------------------------------------ |
-| `--graph`       | `FILE`   | — (required) | The graph snapshot JSON file.                                                               |
-| `--edge`        | `KIND`   | all kinds | Follow only this edge kind, by record name such as `references` or `shared-as`. Repeatable.     |
-| `--direction`   | `DIR`    | `both`  | `out`, `in`, or `both`.                                                                          |
-| `--cursor`      | `CURSOR` | none    | Resume after this cursor, from the `next:` line of an earlier page.                              |
-| `--page-size`   | `N`      | executor default | Items per page.                                                                           |
-| `--to`          | `NODE`   | none    | For `path`: the node the path should reach.                                                      |
-| `--max-depth`   | `N`      | none    | For `path`: the deepest walk to try.                                                             |
-| `--json`        | none     | off     | Print the answer as JSON, exactly as the API returns it.                                         |
+| Flag          | Argument | Default          | Meaning                                                                                     |
+| ------------- | -------- | ---------------- | ------------------------------------------------------------------------------------------- |
+| `--graph`     | `FILE`   | — (required)     | The graph snapshot JSON file.                                                               |
+| `--edge`      | `KIND`   | all kinds        | Follow only this edge kind, by record name such as `references` or `shared-as`. Repeatable. |
+| `--direction` | `DIR`    | `both`           | `out`, `in`, or `both`.                                                                     |
+| `--cursor`    | `CURSOR` | none             | Resume after this cursor, from the `next:` line of an earlier page.                         |
+| `--page-size` | `N`      | executor default | Items per page.                                                                             |
+| `--to`        | `NODE`   | none             | For `path`: the node the path should reach.                                                 |
+| `--max-depth` | `N`      | none             | For `path`: the deepest walk to try.                                                        |
+| `--json`      | none     | off              | Print the answer as JSON, exactly as the API returns it.                                    |
 
 Paging is explicit: a page ends with a `next:` cursor line to pass back with `--cursor`, and a bound that cut a result is named in the output, never silent.
 

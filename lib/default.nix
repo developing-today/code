@@ -840,12 +840,6 @@ let
       cfContainerHelloDeploy = pkgs.callPackage ../pkgs/cf-container-hello/deploy.nix {
         inherit cfContainerHello;
       };
-      queueTransportAlert = pkgs.callPackage ../pkgs/queue-transport-alert/worker/package.nix { };
-      queueTransportAlertDeploy = pkgs.callPackage ../pkgs/queue-transport-alert/worker/deploy.nix {
-        inherit queueTransportAlert;
-        cf = pkgs.callPackage ../pkgs/cf { };
-        wrangler = pkgs.callPackage ../pkgs/wrangler { };
-      };
       messageBridge = pkgs.callPackage ../pkgs/message-bridge/worker/package.nix { };
       messageBridgeDeploy = pkgs.callPackage ../pkgs/message-bridge/worker/deploy.nix {
         inherit messageBridge;
@@ -880,8 +874,6 @@ let
           labOpsHubDeploy
           cfContainerHello
           cfContainerHelloDeploy
-          queueTransportAlert
-          queueTransportAlertDeploy
           messageBridge
           messageBridgeDeploy
           d1Gateway
@@ -975,7 +967,6 @@ let
         cold-store-rehydrator-deploy = mkApp coldStoreRehydratorDeploy "Deploy the cold-store-rehydrator Worker from its flake bundle via the wrangler versions flow (needs Bitwarden and sops access)";
         lab-ops-hub-deploy = mkApp labOpsHubDeploy "Deploy the lab-ops-hub Worker and push its crawler container image as one command (needs Bitwarden and sops access)";
         cf-container-hello-deploy = mkApp cfContainerHelloDeploy "Deploy the cf-container-hello Worker from its flake package (needs Bitwarden and sops access)";
-        queue-transport-alert-deploy = mkApp queueTransportAlertDeploy "Deploy the queue-transport-alert Worker (broker outage alert, code#6369) from its flake package via the cf versions flow (needs Bitwarden and sops access)";
         message-bridge-deploy = mkApp messageBridgeDeploy "Deploy the message-bridge Worker (Claude custom connector that sends and receives messages, plus history page) through the cf versions flow (tagged version, then deployment) and set its access token; --code-only uploads code with Cloudflare env vars (CI), --deploy-version <id> rolls back, --print-urls prints the connector URL (needs Bitwarden and sops access)";
         d1-gateway-deploy = mkApp d1GatewayDeploy "Deploy the d1-gateway Worker (Turso-protocol endpoint over D1) through the wrangler versions flow; --deploy-version <id> rolls back (needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID)";
         agent-inbox-deploy = mkApp agentInboxDeploy "Deploy the agent-inbox Worker from the pinned dezren39/hatch-personal source (needs hatch-personal read access plus Bitwarden and sops access)";
@@ -1443,17 +1434,22 @@ let
         "laptop-autocommit-in-progress"
         "laptop-autocommit-merge-abort"
         "laptop-autocommit-oversized"
+        "laptop-autocommit-marker-guard"
+        "laptop-autocommit-deletion-guard"
         "laptop-backups-watchdog"
         "laptop-state-backup"
         "laptop-repo-keeper"
+        "laptop-scratch-sweep"
         "stable-entrypoints"
         "laptop-untracked-review"
         "openclaw-backup"
         "oc-password-sync"
+        "opencode-db-backup"
         "pm-dashboard-backup"
         "pm-dashboard-backup-copy"
         "pm-dashboard-backup-date"
         "pm-dashboard-backup-manifest"
+        "pm-dashboard-backup-monthly"
         "pm-dashboard-backup-pmp-links"
         "pm-dashboard-backup-prune"
         "pm-dashboard-backup-record"
@@ -1562,6 +1558,7 @@ let
         pm-aggregator = mkApp pmPackages.pm-aggregator "pm-aggregator";
         pm-aggregator-gather-quota = mkApp pmPackages.pm-aggregator "pm-aggregator-gather-quota";
         pm-aggregator-generate-digest = mkApp pmPackages.pm-aggregator "pm-aggregator-generate-digest";
+        pm-aggregator-refresh-standing-decision-sets = mkApp pmPackages.pm-aggregator "pm-aggregator-refresh-standing-decision-sets";
         pm-dispatch = mkApp pmPackages.pm-dispatch "pm-dispatch";
         pm-git-sync = mkApp pmPackages.pm-git-sync "pm-git-sync";
         ready-for-agent = mkApp pmPackages.ready-for-agent "ready-for-agent";
@@ -1597,12 +1594,25 @@ let
   make-deploy = inputs.flake-utils.lib.eachDefaultSystem (
     system:
     let
-      pkgs = import inputs.nixpkgs-unstable { inherit system; };
+      pkgs = import inputs.nixpkgs-unstable {
+        inherit system;
+        # Several of the registry's deploy apps wrap bws (Bitwarden
+        # Secrets) into their runtime PATH, and bws is unfree: with the
+        # default config the deploy outputs — the deploy-list checks
+        # included — refuse to evaluate on any host that has not enabled
+        # allowUnfree, CI runners included (#16820). The predicate is
+        # scoped to bws by name; any other unfree package in the graph
+        # still refuses.
+        config.allowUnfreePredicate = pkg: (pkg.pname or "") == "bws";
+      };
       deployPkgs = pkgs.callPackage ../pkgs/deploy {
         sourceRev = inputs.self.rev or "dirty";
         # nixpkgs attr name has a hyphen, so callPackage cannot
         # auto-fill it into pkgs/deploy's irohRelayPkg argument.
         irohRelayPkg = pkgs.iroh-relay;
+        # Same hyphenated-attr pass-through for the pkarr/DNS
+        # server (#14719, slice 3).
+        irohDnsServerPkg = pkgs.iroh-dns-server;
       };
       badRegistry = pkgs.writeText "deploy-targets-malformed.json" (
         builtins.toJSON {
@@ -1724,7 +1734,6 @@ let
               grep -q "cold-store-rehydrator" list.txt
               grep -q "lab-ops-hub" list.txt
               grep -q "cf-container-hello" list.txt
-              grep -q "queue-transport-alert" list.txt
               grep -q "message-bridge" list.txt
               grep -q "agent-inbox" list.txt
               grep -q "webhook-gateway" list.txt
@@ -1734,6 +1743,7 @@ let
               grep -q "pm-projector" list.txt
               grep -q "pm-tunnel" list.txt
               grep -q "iroh-relay" list.txt
+              grep -q "iroh-dns-server" list.txt
               ${
                 if deployPkgs.deployReadyForAgentSupported then
                   ''grep -q "ready-for-agent" list.txt''
@@ -1856,6 +1866,49 @@ let
             }
             ''
               python3 ${../pkgs/deploy/test_argv_property.py} ${../pkgs/deploy/deploy.py}
+              mkdir -p $out
+            '';
+        deploy-cloudflare-tests =
+          pkgs.runCommandLocal "check-deploy-cloudflare-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              python3 ${../pkgs/deploy/test_deploy_cloudflare.py} ${../pkgs/deploy/deploy.py}
+              mkdir -p $out
+            '';
+        deploy-release-tests =
+          pkgs.runCommandLocal "check-deploy-release-tests"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.git
+              ];
+            }
+            ''
+              python3 ${../pkgs/deploy/test_deploy_release.py} ${../pkgs/deploy/deploy.py}
+              mkdir -p $out
+            '';
+        deploy-iroh-dns-server-tests =
+          pkgs.runCommandLocal "check-deploy-iroh-dns-server-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              mkdir -p repo/pkgs repo/lib
+              cp -r ${../pkgs/deploy} repo/pkgs/deploy
+              cp ${../lib/default.nix} repo/lib/default.nix
+              python3 repo/pkgs/deploy/test_iroh_dns_server.py
+              python3 repo/pkgs/deploy/test_pm_aggregator_target.py
+              mkdir -p $out
+            '';
+        deploy-quota-recorder-tests =
+          pkgs.runCommandLocal "check-deploy-quota-recorder-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              python3 ${../pkgs/deploy}/test_quota_recorder.py
               mkdir -p $out
             '';
         deploy-list-malformed = pkgs.runCommandLocal "check-deploy-list-malformed" { } ''

@@ -16,7 +16,7 @@ that is POST-only, sessionless, and mirrors body fields into required headers (`
 not validate `Origin`, the one MUST in this area with a working browser exploit; and its HTTP client sends none of the
 2026 headers, so a conformant 2026 HTTP server rejects every modern request from it.
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID    | Difference                                              | Labels                                                                                            | Where it exists                                                                                        | mcpx @ 05c78b2                                                                    | Value  | Effort | Risk |
 | ----- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ------ | ------ | ---- |

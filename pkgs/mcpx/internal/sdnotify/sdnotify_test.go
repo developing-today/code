@@ -150,6 +150,40 @@ func TestSendDialHasDeadline(t *testing.T) {
 	}
 }
 
+// wedgedConn models the blocking-fd failure captured in #17255's
+// goroutine dump: Write enters the kernel and does not return, and the
+// write deadline — a netpoller mechanism — never fires on it.
+type wedgedConn struct{ release chan struct{} }
+
+func (c *wedgedConn) Read([]byte) (int, error)         { return 0, errors.New("wedgedConn does not read") }
+func (c *wedgedConn) Write([]byte) (int, error)        { <-c.release; return 0, errors.New("released") }
+func (c *wedgedConn) Close() error                     { return nil }
+func (c *wedgedConn) LocalAddr() net.Addr              { return nil }
+func (c *wedgedConn) RemoteAddr() net.Addr             { return nil }
+func (c *wedgedConn) SetDeadline(time.Time) error      { return nil }
+func (c *wedgedConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *wedgedConn) SetWriteDeadline(time.Time) error { return nil }
+
+func TestSendCannotWedgePastItsTimeout(t *testing.T) {
+	// Oracle: the timeout bounds the send as a whole. With a conn whose
+	// Write never returns, sendWithDialer must still answer with the
+	// context's deadline error, promptly — on the pre-#17255 code this
+	// test hangs until the package timeout, which is the failure the
+	// issue reports (a 7-byte READY=1 write held a test binary, and
+	// would hold daemon startup, for the full 30m budget).
+	conn := &wedgedConn{release: make(chan struct{})}
+	t.Cleanup(func() { close(conn.release) })
+	const timeout = 20 * time.Millisecond
+	started := time.Now()
+	err := sendWithDialer("@unused", "READY=1", fixedDialer{conn: conn}, timeout)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("sendWithDialer error = %v, want deadline exceeded", err)
+	}
+	if elapsed := time.Since(started); elapsed > 250*time.Millisecond {
+		t.Fatalf("wedged write held the send for %s, want it bounded by %s", elapsed, timeout)
+	}
+}
+
 type deadlineRecordingConn struct {
 	net.Conn
 	writeDeadline time.Time

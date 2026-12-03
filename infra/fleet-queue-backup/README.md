@@ -65,14 +65,15 @@ decisions.
   dedicated checkout on the laptop.
 - `docs/RUNBOOK.md` — the restore path, the drill procedure, and the
   freshness target.
-- `tests/` — hermetic tests; sqlite3 is the oracle. Run:
-  `python3 -I tests/test_fq_common.py`,
-  `python3 -I tests/test_restore_drill.py`,
-  `python3 -I tests/test_export_to_turso.py`,
-  `python3 -I tests/test_restore_drill_d1_home.py`,
-  `python3 -I tests/test_d1_plane.py`,
+- `tests/` — hermetic tests; sqlite3 is the oracle. Run every
+  `tests/test_*.py` with `python3 -I` (the CI workflow's glob), plus
+  the systemd entry-point tests:
   `bash systemd/test-export-arguments.sh`,
+  `bash systemd/test-export-run-record.sh`,
+  `bash systemd/test-install-units-main-checkout.sh`,
+  `bash systemd/test-install-units-worktree.sh`,
   `bash systemd/test-update-checkout.sh`.
+  All of these run in the `fleet-queue-backup tests` workflow.
 
 ## Credentials
 

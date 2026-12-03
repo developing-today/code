@@ -297,7 +297,8 @@ fn is_top_level_declaration(line: &str) -> bool {
 /// is one chunk; above it, chunks break before top-level
 /// declaration lines (a non-indented, non-comment line carrying a
 /// `:` or opening a block), and any chunk still over
-/// [`MAX_CHUNK_BYTES`] is split further at line boundaries. The
+/// [`MAX_CHUNK_BYTES`] is split further at line boundaries and, for a
+/// single overlong line, at UTF-8 character boundaries. The
 /// chunks always partition the input exactly: concatenating them
 /// reproduces `text` byte for byte.
 pub fn chunk_artifact_text(text: &str) -> Vec<String> {
@@ -321,11 +322,38 @@ pub fn chunk_artifact_text(text: &str) -> Vec<String> {
             continue;
         }
         // One declaration over the hard ceiling: split at line
-        // boundaries, keeping every piece within the ceiling when
-        // a boundary exists inside it.
+        // boundaries, then split any individual overlong line at
+        // UTF-8 character boundaries.
         let mut start = 0usize;
         let mut acc = 0usize;
         for line in piece.split_inclusive('\n') {
+            if line.len() > MAX_CHUNK_BYTES {
+                if acc > 0 {
+                    chunks.push(piece[start..start + acc].to_string());
+                    start += acc;
+                }
+                let mut line_start = 0usize;
+                while line.len() - line_start > MAX_CHUNK_BYTES {
+                    let remaining = &line[line_start..];
+                    let end = line_start
+                        + remaining
+                            .char_indices()
+                            .map(|(idx, _)| idx)
+                            .chain(std::iter::once(remaining.len()))
+                            .take_while(|idx| *idx <= MAX_CHUNK_BYTES)
+                            .last()
+                            .expect("a UTF-8 boundary exists within the byte limit");
+                    chunks.push(line[line_start..end].to_string());
+                    line_start = end;
+                }
+                acc = line.len() - line_start;
+                if acc > 0 {
+                    chunks.push(line[line_start..].to_string());
+                    start += line.len();
+                    acc = 0;
+                }
+                continue;
+            }
             if acc > 0 && acc + line.len() > MAX_CHUNK_BYTES {
                 chunks.push(piece[start..start + acc].to_string());
                 start += acc;
@@ -407,6 +435,102 @@ pub fn stage_artifact(
         })?;
     }
     Ok(item_id)
+}
+
+/// Stage one accepted sweep item by its content address. The content
+/// address is the idempotency key shared with `sweep::CandidateFacts`:
+/// a retry returns `false` without adding rows, while the first write
+/// inserts the item, chunks, and key atomically. This only writes to a
+/// staging DB; it does not promote or delete anything.
+pub fn stage_sweep_item(
+    conn: &Connection,
+    unit_id: &str,
+    source_class: &str,
+    source_ref: &str,
+    content_address: &str,
+    text: &str,
+    sensitivity: Tier,
+    now: &str,
+) -> Result<bool> {
+    check_stage_schema(conn)?;
+    if sensitivity == Tier::Secret {
+        return Err(Error::fatal(
+            "staging: secret-tier sweep items must be held until a local embedder route exists",
+        ));
+    }
+    let key = format!("sweep-content:{content_address}");
+    conn.execute_batch("BEGIN IMMEDIATE")
+        .map_err(|e| Error::backend(format!("staging: beginning sweep item transaction: {e}")))?;
+    let result = (|| {
+        let existing_text: Option<String> = conn
+            .query_row(
+                "SELECT i.text FROM kv k JOIN items i ON i.id = CAST(k.value AS INTEGER) WHERE k.key = ?1",
+                [&key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| Error::backend(format!("staging: checking content address: {e}")))?;
+        if let Some(existing_text) = existing_text {
+            if existing_text != text {
+                return Err(Error::fatal(format!(
+                    "staging: content address {content_address:?} already names different text"
+                )));
+            }
+            return Ok(false);
+        }
+        let chunks = chunk_artifact_text(text);
+        let meta = serde_json::json!({
+            "source_class": source_class,
+            "source_ref": source_ref,
+            "content_address": content_address,
+            "chunks": chunks.len(),
+        })
+        .to_string();
+        conn.execute(
+            "INSERT INTO items (unit_id, kind, source, text, sensitivity, created_at, meta) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                unit_id,
+                source_class,
+                source_ref,
+                text,
+                sensitivity.name(),
+                now,
+                meta
+            ],
+        )
+        .map_err(|e| Error::backend(format!("staging: inserting sweep item {source_ref}: {e}")))?;
+        let item_id = conn.last_insert_rowid();
+        for (idx, chunk) in chunks.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO chunks_raw (item_id, idx, text, content_hash, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![item_id, idx as i64, chunk, sha256_hex(chunk), now],
+            )
+            .map_err(|e| Error::backend(format!("staging: inserting sweep chunk {idx}: {e}")))?;
+        }
+        conn.execute(
+            "INSERT INTO kv (key, value, updated_at) VALUES (?1, ?2, ?3)",
+            params![key, item_id.to_string(), now],
+        )
+        .map_err(|e| Error::backend(format!("staging: recording sweep content address: {e}")))?;
+        Ok(true)
+    })();
+    match result {
+        Ok(inserted) => match conn.execute_batch("COMMIT") {
+            Ok(()) => Ok(inserted),
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                Err(Error::backend(format!(
+                    "staging: committing sweep item: {e}"
+                )))
+            }
+        },
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(err)
+        }
+    }
 }
 
 /// [`stage_artifact`] against a staging DB file: the form the
@@ -928,6 +1052,14 @@ impl Registry {
         Ok(())
     }
 
+    /// The corpus watermark (#18630, design #9092 section 5.1):
+    /// how many chunk-landing promotions this registry has
+    /// recorded. Monotonic — it never decreases and is never
+    /// rewritten, only incremented by [`Registry::promote`].
+    pub fn corpus_watermark(&self) -> Result<i64> {
+        corpus_watermark_value(&self.conn)
+    }
+
     /// Return the durable promotion record for a unit, if it has been promoted.
     pub fn merge_manifest(&self, unit_id: &str) -> Result<Option<MergeManifest>> {
         self.conn.query_row(
@@ -972,7 +1104,11 @@ impl Registry {
     ///    moves to `merged` in one transaction — the unit is no longer
     ///    returned by any active-state query
     ///    ([`Registry::units_in_state`]), while its manifest and
-    ///    archive remain the durable record.
+    ///    archive remain the durable record;
+    /// 3. the corpus watermark (#18630, design #9092 section 5.1)
+    ///    increments by one in that same transaction — this promotion
+    ///    lands new chunks in the served corpus, and the watermark is
+    ///    the serving path's monotonic record of that fact.
     ///
     /// The archive is written before the registry transition commits;
     /// if that commit fails the unit stays active and the promotion
@@ -1003,6 +1139,23 @@ impl Registry {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![staged.unit_id, staged.rows_in, staged.rows_promoted, staged.content_hash, staged.embedding_model, staged.promoted_at],
         ).map_err(|e| Error::backend(format!("registry: writing merge manifest for {unit_id}: {e}")))?;
+        // A4 (#18630, design #9092 section 5.1): the corpus
+        // watermark increments exactly once, in this same
+        // transaction, because this promotion lands the unit's
+        // chunks in the served corpus. `build_merge_manifest` has
+        // already refused an empty unit, so every promotion that
+        // reaches this point lands new chunks; a refused promotion
+        // never reaches the transaction and never increments.
+        tx.execute(
+            "INSERT INTO corpus_watermark (id, value) VALUES (1, 1) \
+             ON CONFLICT(id) DO UPDATE SET value = value + 1",
+            [],
+        )
+        .map_err(|e| {
+            Error::backend(format!(
+                "registry: incrementing corpus watermark for {unit_id}: {e}"
+            ))
+        })?;
         let changed = tx.execute(
             "UPDATE staging_units SET state = 'merged', updated_at = ?2 WHERE unit_id = ?1 AND state != 'merged'",
             params![unit_id, now],
@@ -1310,7 +1463,69 @@ fn ensure_registry(conn: &Connection) -> Result<()> {
         ))
         .map_err(|e| Error::backend(format!("registry: adding embedding_model column: {e}")))?;
     }
+    // A4 migration (#18630, design #9092 section 5.1): the corpus
+    // watermark counter. One row (id = 1) holding a monotonic
+    // integer; fresh databases and pre-A4 databases alike gain the
+    // table here, and the row itself is created by the first
+    // increment in `promote` — a registry that has never promoted
+    // reads 0 (see `corpus_watermark_value`).
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS corpus_watermark (
+           id INTEGER PRIMARY KEY CHECK (id = 1),
+           value INTEGER NOT NULL
+         )",
+    )
+    .map_err(|e| Error::backend(format!("registry: creating corpus_watermark table: {e}")))?;
     Ok(())
+}
+
+/// Open a staging registry database as a bare connection for
+/// read-side consumers (the serving path's watermark reads,
+/// #18630): applies the registry DDL/migrations so the counter
+/// table exists, exactly as [`Registry::open`] does, but hands
+/// back the connection the shard fan-out attaches.
+pub fn open_stage_registry(path: &Path) -> Result<Connection> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            Error::backend(format!("registry: creating {}: {e}", parent.display()))
+        })?;
+    }
+    let conn = open(path)?;
+    ensure_registry(&conn)?;
+    Ok(conn)
+}
+
+/// The corpus watermark recorded in a registry database (#18630,
+/// design #9092 section 5.1): a monotonic integer the promote gate
+/// increments exactly once per successful promotion (see
+/// [`Registry::promote`]). The serving path reads it through here
+/// at shard-set refresh and returns it as
+/// `versions.corpus_watermark`.
+///
+/// Tolerant by design: a database whose counter table or row does
+/// not exist yet (a registry written before A4, or one that has
+/// never promoted) reads 0 — no promotion has ever landed, so 0 is
+/// the true value, not a fallback.
+pub fn corpus_watermark_value(conn: &Connection) -> Result<i64> {
+    let has_table: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'corpus_watermark')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::backend(format!("registry: reading corpus watermark: {e}")))?;
+    if !has_table {
+        return Ok(0);
+    }
+    let value: Option<i64> = conn
+        .query_row("SELECT value FROM corpus_watermark WHERE id = 1", [], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(|e| Error::backend(format!("registry: reading corpus watermark: {e}")))?;
+    Ok(value.unwrap_or(0))
 }
 
 pub(crate) fn open(path: &Path) -> Result<Connection> {
@@ -1398,6 +1613,67 @@ mod tests {
         )
         .expect("provision unit");
         db
+    }
+
+    /// Oracle: the #18630 acceptance criterion 1 (design #9092
+    /// section 5.1). The corpus watermark starts at 0; each
+    /// successful promotion increments it exactly once (two
+    /// promotions read 2, never 3); a refused promotion (here: a
+    /// non-mandated embedding model) and a refused re-promotion of
+    /// an already-merged unit increment nothing; the value is
+    /// durable — a registry reopened from the same file reads the
+    /// same watermark.
+    #[test]
+    fn promote_increments_the_corpus_watermark_exactly_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-stage-unit-{}-watermark",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reg_path = dir.join("registry.db");
+        let reg = Registry::open(&reg_path).expect("registry");
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 0);
+
+        let stage_and_promote = |reg: &Registry, unit_id: &str, payload: &str| {
+            let db = provision_unit(&dir, reg, unit_id);
+            stamp_embedding_model(&db, EMBEDDING_MODEL_ID);
+            Connection::open(&db)
+                .expect("open staged unit")
+                .execute(
+                    "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES (?1, 'test', ?2, 'internal', 'now')",
+                    params![unit_id, payload],
+                )
+                .expect("stage test item");
+            reg.promote(unit_id, "2026-11-10T01:00:00Z")
+        };
+
+        stage_and_promote(&reg, "unit-one", "payload one").expect("first promote");
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 1);
+        stage_and_promote(&reg, "unit-two", "payload two").expect("second promote");
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 2);
+
+        // A refused promotion lands no chunks and increments nothing.
+        let db = provision_unit(&dir, &reg, "unit-refused");
+        stamp_embedding_model(&db, "some-other-model");
+        Connection::open(&db)
+            .expect("open staged unit")
+            .execute(
+                "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES ('unit-refused', 'test', 'payload', 'internal', 'now')",
+                [],
+            )
+            .expect("stage test item");
+        assert!(reg.promote("unit-refused", "2026-11-10T02:00:00Z").is_err());
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 2);
+
+        // Re-promoting a merged unit is refused and increments nothing.
+        assert!(reg.promote("unit-one", "2026-11-10T03:00:00Z").is_err());
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 2);
+
+        // Durable: a fresh Registry over the same file reads 2.
+        let reopened = Registry::open(&reg_path).expect("reopen registry");
+        assert_eq!(reopened.corpus_watermark().expect("watermark read"), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Oracle: the #7648 acceptance, both directions. A unit whose
@@ -1668,6 +1944,114 @@ mod tests {
         let db = dir.join("unit.db");
         provision_staging_db(&db).expect("provision staging db");
         open(&db).expect("open staging db")
+    }
+
+    /// Oracle: chunk sizes never exceed the hard ceiling and their
+    /// concatenation exactly reconstructs a single very long UTF-8 line.
+    #[test]
+    fn chunks_split_overlong_utf8_lines_at_character_boundaries() {
+        let text = "λ".repeat(MAX_CHUNK_BYTES + 7);
+        let chunks = chunk_artifact_text(&text);
+        assert!(chunks.iter().all(|chunk| chunk.len() <= MAX_CHUNK_BYTES));
+        assert_eq!(chunks.concat(), text);
+    }
+
+    /// Oracle: stored item/chunk/key counts stay one on retry and
+    /// conflict, and the design's secret-tier hold writes no rows.
+    #[test]
+    fn sweep_stage_is_idempotent_conflict_safe_and_never_stages_secret() {
+        let dir = std::env::temp_dir().join(format!("atlas-stage-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let conn = provisioned_conn(&dir);
+        let stage = |address: &str, text: &str, tier| {
+            stage_sweep_item(
+                &conn,
+                "unit-sweep",
+                "reports",
+                "report.md",
+                address,
+                text,
+                tier,
+                "2026-11-21T00:00:00Z",
+            )
+        };
+        assert!(stage("addr-1", "conclusion", Tier::Internal).expect("first stage"));
+        assert!(!stage("addr-1", "conclusion", Tier::Internal).expect("retry"));
+        assert!(
+            stage("addr-1", "different", Tier::Internal)
+                .expect_err("address collision must not hide changed content")
+                .to_string()
+                .contains("different text")
+        );
+        assert!(
+            stage("addr-secret", "secret", Tier::Secret)
+                .expect_err("secret content must be held before staging")
+                .to_string()
+                .contains("secret-tier")
+        );
+        let counts: (i64, i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM items), (SELECT COUNT(*) FROM chunks_raw), (SELECT COUNT(*) FROM kv)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .expect("row counts");
+        assert_eq!(counts, (1, 1, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: an injected chunk failure leaves all three tables
+    /// empty; a subsequent write on the same connection succeeds.
+    #[test]
+    fn sweep_stage_rolls_back_an_item_when_chunk_write_fails() {
+        let dir =
+            std::env::temp_dir().join(format!("atlas-stage-sweep-rollback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let conn = provisioned_conn(&dir);
+        conn.execute_batch(
+            "CREATE TRIGGER fail_sweep_chunk BEFORE INSERT ON chunks_raw \
+             BEGIN SELECT RAISE(ABORT, 'fixture chunk failure'); END;",
+        )
+        .expect("failure trigger");
+        assert!(
+            stage_sweep_item(
+                &conn,
+                "unit-sweep",
+                "reports",
+                "report.md",
+                "addr-fail",
+                "conclusion",
+                Tier::Internal,
+                "2026-11-21T00:00:00Z",
+            )
+            .is_err()
+        );
+        let counts: (i64, i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM items), (SELECT COUNT(*) FROM chunks_raw), (SELECT COUNT(*) FROM kv)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .expect("row counts after rollback");
+        assert_eq!(counts, (0, 0, 0));
+        conn.execute_batch("DROP TRIGGER fail_sweep_chunk")
+            .expect("remove trigger");
+        assert!(
+            stage_sweep_item(
+                &conn,
+                "unit-sweep",
+                "reports",
+                "report.md",
+                "addr-fail",
+                "conclusion",
+                Tier::Internal,
+                "2026-11-21T00:00:00Z",
+            )
+            .expect("connection remains usable")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

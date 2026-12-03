@@ -34,7 +34,7 @@ const freePort = () =>
 const makeLeaf = (name, expectedKey) => {
   const leaf = {
     name,
-    mode: "ok", // ok | rate | rate-body-reset | auth | sse-rate | delayed-sse-rate | stream-break | late-sse-rate | delayed-stream | big-first-event | preface-flood
+    mode: "ok", // ok | rate | rate-body-reset | auth | sse-rate | delayed-sse-rate | stream-break | late-sse-rate | delayed-stream | big-first-event | preface-flood | huge-body | huge-body-chunked
     last: null,
     hits: 0,
     server: null,
@@ -378,6 +378,36 @@ const makeLeaf = (name, expectedKey) => {
         );
         return res.end("data: [DONE]\n\n");
       }
+      if (leaf.mode === "huge-body") {
+        // A valid completion whose body exceeds the leaf-body cap,
+        // with an honest content-length (#16398).
+        const big = JSON.stringify({
+          id: "chatcmpl-x",
+          object: "chat.completion",
+          created: 1,
+          model: body.model,
+          choices: [
+            {
+              index: 0,
+              finish_reason: "stop",
+              message: { role: "assistant", content: "x".repeat(8192) },
+            },
+          ],
+        });
+        res.writeHead(200, {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(big),
+        });
+        return res.end(big);
+      }
+      if (leaf.mode === "huge-body-chunked") {
+        // An over-cap body with NO content-length, dribbled in
+        // chunks: only a streaming byte cap can stop it (#16398).
+        res.writeHead(200, { "content-type": "application/json" });
+        const piece = "x".repeat(1024);
+        for (let i = 0; i < 8; i++) res.write(piece);
+        return res.end();
+      }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(
         JSON.stringify({
@@ -423,6 +453,8 @@ const startProxy = async (arg = {}) => {
   const timeout =
     typeof arg === "string" ? arg : String(arg.timeoutMs ?? "15000");
   const leafTimeout = typeof arg === "object" ? arg.leafTimeoutMs : undefined;
+  const leafBodyMax =
+    typeof arg === "object" ? arg.leafBodyMaxBytes : undefined;
   const pinnedNow = arg && typeof arg === "object" ? arg.nowMs : undefined;
   const systemdActivation =
     arg && typeof arg === "object" && arg.systemdActivation === true;
@@ -552,7 +584,10 @@ const startProxy = async (arg = {}) => {
   },
   "model_designations": {
     "m-desig-dec": { "purposes": ["decision"] },
-    "m-desig-chat": { "purposes": ["chat"] }
+    "m-desig-chat": { "purposes": ["chat"] },
+    "m-vis": { "purposes": ["chat"], "capabilities": ["visual"] },
+    "m-vis2": { "purposes": ["chat"], "capabilities": ["visual"] },
+    "m-text": { "purposes": ["chat"], "capabilities": [] }
   },
   "experimental": {
     "provider_routes": {
@@ -626,6 +661,10 @@ const startProxy = async (arg = {}) => {
       "t-speak": { "purpose": "speak", "selection": "ordered", "targets": ["leafA/m-a", "leafB/m-b"] },
       "t-guard": { "purpose": "guard", "selection": "ordered", "targets": ["leafA/m-a", "leafB/m-b"] },
       "t-chat-desig": { "selection": "ordered", "targets": ["leafA/m-desig-dec", "leafB/m-b"] },
+      "t-vision": { "selection": "ordered", "targets": ["leafA/m-text", "leafB/m-vis"] },
+      "t-vision-text-only": { "selection": "ordered", "targets": ["leafA/m-text"] },
+      "t-vision-nested": { "selection": "ordered", "targets": ["opencode-route/t-vision"] },
+      "t-vision-failover": { "selection": "ordered", "targets": ["leafA/m-vis", "leafA/m-text", "leafB/m-vis2"] },
       "t-metered": { "selection": "ordered", "targets": ["leafFree/m-free", "leafPaid/m-free"] },
       "t-metered-only": { "selection": "ordered", "targets": ["leafFree/m-free"] },
       "t-metered-groups": { "selection": "ordered", "targets": ["leafFree/m-free", "leafFree/m-free2", "leafPaid/m-free"] },
@@ -657,6 +696,9 @@ const startProxy = async (arg = {}) => {
     OPENCODE_ROUTE_PROXY_TIMEOUT_MS: timeout,
     ...(leafTimeout !== undefined
       ? { OPENCODE_ROUTE_PROXY_LEAF_TIMEOUT_MS: String(leafTimeout) }
+      : {}),
+    ...(leafBodyMax !== undefined
+      ? { OPENCODE_ROUTE_PROXY_LEAF_BODY_MAX_BYTES: String(leafBodyMax) }
       : {}),
     ...(pinnedNow
       ? { OPENCODE_ROUTE_PROXY_NOW_MS: String(pinnedNow) }
@@ -873,6 +915,47 @@ test("429 on the first leaf fails over; both attempts recorded", async () => {
     assert.equal(rows[0].session_id, null);
     assert.equal(rows[1].outcome, "success");
     assert.equal(rows[1].session_id, null);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("over-cap leaf body with a declared length fails over; both attempts recorded (#16398)", async () => {
+  const p = await startProxy({ leafBodyMaxBytes: "1024" });
+  try {
+    p.leafA.mode = "huge-body";
+    const res = await p.post({ model: "opencode-route/t-ordered", messages: MSGS });
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.choices[0].message.content, "LEAF-B");
+    const rows = await waitForAttempts(p, 2);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].outcome, "failure");
+    assert.equal(rows[0].error_tag, "ProviderInternal");
+    assert.match(rows[0].error_message, /exceeds the 1024-byte cap/);
+    assert.equal(rows[0].failed_over_to, "leafB/m-b");
+    assert.equal(rows[0].session_id, null);
+    assert.equal(rows[1].outcome, "success");
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("over-cap leaf body streamed without a length fails over (#16398)", async () => {
+  const p = await startProxy({ leafBodyMaxBytes: "1024" });
+  try {
+    p.leafA.mode = "huge-body-chunked";
+    const res = await p.post({ model: "opencode-route/t-ordered", messages: MSGS });
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.choices[0].message.content, "LEAF-B");
+    const rows = await waitForAttempts(p, 2);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].outcome, "failure");
+    assert.equal(rows[0].error_tag, "ProviderInternal");
+    assert.match(rows[0].error_message, /exceeds the 1024-byte cap/);
+    assert.equal(rows[0].failed_over_to, "leafB/m-b");
+    assert.equal(rows[1].outcome, "success");
   } finally {
     await p.cleanup();
   }
@@ -2735,6 +2818,83 @@ test("runtime designations filter leaves at dispatch (#13675 P2)", async () => {
     assert.equal((await chat.json()).choices[0].message.content, "LEAF-B");
     const rows = await waitForAttempts(p, 1);
     assert.equal(rows[0].provider_id, "leafB");
+  } finally {
+    await p.cleanup();
+  }
+});
+
+const IMAGE_MSGS = [
+  { role: "user", content: [
+    { type: "text", text: "what is in this picture?" },
+    { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } },
+  ] },
+];
+const PDF_MSGS = [
+  { role: "user", content: [
+    { type: "text", text: "summarize this document" },
+    { type: "file", file: { filename: "report.pdf", file_data: "data:application/pdf;base64,JVBERi0=" } },
+  ] },
+];
+
+test("request-side gating: an image request skips non-visual legs, a text request does not (#17199 scope 3)", async () => {
+  const p = await startProxy();
+  try {
+    const img = await p.post({ model: "opencode-route/t-vision", messages: IMAGE_MSGS });
+    assert.equal(img.status, 200);
+    assert.equal((await img.json()).choices[0].message.content, "LEAF-B");
+    assert.equal(p.leafA.hits, 0);
+    assert.equal(p.leafB.hits, 1);
+    const txt = await p.post({ model: "opencode-route/t-vision", messages: MSGS });
+    assert.equal(txt.status, 200);
+    assert.equal((await txt.json()).choices[0].message.content, "LEAF-A");
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("request-side gating holds across a nested-route (class-fallback) boundary (#17199 scope 3)", async () => {
+  const p = await startProxy();
+  try {
+    const img = await p.post({ model: "opencode-route/t-vision-nested", messages: IMAGE_MSGS });
+    assert.equal(img.status, 200);
+    assert.equal((await img.json()).choices[0].message.content, "LEAF-B");
+    assert.equal(p.leafA.hits, 0);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("request-side gating fails closed with the named no-capable-leg error (#17199 scope 3)", async () => {
+  const p = await startProxy();
+  try {
+    const img = await p.post({ model: "opencode-route/t-vision-text-only", messages: IMAGE_MSGS });
+    assert.equal(img.status, 502);
+    assert.match(await img.text(), /no-capable-leg for required capabilities \[visual\]/);
+    assert.equal(p.leafA.hits, 0);
+    // A visual-only leg does not cover a PDF request either: the
+    // required set is a superset check, not a single-capability one.
+    const pdf = await p.post({ model: "opencode-route/t-vision", messages: PDF_MSGS });
+    assert.equal(pdf.status, 502);
+    assert.match(await pdf.text(), /no-capable-leg for required capabilities \[pdf\]/);
+    assert.equal(p.leafB.hits, 0);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("failover stays inside the capability set (#17199 scope 3)", async () => {
+  const p = await startProxy();
+  try {
+    p.leafA.mode = "rate";
+    const img = await p.post({ model: "opencode-route/t-vision-failover", messages: IMAGE_MSGS });
+    assert.equal(img.status, 200);
+    assert.equal((await img.json()).choices[0].message.content, "LEAF-B");
+    // leafA was tried once (the failing visual leg); the non-visual
+    // m-text leg on the same server was never attempted.
+    assert.equal(p.leafA.hits, 1);
+    assert.equal(p.leafB.hits, 1);
+    const rows = await waitForAttempts(p, 2);
+    assert.deepEqual(rows.map((r) => r.model_id), ["m-vis", "m-vis2"]);
   } finally {
     await p.cleanup();
   }

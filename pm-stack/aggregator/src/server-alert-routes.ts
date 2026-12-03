@@ -3,7 +3,7 @@
 // Split out of server.ts (#13052).
 import { healthHookAuditEvent } from "./health-hook-audit-event.ts";
 import { selectNeedsUserExtension } from "./alert-extension-compat.ts";
-import { raiseNeedsDrew, validateNeedsDrew } from "./needs-drew.ts";
+import { raiseNeedsUser, validateNeedsUser } from "./needs-drew.ts";
 import { getDecisionSet, raiseDecisionSet, validateDecisionSet } from "./decisions.ts";
 import { setStackHealth, validateStackHealth } from "./stack-health.ts";
 import { validateHealthHook, type HealthHookRecord } from "./health-hook.ts";
@@ -18,6 +18,7 @@ import {
   validateNewSubscription,
 } from "./alerts.ts";
 import { requestNotifyRelaySubscriptionSync } from "./notify-relay.ts";
+import { consoleCandidateStore, validateConsoleCandidateBatch } from "./console-candidates.ts";
 import { onQuestionRaised } from "./needs-user.ts";
 import { VAPID_PUBLIC_KEY } from "./push.ts";
 import { resolveBwsSecret } from "./secrets.ts";
@@ -113,6 +114,32 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
     return json(summary);
   }
 
+  // --- #14084 S3: console producer intake ------------------------------
+  // The console Notifier submits trouble candidates here instead of
+  // pushing them itself. Same bearer as the incident intake
+  // (pm-aggregator.alerts-intake-token, resolved by name); a 200 means
+  // the batch is on disk and will ride the next alert tick.
+  if (path === "/api/notifications/console-candidates") {
+    if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (!(await alertsIntakeAuthorized(req))) return json({ error: "unauthorized" }, 401);
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      return json({ error: "invalid console candidate body" }, 400);
+    }
+    const parsed = validateConsoleCandidateBatch(body);
+    if (!parsed.ok) return json({ error: parsed.error }, 400);
+    try {
+      const { active } = await consoleCandidateStore(cfg.notificationsFile).apply(parsed.value);
+      requestAlertTick();
+      return json({ accepted: parsed.value.candidates.length, cleared: parsed.value.cleared.length, active });
+    } catch (err) {
+      console.error(`console candidate intake: store failed (${err instanceof Error ? err.message : "error"})`);
+      return json({ error: "console candidate store unavailable" }, 503);
+    }
+  }
+
   // --- Alert throat (#3676): incident intake + ack/close --------------
   if (req.method === "POST" && path === "/api/alerts") {
     if (!(await alertsIntakeAuthorized(req))) return json({ error: "unauthorized" }, 401);
@@ -165,10 +192,10 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
         return json({ error: "healthHook extension may only co-ride with stackHealth" }, 400);
       }
       if (needsUserExtension.kind === "selected") {
-        const v = validateNeedsDrew(needsUserExtension.value);
+        const v = validateNeedsUser(needsUserExtension.value);
         if (!v.ok) return json({ error: v.error }, 400);
         try {
-          const item = await raiseNeedsDrew(cfg.needsDrewFile, v.value, parsed.value.source, parsed.value.key);
+          const item = await raiseNeedsUser(cfg.needsDrewFile, v.value, parsed.value.source, parsed.value.key);
           // #14084 S1: the question enters the staged pipeline at
           // needs-user. Best-effort: a store failure never fails the raise.
           try {
@@ -357,7 +384,10 @@ export async function handleNotificationsPage(
   path: string,
   prov: () => ReturnType<Source["provenance"]>,
 ): Promise<Response> {
-  // #3319: the weekly sent-vs-acted roll-up over the send ledger.
+  // #14084 S2: the roll-up reads the unified ledger (push_sends) from
+  // cutover. The legacy alerts.notification_sends rows stay as they
+  // are under #14061 (its repair owns them); the rolling window simply
+  // begins at cutover.
   // Same reachability as every dashboard page (the tailnet origin);
   // the only alerts write surface stays the bearer-gated intake.
   const store = await getAlertsStore();
@@ -367,7 +397,7 @@ export async function handleNotificationsPage(
       : json({ error: "alerts store unavailable" }, 503);
   }
   try {
-    const sends = await store.listSends();
+    const sends = await store.listUnifiedSends();
     const rollup = rollupNotificationSends(sends, new Date());
     if (path === "/api/notifications.json") return json(rollup);
     return html(renderNotifications({ available: true, rollup }, prov()));

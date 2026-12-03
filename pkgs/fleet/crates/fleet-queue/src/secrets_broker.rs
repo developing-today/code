@@ -16,10 +16,15 @@
 //! therefore never carries a 1Password-only name.
 //!
 //! Endpoints (header `X-Agent-Token` required except /health):
-//!   GET /health        -> {ok, serving, secrets, last_refresh_unix, refreshing,
+//!   GET /health        -> {ok, serving, secrets, last_refresh_unix,
+//!                          last_refresh_leg, refreshing,
 //!                          refresh_progress, oldest_secret_age_seconds}
 //!                          | 503 while `serving` is false (no successful
-//!                          refresh yet, #10868). While a refresh is in
+//!                          refresh yet, #10868). `last_refresh_leg` is
+//!                          the leg that served the last successful
+//!                          refresh (`peer` | `upstream-delta` |
+//!                          `upstream-full`, #13948 S5), null before
+//!                          the first success. While a refresh is in
 //!                          flight, refresh_progress is {started_unix,
 //!                          fetched, total}; it is null when idle (#13081).
 //!   GET /secrets       -> {names: [...]}
@@ -64,6 +69,14 @@
 //!      SECRETS_BROKER_SOCKET (Unix socket dual-bind, #6216; default
 //!      ~/.config/secrets-broker/broker.sock via fleet-config),
 //!      SECRETS_BROKER_TOKEN_FILE (default ~/.config/secrets-broker/token),
+//!      SECRETS_BROKER_TLS_CERT_FILE + SECRETS_BROKER_TLS_KEY_FILE
+//!      (optional PEM identity on TCP only; unset preserves plaintext;
+//!      configured TCP dual-accepts TLS and Phase 0 plaintext). Authenticated
+//!      /health adds trust_bundle_clients (peer IP, presented version,
+//!      last-seen and age); public health retains its historical payload.
+//!      Presented is client-reported, not a server-verified validation claim.
+//!      Client TLS adoption and local independent renewal remain separate;
+//!      production enablement stays gated on #9155.
 //!      SECRETS_BROKER_WATERMARK_FILE (default
 //!      ~/.config/secrets-broker/watermark, #13948 S2),
 //!      SECRETS_BROKER_TTL_S (default 900, minimum 30 — validated
@@ -133,6 +146,12 @@ struct State {
     /// retry-looping a bare "not loaded yet". Status-only text by
     /// construction (BwsRunner discipline): never vault material.
     last_refresh_error: RwLock<Option<String>>,
+    /// Which leg served the last successful refresh (#13948 S5
+    /// §5.4): `peer`, `upstream-delta`, or `upstream-full`. `None`
+    /// before the first success. Survives failures (a failed refresh
+    /// keeps the previous leg) and is published on /health and
+    /// /peer/status so `fleet secrets refresh` can report it.
+    last_refresh_leg: RwLock<Option<String>>,
     refreshing: RwLock<bool>,
     /// The in-flight refresh's progress (#13081): when it started,
     /// how many of the vault's fetches it has completed, and how
@@ -155,6 +174,45 @@ struct State {
     /// cache, not inside it, so refresh/watermark semantics are
     /// untouched (#13948).
     projects: RwLock<HashMap<String, String>>,
+    // Peer IP + presented version, not an authenticated client identity.
+    trust_bundle_clients: Mutex<std::collections::BTreeMap<(std::net::IpAddr, Option<u32>), u64>>,
+}
+
+/// Only authenticated TLS observations enter the inventory. Versions are
+/// client-reported, never a server-verified claim about client validation.
+fn handle_http(
+    state: &Arc<State>,
+    token: &str,
+    req: &crate::uds_http::HttpRequest,
+) -> (u16, Value) {
+    if token_matches(req.header("X-Agent-Token"), token)
+        && req.transport.kind == crate::uds_http::RequestTransportKind::TcpTls
+        && let Some(ip) = req.transport.peer_ip
+    {
+        let mut versions = req
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("X-Fleet-Trust-Bundle-Version"));
+        let version = match (versions.next(), versions.next()) {
+            (Some((_, raw)), None) => raw.parse::<u32>().ok().filter(|v| *v > 0),
+            _ => None,
+        };
+        let now = now_unix();
+        state
+            .trust_bundle_clients
+            .lock()
+            .unwrap()
+            .entry((ip, version))
+            .and_modify(|seen| *seen = (*seen).max(now))
+            .or_insert(now);
+    }
+    handle_request(
+        state,
+        token,
+        &req.method,
+        &req.target,
+        req.header("X-Agent-Token"),
+    )
 }
 
 /// The outcome slot of one in-flight read-through fetch: the leader
@@ -436,19 +494,37 @@ fn refresh(state: &Arc<State>) -> Result<usize, String> {
         }
         *r = true;
     }
-    let result = match peer_sync(state) {
-        Ok(Some(count)) => Ok(count),
-        Ok(None) => do_refresh(state),
-        Err(e) => Err(e),
+    let (leg, result) = match peer_sync(state) {
+        Ok(Some(count)) => (Some("peer"), Ok(count)),
+        Ok(None) => {
+            // The upstream leg the delta loop is about to take
+            // (#13948 §5.1): a broker with no watermark yet does a
+            // full apply, otherwise a delta apply. Read before the
+            // refresh advances the watermark.
+            let full = state.last_refresh.read().unwrap().is_none();
+            let leg = if full {
+                "upstream-full"
+            } else {
+                "upstream-delta"
+            };
+            (Some(leg), do_refresh(state))
+        }
+        Err(e) => (None, Err(e)),
     };
     // The refresh-error bookkeeping lives here, in the one shared
     // operation, so every caller records it — the background loop
     // AND the manual POST /refresh path, whose caller discards the
     // result (CodeRabbit review, #10757). The guard rejection
     // above returns before this point and never overwrites the
-    // recorded error: a rejected overlap is not an attempt.
+    // recorded error: a rejected overlap is not an attempt. The
+    // serving leg advances only on success: a failed refresh keeps
+    // the previous leg, so `refresh` never reports a leg that did
+    // not serve.
     match &result {
-        Ok(_) => *state.last_refresh_error.write().unwrap() = None,
+        Ok(_) => {
+            *state.last_refresh_error.write().unwrap() = None;
+            *state.last_refresh_leg.write().unwrap() = leg.map(str::to_string);
+        }
         Err(e) => *state.last_refresh_error.write().unwrap() = Some(e.clone()),
     }
     end_refresh_progress(state);
@@ -1093,18 +1169,27 @@ fn handle_request(
                 "total": p.total,
             })
         });
-        (
-            if serving { 200 } else { 503 },
-            json!({
-                "ok": serving,
-                "serving": serving,
-                "secrets": state.secrets.read().unwrap().len(),
-                "last_refresh_unix": last_refresh_unix,
-                "refreshing": *state.refreshing.read().unwrap(),
-                "refresh_progress": refresh_progress,
-                "oldest_secret_age_seconds": oldest_secret_age_seconds,
-            }),
-        )
+        let mut body = json!({
+            "ok": serving,
+            "serving": serving,
+            "secrets": state.secrets.read().unwrap().len(),
+            "last_refresh_unix": last_refresh_unix,
+            "last_refresh_leg": *state.last_refresh_leg.read().unwrap(),
+            "refreshing": *state.refreshing.read().unwrap(),
+            "refresh_progress": refresh_progress,
+            "oldest_secret_age_seconds": oldest_secret_age_seconds,
+        });
+        if token_matches(provided_token, token) {
+            body["trust_bundle_clients"] = Value::Array(state.trust_bundle_clients.lock().unwrap()
+                .iter().map(|((ip, version), seen)| json!({
+                    "client_ip": ip.to_string(),
+                    "trust_bundle_version": version,
+                    "version_status": if version.is_some() { "presented" } else { "unverified" },
+                    "last_seen_unix": seen,
+                    "age_seconds": now.saturating_sub(*seen),
+                })).collect());
+        }
+        (if serving { 200 } else { 503 }, body)
     } else if !token_matches(provided_token, token) {
         (401, json!({"error": "unauthorized"}))
     } else if method == "GET" && path == "/secrets" {
@@ -1163,6 +1248,7 @@ fn handle_request(
             json!({
                 "set_hash": set_hash,
                 "last_upstream_refresh_at": *state.last_refresh.read().unwrap(),
+                "last_refresh_leg": *state.last_refresh_leg.read().unwrap(),
                 "count": count,
             }),
         )
@@ -1320,6 +1406,15 @@ pub fn run() -> i32 {
         }
     };
 
+    // Validate optional identity before starting any refresh or listener.
+    let tls = match crate::broker_tls::BrokerTlsServer::from_env_prefix("SECRETS_BROKER") {
+        Ok(tls) => tls,
+        Err(error) => {
+            eprintln!("secrets-broker: {error}");
+            return 2;
+        }
+    };
+
     // The durable watermark (#13948 §5.1): the previous process's
     // refresh-start-minus-skew, reloaded here so a restart resumes
     // delta filtering where the last successful refresh left off. A
@@ -1344,10 +1439,12 @@ pub fn run() -> i32 {
         peer_url,
         peer_token: token.clone(),
         last_refresh_error: RwLock::new(None),
+        last_refresh_leg: RwLock::new(None),
         refreshing: RwLock::new(false),
         refresh_progress: RwLock::new(None),
         inflight: Mutex::new(HashMap::new()),
         projects: RwLock::new(HashMap::new()),
+        trust_bundle_clients: Mutex::new(std::collections::BTreeMap::new()),
     });
 
     // Background refresh loop: initial load + TTL refresh,
@@ -1414,13 +1511,7 @@ pub fn run() -> i32 {
                         })
                     },
                     move |req| {
-                        let (status, value) = handle_request(
-                            &st,
-                            &tok,
-                            &req.method,
-                            &req.target,
-                            req.header("X-Agent-Token"),
-                        );
+                        let (status, value) = handle_http(&st, &tok, req);
                         crate::uds_http::log_ctx_trip("secrets-broker", req, status);
                         (
                             status,
@@ -1444,39 +1535,35 @@ pub fn run() -> i32 {
     }
 
     let pre_token = token.clone();
-    crate::tcp_http::serve(
-        server,
-        move |head| {
-            pre_body_refusal(
-                &head.method,
-                &head.target,
-                head.header("X-Agent-Token"),
-                &pre_token,
-                head.header("Content-Length")
-                    .and_then(|v| v.parse::<u64>().ok()),
-            )
-            .map(|(status, value)| {
-                (
-                    status,
-                    serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
-                )
-            })
-        },
-        move |req| {
-            let (status, value) = handle_request(
-                &state,
-                &token,
-                &req.method,
-                &req.target,
-                req.header("X-Agent-Token"),
-            );
-            crate::uds_http::log_ctx_trip("secrets-broker", req, status);
+    let precheck = move |head: &crate::uds_http::HttpRequest| {
+        pre_body_refusal(
+            &head.method,
+            &head.target,
+            head.header("X-Agent-Token"),
+            &pre_token,
+            head.header("Content-Length")
+                .and_then(|v| v.parse::<u64>().ok()),
+        )
+        .map(|(status, value)| {
             (
                 status,
                 serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
             )
-        },
-    );
+        })
+    };
+    let handler = move |req: &crate::uds_http::HttpRequest| {
+        let (status, value) = handle_http(&state, &token, req);
+        crate::uds_http::log_ctx_trip("secrets-broker", req, status);
+        (
+            status,
+            serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
+        )
+    };
+    if let Some(tls) = tls {
+        crate::tcp_http::serve_tls(server, tls, precheck, handler);
+    } else {
+        crate::tcp_http::serve(server, precheck, handler);
+    }
     0
 }
 
@@ -1540,6 +1627,7 @@ fn url_decode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::handle_http;
     use super::{
         CachedSecret, DEFAULT_TTL_S, DeltaOutcome, MIN_TTL_S, State, WATERMARK_SKEW_S,
         apply_delta_refresh, apply_list_refresh, begin_refresh_progress, end_refresh_progress,
@@ -1548,7 +1636,7 @@ mod tests {
         parse_list_entries, parse_peer_secrets, parse_rfc3339_unix, parse_ttl_s, persist_watermark,
         pre_body_refusal, resolve_list_id, secrets_list_prefix, secrets_list_project, url_decode,
     };
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::time::Duration;
 
     #[test]
@@ -1590,11 +1678,496 @@ mod tests {
             peer_url: None,
             peer_token: "tok".into(),
             last_refresh_error: RwLock::new(None),
+            last_refresh_leg: RwLock::new(None),
             refreshing: RwLock::new(false),
             refresh_progress: RwLock::new(None),
             inflight: Mutex::new(HashMap::new()),
             projects: RwLock::new(HashMap::new()),
+            trust_bundle_clients: Mutex::new(std::collections::BTreeMap::new()),
         })
+    }
+
+    #[test]
+    fn authenticated_health_exposes_trust_bundle_observations() {
+        // Oracle: authenticated health includes the BT-2 observation list;
+        // public liveness never publishes peer/version inventory.
+        let state = empty_state();
+        let (_, body) = handle_request(&state, "tok", "GET", "/health", Some("tok"));
+        assert_eq!(body["trust_bundle_clients"], json!([]));
+        let (_, public) = handle_request(&state, "tok", "GET", "/health", None);
+        assert!(public.get("trust_bundle_clients").is_none());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn trust_health_never_promotes_unvalidated_transports(version in 1u32..u32::MAX, tls in proptest::bool::ANY, authenticated in proptest::bool::ANY, uds in proptest::bool::ANY) {
+            // Oracle invariant: only token-authenticated TCP TLS can add a
+            // presented version, regardless of a forged header on other legs.
+            use crate::uds_http::{HttpRequest, RequestTransport, RequestTransportKind};
+            let state = empty_state();
+            let request = HttpRequest {
+                method: "GET".into(), target: "/health".into(), body: vec![],
+                headers: vec![("X-Agent-Token".into(), if authenticated { "tok" } else { "wrong" }.into()), ("X-Fleet-Trust-Bundle-Version".into(), version.to_string())],
+                transport: RequestTransport { kind: if uds { RequestTransportKind::Uds } else if tls { RequestTransportKind::TcpTls } else { RequestTransportKind::TcpPlain }, peer_ip: Some("127.0.0.1".parse().unwrap()), client_cert_fingerprint: None },
+            };
+            handle_http(&state, "tok", &request);
+            proptest::prop_assert_eq!(state.trust_bundle_clients.lock().unwrap().len(), usize::from(authenticated && tls && !uds));
+        }
+    }
+
+    #[test]
+    fn trust_health_real_tls_and_plaintext_boundary() {
+        // Oracle: real rustls authenticated requests retain both stale and
+        // current presented versions; plaintext and wrong tokens add nothing.
+        use std::io::{Read, Write};
+        let state = empty_state();
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let server = Arc::new(
+            crate::broker_tls::BrokerTlsServer::from_pem(
+                cert.cert.pem().as_bytes(),
+                cert.signing_key.serialize_pem().as_bytes(),
+            )
+            .unwrap(),
+        );
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert.cert.der().clone()).unwrap();
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        let config = Arc::new(config);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let observed = Arc::clone(&state);
+        std::thread::spawn(move || {
+            crate::tcp_http::serve_tls(
+                listener,
+                server,
+                |req| {
+                    pre_body_refusal(
+                        &req.method,
+                        &req.target,
+                        req.header("X-Agent-Token"),
+                        "tok",
+                        None,
+                    )
+                    .map(|(status, body)| (status, serde_json::to_vec(&body).unwrap()))
+                },
+                move |req| {
+                    let (status, body) = handle_http(&observed, "tok", req);
+                    (status, serde_json::to_vec(&body).unwrap())
+                },
+            )
+        });
+        let request = |version: Option<u32>, token: &str, tls: bool| {
+            let stream = std::net::TcpStream::connect(address).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut stream: crate::broker_tls::BoxedStream = if tls {
+                let conn = rustls::ClientConnection::new(
+                    Arc::clone(&config),
+                    "localhost".try_into().unwrap(),
+                )
+                .unwrap();
+                Box::new(rustls::StreamOwned::new(conn, stream))
+            } else {
+                Box::new(stream)
+            };
+            let version = version
+                .map(|v| format!("X-Fleet-Trust-Bundle-Version: {v}\r\n"))
+                .unwrap_or_default();
+            write!(stream, "GET /health HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {token}\r\n{version}Connection: close\r\n\r\n").unwrap();
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply).unwrap();
+            serde_json::from_str::<Value>(reply.split_once("\r\n\r\n").unwrap().1).unwrap()
+        };
+        request(Some(7), "tok", true);
+        request(Some(8), "tok", true);
+        request(Some(99), "wrong", true);
+        request(Some(99), "tok", false);
+        let health = request(None, "tok", true);
+        let reports = health["trust_bundle_clients"].as_array().unwrap();
+        assert_eq!(reports.len(), 3);
+        for version in [7, 8] {
+            assert!(reports.iter().any(|r| r["trust_bundle_version"] == version
+                && r["version_status"] == "presented"
+                && r["last_seen_unix"].is_u64()));
+        }
+        assert!(reports.iter().any(|r| r["trust_bundle_version"].is_null() && r["version_status"] == "unverified"));
+        assert!(
+            request(Some(99), "wrong", true)
+                .get("trust_bundle_clients")
+                .is_none()
+        );
+    }
+
+    #[cfg(feature = "queue-broker")]
+    #[test]
+    fn direct_secrets_client_presents_its_bundle_version_to_health() {
+        // Oracle (BT-2, #14400): the queue broker's real secrets
+        // client, validating against a BT-2 trust store, resolves
+        // a secret from this broker over TLS and is recorded in
+        // the trust-bundle inventory with the version it
+        // presented — the health surface a rollover watches.
+        use fleet_cert::algorithm::AlgorithmId;
+        use fleet_cert::bundle::{load_bundle, read_artifact};
+        use fleet_cert::engine;
+        use fleet_cert::graph::CrossSigningMode;
+        use fleet_cert::model::{
+            IssuerCreateRequest, IssuerPurpose, LeafIssueRequest, RootCreateRequest, SignerSource,
+        };
+        use fleet_cert::timeparse::{CalendarDuration, Rfc3339};
+        use fleet_cert::trust::{
+            TrustExportRequest, acknowledge, activate, export_trust_bundle, stage_bundle,
+        };
+        let ts = |s: &str| Rfc3339::parse(s).unwrap();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!(
+            "fleet-secrets-bt2-client-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let root_dir = tmp.join("roots");
+        engine::create_root_set(
+            &RootCreateRequest {
+                organization: "Test Org A LLC".into(),
+                country: "US".into(),
+                algorithms: vec![AlgorithmId::P256],
+                generation: 1,
+                partition: "A".into(),
+                cross_signing: CrossSigningMode::Both,
+                not_before: ts("2026-01-01T00:00:00Z"),
+                not_after: ts("2046-01-01T00:00:00Z"),
+                allow_legacy_root_strength: false,
+                private_store: None,
+            },
+            &root_dir,
+        )
+        .unwrap();
+        let issuer_dir = tmp.join("issuer");
+        engine::create_issuer_set(
+            &IssuerCreateRequest {
+                root_bundle: root_dir.clone(),
+                root_signer: SignerSource {
+                    key_dir: root_dir.join("private/keys"),
+                },
+                name: "Base".into(),
+                purpose: IssuerPurpose::General,
+                ou: None,
+                slots: vec![(AlgorithmId::P256, "a".to_string())],
+                cross_signing: CrossSigningMode::RootsOnly,
+                not_before: ts("2026-01-01T00:00:00Z"),
+                not_after: ts("2031-01-01T00:00:00Z"),
+                allow_legacy_root_strength: false,
+                permitted_dns: vec![],
+                private_store: None,
+            },
+            &issuer_dir,
+        )
+        .unwrap();
+        let host_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let csr_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        let csr = csr_params.serialize_request(&host_key).unwrap();
+        let csr_path = tmp.join("broker.csr.pem");
+        std::fs::write(&csr_path, csr.pem().unwrap()).unwrap();
+        let leaf_dir = tmp.join("leaf");
+        engine::issue_leaf(
+            &LeafIssueRequest {
+                issuer_bundle: issuer_dir.clone(),
+                issuer_signer: SignerSource {
+                    key_dir: issuer_dir.join("private/keys"),
+                },
+                profile: "broker-server".into(),
+                name: "secrets-broker".into(),
+                common_name: None,
+                dns_names: vec!["secrets-broker.internal".into()],
+                // broker-server issuance policy requires tailnet
+                // IP SANs; served on loopback, validated by name.
+                ip_addresses: vec!["100.99.113.103".parse().unwrap()],
+                csr: Some(csr_path),
+                key_algorithm: None,
+                issuer_algorithm: Some(AlgorithmId::P256),
+                issuer_partition: None,
+                not_before: ts("2026-11-01T00:00:00Z"),
+                not_after: CalendarDuration::days(90)
+                    .add_to(ts("2026-11-01T00:00:00Z"))
+                    .unwrap(),
+                private_store: None,
+            },
+            &leaf_dir,
+        )
+        .unwrap();
+        let leaf_bundle = load_bundle(&leaf_dir).unwrap();
+        let leaf_record = leaf_bundle
+            .manifest
+            .certificates
+            .iter()
+            .find(|r| r.role == "leaf")
+            .unwrap();
+        let mut chain_pem = read_artifact(&leaf_bundle, &leaf_record.cert_path).unwrap();
+        let issuer_bundle = load_bundle(&issuer_dir).unwrap();
+        for record in &issuer_bundle.manifest.certificates {
+            if record.role == "issuer" {
+                chain_pem.extend(read_artifact(&issuer_bundle, &record.cert_path).unwrap());
+            }
+        }
+        let bundle_dir = tmp.join("trust-bundle");
+        export_trust_bundle(
+            &TrustExportRequest {
+                root_bundles: vec![root_dir],
+                version: 1,
+                name: "Fleet Trust Bundle".into(),
+                at: ts("2026-11-20T00:00:00Z"),
+            },
+            &bundle_dir,
+        )
+        .unwrap();
+        let store = tmp.join("store");
+        stage_bundle(&store, &bundle_dir).unwrap();
+        acknowledge(&store, None, ts("2026-11-20T00:00:00Z")).unwrap();
+        activate(&store, None).unwrap();
+
+        let state = empty_state();
+        install_list_refresh(
+            &state,
+            &[(
+                "id-a".to_string(),
+                "alpha".to_string(),
+                "v-alpha".to_string(),
+            )],
+            7,
+        );
+        let server = Arc::new(
+            crate::broker_tls::BrokerTlsServer::from_pem(
+                &chain_pem,
+                host_key.serialize_pem().as_bytes(),
+            )
+            .unwrap(),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let observed = Arc::clone(&state);
+        std::thread::spawn(move || {
+            crate::tcp_http::serve_tls(
+                listener,
+                server,
+                |req| {
+                    pre_body_refusal(
+                        &req.method,
+                        &req.target,
+                        req.header("X-Agent-Token"),
+                        "tok",
+                        None,
+                    )
+                    .map(|(status, body)| (status, serde_json::to_vec(&body).unwrap()))
+                },
+                move |req| {
+                    let (status, body) = handle_http(&observed, "tok", req);
+                    (status, serde_json::to_vec(&body).unwrap())
+                },
+            )
+        });
+
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let client = crate::queue_broker::DirectSecrets {
+            url: format!("http://{address}"),
+            token: "tok".to_string(),
+            agent,
+        };
+        let posture = crate::broker_tls::BrokerTlsClient::validate_from_store_for(
+            &store,
+            crate::broker_tls::BrokerTlsLeg::SecretsBroker,
+        )
+        .unwrap();
+        // Dial loopback, verify the leaf's tailnet identity (in
+        // production both come from the broker URL).
+        let value = client
+            .resolve_tcp_stream(
+                "alpha",
+                &posture,
+                &address,
+                "100.99.113.103",
+                &address.to_string(),
+            )
+            .unwrap();
+        assert_eq!(value.expose(), "v-alpha");
+        let clients = state.trust_bundle_clients.lock().unwrap();
+        assert!(
+            clients.keys().any(|(_, version)| *version == Some(1)),
+            "oracle: the validated client is recorded with presented version 1: {clients:?}"
+        );
+        drop(clients);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn broker_leaf_renews_locally_while_secret_serving_is_unavailable() {
+        // Oracle (BT-5, M4): a CSR-issued secrets-broker leaf renews
+        // through fleet-cert's explicit local signer path while this
+        // broker has never served a successful refresh. The broker's
+        // /health and /secret routes remain unavailable before and
+        // after the renewal; no broker HTTP or BWS path participates.
+        use fleet_cert::algorithm::AlgorithmId;
+        use fleet_cert::bundle::load_bundle;
+        use fleet_cert::engine;
+        use fleet_cert::graph::CrossSigningMode;
+        use fleet_cert::model::{
+            IssuerCreateRequest, IssuerPurpose, LeafIssueRequest, LeafRenewRequest,
+            RootCreateRequest, SignerSource,
+        };
+        use fleet_cert::timeparse::{CalendarDuration, Rfc3339};
+
+        let ts = |s: &str| Rfc3339::parse(s).unwrap();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!(
+            "fleet-secrets-bt5-m4-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // The empty state models the secret-serving leg being unavailable:
+        // no successful refresh has populated this broker.
+        let state = empty_state();
+        *state.last_refresh.write().unwrap() = None;
+        assert_eq!(handle_request(&state, "tok", "GET", "/health", None).0, 503);
+        assert_eq!(
+            handle_request(&state, "tok", "GET", "/secret/alpha", Some("tok")).0,
+            503
+        );
+
+        let root_dir = tmp.join("roots");
+        engine::create_root_set(
+            &RootCreateRequest {
+                organization: "Test Org A LLC".into(),
+                country: "US".into(),
+                algorithms: vec![AlgorithmId::P256],
+                generation: 1,
+                partition: "A".into(),
+                cross_signing: CrossSigningMode::Both,
+                not_before: ts("2026-01-01T00:00:00Z"),
+                not_after: ts("2046-01-01T00:00:00Z"),
+                allow_legacy_root_strength: false,
+                private_store: None,
+            },
+            &root_dir,
+        )
+        .unwrap();
+        let issuer_dir = tmp.join("base-issuer");
+        engine::create_issuer_set(
+            &IssuerCreateRequest {
+                root_bundle: root_dir.clone(),
+                root_signer: SignerSource {
+                    key_dir: root_dir.join("private/keys"),
+                },
+                name: "Base".into(),
+                purpose: IssuerPurpose::General,
+                ou: None,
+                slots: vec![(AlgorithmId::P256, "a".to_string())],
+                cross_signing: CrossSigningMode::RootsOnly,
+                not_before: ts("2026-01-01T00:00:00Z"),
+                not_after: ts("2031-01-01T00:00:00Z"),
+                allow_legacy_root_strength: false,
+                permitted_dns: vec![],
+                private_store: None,
+            },
+            &issuer_dir,
+        )
+        .unwrap();
+
+        let host_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let csr = rcgen::CertificateParams::new(Vec::<String>::new())
+            .unwrap()
+            .serialize_request(&host_key)
+            .unwrap();
+        let csr_path = tmp.join("secrets-broker.csr.pem");
+        std::fs::write(&csr_path, csr.pem().unwrap()).unwrap();
+        let leaf_dir = tmp.join("secrets-broker-leaf");
+        engine::issue_leaf(
+            &LeafIssueRequest {
+                issuer_bundle: issuer_dir.clone(),
+                issuer_signer: SignerSource {
+                    key_dir: issuer_dir.join("private/keys"),
+                },
+                profile: "broker-server".into(),
+                name: "secrets-broker".into(),
+                common_name: None,
+                dns_names: vec!["secrets-broker.internal".into()],
+                ip_addresses: vec!["100.99.113.103".parse().unwrap()],
+                csr: Some(csr_path),
+                key_algorithm: None,
+                issuer_algorithm: Some(AlgorithmId::P256),
+                issuer_partition: None,
+                not_before: ts("2026-11-01T00:00:00Z"),
+                not_after: CalendarDuration::days(90)
+                    .add_to(ts("2026-11-01T00:00:00Z"))
+                    .unwrap(),
+                private_store: None,
+            },
+            &leaf_dir,
+        )
+        .unwrap();
+        let before = load_bundle(&leaf_dir).unwrap();
+        assert_eq!(before.manifest.key_location, "host-local");
+        assert!(
+            before
+                .manifest
+                .files
+                .iter()
+                .all(|f| f.visibility != "private")
+        );
+        assert!(!leaf_dir.join("private").exists());
+
+        // This is the same local fleet-cert operation the host invokes
+        // directly. The explicit signer is the local Base issuer bundle;
+        // the secrets broker has no serving state or credential input.
+        let renewed_dir = tmp.join("secrets-broker-leaf-r2");
+        let renewed = engine::renew_leaf(
+            &LeafRenewRequest {
+                leaf_bundle: leaf_dir,
+                issuer_bundle: issuer_dir.clone(),
+                issuer_signer: SignerSource {
+                    key_dir: issuer_dir.join("private/keys"),
+                },
+                not_before: ts("2026-12-01T00:00:00Z"),
+                not_after: ts("2027-03-01T00:00:00Z"),
+                allow_key_reuse: true,
+            },
+            &renewed_dir,
+        )
+        .unwrap();
+        assert_eq!(renewed.revision, 2);
+        assert_eq!(renewed.key_location, "host-local");
+        assert!(renewed.files.iter().all(|f| f.visibility != "private"));
+        assert_eq!(
+            renewed.predecessor.as_deref(),
+            Some(before.manifest.bundle_id.as_str())
+        );
+        assert!(!renewed_dir.join("private").exists());
+
+        // Renewal did not start or populate the secrets-serving path.
+        assert_eq!(handle_request(&state, "tok", "GET", "/health", None).0, 503);
+        assert_eq!(
+            handle_request(&state, "tok", "GET", "/secret/alpha", Some("tok")).0,
+            503
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
@@ -1616,6 +2189,26 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(body["serving"], true);
         assert_eq!(body["ok"], true);
+    }
+
+    #[test]
+    fn refresh_leg_is_published_on_health_and_peer_status() {
+        // oracle (#13948 S5 §5.4): before the first successful
+        // refresh both surfaces carry a null leg; a recorded leg is
+        // published verbatim. `fleet secrets refresh` reports this
+        // field, so a leg that never served must never appear.
+        let state = empty_state();
+        let (_, health) = handle_request(&state, "tok", "GET", "/health", None);
+        assert!(health.get("last_refresh_leg").is_some());
+        assert!(health["last_refresh_leg"].is_null());
+        let (_, status) = handle_request(&state, "tok", "GET", "/peer/status", Some("tok"));
+        assert!(status["last_refresh_leg"].is_null());
+
+        *state.last_refresh_leg.write().unwrap() = Some("peer".to_string());
+        let (_, health) = handle_request(&state, "tok", "GET", "/health", None);
+        assert_eq!(health["last_refresh_leg"], "peer");
+        let (_, status) = handle_request(&state, "tok", "GET", "/peer/status", Some("tok"));
+        assert_eq!(status["last_refresh_leg"], "peer");
     }
 
     #[test]

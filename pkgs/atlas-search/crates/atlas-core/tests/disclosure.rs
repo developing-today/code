@@ -101,6 +101,8 @@ impl SearchBackend for LeakBackend {
                 .collect(),
             vector: Vec::new(),
             candidate_models: Default::default(),
+            candidate_corpora: Default::default(),
+            corpus_watermark: None,
         })
     }
     fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -551,6 +553,8 @@ impl SearchBackend for SpanBackend {
                 .collect(),
             vector: Vec::new(),
             candidate_models: Default::default(),
+            candidate_corpora: Default::default(),
+            corpus_watermark: None,
         })
     }
     fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {

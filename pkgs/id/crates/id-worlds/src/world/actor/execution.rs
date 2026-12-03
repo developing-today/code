@@ -12,11 +12,26 @@ use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeSet, HashMap};
 use tokio::sync::oneshot;
 
+mod delivery;
+mod moderation;
 mod portal;
+
+// Re-exported so `execution::DeliveryOutcome` paths keep working (#16255 slice 8).
+pub(in crate::world::actor) use delivery::DeliveryOutcome;
 
 impl WorldActor {
     /// Durably record `entry`, or turn the world read-only.
     pub(super) fn persist(&mut self, entry: JournalEntry) -> Result<()> {
+        // The replay barrier fences the funnel (#13938 item 2): while
+        // it stands, a mutation append is refused with the typed
+        // `ReplayBarrierError` — never silently queued — and the
+        // refusal happens before any stamp is journaled, so a refused
+        // append leaves no trace in the journal. Control entries
+        // (stamps, receipts, lease entries) are exempt: the barrier's
+        // own bookkeeping must land while it stands.
+        self.core
+            .check_replay_barrier(&entry)
+            .map_err(anyhow::Error::new)?;
         ensure!(
             !self.read_only,
             "world is read-only (replica); local mutations are refused"
@@ -32,7 +47,17 @@ impl WorldActor {
             // cost of the entry (F11.7 journal append + fsync latency).
             let started = std::time::Instant::now();
             let version_before = journal.replication_header_version();
-            if let Err(error) = journal.append(&entry) {
+            // Every mutation append carries the append funnel's stamp
+            // (#13938 item 1): writer, epoch and operation ID from the
+            // write lease in force, journaled immediately ahead of the
+            // entry it covers. A crash between the two appends leaves
+            // a trailing stamp, which replay tolerates; a failed entry
+            // append fails the world read-only exactly as before, and
+            // the stamp sequence is only advanced once both appends
+            // are durable, so a retry after restart re-derives the
+            // same sequence from the journal.
+            let stamp = self.core.append_stamp();
+            if let Err(error) = journal.append(&stamp).and_then(|()| journal.append(&entry)) {
                 self.storage_failed = true;
                 tracing::error!("world journal append failed: {error:#}");
                 if version_before != journal.replication_header_version() {
@@ -40,6 +65,7 @@ impl WorldActor {
                 }
                 return Err(error.context("world storage failed; the world is read-only"));
             }
+            self.core.note_append_stamp(&stamp);
             self.metrics.record_journal_append(started.elapsed());
             // Write locality (#2275): an entity-addressed input is a
             // region-scoped write, so it lands in the locality table
@@ -64,6 +90,10 @@ impl WorldActor {
                 } else {
                     let _ = replication_sender.send(ReplicationUpdate::Append {
                         header_version,
+                        entry: journal_entry_line(&stamp),
+                    });
+                    let _ = replication_sender.send(ReplicationUpdate::Append {
+                        header_version,
                         entry: journal_entry_line(&entry),
                     });
                 }
@@ -78,6 +108,14 @@ impl WorldActor {
     /// feed from a snapshot; otherwise each entry is appended to the
     /// feed in order.
     pub(super) fn persist_batch(&mut self, entries: &[JournalEntry]) -> Result<()> {
+        // The replay barrier fences the funnel (#13938 item 2): a
+        // batch carrying any mutation append is refused whole while
+        // the barrier stands — never partially applied, never queued.
+        for entry in entries {
+            self.core
+                .check_replay_barrier(entry)
+                .map_err(anyhow::Error::new)?;
+        }
         ensure!(
             !self.read_only,
             "world is read-only (replica); local mutations are refused"
@@ -91,7 +129,16 @@ impl WorldActor {
         if let Some(journal) = self.journal.as_mut() {
             let started = std::time::Instant::now();
             let version_before = journal.replication_header_version();
-            if let Err(error) = journal.append_batch(entries) {
+            // One stamp covers the whole batch (#13938 item 1): the
+            // batch is one append operation at the funnel, admitted
+            // under the lease in force, so it carries one operation
+            // ID. The stamp rides inside the batch, so the batch's
+            // single sync covers it too.
+            let stamp = self.core.append_stamp();
+            let mut stamped: Vec<JournalEntry> = Vec::with_capacity(entries.len() + 1);
+            stamped.push(stamp.clone());
+            stamped.extend_from_slice(entries);
+            if let Err(error) = journal.append_batch(&stamped) {
                 self.storage_failed = true;
                 tracing::error!("world journal batch append failed: {error:#}");
                 if version_before != journal.replication_header_version() {
@@ -99,6 +146,7 @@ impl WorldActor {
                 }
                 return Err(error.context("world storage failed; the world is read-only"));
             }
+            self.core.note_append_stamp(&stamp);
             self.metrics.record_journal_append(started.elapsed());
             if let Some(header_version) = journal.replication_header_version() {
                 if version_before != Some(header_version) {
@@ -113,7 +161,7 @@ impl WorldActor {
                         });
                     let _ = replication_sender.send(update);
                 } else {
-                    for entry in entries {
+                    for entry in &stamped {
                         let _ = replication_sender.send(ReplicationUpdate::Append {
                             header_version,
                             entry: journal_entry_line(entry),
@@ -308,17 +356,33 @@ impl WorldActor {
     /// read-only. Builder install events and their audit attribution must never
     /// be split across a crash.
     pub(super) fn persist_transaction(&mut self, entries: &[JournalEntry]) -> Result<()> {
+        // The replay barrier fences the funnel (#13938 item 2): a
+        // transaction carrying any mutation append is refused whole
+        // while the barrier stands.
+        for entry in entries {
+            self.core
+                .check_replay_barrier(entry)
+                .map_err(anyhow::Error::new)?;
+        }
         ensure!(
             !self.storage_failed,
             "world storage failed; the world is read-only"
         );
         if let Some(journal) = self.journal.as_mut() {
             let started = std::time::Instant::now();
-            if let Err(error) = journal.append_transaction(entries) {
+            // The transaction is one append operation at the funnel:
+            // its stamp rides inside the transaction, so the pair is
+            // still all-or-nothing (#13938 item 1).
+            let stamp = self.core.append_stamp();
+            let mut stamped: Vec<JournalEntry> = Vec::with_capacity(entries.len() + 1);
+            stamped.push(stamp.clone());
+            stamped.extend_from_slice(entries);
+            if let Err(error) = journal.append_transaction(&stamped) {
                 self.storage_failed = true;
                 tracing::error!("world journal transaction failed: {error:#}");
                 return Err(error.context("world storage failed; the world is read-only"));
             }
+            self.core.note_append_stamp(&stamp);
             self.metrics.record_journal_append(started.elapsed());
         }
         Ok(())
@@ -711,208 +775,7 @@ impl WorldActor {
     }
 }
 
-/// What one host-event delivery did (#1067). A bare `bool` conflates the
-/// recoverable case with every other drop, which is exactly how a
-/// fuel-refused capability result used to be lost: only `FuelRefused`
-/// guarantees the program never ran, so only it may be retried.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DeliveryOutcome {
-    /// The program ran the event and it was journaled.
-    Delivered,
-    /// The account's fuel-rate window is exhausted: the program never
-    /// ran and stays healthy, so the event may be retried once the
-    /// window rolls.
-    FuelRefused,
-    /// Any other drop: the program is unhealthy, storage failed, the
-    /// event was too large, or the program rejected it.
-    Failed,
-}
-
-impl DeliveryOutcome {
-    /// Whether the event reached the program and was journaled.
-    pub(super) const fn delivered(self) -> bool {
-        matches!(self, Self::Delivered)
-    }
-}
-
 impl WorldActor {
-    /// Run a participant-input update and its record projection with the
-    /// authenticated caller account installed only for these guest calls.
-    pub(super) fn update_for_caller(&mut self, event: &WorldEvent) -> Result<Option<Records>> {
-        let account = self.acting_account.clone();
-        let previous_account = self.program.replace_caller_account(account.as_deref());
-        let result = self
-            .program
-            .update(event)
-            .and_then(|()| program_records(self.program.as_mut()));
-        self.program
-            .replace_caller_account(previous_account.as_deref());
-        result
-    }
-
-    /// Deliver a host-originated event to the program: journal it first is
-    /// impossible (the program must accept it for the journal to be true), so
-    /// the order is update, then journal, exactly like participant input.
-    /// A read-only replica never delivers: host events are authoritative
-    /// program effects and must not originate from a replica.
-    pub(super) async fn deliver(&mut self, text: String) -> DeliveryOutcome {
-        self.deliver_system(text, None).await
-    }
-
-    /// Deliver a form response with the submitter's account scoped to guest
-    /// update/records calls, restoring the previous context on every outcome.
-    /// Durably spend their use budget only after acceptance and journaling.
-    pub(super) async fn deliver_form_result(
-        &mut self,
-        text: String,
-        participant_id: Option<u64>,
-    ) -> DeliveryOutcome {
-        let account = self.acting_account.clone();
-        let previous_account = self.program.replace_caller_account(account.as_deref());
-        let outcome = self.deliver_system(text, participant_id).await;
-        self.program
-            .replace_caller_account(previous_account.as_deref());
-        outcome
-    }
-
-    pub(super) async fn deliver_system(
-        &mut self,
-        text: String,
-        participant_id: Option<u64>,
-    ) -> DeliveryOutcome {
-        if self.read_only {
-            return DeliveryOutcome::Failed;
-        }
-        if !self.program_healthy || self.storage_failed {
-            return DeliveryOutcome::Failed;
-        }
-        if text.len() > crate::world_caps::MAX_EVENT_BYTES {
-            tracing::error!("world event exceeds the delivery bound; dropped");
-            return DeliveryOutcome::Failed;
-        }
-        let event = WorldEvent {
-            sequence: 0,
-            participant_id: 0,
-            kind: WorldEventKind::System { event: text },
-        };
-        if let Err(error) = self.program.update(&event) {
-            if super::is_fuel_rate_refusal(&error) {
-                // Recoverable admission refusal (#1067): the program
-                // never ran and stays healthy; this host event is
-                // dropped and the next tick or capability result is
-                // delivered as usual once the window rolls.
-                tracing::warn!("world program refused a host event at its fuel rate: {error:#}");
-                return DeliveryOutcome::FuelRefused;
-            }
-            self.program_healthy = false;
-            tracing::error!("world program rejected a host event: {error:#}");
-            return DeliveryOutcome::Failed;
-        }
-        match program_records(self.program.as_mut()) {
-            Ok(records) => {
-                let records = records.unwrap_or_default();
-                publish_records(&self.records_sender, self.core.sequence, records);
-            }
-            Err(error) => {
-                self.program_healthy = false;
-                tracing::error!("world program records failed: {error:#}");
-                return DeliveryOutcome::Failed;
-            }
-        }
-        let journaled = self
-            .persist(JournalEntry::System {
-                event: event.clone(),
-            })
-            .is_ok();
-        if journaled {
-            if let Some(participant_id) = participant_id {
-                self.core.spend(participant_id);
-            }
-            self.core.record_admin_history(event);
-            self.core.since_checkpoint = self.core.since_checkpoint.saturating_add(1);
-        }
-        let _ = self.view_changed.send(self.core.sequence);
-        if journaled {
-            DeliveryOutcome::Delivered
-        } else {
-            DeliveryOutcome::Failed
-        }
-    }
-
-    /// Record that a delivery was refused at the account's fuel rate
-    /// (#1067): no refused delivery is retried before one full window
-    /// past now, which is guaranteed to land in a fresh budget window
-    /// — the refused window started no later than the refusal. The
-    /// actor clock's instant face shares the wall clock's domain
-    /// (`SystemClock::now_instant` is `Instant::now()`; a manual clock
-    /// is anchored to it at construction), so this bound holds on
-    /// either clock.
-    fn note_fuel_refusal(&mut self) {
-        self.fuel_retry_not_before =
-            Some(self.core.clock().now_instant() + id_caps::account_quota::FUEL_RATE_WINDOW);
-    }
-
-    /// Deliver a capability result, or queue it when the account's fuel
-    /// rate refuses it (#1067, Codex review on #12557): the side effect
-    /// already ran, so the result event must not be re-executed — it
-    /// waits in `pending_results` until the window rolls, when
-    /// [`Self::retry_pending_results`] delivers it. Any other failure
-    /// drops the event, as a host event is dropped today: only a fuel
-    /// refusal guarantees the program never ran.
-    async fn deliver_result(&mut self, event: String) {
-        if let DeliveryOutcome::FuelRefused = self.deliver(event.clone()).await {
-            self.note_fuel_refusal();
-            self.pending_results.push_back(event);
-        }
-    }
-
-    /// Retry queued capability results once the fuel-rate window has
-    /// rolled (#1067). Stops at the first refusal — the rest stay
-    /// queued behind it, in order — and drops a result any other
-    /// failure discards. A result is delivered at most once: the
-    /// program never ran on a refused attempt, so a retry cannot
-    /// duplicate it.
-    async fn retry_pending_results(&mut self) {
-        if self.pending_results.is_empty()
-            || !self.program_healthy
-            || self.storage_failed
-            || self
-                .fuel_retry_not_before
-                .is_some_and(|deadline| self.core.clock().now_instant() < deadline)
-        {
-            return;
-        }
-        while let Some(event) = self.pending_results.pop_front() {
-            match self.deliver(event.clone()).await {
-                DeliveryOutcome::Delivered | DeliveryOutcome::Failed => {}
-                DeliveryOutcome::FuelRefused => {
-                    self.note_fuel_refusal();
-                    self.pending_results.push_front(event);
-                    break;
-                }
-            }
-        }
-        if self.pending_results.is_empty() {
-            self.fuel_retry_not_before = None;
-        }
-    }
-
-    /// Pending forms intentionally are not durable. On reopen, tell a program
-    /// that had form authority to clear stale views and re-present them with
-    /// fresh tokens; otherwise it could leave an unanswerable form on screen.
-    pub(super) async fn invalidate_restored_form_presentations(&mut self) {
-        if !self.core.ledger.is_granted("form.result") {
-            return;
-        }
-        let event = serde_json::json!({
-            "cap": "form.result",
-            "event": "invalidated",
-            "reason": "restarted",
-        })
-        .to_string();
-        let _ = self.deliver(event).await;
-    }
-
     /// Recompute the program's `wants` and serve the delta: new subscriptions
     /// (armed or refused), new requests (executed, result delivered). Passes
     /// repeat while the program reacts to delivered results, so a chain of
@@ -2397,200 +2260,5 @@ impl WorldActor {
             self.deliver(presence_event(participant, &name, now_present))
                 .await;
         }
-    }
-
-    pub(super) fn require_moderation(&self, authority: &Authority, what: &str) -> Result<()> {
-        let directory = self.core.directory();
-        let allowed = match authority {
-            Authority::Admin => true,
-            Authority::Signed(key) => directory
-                .account_for_key(key)
-                .is_some_and(|account| directory.is_moderator(&account)),
-        };
-        if allowed {
-            Ok(())
-        } else {
-            Err(crate::directory::Refusal::Forbidden(format!(
-                "only an admin or a moderator {what}"
-            ))
-            .into())
-        }
-    }
-
-    /// The world's owner (an account holding an admin seat in one of its
-    /// groups) or the operator (the process admin) may change its
-    /// lifecycle; everyone else gets the same forbidden refusal any other
-    /// owner-only act gives (#10694).
-    pub(super) fn require_ownership(&self, authority: &Authority, what: &str) -> Result<()> {
-        let directory = self.core.directory();
-        let allowed = match authority {
-            Authority::Admin => true,
-            Authority::Signed(key) => directory.account_for_key(key).is_some_and(|account| {
-                directory.groups().any(|group| {
-                    directory.level_in(&account, group.id) == Some(crate::directory::Level::Admin)
-                })
-            }),
-        };
-        if allowed {
-            Ok(())
-        } else {
-            Err(crate::directory::Refusal::Forbidden(format!(
-                "only the world's owner or the operator {what}"
-            ))
-            .into())
-        }
-    }
-
-    pub(super) fn set_isolation(
-        &mut self,
-        authority: &Authority,
-        isolation: Isolation,
-    ) -> Result<Isolation> {
-        self.check_writable()?;
-        self.require_moderation(authority, "changes isolation")?;
-        self.persist(JournalEntry::Isolation { isolation })?;
-        self.core.isolation = isolation;
-        Ok(isolation)
-    }
-
-    pub(super) fn set_cross_world_write(
-        &mut self,
-        authority: &Authority,
-        enabled: bool,
-    ) -> Result<WorldPolicy> {
-        self.check_writable()?;
-        self.require_moderation(authority, "changes cross-world writes")?;
-        if !enabled && self.core.cross_world_forced && *authority != Authority::Admin {
-            return Err(crate::directory::Refusal::Forbidden(
-                "the admin forced cross-world writes on; only the admin can turn them off"
-                    .to_owned(),
-            )
-            .into());
-        }
-        self.persist(JournalEntry::CrossWorldWrite { enabled })?;
-        self.core.cross_world_write = enabled;
-        if !enabled {
-            self.core.cross_world_forced = false;
-        }
-        Ok(self.core.policy())
-    }
-
-    pub(super) fn force_cross_world_write(&mut self, authority: &Authority) -> Result<WorldPolicy> {
-        self.check_writable()?;
-        if *authority != Authority::Admin {
-            return Err(crate::directory::Refusal::Forbidden(
-                "only the admin forces cross-world writes".to_owned(),
-            )
-            .into());
-        }
-        if self.core.isolation == Isolation::Isolated {
-            return Err(crate::directory::Refusal::Forbidden(
-                "an isolated world cannot be forced to accept cross-world writes; unisolate it first"
-                    .to_owned(),
-            )
-            .into());
-        }
-        self.persist(JournalEntry::CrossWorldWriteForced)?;
-        self.core.cross_world_write = true;
-        self.core.cross_world_forced = true;
-        Ok(self.core.policy())
-    }
-
-    pub(super) fn set_file_scope(
-        &mut self,
-        authority: &Authority,
-        scope: FileScope,
-        write_override: Option<bool>,
-    ) -> Result<WorldPolicy> {
-        self.check_writable()?;
-        self.require_moderation(authority, "changes the file scope")?;
-        if write_override.is_some() && *authority != Authority::Admin {
-            return Err(crate::directory::Refusal::Forbidden(
-                "only the admin sets the file write override".to_owned(),
-            )
-            .into());
-        }
-        self.persist(JournalEntry::FileScope { scope })?;
-        self.core.file_scope = scope;
-        if let Some(enabled) = write_override {
-            self.persist(JournalEntry::FileWriteOverride { enabled })?;
-            self.core.file_write_override = enabled;
-        }
-        Ok(self.core.policy())
-    }
-
-    /// Replace the world's capability ceiling. It takes effect now: uses and
-    /// subscriptions the ceiling excludes are refused from here on. Grants are
-    /// kept, so lifting the ceiling again restores them.
-    pub(super) fn set_caps_ceiling(&mut self, ceiling: Vec<String>) -> Result<CapsReport> {
-        self.check_writable()?;
-        crate::world_caps::validate_ceiling_names(&ceiling)?;
-        let ceiling: BTreeSet<String> = ceiling.into_iter().collect();
-        self.persist(JournalEntry::CapsCeiling {
-            ceiling: ceiling.iter().cloned().collect(),
-        })?;
-        self.core.caps_ceiling = ceiling;
-        self.core.sync_ledger_ceiling();
-        self.reconcile_subscriptions();
-        self.caps_report()
-    }
-
-    /// Re-check subscriptions after an authority change. An armed one that is
-    /// no longer granted is dropped and its tick disarmed. Every refused one is
-    /// dropped too, so the next pass decides it again: a refusal that still
-    /// holds is announced again, and one the change now grants is armed.
-    pub(super) fn reconcile_subscriptions(&mut self) {
-        let ledger = &self.core.ledger;
-        let refused = &self.denied_subs;
-        self.active_subs
-            .retain(|sub| !refused.contains(&sub.spec()) && ledger.is_granted(sub.cap()));
-        self.denied_subs.clear();
-        let active = &self.active_subs;
-        self.ticks
-            .retain(|ms, _| active.contains(&Subscription::Tick(*ms)));
-        // Location watches disarm alongside ticks (#2341, PR #8643
-        // Codex P1): a watch whose capability authority was removed
-        // must stop delivering readings, not merely lose its
-        // subscription record.
-        self.loc_watches
-            .retain(|ms, _| active.contains(&Subscription::LocWatch(*ms)));
-    }
-
-    /// The capability report an admin sees.
-    pub(super) fn caps_report(&mut self) -> Result<CapsReport> {
-        let requested = match self.program.wants() {
-            Ok(Some(text)) => crate::world_caps::parse_wants(&text)
-                .map(|wants| wants.caps().into_iter().collect::<Vec<_>>())
-                .unwrap_or_default(),
-            Ok(None) => Vec::new(),
-            Err(_) => Vec::new(),
-        };
-        let granted: Vec<String> = self.core.ledger.granted().iter().cloned().collect();
-        let effective: Vec<String> = self.core.ledger.effective().into_iter().collect();
-        let missing: Vec<String> = requested
-            .iter()
-            .filter(|cap| !effective.contains(cap))
-            .cloned()
-            .collect();
-        Ok(CapsReport {
-            granted,
-            requested,
-            missing,
-            usage: self.core.ledger.usage().clone(),
-            policy: if self.core.ledger.grant_on_use() {
-                "grant-on-use"
-            } else {
-                "deny"
-            }
-            .to_owned(),
-            catalog: crate::world_caps::PROVIDER_REGISTRY
-                .ordered_names()
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-            ceiling: self.core.caps_ceiling.iter().cloned().collect(),
-            effective,
-            view_failures: self.view_failures,
-        })
     }
 }

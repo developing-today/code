@@ -78,7 +78,7 @@ The steps, one command each (the script runs exactly these):
 
 ```bash
 git clone --depth 1 https://github.com/developing-today/code.git five-minute-path
-cargo build --release --no-default-features -p id   # in five-minute-path/pkgs/id
+cargo build --profile bootstrap -p id   # in five-minute-path/pkgs/id (disposable, unoptimized CLI; default features keep `world` enabled)
 id serve --world --world-name five-minute --data-dir host --iroh-port 17001 --no-relay --no-gossip --no-mdns
 id --data-dir host id                                # the host's node id
 id world invite <node> --name friend --world five-minute --addr 127.0.0.1:17001 --no-relay
@@ -306,6 +306,7 @@ it is — a valid world capability, minted by the host's admin with
 | `peers`        |                                | Discover and list known peers                           |
 | `world`        |                                | Mint invites for, and join, multiplayer worlds          |
 | `gallery`      |                                | Administer a program gallery directory                  |
+| `registry`     |                                | Browse, search and show worlds in registry lists        |
 | `petname`      |                                | List the petnames one owner gave, read-only             |
 | `match-audit`  |                                | Export and verify signed match-audit v0 logs            |
 | `walk`         |                                | The #9106 walking skeleton, driven by hand              |

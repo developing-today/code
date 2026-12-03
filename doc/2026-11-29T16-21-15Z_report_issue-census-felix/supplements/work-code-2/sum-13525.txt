@@ -1,0 +1,37 @@
+=== ISSUE 13525 ===
+TITLE: id: implement Notion importer slice 5: fidelity report + incremental re-import (design #6436)
+STATE: open  ID: 6565247214
+LABELS: kind/feature, task/small-fix, priority/normal, app/id, effort/l, epic/id-program
+ASSIGNEES: 
+BODY:
+Implementation slice 5 of the Notion importer design for #6436, landed as `doc/2026-11-10_design_id6436.md` (PR #8416, amended PR #8558). Parent implementation issue: #6513. Depends on slices 2–4.
+
+Scope (design §6.2, §6.4, §7; Implementation slicing item 5):
+
+- Fidelity report generation (§6.4): persisted with the manifest; objects by outcome (clean / degraded / failed / skipped) with counts and per-item reasons for every non-clean item; every §2.5 degradation class with counts; externalised links and relations; missing resources; comments coverage; access-metadata observations; re-import conflicts. The report's invariant: every source object in the inventory is accounted for exactly once — a report that does not reconcile to the inventory is a failed import.
+- Incremental re-import (§6.2): full inventory re-crawl (including re-enumeration of every database's data sources), manifest diff in exactly the categories new / changed / unchanged / missing-from-source, importing only new/changed objects. Changed = `last_edited_time` advanced OR content hash differs; database schema diffs are computed per data source, never per database. Source-side deletions are reported only (§6 invariant 3); a re-import that finds locally-edited content creates its revision alongside and names the conflict (§6 invariant 2) — the importer never overwrites, deletes, or tombstones to make the source win.
+- Read-authority compliance check (§7): imported objects carry no importer-specific authority state and the import creates no grants of any kind — including for pages the source had published to the web. Notion sharing facts appear only as provenance claims and in the report's access section.
+- Corpus completion and the §8 acceptance harness: the full decidable check list run over the completed corpus, including the failure-injection cases (mid-content kill + resume per §6.3, export-only degraded run).
+
+Acceptance:
+
+- Design §8 checks 1–8 pass against the corpus (each names its oracle in §8).
+- A repeat import of an unchanged workspace reports 0 creates / 0 updates (check 3).
+- No imported object is readable beyond the ruled resolution order, and the published-to-web fixture page has no grant created by the import (check 5).
+- Closing this slice completes the #6513 acceptance criteria; #6513 closes on this slice's done check, with any live-workspace verification leg named separately (it is gated on the Drew-owned editions/evaluation-budget answers recorded in #6513).
+
+
+## Related implementation remainder
+
+Refs #13523 — the moved-source re-homing remainder from slice 3 is carried here by the slice-5 incremental re-import, after the slice-4 dependency is complete.
+
+
+--- COMMENTS (last 4) ---
+2026-11-27T19:14:09Z developing-today-fleet[bot]: Lane 1252-D note (2026-11-27): PR #16281 merged (ddce26ca446573e4ec3d3b8faccec515bc974d20) and GitHub auto-closed this issue at 19:12:44Z by parsing the PR body's conditional sentence 'Closes #13525 only if reviewers jud
+2026-11-28T17:20:32Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=muse-archer lane=1107-F state=verified at=2026-11-28T17:45:00Z --> Lane 1107-F (charlie ADVANCE, 2026-11-28) — auto-close/reopen anomaly verified firsthand, no corrective action needed:  - Read t
+2026-11-29T05:26:02Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=muse-archer lane=2322-D state=claimed --> 🤖 **Agent note** · lane 2322-D (delta PRESS work-loop, 2026-11-28 23:22 CST) — CLAIMED  Premise check done: read issue + all 12 comments. No live claim, 
+2026-11-29T15:05:04Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---
+13522 closed id: implement Notion importer slice 2: page/block core + link rewriting + files (design #6436)
+13523 closed id: implement Notion importer slice 3: databases — schema claims, relations, rollups (design #6436)
+13524 closed id: implement Notion importer slice 4: comments + degradation completion + export reader (design #6436)

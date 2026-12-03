@@ -308,6 +308,7 @@ func (s *Server) modelLayerForExec(ctx context.Context, svc *execsvc.Service, se
 	pol := s.policyFor(ctx)
 	svc.ModelMaxTokens = modelMaxTokens(pol.PromptMaxTokens, pol.ModelBudget)
 	svc.ModelDefault = pol.ModelDefault
+	svc.PromptModel = strings.TrimSpace(pol.PromptModel)
 	// (nil, nil) — no layer configured — leaves ModelProvider nil,
 	// and a prompt hook reports its advice unavailable in its frame;
 	// a build error is kept on the service so the frame can name it
@@ -337,6 +338,9 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("source is required"))
 		return
 	}
+	// The script's generated client is rendered from the cached catalogue;
+	// on a cold daemon that would be empty (same hazard as handleClient).
+	s.warmIfCold(r.Context())
 	// Before any run path below, so a script that reaches a server waiting for
 	// a secret is refused now and not after its first statement has run.
 	if refusal := s.refuseUnreadyScript(req); refusal != nil {

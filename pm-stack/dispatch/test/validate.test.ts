@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   MIN_PROMPT_SPEC_CHARS,
   ValidationError,
+  parseAgentWakeRequest,
   parseModel,
   parseSessionRequest,
   parseTaskRequest,
@@ -44,22 +45,26 @@ describe("priority mapping", () => {
   });
 
   test("decimal integer strings follow the numeric scale and validation", () => {
-    for (let v = 10; v <= 90; v++) expect(resolvePriority(String(v))).toBe(resolvePriority(v));
+    for (const v of [10, 15, 20, 25, 30, 40, 50, 70, 90]) expect(resolvePriority(String(v))).toBe(resolvePriority(v));
     for (const v of ["5", "95", "50.5", "", "0x32", "5e1"]) {
       expect(() => resolvePriority(v)).toThrow(ValidationError);
     }
   });
 
-  test("off-scale integers in range snap to the nearest standard scale value", () => {
-    // Ratified band values (15, 25) are preserved losslessly and excluded as
-    // snap targets so nothing aliases onto them (#9452 DST-02).
-    expect(resolvePriority(16)).toBe(20);
-    expect(resolvePriority(24)).toBe(20); // tie between 20 and 30 -> down
-    expect(resolvePriority(26)).toBe(30);
-    expect(resolvePriority(45)).toBe(40); // tie -> down
-    expect(resolvePriority(60)).toBe(50); // tie -> down
-    expect(resolvePriority(80)).toBe(70); // tie -> down
-    expect(resolvePriority(89)).toBe(90);
+  test("off-profile integers are rejected, never snapped (fleet.queue v1 shared contract)", () => {
+    // #16859 / #9199: one contract at every producer boundary. The
+    // fleet.queue v1 profile rejects off-profile values
+    // (PriorityError::OffProfile, pkgs/fleet/crates/fleet-queue/src/work/priority.rs)
+    // and the packet validator rejects them identically
+    // (pkgs/fleet/crates/fleet-queue/src/validate.rs). This dispatch
+    // adapter pins the same contract: rejection, never silent snapping.
+    // (16 is the survey case from #16859: it used to snap to 20 here while
+    // both Rust boundaries rejected it.)
+    for (const v of [16, 24, 26, 45, 60, 80, 89]) {
+      expect(() => resolvePriority(v)).toThrow(ValidationError);
+      expect(() => resolvePriority(v)).toThrow(/not on the fleet\.queue v1 profile scale/);
+      expect(() => resolvePriority(String(v))).toThrow(ValidationError);
+    }
   });
 
   test("out-of-range and non-numeric priorities are rejected", () => {
@@ -152,7 +157,8 @@ describe("request validation", () => {
   test("action-shaped priority strings resolve for both request types", () => {
     for (const [priority, expected] of [
       ["10", 10],
-      ["45", 40],
+      ["15", 15],
+      ["25", 25],
       ["50", 50],
       ["90", 90],
       ["high", 20],
@@ -163,6 +169,18 @@ describe("request validation", () => {
       expect(parseTaskRequest(payload).priority).toBe(expected);
       expect(parseSessionRequest(payload).priority).toBe(expected);
     }
+    // The dispatch surface carries the same fleet.queue v1 profile
+    // contract as every other producer boundary (#16948): stored
+    // values are exact, never snapped. An off-profile action string
+    // like "45" is rejected by both request parsers, not resolved
+    // to the 40 step.
+    const offProfile = JSON.parse(
+      JSON.stringify({ repo: "developing-today/code", title: "t", prompt: "p", priority: "45" }),
+    );
+    expect(() => parseTaskRequest(offProfile)).toThrow(ValidationError);
+    expect(() => parseTaskRequest(offProfile)).toThrow(/not on the fleet\.queue v1 profile scale/);
+    expect(() => parseSessionRequest(offProfile)).toThrow(ValidationError);
+    expect(() => parseSessionRequest(offProfile)).toThrow(/not on the fleet\.queue v1 profile scale/);
   });
   test("sessions require repo and prompt; defaults issue+wait on", () => {
     const r = parseSessionRequest({
@@ -516,5 +534,39 @@ describe("session directory symlink confinement (issue #3999)", () => {
     symlinkSync(clone, alias, "dir");
     expect(resolveSessionDirectory("oidc", code, alias, repoDirs)).toBe(clone);
     expect(resolveSessionDirectory("oidc", code, join(alias, "inner"), repoDirs)).toBe(inner);
+  });
+});
+
+describe("origin_context_id (#16909 R2b)", () => {
+  const prompt = "Fix the parser so trailing whitespace in a mark is rejected";
+
+  test("a session request carries a supplied origin_context_id, trimmed", () => {
+    const r = parseSessionRequest({ repo: "developing-today/code", prompt, origin_context_id: " ctx-1 " });
+    expect(r.originContextId).toBe("ctx-1");
+  });
+
+  test("an absent or blank origin_context_id is undefined (no record is made)", () => {
+    expect(parseSessionRequest({ repo: "developing-today/code", prompt }).originContextId).toBeUndefined();
+    expect(
+      parseSessionRequest({ repo: "developing-today/code", prompt, origin_context_id: "  " }).originContextId,
+    ).toBeUndefined();
+  });
+
+  test("a non-string origin_context_id is a validation error", () => {
+    expect(() => parseSessionRequest({ repo: "developing-today/code", prompt, origin_context_id: 7 })).toThrow(
+      /origin_context_id/,
+    );
+  });
+
+  test("a wake request carries a supplied origin_context_id", () => {
+    const w = parseAgentWakeRequest({
+      event: "message.created",
+      address: "agent:xaltha",
+      message_ids: [1],
+      origin_context_id: "ctx-2",
+    });
+    expect(w.originContextId).toBe("ctx-2");
+    const bare = parseAgentWakeRequest({ event: "message.created", address: "agent:xaltha", message_ids: [1] });
+    expect(bare.originContextId).toBeUndefined();
   });
 });

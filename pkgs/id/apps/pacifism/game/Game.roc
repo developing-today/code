@@ -1,0 +1,541 @@
+import lib.Key
+import lib.RocJson
+import lib.Screen
+
+# Pacifism / Shepard: deterministic fixed-point Geometry Wars Pacifism arena.
+#
+# All coordinates, gate posts, chaser movement, and blast radii are exact
+# 64-bit integers (zero floats) for byte-identical deterministic replay.
+#
+# Initial geometry:
+#   - Player starts at (1000, 1000), step = 100 per WASD/arrow press.
+#   - Initial gate centered at (1500, 1000) with lethal posts at (1500, 800)
+#     and (1500, 1200).
+#   - Passing through the gate beam detonates nearby chasers, increments kills
+#     and multiplier, and scores points; touching a gate post or chaser kills
+#     the player (phase = "lost").
+#   - "shepard" toggles Shepard herding mode; "r" restarts cleanly.
+
+Gate : {
+    p1x : I64,
+    p1y : I64,
+    p2x : I64,
+    p2y : I64,
+}
+
+Chaser : {
+    x : I64,
+    y : I64,
+}
+
+Model : {
+    seed : U64,
+    rng : U64,
+    px : I64,
+    py : I64,
+    gates : List(Gate),
+    chasers : List(Chaser),
+    mode : Str,
+    phase : Str,
+    score : U64,
+    multiplier : U64,
+    kills : U64,
+    ticks : U64,
+}
+
+Game := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+}
+
+arena_w : I64
+arena_w = 3000
+
+arena_h : I64
+arena_h = 2000
+
+step_size : I64
+step_size = 100
+
+post_hit_r : I64
+post_hit_r = 50
+
+chaser_hit_r : I64
+chaser_hit_r = 45
+
+blast_r_sq : I64
+blast_r_sq = 650 * 650
+
+init : U64 -> Model
+init = |seed| {
+    rng = if seed == 0 { 2685821657736338717 } else { seed }
+    {
+        seed: seed,
+        rng: rng,
+        px: 1000,
+        py: 1000,
+        gates: [{ p1x: 1500, p1y: 800, p2x: 1500, p2y: 1200 }],
+        chasers: [
+            { x: 1700, y: 900 },
+            { x: 1700, y: 1100 },
+            { x: 1850, y: 1000 },
+            { x: 1650, y: 1000 },
+        ],
+        mode: "pacifism",
+        phase: "playing",
+        score: 0,
+        multiplier: 1,
+        kills: 0,
+        ticks: 0,
+    }
+}
+
+update : Model, U64, Str -> Model
+update = |model, _pid, ev|
+    match RocJson.decode(ev) {
+        Ok(event) =>
+            if string_field(event, "cap") == "time.tick" {
+                tick(model)
+            } else {
+                handle_input(model, ev)
+            }
+
+        Err(_) => handle_input(model, ev)
+    }
+
+handle_input : Model, Str -> Model
+handle_input = |model, ev| {
+    trimmed = trim_ascii(ev)
+    if trimmed == "shepard" or trimmed == "SHEPARD" {
+        { ..model, mode: "shepard" }
+    } else if trimmed == "pacifism" or trimmed == "PACIFISM" {
+        { ..model, mode: "pacifism" }
+    } else if trimmed == "restart" or trimmed == "reset" {
+        init(model.seed)
+    } else {
+        List.fold(Key.parse(trimmed), model, apply_key)
+    }
+}
+
+apply_key : Model, Key -> Model
+apply_key = |model, key|
+    if model.phase != "playing" {
+        match key {
+            Enter | Char("r") | Char("R") => init(model.seed)
+            _ => model
+        }
+    } else {
+        match key {
+            Up | Char("w") | Char("W") => { ..model, py: clamp_i64(model.py - step_size, 0, arena_h - step_size) }
+            Down | Char("s") | Char("S") => { ..model, py: clamp_i64(model.py + step_size, 0, arena_h - step_size) }
+            Left | Char("a") | Char("A") => { ..model, px: clamp_i64(model.px - step_size, 0, arena_w - step_size) }
+            Right | Char("d") | Char("D") => { ..model, px: clamp_i64(model.px + step_size, 0, arena_w - step_size) }
+            Char("r") | Char("R") => init(model.seed)
+            _ => model
+        }
+    }
+
+tick : Model -> Model
+tick = |model|
+    if model.phase != "playing" {
+        model
+    } else {
+        hit_post = List.any(model.gates, |g|
+            (abs_i64(model.px - g.p1x) <= post_hit_r and abs_i64(model.py - g.p1y) <= post_hit_r)
+            or (abs_i64(model.px - g.p2x) <= post_hit_r and abs_i64(model.py - g.p2y) <= post_hit_r))
+        hit_chaser = List.any(model.chasers, |c|
+            abs_i64(model.px - c.x) <= chaser_hit_r and abs_i64(model.py - c.y) <= chaser_hit_r)
+        if hit_post or hit_chaser {
+            { ..model, phase: "lost", ticks: model.ticks + 1 }
+        } else {
+            after_gates = resolve_gates(model)
+            moved_chasers = List.map(after_gates.chasers, |c| move_chaser(c, after_gates.px, after_gates.py, after_gates.mode))
+            r1 = xorshift(after_gates.rng)
+            next_ticks = after_gates.ticks + 1
+            spawned =
+                if next_ticks % 4 == 0 and List.len(moved_chasers) < 16 {
+                    cx = ((r1 % 28) * 100 + 100).to_i64_wrap()
+                    cy = if (r1 / 28) % 2 == 0 { 100 } else { arena_h - 100 }
+                    List.append(moved_chasers, { x: cx, y: cy })
+                } else {
+                    moved_chasers
+                }
+            { ..after_gates, rng: r1, chasers: spawned, ticks: next_ticks }
+        }
+    }
+
+gate_center : Gate -> { x : I64, y : I64 }
+gate_center = |g| { x: (g.p1x + g.p2x) / 2, y: (g.p1y + g.p2y) / 2 }
+
+passes_gate : I64, I64, Gate -> Bool
+passes_gate = |px, py, g|
+    if g.p1x == g.p2x {
+        lo = if g.p1y < g.p2y { g.p1y } else { g.p2y }
+        hi = if g.p1y > g.p2y { g.p1y } else { g.p2y }
+        abs_i64(px - g.p1x) <= 60 and py > lo + post_hit_r and py < hi - post_hit_r
+    } else {
+        lo = if g.p1x < g.p2x { g.p1x } else { g.p2x }
+        hi = if g.p1x > g.p2x { g.p1x } else { g.p2x }
+        abs_i64(py - g.p1y) <= 60 and px > lo + post_hit_r and px < hi - post_hit_r
+    }
+
+resolve_gates : Model -> Model
+resolve_gates = |model|
+    List.fold(
+        model.gates,
+        { ..model, gates: [] },
+        |acc, g|
+            if passes_gate(acc.px, acc.py, g) {
+                center = gate_center(g)
+                survivors = List.keep_if(acc.chasers, |c| {
+                    dx = c.x - center.x
+                    dy = c.y - center.y
+                    dx * dx + dy * dy > blast_r_sq
+                })
+                blasted = List.len(acc.chasers) - List.len(survivors)
+                mult_gain = if blasted > 0 { blasted } else { 1 }
+                new_mult = acc.multiplier + mult_gain
+                points = (blasted * 100 + 50) * new_mult
+                r1 = xorshift(acc.rng)
+                r2 = xorshift(r1)
+                gx = 400 + ((r1 % 22) * 100).to_i64_wrap()
+                gy = 400 + ((r2 % 12) * 100).to_i64_wrap()
+                next_gate = { p1x: gx, p1y: gy - 200, p2x: gx, p2y: gy + 200 }
+                {
+                    ..acc,
+                    rng: r2,
+                    gates: List.append(acc.gates, next_gate),
+                    chasers: survivors,
+                    kills: acc.kills + blasted,
+                    multiplier: new_mult,
+                    score: acc.score + points,
+                }
+            } else {
+                { ..acc, gates: List.append(acc.gates, g) }
+            },
+    )
+
+move_chaser : Chaser, I64, I64, Str -> Chaser
+move_chaser = |c, px, py, mode| {
+    speed = 35
+    dx = px - c.x
+    dy = py - c.y
+    dir_sign =
+        if mode == "shepard" and dx * dx + dy * dy < 400 * 400 {
+            -1
+        } else {
+            1
+        }
+    sx = if dx > 0 { speed * dir_sign } else if dx < 0 { (0 - speed) * dir_sign } else { 0 }
+    sy = if dy > 0 { speed * dir_sign } else if dy < 0 { (0 - speed) * dir_sign } else { 0 }
+    {
+        x: clamp_i64(c.x + sx, 0, arena_w - 50),
+        y: clamp_i64(c.y + sy, 0, arena_h - 50),
+    }
+}
+
+# --- fixed-point helpers ---------------------------------------------------
+
+clamp_i64 : I64, I64, I64 -> I64
+clamp_i64 = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
+
+abs_i64 : I64 -> I64
+abs_i64 = |v| if v < 0 { 0 - v } else { v }
+
+xorshift : U64 -> U64
+xorshift = |state| {
+    s = if state == 0 { 88172645463325252 } else { state }
+    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
+    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
+    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
+}
+
+# --- rendering -------------------------------------------------------------
+
+plain : { fg : U8, bg : U8, bold : Bool }
+plain = { fg: 0, bg: 0, bold: Bool.False }
+
+view : Model -> Str
+view = |model| {
+    hud = "PACIFISM[${model.mode}] SCORE ${model.score.to_str()} x${model.multiplier.to_str()} K${model.kills.to_str()}"
+    s0 = Screen.put_text(Screen.new(40, 22), 0, 0, hud, { fg: 51, bg: 0, bold: Bool.True })
+    s1 = List.fold(model.gates, s0, |scr, g| {
+        p1x = (g.p1x / 100).to_u64_wrap()
+        p1y = 1 + (g.p1y / 100).to_u64_wrap()
+        p2x = (g.p2x / 100).to_u64_wrap()
+        p2y = 1 + (g.p2y / 100).to_u64_wrap()
+        cx = ((g.p1x + g.p2x) / 200).to_u64_wrap()
+        cy = 1 + ((g.p1y + g.p2y) / 200).to_u64_wrap()
+        with_beam = Screen.put_text(scr, cx, cy, "|", { fg: 226, bg: 0, bold: Bool.True })
+        with_p1 = Screen.put_text(with_beam, p1x, p1y, "o", { fg: 196, bg: 0, bold: Bool.True })
+        Screen.put_text(with_p1, p2x, p2y, "o", { fg: 196, bg: 0, bold: Bool.True })
+    })
+    s2 = List.fold(model.chasers, s1, |scr, c| {
+        cx = (c.x / 100).to_u64_wrap()
+        cy = 1 + (c.y / 100).to_u64_wrap()
+        Screen.put_text(scr, cx, cy, "*", { fg: 201, bg: 0, bold: Bool.False })
+    })
+    px_col = (model.px / 100).to_u64_wrap()
+    py_row = 1 + (model.py / 100).to_u64_wrap()
+    s3 = Screen.put_text(s2, px_col, py_row, "@", { fg: 46, bg: 0, bold: Bool.True })
+    foot = if model.phase == "lost" { "GAME OVER - PRESS R TO RESTART" } else { "WASD move | pass gate | avoid posts" }
+    Screen.render_json(Screen.put_text(s3, 0, 21, foot, plain))
+}
+
+layout : Model, U64, U64 -> Str
+layout = |model, _width, _height| view(model)
+
+# --- records, wants, snapshot ----------------------------------------------
+
+records : Model -> Str
+records = |model| {
+    outcome = if model.phase == "lost" { "game_over" } else { "in_progress" }
+    encode_or_crash(
+        RocJson.Object([
+            { key: "arena_w", value: RocJson.Number(arena_w.to_str()) },
+            { key: "arena_h", value: RocJson.Number(arena_h.to_str()) },
+            { key: "px", value: RocJson.Number(model.px.to_str()) },
+            { key: "py", value: RocJson.Number(model.py.to_str()) },
+            { key: "mode", value: RocJson.String(model.mode) },
+            { key: "phase", value: RocJson.String(model.phase) },
+            { key: "score", value: RocJson.Number(model.score.to_str()) },
+            { key: "multiplier", value: RocJson.Number(model.multiplier.to_str()) },
+            { key: "kills", value: RocJson.Number(model.kills.to_str()) },
+            { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
+            { key: "gates_count", value: RocJson.Number(List.len(model.gates).to_str()) },
+            { key: "chasers_count", value: RocJson.Number(List.len(model.chasers).to_str()) },
+            {
+                key: "app_result",
+                value: RocJson.Object([
+                    { key: "app_id", value: RocJson.String("pacifism") },
+                    { key: "result_kind", value: RocJson.String("score") },
+                    { key: "players", value: RocJson.Array([RocJson.String("pilot")]) },
+                    { key: "score", value: RocJson.Number(model.score.to_str()) },
+                    { key: "outcome", value: RocJson.String(outcome) },
+                    { key: "summary", value: RocJson.String("Pacifism(${model.mode}) score ${model.score.to_str()} x${model.multiplier.to_str()} kills=${model.kills.to_str()}") },
+                ]),
+            },
+        ]),
+    )
+}
+
+wants : Model -> Str
+wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
+
+snapshot : Model -> Str
+snapshot = |model| encode_or_crash(
+    RocJson.Object([
+        { key: "v", value: RocJson.Number("1") },
+        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+        { key: "rng", value: RocJson.Number(model.rng.to_str()) },
+        { key: "px", value: RocJson.Number(model.px.to_str()) },
+        { key: "py", value: RocJson.Number(model.py.to_str()) },
+        { key: "gates", value: RocJson.Array(List.map(model.gates, gate_json)) },
+        { key: "chasers", value: RocJson.Array(List.map(model.chasers, chaser_json)) },
+        { key: "mode", value: RocJson.String(model.mode) },
+        { key: "phase", value: RocJson.String(model.phase) },
+        { key: "score", value: RocJson.Number(model.score.to_str()) },
+        { key: "multiplier", value: RocJson.Number(model.multiplier.to_str()) },
+        { key: "kills", value: RocJson.Number(model.kills.to_str()) },
+        { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
+    ]),
+)
+
+gate_json : Gate -> RocJson
+gate_json = |g| RocJson.Array([
+    RocJson.Number(g.p1x.to_str()),
+    RocJson.Number(g.p1y.to_str()),
+    RocJson.Number(g.p2x.to_str()),
+    RocJson.Number(g.p2y.to_str()),
+])
+
+chaser_json : Chaser -> RocJson
+chaser_json = |c| RocJson.Array([
+    RocJson.Number(c.x.to_str()),
+    RocJson.Number(c.y.to_str()),
+])
+
+restore : Str -> Model
+restore = |text|
+    match RocJson.decode(text) {
+        Err(_) => init(0)
+        Ok(doc) =>
+            if u64_field(doc, "v", 0) != 1 {
+                init(0)
+            } else {
+                fresh = init(0)
+                raw_mode = string_field(doc, "mode")
+                mode = if raw_mode == "shepard" { "shepard" } else { "pacifism" }
+                raw_phase = string_field(doc, "phase")
+                phase = if raw_phase == "lost" { "lost" } else { "playing" }
+                gates = List.fold(array_field(doc, "gates"), [], |acc, item|
+                    match parse_gate(item) {
+                        Ok(g) => List.append(acc, g)
+                        Err(_) => acc
+                    })
+                chasers = List.fold(array_field(doc, "chasers"), [], |acc, item|
+                    match parse_chaser(item) {
+                        Ok(c) => List.append(acc, c)
+                        Err(_) => acc
+                    })
+                {
+                    seed: u64_field(doc, "seed", fresh.seed),
+                    rng: u64_field(doc, "rng", fresh.rng),
+                    px: clamp_i64(i64_field(doc, "px", fresh.px), 0, arena_w - step_size),
+                    py: clamp_i64(i64_field(doc, "py", fresh.py), 0, arena_h - step_size),
+                    gates: gates,
+                    chasers: chasers,
+                    mode: mode,
+                    phase: phase,
+                    score: u64_field(doc, "score", 0),
+                    multiplier: u64_field(doc, "multiplier", 1),
+                    kills: u64_field(doc, "kills", 0),
+                    ticks: u64_field(doc, "ticks", 0),
+                }
+            }
+    }
+
+parse_gate : RocJson -> Try(Gate, {})
+parse_gate = |item|
+    match RocJson.as_array(item) {
+        Err(_) => Err({})
+        Ok(arr) =>
+            if List.len(arr) < 4 {
+                Err({})
+            } else {
+                Ok({
+                    p1x: clamp_i64(parse_i64(List.get(arr, 0) ?? RocJson.Null, 1500), 0, arena_w),
+                    p1y: clamp_i64(parse_i64(List.get(arr, 1) ?? RocJson.Null, 800), 0, arena_h),
+                    p2x: clamp_i64(parse_i64(List.get(arr, 2) ?? RocJson.Null, 1500), 0, arena_w),
+                    p2y: clamp_i64(parse_i64(List.get(arr, 3) ?? RocJson.Null, 1200), 0, arena_h),
+                })
+            }
+    }
+
+parse_chaser : RocJson -> Try(Chaser, {})
+parse_chaser = |item|
+    match RocJson.as_array(item) {
+        Err(_) => Err({})
+        Ok(arr) =>
+            if List.len(arr) < 2 {
+                Err({})
+            } else {
+                Ok({
+                    x: clamp_i64(parse_i64(List.get(arr, 0) ?? RocJson.Null, 0), 0, arena_w),
+                    y: clamp_i64(parse_i64(List.get(arr, 1) ?? RocJson.Null, 0), 0, arena_h),
+                })
+            }
+    }
+
+# --- JSON & text helpers ---------------------------------------------------
+
+encode_or_crash = |value|
+    match RocJson.encode(value) {
+        Ok(text) => text
+        Err(_) => crash "pacifism attempted to encode an invalid JSON value"
+    }
+
+field = |value, key|
+    match RocJson.get(value, key) {
+        Ok(found) => found
+        Err(_) => RocJson.Null
+    }
+
+string_field = |value, key|
+    match RocJson.as_string(field(value, key)) {
+        Ok(text) => text
+        Err(_) => ""
+    }
+
+array_field = |value, key|
+    match RocJson.as_array(field(value, key)) {
+        Ok(items) => items
+        Err(_) => []
+    }
+
+parse_u64 : RocJson, U64 -> U64
+parse_u64 = |val, fallback|
+    match RocJson.as_number(val) {
+        Ok(text) =>
+            match U64.from_str(text) {
+                Ok(n) => n
+                Err(_) => fallback
+            }
+
+        Err(_) => fallback
+    }
+
+parse_i64 : RocJson, I64 -> I64
+parse_i64 = |val, fallback|
+    match RocJson.as_number(val) {
+        Ok(text) =>
+            match I64.from_str(text) {
+                Ok(n) => n
+                Err(_) => fallback
+            }
+
+        Err(_) => fallback
+    }
+
+u64_field : RocJson, Str, U64 -> U64
+u64_field = |doc, key, fallback| parse_u64(field(doc, key), fallback)
+
+i64_field : RocJson, Str, I64 -> I64
+i64_field = |doc, key, fallback| parse_i64(field(doc, key), fallback)
+
+trim_ascii : Str -> Str
+trim_ascii = |text| {
+    bytes = Str.to_utf8(text)
+    trimmed = trim_end(trim_start(bytes))
+    match Str.from_utf8(trimmed) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+}
+
+trim_start : List(U8) -> List(U8)
+trim_start = |bytes| match List.first(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+trim_end : List(U8) -> List(U8)
+trim_end = |bytes| match List.last(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+# --- tests -----------------------------------------------------------------
+
+tick_ev = "{\"cap\":\"time.tick\",\"now\":100,\"interval\":100}"
+
+p_gate = update(
+    List.fold(List.repeat("d", 5), init(888), |m, k| update(m, 1, k)),
+    0,
+    tick_ev,
+)
+
+expect p_gate.kills >= 1 and p_gate.multiplier > 1 and p_gate.score > 0 and p_gate.phase == "playing"
+expect update(p_gate, 1, "shepard").mode == "shepard"
+
+p_post_dead = update(
+    List.fold(["w", "w", "d", "d", "d", "d", "d"], init(2026), |m, k| update(m, 1, k)),
+    0,
+    tick_ev,
+)
+
+expect p_post_dead.phase == "lost"
+expect update(p_post_dead, 1, "r").phase == "playing"
+expect restore(snapshot(p_gate)) == p_gate
+expect restore("<<<bad>>>").phase == "playing"

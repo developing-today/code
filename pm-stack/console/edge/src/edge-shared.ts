@@ -31,12 +31,24 @@ export interface MachineKey {
 
 /** One enrolled second machine's last report, as kept under
  * `mhost:<kid>`. The sections it reported join the shared copies (as
- * the first machine's do); what is per-machine is when it last
- * reported, the time its reports carry, and what it says of itself. */
+ * the first machine's do) — its sessions alone are kept as its own
+ * copy, `sessions:<kid>`, and shown by machine (#13491); what is
+ * per-machine is when it last reported, the time its reports carry,
+ * and what it says of itself. */
 export interface MachineHost {
   seen: number;
   seq: number;
   version: string | null;
+  /** The full Git tree OID its last report carried, kept as the first
+   * machine's is; null when it has not said one (a checkout, a dev run,
+   * or a console older than the saying). Records kept before this field
+   * existed read back without it, which the answer says as null. */
+  tree: string | null;
+  /** When this machine's tree first differed from the Worker's own,
+   * as the first machine's is kept; null while the two match or
+   * either is unknown. Records kept before this field existed read
+   * back without it, which the answer says as null (#13833). */
+  treeDivergedSince?: number | null;
   machine: unknown;
   settingsRev: number | null;
 }
@@ -87,6 +99,13 @@ export const SYNC_REFUSALS = 20;
 
 /** With no report for this long, the laptop is not there to ask. */
 export const HOST_QUIET_MS = 60_000;
+
+/** A machine that has run other console code than the Worker's for
+ * this long is said so on the Machines screen (#13833): long enough
+ * that a machine mid-update, which follows within a minute or two,
+ * is never named, short enough that a machine stuck on old code is
+ * seen the same hour. */
+export const TREE_DIVERGED_MS = 5 * 60_000;
 
 export const ACT_LIMIT = 256 * 1024;
 export const HELD_MAX = 100;
@@ -220,6 +239,13 @@ export const kvStore = (kv: KV, key: string): Store => ({
 export interface EdgeOptions {
   kv: KV;
   now?: () => number;
+  /** The full Git tree OID of the console code this Worker itself was
+   * deployed from, stamped at release time (the TREE var release.mjs
+   * sets beside VERSION). A machine's reported tree is compared with
+   * it to say when a machine runs other code than Cloudflare (#13833).
+   * Absent or null — a deploy that did not stamp it — no comparison
+   * is made and nothing is ever said. */
+  ownTree?: string | null;
   /** Reaches the sign-in issuer's keys and the push services. */
   fetchImpl?: typeof fetch;
   /** Authenticated read-only decision-events Worker binding. */
@@ -271,6 +297,22 @@ export interface EdgeOptions {
    * it, this side serves /dns and /api/dns.json itself from the
    * snapshot row; without it, those pages stay the host's. */
   dnsPages?: { db?: import("./ledger-pages.ts").LedgerD1Database };
+  /** The queue transport watch (#13503 slice 2, #16242): the broker's
+   * public route and the Cloudflare Access service token that may ask
+   * it, with which this object probes the broker itself on the
+   * Worker's scheduled tick — the retired queue-transport-alert
+   * Worker's job, taken over. The token is a Worker secret, put there
+   * by infra/pm-cloudflare's apply by name from the vault; without it
+   * the probe is skipped, never an alert. Absent entirely on a local
+   * run that does not watch the transport. */
+  transport?: {
+    brokerUrl: string;
+    accessId?: string;
+    accessSecret?: string;
+    /** The repository incidents are filed in; the platform's own
+     * unless a run says another. */
+    repo?: string;
+  };
   /** C6 quota page (#15018): opt-in. Envelope + existing question sets
    * are supplied by the host; dispatchReset is the existing pool-steward
    * machinery. Absent/off: /console/api/quota answers 503. */
@@ -388,6 +430,15 @@ export class Mirrors {
     }
     this.kept.set(name, found);
     return found;
+  }
+
+  /** Drop a kept copy whole: its index and every piece, so a later
+   * read finds nothing, as if it had never been kept. */
+  async forget(name: string): Promise<void> {
+    const before = (await this.kv.get(`m:${name}`)) as { chunks: number } | undefined;
+    for (let i = 0; i < (before?.chunks ?? 0); i++) await this.kv.delete(`m:${name}:${i}`);
+    await this.kv.delete(`m:${name}`);
+    this.kept.set(name, null);
   }
 
   /** Keep a copy of a section. `own` says this side read it itself. */

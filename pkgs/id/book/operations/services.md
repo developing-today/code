@@ -99,16 +99,43 @@ id host list    /var/lib/id-primary/.id-worlds
 id host stop    /var/lib/id-primary/.id-worlds lobby --actor alice
 id host start   /var/lib/id-primary/.id-worlds lobby --actor alice
 id host pin     /var/lib/id-primary/.id-worlds lobby
+id host disk-limit /var/lib/id-primary/.id-worlds lobby 10737418240
 id host export  /var/lib/id-primary/.id-worlds lobby /var/lib/id-primary/lobby.idworld
 ```
 
 - **Start:** opens an asleep world whatever its wake mode is.
 - **Stop:** records the world asleep and drains it. Sessions still attached see the world close.
 - **Archive and restore:** follow the lifecycle. A live world is stopped before it is archived, and an archived world is restored before it starts.
+- **Disk limit:** caps the bytes a world may hold on disk (journal, modules and other files, as `id host inspect` counts them). A world over its limit is not woken, by a client or by `id host start`, until the limit is raised or lifted with `off`. A live world is never paused for it.
+- **CPU and memory limits:** come from the world's own execution profile, resolved beneath the host's ceilings; a request can only lower a bound. `id host inspect` prints them on its `run-limits` line, marked `(world request)` when the world asked for any. A guest call over its fuel or memory bound is refused and the world stays live.
+- **Egress:** a world's only outbound path is `http.fetch`, bounded by the host's fetch allowlist. A host-mode data root lists no hosts, so `id host inspect` prints `egress none` and a hosted world makes no outbound fetch. Where hosts are listed, each world gets at most 10 fetches a minute, with 2 KiB URLs and 32 KiB responses.
+- **Storage pressure:** `id host propose-archive <root> <asleep-bytes>` lists the asleep worlds whose archiving would bring asleep storage within that budget, least recently changed first. Pinned worlds are never proposed. It only proposes: automation never archives, so nothing changes until you run `id host archive`.
 - **Export:** the node writes the file itself, with the host key at `.id-worlds/host.key`. The path must be one the service may write, such as its state directory.
 - **Restart:** worlds recorded live are reopened after a restart, and a world that fails replay fails the start loudly.
 
 The VM test `nixos-world-host` (`pkgs/id/nix/tests/world-host-test.nix`) runs these steps against the module.
+
+### What is public, what is private
+
+The deployment pack draws the public/private split (design §3) at the process boundary. The public main endpoint is the world host itself: clients reach its worlds over iroh (and the web listener, when `--web` is on). Everything behind it is private by construction, not by firewall rule: the operator control plane is `host.sock`, a Unix socket in the data root that only the service's own user can read or write, and the data root itself is plain files under that user's state directory. There is no network listener for operating the host — a connection attempt to the node's backend pieces from outside can only reach the public endpoint, never the control socket or the journals. Deeper backend pieces (a second `id` server whose worlds are not public) follow the same rule: run them with no web listener and no relay on a host reachable only through a private tunnel, and drive them over their local `host.sock` from inside that tunnel.
+
+### Copying a world in while it is asleep
+
+A world is its directory, so moving one between hosts is a directory copy — done while the world is asleep, never while it is live:
+
+1. At the source, stop the world (`id host stop <SRC-ROOT> <WORLD>`) and confirm `id host list <SRC-ROOT>` shows it asleep.
+2. Copy the world's directory into the node's data root under the name it should have here, e.g. `cp -a <SRC-ROOT>/<WORLD> /var/lib/id-primary/.id-worlds/<WORLD>` (any faithful copy works; the journal is the world).
+3. Adopt it: `id host adopt /var/lib/id-primary/.id-worlds <WORLD> --actor <YOU>`. The node records it asleep; a directory without a `journal.jsonl`, or a name the host already records, is refused.
+4. Confirm `id host list /var/lib/id-primary/.id-worlds` shows the world asleep, then walk it once with the operator verbs alone: `id host start … <WORLD>` (it replays and serves), `id host stop … <WORLD>`.
+
+### After a power cut: verifying recovery
+
+Power events are ordinary host restarts (design §5); there is no recovery machinery to run, only state to verify:
+
+1. Let the service come back on its own (`systemctl status id-primary`), then confirm the node answers: `id host list /var/lib/id-primary/.id-worlds`.
+2. Check each world against what the host file recorded before the cut: worlds recorded live are live again (each replayed from its own journal; a world that was mid-append recovers to its last fsynced entry), worlds recorded asleep are still asleep and untouched, archived worlds are still archived.
+3. For any world that was live, `id host inspect /var/lib/id-primary/.id-worlds <WORLD>` shows the replay's result as its last recovery entry; a world that fails replay fails the service start loudly instead — check `journalctl -u id-primary` for it.
+4. Start one world that was asleep and stop it again, to prove the operator path end to end.
 
 ## Discovery: relay, gossip, mDNS and DHT
 
@@ -186,8 +213,8 @@ The hosted edition is a Cloudflare Worker package, `pkgs/id/hosted-worker`, with
 - The package is a **local-only scaffold**. Its `wrangler.toml` header states that the config is for `wrangler dev` and tests, and that no account-level deployment, production binding or billable resource is authorised by the package. Deployment and the real-account jurisdiction canary are gated on issues #2285 and #3403.
 - An operator today can run it locally under `wrangler dev` and run its test harness (`wrangler.test.toml`). An operator today cannot deploy it as a production service from this package, point real users at it, or treat it as a running hosted node. There is no hosted URL in the source.
 - Locally, the Worker **fails closed**: local workerd does not implement jurisdiction restrictions, so the application Worker returns 503 with the error `jurisdiction_unavailable` for every fully valid request, by design. That response locally is the correct behaviour, not an outage. See [Troubleshooting](troubleshooting.md).
-- The Worker's front door does not authenticate end users itself. It consumes context headers (`X-Binding-Id`, `X-Jurisdiction`, and `X-Iroh-Id`) set by an authenticated internal caller; the binding ceremony that produces them is native code, in `pkgs/id/src/hosted_binding.rs`. The Worker strips every client-supplied internal header and re-sets them internally before forwarding to the `UserDO` through the jurisdiction-restricted namespace only.
-- Its bindings, in the local config, are the Durable Object namespace `USERS` (class `UserDO`), the R2 bucket binding `BLOBS` (bucket name `id-hosted-blobs`, local emulation only), and the optional string variables `USER_CEILING_BYTES`, `BRIDGE_WAITING_PER_AUTHOR`, `BRIDGE_WAITING_TOTAL` and `BRIDGE_WAITING_MAX_AGE_MS`.
+- The Worker's front door authenticates callers itself (#15479): the bearer credential is resolved through the `FRONT_DOOR_CALLERS` directory to the caller's binding and jurisdiction, and the central tenancy registry (`TENANCY_DB`) must show that binding and its account active; client-supplied context headers (`X-Binding-Id`, `X-Jurisdiction`, and `X-Iroh-Id`) grant nothing on their own. The binding ceremony is native code, in `pkgs/id/src/hosted_binding.rs`. The Worker strips every client-supplied internal header and re-sets them internally from the resolved record before forwarding to the `UserDO` through the jurisdiction-restricted namespace only.
+- Its bindings, in the local config, are the Durable Object namespaces `USERS` (class `UserDO`), `TENANT_OPS` (class `TenantOpsDO`) and `PUBLIC_PLANE` (class `PublicPlaneDO`), the D1 registry binding `TENANCY_DB`, the R2 bucket bindings `BLOBS_US`, `BLOBS_EU` and `BLOBS_FEDRAMP` (bucket names `id-hosted-blobs-us`, `id-hosted-blobs-eu` and `id-hosted-blobs-fedramp`, local emulation only), and the optional string variables `USER_CEILING_BYTES`, `BRIDGE_WAITING_PER_AUTHOR`, `BRIDGE_WAITING_TOTAL`, `BRIDGE_WAITING_MAX_AGE_MS`, `FRONT_DOOR_CALLERS` and `MIGRATION_OPERATOR_TOKEN`.
 
 What the hosted edition would hold for a bound user, once deployed, is one `UserDO` per binding ID holding that user's key-value data, blob references and a signed-object bridge store. The routes are in [The hosted Worker API](../reference/hosted-worker.md) and the design is in [The hosted edition](../concepts/hosted.md). Neither chapter changes the status above: scaffold, local only.
 

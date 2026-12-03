@@ -245,6 +245,192 @@ class ProcessRepoTests(unittest.TestCase):
         self.assertEqual(gh.calls, [])
 
 
+class CountingFakeGh(FakeGh):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.sub_calls = []
+
+    def open_sub_issue_count(self, repo, number):
+        self.sub_calls.append((repo, number))
+        return super().open_sub_issue_count(repo, number)
+
+
+class CheapestFirstTests(unittest.TestCase):
+    """#18151: the per-issue sub_issues gh call is skipped when the
+    close cannot fire anyway (non-policed actor, or a human close
+    inside the guard window) — decide_close returns no rules for
+    those closes regardless of the open sub-issue count."""
+
+    def test_human_close_skips_sub_issues_call(self):
+        gh = CountingFakeGh(
+            issues={REPO: [42]},
+            timelines={(REPO, 42): [close_event(HUMAN, "2026-11-14T10:00:00Z")]},
+            sub_issues={(REPO, 42): 5},
+        )
+        actions, _ = wd.process_repo(gh, REPO, None)
+        self.assertEqual(actions, [])
+        self.assertEqual(gh.sub_calls, [])
+
+    def test_bot_echo_after_human_close_skips_sub_issues_call(self):
+        gh = CountingFakeGh(
+            issues={REPO: [42]},
+            timelines={
+                (REPO, 42): [
+                    close_event(HUMAN, "2026-11-14T10:00:00Z"),
+                    close_event(BOT, "2026-11-14T10:01:00Z"),
+                ]
+            },
+            sub_issues={(REPO, 42): 5},
+        )
+        actions, _ = wd.process_repo(gh, REPO, None)
+        self.assertEqual(actions, [])
+        self.assertEqual(gh.sub_calls, [])
+
+    def test_policed_bot_close_still_fetches_sub_issues(self):
+        gh = CountingFakeGh(
+            issues={REPO: [9106]},
+            timelines={(REPO, 9106): [close_event(BOT, "2026-11-13T03:04:00Z")]},
+            sub_issues={(REPO, 9106): 6},
+        )
+        actions, _ = wd.process_repo(gh, REPO, None)
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(gh.sub_calls, [(REPO, 9106)])
+
+
+class GhTimeoutTests(unittest.TestCase):
+    """#18151: a wedged gh call must surface as a named timeout error,
+    never hang the run silently."""
+
+    def test_run_timeout_raises_named_error(self):
+        import subprocess as sp
+
+        real_run = sp.run
+
+        def hanging_run(*a, **kw):
+            raise sp.TimeoutExpired(cmd="gh", timeout=kw.get("timeout", 0))
+
+        sp.run = hanging_run
+        try:
+            with self.assertRaises(RuntimeError) as ctx:
+                wd.GhClient().run(["api", "repos/x/y"])
+        finally:
+            sp.run = real_run
+        self.assertIn("timed out", str(ctx.exception))
+
+
+class PerRepoStateSaveTests(unittest.TestCase):
+    """#18151: state is saved as each repo finishes, so a run that
+    dies on a later repo keeps the earlier repos' progress."""
+
+    def test_state_saved_before_later_repo_failure(self):
+        import tempfile
+
+        real_process_repo = wd.process_repo
+
+        def fake_process_repo(client, repo, watermark_iso, dry_run=False):
+            if repo == "developing-today-forks/opencode":
+                raise RuntimeError("boom")
+            return [], "2026-12-01T00:00:00Z"
+
+        wd.process_repo = fake_process_repo
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                state_path = str(Path(td) / "state.json")
+                with self.assertRaises(RuntimeError):
+                    wd.main(["--state", state_path])
+                saved = wd.load_state(state_path)
+        finally:
+            wd.process_repo = real_process_repo
+        self.assertEqual(saved.get("developing-today/code"), "2026-12-01T00:00:00Z")
+        self.assertNotIn("developing-today-forks/opencode", saved)
+
+
+class FlakyGh(FakeGh):
+    """FakeGh whose timeline read fails for the given issue numbers
+    (always, or only on the first attempt when fail_once is set)."""
+
+    def __init__(self, *a, fail_always=(), fail_once=(), closed_ats=None, **kw):
+        super().__init__(*a, **kw)
+        self._fail_always = set(fail_always)
+        self._fail_once = set(fail_once)
+        self._closed_ats = closed_ats or {}
+        self.timeline_calls = []
+
+    def recently_closed_issues(self, repo, since_iso):
+        return [
+            {"number": n, "closed_at": self._closed_ats.get(n)}
+            for n in self._issues.get(repo, [])
+        ]
+
+    def timeline(self, repo, number):
+        self.timeline_calls.append(number)
+        if number in self._fail_always:
+            raise RuntimeError("gh api repos/x timeline timed out after 30s")
+        if number in self._fail_once:
+            self._fail_once.discard(number)
+            raise RuntimeError("gh api repos/x timeline timed out after 30s")
+        return super().timeline(repo, number)
+
+
+class PerIssueFailureTests(unittest.TestCase):
+    """#18190 defect 1: one issue's timed-out gh call must not kill
+    the run — retry once, then log + skip that issue, keep going,
+    and never advance the watermark past the skipped close."""
+
+    def test_timeline_timeout_is_retried_once(self):
+        gh = FlakyGh(
+            issues={REPO: [9106]},
+            timelines={(REPO, 9106): [close_event(BOT, "2026-11-13T03:04:00Z")]},
+            sub_issues={(REPO, 9106): 6},
+            fail_once={9106},
+        )
+        actions, watermark = wd.process_repo(gh, REPO, None)
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(gh.timeline_calls, [9106, 9106])
+        self.assertEqual(watermark, "2026-11-13T03:04:00Z")
+
+    def test_persistent_timeout_skips_issue_and_caps_watermark(self):
+        gh = FlakyGh(
+            issues={REPO: [9106, 9200]},
+            timelines={
+                (REPO, 9106): [close_event(BOT, "2026-11-13T03:04:00Z")],
+                (REPO, 9200): [close_event(BOT, "2026-11-13T04:04:00Z")],
+            },
+            sub_issues={(REPO, 9106): 6, (REPO, 9200): 2},
+            fail_always={9106},
+            closed_ats={9106: "2026-11-13T03:04:00Z", 9200: "2026-11-13T04:04:00Z"},
+        )
+        actions, watermark = wd.process_repo(gh, REPO, None)
+        # The later, readable issue is still processed and reopened.
+        self.assertEqual([a["issue"] for a in actions], [9200])
+        # The skipped close was never examined, so the watermark must
+        # not advance past it (it stays at the incoming watermark).
+        self.assertIsNone(watermark)
+
+
+class RecentlyClosedPaginationTests(unittest.TestCase):
+    """#18190 defect 2: the recently-closed list must be read through
+    every page — page 1 alone is all stale-updated old closes on a
+    busy repo, which pinned the code watermark at 2026-11-25."""
+
+    def test_all_pages_are_read(self):
+        pages = []
+
+        class PagingGh(wd.GhClient):
+            def api(self, path):
+                pages.append(path)
+                params = urllib.parse.parse_qs(path.split("?", 1)[1])
+                if params["page"] == ["1"]:
+                    return [{"number": i} for i in range(100)]
+                return [{"number": 1000}, {"number": 1001}]
+
+        issues = PagingGh().recently_closed_issues(
+            "developing-today/code", "2026-11-25T10:25:59+00:00"
+        )
+        self.assertEqual(len(pages), 2)
+        self.assertEqual(len(issues), 102)
+
+
 class RecentlyClosedIssuesUrlTests(unittest.TestCase):
     def test_since_query_is_percent_encoded(self):
         """Regression (2026-11-25, #10105): the since timestamp's

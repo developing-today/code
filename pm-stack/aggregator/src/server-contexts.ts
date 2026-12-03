@@ -9,7 +9,7 @@ import { filtersFromQuery, ownerKey } from "./views.ts";
 import { createWatchdogGapSyncQueue, watchdogDeliveries } from "./activity.ts";
 import { loadFeed } from "./feed.ts";
 import { AA_PLAN_FACTS } from "./aa.ts";
-import { shouldFetchNeedsDrewCensus, type NeedsDrewCensus } from "./needs-drew.ts";
+import { shouldFetchNeedsUserCensus, type NeedsUserCensus } from "./needs-drew.ts";
 import {
   buildHealth,
   resolveBuildVersion,
@@ -31,6 +31,7 @@ import { buildBriefs } from "./brief.ts";
 import { RULING_CLASS_ID, type ConflictRuling } from "./conflict-rulings.ts";
 import { buildDigest, type Digest, type DigestKind } from "./digest.ts";
 import { registrySearchRefs, searchWork } from "./search-view.ts";
+import { createTtlCache, searchCacheKey, searchCacheTtlMs } from "./search-cache.ts";
 import type { Source } from "./source.ts";
 import { buildQueueView, queueInputsStale } from "./queue-view.ts";
 import { TodayCache, TODAY_CACHE_TTL_MS } from "./today-cache.ts";
@@ -234,7 +235,49 @@ export function withSearchTimings(response: Response, timings: SearchTimings): R
   return response;
 }
 
+// #14060 remaining slice: the search read is bounded by a short-TTL
+// projection cache (search-cache.ts). Within the TTL, a repeated query
+// — the dashboard page, its JSON twin, and refreshes repeat the same
+// query many times — returns the already-computed results instead of
+// re-reading every source and re-running the full scan. The TTL is the
+// freshness bound: PM_AGG_SEARCH_CACHE_TTL_MS (default 30 s, 0 = off).
+type SearchContextValue = {
+  results: ReturnType<typeof searchWork>;
+  items: Awaited<ReturnType<Source["items"]>>;
+  // #16785: the stage timings recorded while this value was computed ride
+  // the cache entry, so a hit can still expose every stage in the
+  // Server-Timing header instead of collapsing to a lone `cache` entry.
+  timings: SearchTimings;
+};
+const searchContextCache = createTtlCache<SearchContextValue>({
+  ttlMs: searchCacheTtlMs(process.env),
+});
+
 export async function searchContext(query: string) {
+  const started = performance.now();
+  let missTimings: SearchTimings | null = null;
+  const value = await searchContextCache.get(searchCacheKey(query), async () => {
+    const computed = await computeSearchContext(query);
+    missTimings = computed.timings;
+    // Snapshot the timings into the cache entry: callers mutate the live
+    // object they are handed (render/serialize/total), and those
+    // per-request stages must not leak into the stored entry.
+    return { results: computed.results, items: computed.items, timings: { ...computed.timings } };
+  });
+  // The hit fallback is a SearchTimings like the miss path's: typed
+  // as the bare literal, the returned timings would narrow to
+  // { cache: number } on this branch and the handlers' stage writes
+  // (render/serialize/total) would not typecheck (#16901).
+  const hitTimings: SearchTimings = { ...value.timings, cache: performance.now() - started };
+  return {
+    query,
+    results: value.results,
+    items: value.items,
+    timings: missTimings ?? hitTimings,
+  };
+}
+
+async function computeSearchContext(query: string) {
   const timings: SearchTimings = {};
   // #1212 slice 2: registry, DNS, services, and tier items join the
   // board/roadmap subjects. Each extra source fails soft (empty on
@@ -351,7 +394,7 @@ export async function loadAttentionContext(opts: { census?: boolean } = {}) {
   // the attention page render consumes it, so it opts in; the overview,
   // Today, /api/attention.json and /api/coverage.json must not inherit
   // that external dependency (Codex P2 on PR #3970).
-  const wantsCensus = shouldFetchNeedsDrewCensus(opts);
+  const wantsCensus = shouldFetchNeedsUserCensus(opts);
   const [feed, summary, coverage, census] = await Promise.all([
     source.attention().catch(() => []),
     source.orchestration().catch(() => null),
@@ -359,8 +402,8 @@ export async function loadAttentionContext(opts: { census?: boolean } = {}) {
     // A source without the census (or a failed sweep) yields null and
     // the view renders it as unavailable, never as an empty queue.
     wantsCensus
-      ? ((source.needsDrew?.() ?? Promise.resolve(null)).catch(() => null) as Promise<NeedsDrewCensus | null>)
-      : Promise.resolve<NeedsDrewCensus | null>(null),
+      ? ((source.needsDrew?.() ?? Promise.resolve(null)).catch(() => null) as Promise<NeedsUserCensus | null>)
+      : Promise.resolve<NeedsUserCensus | null>(null),
   ]);
   // Read the diagnosis AFTER orchestration() has run: the live source
   // recomputes it on every orchestration read (#1139).

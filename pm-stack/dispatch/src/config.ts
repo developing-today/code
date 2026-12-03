@@ -5,6 +5,7 @@
 // (~/.config/queue-broker/token) and is read at client construction.
 import { join } from "node:path";
 import { requireHome } from "./home.ts";
+import { parseModel, type ModelRef } from "./validate.ts";
 
 const s = (v: string | undefined, d: string | (() => string)): string =>
   v && v.trim() !== "" ? v.trim() : typeof d === "function" ? d() : d;
@@ -99,6 +100,14 @@ export interface Config {
   placementPolicyFile: string;
   /** Quota gatherer's latest quota-current.json snapshot. */
   quotaCurrentFile: string;
+  /** Steward hard-stop registry consumed by placement-record (#16612);
+   * empty means the source is not wired on this seat. */
+  placementHardStopsFile: string;
+  /** The dispatcher's default route (PM_DISPATCH_PLACEMENT_DEFAULT_MODEL,
+   * "provider/model"), resolved before the placement guard for launches
+   * whose request names no model (#16612). Null when unset: no-model
+   * launches then stay unrecorded, exactly as before this setting. */
+  placementDefaultModel: ModelRef | null;
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -174,5 +183,15 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       env.QUOTA_CURRENT_PATH,
       fromHome("QUOTA_CURRENT_PATH", ".local", "state", "pm-aggregator", "quota-current.json"),
     ),
+    placementHardStopsFile: s(env.PM_DISPATCH_PLACEMENT_HARD_STOPS, ""),
+    placementDefaultModel: (() => {
+      const raw = env.PM_DISPATCH_PLACEMENT_DEFAULT_MODEL?.trim();
+      if (!raw) return null;
+      try {
+        return parseModel(raw);
+      } catch {
+        throw new Error(`Invalid PM_DISPATCH_PLACEMENT_DEFAULT_MODEL "${raw}": expected "provider/model"`);
+      }
+    })(),
   };
 }

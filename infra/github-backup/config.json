@@ -95,6 +95,7 @@
     "name": "developing-today-backup",
     "owner": "dezren39",
     "permissions": {
+      "administration": "write",
       "actions": "write",
       "checks": "write",
       "contents": "write",

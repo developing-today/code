@@ -17,6 +17,22 @@
  *
  * The dashboard pages (dashboard/dashboard.ts, #12829) are served
  * first; any path they do not own falls through to the JSON API.
+ *
+ * Surface C (surface-c-api.ts, H4 #14262) is mounted ahead of the
+ * browser-session gate: its routes carry their own auth (the H3
+ * browser session for the minting routes, client credentials for
+ * the token exchange, the agent Bearer token for whoami), so the
+ * gate must not pre-empt them. The composition is supplied by the
+ * deployment, like BROWSER_OAUTH; until it is supplied the surface
+ * C routes answer a structured 503 — the production token signer
+ * is the #9077 long pole, and an unconfigured surface is an honest
+ * state, never a stub that pretends to mint.
+ *
+ * The browser issuance UI (agent-credentials-ui.ts, #18169) is
+ * mounted after the browser-session gate and before the tenant
+ * store check: it is a session page, not a tenant-DB surface, so
+ * it renders while the tenant store is unconfigured and its
+ * surface C calls fail honestly until SURFACE_C is supplied.
  */
 import { createDashboardHandler } from "./dashboard/dashboard.ts";
 import { createAsyncReadApiHandler } from "./read-api/async-api.ts";
@@ -25,8 +41,33 @@ import { libsqlHttpDb } from "./tenant-store/libsql-http.ts";
 import { BoardDO } from "./board-do.ts";
 import { completeBrowserLogin, startBrowserLogin, type BrowserOAuthDeps } from "./oauth-pkce.ts";
 import { authenticateBrowserSession, logoutBrowserSession } from "./session.ts";
+import { createSurfaceCHandler, type SurfaceCDeps } from "./surface-c-api.ts";
+import { createAgentCredentialsUiHandler } from "./agent-credentials-ui.ts";
+import type { AgentCredentialStore } from "./agent-credential-store.ts";
+import type { AgentFrontDoorDeps } from "./agent-front-door.ts";
+import type { AccessTokenClaims, AgentCredentialDeps } from "./agent-credentials.ts";
+import type { ResolvedPrincipal } from "./front-door.ts";
 
 export { BoardDO };
+
+/**
+ * Surface C composition (H4 #14262), supplied by the deployment:
+ * the central credential store, the H1 front-door deps for agent
+ * tokens, and the access-token signer (the #9077 provider seam —
+ * claims in, signed token out). The owner-session resolver is NOT
+ * part of the composition: the worker derives it from
+ * BROWSER_OAUTH's H3 session store, so minting always rides the
+ * same live-principal resolution as every other surface.
+ */
+export interface SurfaceCComposition {
+  store: AgentCredentialStore;
+  frontDoor: Omit<AgentFrontDoorDeps, "loadCredential">;
+  mintAccessToken: (claims: AccessTokenClaims) => Promise<string>;
+  auditLifecycle: AgentCredentialDeps["auditLifecycle"];
+  now?: SurfaceCDeps["now"];
+  generateJti?: SurfaceCDeps["generateJti"];
+  generateSecret?: SurfaceCDeps["generateSecret"];
+}
 
 export interface PmServiceEnv {
   VERSION?: string;
@@ -37,6 +78,14 @@ export interface PmServiceEnv {
   BOARD_DO?: DurableObjectNamespace;
   /** OAuth/session adapters are supplied by the deployment composition. */
   BROWSER_OAUTH?: BrowserOAuthDeps;
+  /** Surface C adapters are supplied by the deployment composition. */
+  SURFACE_C?: SurfaceCComposition;
+}
+
+const SURFACE_C_PATHS = new Set(["/api/agent-credentials", "/oauth/token", "/api/agent/whoami"]);
+
+function isSurfaceCPath(path: string): boolean {
+  return SURFACE_C_PATHS.has(path) || path.startsWith("/api/agent-credentials/");
 }
 
 const json = (body: unknown, status = 200): Response =>
@@ -71,6 +120,32 @@ export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Pro
       headers: { location: "/login", "set-cookie": cookie, "cache-control": "no-store" },
     });
   }
+  if (isSurfaceCPath(path)) {
+    if (!env.SURFACE_C) return json({ error: "surface C is not configured" }, 503);
+    const composition = env.SURFACE_C;
+    // H4's injected owner-session resolver, wired to the H3 core:
+    // the browser session cookie, re-resolved against live roles on
+    // every mint/revoke, exactly as the session gate below does.
+    const resolveOwnerSession = async (request: Request): Promise<ResolvedPrincipal | null> => {
+      if (!env.BROWSER_OAUTH) return null;
+      const auth = await authenticateBrowserSession(request, {
+        store: env.BROWSER_OAUTH.sessions,
+        resolveLivePrincipal: env.BROWSER_OAUTH.resolveLivePrincipal,
+        now: env.BROWSER_OAUTH.now,
+      });
+      return auth.ok ? auth.principal : null;
+    };
+    return createSurfaceCHandler({
+      store: composition.store,
+      resolveOwnerSession,
+      frontDoor: composition.frontDoor,
+      mintAccessToken: composition.mintAccessToken,
+      auditLifecycle: composition.auditLifecycle,
+      now: composition.now,
+      generateJti: composition.generateJti,
+      generateSecret: composition.generateSecret,
+    })(req);
+  }
   if (env.BROWSER_OAUTH && path !== "/login" && path !== "/oauth/callback") {
     const auth = await authenticateBrowserSession(req, {
       store: env.BROWSER_OAUTH.sessions,
@@ -82,6 +157,8 @@ export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Pro
     // by wrapping the final response at the end of this function.
     req = new Request(req, { headers: new Headers(req.headers) });
   }
+  const uiPage = createAgentCredentialsUiHandler()(req);
+  if (uiPage) return uiPage;
   const boardMatch = /^\/api\/boards\/([^/]+)\/subscribe$/.exec(path);
   if (boardMatch && req.method === "GET") {
     if (!env.BOARD_DO) return json({ error: "BoardDO is not configured" }, 503);

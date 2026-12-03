@@ -341,6 +341,15 @@ fn test_cli_parse_serve() {
                 world_native,
                 allow_node,
                 open_writes,
+                apps_dir,
+                html_port,
+                gopher_port,
+                gemini_port,
+                telnet_port,
+                telnet_bind,
+                telnet_allow_encrypted_overlay,
+                telnet_line_mode,
+                telnet_app,
                 ..
             } = args;
             assert!(!ephemeral);
@@ -375,6 +384,56 @@ fn test_cli_parse_serve() {
             assert!(!world_native);
             assert_eq!(allow_node, [] as [String; 0]);
             assert!(!open_writes);
+            assert!(apps_dir.is_none());
+            assert!(html_port.is_none());
+            assert!(gopher_port.is_none());
+            assert!(gemini_port.is_none());
+            assert!(telnet_port.is_none());
+            assert!(telnet_bind.is_none());
+            assert!(!telnet_allow_encrypted_overlay);
+            assert!(!telnet_line_mode);
+            assert!(telnet_app.is_none());
+        }
+        _ => panic!("Expected Serve command"),
+    }
+}
+
+#[test]
+fn test_cli_parse_serve_protocol_listener_flags() {
+    let cli = Cli::parse_from([
+        "id",
+        "serve",
+        "--apps-dir",
+        "/tmp/custom-apps",
+        "--html-port",
+        "8081",
+        "--gopher-port",
+        "7070",
+        "--gemini-port",
+        "1965",
+        "--telnet-port",
+        "2323",
+        "--telnet-bind",
+        "127.0.0.1",
+        "--telnet-allow-encrypted-overlay",
+        "--telnet-line-mode",
+        "--telnet-app",
+        "tic-tac-toe",
+    ]);
+    match cli.command {
+        Some(Command::Serve(args)) => {
+            assert_eq!(args.apps_dir, Some(PathBuf::from("/tmp/custom-apps")));
+            assert_eq!(args.html_port, Some(8081));
+            assert_eq!(args.gopher_port, Some(7070));
+            assert_eq!(args.gemini_port, Some(1965));
+            assert_eq!(args.telnet_port, Some(2323));
+            assert_eq!(
+                args.telnet_bind,
+                Some("127.0.0.1".parse::<std::net::IpAddr>().unwrap())
+            );
+            assert!(args.telnet_allow_encrypted_overlay);
+            assert!(args.telnet_line_mode);
+            assert_eq!(args.telnet_app.as_deref(), Some("tic-tac-toe"));
         }
         _ => panic!("Expected Serve command"),
     }
@@ -2309,6 +2368,37 @@ fn test_cli_parse_gallery_dir_and_publish() {
 }
 
 #[test]
+fn test_cli_parse_serve_registry_lists() {
+    match Cli::parse_from([
+        "id",
+        "serve",
+        "--web",
+        "--registry-list",
+        "/lists",
+        "--registry-list",
+        "/more.registry",
+        "--registry-key",
+        "ab",
+    ])
+    .command
+    {
+        Some(Command::Serve(args)) => {
+            assert_eq!(args.registry_lists.len(), 2);
+            assert_eq!(args.registry_keys, ["ab"]);
+        }
+        _ => panic!("Expected Serve command"),
+    }
+    assert!(
+        Cli::try_parse_from(["id", "serve", "--registry-list", "/lists"]).is_err(),
+        "the registry endpoint is a web surface"
+    );
+    assert!(
+        Cli::try_parse_from(["id", "serve", "--web", "--registry-key", "ab"]).is_err(),
+        "a registry key needs a list to filter"
+    );
+}
+
+#[test]
 fn test_cli_parse_world_boot_window() {
     let cli = Cli::parse_from([
         "id",
@@ -3501,6 +3591,72 @@ fn test_cli_parse_gallery_admin() {
 }
 
 #[test]
+fn test_cli_parse_registry_commands() {
+    match Cli::parse_from([
+        "id",
+        "registry",
+        "--list",
+        "/lists",
+        "--list",
+        "/more.registry",
+        "--registry-key",
+        "ab",
+        "search",
+        "harbor",
+        "--tag",
+        "sailing",
+        "--occupancy",
+        "near-full",
+        "--json",
+    ])
+    .command
+    {
+        Some(Command::Registry(RegistryArgs {
+            lists,
+            registry_keys,
+            json,
+            command: RegistryCommand::Search { q, tag, occupancy },
+        })) => {
+            assert_eq!(lists.len(), 2);
+            assert_eq!(registry_keys, ["ab"]);
+            assert!(json);
+            assert_eq!(q, "harbor");
+            assert_eq!(tag.as_deref(), Some("sailing"));
+            assert_eq!(occupancy, Some(id_sync::announcement::Occupancy::NearFull));
+        }
+        _ => panic!("Expected registry search"),
+    }
+    match Cli::parse_from(["id", "registry", "--list", "/l", "browse"]).command {
+        Some(Command::Registry(RegistryArgs {
+            command: RegistryCommand::Browse { occupancy: None },
+            json: false,
+            ..
+        })) => {}
+        _ => panic!("Expected registry browse"),
+    }
+    match Cli::parse_from(["id", "registry", "--list", "/l", "detail", "1a2b"]).command {
+        Some(Command::Registry(RegistryArgs {
+            command: RegistryCommand::Detail { world },
+            ..
+        })) => assert_eq!(world, "1a2b"),
+        _ => panic!("Expected registry detail"),
+    }
+    assert!(Cli::try_parse_from(["id", "registry", "browse"]).is_err());
+    assert!(
+        Cli::try_parse_from([
+            "id",
+            "registry",
+            "--list",
+            "/l",
+            "browse",
+            "--occupancy",
+            "busy"
+        ])
+        .is_err()
+    );
+}
+
+#[test]
 fn test_cli_parse_keyset_commands() {
     let show = Cli::parse_from(["id", "keyset", "show", "--client"]);
     assert!(matches!(
@@ -3624,6 +3780,46 @@ fn test_cli_parse_host_pin_and_wake_mode() {
         _ => panic!("Expected host wake-mode"),
     }
     assert!(Cli::try_parse_from(["id", "host", "wake-mode", "/data", "w", "never"]).is_err());
+    let cli = Cli::parse_from(["id", "host", "disk-limit", "/data", "w", "off"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::DiskLimit { world, limit, .. })) => {
+            assert_eq!(world, "w");
+            assert_eq!(limit, "off");
+        }
+        _ => panic!("Expected host disk-limit"),
+    }
+    let cli = Cli::parse_from(["id", "host", "propose-archive", "/data", "1000"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::ProposeArchive {
+            asleep_bytes, json, ..
+        })) => {
+            assert_eq!(asleep_bytes, 1000);
+            assert!(!json);
+        }
+        _ => panic!("Expected host propose-archive"),
+    }
+}
+
+#[test]
+fn test_cli_parse_host_adopt() {
+    let cli = Cli::parse_from(["id", "host", "adopt", "/data", "arrived"]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Adopt { world, actor, .. })) => {
+            assert_eq!(world, "arrived");
+            assert_eq!(actor, "operator");
+        }
+        _ => panic!("Expected host adopt"),
+    }
+    let cli = Cli::parse_from([
+        "id", "host", "adopt", "/data", "arrived", "--actor", "alice", "--json",
+    ]);
+    match cli.command {
+        Some(Command::Host(HostCommand::Adopt { actor, json, .. })) => {
+            assert_eq!(actor, "alice");
+            assert!(json);
+        }
+        _ => panic!("Expected host adopt"),
+    }
 }
 
 #[test]

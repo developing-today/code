@@ -3,7 +3,7 @@
 The queue is the fleet's shared work queue: one queue of _tasks_ (units of
 repo work), served by the queue broker over a dedicated Turso store, with a
 GitHub-issue-comment fallback queue behind it. The client surface is
-`fleet queue` (argv0 alias `repo-queue`) with 40 verbs. The count is one per
+`fleet queue` (argv0 alias `repo-queue`) with 45 verbs. The count is one per
 dispatch arm of `run()` in the client, which is also the command list
 `fleet help queue` prints from the registry: `history` (an alias of
 `timeline`) counts as its own verb, and `dispatch`, `session` and
@@ -21,24 +21,24 @@ fields live outside the payload: `title`, `body`, `dedupe_key`, `priority`,
 `not_before`, `max_attempts`. The payload (`schema` const `"repo-task/v1"`)
 carries:
 
-| Field                     | Shape                                                    | Notes                                                                                                                                                                                                                                         |
-| ------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`                    | enum                                                     | The validator accepts six: `pr_shepherd`, `triage`, `small_fix`, `ci_investigation`, plus `second_pass` and `feature_slice`. (The schema file lists only the first four; the validator is the wider, operative list — source behaviour wins.) |
-| `repo`                    | enum                                                     | The validator's allowlist has nine repos, including the legacy `dezren39/nix` name kept valid for in-flight dedupe keys. (The schema lists eight.)                                                                                            |
-| `implementation_repo`     | `owner/name`, optional                                   | The repo receiving the implementation when it differs from the issue repo. Required when `risk.flags` contains `cross-repo-change`.                                                                                                           |
-| `problem`                 | string, non-empty                                        |                                                                                                                                                                                                                                               |
-| `evidence`                | string array, at least 1                                 |                                                                                                                                                                                                                                               |
-| `acceptance`              | string array, at least 1                                 |                                                                                                                                                                                                                                               |
-| `scope`                   | `{include, exclude}`, both required, `exclude` non-empty |                                                                                                                                                                                                                                               |
-| `tests`                   | string array, at least 1                                 |                                                                                                                                                                                                                                               |
-| `risk`                    | `{level: low\|medium\|high, flags: string[]}`            |                                                                                                                                                                                                                                               |
-| `priority_reason`         | string, non-empty                                        |                                                                                                                                                                                                                                               |
-| `timebox_minutes`         | integer 1..=240                                          | Design values are 20 (triage) and 45 (standard); other values warn.                                                                                                                                                                           |
-| `max_attempts`            | integer 1..=1000                                         | Design default 1000 for every kind.                                                                                                                                                                                                           |
-| `context_refs`            | string array                                             |                                                                                                                                                                                                                                               |
-| `dedupe`                  | `{checked_at, basis}`, both non-empty                    | The producer's dedupe attestation.                                                                                                                                                                                                            |
-| `required_budget_minutes` | integer ≥ 1, optional                                    | The minimum uninterrupted budget a claimer must declare; absent means no requirement.                                                                                                                                                         |
-| identity                  | one of `issue`, `prs`, `set`, `source`                   | At least one is required: an issue `{number ≥ 1, url?, title?, state_checked_at?}`, a non-empty PR list, a PR-set, or a pre-filing triage source `{pr, finding}`.                                                                             |
+| Field                     | Shape                                                    | Notes                                                                                                                                                                                                                                        |
+| ------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`                    | enum                                                     | The validator accepts seven: `pr_shepherd`, `triage`, `small_fix`, `ci_investigation`, plus `second_pass`, `feature_slice`, and `prompt`. (The schema file lists the same seven; parity is held by the `schema_enums_match_validator` test.) |
+| `repo`                    | enum                                                     | The validator's allowlist has nine repos, including the legacy `dezren39/nix` name kept valid for in-flight dedupe keys. (The schema lists the same nine.)                                                                                   |
+| `implementation_repo`     | `owner/name`, optional                                   | The repo receiving the implementation when it differs from the issue repo. Required when `risk.flags` contains `cross-repo-change`.                                                                                                          |
+| `problem`                 | string, non-empty                                        |                                                                                                                                                                                                                                              |
+| `evidence`                | string array, at least 1                                 |                                                                                                                                                                                                                                              |
+| `acceptance`              | string array, at least 1                                 |                                                                                                                                                                                                                                              |
+| `scope`                   | `{include, exclude}`, both required, `exclude` non-empty |                                                                                                                                                                                                                                              |
+| `tests`                   | string array, at least 1                                 |                                                                                                                                                                                                                                              |
+| `risk`                    | `{level: low\|medium\|high, flags: string[]}`            |                                                                                                                                                                                                                                              |
+| `priority_reason`         | string, non-empty                                        |                                                                                                                                                                                                                                              |
+| `timebox_minutes`         | integer 1..=240                                          | Design values are 20 (triage) and 45 (standard); other values warn.                                                                                                                                                                          |
+| `max_attempts`            | integer 1..=1000                                         | Design default 1000 for every kind.                                                                                                                                                                                                          |
+| `context_refs`            | string array                                             |                                                                                                                                                                                                                                              |
+| `dedupe`                  | `{checked_at, basis}`, both non-empty                    | The producer's dedupe attestation.                                                                                                                                                                                                           |
+| `required_budget_minutes` | integer ≥ 1, optional                                    | The minimum uninterrupted budget a claimer must declare; absent means no requirement.                                                                                                                                                        |
+| identity                  | one of `issue`, `prs`, `set`, `source`                   | At least one is required: an issue `{number ≥ 1, url?, title?, state_checked_at?}`, a non-empty PR list, a PR-set, or a pre-filing triage source `{pr, finding}`.                                                                            |
 
 Envelope rules: `priority` must be on the design scale
 **[10, 20, 30, 40, 50, 70, 90]** (lower is sooner); payload size has a hard
@@ -66,6 +66,45 @@ ends in `-shadow` additionally requires `--shadow-intent`. Most other verbs
 default `--queue` to `repo-health-code-shadow` via the same environment
 variable, but `claim` and `list` are _unscoped_ when neither flag nor env is
 present: the broker works across the one fleet queue.
+
+## Priority: urgency, importance, and pressure
+
+A task's stored `priority` is its **intrinsic urgency** — how soon
+it must move — under the versioned profile `fleet.queue` v1. The
+profile has nine steps (lower = sooner): 10 critical, 15 expedite,
+20 high, 25 next-up, 30, 40 normal (the default), 50, 70 low, 90.
+The named steps are the GitHub bands projected by name — `priority/critical`
+→ 10, `expedite` → 15, `priority/high` → 20, `next-up` → 25,
+`priority/normal` → 40, `priority/low` → 70 — and the two ratified
+bands (15, 25, #7030) are stored exactly, never snapped to the
+packet scale. A NULL priority means explicitly untriaged and sorts
+last; no read path may substitute a default for it.
+
+Priority is not one number, and the other two axes are not stored
+in the task row:
+
+- **Importance** — impact or value, a separate axis. In the queue
+  contract it is a nullable, non-numeric assessment (level, source,
+  evidence); it is never derived from urgency.
+- **Effective pressure** — derived from intrinsic urgency plus
+  hard-dependency position, verified deadlines, and temporary
+  opportunity boosts. A hard blocker inherits pressure from its
+  dependents, discounted by its effort and their actionability,
+  and inheritance alone never manufactures critical or expedite.
+  Pressure is computed against a pinned snapshot and explained; it
+  never rewrites the stored urgency.
+
+The full model — band definitions, the pressure rule and its caps,
+who may set what (including Drew's protected expedite set), and
+the honest implementation status — is
+[`doc/agents/priority-model.md`](https://github.com/developing-today/code/blob/main/doc/agents/priority-model.md)
+in this repository; the design of record is #9199 / #9200. As of
+2026-11-29 the profile, comparator, protected-write gate, and
+aging/boost evaluation exist as a pure contract module
+(`crates/fleet-queue/src/work/priority.rs`) that the broker's live
+claim path does not yet call, and dependency pressure (PRI-04,
+#9480) is not implemented — the claim pick below is the live
+behaviour.
 
 ## States and transitions
 
@@ -121,12 +160,50 @@ omitting it leaves such tasks unclaimed. No claimable task is
 `{"task": null}`, exit **5**, with counts (`queued`, `at_cap_queued`,
 `queued_not_yet_due`, `parked_due`) explaining why.
 
+A claim may instead name several tasks at once: `--tasks <id,id,...>`
+(#9178 §3) claims each named task for the claiming session in one
+operation and reports a per-task outcome — `claimed`,
+`already-owned-by-this-session`, `skipped-claimed`, `not-found`, or
+`failed` with a reason. Tasks claimed by another worker are skipped
+with their claims unchanged; `--take-over` transfers a named
+live-claimed task directly from its recorded holder session, with
+both sides of the transfer on the claimed event. Repeating
+`--task <id>` names the same batch. The named form
+never picks: it combines with neither a single `--task`, `--count`,
+`--from-session`, `--manual-override`, `--handoff`, nor `--bind`.
+
+A by-ID claim of a parked task may carry `--manual-override <reason>`
+(#9178 §2): it claims an under-cap or attempt-capped parked task without
+consuming an attempt, and records the override — claimant, session, time,
+reason, prior status, prior `not_before`/park state, and prior attempt
+count — on the task's `result.manual_override` and the `claimed` event.
+The attempt history is preserved, never reset. The recorded override is
+visible to supervision, so a worker booting under the claim is not
+re-parked for the same unchanged condition; a materially new condition
+may still park it, with that condition recorded. Repeating the claim
+while the same worker/session owns the task is idempotent.
+
 An enqueue may set the task's top-level `manual_only` flag. It defaults to
 false and is persisted on the task row with the enqueue audit event. Automatic
 default and handoff picks always skip flagged tasks, regardless of priority or
 queue depth; an explicit by-ID claim can still take one. The task remains in
 listings with a `(manual-only)` status marker, distinct from parked or blocked
 work. Changes to this flag must be audit logged.
+
+A task may carry a `resume_session_id` hint (#9178 §1), set at enqueue or
+later with `resume-update`. The hint asks the launcher to continue that
+OpenCode session instead of starting a fresh one; it never overrides task
+ownership. A claim of a hinted task records `resume_requested_session_id`,
+`resume_actual_session_id`, and `resume_fallback` on the `claimed` event,
+so a substitution is never silent: when the named session no longer
+exists on the target server, the claimer starts a fresh session in the
+task's worktree and records `resume_fallback=missing_session`; when it
+exists in a different worktree, the claimer records
+`resume_fallback=worktree_mismatch` rather than executing in the wrong
+tree; a session busy under another active task is not stolen — the claim
+follows the normal skip or explicit take-over rules. A task without a
+hint claims exactly as before, with none of the resume keys on its
+events.
 
 ## Leases and heartbeat
 
@@ -347,6 +424,65 @@ verified pre-rebase tip), open PR, merge, mark landed, post the outcome note
 codes: 0 landed or idle, **4** a conflict was recorded `conflicted` and
 routed to its authoring lane, **3** any other step failure (the intent is
 left `replaying` and a later `replay` resumes it).
+
+## Journal checkpoints and handoffs
+
+Alongside the task-row model above, the queue crate carries a pure
+reference model for session resumption: the journal checkpoint and the
+handoff snapshot, in `crates/fleet-queue/src/work/journal.rs` (JRN-03
+of #9465, PR #14346; design §3.4 of the #9208
+typed-dependencies / notes / journal field-authority component). The
+module is a pure model — no I/O, no storage, no queue — and it is
+not the `checkpoint` verb: the verb records progress and a stage on a
+task row, while a journal checkpoint is the durable snapshot a later
+session resumes a work item from. It is not a transcript and not a
+completion claim.
+
+A checkpoint (wire schema `fleet.journal-checkpoint/v1`) carries the
+work reference and the per-work journal stream sequence it was taken
+at, the objective, the steps done and still outstanding, the important
+paths, the branch and head commit it was taken at, the test state at
+that moment, the hard blocker edges in force, the per-source activity
+cursor refs and the hydration ref it was hydrated from, and one
+suggested next action. Both halves of the commit identity are
+required — a snapshot that cannot name its commit cannot be resumed
+or audited. The test state's passed / pending / failed buckets are
+disjoint by validation: a test recorded in two buckets is a typed
+rejection, so a pending test is never shown passed. Cursor refs
+(#9207), hydration generations (#9207) and blocker-edge targets are
+carried as opaque typed references; their formats stay with their
+owners, and the lifecycle command that writes checkpoints is #9206's,
+not this module's.
+
+Checkpoints are private by construction: visibility is always
+`private`, validated rather than assumed, and a payload presenting any
+other visibility is rejected, never silently projected. Important
+paths are screened the same way — a path naming a secret-bearing
+location is a typed rejection. Every rejection is a typed
+`CheckpointError` (`invalid_schema`, `unsupported_version`,
+`non_private_visibility`, `secret_path`, `missing_commit_identity`,
+`conflicting_test_state`) that mutates nothing. Checkpoints are
+append-only: editing one produces a new checkpoint whose `supersedes`
+names the original, which stays addressable and unchanged.
+
+Freshness is explicit. A checkpoint is current only when nothing has
+superseded it and the journal stream has not moved past the sequence
+it was taken at; every other case projects as stale, carrying the
+checkpoint sequence, the current sequence and the superseding
+checkpoint, when one exists. The resume projection a new session
+starts from carries that freshness on its face, so a stale checkpoint
+never projects as current.
+
+A handoff (wire schema `fleet.journal-handoff/v1`) records an
+ownership transfer only: the work reference, the checkpoint the new
+owner resumes from, the previous and new owners, and the lease
+transfer result — released, takeover confirmed, or pending (neither
+release nor takeover confirmed). It deliberately has no completion
+field, and projecting it over a workflow state returns that state
+unchanged: a handoff never implies completion. This is a different
+record from the broker's handoff sink that `claim --handoff` picks
+from: the sink routes a task, the handoff reference attests a
+transfer.
 
 ## The Turso store
 

@@ -44,6 +44,7 @@ const OP_RECORDS: u8 = 4;
 const OP_WANTS: u8 = 5;
 const OP_SNAPSHOT: u8 = 6;
 const OP_RESTORE: u8 = 7;
+const OP_LAYOUT: u8 = 8;
 
 /// Whether `bytes` is a native module (a statically linked ELF) rather than
 /// a Wasm module.
@@ -288,6 +289,21 @@ impl crate::world::WorldProgram for NativeProgram {
         let bytes = self.call(OP_VIEW, Vec::new())?;
         Ok(Some(
             String::from_utf8(bytes).context("native view must be UTF-8")?,
+        ))
+    }
+
+    fn layout(
+        &mut self,
+        _viewer: &crate::world::Participant,
+        width: u16,
+        height: u16,
+    ) -> Result<Option<String>> {
+        let mut payload = Vec::with_capacity(16);
+        payload.extend_from_slice(&u64::from(width).to_be_bytes());
+        payload.extend_from_slice(&u64::from(height).to_be_bytes());
+        let bytes = self.call(OP_LAYOUT, payload)?;
+        Ok(Some(
+            String::from_utf8(bytes).context("native layout must be UTF-8")?,
         ))
     }
 
@@ -991,5 +1007,245 @@ int main() {
                 .recv_timeout(Duration::from_secs(2))
                 .map_err(|error| format!("timeout: {error}"))?
         }
+    }
+
+    /// Spawns `path` for `OP_LAYOUT` wire-protocol tests: uses the full hardened
+    /// `NativeProgram::new` when the host kernel supports Landlock, and falls
+    /// back in unit tests to unhardened pipes over the exact same `drive_worker`
+    /// loop when the test kernel lacks Landlock (leaving production `harden()`
+    /// completely unchanged and fail-closed).
+    #[cfg(target_os = "linux")]
+    fn spawn_program_for_layout_test(
+        path: &Path,
+        seed: u64,
+        limits: NativeLimits,
+    ) -> Result<NativeProgram> {
+        // SAFETY: querying the Landlock ABI version with a null attr pointer
+        // and size 0 performs no memory access and cannot fail unsafely.
+        #[allow(unsafe_code)]
+        let has_landlock = unsafe {
+            libc::syscall(
+                libc::SYS_landlock_create_ruleset,
+                std::ptr::null::<libc::c_void>(),
+                0_usize,
+                1_u64,
+            ) >= 1
+        };
+        if has_landlock {
+            return NativeProgram::new(path, seed, limits, None);
+        }
+        let mut child = Command::new(path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .with_context(|| format!("spawn test worker {}", path.display()))?;
+        let stdin = child.stdin.take().context("test worker stdin")?;
+        let stdout = child.stdout.take().context("test worker stdout")?;
+        let (sender, requests) = mpsc::channel::<Request>();
+        let (reply_sender, replies) = mpsc::channel::<Result<Vec<u8>, String>>();
+        std::thread::spawn(move || {
+            drive_worker(stdin, stdout, &requests, &reply_sender);
+        });
+        let worker = Worker {
+            sender,
+            replies,
+            child,
+        };
+        worker
+            .call(OP_INIT, seed.to_be_bytes().to_vec(), &limits)
+            .context("test worker init failed")?;
+        Ok(NativeProgram {
+            worker: Some(worker),
+            limits,
+            dead: None,
+        })
+    }
+
+    /// Drives `WorldProgram::layout` across the real `NativeProgram` +
+    /// `drive_worker` pipe protocol against a minimal static worker verifying
+    /// `OP_LAYOUT = 8` and its 16-byte big-endian `(width: u64, height: u64)` framing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_layout_sends_op_layout_with_be_dimensions() {
+        let Some(zig) = which_zig() else {
+            eprintln!("skipping: no zig toolchain");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("layout_probe.c");
+        std::fs::write(
+            &source,
+            r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
+
+static int read_exact(unsigned char *buf, size_t n) {
+    size_t done = 0;
+    while (done < n) {
+        ssize_t r = read(0, buf + done, n - done);
+        if (r <= 0) return 0;
+        done += (size_t)r;
+    }
+    return 1;
+}
+
+static int write_all(const unsigned char *buf, size_t n) {
+    size_t done = 0;
+    while (done < n) {
+        ssize_t w = write(1, buf + done, n - done);
+        if (w <= 0) return 0;
+        done += (size_t)w;
+    }
+    return 1;
+}
+
+static uint64_t read_be64(const unsigned char *p) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++) v = (v << 8) | p[i];
+    return v;
+}
+
+static int send_reply(unsigned char ok, const unsigned char *data, size_t len) {
+    unsigned char hdr[5];
+    uint32_t total = (uint32_t)(1 + len);
+    hdr[0] = (unsigned char)((total >> 24) & 0xFF);
+    hdr[1] = (unsigned char)((total >> 16) & 0xFF);
+    hdr[2] = (unsigned char)((total >> 8) & 0xFF);
+    hdr[3] = (unsigned char)(total & 0xFF);
+    hdr[4] = ok;
+    if (!write_all(hdr, 5)) return 0;
+    return len == 0 ? 1 : write_all(data, len);
+}
+
+int main(void) {
+    unsigned char len_buf[4];
+    unsigned char body[256];
+    while (read_exact(len_buf, 4)) {
+        uint32_t total = ((uint32_t)len_buf[0] << 24) | ((uint32_t)len_buf[1] << 16)
+                       | ((uint32_t)len_buf[2] << 8)  | (uint32_t)len_buf[3];
+        if (total == 0 || total > sizeof(body)) {
+            (void)send_reply(0, NULL, 0);
+            return 1;
+        }
+        if (!read_exact(body, total)) return 0;
+        unsigned char op = body[0];
+        size_t payload_len = total - 1;
+        if (op == 1 && payload_len == 8) {
+            if (!send_reply(1, NULL, 0)) return 1;
+        } else if (op == 8 && payload_len == 16) {
+            uint64_t w = read_be64(body + 1);
+            uint64_t h = read_be64(body + 9);
+            char out[64];
+            int n = snprintf(out, sizeof(out), "layout=%llux%llu",
+                             (unsigned long long)w, (unsigned long long)h);
+            if (n < 0 || !send_reply(1, (const unsigned char *)out, (size_t)n)) return 1;
+        } else {
+            (void)send_reply(0, NULL, 0);
+            return 1;
+        }
+    }
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let bin = dir.path().join("layout_probe");
+        let status = Command::new(&zig)
+            .args([
+                "cc",
+                "-target",
+                "x86_64-linux-musl",
+                "-static",
+                source.to_str().unwrap(),
+                "-o",
+                bin.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success(), "zig cc failed to build layout_probe");
+
+        let mut program =
+            spawn_program_for_layout_test(&bin, 42, NativeLimits::default()).unwrap();
+        let viewer = crate::world::Participant {
+            id: 1,
+            display_name: "ann".to_owned(),
+        };
+        assert_eq!(
+            crate::world::WorldProgram::layout(&mut program, &viewer, 40, 10)
+                .unwrap()
+                .unwrap(),
+            "layout=40x10"
+        );
+        assert_eq!(
+            crate::world::WorldProgram::layout(&mut program, &viewer, 20, 5)
+                .unwrap()
+                .unwrap(),
+            "layout=20x5"
+        );
+    }
+
+    /// End-to-end check when `roc` and `examples/roc-world/targets/x64musl/libhost.a`
+    /// are available: compiles `examples/roc-counter/main.roc` natively and verifies
+    /// `OP_LAYOUT` reflows between width 40 (`"width":30`) and width 20 (`"width":20`).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn roc_counter_native_worker_reflows_on_op_layout() {
+        let host_lib = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/roc-world/targets/x64musl/libhost.a"
+        ));
+        let counter_src = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/roc-counter/main.roc"
+        ));
+        let has_roc = Command::new("roc")
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success());
+        if !host_lib.is_file() || !counter_src.is_file() || !has_roc {
+            eprintln!("skipping: roc or targets/x64musl/libhost.a not staged");
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("counter-layout-native");
+        let output_arg = format!("--output={}", bin.display());
+        let status = Command::new("roc")
+            .args([
+                "build",
+                counter_src.to_str().unwrap(),
+                "--target=x64musl",
+                &output_arg,
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success(), "roc build --target=x64musl failed");
+
+        let mut program =
+            spawn_program_for_layout_test(&bin, 7, NativeLimits::default()).unwrap();
+        let viewer = crate::world::Participant {
+            id: 1,
+            display_name: "ann".to_owned(),
+        };
+        let wide = crate::world::WorldProgram::layout(&mut program, &viewer, 40, 10)
+            .unwrap()
+            .unwrap();
+        let narrow = crate::world::WorldProgram::layout(&mut program, &viewer, 20, 10)
+            .unwrap()
+            .unwrap();
+        assert!(wide.contains(r#""width":30"#), "wide layout: {wide}");
+        assert!(narrow.contains(r#""width":20"#), "narrow layout: {narrow}");
+        assert!(wide.contains("count=0"), "wide layout count: {wide}");
+
+        // Also verify OP_VIEW works after the native_worker.zig 1-arg fix.
+        let default_screen = crate::world::WorldProgram::view(&mut program, &viewer)
+            .unwrap()
+            .unwrap();
+        assert!(
+            default_screen.contains(r#""width":20"#),
+            "view: {default_screen}"
+        );
     }
 }

@@ -26,18 +26,25 @@ import { sendPush, type PushOutcome, type PushTarget } from "./push.ts";
 import { getD1StoreClient } from "./d1-stores.ts";
 import { getTursoStoreClient } from "./turso-stores.ts";
 import {
+  canonicalClass,
   DEFAULT_DELIVERY,
   ensurePushRegistry,
   isPushClient,
+  LEGACY_CLASS_ALIASES,
   MAX_DEVICE_ID_LENGTH,
   MAX_LABEL_LENGTH,
   ItemStageStore,
   mergeDelivery,
+  normalizeClassMap,
   nowIso,
   readDelivery,
+  UnifiedSendStore,
   type DeliveryPrefs,
   type PushClient,
   type PushTransport,
+  type UnifiedSendInput,
+  type UnifiedSendOutcome,
+  type UnifiedSendRow,
 } from "./push-registry.ts";
 import { sqlInt, sqlJson, sqlStr, type SqlClient } from "./sql-client.ts";
 import {
@@ -52,7 +59,8 @@ import {
 } from "./notifications.ts";
 import { JsonlNotificationHistory, type NotificationHistoryStore } from "./notification-history.ts";
 import { postCostAnomalyTick, type CostEvidence } from "./cost-anomaly.ts";
-import { getNeedsDrew } from "./needs-drew.ts";
+import { runPushSentinelTick } from "./push-sentinel.ts";
+import { getNeedsUser } from "./needs-drew.ts";
 import { getDecisionSet } from "./decisions.ts";
 import { hostedDecisionPageUrl } from "./decision-links.ts";
 import {
@@ -206,27 +214,9 @@ export const MAX_CLASS_KEYS = 16;
  * ("quota-wall"); anything longer is not a class this build knows. */
 export const MAX_CLASS_KEY_LENGTH = 64;
 
-/** Class ids renamed by a ruling, old id → class of record. #14084
- * (Drew, 2026-11-24, comment 7124146989): the answerable class is
- * `needs-user`, not `needs-drew`. A stored map or a caller that still
- * says `needs-drew` means `needs-user`; the old key is never stored
- * again and never reaches the engine. */
-export const LEGACY_CLASS_ALIASES: Readonly<Record<string, string>> = { "needs-drew": "needs-user" };
-
-export const canonicalClass = (cls: string): string =>
-  Object.hasOwn(LEGACY_CLASS_ALIASES, cls) ? LEGACY_CLASS_ALIASES[cls] : cls;
-
-/** Rewrite a class map onto the classes of record. Where a map holds
- * both the old and the new key, the new key's choice wins. */
-export function normalizeClassMap<T>(input: Record<string, T>): Record<string, T> {
-  const out: Record<string, T> = {};
-  for (const [k, v] of Object.entries(input)) {
-    const canonical = canonicalClass(k);
-    if (canonical !== k && Object.hasOwn(input, canonical)) continue;
-    out[canonical] = v;
-  }
-  return out;
-}
+/** Class ids renamed by a ruling — the registry owns the map;
+ * re-exported here so existing importers keep working. */
+export { LEGACY_CLASS_ALIASES, canonicalClass, normalizeClassMap };
 
 export function mergeClasses(input: unknown): Record<string, boolean> {
   const out = { ...DEFAULT_CLASSES };
@@ -567,6 +557,11 @@ export class AlertsStore {
     return this.stages;
   }
 
+  /** The registry connection behind the census and unified ledger. */
+  registryClient(): SqlClient {
+    return this.registry();
+  }
+
   private async pendingBatch(
     eligibility: string,
     orderColumn: PendingIncidentOrder,
@@ -806,6 +801,9 @@ export class AlertsStore {
       await this.db.query(
         `update alerts.notification_sends set acted_on_at = now() where incident_id = ${sqlStr(id)} and acted_on_at is null`,
       );
+      // #14084 S2: the unified ledger's acted_on_at rides the same
+      // exactly-once transition.
+      await this.unifiedSends().markActedByIncident(id);
       return { incident: rows[0], transitioned: true };
     }
     return { incident: await this.getIncident(id), transitioned: false };
@@ -896,17 +894,60 @@ export class AlertsStore {
     outcome: "sent" | "suppressed-quiet" | "suppressed-dedupe" | "gone" | "error";
     /** #14419: injectable for tests; defaults to now. */
     sentAt?: string;
+    /** Registry endpoint id, when the attempt targeted one endpoint. */
+    endpointId?: string;
+    /** Push-service detail for this attempt (status code / reason). */
+    pushStatus?: string;
+    /** The digest delivery a grouped send rode in, if any. */
+    groupRef?: string;
   }): Promise<void> {
     // #14419: stamp sent_at explicitly in ISO-8601 UTC on every row.
     // Relying on the created_at column default left live rows in a
     // format the reader could not parse, so every send was excluded
     // from the measurement roll-up.
     const sentAt = entry.sentAt ?? new Date().toISOString();
+    const cls = canonicalClass(entry.class);
     await this.db.query(
       `insert into alerts.notification_sends (class, object_ref, incident_id, outcome, sent_at)
-       values (${sqlStr(entry.class)}, ${sqlStr(entry.objectRef)}, ${
+       values (${sqlStr(cls)}, ${sqlStr(entry.objectRef)}, ${
          entry.incidentId ? sqlStr(entry.incidentId) : "null"
        }, ${sqlStr(entry.outcome)}, ${sqlStr(sentAt)})`,
+    );
+    // #14084 S2: dual-write the unified ledger. The legacy row above
+    // stays byte-for-byte the shape #14061's backfill expects; the
+    // unified row is the roll-up's input from cutover.
+    await this.unifiedSends().log({
+      endpointId: entry.endpointId,
+      class: cls,
+      objectRef: entry.objectRef,
+      incidentId: entry.incidentId,
+      outcome: entry.outcome,
+      pushStatus: entry.pushStatus,
+      sentAt,
+      groupRef: entry.groupRef,
+    });
+  }
+
+  /** The unified sends ledger (#14084 S2), over the registry connection. */
+  unifiedSends(): UnifiedSendStore {
+    return new UnifiedSendStore(this.registry());
+  }
+
+  /** One unified attempt outside the legacy dual-write (grouped sends:
+   * each candidate in a digest delivery is its own attempt). */
+  async logUnifiedSend(entry: UnifiedSendInput): Promise<void> {
+    await this.unifiedSends().log(entry);
+  }
+
+  /** Every unified send-ledger row (#14084 S2 roll-up input). */
+  async listUnifiedSends(): Promise<UnifiedSendRow[]> {
+    return this.unifiedSends().list();
+  }
+
+  /** Open incidents for the dead-push sentinel (status + delivery state). */
+  async listOpenIncidents(): Promise<{ status: string; delivered_at: string | null }[]> {
+    return this.db.query<{ status: string; delivered_at: string | null }>(
+      `select status, delivered_at from alerts.incidents where status = ${sqlStr("open")}`,
     );
   }
 
@@ -982,15 +1023,15 @@ export async function sendClassTestPush(
     const outcome = await send(target, payload);
     if (outcome.ok) {
       summary.sent += 1;
-      await store.logSend({ class: cls, objectRef: payload.objectRef, outcome: "sent" });
+      await store.logSend({ class: cls, objectRef: payload.objectRef, outcome: "sent", endpointId: sub.id });
       await store.noteSubscriptionAlive(sub.endpoint);
     } else if (outcome.gone) {
       summary.gone += 1;
-      await store.logSend({ class: cls, objectRef: payload.objectRef, outcome: "gone" });
+      await store.logSend({ class: cls, objectRef: payload.objectRef, outcome: "gone", endpointId: sub.id });
       await store.noteSubscriptionGone(sub.endpoint);
     } else {
       summary.errors += 1;
-      await store.logSend({ class: cls, objectRef: payload.objectRef, outcome: "error" });
+      await store.logSend({ class: cls, objectRef: payload.objectRef, outcome: "error", endpointId: sub.id });
     }
   }
   return summary;
@@ -1038,15 +1079,15 @@ export async function sendTestPush(
     const outcome = await send(target, payload);
     if (outcome.ok) {
       summary.sent += 1;
-      await store.logSend({ class: "test", objectRef: TEST_OBJECT_REF, outcome: "sent" });
+      await store.logSend({ class: "test", objectRef: TEST_OBJECT_REF, outcome: "sent", endpointId: sub.id });
       await store.noteSubscriptionAlive(sub.endpoint);
     } else if (outcome.gone) {
       summary.gone += 1;
-      await store.logSend({ class: "test", objectRef: TEST_OBJECT_REF, outcome: "gone" });
+      await store.logSend({ class: "test", objectRef: TEST_OBJECT_REF, outcome: "gone", endpointId: sub.id });
       await store.noteSubscriptionGone(sub.endpoint);
     } else {
       summary.errors += 1;
-      await store.logSend({ class: "test", objectRef: TEST_OBJECT_REF, outcome: "error" });
+      await store.logSend({ class: "test", objectRef: TEST_OBJECT_REF, outcome: "error", endpointId: sub.id });
     }
   }
   return summary;
@@ -1057,9 +1098,11 @@ export async function sendTestPush(
  * five push_* registry tables and the stage pipeline to the D1
  * fleet-platform copy through getD1StoreClient; anything else keeps the
  * Turso registry. The alerts_* ledger tables always stay on getClient.
- * Rollback is unsetting the variable. The D1 copy, refresh-at-flip and
- * live verification are later slices — do not set this in production
- * until they land.
+ * Rollback is unsetting the variable. The D1 copy landed in slice 2
+ * (PR #16444, hash-verified); install.sh renders this variable as `d1`
+ * in the production env — that render is the flip, and the
+ * refresh-at-flip copy plus live verification are the deploy-time
+ * steps recorded on #15561.
  */
 export const PUSH_REGISTRY_BACKEND_ENV = "PM_PUSH_REGISTRY_BACKEND";
 
@@ -1146,6 +1189,7 @@ async function deliverToAll(
         objectRef: payload.objectRef,
         incidentId: incident.id,
         outcome: "sent",
+        endpointId: sub.id,
       });
       await store.noteSubscriptionAlive(sub.endpoint);
     } else if (outcome.gone) {
@@ -1155,6 +1199,7 @@ async function deliverToAll(
         objectRef: payload.objectRef,
         incidentId: incident.id,
         outcome: "gone",
+        endpointId: sub.id,
       });
       await store.noteSubscriptionGone(sub.endpoint);
     } else {
@@ -1164,6 +1209,7 @@ async function deliverToAll(
         objectRef: payload.objectRef,
         incidentId: incident.id,
         outcome: "error",
+        endpointId: sub.id,
       });
     }
   }
@@ -1186,9 +1232,11 @@ export interface AlertTickOptions {
    * the tick runs the detector over the loaded evidence and posts
    * warning incidents to the same store, so they surface through the
    * ordinary ledger (Needs-you / brief) with ordinary dedupe. Absent
-   * = the detector stays dormant; no production caller injects one
-   * yet because the certified evidence sources are still unwired
-   * (see COST-ANOMALY.md). */
+   * = the detector stays dormant. The production caller is
+   * cost-anomaly-activation.ts, injected through startAlertEngine
+   * only when the operator opts in (PM_COST_ANOMALY_ENABLED); its
+   * auxiliary certified seams stay uncertified until production
+   * ingestion lands (see COST-ANOMALY.md). */
   costAnomalyEvidence?: () => Promise<readonly CostEvidence[]>;
 }
 
@@ -1355,7 +1403,7 @@ async function runDashboardNotificationTick(
       // the payload url becomes the token-carrying answer page.
       if (candidate.needsDrew) {
         try {
-          const item = await getNeedsDrew(cfg.needsDrewFile, candidate.needsDrew.ledgerId);
+          const item = await getNeedsUser(cfg.needsDrewFile, candidate.needsDrew.ledgerId);
           if (item) {
             // #13469: with the edge relay configured, the answer page
             // and its POST live on the Worker, so a push answers even
@@ -1399,7 +1447,7 @@ async function runDashboardNotificationTick(
       };
       await append(entry);
       subHistory.push(entry);
-      await store.logSend({ class: candidate.class, objectRef: candidate.objectRef, outcome });
+      await store.logSend({ class: candidate.class, objectRef: candidate.objectRef, outcome, endpointId: sub.id });
       if (result.ok) await store.noteSubscriptionAlive(sub.endpoint);
       else if (result.gone) await store.noteSubscriptionGone(sub.endpoint);
     }
@@ -1477,7 +1525,22 @@ async function runDashboardNotificationTick(
         pending.delete(key);
       }
     }
-    await store.logSend({ class: "digest", objectRef: payload.objectRef, outcome });
+    await store.logSend({ class: "digest", objectRef: payload.objectRef, outcome, endpointId: sub.id });
+    // #14084 S2: each grouped send is its own unified attempt under
+    // the candidate's class (of record), tied to this digest delivery
+    // by group_ref. The legacy ledger keeps the single digest row
+    // above — its shape is #14061's territory, not this slice's. The
+    // optional call keeps hand-rolled legacy-surface fakes working;
+    // the real store always implements the unified ledger.
+    for (const candidate of digestCandidates) {
+      await store.logUnifiedSend?.({
+        endpointId: sub.id,
+        class: candidate.class,
+        objectRef: candidate.objectRef,
+        outcome,
+        groupRef: payload.objectRef,
+      });
+    }
     if (result.ok) await store.noteSubscriptionAlive(sub.endpoint);
     else if (isGone) await store.noteSubscriptionGone(sub.endpoint);
   }
@@ -1546,6 +1609,10 @@ export async function runAlertTick(
     }
   }
   await runDashboardNotificationTick(cfg, store, subs, push, options);
+  // #14084 S2: the dead-push sentinel. Fail-soft by construction (the
+  // tick helper never throws): a sentinel failure must not break
+  // delivery, escalation, or the dashboard tick.
+  await runPushSentinelTick(store, new Date(options.now ?? Date.now()));
 }
 
 let engineStarted = false;
@@ -1562,8 +1629,14 @@ export function requestAlertTick(): void {
   }
 }
 
-/** Start the ~60s engine loop (live mode only; fail-soft per tick). */
-export function startAlertEngine(cfg: Config, dashboardSnapshot?: () => Promise<NotificationSnapshot>): void {
+/** Start the ~60s engine loop (live mode only; fail-soft per tick).
+ * `options` carries the tick's injected seams (#4825: the production
+ * cost-anomaly evidence loader, when the operator opted in). */
+export function startAlertEngine(
+  cfg: Config,
+  dashboardSnapshot?: () => Promise<NotificationSnapshot>,
+  options: AlertTickOptions = {},
+): void {
   if (engineStarted || cfg.source !== "live") return;
   engineStarted = true;
   let ticking = false;
@@ -1572,7 +1645,11 @@ export function startAlertEngine(cfg: Config, dashboardSnapshot?: () => Promise<
     ticking = true;
     try {
       const store = await getAlertsStore();
-      if (store) await runAlertTick(cfg, store, sendPush, { dashboardSnapshot });
+      if (store)
+        await runAlertTick(cfg, store, sendPush, {
+          dashboardSnapshot,
+          costAnomalyEvidence: options.costAnomalyEvidence,
+        });
     } catch (err) {
       console.error(`alerts engine: tick failed (${err instanceof Error ? err.message : "error"})`);
     } finally {

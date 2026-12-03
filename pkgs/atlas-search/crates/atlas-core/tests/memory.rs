@@ -462,10 +462,16 @@ fn promoted_agent_memory_is_searchable_by_the_fanout() {
 /// columns, including a vector the reader must ignore) into `path`.
 #[cfg(feature = "lancedb")]
 fn write_fixture_store(path: &Path) {
-    use arrow::array::{
+    // The fixture is a lance dataset, and lance pins arrow 58 while
+    // this crate builds on arrow 60 (#16596): build the batch entirely
+    // in lance's own arrow world (lance::deps), exactly as the store
+    // being simulated would, so `Dataset::write` gets an arrow-58
+    // reader. (Run 46224197554: the arrow-60 iterator does not
+    // implement lance's arrow-58 `RecordBatchReader`.)
+    use lance::deps::arrow_array::{
         FixedSizeListArray, Float64Array, RecordBatch, RecordBatchIterator, StringArray,
     };
-    use arrow::datatypes::{DataType, Field, Schema};
+    use lance::deps::arrow_schema::{DataType, Field, Schema};
     use std::sync::Arc;
 
     let vec_field = Arc::new(Field::new("item", DataType::Float32, true));
@@ -482,7 +488,8 @@ fn write_fixture_store(path: &Path) {
         Field::new("createdAt", DataType::Float64, true),
         Field::new("agentId", DataType::Utf8, true),
     ]));
-    let values = arrow::array::Float32Array::from(vec![0.25f32, 0.5, 0.75, 0.1, 0.2, 0.3]);
+    let values =
+        lance::deps::arrow_array::Float32Array::from(vec![0.25f32, 0.5, 0.75, 0.1, 0.2, 0.3]);
     let vectors = FixedSizeListArray::new(vec_field, 3, Arc::new(values), None);
     let batch = RecordBatch::try_new(
         schema.clone(),

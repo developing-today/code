@@ -19,6 +19,7 @@
   writeText,
   cloudflared,
   irohRelayPkg,
+  irohDnsServerPkg,
   sourceRev ? "dirty",
 }:
 let
@@ -58,12 +59,6 @@ let
     cfContainerHelloDeploy = callPackage ../../pkgs/cf-container-hello/deploy.nix {
       cfContainerHello = callPackage ../../pkgs/cf-container-hello/package.nix { };
     };
-    # code#6369: the broker outage alert Worker.
-    queueTransportAlertDeploy = callPackage ../../pkgs/queue-transport-alert/worker/deploy.nix {
-      queueTransportAlert = callPackage ../../pkgs/queue-transport-alert/worker/package.nix { };
-      cf = callPackage ../cf { };
-      wrangler = callPackage ../wrangler { };
-    };
     # Remote MCP connector that sends and receives messages.
     messageBridgeDeploy = callPackage ../../pkgs/message-bridge/worker/deploy.nix {
       messageBridge = callPackage ../../pkgs/message-bridge/worker/package.nix { };
@@ -80,6 +75,11 @@ let
     # iroh-relay.nix bundles the kit's tunnel-mode config so the
     # generic renderer can deploy the target from the entry alone.
     irohRelay = callPackage ./iroh-relay.nix { inherit irohRelayPkg; };
+    # Issue #14719, slice 3: the pkarr/DNS half of the same pilot —
+    # nixpkgs carries the binary (hyphenated attr, passed explicitly
+    # like the relay's); iroh-dns-server.nix bundles the loopback
+    # config so the generic renderer can deploy it from the entry.
+    irohDnsServer = callPackage ./iroh-dns-server.nix { inherit irohDnsServerPkg; };
     # Issue #12909: ready-for-agent, packaged from its pinned npm
     # tarballs — the last of the four #12768 services to register.
     # (Defined above so the platform gate in #16063 can inspect its

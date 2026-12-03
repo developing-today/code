@@ -197,6 +197,12 @@ class HealthEarningTests(unittest.TestCase):
         self.assertEqual(validator.validate(doc_with(rec)), [])
 
 
+# Display forms of a public NodeId (iroh prints 64 lowercase hex; pkarr
+# names use 52-character z-base-32). Made-up values, not real hosts.
+NODE_ID_HEX = "ae58ff8833241ac82d6ff7611046ed67" * 2
+NODE_ID_Z32 = "ybndrfg8ejkmcpqxot1uwisza345h769" + "ybndrfg8ejkmcpqxot1u"
+
+
 def with_offers():
     rec = valid_record()
     rec["transports"] = [
@@ -310,7 +316,7 @@ class TransportOfferTests(unittest.TestCase):
             {
                 "name": "iroh",
                 "kind": "iroh",
-                "endpoint": {"node_id": "ae58ff8833241ac82d6ff7611046ed67"},
+                "endpoint": {"node_id": NODE_ID_HEX},
                 "credentials": [],
             }
         )
@@ -337,6 +343,115 @@ class TransportOfferTests(unittest.TestCase):
         rec = with_offers()
         del rec["transports"]
         self.assertTrue(any("enrollment without" in e for e in self.errors(rec)))
+
+
+def iroh_offer(node_id=NODE_ID_HEX, **endpoint):
+    return {
+        "name": "iroh",
+        "kind": "iroh",
+        "endpoint": {"node_id": node_id, **endpoint},
+        "credentials": [],
+    }
+
+
+class IrohNodeIdCustodyTests(unittest.TestCase):
+    """#14719 slice 4 — the host iroh NodeId custody contract
+    (pkgs/deploy/iroh-nodeid.md): public NodeId only, bound to one
+    registry identity, retired with it."""
+
+    def errors(self, doc):
+        return validator.validate(doc)
+
+    def with_iroh(self, **endpoint):
+        rec = with_offers()
+        rec["transports"].append(iroh_offer(**endpoint))
+        return rec
+
+    def test_public_node_id_offer_passes(self):
+        self.assertEqual(self.errors(doc_with(self.with_iroh())), [])
+        relay = self.with_iroh(relay="https://relay.example")
+        self.assertEqual(self.errors(doc_with(relay)), [])
+        z32 = with_offers()
+        z32["transports"].append(iroh_offer(node_id=NODE_ID_Z32))
+        self.assertEqual(self.errors(doc_with(z32)), [])
+
+    def test_offer_can_be_enrolled(self):
+        rec = self.with_iroh()
+        rec["enrollment"]["opencode-lanes"].append("iroh")
+        self.assertEqual(self.errors(doc_with(rec)), [])
+
+    def test_node_id_that_is_not_a_public_key_shape_fails(self):
+        for value in (
+            "ae58ff8833241ac82d6ff7611046ed67",  # 16 bytes: too short
+            NODE_ID_HEX.upper(),  # not the display form
+            NODE_ID_HEX * 2,  # 64 bytes: an ed25519 keypair (secret + public)
+            "-----BEGIN PRIVATE KEY-----",
+            "iroh-key",
+            12345,
+        ):
+            rec = with_offers()
+            rec["transports"].append(iroh_offer(node_id=value))
+            errors = self.errors(doc_with(rec))
+            self.assertTrue(any("public NodeId" in e for e in errors), (value, errors))
+
+    def test_iroh_endpoint_takes_only_node_id_and_relay(self):
+        for key, value in (
+            ("secret_key", NODE_ID_HEX),
+            ("address", "100.99.113.103"),
+            ("url", "https://relay.example"),
+        ):
+            rec = self.with_iroh(**{key: value})
+            errors = self.errors(doc_with(rec))
+            self.assertTrue(any("iroh endpoint keys" in e for e in errors), errors)
+
+    def test_iroh_offer_names_no_credentials(self):
+        rec = self.with_iroh()
+        rec["transports"][-1]["credentials"] = ["iroh.node-key"]
+        errors = self.errors(doc_with(rec))
+        self.assertTrue(any("names no credentials" in e for e in errors), errors)
+
+    def test_one_iroh_offer_per_host_identity(self):
+        rec = self.with_iroh()
+        second = iroh_offer(node_id=NODE_ID_Z32)
+        second["name"] = "iroh-2"
+        rec["transports"].append(second)
+        errors = self.errors(doc_with(rec))
+        self.assertTrue(any("one NodeId" in e for e in errors), errors)
+
+    def test_node_id_is_bound_to_one_record(self):
+        first = self.with_iroh()
+        other = self.with_iroh()
+        other["id"] = "amd-7"
+        errors = self.errors({"machines": [first, other]})
+        self.assertTrue(any("already bound" in e for e in errors), errors)
+        other["transports"][-1] = iroh_offer(node_id=NODE_ID_Z32)
+        self.assertEqual(self.errors({"machines": [first, other]}), [])
+
+    def test_retired_record_carries_no_iroh_offer(self):
+        rec = self.with_iroh()
+        rec["state"] = "retired"
+        errors = self.errors(doc_with(rec))
+        self.assertTrue(any("retired record" in e for e in errors), errors)
+        rec["transports"].pop()
+        self.assertEqual(self.errors(doc_with(rec)), [])
+
+    def test_retired_node_id_cannot_move_to_another_identity(self):
+        # Decommission removes the offer; reattaching the same NodeId to a
+        # new identity while the old record still holds it is refused.
+        old = self.with_iroh()
+        old["state"] = "retired"
+        new = self.with_iroh()
+        new["id"] = "amd-7"
+        errors = self.errors({"machines": [old, new]})
+        self.assertTrue(any("already bound" in e for e in errors), errors)
+
+    def test_shipped_registry_has_no_iroh_offer_yet(self):
+        # Production key creation and activation are out of this slice.
+        with open(REGISTRY, encoding="utf-8") as fh:
+            doc = yaml.safe_load(fh)
+        for rec in doc["machines"]:
+            kinds = {o["kind"] for o in rec.get("transports", [])}
+            self.assertNotIn("iroh", kinds, rec["id"])
 
 
 if __name__ == "__main__":

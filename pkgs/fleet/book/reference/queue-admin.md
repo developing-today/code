@@ -1,6 +1,6 @@
 # fleet queue: inspection and admin
 
-The inspection and admin verbs read the queue's history and operate its side systems: `timeline` / `history` (one task's event timeline), `staleness` / `needs-user` (the stewardship cycle's canned reads over the status-history table), `meta` / `note` / `link` (a task's metadata, notes stream and relationships), `signal` (the wake-up signal file), `models` (serving-model rollup), `outbox` (the creation outbox for GitHub objects), and `stack` (merge-intent stacks).
+The inspection and admin verbs read the queue's history and operate its side systems: `timeline` / `history` (one task's event timeline), `staleness` / `needs-user` (the stewardship cycle's canned reads over the status-history table), `meta` / `note` / `link` (a task's metadata, notes stream and relationships), `signal` (the wake-up signal file), `models` (serving-model rollup), `outbox` (the creation outbox for GitHub objects), and `stack` (merge-intent stacks), and `placement-load` (the placement coordinator's true load view).
 
 Shared context — the global exit-code vocabulary (0 ok, 1 gate/not-found, 2 usage, 3 transport/401, 4 broker store failure, 5 no-claim/no-row, 6 fallback switch) — is stated in [fleet queue: core verbs](queue-core.md).
 
@@ -18,7 +18,7 @@ usage: repo-queue timeline <task-id> [--worker <id>] [--json]
 | `--worker`               | worker id | `repo-worker-code` | Attribution; the events queries don't use it beyond the shared envelope.               |
 | `--json`                 | boolean   | off                | Print `{"task_id": n, "events": […], "served": […]}` instead of the rendered timeline. |
 
-**Behaviour.** For each of 14 event kinds — `claimed, session_bound, lane_session_bound, model_stamp, session_unbound, session_binding_cleared, completed, lease_expired, lease_expired_at_cap, claim_refused, released, parked, failed, cancelled` — it calls `/events-list {task_id, kind, limit:1000}`, merges, sorts by event id, and collapses duplicates (same kind/session/leaf/trigger within 120 s = one record written by two surfaces). If the broker doesn't serve `/events-list`, it prints the interim direct-DB SQL to stderr and exits **3**. Output: a rendered timeline (binding windows with the exact resolved models per window, joined from the route ledger). With `--json`: `{"task_id": n, "events": […], "served": [{"session_id", "start", "end", "segments": […]}]}`; an empty timeline prints `task <id>: no timeline records` (or the empty JSON shape), exit 0.
+**Behaviour.** It makes one unfiltered `/events-list {task_id, limit:1000}` call and folds the 19 history kinds — `claimed, staleness_autocomplete, session_bound, lane_session_bound, model_stamp, session_unbound, session_binding_cleared, completed, lease_expired, lease_expired_at_cap, claim_refused, park_refused, released, parked, reprioritized, reprioritize_sync_pending, failed, cancelled, suspect_completion` — client-side (#16383; only when that page saturates the broker's 1000-row per-task cap does it fall back to one `/events-list {task_id, kind, limit:1000}` call per kind), sorts by event id, and collapses duplicates (same kind/session/leaf/trigger within 120 s = one record written by two surfaces). If the broker doesn't serve `/events-list`, it prints the interim direct-DB SQL to stderr and exits **3**. Output: a rendered timeline (binding windows with the exact resolved models per window, joined from the route ledger). With `--json`: `{"task_id": n, "events": […], "served": [{"session_id", "start", "end", "segments": […]}]}`; an empty timeline prints `task <id>: no timeline records` (or the empty JSON shape), exit 0.
 
 Exit codes: 0 ok (including empty timeline) · 2 usage · 3 broker does not serve `/events-list` / transport · 4 broker store failure.
 
@@ -500,4 +500,26 @@ $ fleet queue stack replay --stack book-13165 --dry-run
 {"stack_id": "book-13165", "dry_run": true, "plan": [{"position": 0, "branch": "writer/w2-queue", "action": "rebase+merge"}]}
 $ fleet queue stack replay --stack book-13165
 {"stack_id": "book-13165", "landed": [0], "state": "landed"}
+```
+
+## fleet queue placement-load
+
+```text
+usage: repo-queue placement-load [--worker <id>] [--json]
+```
+
+| Flag       | Argument  | Default                              | Meaning                                                                                                    |
+| ---------- | --------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `--worker` | worker id | caller's worker (`repo-worker-code`) | Attribution only; the load read does not use it beyond the shared envelope (as `health`, #7349).           |
+| `--json`   | boolean   | off                                  | Print the broker's `/placement-load` answer verbatim (pretty-printed) instead of the rendered owner lines. |
+
+**Behaviour.** The read-only front door for the broker coordinator's `/placement-load` view (#15900, #13765): observed GitHub load, active claims, and sweep freshness per owner, without dispatching or mutating placement. It renders one line per owner — `owner= cap= gh_running= gh_queued= claims_active= occupancy= load_read_at= load_source=` — and an owner the sweep has never read shows its freshness fields as `-`, never as a fabricated read; an empty view prints `(no owners in the coordinator view)`. The read goes through the coordinator client, so `FLEET_PLACE_COORD=off` and a down broker both report as coordinator-unavailable on stderr (`repo-queue placement-load: coordinator unavailable: …`) instead of an empty view.
+
+Exit codes: 0 ok · 2 usage · 3 coordinator unavailable (coordinator off / down broker / transport).
+
+```text
+$ fleet queue placement-load
+placement load (broker coordinator /placement-load):
+owner=dezren39 cap=40 gh_running=3 gh_queued=1 claims_active=2 occupancy=6 load_read_at=2026-11-27T03:40:00Z load_source=BrokerCoordGh
+owner=developing-today cap=20 gh_running=0 gh_queued=0 claims_active=0 occupancy=0 load_read_at=- load_source=-
 ```

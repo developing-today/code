@@ -47,7 +47,10 @@ pub use content::{
     parse_content_store_name,
 };
 pub use local::{DirLister, LocalShardTransport};
-pub use scan::{FanoutQuery, FanoutResult, ShardHit, ShardedBackend, fanout_scan, merge_top_k};
+pub use scan::{
+    FanoutBranch, FanoutQuery, FanoutResult, MultiFanoutQuery, ShardHit, ShardedBackend,
+    fanout_scan, fanout_scan_multi, fuse_model_branches, merge_top_k,
+};
 
 /// Name prefix shared by every core-tier database (scan shards and
 /// content stores).
@@ -418,6 +421,12 @@ pub struct Manifest {
     /// written before the key existed); discovery refuses `None`
     /// in strict mode (#7646).
     pub embedding_model: Option<String>,
+    /// The `source_unit` key: the staging unit (corpus) whose
+    /// promotion wrote this shard (#16880). `None` when the key is
+    /// absent — a shard no promotion stamped is unattributed, and
+    /// corpus scoping treats unattributed as outside every scope
+    /// (fail closed), never as part of all of them.
+    pub source_unit: Option<String>,
 }
 
 impl Manifest {
@@ -439,6 +448,7 @@ impl Manifest {
             expected_chunks: pairs.get("expected_chunks").and_then(|p| p.parse().ok()),
             metric: need("metric")?,
             embedding_model: pairs.get("embedding_model").cloned(),
+            source_unit: pairs.get("source_unit").cloned(),
         })
     }
 
@@ -471,6 +481,11 @@ pub struct ShardInfo {
     pub expected_chunks: Option<u64>,
     /// The shard's validated `embedding_model` identity (#7646).
     pub embedding_model: String,
+    /// The corpus (staging unit) whose promotion wrote this shard,
+    /// from the manifest's `source_unit` key (#16880). `None` =
+    /// unattributed: corpus scoping excludes such shards whenever
+    /// a scope is present.
+    pub source_unit: Option<String>,
     /// `count(*)` of `chunks` at discovery time.
     pub chunks: u64,
     pub endpoint: ShardEndpoint,
@@ -524,6 +539,25 @@ impl ShardSet {
         ceiling: TierCeiling,
         topics: Option<&[String]>,
     ) -> Result<Vec<&ShardInfo>> {
+        self.select_scoped(ceiling, topics, None)
+    }
+
+    /// [`ShardSet::select`] with a corpus scope (#16880): when
+    /// `corpora` is present, only shards whose recorded
+    /// `source_unit` names one of the scoped corpora are selected.
+    /// The scope applies here — at shard selection, before any
+    /// branch query runs — exactly where the ceiling applies, so a
+    /// scoped caller's branches never touch an out-of-scope shard.
+    /// A shard with no `source_unit` is unattributed and is
+    /// excluded under any scope: unknown provenance is not
+    /// membership (fail closed, the same rule discovery applies to
+    /// a missing `embedding_model`).
+    pub fn select_scoped(
+        &self,
+        ceiling: TierCeiling,
+        topics: Option<&[String]>,
+        corpora: Option<&[String]>,
+    ) -> Result<Vec<&ShardInfo>> {
         if !self.discovery_ceiling.admits(ceiling.0) {
             return Err(Error::fatal(format!(
                 "shard fan-out: ceiling `{}` is above what this consumer was opened for \
@@ -536,6 +570,9 @@ impl ShardSet {
             .iter()
             .filter(|s| ceiling.admits(s.tier))
             .filter(|s| topics.is_none_or(|ts| ts.iter().any(|t| t == &s.topic)))
+            .filter(|s| {
+                corpora.is_none_or(|cs| s.source_unit.as_ref().is_some_and(|u| cs.contains(u)))
+            })
             .collect())
     }
 
@@ -546,7 +583,15 @@ impl ShardSet {
         let mut lines: Vec<String> = self
             .shards
             .iter()
-            .map(|s| format!("{}\t{}\t{}", s.name, s.tier, s.chunks))
+            .map(|s| {
+                format!(
+                    "{}\t{}\t{}\t{}",
+                    s.name,
+                    s.tier,
+                    s.chunks,
+                    s.source_unit.as_deref().unwrap_or("")
+                )
+            })
             .collect();
         lines.sort();
         lines.join("\n")
@@ -571,6 +616,13 @@ pub struct DiscoveryOptions {
     /// with; shards recording a different (or no) identity are
     /// refused at probe (#7646). Defaults to the mandated model.
     pub embedding_model: String,
+    /// Mixed-model sets (#18634): when true, a shard recording a
+    /// *different* (but present) `embedding_model` is admitted, its
+    /// identity recorded on the `ShardInfo`; the query path then
+    /// embeds per model and fuses by rank. A missing key is still
+    /// refused — provenance unknown is not provenance shared.
+    /// Defaults to false: the #7646 single-model refusal stands.
+    pub allow_mixed_models: bool,
     pub vec_table: String,
     /// Integrity failures (unreadable manifest, manifest disagreeing
     /// with the shard name, wrong metric) normally abort discovery
@@ -584,6 +636,7 @@ impl DiscoveryOptions {
         DiscoveryOptions {
             ceiling,
             embedding_model: EMBEDDING_MODEL_ID.to_string(),
+            allow_mixed_models: false,
             vec_table: crate::types::DEFAULT_VEC_TABLE.to_string(),
             lenient: false,
         }
@@ -601,6 +654,7 @@ fn probe(
     connector: &dyn ShardConnector,
     c: &Candidate,
     expected_embedding_model: &str,
+    allow_mixed_models: bool,
 ) -> Result<(ShardInfo, Arc<dyn ShardTransport>)> {
     let t = connector.connect(&c.endpoint, c.tier)?;
     let m = Manifest::read(t.as_ref())
@@ -637,7 +691,7 @@ fn probe(
                 c.endpoint.name
             )));
         }
-        Some(got) if got != expected_embedding_model => {
+        Some(got) if got != expected_embedding_model && !allow_mixed_models => {
             return Err(Error::fatal(format!(
                 "shard {}: embedding_model `{got}` does not match this consumer's `{expected_embedding_model}`; vectors from different embedding models are not comparable",
                 c.endpoint.name
@@ -662,6 +716,7 @@ fn probe(
             part: m.part.unwrap_or(c.part),
             expected_chunks: m.expected_chunks,
             embedding_model: m.embedding_model.clone().unwrap_or_default(),
+            source_unit: m.source_unit.clone(),
             chunks: n.max(0) as u64,
             endpoint: c.endpoint.clone(),
         },
@@ -736,7 +791,11 @@ pub fn discover(
     let probed: Vec<Result<(ShardInfo, Arc<dyn ShardTransport>)>> = std::thread::scope(|scope| {
         let handles: Vec<_> = candidates
             .iter()
-            .map(|c| scope.spawn(move || probe(connector, c, &opts.embedding_model)))
+            .map(|c| {
+                scope.spawn(move || {
+                    probe(connector, c, &opts.embedding_model, opts.allow_mixed_models)
+                })
+            })
             .collect();
         handles
             .into_iter()
@@ -787,8 +846,22 @@ pub const DEFAULT_TURSO_ORG: &str = "dezren39";
 /// (personal) never lists, connects to, or needs a credential for the
 /// secret tier.
 pub fn open_from_spec(spec: &str, ceiling: TierCeiling, vec_table: &str) -> Result<Arc<ShardSet>> {
+    open_from_spec_with_options(spec, ceiling, vec_table, false)
+}
+
+/// [`open_from_spec`] with the mixed-model discovery opt-in
+/// (#18634): shards recording a different `embedding_model` are
+/// admitted with their identity recorded, for the per-model query
+/// path in `shards::scan::fanout_scan_multi`.
+pub fn open_from_spec_with_options(
+    spec: &str,
+    ceiling: TierCeiling,
+    vec_table: &str,
+    allow_mixed_models: bool,
+) -> Result<Arc<ShardSet>> {
     let mut opts = DiscoveryOptions::new(ceiling);
     opts.vec_table = vec_table.to_string();
+    opts.allow_mixed_models = allow_mixed_models;
     let set = if let Some(dir) = spec.strip_prefix("dir:") {
         discover(
             &DirLister { dir: dir.into() },

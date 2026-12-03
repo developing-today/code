@@ -16,7 +16,12 @@ pub mod lifecycle;
 pub mod operations;
 pub mod priority;
 pub mod relations;
+pub mod relations_import;
 pub mod routing;
 pub mod selection;
-#[cfg(feature = "queue-broker")]
+pub mod source_keys;
+// The replica's consumer is the queue client (#8583: the laptop CLI
+// holds the local replica), so it builds with the client surface as
+// well as the broker surface that originally carried it.
+#[cfg(any(feature = "client", feature = "queue-broker"))]
 pub mod sqlite_replica;

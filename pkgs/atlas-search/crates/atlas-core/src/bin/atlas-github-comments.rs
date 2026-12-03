@@ -35,7 +35,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use atlas_core::github_comments::{
@@ -217,6 +217,47 @@ fn save_watermarks(path: &PathBuf, state: &CommentWatermarks) -> Result<(), Stri
     )
     .map_err(|e| format!("write {}: {e}", tmp.display()))?;
     fs::rename(&tmp, path).map_err(|e| format!("rename to {}: {e}", path.display()))
+}
+
+/// The production parent-directory sync: open the directory and sync it.
+fn sync_parent_dir(dir: &Path) -> std::io::Result<()> {
+    fs::File::open(dir)?.sync_all()
+}
+
+/// Sync the records file's data, and — only when this run created the
+/// file — its parent directory, with the parent sync supplied by the
+/// caller so a test can inject the post-create sync failure that must
+/// be reported instead of acknowledged as durable. Appends to an
+/// existing records file are durable once the file data is synced, but
+/// a freshly created records file is a new directory entry: without a
+/// parent sync after creation, a crash can lose the whole file even
+/// though the repo's records were synced — and the watermarks saved
+/// right after this returns would then skip those repos on a rerun,
+/// which recreates the records file empty, so the records would never
+/// re-enter the feed. The creation path therefore syncs the parent
+/// before the watermarks are saved, and propagates a failure, so the
+/// watermarks are not advanced for records that are not durable.
+fn sync_records_with_parent_sync(
+    out: &fs::File,
+    out_path: &Path,
+    created: bool,
+    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    out.sync_data()?;
+    if created {
+        let dir = out_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        sync_parent(dir).map_err(|e| {
+            std::io::Error::other(format!(
+                "sync {} (after create; the new file at {} is not durable): {e}",
+                dir.display(),
+                out_path.display()
+            ))
+        })?;
+    }
+    Ok(())
 }
 
 struct RepoCounts {
@@ -426,6 +467,7 @@ fn run_with(args: Args) -> Result<(), String> {
     lock.try_lock()
         .map_err(|e| format!("lock watermarks: {e}"))?;
     let mut state = load_watermarks(&args.state);
+    let mut out_created = !args.out.exists();
     let mut out = fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -453,7 +495,9 @@ fn run_with(args: Args) -> Result<(), String> {
             &mut out,
         )
         .and_then(|counts| {
-            out.sync_data().map_err(|e| format!("sync records: {e}"))?;
+            sync_records_with_parent_sync(&out, &args.out, out_created, sync_parent_dir)
+                .map_err(|e| format!("sync records: {e}"))?;
+            out_created = false;
             save_watermarks(&args.state, &pending)?;
             Ok(counts)
         });
@@ -548,7 +592,8 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::is_access_blocked;
+    use super::{is_access_blocked, sync_records_with_parent_sync};
+    use std::io::Write as _;
 
     #[test]
     fn dmca_blocked_repo_error_is_access_blocked() {
@@ -572,5 +617,85 @@ mod tests {
         assert!(!is_access_blocked(
             "gh api x: spawn failed: No such file or directory"
         ));
+    }
+
+    // Oracle (#16746): creating the records file is a new directory
+    // entry and needs a parent-directory sync after the file sync;
+    // committing to an existing records file does not (the file-data
+    // sync already covers it).
+    #[test]
+    fn records_sync_the_parent_only_when_the_run_creates_the_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-github-comments-parent-sync-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("records.jsonl");
+
+        let syncs = std::cell::Cell::new(0_u32);
+        let counting = |synced_dir: &std::path::Path| {
+            assert_eq!(synced_dir, dir.as_path());
+            assert!(path.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        };
+
+        // First commit of the run: the open below creates the file.
+        let mut created = !path.exists();
+        let mut out = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        out.write_all(b"one\n").unwrap();
+        sync_records_with_parent_sync(&out, &path, created, counting).unwrap();
+        created = false;
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        // Later commit in the same run: no second parent sync.
+        out.write_all(b"two\n").unwrap();
+        sync_records_with_parent_sync(&out, &path, created, |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            syncs.get(),
+            1,
+            "append to an existing records file must not re-sync"
+        );
+        drop(out);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Oracle (#16746): a parent-directory sync failure on first
+    // creation is returned to the caller as an error, not acknowledged
+    // as a durable record — so the watermarks are not advanced for it.
+    #[test]
+    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-github-comments-parent-sync-failure-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("records.jsonl");
+        let mut out = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        out.write_all(b"one\n").unwrap();
+        let error = sync_records_with_parent_sync(&out, &path, true, |_| {
+            Err(std::io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("not durable"),
+            "creation sync failure must propagate, got {error}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

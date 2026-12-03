@@ -11,3 +11,11 @@ source = "program/"
 [interfaces.web]
 mode = "adapter"
 route = "/tic-tac-toe"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/tic-tac-toe-web.wasm"
+purity = "pure"
+permissions = []

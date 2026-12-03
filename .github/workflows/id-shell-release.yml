@@ -25,6 +25,7 @@ on:
         type: choice
         options:
           - id-native-shell
+          - id-android-shell
       platform:
         description: "Target platform"
         required: true
@@ -32,6 +33,7 @@ on:
         type: choice
         options:
           - linux-x86_64
+          - android
 
 permissions:
   contents: read
@@ -43,6 +45,7 @@ concurrency:
 jobs:
   snapshot:
     name: "release: id shell snapshot"
+    if: inputs.platform != 'android'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -53,6 +56,37 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
+
+      - name: Gate, build and package
+        env:
+          APP: ${{ inputs.app }}
+          PLATFORM: ${{ inputs.platform }}
+        run: bash .github/scripts/id-shell-release.sh "$APP" "$PLATFORM" dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.app }}-${{ inputs.platform }}
+          path: dist/
+          if-no-files-found: error
+
+  # The Android leg builds with the runner's own Android SDK, NDK and JDK
+  # (the GitHub-hosted image carries all three) and a rustup toolchain
+  # read from pkgs/id/rust-toolchain.toml, as pkgs/id/android/README.md
+  # describes, rather than inside Nix.
+  android:
+    name: "release: id android shell snapshot"
+    if: inputs.platform == 'android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust toolchain, Android targets and cargo-ndk
+        working-directory: pkgs/id
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install --locked cargo-ndk --version 4.1.2
 
       - name: Gate, build and package
         env:

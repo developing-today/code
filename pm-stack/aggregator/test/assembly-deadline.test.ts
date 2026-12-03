@@ -11,15 +11,25 @@ const routes = [
   "/frag/overview",
   "/program",
   "/api/program.json",
+  "/quota",
+  "/api/quota.json",
 ] as const;
 
 describe("dashboard assembly deadline (#5664)", () => {
-  it("covers only the six routes whose complete assembly can outlive Bun's request window", () => {
+  it("covers only the eight routes whose complete assembly can outlive Bun's request window", () => {
     expect([...BOUNDED_DASHBOARD_PATHS].sort()).toEqual([...routes].sort());
     // #9781: /api/program.json was deliberately excluded while it was
     // fast; steward run 369 measured a 17.83 s unbounded first pass,
     // so the twin is bounded now like its HTML sibling.
     expect(BOUNDED_DASHBOARD_PATHS.has("/api/program.json")).toBe(true);
+    // #5082: /quota and /api/quota.json were deliberately excluded
+    // while the quota path answered in ~0.03 s; steward runs
+    // 444/449/450/453 measured the quota assembly itself stalling
+    // past 25 s with zero bytes, so the pair is bounded too. Oracle:
+    // the #5082 acceptance that a slow assembly degrades to a visible
+    // stale/error state instead of an empty reply.
+    expect(BOUNDED_DASHBOARD_PATHS.has("/quota")).toBe(true);
+    expect(BOUNDED_DASHBOARD_PATHS.has("/api/quota.json")).toBe(true);
   });
 
   it.each(routes)("returns a visible, non-empty bounded response for a stalled %s", async (path) => {
@@ -65,6 +75,16 @@ describe("dashboard assembly deadline (#5664)", () => {
         marker: "Showing the last successful",
       },
       { path: "/api/overview.json", response: Response.json({ overview: "ready" }), marker: '"stale": true' },
+      // #5082: the quota pair degrades the same way — HTML gets the
+      // stale banner, the JSON twin gets the stale marker fields.
+      {
+        path: "/quota",
+        response: new Response("<html><body><main>quota</main></body></html>", {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+        marker: "Showing the last successful",
+      },
+      { path: "/api/quota.json", response: Response.json({ pools: ["ready"] }), marker: '"stale": true' },
       {
         path: "/frag/overview",
         response: new Response("event: patch\\ndata: original\\n\\n", {

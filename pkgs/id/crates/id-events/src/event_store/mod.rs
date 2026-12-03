@@ -1297,6 +1297,21 @@ impl EventStore<Database> {
                     parents.push(*note);
                     parents.extend(note_parents.iter().copied());
                 }
+                // A note policy event's causal references live in its note operation
+                // the same way (#16717): the note it governs and the policy events it
+                // supersedes are dependencies, so a surviving policy event keeps its
+                // note and its whole policy chain alive through a prune — otherwise
+                // rebuilding after the prune would fail the fold or silently reopen
+                // the note's policy.
+                if let Some(id_store::notes::NoteOp::SetAccess {
+                    note,
+                    parents: policy_parents,
+                    ..
+                }) = &event.header.extensions.note
+                {
+                    parents.push(*note);
+                    parents.extend(policy_parents.iter().copied());
+                }
                 // A note link's references live in its link operation, not in the after field:
                 // the source note, the asserting revision, the target note, and the
                 // optional pinned revision are dependencies too, so a surviving link

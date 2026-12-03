@@ -37,8 +37,10 @@ database moving mid-run cannot smear the copy.
   `systemd/install-units.sh` from a checkout on the laptop.
 - `docs/RUNBOOK.md` — provisioning a new leg's home, the restore
   path, and the drill procedure.
-- `tests/` — hermetic tests; sqlite3 is the oracle. Run:
-  `python3 -I tests/test_import_to_turso.py`,
+- `tests/` — hermetic tests; sqlite3 is the oracle. Wired into CI
+  (#17743): the scripts-test workflow runs all three suites. Run
+  locally: `python3 -I tests/test_import_to_turso.py`,
+  `python3 -I tests/test_leg_wiring.py`,
   `python3 -I tests/test_restore_drill.py`.
 
 ## Legs

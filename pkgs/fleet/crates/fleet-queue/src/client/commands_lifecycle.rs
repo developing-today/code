@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use super::*;
 
 pub(super) fn cmd_claim(rest: &[String]) -> i32 {
-    let args = parse_verb_args(
+    let args = parse_verb_args_multi(
         "claim",
         rest,
         &[
@@ -20,6 +20,7 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
             "lease-seconds",
             "lane",
             "task",
+            "tasks",
             "count",
             "from-session",
             "platform",
@@ -33,7 +34,9 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
             "remaining-budget-minutes",
             "manual-override",
         ],
-        &["handoff", "bind"],
+        &["handoff", "bind", "take-over"],
+        // #9178 §3: --task repeats to name a batch of tasks.
+        &["task"],
     );
     reject_extra_pos("claim", &args, 0);
     // #8606: a zero-intent claim refuses before any broker
@@ -135,6 +138,21 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
             }
         }
     }
+    // #16904: still no stamp — fall back to the enrolled agent
+    // profile's recorded model (#14843), the same stamp
+    // `fleet agent next` forwards into its claims (#1334). A
+    // direct queue claim reaches the broker through this builder
+    // alone, so this is the step that stamps the lane surfaces'
+    // claims; derivation failure never fails the claim.
+    if body.get("model_provider").is_none() {
+        if let Some((provider, model, variant)) = derive_profile_claim_model_stamp() {
+            body["model_provider"] = json!(provider);
+            body["model_id"] = json!(model);
+            if let Some(v) = variant {
+                body["model_variant"] = json!(v);
+            }
+        }
+    }
     // --handoff: the no-id collection of the next recorded
     // opencode handoff from the sink (status 'handed_off', #8234;
     // #8097 Rule 1) — the claimant's default handoff path. The
@@ -148,8 +166,63 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
     // ordinary predicate, or a sink row). The opencode claimant
     // uses this to collect handed-off tasks out of the sink; a
     // plain claim never names a task.
-    if let Some(task) = args.get_i64("task") {
-        body["task_id"] = json!(task);
+    // A repeated (or comma-joined) --task names a by-ids batch
+    // instead (derived below); only a single --task is a by-id
+    // claim of exactly one row.
+    let repeated_task_batch = args.get("tasks").is_none() && args.get_list("task").len() > 1;
+    if !repeated_task_batch {
+        if let Some(task) = args.get_i64("task") {
+            body["task_id"] = json!(task);
+        }
+    }
+    // --tasks <id,id,...> (#9178 §3): by-ids batch claim — claim
+    // several NAMED tasks for this session in one operation; the
+    // broker answers with a per-task result for every id. It
+    // names its rows explicitly, so it combines with no other
+    // naming or picking shape; --take-over is its one modifier.
+    let task_ids = match parse_task_ids_flag(args.get("tasks")) {
+        Ok(ids) => ids,
+        Err(e) => die(2, &e),
+    };
+    // Repeated --task <id> (#9178 §3, ported from PR #16396): the
+    // section's example form — `--task <id1> --task <id2>` — names
+    // the same batch as --tasks; the multi parser accumulated the
+    // occurrences comma-joined, so get_list reads every id.
+    let task_ids = if task_ids.is_empty() && repeated_task_batch {
+        args.get_list("task")
+            .iter()
+            .map(|raw| match parse_i64_flag("task", raw) {
+                Ok(n) if n > 0 => n,
+                Ok(_) => die(2, "claim: --task ids must be positive task ids (#9178 §3)"),
+                Err(msg) => die(2, &msg),
+            })
+            .collect::<Vec<i64>>()
+    } else {
+        task_ids
+    };
+    if !task_ids.is_empty() {
+        if (args.has("task") && !repeated_task_batch)
+            || args.has("handoff")
+            || args.get("from-session").is_some()
+            || args.get("manual-override").is_some()
+            || args.has("bind")
+            || args.get_i64("count").unwrap_or(1) != 1
+        {
+            die(
+                2,
+                "claim: --tasks cannot combine with --task, --handoff, \
+                 --from-session, --manual-override, --count, or --bind (#9178 §3)",
+            );
+        }
+        body["task_ids"] = json!(task_ids);
+        if args.has("take-over") {
+            body["take_over"] = json!(true);
+        }
+    } else if args.has("take-over") {
+        die(
+            2,
+            "claim: --take-over requires a by-ids batch (--tasks <id,id,...> or repeated --task) (#9178 §3)",
+        );
     }
     if let Some(reason) = args.get("manual-override") {
         if args.get_i64("task").filter(|task| *task > 0).is_none() {
@@ -226,7 +299,21 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
     let resp = if bind {
         unwrap_ok_fb(call_fb("/claim-flow", &body), "/claim-flow")
     } else {
-        unwrap_ok_fb(call_fb("/claim", &body), "/claim")
+        // #16874: on a store-down outcome the local replica gets
+        // its chance to serve (the shapes Decision 1 on #16874
+        // names servable) before the fallback switch — the bind
+        // path above keeps the switch directly, since /claim-flow's
+        // ledger steps are not replica-servable.
+        match call_routed("/claim", &body) {
+            Ok(resp) => resp,
+            Err(down) => match super::replica::serve_claim(&body) {
+                Some((out, code)) => {
+                    print_json(&out);
+                    return code;
+                }
+                None => broker_down("/claim", down),
+            },
+        }
     };
     if let Some(note) = claim_flow_partial_note(&resp) {
         eprint(&note);
@@ -239,6 +326,21 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
             }
         }
         return claim_batch_output(&resp, &worker, count);
+    }
+    if !task_ids.is_empty() {
+        // #9178 §3: timeline appends for the rows this operation
+        // newly claimed (already-owned rows keep the binding
+        // window their original claim opened).
+        if let Some(results) = resp.get("results").and_then(|r| r.as_array()) {
+            for result in results {
+                if result.get("outcome").and_then(|v| v.as_str()) == Some("claimed") {
+                    if let Some(row) = result.get("row") {
+                        claim_timeline_appends(&worker, row, &tl_stamp, &tl_session, tl_trigger);
+                    }
+                }
+            }
+        }
+        return claim_by_ids_output(&resp, &worker, task_ids.len() as i64);
     }
     // #9046: mirror the claim's binding + stamp into the
     // timeline (a no-op when the broker stamped in-op).
@@ -342,6 +444,10 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
                 body.get("lane").and_then(|v| v.as_str()).unwrap_or(""),
             );
             attach_mode_line(&mut out, "claim", legs_served(true, true));
+            // #16874 Decision 2: a broker-served claim is a
+            // recovery point — reconcile any locally held claims
+            // and surface the report when it reconciled anything.
+            super::replica::attach_replica_sync(&mut out);
             print_json(&out);
             code
         }
@@ -411,6 +517,150 @@ pub(super) fn batch_count_flag(n: Option<i64>) -> Result<i64, String> {
             crate::BATCH_CLAIM_MAX
         )),
     }
+}
+
+/// #9178 §3: --tasks <id,id,...> parsing for the by-ids batch
+/// claim. Pure so the shape is unit-testable: a comma-separated
+/// list of positive task ids; anything else is a usage error.
+/// Absent flag is an empty list (not a by-ids claim at all).
+pub(super) fn parse_task_ids_flag(raw: Option<String>) -> Result<Vec<i64>, String> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    let mut ids = Vec::new();
+    for part in raw.split(',') {
+        let part = part.trim();
+        let id: i64 = part
+            .parse()
+            .map_err(|_| format!("claim --tasks: {part:?} is not a task id (#9178 §3)"))?;
+        if id <= 0 {
+            return Err(format!(
+                "claim --tasks: task ids must be positive (got {id}) (#9178 §3)"
+            ));
+        }
+        ids.push(id);
+    }
+    if ids.is_empty() {
+        return Err("claim --tasks must name at least one task id (#9178 §3)".to_string());
+    }
+    Ok(ids)
+}
+
+/// The by-ids batch claim's response handling (#9178 §3): the
+/// broker resolved every named id to a per-task outcome. Rows
+/// this session now holds go through the same payload defense
+/// and #6741 fallback guard as a single claim; a guard-held row
+/// is blocked back and its outcome is rewritten to guard-held so
+/// the printed results never claim a serve the guard refused.
+/// Prints {"results": [...], "tasks": [...], "claimed": k,
+/// "requested": n, "guard_held": [...]}. Exit 0 when the session
+/// holds at least one of the named tasks afterwards (claimed or
+/// already-owned); NO_CLAIM_EXIT otherwise.
+pub(super) fn claim_by_ids_output(resp: &Value, worker: &str, requested: i64) -> i32 {
+    let mut results = resp
+        .get("results")
+        .and_then(|r| r.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut tasks: Vec<Value> = Vec::new();
+    let mut held: Vec<Value> = Vec::new();
+    let mut github_read = true;
+    for result in results.iter_mut() {
+        let outcome = result
+            .get("outcome")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if outcome != "claimed" && outcome != "already-owned-by-this-session" {
+            continue;
+        }
+        let Some(row) = result.get("row").cloned() else {
+            continue;
+        };
+        // Payload defense in depth, as in claim_output (#5444).
+        if let Some(payload) = row.get("payload") {
+            if payload.is_null() || payload.as_object().is_some_and(|o| o.is_empty()) {
+                continue;
+            }
+        }
+        match fallback_guard(&row, worker) {
+            GuardOutcome::HeldBy(holder) => {
+                let task_id = row.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                let (repo, issue) = task_issue(&row);
+                let blocker = format!(
+                    "issue {repo}#{issue} is held in the GitHub fallback by {holder}; \
+                     primary-store claim auto-blocked to prevent double-serve (#6741)"
+                );
+                let resp = call(
+                    "/block",
+                    &json!({
+                        "task_id": task_id,
+                        "worker": worker,
+                        "reason_class": "fallback_held",
+                        "blocker": blocker,
+                        "progress": {},
+                    }),
+                );
+                if resp.get("ok").and_then(|o| o.as_bool()) == Some(false) {
+                    eprint(
+                        "repo-queue: WARNING: fallback guard block failed; \
+                         the task stays claimed under its lease",
+                    );
+                }
+                if let Some(obj) = result.as_object_mut() {
+                    obj.insert("outcome".to_string(), json!("guard-held"));
+                    obj.insert("held_by".to_string(), json!(holder));
+                }
+                held.push(json!({
+                    "task": task_id,
+                    "held_by": holder,
+                    "repo": repo,
+                    "issue": issue,
+                }));
+            }
+            GuardOutcome::Unchecked(e) => {
+                github_read = false;
+                let mut row = row;
+                if let Some(o) = row.as_object_mut() {
+                    o.insert(
+                        "guard_warning".to_string(),
+                        json!(format!(
+                            "fallback double-serve guard could not check GitHub: {e}"
+                        )),
+                    );
+                }
+                tasks.push(row);
+            }
+            GuardOutcome::Serve => tasks.push(row),
+        }
+    }
+    let claimed = results
+        .iter()
+        .filter(|r| r.get("outcome").and_then(|v| v.as_str()) == Some("claimed"))
+        .count();
+    let held_by_session = results
+        .iter()
+        .filter(|r| {
+            matches!(
+                r.get("outcome").and_then(|v| v.as_str()),
+                Some("claimed") | Some("already-owned-by-this-session")
+            )
+        })
+        .count();
+    let mut out = json!({
+        "results": results,
+        "tasks": tasks,
+        "claimed": claimed,
+        "requested": requested,
+        "guard_held": held,
+    });
+    attach_mode_line(&mut out, "claim", legs_served(true, github_read));
+    print_json(&out);
+    if held_by_session == 0 {
+        eprint("repo-queue: by-ids claim held none of the named tasks (#9178 §3)");
+        return NO_CLAIM_EXIT;
+    }
+    0
 }
 
 /// The batch claim's response handling (#8217): the broker ran the
@@ -818,21 +1068,31 @@ pub(super) fn cmd_heartbeat(rest: &[String]) -> i32 {
         Ok(v) => v,
         Err(e) => die(2, &e),
     };
-    let resp = unwrap_ok_fb(
-        call_fb(
-            "/heartbeat",
-            &json!({
-                "task_id": args.pos_i64(0, "task_id"),
-                "worker": opt_worker(&args),
-                "lane": lane_arg(&args),
-                "extend_seconds": extend_seconds,
-                "progress": progress_arg(&args),
-            }),
-        ),
-        "/heartbeat",
-    );
+    let body = json!({
+        "task_id": args.pos_i64(0, "task_id"),
+        "worker": opt_worker(&args),
+        "lane": lane_arg(&args),
+        "extend_seconds": extend_seconds,
+        "progress": progress_arg(&args),
+    });
+    // #16874: on a store-down outcome the local replica gets its
+    // chance to serve against the local lease before the
+    // fallback switch.
+    let resp = match call_routed("/heartbeat", &body) {
+        Ok(resp) => resp,
+        Err(down) => match super::replica::serve_heartbeat(&body) {
+            Some((out, code)) => {
+                print_json(&out);
+                return code;
+            }
+            None => broker_down("/heartbeat", down),
+        },
+    };
     let mut row = require_row(&resp, "heartbeat_task");
     attach_mode_line(&mut row, "heartbeat", legs_served(true, true));
+    // #16874 Decision 2: a broker-served heartbeat is a recovery
+    // point — reconcile any locally held claims.
+    super::replica::attach_replica_sync(&mut row);
     print_json(&row);
     0
 }
@@ -848,21 +1108,31 @@ pub(super) fn cmd_checkpoint(rest: &[String]) -> i32 {
     let stage = args
         .get("stage")
         .unwrap_or_else(|| die(2, "checkpoint: --stage is required"));
-    let resp = unwrap_ok_fb(
-        call_fb(
-            "/checkpoint",
-            &json!({
-                "task_id": args.pos_i64(0, "task_id"),
-                "worker": opt_worker(&args),
-                "lane": lane_arg(&args),
-                "stage": stage,
-                "progress": progress_arg(&args).unwrap_or(json!({})),
-            }),
-        ),
-        "/checkpoint",
-    );
+    let body = json!({
+        "task_id": args.pos_i64(0, "task_id"),
+        "worker": opt_worker(&args),
+        "lane": lane_arg(&args),
+        "stage": stage,
+        "progress": progress_arg(&args).unwrap_or(json!({})),
+    });
+    // #16874: on a store-down outcome the local replica gets its
+    // chance to serve against the local lease before the
+    // fallback switch.
+    let resp = match call_routed("/checkpoint", &body) {
+        Ok(resp) => resp,
+        Err(down) => match super::replica::serve_checkpoint(&body) {
+            Some((out, code)) => {
+                print_json(&out);
+                return code;
+            }
+            None => broker_down("/checkpoint", down),
+        },
+    };
     let mut row = require_row(&resp, "checkpoint_task");
     attach_mode_line(&mut row, "checkpoint", legs_served(true, true));
+    // #16874 Decision 2: a broker-served checkpoint is a recovery
+    // point — reconcile any locally held claims.
+    super::replica::attach_replica_sync(&mut row);
     print_json(&row);
     0
 }
@@ -996,6 +1266,94 @@ pub(super) fn cmd_reprioritize(rest: &[String]) -> i32 {
     print_json(&served_row(
         require_row(&resp, "reprioritize_task"),
         "reprioritize",
+    ));
+    0
+}
+
+/// #9178 §1 criterion 2, update half: set, replace, or clear a
+/// live task's resume hint (`resume_session_id`) after enqueue.
+/// The broker enforces who may change it — the task creator, its
+/// bound worker/session, or an explicit operator action carrying
+/// a reason — and audit-logs every change as a `resume_updated`
+/// event. The actor is the authenticated caller identity
+/// (opt_worker), exactly like the other lifecycle verbs.
+pub(super) fn cmd_resume_update(rest: &[String]) -> i32 {
+    let args = parse_verb_args(
+        "resume-update",
+        rest,
+        &["worker", "reason", "session", "bound-session"],
+        &["clear", "operator"],
+    );
+    reject_extra_pos("resume-update", &args, 1);
+    let id = args.pos_i64(0, "task_id");
+    let mut body =
+        json!({"task_id": id, "worker": opt_worker(&args), "reason": args.get("reason")});
+    match (args.get("session"), args.has("clear")) {
+        (Some(s), false) => body["resume_session_id"] = json!(s),
+        (None, true) => body["resume_session_id"] = Value::Null,
+        (Some(_), true) => die(
+            2,
+            "resume-update: pass either --session <id> or --clear, not both",
+        ),
+        (None, false) => die(
+            2,
+            "resume-update: pass --session <id> to set the hint or --clear to remove it",
+        ),
+    }
+    if args.has("operator") {
+        body["operator"] = json!(true);
+    }
+    if let Some(s) = args.get("bound-session") {
+        body["session_id"] = json!(s);
+    }
+    let resp = unwrap_ok(call("/resume-update", &body));
+    print_json(&served_row(
+        require_row(&resp, "resume_update"),
+        "resume-update",
+    ));
+    0
+}
+
+/// #9178 §4 criterion 1, update half (#16666): set or clear a
+/// live task's `manual_only` flag after enqueue. The broker
+/// enforces who may change it — the task creator, its bound
+/// worker/session, or an explicit operator action carrying a
+/// reason — and audit-logs every change as a `manual_only_updated`
+/// event. The actor is the authenticated caller identity
+/// (opt_worker), exactly like the other lifecycle verbs.
+pub(super) fn cmd_manual_only_update(rest: &[String]) -> i32 {
+    let args = parse_verb_args(
+        "manual-only-update",
+        rest,
+        &["worker", "reason", "bound-session"],
+        &["set", "clear", "operator"],
+    );
+    reject_extra_pos("manual-only-update", &args, 1);
+    let id = args.pos_i64(0, "task_id");
+    let mut body =
+        json!({"task_id": id, "worker": opt_worker(&args), "reason": args.get("reason")});
+    match (args.has("set"), args.has("clear")) {
+        (true, false) => body["manual_only"] = json!(true),
+        (false, true) => body["manual_only"] = json!(false),
+        (true, true) => die(
+            2,
+            "manual-only-update: pass either --set or --clear, not both",
+        ),
+        (false, false) => die(
+            2,
+            "manual-only-update: pass --set to mark the task manual-only or --clear to release it",
+        ),
+    }
+    if args.has("operator") {
+        body["operator"] = json!(true);
+    }
+    if let Some(s) = args.get("bound-session") {
+        body["session_id"] = json!(s);
+    }
+    let resp = unwrap_ok(call("/manual-only-update", &body));
+    print_json(&served_row(
+        require_row(&resp, "manual_only_update"),
+        "manual-only-update",
     ));
     0
 }
@@ -1177,15 +1535,24 @@ pub(super) fn cmd_block(rest: &[String]) -> i32 {
         // progress the CURRENT broker already persists — no
         // broker change needed for the ledger-id half. Any
         // caller-supplied progress content is preserved; only a
-        // caller-set needs_drew.ledger_id of their own would be
+        // caller-set ledger_id of their own would be
         // overwritten, and the flag is the authoritative source.
+        // #13507 A1: the stamp is written under the new
+        // `needs_user` key AND the legacy `needs_drew` key
+        // (dual-key), merging caller content from either key —
+        // the legacy key's fields first, the new key's winning —
+        // so stored rows stay readable by pre-rename readers
+        // while new readers prefer `needs_user`.
         let mut stamp = json!({"ledger_id": nd.ledger_id});
-        if let Some(existing) = progress.get("needs_drew").and_then(|v| v.as_object()) {
-            for (k, v) in existing {
-                stamp[k] = v.clone();
+        for key in ["needs_drew", "needs_user"] {
+            if let Some(existing) = progress.get(key).and_then(|v| v.as_object()) {
+                for (k, v) in existing {
+                    stamp[k] = v.clone();
+                }
             }
-            stamp["ledger_id"] = json!(nd.ledger_id);
         }
+        stamp["ledger_id"] = json!(nd.ledger_id);
+        progress["needs_user"] = stamp.clone();
         progress["needs_drew"] = stamp;
     }
     let mut body = json!({
@@ -1213,6 +1580,11 @@ pub(super) fn cmd_block(rest: &[String]) -> i32 {
         if let Some(context) = &nd.context {
             nd_json["context"] = json!(context);
         }
+        // #13507 A1: dual-key the /block body — `needs_user` is
+        // the written key now; `needs_drew` rides along so a
+        // pre-rename broker still raises from the body. New
+        // brokers read `needs_user` first (from_block_request).
+        body["needs_user"] = nd_json.clone();
         body["needs_drew"] = nd_json;
     }
     let deps = dep_flags(&args);
@@ -1757,6 +2129,12 @@ pub(super) fn cmd_health(rest: &[String]) -> i32 {
         .and_then(|v| v.as_str())
         .unwrap_or("bitwarden");
     println!("project: {netloc} (resolved via {source})");
+    // #17074 item 3: when the hosted door served this call, name
+    // the route — `fleet agent doctor` reads this line to report
+    // the queue leg's route.
+    if let Some(door) = resp.get("hosted_door").and_then(|v| v.as_str()) {
+        println!("route: hosted door ({door})");
+    }
     let rows = resp
         .get("rows")
         .and_then(|r| r.as_array())

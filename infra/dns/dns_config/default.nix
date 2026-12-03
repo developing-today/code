@@ -4,6 +4,13 @@
     # TODO: allow alias to work like cname for "@" and direct strings on domains
     "@" = {
       provider = "porkbun";
+      # Global default TTL for generated records: the condensed output
+      # falls back to `DNSConfig."@".ttl` for any record without its own
+      # ttl. 600 is the applied value of record — every one of the 160
+      # records in the committed dns_config.yaml carries ttl 600 — so a
+      # regeneration reproduces it instead of silently dropping every
+      # ttl field (code#17057).
+      ttl = 600;
       records = {
         "@" = {
           "MX" = [
@@ -196,13 +203,36 @@
         #};
         "news" = "dt.smol.pub";
         "zettel" = "developing-today.github.io";
-        "mcpx" = "developing-today.github.io"; # code#1943 prep, NOT applied: Pages claim + challenge TXT follow at cutover; terraform apply needs Drew explicit go-ahead (code#1860)
-        # "zulip" = {
-        #   "ALIAS" = "developing-today.zulipchat.com"; # alias needs a new resource type
-        # };
-        # "git" = {
-        #   "ALIAS" = "github.com/developing-today/code"; # alias needs a new resource type
-        # };
+        # "mcpx" = "developing-today.github.io"; # code#1943 prep, NOT applied: Pages claim + challenge TXT follow at cutover; terraform apply needs Drew explicit go-ahead (code#1860). Kept commented out (code#17057) so a dns_config.yaml regeneration does not silently add this unapplied record to the managed config; uncomment as part of the cutover itself.
+        # Porkbun URL-forwarding + GitHub Pages records, imported into
+        # Terraform management 2026-11-29 under code#4989 (previously the
+        # 9 unmanaged records on this zone). The ALIAS entries point at
+        # Porkbun's forwarding host, not at the redirect targets.
+        "git" = {
+          "ALIAS" = "uixie.porkbun.com";
+        };
+        "code" = {
+          "ALIAS" = "uixie.porkbun.com";
+        };
+        "zk" = {
+          "ALIAS" = "uixie.porkbun.com";
+        };
+        "zulip" = {
+          "ALIAS" = "uixie.porkbun.com";
+        };
+        "*.git" = {
+          "CNAME" = "uixie.porkbun.com";
+        };
+        "*.code" = {
+          "CNAME" = "uixie.porkbun.com";
+        };
+        "*.zk" = {
+          "CNAME" = "uixie.porkbun.com";
+        };
+        "*.zulip" = {
+          "CNAME" = "uixie.porkbun.com";
+        };
+        "static" = "developing-today.github.io";
         "archive.zulip" = "developing-today.github.io";
         "_github-pages-challenge-developing-today.zettel" = {
           "TXT" = "cc887eecc305202ad8c44465de9d1a";

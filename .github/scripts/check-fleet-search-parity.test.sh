@@ -23,11 +23,15 @@ make_tree() {
     "pkgs/atlas-search/crates/atlas-search/src/server.rs" \
     "pkgs/atlas-search/crates/atlas-search/src/server/server_feedback.rs" \
     "pkgs/atlas-search/crates/atlas-search/src/server/server_http.rs" \
+    "pkgs/atlas-search/crates/atlas-search/src/server/server_error.rs" \
+    "pkgs/atlas-search/crates/atlas-search/src/server/server_config.rs" \
     "pkgs/fleet/crates/fleet-search/src/pyjson.rs" \
     "pkgs/fleet/crates/fleet-search/src/render.rs" \
     "pkgs/fleet/crates/fleet-search/src/server.rs" \
     "pkgs/fleet/crates/fleet-search/src/server/server_feedback.rs" \
-    "pkgs/fleet/crates/fleet-search/src/server/server_http.rs"; do
+    "pkgs/fleet/crates/fleet-search/src/server/server_http.rs" \
+    "pkgs/fleet/crates/fleet-search/src/server/server_error.rs" \
+    "pkgs/fleet/crates/fleet-search/src/server/server_config.rs"; do
     cp "$REPO_ROOT/$pair" "$dest/$pair"
   done
 }

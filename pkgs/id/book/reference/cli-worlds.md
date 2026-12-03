@@ -212,11 +212,11 @@ Failures: `--listen` together with `--stdio` is a clap error, exit `2`. An unrea
 
 A raw shell session paints its frames one of four ways, chosen per session with the `ID_DISPLAY` environment request (`ssh -o SetEnv=ID_DISPLAY=<mode>`, or `SendEnv` in `~/.ssh/config`). The tunnel passes the request through untouched. The mode changes only the painting — the world program sends the same frames either way — with one exception: `text` also makes the session's input line oriented.
 
-| Mode        | Painting                                                                                                                                                          |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auto`      | The default when `ID_DISPLAY` is not sent: the alternate screen, with the presentation tier the terminal probe selects. Nothing changes for anyone who does not ask. |
-| `alternate` | The alternate screen, painted with cursor addressing at Tier 2 or better. Choosing it states the terminal has cursor addressing; Tier 1 extras (synchronized output, graphics) still require the probe's positive evidence. The cursor is hidden for the session and shown again on exit. |
-| `primary`   | No alternate screen: the session homes and erases in the primary buffer, then paints each frame transition with cursor addressing. On exit the cursor is shown and moved below the final frame, which stays on show in scrollback. |
+| Mode        | Painting                                                                                                                                                                                                                                                                                                                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto`      | The default when `ID_DISPLAY` is not sent: the alternate screen, with the presentation tier the terminal probe selects. Nothing changes for anyone who does not ask.                                                                                                                                                      |
+| `alternate` | The alternate screen, painted with cursor addressing at Tier 2 or better. Choosing it states the terminal has cursor addressing; Tier 1 extras (synchronized output, graphics) still require the probe's positive evidence. The cursor is hidden for the session and shown again on exit.                                 |
+| `primary`   | No alternate screen: the session homes and erases in the primary buffer, then paints each frame transition with cursor addressing. On exit the cursor is shown and moved below the final frame, which stays on show in scrollback.                                                                                        |
 | `text`      | The low-write mode: no escape sequences are ever written. After the first view, only changed lines are sent; a resize sends the full frame again. Input is line oriented, parsed exactly like command mode's lines, so commands and moves are typed as lines. Suits dumb terminals, slow links, logs, and screen readers. |
 
 Failures: an `ID_DISPLAY` value outside the four names refuses the join with a one-line message naming the four values; the value sent is not echoed. Command mode (`cmd:`) is line oriented and ignores `ID_DISPLAY`.
@@ -384,6 +384,85 @@ $ id world fork ./toy-world-dir ./toy-world-copy --name toy-world-copy
 ```
 
 Failures: a destination that exists and is not empty fails the command, exit `1`. A source directory without a `journal.jsonl` fails the command, exit `1`.
+
+## `template-export`
+
+Exports a durable world on disk as a template bundle (#8282). Local only; no host is contacted. This is a different mechanism from `fork --template`, which only marks a fork reusable in its provenance: a template bundle is a file other worlds are created from with `template-create` below.
+
+```
+id world template-export <DIR> <OUT> [OPTIONS]
+```
+
+| Flag           | Argument       | Default  | Meaning                                                                 |
+| -------------- | -------------- | -------- | ----------------------------------------------------------------------- |
+| `<DIR>`        | directory path | required | Directory of the world to export (the one holding `journal.jsonl`).     |
+| `<OUT>`        | file path      | required | File to write the template to. It must not exist yet.                   |
+| `--keep-state` | `kv` key       | none     | A `kv` key to carry as template state. Repeatable.                      |
+| `--json`       | switch         | off      | Print one JSON object instead of text lines.                            |
+
+Behaviour: writes the template as JSON: the active program as a bundle reference and the `kv` entries named with `--keep-state`. Capabilities, author keys and grants are stripped and only counted.
+
+Example:
+
+```
+$ id world template-export ./toy-world-dir ./toy-template.json --keep-state settings
+```
+
+Failures: a program that was not installed from a bundle is refused, exit `1`. An `<OUT>` file that already exists fails the command, exit `1`.
+
+## `template-create`
+
+Creates a new durable world on disk from a template (#8282). Local only; no host or network is contacted.
+
+```
+id world template-create <TEMPLATE> <DIR> [OPTIONS]
+```
+
+| Flag          | Argument                        | Default                      | Meaning                                                                                              |
+| ------------- | ------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `<TEMPLATE>`  | file path                       | required                     | Template file written by `id world template-export`.                                                 |
+| `<DIR>`       | directory path                  | required                     | Directory to create the world in. It must be absent or empty.                                        |
+| `--name`      | string (`a-z`, `0-9`, `-`, `_`) | directory's name             | The new world's ID.                                                                                  |
+| `--bundle`    | file path                       | none                         | A program bundle file the template may name. Repeatable.                                             |
+| `--trust-key` | hex (64 characters)             | none                         | An author key whose bundles the new world trusts. Repeatable. With none, the world keeps no trust list. |
+| `--seed`      | integer                         | `1`                          | Deterministic seed supplied to the program's initializer.                                            |
+| `--json`      | switch                          | off                          | Print one JSON object instead of text lines.                                                         |
+
+Behaviour: the world gets a fresh id and starts with the template's state. Each program the template names installs from a bundle file given with `--bundle`, through the same verification as a sideloaded bundle. A program with no matching bundle is recorded in the world's `template-gaps.json` instead; `template-resume` below fills those gaps later.
+
+Example:
+
+```
+$ id world template-create ./toy-template.json ./toy-world-2 --bundle ./toy-program.bundle
+```
+
+Failures: a directory that exists and is not empty fails the command, exit `1`.
+
+## `template-resume`
+
+Installs the programs a template-created world is still missing (#8282). Local only; no host or network is contacted.
+
+```
+id world template-resume <DIR> [OPTIONS]
+```
+
+| Flag          | Argument            | Default  | Meaning                                                                                              |
+| ------------- | ------------------- | -------- | ---------------------------------------------------------------------------------------------------- |
+| `<DIR>`       | directory path      | required | Directory of the template-created world.                                                             |
+| `--bundle`    | file path           | none     | A program bundle file that may fill a gap. Repeatable.                                               |
+| `--trust-key` | hex (64 characters) | none     | An author key whose bundles the world trusts. Repeatable. With none, the world keeps no trust list.  |
+| `--seed`      | integer             | `1`      | Deterministic seed supplied to the program's initializer.                                            |
+| `--json`      | switch              | off      | Print one JSON object instead of text lines.                                                         |
+
+Behaviour: reads the world's `template-gaps.json` and installs each recorded program whose exact bundle is given with `--bundle`, through the same verification as a sideloaded bundle. Programs still missing stay recorded.
+
+Example:
+
+```
+$ id world template-resume ./toy-world-2 --bundle ./toy-program.bundle
+```
+
+Failures: none specific to this subcommand beyond the common exit behaviour.
 
 ## `provenance`
 

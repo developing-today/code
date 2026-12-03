@@ -197,6 +197,22 @@ fn write_profile(path: &PathBuf, profile: &Profile) -> R<()> {
 const BRIDGE_NEEDS: &str =
     "HTTPS to the message bridge, and the fleet token by name through fleet secrets";
 
+const QUEUE_NEEDS: &str = "the queue broker: its socket on the laptop, the laptop \
+    transport from elsewhere, or the hosted door when one is configured";
+
+/// The hosted-door route a `fleet queue health` answer names when
+/// the door served it (#17074 item 3): the health verb prints
+/// `route: hosted door (<base>)` off the envelope's `hosted_door`
+/// marker, and doctor reports that route on the queue leg.
+fn hosted_door_route(health_stdout: &str) -> Option<String> {
+    health_stdout.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix("route: hosted door (")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .map(str::to_string)
+    })
+}
+
 /// One leg's answer from this seat.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Leg {
@@ -283,6 +299,22 @@ pub fn probe(world: &dyn World, how: BridgeProbe) -> Vec<Leg> {
         let route = plain.ok().then_some("plain");
         (plain, route)
     };
+    // #17074 item 3: a queue leg the hosted door served reports
+    // that route by name — off-tailnet, the door IS the queue leg.
+    let queue_leg = if queue_out.ok() {
+        match hosted_door_route(&queue_out.stdout) {
+            Some(door) => Leg {
+                name: "queue",
+                ok: true,
+                detail: format!("answers via the hosted door ({door})"),
+                needs: QUEUE_NEEDS,
+                route: Some("hosted"),
+            },
+            None => leg("queue", &queue_out, "answers", QUEUE_NEEDS),
+        }
+    } else {
+        leg("queue", &queue_out, "answers", QUEUE_NEEDS)
+    };
     vec![
         match how {
             // The service answering is not this seat reading a
@@ -306,12 +338,7 @@ pub fn probe(world: &dyn World, how: BridgeProbe) -> Vec<Leg> {
                 leg("bridge", &bridge_out, "the mailbox answers", BRIDGE_NEEDS)
             }
         },
-        leg(
-            "queue",
-            &queue_out,
-            "answers",
-            "the queue broker: its socket on the laptop, or the laptop transport from elsewhere",
-        ),
+        queue_leg,
         Leg {
             route: github_route,
             ..leg(

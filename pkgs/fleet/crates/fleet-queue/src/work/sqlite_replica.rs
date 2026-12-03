@@ -165,6 +165,36 @@ impl SqliteReplica {
             .map_err(|e| unavailable("read cloud claim", e))
     }
 
+    /// Every recorded local claim, live or expired, in task-id
+    /// order — the set reconciliation works over (the same set
+    /// `sync_up` reports). The broker adapter in the client
+    /// (`client::replica`) enumerates claims through here because
+    /// its cloud is the broker, not an attached store.
+    pub fn local_claims(&self) -> Result<Vec<ReplicaClaim>, ReplicaError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT task_id, worker, lane, lease_seconds FROM replica_claims
+                 ORDER BY task_id",
+            )
+            .map_err(|e| unavailable("read local claims", e))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(ReplicaClaim {
+                    task_id: row.get(0)?,
+                    worker: row.get(1)?,
+                    lane: row.get(2)?,
+                    lease_seconds: row.get(3)?,
+                })
+            })
+            .map_err(|e| unavailable("read local claims", e))?;
+        let mut local = Vec::new();
+        for row in rows {
+            local.push(row.map_err(|e| unavailable("read local claims", e))?);
+        }
+        Ok(local)
+    }
+
     /// The live local claim on `task_id`, if one is held and unexpired.
     fn live_claim(&self, task_id: i64) -> Result<Option<ReplicaClaim>, ReplicaError> {
         let claim = self
@@ -362,30 +392,7 @@ impl CoordinationReplica for SqliteReplica {
             view.into_iter().map(|(id, w, l)| (id, (w, l))).collect();
         // Every recorded local claim, live or expired, reconciles —
         // the same set MemoryReplica reports.
-        let local: Vec<ReplicaClaim> = {
-            let mut stmt = self
-                .conn
-                .prepare(
-                    "SELECT task_id, worker, lane, lease_seconds FROM replica_claims
-                     ORDER BY task_id",
-                )
-                .map_err(|e| unavailable("read local claims", e))?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok(ReplicaClaim {
-                        task_id: row.get(0)?,
-                        worker: row.get(1)?,
-                        lane: row.get(2)?,
-                        lease_seconds: row.get(3)?,
-                    })
-                })
-                .map_err(|e| unavailable("read local claims", e))?;
-            let mut local = Vec::new();
-            for row in rows {
-                local.push(row.map_err(|e| unavailable("read local claims", e))?);
-            }
-            local
-        };
+        let local: Vec<ReplicaClaim> = self.local_claims()?;
         let mut report = ReconcileReport::default();
         for claim in &local {
             match view.get(&claim.task_id) {
@@ -460,6 +467,45 @@ mod tests {
         let mut replica = SqliteReplica::open(&local, now).unwrap();
         replica.attach_cloud(&cloud).unwrap();
         (replica, local, cloud)
+    }
+
+    #[test]
+    fn local_claims_lists_every_recorded_claim_in_task_order() {
+        // Oracle (#16874): the broker sync adapter enumerates the
+        // local claims through local_claims — it must see every
+        // recorded claim (live or expired), in task order, with
+        // the recorded identity and lease intact.
+        let (mut replica, local, cloud) = open_replica("local-claims", 1_000);
+        replica.claim(9, "worker-a", "lane-x", 300).unwrap();
+        replica.claim(3, "worker-b", "lane-y", 120).unwrap();
+        // Expire both claims; recorded claims still enumerate.
+        replica.set_now(10_000);
+        replica.claim(5, "worker-a", "lane-x", 60).unwrap();
+        let claims = replica.local_claims().unwrap();
+        assert_eq!(
+            claims,
+            vec![
+                ReplicaClaim {
+                    task_id: 3,
+                    worker: "worker-b".to_string(),
+                    lane: "lane-y".to_string(),
+                    lease_seconds: 120,
+                },
+                ReplicaClaim {
+                    task_id: 5,
+                    worker: "worker-a".to_string(),
+                    lane: "lane-x".to_string(),
+                    lease_seconds: 60,
+                },
+                ReplicaClaim {
+                    task_id: 9,
+                    worker: "worker-a".to_string(),
+                    lane: "lane-x".to_string(),
+                    lease_seconds: 300,
+                },
+            ]
+        );
+        cleanup(&[&local, &cloud]);
     }
 
     #[test]

@@ -36,7 +36,7 @@ import { buildOutcomeView, drillOutcomeFacts, type OutcomeDrillSelector } from "
 import { OutcomeFactStore } from "./outcome-attribution.ts";
 import { itemServiceLinks } from "./service-links.ts";
 import { sectionPoolIdsFromConfig } from "./aa.ts";
-import { listOpenNeedsDrew } from "./needs-drew.ts";
+import { listOpenNeedsUser } from "./needs-drew.ts";
 import { dismissDecisionSets, listOpenDecisionSets, sweepDecisionSets } from "./decisions.ts";
 import { listStackHealthDown, readStackHealthStates } from "./stack-health.ts";
 import { buildHealth, pageRenderHealth, recordRender } from "./health.ts";
@@ -121,6 +121,9 @@ import { buildBriefs } from "./brief.ts";
 import { startActionsExecApplier } from "./actions-exec-apply.ts";
 import { listDigestArchives, readDigestArchive } from "./digest.ts";
 import { classEnabled, getAlertsStore, startAlertEngine, type PushPayload } from "./alerts.ts";
+import { consoleCandidateStore } from "./console-candidates.ts";
+import { startSpendRollupIngestion } from "./spend-ingestion.ts";
+import { readPushCensus } from "./push-registry.ts";
 import { buildIncidentEnvelope, incidentPageThreshold, incidentTarget, renderIncidentPage } from "./incident-page.ts";
 import { recordSwProbe, sendPush, swProbeSummary } from "./push.ts";
 import { renderDigest, esc } from "./render.ts";
@@ -145,6 +148,8 @@ import {
   sloJournal,
   promptsStore,
   loadSpendCards,
+  costAnomalyEvidence,
+  spendRollupIngestion,
   readyAgentDispatchStates,
   coverageSnapshot,
   actionsStore,
@@ -171,6 +176,8 @@ import {
 } from "./server-wiring.ts";
 import { json, jsonCompact, html, serviceWorkerResponse } from "./server-respond.ts";
 import { paginateSearchResults, parseSearchPagination, SEARCH_DEFAULT_LIMIT } from "./search-view.ts";
+import { AskService, renderAsk, type AskSource } from "./ask.ts";
+import { renderProposal, validateAskProposal } from "./ask-proposals.ts";
 import { questionsHtml, PWA_MANIFEST } from "./server-pages.ts";
 import {
   boardContext,
@@ -202,8 +209,10 @@ import {
 } from "./server-contexts.ts";
 import {
   handleReportsRead,
+  handleSpacesTimelineRead,
   handleReportWriteRoutes,
   handleIdentityRoutes,
+  handleAskWriteRoutes,
   handleWriteRoutes,
 } from "./server-write-routes.ts";
 import {
@@ -388,16 +397,87 @@ const metadataWebhookHandler = createMetadataWebhookHandler({
   },
 });
 
+/** #14084 S2: the census read behind /api/push-census.json and the
+ * /api/health pushCensus field. Null store reads as unavailable. */
+async function readPushCensusForHealth(): Promise<unknown> {
+  const store = await getAlertsStore();
+  if (!store) return { available: false };
+  return readPushCensus(store.registryClient(), store.itemStages());
+}
+
 async function handler(req: Request, remoteAddress?: string): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
   const prov = () => source.provenance();
   const provDetail = () => source.provenanceDetail?.();
 
+  // #18557 (#1255 v1 slice 1): grounded, read-only /ask. The readers are
+  // the aggregator's named read models only; observedAt is the newest
+  // record stamp the read carried, and fixture provenance is passed
+  // through so fixture-backed answers are named as such. The service is
+  // constructed per request from readers alone — no action store, no
+  // fetch — so this surface cannot write.
+  const askService = () =>
+    new AskService([
+      {
+        name: "projects",
+        label: "Project pool",
+        read: async () => {
+          const pool = await source.projects();
+          return {
+            observedAt: pool.reduce<string | null>(
+              (max, p) => (p.updatedAt && (max === null || p.updatedAt > max) ? p.updatedAt : max),
+              null,
+            ),
+            fixture: prov().items.includes("fixture"),
+            rows: pool.map((p) => ({
+              ref: p.ref,
+              title: p.title,
+              url: p.issueUrl,
+              text: `${p.ref} “${p.title}” is ${p.state}${p.status ? `, project status ${p.status}` : ""}.`,
+              updatedAt: p.updatedAt ?? null,
+            })),
+          };
+        },
+      } satisfies AskSource,
+      {
+        name: "board",
+        label: "Board",
+        read: async () => {
+          const board = await source.board();
+          return {
+            observedAt: board.reduce<string | null>(
+              (max, b) => (b.updatedAt && (max === null || b.updatedAt > max) ? b.updatedAt : max),
+              null,
+            ),
+            fixture: prov().board.includes("fixture"),
+            rows: board.map((b) => ({
+              ref: b.links[0]?.ref ?? b.id,
+              title: b.title,
+              url:
+                b.kaneoUrl ??
+                (b.links[0] ? `https://github.com/${b.links[0].ref.replace("#", "/issues/")}` : "/board"),
+              text: `${b.title} is ${b.status} on the board (${b.repo}).`,
+              updatedAt: b.updatedAt ?? null,
+            })),
+          };
+        },
+      } satisfies AskSource,
+    ]);
+
   if (path === "/webhooks/github") return metadataWebhookHandler(req);
 
   if (req.method === "GET" && (path === "/reports" || path === "/api/reports.json")) {
     return handleReportsRead(req, path);
+  }
+
+  // C7 leaf 4 (#12351): the four project-space landings and the
+  // quarter-first reports timeline over the stored C7 records.
+  if (
+    req.method === "GET" &&
+    (path === "/spaces" || path === "/api/spaces.json" || path === "/timeline" || path === "/api/timeline.json")
+  ) {
+    return handleSpacesTimelineRead(req, path);
   }
 
   // C6 incident page (#15019, design §6): one evidence-backed page
@@ -459,6 +539,13 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
   // action route families — server-write-routes.ts (#13052).
   const writeResponse = await handleWriteRoutes(req, url, path, remoteAddress);
   if (writeResponse) return writeResponse;
+
+  // #18559: the /ask proposal confirm route — same write gates as the
+  // action routes, with target resolution through the ask readers.
+  const askWriteResponse = await handleAskWriteRoutes(req, path, remoteAddress, {
+    findRow: (sourceName, ref) => askService().findRow(sourceName, ref),
+  });
+  if (askWriteResponse) return askWriteResponse;
 
   if (path === "/api/events.json") {
     // #1739/#3323: the same source-native stream and filters as /events.
@@ -1402,6 +1489,51 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     return html(renderChat(await promptsStore.list({ includeArchived: true }), prov(), { showArchived }));
   }
 
+  if (path === "/ask") {
+    // #18557: the grounded read-only ask page. Same dashboard handler
+    // and authenticated read path as every other page; a turn runs only
+    // when ?q is present, and nothing is persisted server-side.
+    const svc = askService();
+    const q = url.searchParams.get("q");
+    const sourceName = url.searchParams.get("source") ?? svc.sourceNames()[0] ?? "";
+    const response = q === null ? null : await svc.answer(q, sourceName);
+    return html(renderAsk(response, svc.sourceNames(), q ?? "", sourceName));
+  }
+
+  if (path === "/api/ask.json") {
+    // #18557: the ask query API — stateless, read-only, registered
+    // sources only (see src/ask.ts). No DashAction can be submitted or
+    // applied through this route; it has no store handle at all.
+    const svc = askService();
+    const response = await svc.answer(
+      url.searchParams.get("q") ?? "",
+      url.searchParams.get("source") ?? svc.sourceNames()[0] ?? "",
+    );
+    return json(response, response.kind === "refusal" ? 400 : 200);
+  }
+
+  if (req.method === "POST" && path === "/api/ask/proposals") {
+    // #18559 (#1255 v1 slice 2): validate one typed action proposal
+    // against a fresh read of its cited source and render its
+    // confirmation section. This route submits NOTHING — no action
+    // store handle is used here; only the proposal's explicit confirm
+    // (POST /api/ask/confirm, server-write-routes.ts) can send the
+    // single DashAction, through the same gates as POST /api/actions.
+    try {
+      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const svc = askService();
+      const citations = Array.isArray(body?.citations) ? body.citations : [];
+      const citedRef = citations.find((c): c is string => typeof c === "string" && c.trim() !== "")?.trim();
+      const row = citedRef ? await svc.findRow(typeof body.source === "string" ? body.source : "", citedRef) : null;
+      const validated = validateAskProposal(body, row);
+      if (!validated.ok) return json({ error: validated.error }, 400);
+      if (!row) return json({ error: "the cited target could not be resolved" }, 400);
+      return json({ proposal: validated.proposal, html: renderProposal(validated.proposal, row) });
+    } catch (err) {
+      return json({ error: `invalid proposal: ${err instanceof Error ? err.message : err}` }, 400);
+    }
+  }
+
   if (path === "/api/comments/queue.json") {
     const all = await commentsStore.all();
     return json({ comments: queuedComments(all), counts: commentKindCounts(all) });
@@ -1785,8 +1917,8 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // #14062: the top-level status follows the degraded flag below.
     const body: Record<string, unknown> = { status: view.status, source: prov(), version: view.version };
     body.hostHealth = hostHealth
-      ? { host: hostHealth.host, backup: hostHealth.backup }
-      : { host: null, backup: null, state: "unavailable" };
+      ? { host: hostHealth.host, backup: hostHealth.backup, opencode: hostHealth.opencode }
+      : { host: null, backup: null, opencode: null, state: "unavailable" };
     const diag = source.diagnostics?.();
     if (diag) body.sections = diag;
     body.services = view.services.map((s) => ({
@@ -1813,8 +1945,27 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // #3976: push health (journal + reconciler state) reaches the
     // machine surface too, from the same assembly /health renders.
     body.push = view.push;
+    // #14084 S2: the push census (live endpoints by transport/client,
+    // last successful send, needs-user backlog) rides the same machine
+    // surface. Fail-soft: a store failure reports unavailable, never a
+    // 500 for the whole health read.
+    try {
+      body.pushCensus = await readPushCensusForHealth();
+    } catch {
+      body.pushCensus = { available: false };
+    }
     body.degraded = view.degraded;
     return json(body);
+  }
+
+  if (path === "/api/push-census.json") {
+    // #14084 S2: the one census read — endpoints by transport/client,
+    // last successful send, needs-user backlog with blocked-by totals.
+    try {
+      return json(await readPushCensusForHealth());
+    } catch {
+      return json({ available: false, error: "push registry unavailable" }, 503);
+    }
   }
 
   const itemJsonMatch = /^\/api\/item\/(.+)\.json$/.exec(path);
@@ -2062,6 +2213,16 @@ setTimeout(() => {
         todayContext(),
         programSources(),
         commentIdentities(),
+        // #14060 remaining slice: precompute the registry projection in
+        // the boot warm-up so the first /sessions or /api/registry.json
+        // request does not pay the cold merge on the request path (feed
+        // parse + laptop map + store merge; 36 s cold first hit in the
+        // #14060 filing, ~0.09 s warm). registry() shares one in-flight
+        // computation with request-path callers and keeps the merged
+        // snapshot while its inputs are unchanged, so this call costs
+        // later requests nothing, and a request landing mid-warm waits
+        // only for the remainder of the merge, never a second one.
+        source.registry(),
       ]);
       // #9781: warm the briefs' latest comments for the program pool
       // too — the board briefs read a subset of the same refs, so one
@@ -2301,56 +2462,73 @@ if (cfg.source === "live") {
 
 // The alert throat's engine (#3676): the ~60s delivery/escalation
 // tick (live mode only, fail-soft — see src/alerts.ts).
-startAlertEngine(cfg, async (): Promise<NotificationSnapshot> => {
-  const [
-    attention,
-    quota,
-    health,
-    actions,
-    comments,
-    needsDrewRaised,
-    decisionSets,
-    stackHealthDown,
-    stackHealthStates,
-    opencodeConfigText,
-  ] = await Promise.all([
-    attentionContext(),
-    source.quota().catch(() => emptyQuotaView()),
-    healthContext(false),
-    actionsStore.all().catch(() => []),
-    commentsStore.all().catch(() => []),
-    listOpenNeedsDrew(cfg.needsDrewFile).catch(() => []),
-    listOpenDecisionSets(cfg.decisionsFile).catch(() => []),
-    listStackHealthDown(cfg.stackHealthFile).catch(() => []),
-    readStackHealthStates(cfg.stackHealthFile).catch(() => ({})),
-    // #8882: the section-risk join reads the deployed config's route
-    // leaf sets; a missing/unreadable config yields no membership.
-    readFile(cfg.opencodeConfigFile, "utf8").catch(() => ""),
-  ]);
-  const drewActivity = [
-    ...actions
-      .filter((action) => action.author.kind === "drew")
-      .map((action) => ({ objectRef: action.objectRef, at: action.createdAt })),
-    ...comments
-      .filter((comment) => comment.author.kind === "drew")
-      .map((comment) => ({ objectRef: comment.objectRef, at: comment.createdAt })),
-  ];
-  return {
-    attention: attention.view,
-    quota,
-    health,
-    drewActivity,
-    soleDoorPoolIds: deriveSoleDoorPoolIds(quota),
-    sectionPools: sectionPoolIdsFromConfig(
+startAlertEngine(
+  cfg,
+  async (): Promise<NotificationSnapshot> => {
+    const [
+      attention,
+      quota,
+      health,
+      actions,
+      comments,
+      needsDrewRaised,
+      decisionSets,
+      stackHealthDown,
+      stackHealthStates,
       opencodeConfigText,
-      quota.pools.map((pool) => pool.id),
-    ),
-    needsDrewRaised,
-    decisionSets,
-    stackHealthDown,
-    stackHealthStates,
-  };
-});
+      consoleCandidates,
+    ] = await Promise.all([
+      attentionContext(),
+      source.quota().catch(() => emptyQuotaView()),
+      healthContext(false),
+      actionsStore.all().catch(() => []),
+      commentsStore.all().catch(() => []),
+      listOpenNeedsUser(cfg.needsDrewFile).catch(() => []),
+      listOpenDecisionSets(cfg.decisionsFile).catch(() => []),
+      listStackHealthDown(cfg.stackHealthFile).catch(() => []),
+      readStackHealthStates(cfg.stackHealthFile).catch(() => ({})),
+      // #8882: the section-risk join reads the deployed config's route
+      // leaf sets; a missing/unreadable config yields no membership.
+      readFile(cfg.opencodeConfigFile, "utf8").catch(() => ""),
+      // #14084 S3: console trouble candidates that currently stand.
+      consoleCandidateStore(cfg.notificationsFile)
+        .current()
+        .catch(() => []),
+    ]);
+    const drewActivity = [
+      ...actions
+        .filter((action) => action.author.kind === "drew")
+        .map((action) => ({ objectRef: action.objectRef, at: action.createdAt })),
+      ...comments
+        .filter((comment) => comment.author.kind === "drew")
+        .map((comment) => ({ objectRef: comment.objectRef, at: comment.createdAt })),
+    ];
+    return {
+      attention: attention.view,
+      quota,
+      health,
+      drewActivity,
+      consoleCandidates,
+      soleDoorPoolIds: deriveSoleDoorPoolIds(quota),
+      sectionPools: sectionPoolIdsFromConfig(
+        opencodeConfigText,
+        quota.pools.map((pool) => pool.id),
+      ),
+      needsDrewRaised,
+      decisionSets,
+      stackHealthDown,
+      stackHealthStates,
+    };
+  },
+  { costAnomalyEvidence },
+);
+
+// Production rollup ingestion (#18127): on the same ~60s cadence as
+// the alert tick, when the operator has opted in via
+// PM_SPEND_INGESTION_ENABLED (spend-ingestion.ts, built in
+// server-wiring.ts). Undefined while dormant — no timer, no export
+// reads, no store writes.
+startSpendRollupIngestion(spendRollupIngestion, cfg.alerts.tickMs);
 
 // The notify relay's laptop half (#8569 Phase 2 step 1): ~60s
 // heartbeats to the pm-notify edge Durable Object + the

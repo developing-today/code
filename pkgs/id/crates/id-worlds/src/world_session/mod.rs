@@ -69,11 +69,14 @@ mod documents;
 mod gesture;
 /// Bounded hex encoding (split from this module, #12671).
 mod hex;
+/// Module upload and install sessions (split from this module, #16255).
+mod install;
 /// Session core loop (split from this module, #8594).
 mod session_core;
 /// View state and view sending (split from this module, #8594).
 mod view;
 pub use hex::{decode_hex, encode_hex};
+pub(crate) use install::{ACTOR_DENIED, install_module_session, install_module_session_joined};
 
 use audit::{admin_frame_name, audit_admin_frame};
 pub(crate) use session_core::run_world_session;
@@ -334,6 +337,25 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         .await;
         return;
     };
+    // Carrier-tier join gate (#18621): when the transport declared its
+    // carrier and the session carries the world's join policy, a `join`
+    // arriving below the world's minimum tier is refused with the
+    // policy's named reason, or admitted read-only when the policy
+    // allows read-only joins below the minimum. The gate runs before
+    // any world lease exists, so a refused join never opens the world.
+    let mut read_only_join = false;
+    if matches!(frame, ClientFrame::Join { .. })
+        && let (Some(carrier), Some(policy)) = (config.carrier, config.join_policy)
+    {
+        match policy.authorize_join(carrier) {
+            Ok(crate::multi_transport::JoinAccess::Full) => {}
+            Ok(crate::multi_transport::JoinAccess::ReadOnly) => read_only_join = true,
+            Err(error) => {
+                let _ = send_error(&unattributed, io, &error.to_string()).await;
+                return;
+            }
+        }
+    }
     // Hub-level frames are about the server, not one world.
     match &frame {
         ClientFrame::Directory {} => {
@@ -507,15 +529,125 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         }
         return;
     }
-    run_world_session(
-        lease.service(),
-        io,
-        frame,
-        lease.name(),
-        config.documents_store.clone(),
-        caller_account,
-    )
-    .await;
+    if read_only_join {
+        // A below-minimum carrier admitted read-only (#18621): the
+        // wrapper answers every mutating frame with a named refusal and
+        // never delivers it to the world.
+        let mut io = ReadOnlyIo { inner: io };
+        run_world_session(
+            lease.service(),
+            &mut io,
+            frame,
+            lease.name(),
+            config.documents_store.clone(),
+            caller_account,
+        )
+        .await;
+    } else {
+        run_world_session(
+            lease.service(),
+            io,
+            frame,
+            lease.name(),
+            config.documents_store.clone(),
+            caller_account,
+        )
+        .await;
+    }
+}
+
+/// Frame `type` tags that mutate world or session state. A read-only
+/// carrier session (#18621) refuses each of these with a named reason
+/// instead of delivering it; view-only frames (`resize`,
+/// `screen_subscribe`, reads) pass through.
+const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
+    "attenuate",
+    "cancel_schedule",
+    "chat",
+    "compile",
+    "create_world",
+    "delegate_to_friend",
+    "force_cross_world_write",
+    "form_result",
+    "input",
+    "install_begin",
+    "install_chunk",
+    "install_finish",
+    "invite",
+    "paste",
+    "pointer",
+    "set_caps_ceiling",
+    "set_cross_world_write",
+    "set_execution_profile",
+    "set_file_scope",
+    "set_isolation",
+    "set_presentation_policy",
+    "set_schedule",
+    "update_caps",
+];
+
+/// [`SessionIo`] wrapper enforcing a read-only carrier join (#18621):
+/// mutating client frames are answered with an `error` frame naming the
+/// refusal and are never delivered to the session.
+struct ReadOnlyIo<'a, I> {
+    inner: &'a mut I,
+}
+
+impl<I: SessionIo> SessionIo for ReadOnlyIo<'_, I> {
+    fn recv(&mut self) -> impl std::future::Future<Output = Inbound> + Send {
+        async move {
+            loop {
+                match self.inner.recv().await {
+                    Inbound::Text(text) => {
+                        let frame_type = serde_json::from_str::<serde_json::Value>(&text)
+                            .ok()
+                            .as_ref()
+                            .and_then(|value| value.get("type"))
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned);
+                        if let Some(frame_type) = frame_type
+                            && READ_ONLY_REFUSED_FRAME_TYPES.contains(&frame_type.as_str())
+                        {
+                            let refusal = serde_json::json!({
+                                "type": "error",
+                                "message": format!(
+                                    "read-only carrier session: '{frame_type}' frames are \
+                                     refused — this join arrived on a carrier below the \
+                                     world's minimum tier for writes (#18621)"
+                                ),
+                            });
+                            if !self.inner.send(refusal.to_string()).await {
+                                return Inbound::Closed;
+                            }
+                            continue;
+                        }
+                        return Inbound::Text(text);
+                    }
+                    inbound => return inbound,
+                }
+            }
+        }
+    }
+
+    fn send(&mut self, frame: String) -> impl std::future::Future<Output = bool> + Send {
+        self.inner.send(frame)
+    }
+
+    fn supports_bytes(&self) -> bool {
+        self.inner.supports_bytes()
+    }
+
+    fn send_bytes(&mut self, frame: Vec<u8>) -> impl std::future::Future<Output = bool> + Send {
+        self.inner.send_bytes(frame)
+    }
+
+    fn mark_authorized(&mut self) {
+        self.inner.mark_authorized();
+    }
+
+    fn authenticated_caller_account(&self) -> Option<&str> {
+        self.inner.authenticated_caller_account()
+    }
 }
 
 /// Apply an isolation change for the admin token, or for a signed request
@@ -912,285 +1044,6 @@ async fn send_module_bytes<I: SessionIo>(
         return Err("connection closed");
     }
     Ok(())
-}
-
-/// The wire code carried by error frames that refuse a joined
-/// session's role/capability action (design #835 §5): one stable,
-/// non-oracular code for invalid, expired, revoked, and insufficient
-/// capabilities alike.
-const ACTOR_DENIED: &str = "actor_denied";
-
-/// Receive one upload's chunks and its terminating `install_end`,
-/// exactly as the install paths have always framed them. Shared by
-/// the pre-join admin install and the joined builder install so the
-/// upload safeguards (offsets, chunk bounds, strict frame parsing)
-/// cannot drift apart.
-#[cfg(feature = "sandbox")]
-async fn receive_module_upload<I: SessionIo>(
-    io: &mut I,
-    total_bytes: usize,
-) -> Result<Vec<u8>, &'static str> {
-    let mut bytes = Vec::with_capacity(total_bytes);
-    while bytes.len() < total_bytes {
-        let incoming = tokio::time::timeout(Duration::from_secs(30), io.recv())
-            .await
-            .map_err(|_| "timed out receiving module")?;
-        let Inbound::Text(text) = incoming else {
-            return Err("invalid module chunk frame");
-        };
-        let Ok(ClientFrame::InstallChunk { offset, data_hex }) =
-            parse_json_without_duplicate_keys(&text)
-                .and_then(|value| serde_json::from_value::<ClientFrame>(value))
-        else {
-            return Err("expected module chunk frame");
-        };
-        if offset != bytes.len() || data_hex.len() > MAX_WORLD_MODULE_CHUNK_BYTES * 2 {
-            return Err("invalid module chunk offset or size");
-        }
-        let Some(chunk) = decode_hex(&data_hex) else {
-            return Err("module chunk must be hexadecimal");
-        };
-        if chunk.is_empty() || chunk.len() > total_bytes.saturating_sub(bytes.len()) {
-            return Err("invalid module chunk length");
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-
-    let incoming = tokio::time::timeout(Duration::from_secs(30), io.recv())
-        .await
-        .map_err(|_| "timed out waiting for install completion")?;
-    if !matches!(incoming, Inbound::Text(ref text) if matches!(parse_json_without_duplicate_keys(text).and_then(|value| serde_json::from_value::<ClientFrame>(value)), Ok(ClientFrame::InstallEnd)))
-    {
-        return Err("expected install_end frame");
-    }
-    Ok(bytes)
-}
-
-/// A joined builder session's module install (design #835 phase 3):
-/// the same upload sequence and safeguards as the pre-join admin
-/// install, but authorized by the session's live capability — an
-/// early `BUILDER` check before any bytes are received, and the
-/// actor's own re-check at the effect boundary inside
-/// [`WorldService::install_wasm_authorized`]. Role denials carry the
-/// `actor_denied` wire code. Returns whether the session continues.
-async fn install_module_session_joined<I: SessionIo>(
-    service: &WorldService,
-    io: &mut I,
-    token: &JoinCapability,
-    total_bytes: usize,
-    claimed_hash: Option<&str>,
-    signature: Option<&ModuleSignature>,
-    seed: u64,
-) -> bool {
-    if service
-        .world()
-        .authorize(token.clone(), WorldScopes::BUILDER)
-        .await
-        .is_err()
-    {
-        return send_error_with_code(
-            service.frame_meter(),
-            io,
-            Some(ACTOR_DENIED),
-            "module install denied",
-        )
-        .await;
-    }
-    if total_bytes == 0
-        || total_bytes > MAX_WORLD_MODULE_BYTES
-        || claimed_hash.is_some_and(|hash| {
-            hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-    {
-        return send_error(
-            service.frame_meter(),
-            io,
-            "invalid module size or content hash",
-        )
-        .await;
-    }
-    let upload_permit = match service.try_reserve_module_upload() {
-        Ok(permit) => permit,
-        Err(_) => {
-            return send_error(
-                service.frame_meter(),
-                io,
-                "world is busy installing another module",
-            )
-            .await;
-        }
-    };
-    #[cfg(not(feature = "sandbox"))]
-    {
-        let _ = (token, upload_permit, signature, seed);
-        return send_error(
-            service.frame_meter(),
-            io,
-            "module installation requires the sandbox feature",
-        )
-        .await;
-    }
-
-    #[cfg(feature = "sandbox")]
-    {
-        if !send_json(
-            service.frame_meter(),
-            io,
-            &ServerFrame::UploadReady {
-                chunk_bytes: MAX_WORLD_MODULE_CHUNK_BYTES,
-            },
-        )
-        .await
-        {
-            return false;
-        }
-        let bytes = match receive_module_upload(io, total_bytes).await {
-            Ok(bytes) => bytes,
-            Err(message) => return send_error(service.frame_meter(), io, message).await,
-        };
-        let actual_hash = module_hash(&bytes);
-        if claimed_hash.is_some_and(|claimed| actual_hash != claimed.to_ascii_lowercase()) {
-            return send_error(service.frame_meter(), io, "module content hash mismatch").await;
-        }
-        let installed = service
-            .install_wasm_authorized(
-                token.clone(),
-                bytes,
-                seed,
-                &actual_hash,
-                upload_permit,
-                signature,
-            )
-            .await;
-        match installed {
-            Ok((module_hash, sequence)) => {
-                send_json(
-                    service.frame_meter(),
-                    io,
-                    &ServerFrame::ModuleInstalled {
-                        module_hash: &module_hash,
-                        sequence,
-                    },
-                )
-                .await
-            }
-            Err(InstallError::ActorDenied) => {
-                send_error_with_code(
-                    service.frame_meter(),
-                    io,
-                    Some(ACTOR_DENIED),
-                    "module install denied",
-                )
-                .await
-            }
-            Err(error) => {
-                let message = match error {
-                    InstallError::Disabled => "module installation is not enabled on this host",
-                    InstallError::Unauthorized | InstallError::ActorDenied => {
-                        "module install denied"
-                    }
-                    InstallError::InvalidUpload => "invalid module upload",
-                    InstallError::RawModuleDisabled => {
-                        "raw module uploads are disabled by source-only policy"
-                    }
-                    InstallError::InvalidModule => {
-                        "Wasm module failed validation or initialization"
-                    }
-                    InstallError::UntrustedModule => "module signature is not trusted",
-                    InstallError::Unavailable => "world could not activate the module",
-                };
-                send_error(service.frame_meter(), io, message).await
-            }
-        }
-    }
-}
-
-async fn install_module_session<I: SessionIo>(
-    service: &WorldService,
-    io: &mut I,
-    admin_token: &str,
-    total_bytes: usize,
-    claimed_hash: Option<&str>,
-    signature: Option<&ModuleSignature>,
-    seed: u64,
-) -> Result<(), &'static str> {
-    if admin_token.len() > MAX_ADMIN_TOKEN_BYTES
-        || service.authorize_admin(Some(admin_token)).is_err()
-    {
-        return Err("module install denied");
-    }
-    if total_bytes == 0
-        || total_bytes > MAX_WORLD_MODULE_BYTES
-        || claimed_hash.is_some_and(|hash| {
-            hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-    {
-        return Err("invalid module size or content hash");
-    }
-    let upload_permit = service
-        .try_reserve_module_upload()
-        .map_err(|_| "world is busy installing another module")?;
-    #[cfg(not(feature = "sandbox"))]
-    {
-        let _ = (io, seed, upload_permit, signature);
-        return Err("module installation requires the sandbox feature");
-    }
-
-    #[cfg(feature = "sandbox")]
-    {
-        if !send_json(
-            service.frame_meter(),
-            io,
-            &ServerFrame::UploadReady {
-                chunk_bytes: MAX_WORLD_MODULE_CHUNK_BYTES,
-            },
-        )
-        .await
-        {
-            return Err("connection closed");
-        }
-        let bytes = receive_module_upload(io, total_bytes).await?;
-        let actual_hash = module_hash(&bytes);
-        if claimed_hash.is_some_and(|claimed| actual_hash != claimed.to_ascii_lowercase()) {
-            return Err("module content hash mismatch");
-        }
-        let (module_hash, sequence) = service
-            .install_wasm_reserved(
-                Some(admin_token),
-                bytes,
-                seed,
-                &actual_hash,
-                upload_permit,
-                false,
-                None,
-                signature,
-            )
-            .await
-            .map_err(|error| match error {
-                InstallError::Disabled => "module installation is not enabled on this host",
-                InstallError::Unauthorized | InstallError::ActorDenied => "module install denied",
-                InstallError::InvalidUpload => "invalid module upload",
-                InstallError::RawModuleDisabled => {
-                    "raw module uploads are disabled by source-only policy"
-                }
-                InstallError::InvalidModule => "Wasm module failed validation or initialization",
-                InstallError::UntrustedModule => "module signature is not trusted",
-                InstallError::Unavailable => "world could not activate the module",
-            })?;
-        if !send_json(
-            service.frame_meter(),
-            io,
-            &ServerFrame::ModuleInstalled {
-                module_hash: &module_hash,
-                sequence,
-            },
-        )
-        .await
-        {
-            return Err("connection closed");
-        }
-        Ok(())
-    }
 }
 
 async fn joined<I: SessionIo>(

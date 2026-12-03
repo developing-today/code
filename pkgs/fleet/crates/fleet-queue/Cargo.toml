@@ -18,6 +18,9 @@ client = [
   "dep:fleet-cert",
   "dep:rustls",
   "dep:rustls-pki-types",
+  # The client holds the local coordination replica (#8583), so a
+  # client build needs the SQLite store the replica is backed by.
+  "dep:rusqlite",
 ]
 queue-broker = [
   "client",
@@ -29,12 +32,15 @@ queue-broker = [
   "dep:rusqlite",
   "dep:rustls",
   "dep:rustls-pki-types",
+  "dep:x509-parser",
 ]
 secrets-broker = [
   "dep:chunked_transfer",
   "dep:fleet-config",
   "dep:libc",
   "dep:ureq",
+  "dep:rustls",
+  "dep:rustls-pki-types",
 ]
 
 [dependencies]
@@ -73,6 +79,7 @@ rustls = { version = "0.23", default-features = false, features = [
   "ring",
 ], optional = true }
 rustls-pki-types = { version = "1", optional = true }
+x509-parser = { version = "0.18", optional = true }
 
 # Standalone artifacts — the migration's rollback inventory (design
 # note §7): the same code as the fleet binary's queue domain, shipped

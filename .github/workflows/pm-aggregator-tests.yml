@@ -74,7 +74,10 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Run aggregator tests
         run: bun test
+      # if: always() — a failing test step must not skip the typecheck
+      # (#16835: the TS 7 baseUrl breakage stayed hidden exactly that way).
       - name: Typecheck
+        if: always()
         run: bunx tsc --noEmit
 
   projector:

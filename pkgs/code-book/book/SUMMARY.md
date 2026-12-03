@@ -9,6 +9,7 @@
 - [ID](systems/id.md)
 - [mcpx](systems/mcpx.md)
 - [Project Management](systems/project-management.md)
+- [Bedside & Away](systems/bedside-and-away.md)
 - [The Lab](systems/lab.md)
 - [The OpenCode and OpenChamber forks](systems/forks.md)
 - [Foundations: the shared substrate](systems/foundations.md)

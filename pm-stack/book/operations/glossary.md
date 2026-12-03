@@ -50,7 +50,7 @@ The PM vocabulary, defined as the surveys and the code use the terms. Where a te
 
 **Needs-Drew / needs-you tier.** The attention tier of items waiting on the owner, built by the census in `aggregator/src/needs-drew.ts` and split into hands, review, and agent-decides sets by `needsDrewWait`. The console renames the buckets for the phone: Questions, Only you can do, Reviews, Escalated (D13).
 
-**Notify relay.** The Cloudflare Worker in `pm-stack/notify-relay/` (`pm-notify`): a dead-man's switch that sends one `stack.silent` push after laptop silence, built at step 1 of its plan and not deployed (D5).
+**Notify relay.** The Cloudflare Worker in `pm-stack/notify-relay/` (`pm-notify`): a dead-man's switch that sends one `stack.silent` push after laptop silence, built at step 1 of its plan and deployed by hand on 2026-11-26 (#14950; D5 resolved as to deployment).
 
 **Orchestration pass.** The consumer pass that applies dashboard actions and performs Project field writes as the Project's single writer, reporting outcomes back through the actions result path. Its shared-store writes follow the one-transaction-per-pass shape in [The shared schema as a library](../library/shared-schema-package.md).
 

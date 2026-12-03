@@ -64,7 +64,9 @@ use std::{
 };
 use tokio::sync::{Mutex, RwLock, broadcast};
 
-use super::collab_steps::{StepRefusal, StepSchema, check_steps, document_content_size};
+use super::collab_steps::{
+    DocModel, StepRefusal, StepSchema, check_steps_in_doc, document_content_size,
+};
 use super::content_mode::{ContentMode, detect_mode_with_content};
 use super::identity::{sanitize_name, short_id};
 use super::markdown::{
@@ -85,6 +87,16 @@ use id_store::talk_page::{
     verify_chain,
 };
 use p2panda_core::Hash;
+
+mod notes;
+pub use notes::{
+    NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME, NoteCheckpointSnapshot, NoteSnapshotError, note_session_key,
+};
+use notes::{
+    NoteChangelogRecord, NoteGrantError, mint_checkpoint_event_id, parse_note_doc_id,
+    parse_note_hash, restore_changelogs, unix_millis, write_note_snapshot_file,
+    write_note_snapshot_file_with_parent_sync,
+};
 
 /// Message type tags for the wire protocol.
 mod msg {
@@ -250,6 +262,12 @@ pub struct Document {
     /// every accepted step (#1618). Changed only under the `steps`
     /// write lock, alongside the history it describes.
     pub content_size: AtomicU64,
+    /// The step-application model of the document (#1618): the base
+    /// document with every accepted step applied to it, paired with
+    /// the base it was built from, so a replaced base rebuilds it.
+    /// Changed only under the `steps` write lock, alongside
+    /// `content_size`.
+    pub doc_model: RwLock<(serde_json::Value, DocModel)>,
     /// Active cursor positions by client ID.
     pub cursors: RwLock<HashMap<String, CursorPosition>>,
     /// Broadcast channel for sending updates to clients.
@@ -278,9 +296,11 @@ impl Document {
     pub fn with_doc_and_mode(doc: serde_json::Value, mode: ContentMode) -> Self {
         let (tx, _) = broadcast::channel(256);
         let content_size = document_content_size(&doc, mode);
+        let doc_model = DocModel::from_doc(&doc, mode);
 
         Self {
             version: AtomicU64::new(0),
+            doc_model: RwLock::new((doc.clone(), doc_model)),
             doc: RwLock::new(doc),
             mode,
             steps: RwLock::new(Vec::new()),
@@ -321,9 +341,10 @@ impl Document {
     /// [`StepsRejected::VersionMismatch`] with the current version when
     /// `base_version` is stale, and [`StepsRejected::Invalid`] when a step
     /// breaks the step contract (#1618): an unknown step type, a node or
-    /// mark outside the document's schema, or a position outside the
-    /// document. A rejected batch stores nothing and leaves the version
-    /// and content size unchanged.
+    /// mark outside the document's schema, a position outside the
+    /// document, or a step that does not apply to the document as it
+    /// stands at that point in the batch. A rejected batch stores nothing
+    /// and leaves the version and content size unchanged.
     pub async fn try_apply_steps(
         &self,
         base_version: u64,
@@ -344,8 +365,23 @@ impl Document {
                 reason: format!("a {} document does not take edits", self.mode.as_str()),
             }));
         };
-        let new_size = check_steps(schema, self.content_size.load(Ordering::SeqCst), steps)
-            .map_err(StepsRejected::Invalid)?;
+        let new_size = {
+            let base = self.doc.read().await.clone();
+            let mut doc_model = self.doc_model.write().await;
+            if doc_model.0 != base {
+                // The base document was replaced wholesale (the
+                // checkpoint tests do this to simulate an edit made
+                // outside the step history): rebuild the model from
+                // the new base before applying anything to it.
+                doc_model.1 = DocModel::from_doc(&base, self.mode);
+                doc_model.0 = base;
+            }
+            let model =
+                check_steps_in_doc(schema, &doc_model.1, steps).map_err(StepsRejected::Invalid)?;
+            let size = model.content_size();
+            doc_model.1 = model;
+            size
+        };
         self.content_size.store(new_size, Ordering::SeqCst);
         for step in steps {
             doc_steps.push((
@@ -357,6 +393,44 @@ impl Document {
             self.version.fetch_add(steps.len() as u64, Ordering::SeqCst) + steps.len() as u64;
         drop(doc_steps);
         Ok(new_version)
+    }
+
+    /// Replace the document's base content wholesale with `content`
+    /// (bytes of the file, converted per this document's mode),
+    /// discarding the step history (#17070).
+    ///
+    /// Used when a save lands outside the step channel (the REST
+    /// `/api/save` path — e.g. an offline draft syncing on reopen):
+    /// without this, the live session kept serving the pre-save
+    /// content to every current and future joiner for the life of
+    /// the process, even though the store already held the new blob.
+    ///
+    /// The mutation runs under the steps write lock, the same lock
+    /// [`Document::try_apply_steps`] holds across an apply, so a step
+    /// batch cannot interleave with the swap. Version resets to 0:
+    /// callers broadcast a fresh `Init`, which clients handle as a
+    /// re-initialization (the reconnect path).
+    ///
+    /// Returns `false` without changing anything when the content's
+    /// detected mode differs from this document's mode — the session
+    /// cannot change mode in place, so the caller drops it and the
+    /// next connect rehydrates with the correct mode.
+    pub async fn replace_content(&self, content: &[u8], filename: &str) -> bool {
+        use std::sync::atomic::Ordering;
+        let (new_doc, mode) = content_to_document(Some(content), Some(filename));
+        if mode != self.mode {
+            return false;
+        }
+        let new_size = document_content_size(&new_doc, mode);
+        let new_model = DocModel::from_doc(&new_doc, mode);
+        let mut doc_steps = self.steps.write().await;
+        doc_steps.clear();
+        *self.doc_model.write().await = (new_doc.clone(), new_model);
+        *self.doc.write().await = new_doc;
+        self.version.store(0, Ordering::SeqCst);
+        self.content_size.store(new_size, Ordering::SeqCst);
+        drop(doc_steps);
+        true
     }
 
     /// Increment client count when a client connects.
@@ -378,6 +452,39 @@ impl Document {
             *self.last_client_disconnect.write().await = Some(Instant::now());
         }
         new_count
+    }
+
+    /// Replace the document wholesale with content saved outside the
+    /// step history (#17186): an `/api/save` (or any other writer)
+    /// moved the file's binding while this session was live, so the
+    /// in-memory document no longer describes the file. The base doc,
+    /// the step model, and the content size are rebuilt from the saved
+    /// bytes, the step history is cleared, and the version restarts
+    /// at 0, so a client joining after the reset inits from the saved
+    /// content instead of replaying the pre-save document. The steps
+    /// write lock is held across the whole replacement, serializing
+    /// against [`Self::try_apply_steps`]: a batch built on the
+    /// pre-reset version observes the reset version afterwards and is
+    /// refused as a version mismatch rather than applying onto a
+    /// document it never saw. The stored hash is set to `new_hash`,
+    /// the binding the saved content was read under.
+    pub async fn reset_to_saved_content(
+        &self,
+        content: &[u8],
+        filename: Option<&str>,
+        new_hash: &str,
+    ) {
+        use std::sync::atomic::Ordering;
+        let (new_doc, _detected_mode) = content_to_document(Some(content), filename);
+        let mut steps = self.steps.write().await;
+        *self.doc_model.write().await = (new_doc.clone(), DocModel::from_doc(&new_doc, self.mode));
+        self.content_size
+            .store(document_content_size(&new_doc, self.mode), Ordering::SeqCst);
+        *self.doc.write().await = new_doc;
+        steps.clear();
+        self.version.store(0, Ordering::SeqCst);
+        drop(steps);
+        new_hash.clone_into(&mut *self.hash.write().await);
     }
 }
 
@@ -486,289 +593,6 @@ impl From<ChainError> for SessionEntryError {
     fn from(err: ChainError) -> Self {
         Self::Chain(err)
     }
-}
-
-/// The file name of the persisted note checkpoint snapshot (#3819):
-/// the serving host keeps it beside the identity store
-/// (`.identity.redb`), the node's other durable local state.
-pub const NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME: &str = ".note-checkpoints.json";
-
-/// The durable snapshot of the note checkpoint log (#3819): the
-/// applied events and the per-note policies in one document — the
-/// form a host persists across a restart. The events alone rebuild
-/// every note as public; the policies are what keep a scoped note
-/// scoped, so the two are always written and read together.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NoteCheckpointSnapshot {
-    /// The applied note events, in the order they were recorded.
-    pub events: Vec<AppliedNote>,
-    /// The effective policy of every note in the log, in note ID order.
-    pub policies: Vec<NotePolicyRecord>,
-    /// Every note's changelog (#14272), in note ID order. Absent from
-    /// snapshots written before changelogs existed, and from snapshots
-    /// with none, so those read and write exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub changelogs: Vec<NoteChangelogRecord>,
-    /// The node's selective-sharing grants (#14790): every grant,
-    /// revocation and served `snapshot_once` grant, in the grants
-    /// model's own stored form. Absent from snapshots written before
-    /// grants were stored, and from snapshots with none, so those read
-    /// and write exactly as before. Grants are node-local here;
-    /// replicating them as signed events is #5800.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grants: Option<GrantSetSnapshot>,
-}
-
-/// One note's changelog in the persisted snapshot (#14272): its
-/// entries' canonical bytes, in chain order. A restore decodes them
-/// and verifies the chain end to end from its first entry.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NoteChangelogRecord {
-    /// The note the changelog belongs to.
-    pub note: Hash,
-    /// The entries' canonical bytes, in chain order.
-    pub entries: Vec<Vec<u8>>,
-}
-
-/// Why restoring a persisted note checkpoint snapshot failed (#3819).
-#[derive(Debug)]
-pub enum NoteSnapshotError {
-    /// The snapshot file could not be read or written.
-    Io {
-        /// The snapshot's path.
-        path: PathBuf,
-        /// The underlying I/O failure.
-        source: std::io::Error,
-    },
-    /// The snapshot file is not a well-formed snapshot.
-    Corrupt {
-        /// The snapshot's path.
-        path: PathBuf,
-        /// The underlying decoding failure.
-        source: serde_json::Error,
-    },
-    /// The snapshot's events or policies were refused by the
-    /// checkpoint core: the events do not fold, or a policy names
-    /// an unknown note or the wrong owner.
-    Checkpoint(CheckpointError),
-    /// A note's changelog in the snapshot does not decode, or does not
-    /// verify end to end (#14272).
-    Changelog(SessionEntryError),
-    /// The snapshot's grants do not load: a grant fails the grants
-    /// model's checks, a delegation is wider than its parent, or a
-    /// revocation names no grant (#14790).
-    Grants(LoadError),
-}
-
-impl std::fmt::Display for NoteSnapshotError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Io { path, source } => {
-                write!(
-                    f,
-                    "note checkpoint snapshot at {}: {source}",
-                    path.display()
-                )
-            }
-            Self::Corrupt { path, source } => write!(
-                f,
-                "note checkpoint snapshot at {} is corrupt: {source}",
-                path.display()
-            ),
-            Self::Checkpoint(err) => write!(f, "{err}"),
-            Self::Changelog(err) => write!(f, "note changelog: {err}"),
-            Self::Grants(err) => write!(f, "note grants: {err}"),
-        }
-    }
-}
-
-impl std::error::Error for NoteSnapshotError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io { source, .. } => Some(source),
-            Self::Corrupt { source, .. } => Some(source),
-            Self::Checkpoint(err) => Some(err),
-            Self::Changelog(err) => Some(err),
-            Self::Grants(err) => Some(err),
-        }
-    }
-}
-
-impl From<CheckpointError> for NoteSnapshotError {
-    fn from(err: CheckpointError) -> Self {
-        Self::Checkpoint(err)
-    }
-}
-
-impl From<SessionEntryError> for NoteSnapshotError {
-    fn from(err: SessionEntryError) -> Self {
-        Self::Changelog(err)
-    }
-}
-
-impl From<LoadError> for NoteSnapshotError {
-    fn from(err: LoadError) -> Self {
-        Self::Grants(err)
-    }
-}
-
-/// Why the node refused to issue or revoke a note grant (#14790).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NoteGrantError {
-    /// The grant's issuer is not the account issuing it.
-    NotIssuer,
-    /// The grant covers something other than notes: only
-    /// object-scoped grants naming notes are stored here.
-    NotANote,
-    /// A note the grant covers is not one the issuer owns. Unknown
-    /// notes get the same answer, so a refusal never confirms that a
-    /// note exists.
-    NotOwner,
-    /// No grant with that id was issued by this account.
-    UnknownGrant,
-    /// The grants model refused the grant (an invalid grant, a
-    /// duplicate id, or a parent on a root grant).
-    Grant(GrantError),
-}
-
-impl std::fmt::Display for NoteGrantError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotIssuer => write!(f, "the grant's issuer is not the account issuing it"),
-            Self::NotANote => write!(f, "the grant covers something other than notes"),
-            Self::NotOwner => write!(f, "the grant covers a note the issuer does not own"),
-            Self::UnknownGrant => write!(f, "no such grant issued by this account"),
-            Self::Grant(err) => write!(f, "{err}"),
-        }
-    }
-}
-
-impl std::error::Error for NoteGrantError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Grant(err) => Some(err),
-            _ => None,
-        }
-    }
-}
-
-/// Parses a note id written exactly as [`Hash::to_hex`] writes it:
-/// 64 lowercase hex characters. Any other spelling is refused, because
-/// the read check matches grant scopes against that exact form.
-fn parse_note_hash(id: &str) -> Option<Hash> {
-    let hash: Hash = id.parse().ok()?;
-    (hash.to_hex() == id).then_some(hash)
-}
-
-/// Decodes the changelogs of a persisted snapshot (#14272), verifying
-/// each chain end to end from its first entry. A note named twice is
-/// refused: a snapshot holds one chain per note.
-fn restore_changelogs(
-    records: Vec<NoteChangelogRecord>,
-) -> Result<HashMap<Hash, Vec<ChangelogEntry>>, SessionEntryError> {
-    let mut changelogs = HashMap::new();
-    for record in records {
-        let entries = record
-            .entries
-            .iter()
-            .map(|bytes| ChangelogEntry::from_canonical_bytes(bytes))
-            .collect::<Result<Vec<_>, _>>()?;
-        verify_chain(record.note.as_bytes(), None, &entries)?;
-        if changelogs.insert(record.note, entries).is_some() {
-            return Err(SessionEntryError::Entry(TalkPageError::Invalid(
-                "a snapshot holds one changelog per note",
-            )));
-        }
-    }
-    Ok(changelogs)
-}
-
-/// Writes a snapshot to `path` durably and atomically, through the
-/// crate-wide durable-write idiom (#16358): the new document is
-/// written under a temporary name in the same directory, fsynced,
-/// renamed over the old one, and the parent directory is synced
-/// after the rename. A crash mid-write therefore leaves the previous
-/// snapshot (or none) — never a torn one for the next restart to
-/// read — and once this returns `Ok(())` the new snapshot itself
-/// survives a crash: neither its bytes nor the rename that installed
-/// it can be silently rolled back. A failure of the post-rename
-/// directory sync surfaces as an error, not success, even though the
-/// new file is already installed at that point.
-fn write_note_snapshot_file(
-    path: &std::path::Path,
-    snapshot: &NoteCheckpointSnapshot,
-) -> Result<(), NoteSnapshotError> {
-    write_note_snapshot_file_with_parent_sync(path, snapshot, |dir| {
-        std::fs::File::open(dir)?.sync_all()
-    })
-}
-
-/// [`write_note_snapshot_file`] with the parent-directory sync step
-/// supplied by the caller: the same injectable seam
-/// [`id_core::durable_write::write_durable_with_parent_sync`]
-/// provides, so a test can observe — and inject — the post-rename
-/// sync failure.
-fn write_note_snapshot_file_with_parent_sync(
-    path: &std::path::Path,
-    snapshot: &NoteCheckpointSnapshot,
-    sync_parent: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
-) -> Result<(), NoteSnapshotError> {
-    let bytes =
-        serde_json::to_vec_pretty(snapshot).map_err(|source| NoteSnapshotError::Corrupt {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    let mut tmp_os = path.as_os_str().to_owned();
-    tmp_os.push(".tmp");
-    let tmp = PathBuf::from(tmp_os);
-    id_core::durable_write::write_durable_with_parent_sync(path, &tmp, &bytes, sync_parent)
-        .map_err(|source| NoteSnapshotError::Io {
-            path: path.to_path_buf(),
-            source: std::io::Error::other(source),
-        })?;
-    Ok(())
-}
-
-/// Mints the event ID for a checkpoint published from a live session:
-/// a digest of everything the revision is — its note, its author, the
-/// heads it builds on, its content, and the session version that
-/// produced it — so two saves of identical bytes at different versions
-/// are still distinct events, and the same save replayed is the same
-/// event.
-fn mint_checkpoint_event_id(
-    note: &Hash,
-    author: &AuthorKey,
-    heads: &[Hash],
-    content: &DocumentRef,
-    version: u64,
-) -> Hash {
-    Hash::digest(format!("{note}:{author:?}:{heads:?}:{}:{version}", content.content).as_bytes())
-}
-
-/// Now, in milliseconds since the Unix epoch: the receipt time a
-/// session's changelog entry is stamped with.
-fn unix_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
-/// A `doc_id` naming a note session over the wire: the
-/// [`note_session_key`] form, `note:<note id hex>` (#3819 slice 2).
-/// Anything else is a filename, exactly as before.
-fn parse_note_doc_id(doc_id: &str) -> Option<Hash> {
-    doc_id.strip_prefix("note:")?.parse().ok()
-}
-
-/// The session key for a note: its stable ID under a `note:`
-/// prefix, so a note session can never alias a filename session
-/// (#3819). The ID is the note's `note.create` event ID
-/// (`id_store::notes`), independent of any filename or alias.
-#[must_use]
-pub fn note_session_key(note_id: &Hash) -> String {
-    format!("note:{note_id}")
 }
 
 /// State for all collaborative editing sessions.
@@ -1017,7 +841,32 @@ impl CollabState {
     ) -> Arc<Document> {
         let read = self.documents.read().await;
         if let Some(doc) = read.get(key) {
-            return Arc::clone(doc);
+            let doc = Arc::clone(doc);
+            drop(read);
+            // #17186: the caller resolved the file's *current* binding
+            // and loaded its bytes before calling here. When that hash
+            // differs from the live session's stored hash, the binding
+            // moved under the session — an out-of-session save the
+            // session document never saw — so returning the session
+            // untouched would hand the joiner the pre-save content.
+            // Reset the session to the saved content instead. An empty
+            // hash on either side names no binding (note sessions and
+            // unbound files) and never resets, and neither does a
+            // caller that loaded no content.
+            if !hash.is_empty() {
+                let stored = doc.hash.read().await.clone();
+                if !stored.is_empty()
+                    && stored != hash
+                    && let Some(content) = initial_content
+                {
+                    tracing::info!(
+                        "[collab] Session '{key}' is stale: binding moved {stored} -> {hash} outside the session; resetting to the saved content"
+                    );
+                    doc.reset_to_saved_content(content, mode_filename, hash)
+                        .await;
+                }
+            }
+            return doc;
         }
         drop(read);
 
@@ -1452,9 +1301,36 @@ impl CollabState {
     ///
     /// Called by `save_handler` when a file is saved with a new hash.
     /// Broadcasts `NewVersion` to all clients connected to the old hash session.
-    pub async fn notify_new_version(&self, filename: &str, new_hash: &str) {
-        let read = self.documents.read().await;
-        if let Some(doc) = read.get(filename) {
+    ///
+    /// The save arrived outside the step channel, so the live
+    /// session's content is stale the moment the store moves: replace
+    /// it with the saved bytes and broadcast a fresh `Init` (clients
+    /// re-initialize from it, as on reconnect) before the
+    /// `NewVersion` hash update (#17070). When the saved content's
+    /// mode no longer matches the session's, the session is dropped
+    /// instead — the next connect rehydrates from the store with the
+    /// correct mode.
+    pub async fn notify_new_version(&self, filename: &str, new_hash: &str, content: &[u8]) {
+        let doc = {
+            let read = self.documents.read().await;
+            read.get(filename).cloned()
+        };
+        if let Some(doc) = doc {
+            if doc.replace_content(content, filename).await {
+                let init = CollabMessage::Init {
+                    version: 0,
+                    doc: doc.doc.read().await.clone(),
+                    mode: doc.mode.as_str().to_owned(),
+                };
+                let _ = doc.broadcast.send(init);
+            } else {
+                tracing::info!(
+                    "[collab] Saved content for '{filename}' changed mode; \
+                     dropping the live session so the next connect rehydrates"
+                );
+                self.remove_document(filename).await;
+                return;
+            }
             let msg = CollabMessage::NewVersion {
                 hash: new_hash.to_owned(),
                 name: filename.to_owned(),
@@ -2804,10 +2680,156 @@ mod tests {
         assert!(updates.try_recv().is_err());
 
         // Control at exactly the openable bound: an empty paragraph
-        // opens one level on each side (the paragraph-split shape).
+        // opens one level on each side (the paragraph-split shape),
+        // inserted inside the paragraph — position 1, depth 1. At
+        // position 0 (depth 0) the same slice is refused as deeper
+        // than the insertion position, as `ProseMirror` refuses it.
         let valid = vec![serde_json::json!({
-            "stepType": "replace", "from": 0, "to": 0,
+            "stepType": "replace", "from": 1, "to": 1,
             "slice": {"content": [{"type": "paragraph"}], "openStart": 1, "openEnd": 1}
+        })];
+        assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
+    }
+
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_apply_steps_rejects_link_mark_without_href() {
+        // Oracle: prosemirror-schema-basic gives the link mark's
+        // `href` attr no default, so a link mark without a string
+        // `href` throws in `Mark.fromJSON` on every client. It is
+        // refused before storage like the cases above.
+        let doc = Document::with_doc_and_mode(
+            serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "hello"}]}]}),
+            ContentMode::Markdown,
+        );
+        let mut updates = doc.broadcast.subscribe();
+        let invalid = vec![serde_json::json!({
+            "stepType": "addMark", "from": 1, "to": 6, "mark": {"type": "link"}
+        })];
+
+        let error = apply_steps(&doc, 0, &invalid, 123).await.unwrap_err();
+        assert!(error.contains("href"), "{error}");
+        assert_eq!(doc.version(), 0);
+        assert!(doc.steps.read().await.is_empty());
+        assert_eq!(
+            doc.content_size.load(std::sync::atomic::Ordering::SeqCst),
+            7
+        );
+        assert!(updates.try_recv().is_err());
+
+        // Control: the same step with a string href is accepted.
+        let valid = vec![serde_json::json!({
+            "stepType": "addMark", "from": 1, "to": 6,
+            "mark": {"type": "link", "attrs": {"href": "https://example.com"}}
+        })];
+        assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
+    }
+
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_apply_steps_rejects_link_mark_with_non_string_title() {
+        // Oracle: prosemirror-schema-basic gives the link mark's
+        // `title` attr `validate: "string|null"`, so a link mark
+        // whose `title` is present but neither a string nor null
+        // throws in `Mark.fromJSON` on every client. It is refused
+        // before storage like the cases above.
+        let doc = Document::with_doc_and_mode(
+            serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "hello"}]}]}),
+            ContentMode::Markdown,
+        );
+        let mut updates = doc.broadcast.subscribe();
+        let invalid = vec![serde_json::json!({
+            "stepType": "addMark", "from": 1, "to": 6,
+            "mark": {"type": "link", "attrs": {"href": "https://example.com", "title": 42}}
+        })];
+
+        let error = apply_steps(&doc, 0, &invalid, 123).await.unwrap_err();
+        assert!(error.contains("title"), "{error}");
+        assert_eq!(doc.version(), 0);
+        assert!(doc.steps.read().await.is_empty());
+        assert_eq!(
+            doc.content_size.load(std::sync::atomic::Ordering::SeqCst),
+            7
+        );
+        assert!(updates.try_recv().is_err());
+
+        // Control: the same step with a string title is accepted.
+        let valid = vec![serde_json::json!({
+            "stepType": "addMark", "from": 1, "to": 6,
+            "mark": {"type": "link", "attrs": {"href": "https://example.com", "title": "Example"}}
+        })];
+        assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
+    }
+
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_apply_steps_rejects_image_without_src() {
+        // Oracle: `editor.ts` gives the image node's `src` attr no
+        // default, so an image without a string `src` throws in
+        // `Node.fromJSON` on every client. It is refused before
+        // storage like the cases above.
+        let doc = Document::with_doc_and_mode(
+            serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "hello"}]}]}),
+            ContentMode::Markdown,
+        );
+        let mut updates = doc.broadcast.subscribe();
+        let invalid = vec![serde_json::json!({
+            "stepType": "replace", "from": 6, "to": 6,
+            "slice": {"content": [{"type": "image"}]}
+        })];
+
+        let error = apply_steps(&doc, 0, &invalid, 123).await.unwrap_err();
+        assert!(error.contains("src"), "{error}");
+        assert_eq!(doc.version(), 0);
+        assert!(doc.steps.read().await.is_empty());
+        assert_eq!(
+            doc.content_size.load(std::sync::atomic::Ordering::SeqCst),
+            7
+        );
+        assert!(updates.try_recv().is_err());
+
+        // Control: the same step with a string src is accepted.
+        let valid = vec![serde_json::json!({
+            "stepType": "replace", "from": 6, "to": 6,
+            "slice": {"content": [{"type": "image", "attrs": {"src": "https://example.com/x.png"}}]}
+        })];
+        assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
+    }
+
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_apply_steps_rejects_non_numeric_heading_level() {
+        // Oracle: prosemirror-schema-basic gives the heading node's
+        // `level` attr `validate: "number"`, so a heading whose
+        // `level` is not a number throws in `Node.fromJSON` on every
+        // client. It is refused before storage like the cases above.
+        let doc = Document::with_doc_and_mode(
+            serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "hello"}]}]}),
+            ContentMode::Markdown,
+        );
+        let mut updates = doc.broadcast.subscribe();
+        let invalid = vec![serde_json::json!({
+            "stepType": "replace", "from": 6, "to": 6,
+            "slice": {"content": [{"type": "heading", "attrs": {"level": "2"}}]}
+        })];
+
+        let error = apply_steps(&doc, 0, &invalid, 123).await.unwrap_err();
+        assert!(error.contains("level"), "{error}");
+        assert_eq!(doc.version(), 0);
+        assert!(doc.steps.read().await.is_empty());
+        assert_eq!(
+            doc.content_size.load(std::sync::atomic::Ordering::SeqCst),
+            7
+        );
+        assert!(updates.try_recv().is_err());
+
+        // Control: the same step with a numeric level is accepted,
+        // inserted after the paragraph (position 7, document
+        // level) — inside the paragraph a block child is invalid
+        // content for it, as `ProseMirror` also refuses.
+        let valid = vec![serde_json::json!({
+            "stepType": "replace", "from": 7, "to": 7,
+            "slice": {"content": [{"type": "heading", "attrs": {"level": 2}}]}
         })];
         assert_eq!(apply_steps(&doc, 0, &valid, 123).await.unwrap(), 1);
     }
@@ -3484,7 +3506,11 @@ mod tests {
             .await;
         assert_eq!(*doc1.hash.read().await, "hash_aaa");
 
-        // Same filename, different hash → returns same document (session persists)
+        // Same filename, different hash → returns same document (session
+        // persists), but #17186: a different hash means the file's
+        // binding moved outside the session, so the session is reset
+        // to the content the caller loaded under the new binding
+        // instead of keeping the pre-save document.
         let doc2 = collab
             .get_or_create("test.txt", "hash_bbb", Some(b"world"))
             .await;
@@ -3492,8 +3518,11 @@ mod tests {
             Arc::ptr_eq(&doc1, &doc2),
             "Same filename must return the same Document Arc"
         );
-        // Hash should remain from the first creation (not overwritten)
-        assert_eq!(*doc2.hash.read().await, "hash_aaa");
+        assert_eq!(*doc2.hash.read().await, "hash_bbb");
+        assert!(
+            doc2.doc.read().await.to_string().contains("world"),
+            "A binding move must reset the session to the saved content"
+        );
 
         // Different filename → different document
         let doc3 = collab
@@ -3518,13 +3547,21 @@ mod tests {
         let mut rx = doc.broadcast.subscribe();
         assert_eq!(*doc.hash.read().await, "old_hash");
 
-        // Notify new version
-        collab.notify_new_version("readme.md", "new_hash_abc").await;
+        // Notify new version (with the saved bytes, per #17070)
+        collab
+            .notify_new_version("readme.md", "new_hash_abc", b"# Hello v2")
+            .await;
 
         // Hash should be updated
         assert_eq!(*doc.hash.read().await, "new_hash_abc");
 
-        // Should have received the NewVersion broadcast
+        // Should have received an Init (content replacement) followed
+        // by the NewVersion broadcast
+        let msg = rx.try_recv().unwrap();
+        assert!(
+            matches!(msg, CollabMessage::Init { .. }),
+            "Expected Init message first, got {msg:?}"
+        );
         let msg = rx.try_recv().unwrap();
         match msg {
             CollabMessage::NewVersion { hash, name } => {
@@ -3535,18 +3572,69 @@ mod tests {
         }
     }
 
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_notify_new_version_replaces_live_content() {
+        // #17070: a REST save (the offline-draft sync path) must move
+        // the live session's content, not just its hash — otherwise
+        // later joiners keep receiving the pre-save document.
+        let collab = CollabState::default();
+        let doc = collab
+            .get_or_create("notes.txt", "hash_base", Some(b"base text"))
+            .await;
+        collab
+            .notify_new_version("notes.txt", "hash_saved", b"base text plus offline edit")
+            .await;
+        let served = doc.doc.read().await.clone();
+        assert!(
+            serde_json::to_string(&served)
+                .unwrap()
+                .contains("offline edit"),
+            "live doc must serve the saved content, got {served}"
+        );
+        assert_eq!(doc.version(), 0, "replacement resets the step version");
+        assert!(doc.steps.read().await.is_empty());
+    }
+
     #[tokio::test]
     async fn test_notify_new_version_missing_doc_is_noop() {
         let collab = CollabState::default();
 
         // Notify for a document that doesn't exist — should not panic
         collab
-            .notify_new_version("nonexistent.txt", "some_hash")
+            .notify_new_version("nonexistent.txt", "some_hash", b"content")
             .await;
 
         // Verify no documents were created as a side effect
         let read = collab.documents.read().await;
         assert!(read.is_empty());
+    }
+
+    // #17186: a joiner who resolved a newer binding than the live
+    // session's resets the session; a joiner at the same binding, or
+    // one who loaded no content, leaves the session untouched.
+    #[allow(clippy::unwrap_used)]
+    #[tokio::test]
+    async fn test_get_or_create_same_hash_keeps_session_untouched() {
+        let collab = CollabState::default();
+        let doc1 = collab
+            .get_or_create("keep.txt", "hash_same", Some(b"original"))
+            .await;
+        let doc2 = collab
+            .get_or_create("keep.txt", "hash_same", Some(b"original"))
+            .await;
+        assert!(Arc::ptr_eq(&doc1, &doc2));
+        assert_eq!(*doc2.hash.read().await, "hash_same");
+        assert!(
+            doc2.doc.read().await.to_string().contains("original"),
+            "Same binding must not reset the session"
+        );
+
+        // A moved binding with no loaded content cannot reset either:
+        // there is nothing truthful to reset to.
+        let doc3 = collab.get_or_create("keep.txt", "hash_other", None).await;
+        assert!(Arc::ptr_eq(&doc1, &doc3));
+        assert_eq!(*doc3.hash.read().await, "hash_same");
     }
 
     #[allow(clippy::unwrap_used)]
@@ -3693,9 +3781,11 @@ mod tests {
             ),
             "a stranger's publication is refused at the boundary: {err}"
         );
+        // Three events: the owner's publish, the `note.set_access`
+        // event (#16717), and the granted author's publish.
         assert_eq!(
             state.note_events().await.len(),
-            2,
+            3,
             "the refusal recorded nothing"
         );
 
@@ -3837,9 +3927,11 @@ mod tests {
             ),
             "a stranger's publication is refused after the restart: {err}"
         );
+        // Four events: the owner's publish, the `note.set_access`
+        // event (#16717), and the two chained publishes.
         assert_eq!(
             restarted.note_events().await.len(),
-            3,
+            4,
             "the refusal recorded nothing"
         );
     }
@@ -3908,7 +4000,8 @@ mod tests {
         // the public note has none, so it contributes no record.
         let persisted: NoteCheckpointSnapshot =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(persisted.events.len(), 2);
+        // Two publishes plus the `note.set_access` event (#16717).
+        assert_eq!(persisted.events.len(), 3);
         assert_eq!(persisted.policies.len(), 1);
         let heads_before = live.note_heads(note).await.unwrap();
 
@@ -3949,9 +4042,12 @@ mod tests {
             ),
             "a stranger's publication is refused after the restart: {err}"
         );
+        // Five events: the seeded three (the owner's publish, the
+        // public note's publish, and the `note.set_access` event,
+        // #16717) plus the two chained publishes after the restart.
         assert_eq!(
             restarted.note_events().await.len(),
-            4,
+            5,
             "the refusal recorded nothing"
         );
 
@@ -3965,7 +4061,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(appended.revisions.len(), 2);
-        assert_eq!(restarted.note_events().await.len(), 5);
+        assert_eq!(restarted.note_events().await.len(), 6);
     }
 
     #[tokio::test]

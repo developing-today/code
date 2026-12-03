@@ -1184,6 +1184,7 @@ export function directConfig(edge: EdgeConfig): Config {
     devicesFile: "",
     edgeUrl: null,
     edgeKeyFile: "",
+    edgeEnrollCode: null,
     edgeDoneFile: "",
     machineName: "",
     decisionsFile: "",

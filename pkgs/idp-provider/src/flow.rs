@@ -23,9 +23,12 @@
 use crate::audit::AuditLog;
 use crate::doors::PendingDoor;
 use crate::identities::IdentityStore;
+use crate::passkeys::{PasskeyService, PasskeyStore};
+use crate::ratelimit::RateLimiter;
 use crate::registry::{
     LOCAL_DOOR_PROVIDER, ProviderConfig, now_unix, random_b64url, url_encode, verify_credential,
 };
+use crate::session::SessionStore;
 use crate::signing::TokenSigner;
 use crate::upstream::DoorRuntime;
 use axum::{
@@ -69,7 +72,37 @@ pub struct FlowState {
     /// Parked federated-door authorize requests, by state handle.
     pub pending_doors: Mutex<HashMap<String, PendingDoor>>,
     codes: Mutex<HashMap<String, AuthCode>>,
+    /// Account-management sessions (#16655), established by door
+    /// logins completed with an active identity.
+    pub sessions: SessionStore,
+    /// Open account-merge offers (#13975 slice 2b), by code.
+    pub merge_offers: crate::merge::MergeOfferStore,
+    /// Rate limiter guarding session establishment and the
+    /// account surface (#16655).
+    pub rate_limiter: RateLimiter,
     pub issuer: String,
+    /// Passkey ceremony core + store (#16731), serving the
+    /// account-session binding/attachment surface (#17188, slice
+    /// 2 of #13973). The relying party is this provider itself:
+    /// RP id / origin derive from the issuer.
+    pub passkeys: Arc<PasskeyService>,
+    /// Parked passkey registration ceremonies, by handle: the
+    /// begin step's webauthn-rs state, held until the finish step
+    /// presents the credential (or the provider restarts).
+    pub pending_passkey_registrations:
+        Mutex<HashMap<String, webauthn_rs::prelude::PasskeyRegistration>>,
+    /// Parked passkey authentication ceremonies, by handle
+    /// (slice 3 of #13973, #18178): the login begin step's
+    /// webauthn-rs state, held until the finish step presents
+    /// the assertion (or the provider restarts).
+    pub pending_passkey_authentications:
+        Mutex<HashMap<String, webauthn_rs::prelude::PasskeyAuthentication>>,
+    /// Per-account two-factor policies (#13974). `None` when the
+    /// store could not be opened: the gate then fails closed and
+    /// issues nothing, rather than skipping a second factor.
+    pub factor_policies: Option<Arc<crate::factors::FactorPolicyStore>>,
+    /// Sign-ins parked between their first and second factor.
+    pub pending_auth: crate::factors::PendingAuthStore,
 }
 
 /// An account tokens can be issued for, resolved by id: the
@@ -81,6 +114,47 @@ pub struct ResolvedAccount {
     pub roles: Vec<String>,
 }
 
+/// Build the passkey service for this provider instance. The
+/// relying party is the provider's own issuer: RP origin is the
+/// issuer and the RP id is its host. Construction must never
+/// fail the provider's boot — passkeys are one surface among
+/// many — so a derivation the WebAuthn builder refuses falls
+/// back to the loopback RP the ceremony tests prove, and the
+/// store falls back to in-memory when its path cannot open.
+fn build_passkey_service(issuer: &str, db_path: Option<&std::path::Path>) -> PasskeyService {
+    let store = PasskeyStore::open(db_path)
+        .unwrap_or_else(|_| PasskeyStore::open(None).expect("in-memory passkey store"));
+    let derived_rp_id = url::Url::parse(issuer)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string));
+    let candidates: Vec<(String, String)> = vec![
+        (
+            derived_rp_id.unwrap_or_else(|| "localhost".to_string()),
+            issuer.to_string(),
+        ),
+        ("localhost".to_string(), issuer.to_string()),
+        ("localhost".to_string(), "http://localhost:8911".to_string()),
+    ];
+    let mut last_err = String::new();
+    for (rp_id, rp_origin) in candidates {
+        match PasskeyService::new(
+            &rp_id,
+            &rp_origin,
+            "Fleet IdP",
+            PasskeyStore::open(None).expect("in-memory passkey store"),
+        ) {
+            Ok(_) => {
+                // Rebuild with the real store: the probe above
+                // only proved the RP parameters construct.
+                return PasskeyService::new(&rp_id, &rp_origin, "Fleet IdP", store)
+                    .expect("passkey service with proven RP parameters");
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    panic!("passkey service construction failed for every RP candidate: {last_err}");
+}
+
 impl FlowState {
     pub fn new(
         registry: ProviderConfig,
@@ -90,10 +164,34 @@ impl FlowState {
         doors: Vec<DoorRuntime>,
         issuer: String,
     ) -> Self {
+        Self::new_with_passkey_store(registry, signer, audit, identities, doors, issuer, None)
+    }
+
+    /// `new`, with the passkey store opened at `passkey_db_path`
+    /// (`None` = in-memory, the test shape; production passes the
+    /// on-host path alongside the identity store, #17188).
+    pub fn new_with_passkey_store(
+        registry: ProviderConfig,
+        signer: TokenSigner,
+        audit: Arc<AuditLog>,
+        identities: Arc<IdentityStore>,
+        doors: Vec<DoorRuntime>,
+        issuer: String,
+        passkey_db_path: Option<std::path::PathBuf>,
+    ) -> Self {
         // The config's identity list is the store's seed (#13415);
         // after seeding, the store is authoritative.
         let _ = identities.seed(&registry.account.account_id, &registry.account.identities);
         let _ = identities.seed_account(&registry.account);
+        let passkeys = Arc::new(build_passkey_service(&issuer, passkey_db_path.as_deref()));
+        // The factor policy store sits beside the passkey store
+        // (in memory when the passkey store is).
+        let factor_path = passkey_db_path
+            .as_ref()
+            .map(|p| p.with_file_name("factors.sqlite3"));
+        let factor_policies = crate::factors::FactorPolicyStore::open(factor_path.as_deref())
+            .ok()
+            .map(Arc::new);
         FlowState {
             registry,
             signer,
@@ -103,7 +201,15 @@ impl FlowState {
             http: reqwest::Client::new(),
             pending_doors: Mutex::new(HashMap::new()),
             codes: Mutex::new(HashMap::new()),
+            sessions: SessionStore::new(),
+            merge_offers: crate::merge::MergeOfferStore::new(),
+            rate_limiter: RateLimiter::new(),
             issuer,
+            passkeys,
+            pending_passkey_registrations: Mutex::new(HashMap::new()),
+            pending_passkey_authentications: Mutex::new(HashMap::new()),
+            factor_policies,
+            pending_auth: crate::factors::PendingAuthStore::new(),
         }
     }
 
@@ -145,6 +251,43 @@ impl FlowState {
     }
 }
 
+impl FlowState {
+    /// Establish an account-management session for an identity
+    /// that has just completed a door login as `active` (#16655),
+    /// bound to the account the login resolved to. Returns the
+    /// `Set-Cookie` header value to attach to the login's redirect
+    /// response, or `None` when establishment is rate-limited or
+    /// the session store is unavailable — the door login itself
+    /// (the authorization code) is never affected either way.
+    pub fn establish_session_cookie(&self, identity_key: &str, account_id: &str) -> Option<String> {
+        if !self.rate_limiter.allow(
+            "session",
+            identity_key,
+            crate::session::SESSION_ESTABLISH_LIMIT,
+            crate::session::SESSION_ESTABLISH_WINDOW_SECS,
+        ) {
+            return None;
+        }
+        // A credential pinned to a merged account (a passkey stored
+        // against the secondary) acts for the account it was merged
+        // into (#13975); a broken merge chain mints nothing.
+        let account_id = self.identities.resolve_account_id(account_id).ok()?;
+        let token = self.sessions.create(&account_id, identity_key)?;
+        Some(crate::session::session_cookie_header(&token))
+    }
+}
+
+/// Attach an established session's cookie to a door login's
+/// redirect response, when one was established.
+pub(crate) fn with_session_cookie(mut response: Response, cookie: Option<String>) -> Response {
+    if let Some(cookie) = cookie {
+        if let Ok(value) = axum::http::HeaderValue::from_str(&cookie) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    response
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct AuthorizeParams {
     pub response_type: Option<String>,
@@ -158,6 +301,9 @@ pub struct AuthorizeParams {
     /// Local-door fields (the login form posts these back).
     pub login_id: Option<String>,
     pub credential: Option<String>,
+    /// A parked first factor this sign-in is the second step of
+    /// (#13974): carried through the login form and door links.
+    pub factor_pending: Option<String>,
 }
 
 pub(crate) fn err_json(status: StatusCode, error: &str, description: &str) -> Response {
@@ -380,6 +526,7 @@ fn login_form(flow: &FlowState, p: &AuthorizeParams) -> Html<String> {
         hidden("nonce", &p.nonce),
         hidden("code_challenge", &p.code_challenge),
         hidden("code_challenge_method", &p.code_challenge_method),
+        hidden("factor_pending", &p.factor_pending),
     ]
     .concat();
     // Federated doors: one link per enabled door, carrying the
@@ -394,6 +541,7 @@ fn login_form(flow: &FlowState, p: &AuthorizeParams) -> Html<String> {
         ("nonce", &p.nonce),
         ("code_challenge", &p.code_challenge),
         ("code_challenge_method", &p.code_challenge_method),
+        ("factor_pending", &p.factor_pending),
     ]
     .iter()
     .filter_map(|(k, v)| {
@@ -520,26 +668,72 @@ fn authorize(flow: &FlowState, p: AuthorizeParams) -> Response {
         );
     }
 
-    // Success: mint a single-use authorization code.
-    let code = match issue_code(
+    // Credential verified: the factor goes through the two-factor
+    // gate (#13974), which issues the code and the account session
+    // when the account's policy is satisfied (or it has none).
+    crate::factors::complete_sign_in(
         flow,
-        &valid.client_id,
-        &valid.redirect_uri,
-        &valid.code_challenge,
-        &account_id,
-        &identity_key,
-        p.nonce.as_deref(),
-        &valid.scope,
-        "authorize",
-    ) {
-        Ok(c) => c,
-        Err(resp) => return resp,
+        crate::factors::SignIn {
+            continuation: crate::factors::Continuation {
+                client_id: valid.client_id.clone(),
+                redirect_uri: valid.redirect_uri.clone(),
+                code_challenge: valid.code_challenge.clone(),
+                nonce: p.nonce.clone(),
+                scope: valid.scope.clone(),
+                rp_state: p.state.clone(),
+            },
+            account_id: &account_id,
+            factor: crate::factors::Factor::provider(LOCAL_DOOR_PROVIDER, &login_id),
+            identity_key: &identity_key,
+            audit_endpoint: "authorize",
+            factor_pending: p.factor_pending.as_deref(),
+        },
+    )
+}
+
+/// The page a sign-in gets after its first factor when the
+/// account's policy asks for a second (#13974): the login form
+/// again, carrying the parked sign-in's handle, with the passkey
+/// step named when a passkey can fill the remaining slot. No
+/// session cookie rides on it.
+pub(crate) fn second_factor_page(
+    flow: &FlowState,
+    c: &crate::factors::Continuation,
+    handle: &str,
+    remaining: &crate::factors::FactorRef,
+) -> Html<String> {
+    let params = AuthorizeParams {
+        response_type: Some("code".to_string()),
+        client_id: Some(c.client_id.clone()),
+        redirect_uri: Some(c.redirect_uri.clone()),
+        scope: Some(c.scope.clone()),
+        state: c.rp_state.clone(),
+        nonce: c.nonce.clone(),
+        code_challenge: Some(c.code_challenge.clone()),
+        code_challenge_method: Some("S256".to_string()),
+        login_id: None,
+        credential: None,
+        factor_pending: Some(handle.to_string()),
     };
-    let mut location = format!("{}?code={code}", valid.redirect_uri);
-    if let Some(state) = &p.state {
-        location.push_str(&format!("&state={state}"));
-    }
-    (StatusCode::FOUND, [(header::LOCATION, location)]).into_response()
+    let Html(form) = login_form(flow, &params);
+    let passkey_note = if remaining.is_passkey() {
+        format!(
+            "<p>A passkey can complete this step: <code>POST /factor/passkey/begin</code> \
+             then <code>/factor/passkey/finish</code> with \
+             <code>factor_pending={}</code>.</p>",
+            html_escape(handle)
+        )
+    } else {
+        String::new()
+    };
+    Html(form.replacen(
+        "<h1>devtoday SSO</h1>",
+        &format!(
+            "<h1>devtoday SSO</h1><p><strong>Second sign-in step.</strong> \
+             Your account needs one more factor before you are signed in.</p>{passkey_note}"
+        ),
+        1,
+    ))
 }
 
 pub async fn authorize_get(

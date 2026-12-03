@@ -620,9 +620,7 @@ impl Admission {
 }
 
 fn write_json(path: &Path, value: &impl Serialize) -> Result<(), AdmissionError> {
-    write_json_with_parent_sync(path, value, |dir| {
-        std::fs::File::open(dir)?.sync_all()
-    })
+    write_json_with_parent_sync(path, value, |dir| std::fs::File::open(dir)?.sync_all())
 }
 
 /// [`write_json`] with the parent-directory sync step supplied by the

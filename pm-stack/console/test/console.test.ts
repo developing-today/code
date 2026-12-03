@@ -1444,14 +1444,17 @@ describe("operations", () => {
         max_attempts: 1000,
       },
     });
-    // The queue only takes priorities on its scale, and a more urgent
-    // rank never gets a later place than a less urgent one.
-    const scale = [10, 20, 30, 40, 50, 70, 90];
+    // The queue takes only priorities on the `fleet.queue` v1 profile
+    // steps, and each rank files at its band's exact profile value
+    // (#16858, #7030): expedite is the ratified 15 band — under
+    // critical (10), not tied with it — and `next` files at the
+    // ratified next-up band, 25.
+    const scale = [10, 15, 20, 25, 30, 40, 50, 70, 90];
     const order = (["expedite", "priority/critical", "now", "priority/high", "next", "none"] as const).map(
       (rank) => triagePacket("o/r", "q", 1, "t", rank, "2026-11-22T00:00:00Z").priority,
     );
     expect(order.every((p) => scale.includes(p))).toBe(true);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order).toEqual([15, 10, 20, 20, 25, 40]);
     expect(triagePacket("o/r", "q", 1, "x".repeat(400), "none", "t").title.length).toBe(180);
 
     // The issue exists either way: a failed enqueue is reported, not hidden and not thrown.
@@ -1693,6 +1696,7 @@ describe("HTTP surface", () => {
     const commit = "0123456789abcdef0123456789abcdef01234567";
     const tree = "89abcdef0123456789abcdef0123456789abcdef";
     expect(releaseSaid(`commit=${commit}\ntree=${tree}\n`)).toEqual({ commit, tree });
+    expect(releaseSaid(`commit=${commit}\ntree=${"A".repeat(40)}\n`)).toEqual({ commit, tree: null });
     expect(releaseSaid(`commit=${commit}\n`)).toEqual({ commit, tree: null });
     for (const text of [
       "",
@@ -1713,13 +1717,17 @@ describe("HTTP surface", () => {
     expect(await links.json()).toEqual(assetLinks(CFG));
     expect(assetLinks(CFG)[0]).toMatchObject({ target: { package_name: "today.developing.pmconsole" } });
     expect(assetLinks({ androidPackage: "p", androidFingerprints: [] })).toEqual([]);
-    // The health check says which commit this console was started from,
-    // where it knows: install.sh waits for it to answer as the release
-    // it has just put into service.
-    expect(await (await handle(get("/console/health"), d)).json()).toEqual({ ok: true, version: null });
+    // Health reports identities attached to the running release; tree is
+    // sourced from immutable .release metadata, not inferred from commit.
+    expect(await (await handle(get("/console/health"), d)).json()).toEqual({ ok: true, version: null, tree: null });
     expect(
-      await (await handle(get("/console/health"), { ...d, self: { name: "amd", version: "0123456789ab" } })).json(),
-    ).toEqual({ ok: true, version: "0123456789ab" });
+      await (
+        await handle(get("/console/health"), {
+          ...d,
+          self: { name: "amd", version: "0123456789ab", tree: "a".repeat(40) },
+        })
+      ).json(),
+    ).toEqual({ ok: true, version: "0123456789ab", tree: "a".repeat(40) });
     for (const path of [
       "/console/",
       "/console/app.js",

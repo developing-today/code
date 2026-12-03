@@ -11,7 +11,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Docs } from "../src/docs.ts";
 import { fileStore } from "../src/file-store.ts";
-import { changes, NOTHING_SEEN, Notifier, type Seen, SUSTAINED_MS } from "../src/notify.ts";
+import {
+  changes,
+  dashboardTroubleSink,
+  NOTHING_SEEN,
+  Notifier,
+  type Seen,
+  SUSTAINED_MS,
+  TROUBLE_INTAKE_PATH,
+  type TroubleBatch,
+  troubleRef,
+} from "../src/notify.ts";
 import { contact, encrypt, endpointMark, Push, validSubscription } from "../src/push.ts";
 import { b64u, browser, raw } from "./support.ts";
 
@@ -677,3 +687,216 @@ test("a list of units that has stopped being read cannot make one failed run loo
   expect(sent).toEqual(["A unit keeps failing"]);
   expect(await notifier.pending()).toBe(false);
 });
+
+// ---------------------------------------------------------------------------
+// #14084 S3: trouble reaches the dashboard's one sender as candidates.
+// ---------------------------------------------------------------------------
+describe("trouble goes to the dashboard's sender", () => {
+  const T0 = 1_800_000_000_000;
+  const unitDocs = (units: { list: { unit: string; active: string; description?: string }[] }, at: { t: number }) =>
+    new Docs(
+      {
+        ...Object.fromEntries(
+          [
+            "board",
+            "sessions",
+            "census",
+            "asks",
+            "questionCount",
+            "questions",
+            "questionSets",
+            "prs",
+            "priorities",
+            "done",
+            "agents",
+            "more",
+          ].map((name) => [name, { ttlMs: 1_000, load: async () => null }]),
+        ),
+        services: { ttlMs: 1, load: async () => structuredClone(units.list) },
+      },
+      () => at.t,
+    );
+
+  test("a failed unit becomes a stable candidate, and its mending clears it", () => {
+    const primed: Seen = { ...NOTHING_SEEN, primed: true };
+    const failed = { services: [{ unit: "pm-aggregator.service", active: "failed", description: "the dashboard" }] };
+    const first = changes(primed, failed, T0);
+    expect(first.trouble.cleared).toEqual([]);
+    expect(first.trouble.candidates).toEqual([
+      {
+        class: "trouble",
+        objectRef: troubleRef.unit("pm-aggregator.service"),
+        stateFingerprint: "failed",
+        title: "A unit failed",
+        body: "pm-aggregator.service. the dashboard",
+        url: "/console/#more/services",
+        observedAt: new Date(T0).toISOString(),
+        breakthrough: true,
+      },
+    ]);
+    // The same pass a minute later, from the same starting point (a batch
+    // that was not accepted), names the same thing in the same state.
+    const again = changes(primed, failed, T0 + 60_000);
+    expect(again.trouble.candidates.map((c) => [c.objectRef, c.stateFingerprint])).toEqual([
+      [troubleRef.unit("pm-aggregator.service"), "failed"],
+    ]);
+    // Told once: the next pass from the accepted state says nothing more.
+    expect(changes(first.seen, failed, T0 + 60_000).trouble).toEqual({ candidates: [], cleared: [] });
+    const mended = changes(first.seen, { services: [{ unit: "pm-aggregator.service", active: "active" }] }, T0 + 120_000);
+    expect(mended.trouble).toEqual({ candidates: [], cleared: [troubleRef.unit("pm-aggregator.service")] });
+    // The first pass only takes stock: no candidates and no clears.
+    expect(changes(NOTHING_SEEN, failed, T0).trouble).toEqual({ candidates: [], cleared: [] });
+  });
+
+  test("tokens and Workers carry their own identities and clear when well", () => {
+    const primed: Seen = { ...NOTHING_SEEN, primed: true };
+    const tokens = [{ name: "turso.x", state: "soon", stores: ["queue"], expiresAt: "2026-12-10T00:00:00Z" }] as never;
+    const soon = changes(primed, { tokens, workers: [{ name: "pkarr", answering: false }] }, T0);
+    expect(soon.trouble.candidates.map((c) => [c.objectRef, c.stateFingerprint, c.breakthrough])).toEqual([
+      [troubleRef.token("turso.x", "soon"), "soon:2026-12-10T00:00:00Z", false],
+      [troubleRef.worker("pkarr"), "not-answering", true],
+    ]);
+    const well = changes(
+      soon.seen,
+      {
+        tokens: [{ name: "turso.x", state: "fine", stores: ["queue"], expiresAt: "2027-12-10T00:00:00Z" }] as never,
+        workers: [{ name: "pkarr", answering: true }],
+      },
+      T0 + 60_000,
+    );
+    expect(well.trouble).toEqual({
+      candidates: [],
+      cleared: [troubleRef.token("turso.x", "soon"), troubleRef.token("turso.x", "expired"), troubleRef.worker("pkarr")],
+    });
+  });
+
+  test("with a sink, trouble is submitted and never pushed here; other classes still are", async () => {
+    const at = { t: T0 };
+    const units = { list: [{ unit: "pm-aggregator.service", active: "active" }] };
+    const sent: string[] = [];
+    const push = {
+      status: async () => ({ devices: 1 }),
+      send: async (cls: string, m: { title: string }) => void sent.push(`${cls}:${m.title}`),
+    };
+    const batches: TroubleBatch[] = [];
+    const kept = { text: null as string | null };
+    const notifier = new Notifier(
+      unitDocs(units, at),
+      push as never,
+      { read: async () => kept.text, write: async (text) => void (kept.text = text) },
+      () => at.t,
+      undefined,
+      undefined,
+      { submit: async (batch) => void batches.push(structuredClone(batch)) },
+    );
+    await notifier.tick(); // takes stock
+    units.list[0].active = "failed";
+    at.t += 60_000;
+    expect(await notifier.tick()).toBe(1);
+    expect(sent).toEqual([]);
+    expect(batches.map((b) => b.candidates.map((c) => c.objectRef))).toEqual([[troubleRef.unit("pm-aggregator.service")]]);
+    at.t += 60_000;
+    expect(await notifier.tick()).toBe(0); // told once
+    expect(batches).toHaveLength(1);
+  });
+
+  test("a batch not accepted leaves trouble unseen and is submitted again with the same identity", async () => {
+    const at = { t: T0 };
+    const units = { list: [{ unit: "pm-aggregator.service", active: "active" }] };
+    const push = { status: async () => ({ devices: 0 }), send: async () => void 0 };
+    const batches: TroubleBatch[] = [];
+    let accept = false;
+    const kept = { text: null as string | null };
+    const notifier = new Notifier(
+      unitDocs(units, at),
+      push as never,
+      { read: async () => kept.text, write: async (text) => void (kept.text = text) },
+      () => at.t,
+      undefined,
+      undefined,
+      {
+        submit: async (batch) => {
+          batches.push(structuredClone(batch));
+          if (!accept) throw new Error("dashboard intake answered 503");
+        },
+      },
+    );
+    // With no device here, the pass still runs because the dashboard has its own.
+    await notifier.tick();
+    units.list[0].active = "failed";
+    at.t += 60_000;
+    expect(await notifier.tick()).toBe(0);
+    expect(JSON.parse(kept.text ?? "{}").failing ?? {}).toEqual({}); // not written down as told
+    at.t += 60_000;
+    accept = true;
+    expect(await notifier.tick()).toBe(1);
+    at.t += 60_000;
+    expect(await notifier.tick()).toBe(0);
+    expect(batches.map((b) => b.candidates.map((c) => `${c.objectRef}|${c.stateFingerprint}`))).toEqual([
+      [`${troubleRef.unit("pm-aggregator.service")}|failed`],
+      [`${troubleRef.unit("pm-aggregator.service")}|failed`],
+    ]);
+    expect(JSON.parse(kept.text ?? "{}").failing["pm-aggregator.service"].told).toBe(true);
+  });
+
+  test("a timer unit's mending is its own item, so it is not held behind the failure", () => {
+    const primed: Seen = { ...NOTHING_SEEN, primed: true };
+    const sync = (active: string) => ({
+      services: [
+        { unit: "pm-git-sync.service", active },
+        { unit: "pm-git-sync.timer", active: "active" },
+      ],
+    });
+    let step = changes(primed, sync("failed"), T0);
+    step = changes(step.seen, sync("failed"), T0 + SUSTAINED_MS);
+    expect(step.trouble).toEqual({
+      candidates: [expect.objectContaining({ objectRef: troubleRef.unit("pm-git-sync.service"), stateFingerprint: "keeps-failing" })],
+      cleared: [troubleRef.unitMended("pm-git-sync.service")],
+    });
+    const mended = changes(step.seen, sync("inactive"), T0 + SUSTAINED_MS + 60_000);
+    expect(mended.trouble).toEqual({
+      candidates: [
+        expect.objectContaining({ objectRef: troubleRef.unitMended("pm-git-sync.service"), stateFingerprint: "working-again" }),
+      ],
+      cleared: [troubleRef.unit("pm-git-sync.service")],
+    });
+  });
+
+  test("the dashboard sink presents the bearer, splits large batches and forgets a refused bearer", async () => {
+    const calls: { url: string; auth: string; body: TroubleBatch }[] = [];
+    let status = 200;
+    let forgotten = 0;
+    const sink = dashboardTroubleSink({
+      url: "http://127.0.0.1:4870",
+      token: async () => "intake-bearer",
+      forget: () => void (forgotten += 1),
+      fetchImpl: (async (url: string, init: RequestInit) => {
+        calls.push({
+          url,
+          auth: (init.headers as Record<string, string>).Authorization,
+          body: JSON.parse(String(init.body)),
+        });
+        return new Response("{}", { status });
+      }) as never,
+    });
+    const candidate = (i: number) => ({
+      class: "trouble" as const,
+      objectRef: troubleRef.unit(`u${i}.service`),
+      stateFingerprint: "failed",
+      title: "A unit failed",
+      body: `u${i}.service`,
+      url: "/console/#more/services",
+      observedAt: new Date(T0).toISOString(),
+      breakthrough: true,
+    });
+    await sink.submit({ candidates: Array.from({ length: 51 }, (_, i) => candidate(i)), cleared: [] });
+    expect(calls.map((c) => [c.url, c.auth, c.body.candidates.length])).toEqual([
+      [`http://127.0.0.1:4870${TROUBLE_INTAKE_PATH}`, "Bearer intake-bearer", 50],
+      [`http://127.0.0.1:4870${TROUBLE_INTAKE_PATH}`, "Bearer intake-bearer", 1],
+    ]);
+    status = 401;
+    await expect(sink.submit({ candidates: [], cleared: [troubleRef.unit("u0.service")] })).rejects.toThrow("401");
+    expect(forgotten).toBe(1);
+  });
+});
+

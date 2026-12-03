@@ -59,8 +59,8 @@ so the intervention re-plans next round.
 
 Delivery discipline, matching the claimant's house style:
 - a nudge counts only when the injected sender confirms delivery
-  (claimant._send_prompt: a 2xx POST, or a reconcile proving the
-  prompt landed). A failed send consumes no budget and retries
+  (claimant._send_prompt: a server read-back proving the prompt
+  landed — a 2xx POST alone confirms nothing, #16992). A failed send consumes no budget and retries
   next round - a nudge that never arrived must not burn one of
   the session's two;
 - escalation is the note: when the note post fails, the episode

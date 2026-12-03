@@ -230,6 +230,47 @@ class MainTests(unittest.TestCase):
         self.assertEqual(out["machines"][0]["view"], "left")
         self.assertEqual(out["placeable"], [])
 
+    def test_select_json_chooses_first_eligible_machine_from_pool(self):
+        healthy = self._full_record()
+        healthy["id"] = "healthy-1"
+        healthy["health"] = health("healthy")
+        healthy["health"]["checks"]["reported_at"] = "2026-11-22T19:20:00Z"
+        healthy["health"]["checks"]["last_queue_job"] = {
+            "state": "unknown",
+            "reason": "idle",
+        }
+        degraded = self._full_record()
+        degraded["id"] = "degraded-1"
+        degraded["health"] = health("degraded", failed=("load_headroom",))
+        degraded["health"]["checks"]["reported_at"] = "2026-11-22T19:20:00Z"
+        degraded["health"]["checks"]["last_queue_job"] = {
+            "state": "unknown",
+            "reason": "idle",
+        }
+        path = self._registry_file({"machines": [degraded, healthy]})
+
+        import io
+        from contextlib import redirect_stdout
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = placement.main(
+                [
+                    path,
+                    "--now",
+                    "2026-11-22T19:30:00Z",
+                    "--require",
+                    "queue_worker",
+                    "--select",
+                    "--json",
+                ]
+            )
+        self.assertEqual(rc, 0)
+        out = json.loads(buf.getvalue())
+        self.assertEqual(out["selected"]["id"], "healthy-1")
+        self.assertEqual(out["selected"]["tier"], 1)
+        self.assertEqual(out["placeable"], ["healthy-1", "degraded-1"])
+
     def test_invalid_registry_is_refused(self):
         path = self._registry_file({"machines": [{"id": "x"}]})
         self.assertEqual(placement.main([path]), 1)

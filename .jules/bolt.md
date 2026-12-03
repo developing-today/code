@@ -42,3 +42,8 @@
 
 **Learning:** `ReplayGuard::accept` scanned its full nonce map both to expire entries and to count one key's entries. The 4,096-entry cap bounded memory but still made filling a window quadratic in accepted requests.
 **Action:** For bounded replay windows with per-key limits, keep expirations ordered and maintain per-key counts so normal admission avoids whole-map scans.
+
+## 2026-11-29 - [Provider-table replacement had two world scans, not one]
+
+**Learning:** `ProviderTable::apply_announcement` paid O(hashes in world) twice per complete announcement: the removal loop over every hash map, and the `retain` that dropped empty maps afterwards. Adding a (world, endpoint) reverse index fixed the loop, but the retain alone kept 2,000 announcements over a 20,000-row world at 1.58s (baseline 10.60s, same harness); dropping only the maps the removal emptied brought it to 0.99s, where the remaining cost is the per-announced-hash insert/remove floor.
+**Action:** When eliminating a scan, check the same function for sibling whole-collection passes (retain/remove sweeps) — the asymptotic cost hides in the cleanup pass, not just the obvious loop.

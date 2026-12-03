@@ -1,0 +1,51 @@
+=== ISSUE 13765 ===
+TITLE: fleet placement: central coordinator for compile dispatch — atomic slots, true load view, global budgets, cross-seat queueing
+STATE: open  ID: 6568968315
+LABELS: status/in-progress, user/review, priority/normal, work/assigned, meta/protocol-gap
+ASSIGNEES: 
+BODY:
+# fleet placement: central coordinator for compile dispatch
+
+Drew's order, 2026-11-23 15:09 CST: implement a central coordinator under the hood of the fleet compile/dispatch commands, using a worker, with the commands falling back to singular per-seat handling when the coordinator is unavailable. The four reasons below are from the 2026-11-23 09:03 CST placement analysis; each is a design requirement with a named proof.
+
+## Premise (verified first-hand, 2026-11-23)
+
+- The dispatch path is `fleet queue dispatch` → `decide()` → adapter dispatch in `crates/fleet-queue/src/placement.rs`. The local JSON store is, in the mirror module's own words, "the ONLY input to placement decisions" (`placement/remote.rs`); the queue backend's `placement_sessions` table (core.rs SCHEMA, #13146) is a best-effort visibility mirror only.
+- Caps live in the embedded surface registry (`fleet-surfaces.json`): developing-today 20 concurrent jobs, developing-today-forks 20, dezren39 40 (macOS 5 each).
+- Load view: `build_ctx` reads GitHub Actions run counts per runner-host repo with per-repo minted/user tokens. A repo the seat has no token for counts as **0 running** (coverage is reported via `owner_load_coverage`, and #13611 made the decision logic treat unread load as unknown — but the seat's view is still only its own).
+- Blacksmith budget: registry surface `fleet-org-blacksmith` carries `budget.free_minutes_monthly = 3000`, `paid_cap_minutes = 0`. Used minutes are summed in `build_ctx` from the **local per-seat store's** `blacksmith_dispatches` — a per-seat honour system.
+- No atomic claim exists anywhere in the dispatch path: `decide()` reads load, picks least-loaded, dispatches. The only lock is a per-seat file lock on the local store.
+- The queue broker (`queue_broker.rs`) already hosts broker-side GitHub access (the #8276 dep probe) and spawns background threads; verb routing is `turso_queue::dispatch`; the house atomicity pattern is the single conditional UPDATE whose affected-row count decides the winner (task claim, `turso_queue/claim.rs`).
+
+## The four reasons (requirements)
+
+1. **Atomic slots.** Read-then-dispatch is racy: two seats see the same least-loaded pool and both pile in (observed: 62 active org jobs against a cap of 20 — caps steer, they don't gate). The coordinator claims slots atomically.
+2. **One true load view.** A seat without token coverage for an owner reads that owner's load as zero and can pick wrong. The coordinator holds the true cross-owner load view and admission uses it, not the seat's.
+3. **Global budgets.** The Blacksmith free-minute budget is per-seat honour system today. The coordinator enforces it fleet-wide, atomically (reserve at claim, settle at completion).
+4. **Cross-seat visibility and queueing.** Sessions visible to every seat natively; when all pools saturate, jobs wait in a real queue with fairness (FIFO per owner) instead of every seat dispatching into the pile.
+
+## Architecture
+
+- **Home:** the queue broker's store (already the fleet's coordination point; `placement_sessions` already lives there).
+- **Backend verbs** (new module `turso_queue/placement_coord.rs`): `/placement-claim` (atomic admission: conditional owner-counter UPDATE against cap using the coordinator's load rows + active claims; Blacksmith budget reservation in the same flow), `/placement-confirm`, `/placement-release` (with budget settle), `/placement-claim-status`, `/placement-load` (the true load view, readable by any seat).
+- **Coordinator worker:** a background thread in the queue broker (the #12247 startup-thread pattern) that refreshes the true load view from GitHub on an interval (broker-side reads, same host-repo counts `build_ctx` makes, from the seat with full token coverage), expires stale claims/grants, settles confirmed claims whose runs finished, recomputes active-claim counters from the claims table (self-healing), and grants the waitlist fairly as capacity appears.
+- **Client:** `fleet queue dispatch` asks the coordinator for a claim on the decided surface before dispatching (bounded roundtrip, same discipline as the #13146 mirror). Granted → dispatch as today, confirm with the run id. Saturated → the session is committed in state `queued` with its claim id and full job record (the shape the all-tiers-exhausted path already writes); `fleet queue session status` completes the dispatch when the claim is granted. Command surface (verbs/flags) unchanged.
+- **Fallback contract:** when the coordinator is unreachable or times out, the command proceeds with today's singular per-seat dispatch and **says so in its output** (`placement_path` names `coordinator` vs `singular-fallback`, per the estate's route-visibility doctrine). A down coordinator never hard-fails a build.
+
+Scope: the compile/dispatch path only (see `pkgs/fleet/doc/agents/remote-build-and-test.md`). The agent task queue is untouched; this coordinates with it through the shared broker store.
+
+## Proof bar (one named test per reason, plus the fallback)
+
+1. Concurrency: two simultaneous claims for the last slot — exactly one wins.
+2. Load view: a seat with zero coverage for an owner is refused/queued when the coordinator's view shows the owner full, and admitted when it shows room; `/placement-load` returns the true counts to any seat.
+3. Budget: reservations past the fleet-wide Blacksmith free-minute budget are refused; settle converts reservation to actual use.
+4. Saturation: jobs queue, drain in fair (FIFO) order as slots free; a claim/session made on one seat resolves from another.
+5. Fallback: coordinator down — dispatch still succeeds via singular handling and the output reports the fallback.
+
+Lane: COMPILE-COORD. Progress posts at ever
+--- COMMENTS (last 4) ---
+2026-11-27T11:26:44Z developing-today-fleet[bot]: ## Live front-door probe — 2026-11-27  Built the queue-only `fleet` CLI from `main` after PR #15909 merged at `3a3440c14ad9a995dcd888ac2af511b669eb377f` (Fleet build run [45989390311](https://github.com/developing-today/
+2026-11-27T23:05:28Z developing-today-fleet[bot]: 🤖 **Agent note** · escalated - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-27 16:14 CST - **Found via:** monitor reconciliation (Duty 4 protocol check) - **Task:** Protocol gap: this 
+2026-11-27T23:26:01Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=code-h lane=code-h state=parked task=26082 --> Triage re-verification (lane code-h, queue task 26082, 2026-11-27T23:3xZ): no state change to the work. - Parent #13765 OPEN; only activity since 17
+gh-shim: fleet gh route is down (routes-ensure marker); using the in-process gh
+--- BLOCKED_BY ---

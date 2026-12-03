@@ -9,6 +9,22 @@ up2="$migrations/20261116_0001_aggregator_remote_stores.up.sql"
 down2="$migrations/20261116_0001_aggregator_remote_stores.down.sql"
 up3="$migrations/20261122_0001_shared_comments.up.sql"
 down3="$migrations/20261122_0001_shared_comments.down.sql"
+up4="$migrations/20261129_0001_roadmap_annotations.up.sql"
+down4="$migrations/20261129_0001_roadmap_annotations.down.sql"
+up5="$migrations/20261129_0002_agg_views.up.sql"
+down5="$migrations/20261129_0002_agg_views.down.sql"
+up6="$migrations/20261129_0003_agg_alerts.up.sql"
+down6="$migrations/20261129_0003_agg_alerts.down.sql"
+up7="$migrations/20261129_0004_shared_items_links.up.sql"
+down7="$migrations/20261129_0004_shared_items_links.down.sql"
+up8="$migrations/20261129_0005_agg_quota_current.up.sql"
+down8="$migrations/20261129_0005_agg_quota_current.down.sql"
+up9="$migrations/20261129_0006_agg_coverage.up.sql"
+down9="$migrations/20261129_0006_agg_coverage.down.sql"
+up10="$migrations/20261129_0007_agg_feed.up.sql"
+down10="$migrations/20261129_0007_agg_feed.down.sql"
+up11="$migrations/20261129_0008_agg_identity_registry.up.sql"
+down11="$migrations/20261129_0008_agg_identity_registry.down.sql"
 container="pm-action-schema-test-$$"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -59,6 +75,34 @@ psql_test <"$up2"
 # #1744: shared_comments depends on no earlier table; it applies after
 # the #6815 stores and rolls back before them (reverse order).
 psql_test <"$up3"
+# #1744: the roadmap-annotation tables depend on no earlier table; they
+# apply after shared_comments and roll back before it (reverse order).
+psql_test <"$up4"
+# #1744: agg_views depends on no earlier table; it applies after the
+# roadmap-annotation tables and rolls back before them (reverse order).
+psql_test <"$up5"
+# #1744: the agg_alerts_* tables depend on no earlier table; they
+# apply after agg_views and roll back before it (reverse order).
+psql_test <"$up6"
+# #1744 Move 2: shared_items / shared_links depend on no earlier
+# table (shared_links references shared_items inside the same
+# migration); they apply after the alerts tables.
+psql_test <"$up7"
+# #1744 Move 1 step 3: the agg_quota_current_* tables depend on no
+# earlier table (windows reference entries inside the same
+# migration); they apply after shared_items / shared_links.
+psql_test <"$up8"
+# #1744 Move 1 step 3: the agg_coverage_* tables depend on no
+# earlier table (repo rows reference reports inside the same
+# migration); they apply after the quota-current tables.
+psql_test <"$up9"
+# #1744 Move 1 step 3: agg_feed_snapshots depends on no earlier
+# table; it applies after the coverage tables.
+psql_test <"$up10"
+# #1744 Move 1 step 2: agg_identity_sessions depends on no earlier
+# table; it applies after the coverage tables (and after the feed
+# snapshots once 20261129_0007 lands).
+psql_test <"$up11"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
 # object payload/author contracts.
@@ -375,6 +419,426 @@ if [[ $cm_remaining != true ]]; then
   exit 1
 fi
 echo "ok - shared_comments created and removed by the paired migrations"
+
+# --- #1744 roadmap annotations: shape, grants, and constraints --------------
+psql_test -c "INSERT INTO public.agg_roadmap_annotations
+  (id, stable_ref, kind, annotation_date, author, body, created_at)
+  VALUES ('ra-1', 'roadmap:row-1', 'decision', '2026-11-01',
+    '{\"kind\":\"drew\",\"id\":\"drew\",\"label\":\"Drew\"}', 'ship it',
+    '2026-11-01T00:00:00Z');"
+psql_test -c "INSERT INTO public.agg_roadmap_annotation_aliases
+  (alias_ref, stable_ref)
+  VALUES ('roadmap:row-1-old', 'roadmap:row-1');"
+
+ra_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_roadmap_annotations'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_roadmap_annotations', 'INSERT')::text, ':',
+  has_table_privilege('service_role', 'public.agg_roadmap_annotations', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_roadmap_annotations', 'DELETE')::text)")"
+if [[ $ra_privs != "true:true:false:false" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_roadmap_annotations: $ra_privs" >&2
+  exit 1
+fi
+echo "ok - agg_roadmap_annotations has RLS enabled and append-only service_role grants"
+
+expect_rejected "#1744 unknown annotation kind" "INSERT INTO public.agg_roadmap_annotations
+  (id, stable_ref, kind, annotation_date, author, body, created_at)
+  VALUES ('ra-bad-kind', 'roadmap:row-1', 'memo', '2026-11-01',
+    '{\"kind\":\"drew\",\"id\":\"drew\",\"label\":\"Drew\"}', 'x', now())"
+expect_rejected "#1744 impossible annotation date" "INSERT INTO public.agg_roadmap_annotations
+  (id, stable_ref, kind, annotation_date, author, body, created_at)
+  VALUES ('ra-bad-date', 'roadmap:row-1', 'context', '2026-02-30',
+    '{\"kind\":\"drew\",\"id\":\"drew\",\"label\":\"Drew\"}', 'x', now())"
+expect_rejected "#1744 incomplete annotation author" "INSERT INTO public.agg_roadmap_annotations
+  (id, stable_ref, kind, annotation_date, author, body, created_at)
+  VALUES ('ra-bad-author', 'roadmap:row-1', 'context', '2026-11-01',
+    '{\"kind\":\"drew\",\"id\":\"drew\"}', 'x', now())"
+expect_rejected "#1744 empty annotation body" "INSERT INTO public.agg_roadmap_annotations
+  (id, stable_ref, kind, annotation_date, author, body, created_at)
+  VALUES ('ra-bad-body', 'roadmap:row-1', 'context', '2026-11-01',
+    '{\"kind\":\"drew\",\"id\":\"drew\",\"label\":\"Drew\"}', '  ', now())"
+expect_rejected "#1744 self alias" "INSERT INTO public.agg_roadmap_annotation_aliases
+  (alias_ref, stable_ref) VALUES ('roadmap:row-1', 'roadmap:row-1')"
+
+if psql_test <"$down4" >/dev/null 2>&1; then
+  echo "#1744 roadmap down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 roadmap down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_roadmap_annotation_aliases; DELETE FROM public.agg_roadmap_annotations;'
+psql_test <"$down4"
+ra_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_roadmap_annotations') IS NULL
+  AND to_regclass('public.agg_roadmap_annotation_aliases') IS NULL)::text")"
+if [[ $ra_remaining != true ]]; then
+  echo "#1744 roadmap down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - roadmap annotation tables created and removed by the paired migrations"
+
+# --- #1744 agg_views: shape, grants, and constraints --------------------------
+psql_test -c "INSERT INTO public.agg_views
+  (id, name, owner, filters, is_default, created_at, updated_at)
+  VALUES ('vw-1', 'Alpha', 'drew:drew', '{\"repo\":\"developing-today/code\"}', true,
+    '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z');"
+
+vw_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_views'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_views', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_views', 'DELETE')::text)")"
+if [[ $vw_privs != "true:true:true" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_views: $vw_privs" >&2
+  exit 1
+fi
+echo "ok - agg_views has RLS enabled and service_role grants"
+
+expect_rejected "#1744 duplicate view name for owner (case-insensitive)" "INSERT INTO public.agg_views
+  (id, name, owner, filters, created_at, updated_at)
+  VALUES ('vw-2', 'alpha', 'drew:drew', '{\"repo\":\"x/y\"}', now(), now())"
+expect_rejected "#1744 second default view for owner" "INSERT INTO public.agg_views
+  (id, name, owner, filters, is_default, created_at, updated_at)
+  VALUES ('vw-3', 'Beta', 'drew:drew', '{\"repo\":\"x/y\"}', true, now(), now())"
+expect_rejected "#1744 empty view filters" "INSERT INTO public.agg_views
+  (id, name, owner, filters, created_at, updated_at)
+  VALUES ('vw-4', 'Gamma', 'drew:drew', '{}', now(), now())"
+expect_rejected "#1744 overlong view name" "INSERT INTO public.agg_views
+  (id, name, owner, filters, created_at, updated_at)
+  VALUES ('vw-5', repeat('x', 121), 'drew:drew', '{\"repo\":\"x/y\"}', now(), now())"
+
+if psql_test <"$down5" >/dev/null 2>&1; then
+  echo "#1744 agg_views down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 agg_views down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_views;'
+psql_test <"$down5"
+vw_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_views') IS NULL)::text")"
+if [[ $vw_remaining != true ]]; then
+  echo "#1744 agg_views down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - agg_views created and removed by the paired migrations"
+
+# --- #1744 agg_alerts_*: shape, grants, and constraints -----------------------
+psql_test -c "INSERT INTO public.agg_alerts_incidents
+  (id, source, incident_key, severity, title)
+  VALUES ('inc-1', 'svc-a', 'k1', 'critical', 'Disk full');"
+psql_test -c "INSERT INTO public.agg_alerts_incident_events
+  (id, incident_id, kind, detail)
+  VALUES (1, 'inc-1', 'opened', '{\"occurrences\":1}');"
+psql_test -c "INSERT INTO public.agg_alerts_notification_sends
+  (id, class, object_ref, incident_id, outcome)
+  VALUES (1, 'incident', 'incident:inc-1', 'inc-1', 'sent');"
+
+al_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_alerts_incidents'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_alerts_incidents', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_alerts_incidents', 'DELETE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_alerts_incident_events', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_alerts_notification_sends', 'UPDATE')::text)")"
+if [[ $al_privs != "true:true:false:false:true" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_alerts_*: $al_privs" >&2
+  exit 1
+fi
+echo "ok - agg_alerts_* have RLS enabled and service_role grants"
+
+expect_rejected "#1744 bad incident severity" "INSERT INTO public.agg_alerts_incidents
+  (id, source, incident_key, severity, title)
+  VALUES ('inc-2', 'svc-a', 'k2', 'fatal', 'x')"
+expect_rejected "#1744 duplicate open incident key" "INSERT INTO public.agg_alerts_incidents
+  (id, source, incident_key, severity, title)
+  VALUES ('inc-3', 'svc-a', 'k1', 'warning', 'dup')"
+expect_rejected "#1744 bad incident event kind" "INSERT INTO public.agg_alerts_incident_events
+  (id, incident_id, kind) VALUES (2, 'inc-1', 'exploded')"
+expect_rejected "#1744 incident event for a missing incident" "INSERT INTO public.agg_alerts_incident_events
+  (id, incident_id, kind) VALUES (3, 'missing', 'opened')"
+expect_rejected "#1744 notification send for a missing incident" "INSERT INTO public.agg_alerts_notification_sends
+  (id, class, object_ref, incident_id, outcome)
+  VALUES (2, 'incident', 'incident:missing', 'missing', 'sent')"
+
+if psql_test <"$down6" >/dev/null 2>&1; then
+  echo "#1744 agg_alerts down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 agg_alerts down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_alerts_notification_sends; DELETE FROM public.agg_alerts_incident_events; DELETE FROM public.agg_alerts_incidents;'
+psql_test <"$down6"
+al_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_alerts_incidents') IS NULL
+  AND to_regclass('public.agg_alerts_incident_events') IS NULL
+  AND to_regclass('public.agg_alerts_notification_sends') IS NULL)::text")"
+if [[ $al_remaining != true ]]; then
+  echo "#1744 agg_alerts down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - agg_alerts_* tables created and removed by the paired migrations"
+
+# --- #1744 shared_items / shared_links: shape, grants, constraints ------------
+psql_test -c "INSERT INTO public.shared_items
+  (ref, repo, number, kind, url, api_url, title, state, created_at,
+   updated_at, source_updated_at, fetched_at)
+  VALUES ('developing-today/code#1744', 'developing-today/code', 1744,
+   'issue', 'https://github.com/developing-today/code/issues/1744',
+   'https://api.github.com/repos/developing-today/code/issues/1744',
+   'pm stack: centralize', 'open', now(), now(), now(), now());"
+psql_test -c "INSERT INTO public.shared_links
+  (subject, ref, relation, created_at)
+  VALUES ('kaneo:proj/task-1', 'developing-today/code#1744', 'tracks', now());"
+psql_test -c "INSERT INTO public.shared_links
+  (subject, ref, created_at)
+  VALUES ('gh:developing-today/code#1', 'developing-today/code#1744', now());"
+
+si_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.shared_items'::regclass), ':',
+  has_table_privilege('service_role', 'public.shared_items', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.shared_items', 'DELETE')::text, ':',
+  has_table_privilege('service_role', 'public.shared_links', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.shared_links', 'DELETE')::text)")"
+if [[ $si_privs != "true:true:false:true:false" ]]; then
+  echo "unexpected RLS/service_role privileges on shared_items/shared_links: $si_privs" >&2
+  exit 1
+fi
+echo "ok - shared_items/shared_links have RLS enabled and service_role grants"
+
+si_defaults="$(psql_test -Atc "SELECT concat(draft::text, ':', merged::text, ':', labels::text, ':', assignees::text)
+  FROM public.shared_items WHERE ref = 'developing-today/code#1744'")"
+if [[ $si_defaults != "false:false:[]:[]" ]]; then
+  echo "unexpected shared_items defaults: $si_defaults" >&2
+  exit 1
+fi
+si_relation="$(psql_test -Atc "SELECT relation FROM public.shared_links
+  WHERE subject = 'gh:developing-today/code#1'")"
+if [[ $si_relation != "relates" ]]; then
+  echo "unexpected shared_links default relation: $si_relation" >&2
+  exit 1
+fi
+echo "ok - shared_items/shared_links defaults match the projector contract"
+
+expect_rejected "#1744 bad shared item kind" "INSERT INTO public.shared_items
+  (ref, repo, number, kind, url, api_url, title, state, created_at,
+   updated_at, source_updated_at, fetched_at)
+  VALUES ('o/r#2', 'o/r', 2, 'task', 'u', 'a', 't', 'open', now(), now(), now(), now())"
+expect_rejected "#1744 bad shared item state" "INSERT INTO public.shared_items
+  (ref, repo, number, kind, url, api_url, title, state, created_at,
+   updated_at, source_updated_at, fetched_at)
+  VALUES ('o/r#3', 'o/r', 3, 'issue', 'u', 'a', 't', 'merged', now(), now(), now(), now())"
+expect_rejected "#1744 duplicate link triple" "INSERT INTO public.shared_links
+  (subject, ref, relation, created_at)
+  VALUES ('kaneo:proj/task-1', 'developing-today/code#1744', 'tracks', now())"
+expect_rejected "#1744 link for a missing item" "INSERT INTO public.shared_links
+  (subject, ref, created_at)
+  VALUES ('kaneo:proj/task-1', 'o/r#404', now())"
+expect_rejected "#1744 delete of a linked item" "DELETE FROM public.shared_items
+  WHERE ref = 'developing-today/code#1744'"
+
+if psql_test <"$down7" >/dev/null 2>&1; then
+  echo "#1744 shared_items/shared_links down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 shared_items/shared_links down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.shared_links; DELETE FROM public.shared_items;'
+psql_test <"$down7"
+si_remaining="$(psql_test -Atc "SELECT (to_regclass('public.shared_items') IS NULL
+  AND to_regclass('public.shared_links') IS NULL)::text")"
+if [[ $si_remaining != true ]]; then
+  echo "#1744 shared_items/shared_links down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - shared_items/shared_links created and removed by the paired migrations"
+
+# --- #1744 agg_quota_current_*: shape, grants, and constraints ----------------
+psql_test -c "INSERT INTO public.agg_quota_current_entries
+  (service_id, provider_id, provider_name, state, measured_at, source,
+   credential_source, generated_at)
+  VALUES ('claude', 'claude-code', 'Claude', 'ok', now(), 'gatherer',
+   'claude-code', now());"
+psql_test -c "INSERT INTO public.agg_quota_current_windows
+  (service_id, provider_id, name, value, pct_of_limit, window_seconds,
+   measured_at, source, state)
+  VALUES ('claude', 'claude-code', 'weekly', 42, 0.5, 604800, now(),
+   'gatherer', 'ok');"
+
+qc_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_quota_current_entries'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_quota_current_entries', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_quota_current_entries', 'DELETE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_quota_current_windows', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_quota_current_windows', 'DELETE')::text)")"
+if [[ $qc_privs != "true:true:false:true:false" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_quota_current_*: $qc_privs" >&2
+  exit 1
+fi
+echo "ok - agg_quota_current_* have RLS enabled and service_role grants"
+
+expect_rejected "#1744 bad quota entry state" "INSERT INTO public.agg_quota_current_entries
+  (service_id, provider_id, provider_name, state, measured_at, source, generated_at)
+  VALUES ('svc', 'p2', 'P', 'fresh', now(), 'g', now())"
+expect_rejected "#1744 bad quota credential source" "INSERT INTO public.agg_quota_current_entries
+  (service_id, provider_id, provider_name, state, measured_at, source,
+   credential_source, generated_at)
+  VALUES ('svc', 'p3', 'P', 'ok', now(), 'g', 'vault', now())"
+expect_rejected "#1744 negative quota window value" "INSERT INTO public.agg_quota_current_windows
+  (service_id, provider_id, name, value, measured_at, source, state)
+  VALUES ('claude', 'claude-code', 'daily', -1, now(), 'g', 'ok')"
+expect_rejected "#1744 bad quota window state" "INSERT INTO public.agg_quota_current_windows
+  (service_id, provider_id, name, measured_at, source, state)
+  VALUES ('claude', 'claude-code', 'daily', now(), 'g', 'unconfigured')"
+expect_rejected "#1744 quota window for a missing entry" "INSERT INTO public.agg_quota_current_windows
+  (service_id, provider_id, name, measured_at, source, state)
+  VALUES ('nope', 'nope', 'weekly', now(), 'g', 'ok')"
+expect_rejected "#1744 delete of a quota entry with windows" "DELETE FROM public.agg_quota_current_entries
+  WHERE service_id = 'claude' AND provider_id = 'claude-code'"
+
+if psql_test <"$down8" >/dev/null 2>&1; then
+  echo "#1744 agg_quota_current down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 agg_quota_current down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_quota_current_windows; DELETE FROM public.agg_quota_current_entries;'
+psql_test <"$down8"
+qc_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_quota_current_entries') IS NULL
+  AND to_regclass('public.agg_quota_current_windows') IS NULL)::text")"
+if [[ $qc_remaining != true ]]; then
+  echo "#1744 agg_quota_current down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - agg_quota_current_* created and removed by the paired migrations"
+
+# --- #1744 agg_coverage_*: shape, grants, and constraints ---------------------
+psql_test -c "INSERT INTO public.agg_coverage_reports
+  (slot, generated_at, anchor_at)
+  VALUES ('current', now(), '2026-11-24T00:00:00Z');"
+psql_test -c "INSERT INTO public.agg_coverage_repos
+  (slot, repo, open_issues, gate_now, gate_next, stale_open_issues,
+   pool_items, pool_unset_status, pool_unset_area)
+  VALUES ('current', 'developing-today/code', 1200, 3, 9, 400, 55, 2, 1);"
+psql_test -c "INSERT INTO public.agg_coverage_repos
+  (slot, repo) VALUES ('current', 'developing-today/fleet');"
+
+cv_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_coverage_reports'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_coverage_reports', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_coverage_reports', 'DELETE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_coverage_repos', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_coverage_repos', 'DELETE')::text)")"
+if [[ $cv_privs != "true:true:false:true:false" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_coverage_*: $cv_privs" >&2
+  exit 1
+fi
+echo "ok - agg_coverage_* have RLS enabled and service_role grants"
+
+expect_rejected "#1744 bad coverage slot" "INSERT INTO public.agg_coverage_reports
+  (slot, generated_at) VALUES ('yesterday', now())"
+expect_rejected "#1744 negative coverage count" "INSERT INTO public.agg_coverage_repos
+  (slot, repo, open_issues) VALUES ('current', 'o/r', -1)"
+expect_rejected "#1744 coverage repo for a missing report" "INSERT INTO public.agg_coverage_repos
+  (slot, repo) VALUES ('weekly', 'developing-today/code')"
+expect_rejected "#1744 delete of a coverage report with repos" "DELETE FROM public.agg_coverage_reports
+  WHERE slot = 'current'"
+
+if psql_test <"$down9" >/dev/null 2>&1; then
+  echo "#1744 agg_coverage down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 agg_coverage down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_coverage_repos; DELETE FROM public.agg_coverage_reports;'
+psql_test <"$down9"
+cv_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_coverage_reports') IS NULL
+  AND to_regclass('public.agg_coverage_repos') IS NULL)::text")"
+if [[ $cv_remaining != true ]]; then
+  echo "#1744 agg_coverage down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - agg_coverage_* created and removed by the paired migrations"
+
+# --- #1744 agg_feed_snapshots: shape, grants, and constraints ----------------
+feed_hash="$(printf '%064d' 7)"
+psql_test -c "INSERT INTO public.agg_feed_snapshots
+  (generated_at, version, hash, payload)
+  VALUES ('2026-11-29T00:00:00Z', 1, '$feed_hash', '{\"version\": 1}');"
+
+fd_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_feed_snapshots'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_feed_snapshots', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_feed_snapshots', 'DELETE')::text)")"
+if [[ $fd_privs != "true:false:true" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_feed_snapshots: $fd_privs" >&2
+  exit 1
+fi
+echo "ok - agg_feed_snapshots has RLS enabled and service_role grants"
+
+expect_rejected "#1744 feed version other than 1" "INSERT INTO public.agg_feed_snapshots
+  (generated_at, version, hash, payload)
+  VALUES ('2026-11-29T01:00:00Z', 2, '$feed_hash', '{\"version\": 2}')"
+expect_rejected "#1744 malformed feed content hash" "INSERT INTO public.agg_feed_snapshots
+  (generated_at, version, hash, payload)
+  VALUES ('2026-11-29T01:00:00Z', 1, 'not-a-hash', '{\"version\": 1}')"
+expect_rejected "#1744 non-object feed payload" "INSERT INTO public.agg_feed_snapshots
+  (generated_at, version, hash, payload)
+  VALUES ('2026-11-29T01:00:00Z', 1, '$feed_hash', '[1, 2]')"
+expect_rejected "#1744 duplicate feed snapshot instant" "INSERT INTO public.agg_feed_snapshots
+  (generated_at, version, hash, payload)
+  VALUES ('2026-11-29T00:00:00Z', 1, '$feed_hash', '{\"version\": 1}')"
+
+if psql_test <"$down10" >/dev/null 2>&1; then
+  echo "#1744 agg_feed down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 agg_feed down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_feed_snapshots;'
+psql_test <"$down10"
+fd_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_feed_snapshots') IS NULL)::text")"
+if [[ $fd_remaining != true ]]; then
+  echo "#1744 agg_feed down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - agg_feed_snapshots created and removed by the paired migrations"
+# --- #1744 agg_identity_sessions: shape, grants, and constraints -------------
+psql_test -c "INSERT INTO public.agg_identity_sessions
+  (source, id, label, agent_id, agent_label, status, provenance,
+   tokens_total, task_refs)
+  VALUES ('opencode-sandbox', 'ses_1', 'Session one', 'opencode:main',
+    'OpenCode main', 'idle', 'asserted-legacy', 1200,
+    ARRAY['developing-today/code#1744']);"
+psql_test -c "INSERT INTO public.agg_identity_sessions
+  (source, id, label, agent_id, agent_label, status)
+  VALUES ('claude-code', 'ses_1', 'Session one (claude)', 'claude-code',
+    'Muse', 'in-progress');"
+
+id_privs="$(psql_test -Atc "SELECT concat(
+  (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.agg_identity_sessions'::regclass), ':',
+  has_table_privilege('service_role', 'public.agg_identity_sessions', 'UPDATE')::text, ':',
+  has_table_privilege('service_role', 'public.agg_identity_sessions', 'DELETE')::text)")"
+if [[ $id_privs != "true:true:false" ]]; then
+  echo "unexpected RLS/service_role privileges on agg_identity_sessions: $id_privs" >&2
+  exit 1
+fi
+echo "ok - agg_identity_sessions has RLS enabled and service_role grants"
+
+expect_rejected "#1744 unknown registry source" "INSERT INTO public.agg_identity_sessions
+  (source, id, label, agent_id, agent_label, status)
+  VALUES ('carrier-pigeon', 'ses_9', 'S', 'a', 'A', 'idle')"
+expect_rejected "#1744 unknown registry provenance" "INSERT INTO public.agg_identity_sessions
+  (source, id, label, agent_id, agent_label, status, provenance)
+  VALUES ('cron', 'ses_9', 'S', 'a', 'A', 'idle', 'claimed')"
+expect_rejected "#1744 negative registry tokens" "INSERT INTO public.agg_identity_sessions
+  (source, id, label, agent_id, agent_label, status, tokens_total)
+  VALUES ('cron', 'ses_9', 'S', 'a', 'A', 'idle', -1)"
+expect_rejected "#1744 duplicate registry identity" "INSERT INTO public.agg_identity_sessions
+  (source, id, label, agent_id, agent_label, status)
+  VALUES ('opencode-sandbox', 'ses_1', 'S', 'a', 'A', 'idle')"
+
+if psql_test <"$down11" >/dev/null 2>&1; then
+  echo "#1744 agg_identity down migration should refuse populated tables" >&2
+  exit 1
+fi
+echo "ok - #1744 agg_identity down migration protects non-empty tables"
+psql_test -c 'DELETE FROM public.agg_identity_sessions;'
+psql_test <"$down11"
+id_remaining="$(psql_test -Atc "SELECT (to_regclass('public.agg_identity_sessions') IS NULL)::text")"
+if [[ $id_remaining != true ]]; then
+  echo "#1744 agg_identity down migration left schema objects behind" >&2
+  exit 1
+fi
+echo "ok - agg_identity_sessions created and removed by the paired migrations"
 
 psql_test -c 'DELETE FROM public.shared_events; DELETE FROM public.agg_actions;'
 psql_test <"$down"

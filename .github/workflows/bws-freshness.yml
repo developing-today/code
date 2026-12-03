@@ -22,16 +22,15 @@ name: bws freshness
 # identity. Runner decision on #5451 (2026-11-22): the live check runs on
 # that existing fleet host (the laptop/seat self-hosted surface); no new
 # GitHub runner is provisioned and no new copy of the vault credential is
-# created for CI. Verified 2026-11-24: the org has zero registered
-# self-hosted runners, and the committed mirror's age recipient is not
-# held on the Muse seat, so there is currently no runner surface to
-# point runs-on at — enablement parks on the identity-holding host.
-# To enable: point runs-on at that host once it is registered as a
-# runner, and set the repository variable BWS_FRESHNESS_ENABLED=true in
-# the same change. NEVER set the flag while runs-on is ubuntu-latest:
-# a GitHub-hosted runner has no BWS token and cannot decrypt the mirror,
-# so the check would exit 2 every night and teach everyone to ignore it.
-# Until then the schedule fires only the credential-free fixture tests.
+# created for CI. (The 2026-11-24 zero-runner state this gate was written
+# against ended with the #18218 registration below.)
+# Enabled 2026-12-01 (#18218): the laptop (amd) is registered as a
+# self-hosted runner for this repo with the label `bws-freshness`,
+# live-check's runs-on points at it below, and the repository variable
+# BWS_FRESHNESS_ENABLED=true was set in the same change. NEVER set the
+# flag while runs-on is ubuntu-latest: a GitHub-hosted runner has no
+# BWS token and cannot decrypt the mirror, so the check would exit 2
+# every night and teach everyone to ignore it.
 
 on:
   workflow_dispatch:
@@ -61,7 +60,7 @@ jobs:
   live-check:
     name: "full (main tier): bws freshness live check"
     if: vars.BWS_FRESHNESS_ENABLED == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, bws-freshness]
     timeout-minutes: 10
     permissions:
       contents: read

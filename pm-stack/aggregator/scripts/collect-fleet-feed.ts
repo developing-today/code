@@ -82,6 +82,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dnsSectionFromRegister, dnsSectionFromRegisterJson, parseDnsRegister } from "../src/dns.ts";
 import { getDnsPublisher } from "../src/dns-publisher.ts";
+import { getFeedPublisher } from "../src/feed-publisher.ts";
 import {
   disabledProvidersFromConfig,
   aaAbsent,
@@ -453,6 +454,31 @@ async function resolveBwsSecret(key: string): Promise<string | null> {
   }
 }
 
+/**
+ * Build the rejection for a failed `fleet gh` child process (#18583).
+ * The old code rejected with a bare "fleet gh request failed" and
+ * discarded err/stderr entirely, so when every census started failing
+ * at once the journal could not say which leg broke (binary missing
+ * from the service PATH, broker/secrets failure inside fleet, GitHub
+ * error, timeout). The message now carries the failure class (exec
+ * code / exit status / signal) plus the first stderr line, run
+ * through the collection sanitizer so tokens in stderr are redacted
+ * before the message reaches any log or panel field. Oracle: the
+ * returned string names the class and never contains a credential
+ * that was present in the input.
+ */
+export function fleetGhFailure(args: string[], err: unknown, stderr?: string): Error {
+  const e = err as { code?: unknown; status?: unknown; signal?: unknown; message?: unknown } | null;
+  const parts: string[] = ["fleet gh request failed"];
+  if (typeof e?.code === "string" || typeof e?.code === "number") parts.push(`code=${String(e.code)}`);
+  if (typeof e?.status === "number") parts.push(`exit=${e.status}`);
+  if (typeof e?.signal === "string") parts.push(`signal=${e.signal}`);
+  if (parts.length === 1 && typeof e?.message === "string") parts.push(e.message);
+  const detail = (stderr ?? "").split(/\r?\n/).find((line) => line.trim()) ?? "";
+  const message = sanitizeCollectionError(detail ? `${parts.join(" ")}: ${detail}` : parts.join(" "));
+  return new Error(message);
+}
+
 /** Execute gh through the fleet's rotation, preferring the named org's App installations. */
 function runFleetGh(args: string[], owner: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -464,7 +490,7 @@ function runFleetGh(args: string[], owner: string): Promise<string> {
         maxBuffer: 16 * 1024 * 1024,
         timeout: 60_000,
       },
-      (err, stdout) => (err ? reject(new Error("fleet gh request failed")) : resolve(stdout)),
+      (err, stdout, stderr) => (err ? reject(fleetGhFailure(args, err, stderr)) : resolve(stdout)),
     );
   });
 }
@@ -1519,6 +1545,33 @@ export async function main(): Promise<void> {
     });
     if (!response.ok) throw new Error(`freshness publisher returned ${response.status}`);
   });
+
+  // --- Fleet-feed hosted publication (#18229) -------------------------
+  // The feed door on fleet-hosted holds the feed's consumer
+  // projection ({generatedAt, answers, decisionResolutions,
+  // sections}) so off-laptop consumers — the dropped-thread
+  // catcher's answer application, the stewardship fleet-feed
+  // check — can read it when the laptop leg is down. Publication
+  // is best-effort beside the local write above: unconfigured
+  // (door token not resolvable by name) skips, logged; a failed
+  // publish is logged, never silent, and never fails the
+  // collector — the door's readers label staleness from
+  // generatedAt instead of serving a stale copy as current.
+  try {
+    const publisher = await getFeedPublisher();
+    if (publisher) {
+      const answer = await publisher.publish(feed);
+      console.log(
+        `collector: published feed projection to the feed door (generated ${feed.generatedAt}; ${answer.answers} answers, ${answer.decisionResolutions} resolutions)`,
+      );
+    } else {
+      console.log("collector: feed-door publication not configured; skipping (hosted feed keeps its last projection)");
+    }
+  } catch (err) {
+    console.error(
+      `collector: feed-door publication failed (${sanitizeCollectionError(err)}); fleet feed still written`,
+    );
+  }
   const withReads = pools.filter((p) => p.windows.length > 0).length;
   console.log(
     `collector: wrote ${outPath} — ${pools.length} pools (${withReads} with reads), ${attention.length} sessions (${sessionSource}${attentionCarried ? ", carried last-good" : ""})` +

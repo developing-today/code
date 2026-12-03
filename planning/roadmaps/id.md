@@ -10,10 +10,9 @@ Sources: [Phase 11](../../.opencode/plans/phase-11-foundations.md), [Phase 12](.
 
 **Update 2026-11-21 (proposed in the [results-first plan](../plans/2026-11-21_results-first.md)):** the ordered path to Phase 12 closed on 2026-11-08 (#1235), and 14 of the 18 Phase 12 items are closed. The four that remain are the Now work, together with one end-to-end slice of the #9106 substrate. The phase is finished when its nine exit criteria are each recorded as met by a command, and the first `id` release is tagged. Priority labels and queue bands follow at that plan's step 0.
 
-| Title                                               | Status      | Intent                                                                                                                                                                                                                   | Links        |
-| --------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------ |
-| Many worlds per node                                | in-progress | 1,000 idle / 100 active worlds with a per-world memory budget. Memory budget and eviction are done; the latency target is not: p99 measured 5,650 ms against 50 ms (#557, 2026-11-17). The profile comes before any fix. | F12.12 #557  |
-| One end-to-end slice of the signed-record substrate | proposed    | Two nodes: a signed record written at an `id://` address, synced, a conflicting write reported, and a CLI command that shows it. The library modules are merged; nothing reaches them from the CLI yet.                  | #9106, #9112 |
+| Title                                               | Status   | Intent                                                                                                                                                                                                  | Links        |
+| --------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| One end-to-end slice of the signed-record substrate | proposed | Two nodes: a signed record written at an `id://` address, synced, a conflicting write reported, and a CLI command that shows it. The library modules are merged; nothing reaches them from the CLI yet. | #9106, #9112 |
 
 ## Next — Phase 12: platform flexibility
 

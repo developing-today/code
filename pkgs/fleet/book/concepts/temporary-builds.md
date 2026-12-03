@@ -60,8 +60,8 @@ Three pieces make one flow:
    hide-logs flag; `permissions: id-token: write`; the job timeout is
    the max lifespan plus grace).
 3. **The subcommand** — the `actions` domain in the fleet binary:
-   `fleet actions exec start / run / attach / watch / renew / extend /
-decide / close`, plus `fleet actions put <file>` for egress.
+   `fleet actions exec start / run / once / attach / watch / renew /
+extend / decide / close`, plus `fleet actions put <file>` for egress.
 
 ## The handoff: workflow id, run attempt, handle
 

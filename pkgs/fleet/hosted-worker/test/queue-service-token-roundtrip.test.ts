@@ -54,10 +54,18 @@ function fixPacket(issue: number): JsonObject {
 
 function post(path: string, token: string, body: unknown): Request {
   const req = bearerReq(path, token, { method: "POST" });
-  return new Request(req, { body: JSON.stringify(body ?? {}), headers: { ...Object.fromEntries(req.headers), "content-type": "application/json" } });
+  return new Request(req, {
+    body: JSON.stringify(body ?? {}),
+    headers: { ...Object.fromEntries(req.headers), "content-type": "application/json" },
+  });
 }
 
-async function call(deps: Parameters<typeof dispatch>[1], path: string, token: string, body: unknown): Promise<{ status: number; body: JsonObject }> {
+async function call(
+  deps: Parameters<typeof dispatch>[1],
+  path: string,
+  token: string,
+  body: unknown,
+): Promise<{ status: number; body: JsonObject }> {
   const res = await dispatch(post(path, token, body), deps);
   return { status: res.status, body: (await res.json()) as JsonObject };
 }
@@ -118,7 +126,11 @@ test("the queue-scoped service token runs the full lifecycle through the HTTP do
   assert.equal(parked.body["ok"], true);
   assert.equal((parked.body["row"] as JsonObject)["status"], "parked");
 
-  const woken = await call(deps, "/v1/queue/wake", QUEUE_SERVICE_TOKEN, { task_id: id, worker: WORKER, reason: "probe wake" });
+  const woken = await call(deps, "/v1/queue/wake", QUEUE_SERVICE_TOKEN, {
+    task_id: id,
+    worker: WORKER,
+    reason: "probe wake",
+  });
   assert.equal(woken.status, 200);
   assert.equal((woken.body["row"] as JsonObject)["status"], "queued");
 
@@ -144,6 +156,97 @@ test("the queue-scoped service token runs the full lifecycle through the HTTP do
   assert.ok(kinds.includes("completed"), `timeline carries the completion, got ${JSON.stringify(kinds)}`);
   const claimedEvent = rows.find((r) => r["kind"] === "claimed");
   assert.equal((claimedEvent?.["detail"] as JsonObject)?.["binding_id"], BINDING_A);
+
+  // #18245: the broker's own verb name for the same read —
+  // /v1/queue/events-list — serves the identical rows, so the native
+  // client's show/timeline/history path works at the door.
+  const eventsList = await call(deps, "/v1/queue/events-list", QUEUE_SERVICE_TOKEN, { task_id: id });
+  assert.equal(eventsList.status, 200);
+  assert.equal(eventsList.body["ok"], true);
+  const eventsRows = (eventsList.body["row"] as JsonObject)["rows"] as JsonObject[];
+  assert.deepEqual(
+    eventsRows.map((r) => r["kind"]),
+    kinds,
+  );
+
+  // #18256: notes + links through the door — add/list/edit/remove a
+  // note (author-only) and add/list/remove a link, read back
+  // identically via the door, entirely off the native broker.
+  const noteAdd = await call(deps, "/v1/queue/note-add", QUEUE_SERVICE_TOKEN, {
+    task_id: id,
+    worker: WORKER,
+    body: "round-trip note",
+  });
+  assert.equal(noteAdd.status, 200);
+  assert.equal(noteAdd.body["ok"], true);
+  const noteRow = noteAdd.body["row"] as JsonObject;
+  assert.equal(noteRow["body"], "round-trip note");
+  assert.equal(noteRow["author"], WORKER);
+  const noteId = noteRow["id"] as number;
+
+  const noteList = await call(deps, "/v1/queue/note-list", QUEUE_SERVICE_TOKEN, { task_id: id });
+  assert.equal(noteList.body["ok"], true);
+  const noteListRow = noteList.body["row"] as JsonObject;
+  assert.equal(noteListRow["count"], 1);
+  assert.equal((noteListRow["rows"] as JsonObject[])[0]?.["body"], "round-trip note");
+
+  const noteEditRefused = await call(deps, "/v1/queue/note-edit", QUEUE_SERVICE_TOKEN, {
+    note_id: noteId,
+    worker: "another-worker",
+    body: "hijack attempt",
+  });
+  assert.equal(noteEditRefused.body["ok"], false);
+
+  const noteEdit = await call(deps, "/v1/queue/note-edit", QUEUE_SERVICE_TOKEN, {
+    note_id: noteId,
+    worker: WORKER,
+    body: "round-trip note, edited",
+  });
+  assert.equal(noteEdit.body["ok"], true);
+  assert.equal((noteEdit.body["row"] as JsonObject)["body"], "round-trip note, edited");
+
+  const linkAdd = await call(deps, "/v1/queue/link-add", QUEUE_SERVICE_TOKEN, {
+    task_id: id,
+    worker: WORKER,
+    link_kind: "related",
+    other_issue: { repo: "developing-today/code", number: 18256 },
+  });
+  assert.equal(linkAdd.body["ok"], true);
+  assert.equal(linkAdd.body["changed"], true);
+  assert.equal((linkAdd.body["row"] as JsonObject)["link_key"], "issue:developing-today/code#18256");
+
+  const linkAddDup = await call(deps, "/v1/queue/link-add", QUEUE_SERVICE_TOKEN, {
+    task_id: id,
+    worker: WORKER,
+    link_kind: "related",
+    other_issue: { repo: "developing-today/code", number: 18256 },
+  });
+  assert.equal(linkAddDup.body["ok"], true);
+  assert.equal(linkAddDup.body["changed"], false);
+
+  const linkList = await call(deps, "/v1/queue/link-list", QUEUE_SERVICE_TOKEN, { task_id: id });
+  assert.equal(linkList.body["ok"], true);
+  assert.equal((linkList.body["links"] as JsonObject[]).length, 1);
+
+  const linkRemove = await call(deps, "/v1/queue/link-remove", QUEUE_SERVICE_TOKEN, {
+    task_id: id,
+    worker: WORKER,
+    link_kind: "related",
+    other_issue: { repo: "developing-today/code", number: 18256 },
+  });
+  assert.equal(linkRemove.body["ok"], true);
+  assert.equal(linkRemove.body["changed"], true);
+
+  const linkListAfter = await call(deps, "/v1/queue/link-list", QUEUE_SERVICE_TOKEN, { task_id: id });
+  assert.equal((linkListAfter.body["links"] as JsonObject[]).length, 0);
+
+  const noteRemove = await call(deps, "/v1/queue/note-remove", QUEUE_SERVICE_TOKEN, {
+    note_id: noteId,
+    worker: WORKER,
+  });
+  assert.equal(noteRemove.body["ok"], true);
+  const noteListAfter = await call(deps, "/v1/queue/note-list", QUEUE_SERVICE_TOKEN, { task_id: id });
+  assert.equal((noteListAfter.body["row"] as JsonObject)["count"], 0);
 
   const health = await call(deps, "/v1/queue/health", QUEUE_SERVICE_TOKEN, {});
   assert.equal(health.status, 200);
@@ -176,15 +279,55 @@ function liveConfig(): LiveConfig | null {
   return { baseUrl: baseUrl.replace(/\/$/, ""), token };
 }
 
-async function liveCall(cfg: LiveConfig, path: string, body: unknown): Promise<JsonObject> {
-  const res = await fetch(`${cfg.baseUrl}${path}`, {
+async function liveCall(
+  cfg: LiveConfig,
+  path: string,
+  body: unknown,
+  transport: typeof fetch = fetch,
+): Promise<JsonObject> {
+  const res = await transport(`${cfg.baseUrl}${path}`, {
     method: "POST",
     headers: { authorization: `Bearer ${cfg.token}`, "content-type": "application/json" },
     body: JSON.stringify(body ?? {}),
   });
-  assert.equal(res.status, 200, `${path} answers 200, got ${res.status}: ${await res.text()}`);
+  if (res.status !== 200) {
+    assert.equal(res.status, 200, `${path} answers 200, got ${res.status}: ${await res.text()}`);
+  }
   return (await res.json()) as JsonObject;
 }
+
+// Oracle: native Response enforces single-use bodies; the request and parsed
+// result must match these credential-free golden fixtures without any network.
+test("liveCall parses a native 200 response and sends the authenticated JSON POST", async () => {
+  const cfg = { baseUrl: "https://door.example.test", token: "fixture-only-token" };
+  const body = { queue: QUEUE, worker: WORKER };
+  const expected = { ok: true, row: { id: 900103 } };
+  let calls = 0;
+  const transport: typeof fetch = async (input, init) => {
+    calls += 1;
+    assert.equal(input, "https://door.example.test/v1/queue/claim");
+    assert.equal(init?.method, "POST");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer fixture-only-token");
+    assert.equal(headers.get("content-type"), "application/json");
+    assert.equal(init?.body, JSON.stringify(body));
+    return new Response(JSON.stringify(expected), { status: 200 });
+  };
+
+  assert.deepEqual(await liveCall(cfg, "/v1/queue/claim", body, transport), expected);
+  assert.equal(calls, 1);
+});
+
+// Oracle: a native non-200 response must retain the path, status and body in
+// the assertion diagnostic, even when its body is not JSON.
+test("liveCall retains the path, status and response body in a 503 diagnostic", async () => {
+  const transport: typeof fetch = async () => new Response("temporarily unavailable", { status: 503 });
+
+  await assert.rejects(
+    liveCall({ baseUrl: "https://door.example.test", token: "fixture-only-token" }, "/v1/queue/claim", {}, transport),
+    { name: "AssertionError", message: /\/v1\/queue\/claim answers 200, got 503: temporarily unavailable/ },
+  );
+});
 
 test("live door: the queue-scoped token round-trips enqueue/claim/park/complete", async (t) => {
   const cfg = liveConfig();
@@ -203,7 +346,7 @@ test("live door: the queue-scoped token round-trips enqueue/claim/park/complete"
 
     const claimed = await liveCall(cfg, "/v1/queue/claim", { queue: QUEUE, worker: WORKER });
     assert.equal(claimed["ok"], true);
-    assert.equal(((claimed["row"] as JsonObject)["id"] as number), id);
+    assert.equal((claimed["row"] as JsonObject)["id"] as number, id);
 
     const parked = await liveCall(cfg, "/v1/queue/park", {
       task_id: id,
@@ -212,10 +355,10 @@ test("live door: the queue-scoped token round-trips enqueue/claim/park/complete"
       reason: "live probe park",
     });
     assert.equal(parked["ok"], true);
-    assert.equal(((parked["row"] as JsonObject)["status"] as string), "parked");
+    assert.equal((parked["row"] as JsonObject)["status"] as string, "parked");
 
     const woken = await liveCall(cfg, "/v1/queue/wake", { task_id: id, worker: WORKER, reason: "live probe wake" });
-    assert.equal((((woken["row"] as JsonObject)["status"] as string)), "queued");
+    assert.equal((woken["row"] as JsonObject)["status"] as string, "queued");
 
     const reclaimed = await liveCall(cfg, "/v1/queue/claim", { queue: QUEUE, worker: WORKER });
     assert.equal(reclaimed["ok"], true);
@@ -230,7 +373,10 @@ test("live door: the queue-scoped token round-trips enqueue/claim/park/complete"
 
     const timeline = await liveCall(cfg, "/v1/queue/timeline", { task_id: id });
     const rows = ((timeline["row"] as JsonObject)["rows"] as JsonObject[]).map((r) => r["kind"]);
-    assert.ok(rows.includes("claimed") && rows.includes("completed"), `live timeline is shared, got ${JSON.stringify(rows)}`);
+    assert.ok(
+      rows.includes("claimed") && rows.includes("completed"),
+      `live timeline is shared, got ${JSON.stringify(rows)}`,
+    );
   } finally {
     // A run is a record, not residue: never leave the probe task
     // hanging in a live queue.

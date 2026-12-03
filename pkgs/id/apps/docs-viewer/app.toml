@@ -1,0 +1,21 @@
+[app]
+id = "docs-viewer"
+name = "Docs Viewer"
+version = "0.1.0"
+description = "Pure multi-section Markdown, PDF 1.4, and EPUB document viewer with Table of Contents, pagination, search, deterministic id-pdf export, and container validation."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/docs-viewer"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/docs-viewer-web.wasm"
+purity = "pure"
+permissions = []

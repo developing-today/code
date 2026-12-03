@@ -2,7 +2,9 @@
 //!
 //! A client for the self-hosted Desktop Commander MCP endpoint
 //! (#13404), built in the endpoint's own pattern: the bearer is
-//! resolved by name from the secrets broker at call time, one MCP
+//! resolved at call time — from the provisioned file a dispatched
+//! job exports (`FLEET_COMMANDER_BEARER_FILE`, dezren39/fleet#128)
+//! or by name from the secrets broker — one MCP
 //! session per invocation, `timeout_ms` is always sent (the tool
 //! schema requires it), and every spawned process is polled to
 //! completion or force-terminated — an exec never leaves a running
@@ -20,6 +22,10 @@ use crate::forms::{ServeOutcome, T1, announce, shell_quote};
 
 const ENDPOINT: &str = "https://commander.security.cab/mcp";
 const BEARER_SECRET: &str = "desktop-commander.machine-bearer";
+/// Env var naming the file a dispatched job's provisioning step
+/// wrote the commander bearer to (dezren39/fleet#128): the job
+/// exports only the path, never the value.
+const BEARER_FILE_ENV: &str = "FLEET_COMMANDER_BEARER_FILE";
 /// The edge 1010-blocks non-browser user agents (#13404).
 const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
     (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -50,13 +56,43 @@ struct Client {
     next_id: u64,
 }
 
-impl Client {
-    fn connect(config: &Config) -> Result<Client, String> {
-        let bearer = Resolver::default_chain(config)
+/// The bearer from the provisioned file at `path`: the file's
+/// trimmed contents are the bearer (the provisioning step writes
+/// the bare token, mode 0600). An unreadable or empty file is an
+/// error naming the path — never the value.
+fn bearer_from_provisioned_file(path: &str) -> Result<String, String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| {
+        format!("commander bearer file {path} (from {BEARER_FILE_ENV}) unreadable: {e}")
+    })?;
+    let bearer = raw.trim().to_string();
+    if bearer.is_empty() {
+        return Err(format!(
+            "commander bearer file {path} (from {BEARER_FILE_ENV}) is empty"
+        ));
+    }
+    Ok(bearer)
+}
+
+/// Bearer resolution for the commander client. A dispatched job
+/// provisions the bearer to a file and exports only its path
+/// (dezren39/fleet#128), and neither of the Resolver chain's
+/// sources (the session broker socket, `bws`) exists in-job — so
+/// a set `FLEET_COMMANDER_BEARER_FILE` wins. Unset, the by-name
+/// chain runs exactly as before.
+fn resolve_bearer(config: &Config) -> Result<String, String> {
+    match std::env::var(BEARER_FILE_ENV) {
+        Ok(path) if !path.trim().is_empty() => bearer_from_provisioned_file(&path),
+        _ => Ok(Resolver::default_chain(config)
             .resolve(BEARER_SECRET)
             .map_err(|e| format!("secret {BEARER_SECRET} unavailable: {e}"))?
             .expose()
-            .to_string();
+            .to_string()),
+    }
+}
+
+impl Client {
+    fn connect(config: &Config) -> Result<Client, String> {
+        let bearer = resolve_bearer(config)?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
             .timeout_connect(Some(Duration::from_secs(15)))
@@ -507,6 +543,35 @@ mod tests {
         assert_eq!(chunk.exit_code, Some(3));
         assert!(chunk.output.contains("probe-out"));
         assert!(!chunk.output.contains("Process completed"));
+    }
+
+    #[test]
+    fn provisioned_bearer_file_contents_are_the_bearer() {
+        // Oracle: the provisioned file's trimmed contents.
+        let dir = std::env::temp_dir().join(format!("fleet-commander-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bearer");
+        std::fs::write(&path, "  token-abc\n").unwrap();
+        assert_eq!(
+            bearer_from_provisioned_file(path.to_str().unwrap()).unwrap(),
+            "token-abc"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn provisioned_bearer_file_missing_or_empty_is_an_error() {
+        // Oracle: no file, or a file with no token in it, never
+        // yields a bearer.
+        let missing = std::env::temp_dir().join("fleet-commander-no-such-file-uc");
+        assert!(bearer_from_provisioned_file(missing.to_str().unwrap()).is_err());
+        let dir =
+            std::env::temp_dir().join(format!("fleet-commander-test-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bearer");
+        std::fs::write(&path, "  \n").unwrap();
+        assert!(bearer_from_provisioned_file(path.to_str().unwrap()).is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

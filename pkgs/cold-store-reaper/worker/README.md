@@ -65,12 +65,26 @@ Commit `package.json`, `package-lock.json`, and `src/` together. The
 committed `dist/` is a convenience copy for local inspection only —
 deploys upload the flake-built bundle, never the committed one.
 
-## Deploy (the deploy app — issue #5767 phase 2)
+## Production releases
+
+Changes under `pkgs/cold-store-reaper/worker/` on `main` run
+`.github/workflows/cold-store-rehydrator-deploy.yml`. The workflow installs
+the test tools, runs `npm test` and `npm run build`, then calls the shared CF
+versions workflow. It keeps the current version at 100%, stages the candidate
+at 0%, requires `/version` to report the exact merge SHA, promotes only after
+that gate, and records the deployed commit in `pm-stack/platform/workers.json`.
+To roll back, dispatch `.github/workflows/cf-worker-versions-release.yml`
+from `main`, choose `cold-store-rehydrator`, select `rollback`, and enter the
+version id.
+
+## Secret maintenance (the deploy app — issue #5767 phase 2)
+
+Use the checkout deploy app to provision or rotate the Worker's secrets.
+Routine code releases and rollbacks go through Actions.
 
 ```sh
-nix run .#cold-store-rehydrator-deploy            # upload + deploy HEAD
+nix run .#cold-store-rehydrator-deploy            # provision or rotate secrets
 nix run .#cold-store-rehydrator-deploy -- --dry-run
-nix run .#cold-store-rehydrator-deploy -- --deploy-version <id>   # rollback
 ```
 
 The deploy app (deploy.sh + deploy.mjs, registered as the

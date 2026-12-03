@@ -69,6 +69,9 @@ in
         # so self.rev is exactly the commit the census compares against.
         system.configurationRevision = inputs.self.rev or inputs.self.dirtyRev or null;
       }
+      # U3 (#14134): source the laptop CLI, Fleet brokers, and their
+      # active user-service consumers from the root flake package.
+      ../home/fleet-runtime.nix
       {
         services.id-mail = {
           transport = "worker";

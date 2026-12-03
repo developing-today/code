@@ -635,6 +635,22 @@ func Ops() []Op {
 			}, callContextParams()...),
 		},
 		{
+			Name: "generate", Method: "POST", Path: "/v1/generate",
+			Permission:  PermissionRun,
+			Summary:     "Ask the configured model for text from a script",
+			Description: "The script-side generate surface (#1925, docs/script-generate.md): one one-shot generation through the daemon's model layer, resolved without the sampling or plugin answerers. A model-side outcome is a result value, never an error: ok:false carries errorKind unavailable|timeout|rejected|provider.",
+			Mutating:    true,
+			Params: append([]Param{
+				{Name: "prompt", In: InBody, Type: "string", Required: true, Desc: "the user prompt; non-empty"},
+				{Name: "system", In: InBody, Type: "string", Desc: "an optional system prompt, sent first"},
+				{Name: "model", In: InBody, Type: "string", Desc: "a profile name or provider/model id; empty means model.default"},
+				{Name: "maxTokens", In: InBody, Type: "integer", Desc: "the per-call token ask; nonpositive means unset, capped by the profile budget then model.budget"},
+				{Name: "stop", In: InBody, Type: "array", Desc: "stop sequences, honoured where the backend supports them"},
+				{Name: "timeout", In: InBody, Type: "string", Desc: "a positive Go duration bounding the call, e.g. 20s"},
+				{Name: "schema", In: InBody, Type: "object", Desc: "a JSON Schema hint for backends that support structured output"},
+			}, callContextParams()...),
+		},
+		{
 			Name: "resource_read", Method: "POST", Path: "/v1/resource",
 			Permission: PermissionRun,
 			Command:    "resources",

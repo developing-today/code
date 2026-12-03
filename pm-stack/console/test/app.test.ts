@@ -36,6 +36,7 @@ import {
   endpointMark,
   enrollCommand,
   everyRead,
+  sendsWhileClosed,
   unmetered,
   flushSaid,
   freshSaid,
@@ -46,6 +47,7 @@ import {
   keptGroups,
   keptSaid,
   heldWaitsSaid,
+  enrollSaid,
   levelHeadings,
   listed,
   liveDelay,
@@ -915,6 +917,15 @@ test("a machine, as the Machines screen says it: what only it reports and does, 
     "Cloudflare runs fedcba9: the two are on different code.",
   );
   expect(machineSaid({ ...machine, version: null }, platform, now, "fedcba987654").otherCode).toBe("");
+  // On other code than Cloudflare by the tree it runs, said with how
+  // long once the edge says it has lasted (#13833); the two sayings
+  // stand together when both hold.
+  expect(machineSaid({ ...machine, treeDivergedFor: 26 * 60_000 }, platform, now).otherCode).toBe(
+    "It has run other code than Cloudflare for 26 min.",
+  );
+  expect(machineSaid({ ...machine, treeDivergedFor: 2 * 3600_000 }, platform, now, "fedcba987654").otherCode).toBe(
+    "Cloudflare runs fedcba9: the two are on different code. It has run other code than Cloudflare for 2 h.",
+  );
   // On other settings than main's: each is said, in the order given.
   const differs = [
     { name: "queue", machine: "another-queue", platform: "repo-health-code-pilot", goesBy: "platform" },
@@ -1818,6 +1829,16 @@ test("every screen is kept in the background only on a connection that is not me
   expect(keepAllDue(String(now + 60_000), now)).toBe(true);
 });
 
+test("what is kept is sent with the app closed only where the browser has Background Sync (#13501)", () => {
+  // Chrome: SyncManager is there to register with.
+  expect(sendsWhileClosed({ SyncManager: function SyncManager() {} })).toBe(true);
+  // Safari and Firefox: nothing of the kind, under any other shape.
+  expect(sendsWhileClosed({})).toBe(false);
+  expect(sendsWhileClosed({ SyncManager: {} })).toBe(false);
+  expect(sendsWhileClosed(undefined)).toBe(false);
+  expect(sendsWhileClosed(null)).toBe(false);
+});
+
 // The oracle is the design's §5 (doc/2026-11-25T08-48-36Z_design_pm-owner-settings-at-edge.md):
 // each setting with its value, whose it is and since when, main's beside
 // an owner's change, and a way to change only the two the owner may.
@@ -1895,4 +1916,18 @@ test("a machine that has not taken the owner's latest change to the settings is 
   expect(settingsTakenSaid(undefined, 1)).toBe(
     "Its console is older than changing the settings from here: it runs with its own.",
   );
+});
+
+test("enrollSaid: a minted code while it lasts, with the settings for the other machine (#13492)", () => {
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const minted = { code: "ABCD2345", expiresAt: "2026-12-02T12:14:30Z" };
+  expect(enrollSaid(minted, "https://pm.example", now)).toEqual({
+    code: "ABCD2345",
+    minutes: 15,
+    settings: "PM_CONSOLE_EDGE_URL=https://pm.example PM_CONSOLE_ENROLL_CODE=ABCD2345",
+  });
+  expect(enrollSaid(minted, "https://pm.example", Date.parse("2026-12-02T12:14:10Z"))?.minutes).toBe(1);
+  expect(enrollSaid(minted, "https://pm.example", Date.parse("2026-12-02T12:14:30Z"))).toBeNull();
+  expect(enrollSaid(null, "https://pm.example", now)).toBeNull();
+  expect(enrollSaid({ code: "X", expiresAt: "never" }, "https://pm.example", now)).toBeNull();
 });

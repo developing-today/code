@@ -11,7 +11,16 @@
  * service token (the two `CF-Access-*` headers); the service's own
  * client bearer token rides `Authorization`.
  */
-import { CEILING, CONTEXT, validateEmbed, type Ceiling, type DisclosureContext, type EmbedResponse } from "./space";
+import {
+  CEILING,
+  CONTEXT,
+  normalizeCorpora,
+  reportsCeiling,
+  validateEmbed,
+  type Ceiling,
+  type DisclosureContext,
+  type EmbedResponse,
+} from "./space";
 
 export interface ServiceEnv {
   SERVICE_BASE: string;
@@ -164,13 +173,16 @@ export async function searchService(
   k: number,
   ceiling: Ceiling = CEILING,
   context: DisclosureContext = CONTEXT,
+  corpora?: readonly string[],
 ): Promise<{ result: Record<string, unknown>; ms: number }> {
   const t0 = Date.now();
+  const scope = corpora === undefined ? undefined : normalizeCorpora(corpora);
   const raw: unknown = await postJson(env, "/v1/search", {
     query,
     ceiling,
     context,
     k,
+    ...(scope === undefined ? {} : { corpora: scope }),
   });
   // The response is untrusted until validated, exactly like the embed
   // door (validateEmbed in space.ts): a JSON null 200 cannot even be
@@ -182,11 +194,27 @@ export async function searchService(
     throw new ServiceError(502, `search service returned a non-object response (${shape})`);
   }
   const result = raw as Record<string, unknown>;
-  if (result.effective_ceiling !== ceiling) {
+  if (!reportsCeiling(result.effective_ceiling, ceiling)) {
     throw new ServiceError(
       502,
       `search service reported effective_ceiling ${JSON.stringify(result.effective_ceiling)}, expected ${ceiling}`,
     );
+  }
+  // The corpus scope (#16880) is verified the same way: when the
+  // caller requested one, the service must report enforcing
+  // exactly that scope. A service that ignored or widened it
+  // fails the request — out-of-scope results are never served
+  // or cached as if they satisfied the scope.
+  if (scope !== undefined) {
+    const reported = result.effective_corpora;
+    const matches =
+      Array.isArray(reported) && reported.length === scope.length && reported.every((c, i) => c === scope[i]);
+    if (!matches) {
+      throw new ServiceError(
+        502,
+        `search service reported effective_corpora ${JSON.stringify(reported)}, expected ${JSON.stringify(scope)}`,
+      );
+    }
   }
   return { result, ms: Date.now() - t0 };
 }

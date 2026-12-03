@@ -332,7 +332,10 @@ process.exit(status);
     rmSync(bin, { recursive: true, force: true });
   });
 
+  /** Extra release environment a test pins (cleared by reset). */
+  const extraEnv: Record<string, string> = {};
   const reset = (workers: Record<string, FakeWorker> = {}) => {
+    for (const key of Object.keys(extraEnv)) delete extraEnv[key];
     state.workers = new Map(Object.entries(workers));
     state.did = [];
     state.next = 100;
@@ -363,6 +366,7 @@ process.exit(status);
         PM_RELEASE_HEALTH_WAIT_MS: "5",
         PM_RELEASE_STAND_UP_WAIT_MS: "5",
         PM_RELEASE_DEPLOYED_AT: "2026-11-27T10:00:00.000Z",
+        ...extraEnv,
         FAKE_CONTROL: `${origin}/_wrangler`,
         GITHUB_RUN_ID: "77",
       },
@@ -393,6 +397,18 @@ process.exit(status);
     ]);
     expect(serving(REAL)).toEqual({ kind: "app", full: SHA });
     expect(got.out).toContain(`${REAL} is serving ${SHORT}`);
+  });
+
+  test("a pinned tree is stamped beside the version, for the edge's own comparison (#13833)", async () => {
+    reset({ [REAL]: worker("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") });
+    extraEnv.PM_RELEASE_TREE = "c".repeat(40);
+    const got = await release();
+    expect(got.code).toBe(0);
+    expect(state.did).toEqual([
+      `wrangler versions upload --name ${REAL} --tag git-${SHORT} --message git ${SHA} --var VERSION:${SHA} --var DEPLOYED_AT:2026-11-27T10:00:00.000Z --var TREE:${"c".repeat(40)}`,
+      `wrangler versions deploy ${V(100)}@100% --name ${REAL} --yes --message git ${SHA}`,
+    ]);
+    expect(serving(REAL)).toEqual({ kind: "app", full: SHA });
   });
 
   test("with no Worker there, an empty one is stood up first and the version goes over it", async () => {

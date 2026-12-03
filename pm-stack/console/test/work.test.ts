@@ -740,10 +740,10 @@ describe("what is in progress and what is next", () => {
       },
     ];
     expect(await run("first", 30)).toEqual({ out: { task: 21016, priority: 10 }, writes: update(10) });
-    expect(await run("sooner", 30)).toEqual({ out: { task: 21016, priority: 20 }, writes: update(20) });
+    expect(await run("sooner", 30)).toEqual({ out: { task: 21016, priority: 25 }, writes: update(25) });
     expect(await run("later", 30)).toEqual({ out: { task: 21016, priority: 40 }, writes: update(40) });
     expect(await run("later", 50)).toEqual({ out: { task: 21016, priority: 70 }, writes: update(70) });
-    // Off-scale values in the store still move to the nearest step in the direction asked.
+    // Band values in the store (25 = next-up) move along the same scale.
     expect(await run("sooner", 25)).toEqual({ out: { task: 21016, priority: 20 }, writes: update(20) });
     // Nothing further to move to, a task that is no longer queued, and a bad request: no write.
     expect(await run("sooner", 10)).toEqual({ out: 409, writes: [] });
@@ -753,7 +753,7 @@ describe("what is in progress and what is next", () => {
     expect(await run("sideways", 30)).toEqual({ out: 400, writes: [] });
     const w = world({});
     for (const [task, priority] of [
-      [1, 25],
+      [1, 26],
       [1, 0],
       ["1; DROP", 10],
       [-1, 10],
@@ -2110,18 +2110,25 @@ describe("the interface's endpoints", () => {
 
   test("asked which machines there are, a machine serving the app by itself answers with itself: nothing is in front of it, and nothing waits", async () => {
     const { d } = deps();
-    d.self = { name: "nixos", version: "0123abcd4567" };
+    d.self = { name: "nixos", version: "0123abcd4567", tree: "a".repeat(40) };
     await handle(get("/console/api/doc/core"), d);
     const answer = (await (await handle(get("/console/api/machines"), d)).json()) as {
       served: string;
       platform: unknown;
-      machines: { name: string; quiet: boolean; version: string | null; actions: string[]; sections: string[] }[];
+      machines: {
+        name: string;
+        quiet: boolean;
+        version: string | null;
+        tree: string | null;
+        actions: string[];
+        sections: string[];
+      }[];
       held: unknown[];
     };
     expect([answer.served, answer.platform, answer.held]).toEqual(["machine", null, []]);
     expect(answer.machines).toHaveLength(1);
     const [self] = answer.machines;
-    expect([self.name, self.quiet, self.version]).toEqual(["nixos", false, "0123abcd4567"]);
+    expect([self.name, self.quiet, self.version, self.tree]).toEqual(["nixos", false, "0123abcd4567", "a".repeat(40)]);
     // What it can do is what it has: its actions by kind, and every section it reads.
     expect(self.actions).toEqual(Object.keys(d.actions ?? {}).sort());
     expect(self.actions).toContain("task.cancel");

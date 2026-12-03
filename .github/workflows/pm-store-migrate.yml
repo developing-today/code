@@ -75,7 +75,11 @@ jobs:
           first = json.load(open("verdict-first.json"))
           second = json.load(open("verdict-second.json"))
           assert first["failed"] is None, first
-          assert len(first["applied"]) == 4, first
+          # Count-agnostic (#18042): the migration set grows as migrations
+          # land; the proof is that the first apply applied a non-empty set
+          # and the second apply is a no-op over exactly that set (asserted
+          # below), not any hard-coded count.
+          assert len(first["applied"]) >= 1, first
           assert second["failed"] is None, second
           assert second["applied"] == [], second
           assert second["already_applied"] == first["applied"], second
@@ -101,7 +105,9 @@ jobs:
           import json
           verdict = json.load(open("verdict-broken.json"))
           assert verdict["failed"]["migration"] == "99999999_0001_broken", verdict
-          assert len(verdict["applied"]) == 4, verdict
+          # Count-agnostic (#18042): every real migration applies before the
+          # broken one fails; the set grows as migrations land.
+          assert len(verdict["applied"]) >= 1, verdict
           print("NEGATIVE_CONTROL_OK", verdict["failed"])
           EOF
 

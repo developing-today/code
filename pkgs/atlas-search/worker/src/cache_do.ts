@@ -18,7 +18,17 @@
  * forever.
  */
 import { embedQuery, searchService, type ServiceEnv } from "./service";
-import { CEILING, CONTEXT, EMBED_DIMS, EMBED_MODEL, isCeiling, type Ceiling, type DisclosureContext } from "./space";
+import {
+  CEILING,
+  CONTEXT,
+  EMBED_DIMS,
+  EMBED_MODEL,
+  isCeiling,
+  isCorpusId,
+  normalizeCorpora,
+  type Ceiling,
+  type DisclosureContext,
+} from "./space";
 import { MAX_K } from "./search";
 
 function badQueryBody(message: string): Response {
@@ -96,11 +106,12 @@ export class QueryCache {
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           return badQueryBody("body must be a JSON object");
         }
-        const { query, k, ceiling, context } = body as {
+        const { query, k, ceiling, context, corpora } = body as {
           query?: unknown;
           k?: unknown;
           ceiling?: unknown;
           context?: unknown;
+          corpora?: unknown;
         };
         if (typeof query !== "string" || query.length === 0) {
           return badQueryBody("query must be a non-empty string");
@@ -131,7 +142,21 @@ export class QueryCache {
           }
           resolvedContext = context;
         }
-        return Response.json(await this.query(query, k, resolvedCeiling, resolvedContext));
+        // The corpus scope (#16880) rides the same way: absent =
+        // unscoped; present must be a non-empty array of
+        // well-formed corpus ids, canonicalized here so the
+        // fan-out below enforces exactly what the cache key names.
+        let resolvedCorpora: readonly string[] | undefined;
+        if (corpora !== undefined) {
+          if (!Array.isArray(corpora) || corpora.length === 0 || corpora.length > 64) {
+            return badQueryBody("corpora must be a non-empty array of at most 64 corpus ids");
+          }
+          if (!corpora.every((c) => isCorpusId(c))) {
+            return badQueryBody("corpora entries must be corpus ids ([A-Za-z0-9._-], 1-128 chars)");
+          }
+          resolvedCorpora = normalizeCorpora(corpora as string[]);
+        }
+        return Response.json(await this.query(query, k, resolvedCeiling, resolvedContext, resolvedCorpora));
       }
       if (req.method === "GET" && url.pathname === "/inspect") {
         return Response.json(this.inspect());
@@ -148,7 +173,13 @@ export class QueryCache {
     }
   }
 
-  private async query(query: string, k: number, ceiling: Ceiling, context: DisclosureContext): Promise<QueryOutcome> {
+  private async query(
+    query: string,
+    k: number,
+    ceiling: Ceiling,
+    context: DisclosureContext,
+    corpora?: readonly string[],
+  ): Promise<QueryOutcome> {
     let row = this.row();
     if (row?.result_json) {
       const stored = row.result_json;
@@ -180,7 +211,7 @@ export class QueryCache {
       row = this.row()!;
     }
 
-    const { result, ms } = await searchService(this.env, query, k, ceiling, context);
+    const { result, ms } = await searchService(this.env, query, k, ceiling, context, corpora);
     const searchedAt = new Date().toISOString();
     this.state.storage.sql.exec(
       "UPDATE entry SET result_json = ?, searched_at = ?, search_ms = ? WHERE id = 1",

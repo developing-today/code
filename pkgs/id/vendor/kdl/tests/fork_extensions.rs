@@ -85,6 +85,27 @@ fn children_annotations() {
 }
 
 #[test]
+fn children_annotations_render_detached_from_last_entry() {
+    // Oracle: the rendered document re-parses to the same AST. With no
+    // whitespace before the children block in the source (`(ann){`),
+    // the node's recorded `before_children` format is empty; rendering
+    // must still separate the children annotation from the last entry,
+    // or it re-parses as that entry's annotation instead.
+    let doc = parse("node 1 (ann){\n    child\n}\n");
+    let node = &doc.nodes()[0];
+    assert_eq!(node.children_annotations().len(), 1);
+    assert!(node.entries()[0].ty().is_none());
+    let rendered = doc.to_string();
+    assert!(
+        rendered.contains("1 (ann)"),
+        "children annotation must not glue onto the last entry: {rendered:?}"
+    );
+    let reparsed = parse(&rendered);
+    assert_eq!(reparsed, doc);
+    assert!(reparsed.nodes()[0].entries()[0].ty().is_none());
+}
+
+#[test]
 fn limit_kdl_shapes() {
     // The triples-as-annotations shapes from pkgs/mappy/migrations/limit.kdl
     // (#5753 §1.1). Parameterized payloads are quoted identifiers

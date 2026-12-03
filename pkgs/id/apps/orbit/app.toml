@@ -1,0 +1,21 @@
+[app]
+id = "orbit"
+name = "Orbit Arcade"
+version = "0.1.0"
+description = "A deterministic lockstep orbit-arcade shooter with idempotent control queuing."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/orbit"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "screen"
+line_mode = true
+wasm_bundle = "web/orbit-web.wasm"
+purity = "pure"
+permissions = []

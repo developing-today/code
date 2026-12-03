@@ -12,7 +12,8 @@
 //! Slice 4 export reader (§2.5: Markdown+CSV archive, match ledger) lives
 //! in [`export`]; export-only degraded mode (§2.5) lives in
 //! [`export_only`].
-//! Slice 5 fidelity report generation (§6.4) lives in [`fidelity`].
+//! Slice 5 fidelity report generation (§6.4) lives in [`fidelity`];
+//! the corpus-wide §8 acceptance harness lives in [`harness`].
 
 pub mod comments;
 pub mod content;
@@ -20,6 +21,7 @@ pub mod databases;
 pub mod export;
 pub mod export_only;
 pub mod fidelity;
+pub mod harness;
 pub mod reimport;
 pub mod rows;
 

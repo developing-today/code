@@ -594,19 +594,49 @@ impl ReviewQueue {
 }
 
 fn append_line(path: &Path, fact: &ClosureFact) -> Result<(), QueueError> {
+    append_line_with_parent_sync(path, fact, |dir| std::fs::File::open(dir)?.sync_all())
+}
+
+/// [`append_line`] with the parent-directory sync step supplied by the
+/// caller, so a test can inject the post-create sync failure that must be
+/// reported as [`QueueError::Storage`] instead of acknowledged as
+/// durable. Appends to an existing file are durable once the file data is
+/// synced, but a freshly created closure log is a new directory entry:
+/// without a parent sync after creation, a crash can lose the whole log
+/// even though `close` reported success — and [`ClosureLog::load`] treats
+/// the missing file as an empty log, so the closed report would reappear
+/// as open with the operator's signed decision lost. The creation path
+/// therefore syncs the parent and propagates a failure, which also keeps
+/// the in-memory log unchanged (`close` pushes only after this returns).
+fn append_line_with_parent_sync(
+    path: &Path,
+    fact: &ClosureFact,
+    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), QueueError> {
     let dir = path
         .parent()
         .ok_or_else(|| QueueError::Storage(format!("{} has no parent", path.display())))?;
     std::fs::create_dir_all(dir).map_err(|e| storage(dir, &e))?;
     let mut line = serde_json::to_vec(fact).map_err(|e| QueueError::Storage(e.to_string()))?;
     line.push(b'\n');
+    let created = !path.exists();
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
         .map_err(|e| storage(path, &e))?;
     std::io::Write::write_all(&mut file, &line).map_err(|e| storage(path, &e))?;
-    file.sync_all().map_err(|e| storage(path, &e))
+    file.sync_all().map_err(|e| storage(path, &e))?;
+    if created {
+        sync_parent(dir).map_err(|e| {
+            QueueError::Storage(format!(
+                "{}: {e} (after create; the new file at {} is not durable)",
+                dir.display(),
+                path.display()
+            ))
+        })?;
+    }
+    Ok(())
 }
 
 fn storage(path: &Path, error: &std::io::Error) -> QueueError {
@@ -864,5 +894,70 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, text.replace("no_action", "actioned")).unwrap();
         assert!(ClosureLog::load(dir.path()).is_err());
+    }
+
+    fn closure_fact(report_id: &str, sequence: u64) -> ClosureFact {
+        ClosureFact {
+            sequence,
+            logged_at_ms: NOW,
+            signed: SignedClosure::sign(
+                report_id,
+                ClosureDecision::NoAction,
+                "",
+                NOW,
+                &moderator(),
+            )
+            .unwrap(),
+        }
+    }
+
+    // Oracle (#16690): creating closures.jsonl is a new directory entry
+    // and needs a parent-directory sync after the file sync; appending to
+    // an existing log does not (the file-data sync already covers it).
+    #[test]
+    fn append_line_syncs_the_parent_only_when_it_creates_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CLOSURES_FILE);
+        let fact = closure_fact(&"ab".repeat(32), 1);
+
+        let syncs = std::cell::Cell::new(0_u32);
+        append_line_with_parent_sync(&path, &fact, |synced_dir| {
+            assert_eq!(synced_dir, dir.path());
+            assert!(path.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        append_line_with_parent_sync(&path, &closure_fact(&"cd".repeat(32), 2), |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "append to an existing log must not re-sync");
+
+        // The appended lines still reload as the closures that were written.
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), 2);
+    }
+
+    // Oracle (#16690): a parent-directory sync failure on first creation
+    // is returned to the caller as a storage error, not acknowledged as a
+    // durable closure — and `close` pushes to the in-memory log only
+    // after the append returns, so a failed append leaves it unchanged.
+    #[test]
+    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CLOSURES_FILE);
+        let fact = closure_fact(&"ab".repeat(32), 1);
+        let error = append_line_with_parent_sync(&path, &fact, |_| {
+            Err(std::io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            matches!(&error, QueueError::Storage(message) if message.contains("not durable")),
+            "creation sync failure must propagate, got {error:?}"
+        );
     }
 }

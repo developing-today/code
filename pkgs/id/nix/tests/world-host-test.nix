@@ -35,7 +35,8 @@
       environment.systemPackages = [ idPackage ];
     };
 
-  globalTimeout = 600;
+  # 900: the power-cut scenario below reboots the node once.
+  globalTimeout = 900;
 
   testScript = ''
     import json
@@ -98,5 +99,48 @@
     assert state("lobby") == "asleep"
     server.succeed(f"id host start {ROOT} lobby")
     assert state("lobby") == "live"
+
+    # Copy-in while asleep (#10697): a world directory copied into the
+    # data root is not a world until the operator adopts it; then it
+    # lists, starts, serves and stops by the runbook's steps alone.
+    server.succeed(f"id host stop {ROOT} lobby")
+    server.succeed(f"cp -a {ROOT}/lobby {ROOT}/arrived")
+    census = json.loads(server.succeed(f"id host list {ROOT} --json"))
+    assert [w["name"] for w in census["worlds"]] == ["lobby"], census
+    server.succeed(f"id host adopt {ROOT} arrived --actor vm-operator")
+    census = json.loads(server.succeed(f"id host list {ROOT} --json"))
+    assert [w["name"] for w in census["worlds"]] == ["arrived", "lobby"], census
+    assert state("arrived") == "asleep"
+    seen = json.loads(server.succeed(f"id host inspect {ROOT} arrived --json"))
+    assert seen["history"][-1]["actor"] == "vm-operator", seen
+    server.succeed(f"id host start {ROOT} arrived --actor vm-operator")
+    assert state("arrived") == "live"
+    server.succeed(f"id host stop {ROOT} arrived")
+    assert state("arrived") == "asleep"
+    server.succeed(f"id host start {ROOT} lobby")
+    assert state("lobby") == "live"
+
+    # The public/private split (#10697): the operator plane is the
+    # filesystem socket alone — the node opens no TCP listener at all,
+    # so nothing behind the public endpoint is reachable over the
+    # network.
+    listeners = server.succeed(
+        "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$4 == \"0A\" {n++} END {print n+0}'"
+    )
+    assert int(listeners.strip()) == 0, listeners
+
+    # Simulated power cut (#10697, design §5): kill the node uncleanly;
+    # on the next boot the world recorded live comes back live by
+    # replay, the asleep world stays asleep untouched, and the operator
+    # path still works end to end.
+    server.crash()
+    server.start()
+    wait_for_node()
+    assert state("lobby") == "live"
+    assert state("arrived") == "asleep"
+    server.succeed(f"id host start {ROOT} arrived")
+    assert state("arrived") == "live"
+    server.succeed(f"id host stop {ROOT} arrived")
+    assert state("arrived") == "asleep"
   '';
 }

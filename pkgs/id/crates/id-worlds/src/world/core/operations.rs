@@ -521,6 +521,200 @@ impl WorldCore {
         self.write_lease.last_position().saturating_add(1)
     }
 
+    /// The append stamp the persist funnel journals ahead of a
+    /// mutation append (#13938 item 1): it names the write-lease
+    /// holder in force — the DO authority when no holder stands — at
+    /// the current epoch, with the operation ID the lease boundary
+    /// can source today (`{writer}:{epoch}:{seq}`; see
+    /// [`JournalEntry::AppendStamp`]). Peeking only: the funnel
+    /// advances the sequence with
+    /// [`WorldCore::note_append_stamp`] once the stamp is durable,
+    /// so a failed append never burns a sequence number and a retry
+    /// reuses the same operation ID.
+    #[must_use]
+    pub(crate) fn append_stamp(&self) -> JournalEntry {
+        let lease = self.write_lease();
+        let writer = lease
+            .holder
+            .clone()
+            .unwrap_or_else(|| DO_WRITE_LEASE_HOLDER.to_owned());
+        JournalEntry::AppendStamp {
+            operation_id: format!("{writer}:{}:{}", lease.epoch, self.append_stamp_seq + 1),
+            writer,
+            epoch: lease.epoch,
+        }
+    }
+
+    /// Record that a stamp built by [`WorldCore::append_stamp`] is
+    /// durable: advance the stamp sequence past it. A non-stamp entry
+    /// is ignored, so the funnel can call this unconditionally.
+    pub(crate) fn note_append_stamp(&mut self, stamp: &JournalEntry) {
+        if matches!(stamp, JournalEntry::AppendStamp { .. }) {
+            self.append_stamp_seq = self.append_stamp_seq.saturating_add(1);
+        }
+    }
+
+    /// The newest mirror position receipt recorded (#13938 item 2):
+    /// the receipt for the current lease epoch, or — between a
+    /// handoff and the incoming epoch's first sync round — the
+    /// outgoing epoch's receipt the standing barrier targets.
+    #[must_use]
+    pub(crate) fn mirror_receipt(&self) -> Option<&MirrorPositionReceipt> {
+        self.mirror_receipt.as_ref()
+    }
+
+    /// The replay barrier standing for the incoming writer (#13938
+    /// item 2), if a handoff armed one and replay has not yet reached
+    /// its target.
+    #[must_use]
+    pub(crate) fn replay_barrier(&self) -> Option<&ReplayBarrier> {
+        self.replay_barrier.as_ref()
+    }
+
+    /// The journal position replay has consumed (#13938 item 2), in
+    /// the replication-cursor ordinal space a mirror receipt's
+    /// position names.
+    #[must_use]
+    pub(crate) fn replayed_position(&self) -> u64 {
+        self.replayed_position
+    }
+
+    /// Validate and record one mirror sync round's position receipt
+    /// (#13938 item 2). Only a receipt for the current epoch, naming
+    /// the current lease holder, is admitted, and confirmed positions
+    /// are monotonic within an epoch: a re-delivered receipt at the
+    /// confirmed position is idempotent, a regressing one is refused.
+    /// A receipt from an older epoch is stale — refused, and it never
+    /// clears or moves a standing barrier.
+    ///
+    /// # Errors
+    ///
+    /// [`ReplayBarrierError::StaleEpoch`] when the receipt's epoch is
+    /// not the lease epoch in force,
+    /// [`ReplayBarrierError::WriterMismatch`] when it names a writer
+    /// other than the current holder, and
+    /// [`ReplayBarrierError::PositionRegressed`] when its position is
+    /// behind the newest receipt for this epoch.
+    pub(crate) fn record_mirror_receipt(
+        &mut self,
+        receipt: MirrorPositionReceipt,
+    ) -> Result<(), ReplayBarrierError> {
+        if receipt.epoch != self.write_lease.epoch {
+            return Err(ReplayBarrierError::StaleEpoch {
+                receipt_epoch: receipt.epoch,
+                current_epoch: self.write_lease.epoch,
+            });
+        }
+        let holder = self
+            .write_lease
+            .holder
+            .clone()
+            .unwrap_or_else(|| DO_WRITE_LEASE_HOLDER.to_owned());
+        if receipt.writer != holder {
+            return Err(ReplayBarrierError::WriterMismatch {
+                receipt_writer: receipt.writer,
+                current_holder: holder,
+            });
+        }
+        if let Some(current) = &self.mirror_receipt
+            && current.epoch == receipt.epoch
+            && receipt.position < current.position
+        {
+            return Err(ReplayBarrierError::PositionRegressed {
+                receipt_position: receipt.position,
+                confirmed_position: current.position,
+                epoch: receipt.epoch,
+            });
+        }
+        self.mirror_receipt = Some(receipt);
+        Ok(())
+    }
+
+    /// Arm the replay barrier for a lease handoff or takeover out of
+    /// `outgoing_epoch` (#13938 item 2): the target is the newest
+    /// mirror receipt position recorded for that epoch — the barrier
+    /// position always equals the newest mirror position receipt for
+    /// the outgoing epoch. With no receipt for the outgoing epoch the
+    /// mirror has confirmed nothing to wait for and no barrier arms.
+    /// If replay has already consumed the target, the barrier clears
+    /// in the same step and never stands.
+    pub(crate) fn arm_replay_barrier(&mut self, outgoing_epoch: u64) {
+        self.replay_barrier = None;
+        if let Some(receipt) = &self.mirror_receipt
+            && receipt.epoch == outgoing_epoch
+            && self.replayed_position < receipt.position
+        {
+            self.replay_barrier = Some(ReplayBarrier {
+                target_position: receipt.position,
+                outgoing_epoch,
+            });
+        }
+    }
+
+    /// Note that replay has consumed journal entries up to
+    /// `position` (#13938 item 2): a catching-up writer reports its
+    /// consumed position after restore, and the barrier clears
+    /// exactly when the consumed position reaches its target. The
+    /// consumed position is monotonic; a stale report behind it is
+    /// ignored.
+    pub(crate) fn note_replayed_position(&mut self, position: u64) {
+        self.replayed_position = self.replayed_position.max(position);
+        if let Some(barrier) = &self.replay_barrier
+            && self.replayed_position >= barrier.target_position
+        {
+            self.replay_barrier = None;
+        }
+    }
+
+    /// Whether `entry` is control metadata the persist funnel may
+    /// append while the replay barrier stands (#13938 item 2): the
+    /// append stamp, mirror position receipts, and the lease entries
+    /// themselves. Every other entry is a mutation append the barrier
+    /// fences.
+    #[must_use]
+    pub(crate) fn is_replay_barrier_control_entry(entry: &JournalEntry) -> bool {
+        matches!(
+            entry,
+            JournalEntry::AppendStamp { .. }
+                | JournalEntry::MirrorPositionReceipt { .. }
+                | JournalEntry::LeaseGranted { .. }
+                | JournalEntry::LeaseRenewed { .. }
+                | JournalEntry::LeaseHandedOff { .. }
+                | JournalEntry::LeaseRevoked { .. }
+                | JournalEntry::LeaseWriteRejected { .. }
+        )
+    }
+
+    /// The append-boundary replay-barrier check (#13938 item 2): a
+    /// mutation append is admitted only once replay has consumed the
+    /// mirror-confirmed position for the outgoing writer's last epoch.
+    /// Control entries (see
+    /// [`WorldCore::is_replay_barrier_control_entry`]) are always
+    /// admitted — the barrier's own bookkeeping must be able to land
+    /// while it stands.
+    ///
+    /// # Errors
+    ///
+    /// [`ReplayBarrierError::NotCleared`] while the barrier stands
+    /// and `entry` is a mutation append: the append is refused, never
+    /// silently queued.
+    pub(crate) fn check_replay_barrier(
+        &self,
+        entry: &JournalEntry,
+    ) -> Result<(), ReplayBarrierError> {
+        if Self::is_replay_barrier_control_entry(entry) {
+            return Ok(());
+        }
+        if let Some(barrier) = &self.replay_barrier {
+            return Err(ReplayBarrierError::NotCleared {
+                replayed_position: self.replayed_position,
+                target_position: barrier.target_position,
+                outgoing_epoch: barrier.outgoing_epoch,
+            });
+        }
+        Ok(())
+    }
+
     /// The per-world resource requests, independent of current server ceilings.
     /// The world's total-memory budget ledger (#557): the effective
     /// limit, the logical charge measured at restore, its high-water

@@ -773,17 +773,13 @@ mod tests {
         let file = root.path().join("w.export");
         let synced = std::sync::Mutex::new(Vec::new());
         let recording_sync = |path: &Path| -> Result<()> {
-            assert!(
-                path.exists(),
-                "directory sync ran before the rename landed"
-            );
+            assert!(path.exists(), "directory sync ran before the rename landed");
             synced.lock().unwrap().push(path.to_path_buf());
             Ok(())
         };
-        let manifest =
-            export_world_to_file_with_dir_sync(&service, &key, &file, &recording_sync)
-                .await
-                .unwrap();
+        let manifest = export_world_to_file_with_dir_sync(&service, &key, &file, &recording_sync)
+            .await
+            .unwrap();
         service.world().shutdown().await.unwrap();
         assert_eq!(manifest.world, "w");
         assert_eq!(*synced.lock().unwrap(), vec![file.clone()]);
@@ -800,9 +796,7 @@ mod tests {
         let service = busy_world(&world_dir).await;
         let key = SigningKey::from_bytes(&[9; 32]);
         let file = root.path().join("w.export");
-        let failing_sync = |_: &Path| -> Result<()> {
-            bail!("injected directory sync failure")
-        };
+        let failing_sync = |_: &Path| -> Result<()> { bail!("injected directory sync failure") };
         let error = export_world_to_file_with_dir_sync(&service, &key, &file, &failing_sync)
             .await
             .unwrap_err();

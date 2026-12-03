@@ -67,6 +67,8 @@
 - [Walls, resets and quota doctrine](llm-plans/walls-and-resets.md)
 - [Costs and monthly usage](llm-plans/costs.md)
 - [LLM plans: prioritised list](llm-plans/priorities.md)
+- [C5 routing policy and free-provider inventory](llm-plans/c5-routing-policy-and-free-inventory.md)
+- [C5 empirical context-probe ledger (task 23761, first runnable slice)](llm-plans/c5-context-probe-ledger.md)
 
 # Development
 
@@ -74,6 +76,7 @@
 - [Building and testing](development/building-and-testing.md)
 - [Add a page or projection](development/add-a-page.md)
 - [PM stack research and implementation roadmap](development/program-roadmap.md)
+- [High-level roadmap](development/high-level-roadmap.md)
 - [Project Management: prioritised issue map and dependency map](development/issue-map.md)
 - [Keeping this book current](development/keeping-this-book-current.md)
 

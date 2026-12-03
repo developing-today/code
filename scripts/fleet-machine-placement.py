@@ -200,6 +200,11 @@ def main(argv=None):
     parser.add_argument(
         "--json", action="store_true", help="emit the views as JSON instead of text"
     )
+    parser.add_argument(
+        "--select",
+        action="store_true",
+        help="select the first eligible machine after tier ordering",
+    )
     args = parser.parse_args(argv)
 
     now = watchdog.parse_iso(args.now) if args.now else datetime.now(timezone.utc)
@@ -234,22 +239,23 @@ def main(argv=None):
 
     views = order_views([machine_view(r, now, args.require) for r in targets])
     placeable = [v["id"] for v in views if v["eligible"]]
+    selected = next((view for view in views if view["eligible"]), None)
     if args.json:
-        print(
-            json.dumps(
-                {
-                    "now": watchdog.iso(now),
-                    "require": args.require,
-                    "machines": views,
-                    "placeable": placeable,
-                },
-                indent=2,
-            )
-        )
+        result = {
+            "now": watchdog.iso(now),
+            "require": args.require,
+            "machines": views,
+            "placeable": placeable,
+        }
+        if args.select:
+            result["selected"] = selected
+        print(json.dumps(result, indent=2))
     else:
         for view in views:
             print(render_text(view))
         print("placeable: " + (", ".join(placeable) if placeable else "(none)"))
+        if args.select:
+            print("selected: " + (selected["id"] if selected else "(none)"))
     return 0
 
 

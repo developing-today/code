@@ -6,7 +6,7 @@
 // doc/2026-11-17_design_pm8569_notifications_phase2.md §1: the
 // Phase-1 catcher stays the single writer to the ledger).
 import { createHash } from "node:crypto";
-import { getNeedsDrew, recordAnswer, type NeedsDrewQuestion } from "./needs-drew.ts";
+import { getNeedsUser, recordAnswer, type NeedsUserQuestion } from "./needs-drew.ts";
 import { questionOptions } from "./needs-user.ts";
 
 export interface NeedsDrewChoice {
@@ -17,7 +17,7 @@ export interface NeedsDrewChoice {
 
 /** Validate an answer body against the question's options. */
 export function validateNeedsDrewChoice(
-  item: Pick<NeedsDrewQuestion, "options">,
+  item: Pick<NeedsUserQuestion, "options">,
   body: { optionId?: unknown; optionIds?: unknown; freeText?: unknown },
 ): { ok: true; value: NeedsDrewChoice } | { ok: false; error: string } {
   const known = new Set(questionOptions(item).map((o) => o.id));
@@ -71,7 +71,7 @@ export type EdgeApplyOutcome = "applied" | "duplicate" | "unknown" | "rejected";
 
 /** The side effects an answer sets off once recorded: close its alert
  * incident, move its stage. Supplied by the server; best-effort. */
-export type AfterAnswered = (item: NeedsDrewQuestion, answered: NeedsDrewQuestion) => Promise<void>;
+export type AfterAnswered = (item: NeedsUserQuestion, answered: NeedsUserQuestion) => Promise<void>;
 
 export const tokenHashOf = (token: string): string => createHash("sha256").update(token).digest("hex");
 
@@ -81,7 +81,7 @@ export async function applyEdgeAnswer(
   answer: EdgeAnswer,
   afterAnswered: AfterAnswered,
 ): Promise<EdgeApplyOutcome> {
-  const item = await getNeedsDrew(file, answer.ledgerId);
+  const item = await getNeedsUser(file, answer.ledgerId);
   if (!item) return "unknown";
   // The edge took the answer against the token hash it mirrored; a
   // mismatch means it is not this question's answer.
@@ -99,3 +99,10 @@ export async function applyEdgeAnswer(
   await afterAnswered(item, updated);
   return "applied";
 }
+
+/** #13507 item 4: canonical needsUser spellings for this module's own
+ * public identifiers, aliased by identity like the needs-drew module's
+ * alias surface (#17480), so consumers can migrate incrementally during
+ * the alias window; the needsDrew spellings stay until close-out. */
+export type NeedsUserChoice = NeedsDrewChoice;
+export const validateNeedsUserChoice = validateNeedsDrewChoice;

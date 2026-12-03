@@ -1,7 +1,7 @@
 # `ci.events` webhook ledger on Turso — design and closeout
 
 - **Date:** 2026-11-24
-- **Status:** design record; migration/cutover implemented and verified by PR #10047
+- **Status:** design record; migration/cutover implemented and verified by PR #10047; closed out 2026-11-29 (see §9)
 - **Tracking:** [developing-today/code#5693](https://github.com/developing-today/code/issues/5693)
 - **Scope:** move the CI webhook event ledger from Supabase Postgres to Turso, preserve its reader behavior and delivery semantics, define retention, and state the separate archive-drop gate. This record does not authorize or perform any data movement or destructive operation.
 
@@ -94,6 +94,22 @@ Retention rollback is to disable pruning, not to widen the cutoff or drop the ar
 2. **Should Turso history older than 90 days be exported to cold storage? — Drew.** The live design establishes 90-day hot retention; cold export is not required for current cutover acceptance. If required, decide its destination, retention, and restore proof before enabling deletion of exported rows.
 3. **What is the actual current state of the Postgres archive? — fleet operator, with Drew deciding any drop.** Reconcile the Worker README's project-deleted statement with the issue closeout's retained-table statement using a fresh live inventory. Until reconciled, make no destructive change and treat the table as protected by the 2027-02-04 + explicit-approval gate.
 
-## 9. Change log
+## 9. Closeout addendum (2026-11-29, lane 1907-P)
+
+This addendum closes out tracking issue #5693 against the evidence already in this record and on main. No data movement was performed by this addendum.
+
+**Acceptance mapping for #5693:**
+
+- _Turso staging shape, partitioned by day/repo_ — §4: one `fleet-platform.ci_events` table carrying date and repository fields/indexes; physical per-day/per-repository stores were considered and rejected with rationale (alternative 4, §3); retention/export operate by day.
+- _No-drop cutover; `ci.recent_failures` consumers inventoried_ — §4/§6/§7: parallel webhook run with dedupe-key parity comparison, fail-delivery-on-write-error so GitHub retries, and the sole evidenced live reader (the morning day-start readout, successor to the `ci.recent_failures` view) flipped to Turso with a freshness check.
+- _Retention window stated_ — 90 days hot in Turso; the prune tool landed with PR #10047 and its first run (2026-11-14) deleted zero rows, none being old enough.
+- _Follow-on implementation issues filed and linked_ — slices 1–5 of §5 were executed under PR #10047 within the merged wave plan #6581. The only remaining follow-on was the Postgres archive-drop decision, resolved here as moot.
+
+**Open questions 1 and 3 are resolved — the archive-drop gate is moot.** The `muse-dev2` Supabase project has been deleted: the Worker README's cutover closeout records the database project's deletion, and #16822 records the removed project and the 2026-11-26 deletion of its Bitwarden secrets under the #13245 Supabase-removal programme. There is no Postgres archive left to drop, so the 2027-02-04 date gate and the separate-approval requirement no longer have an object. The gate's protective purpose — never lose the archive silently — was satisfied before the deletion by PR #10047's parity evidence: all 11,203 Postgres `dedupe_key`s present in Turso, zero missing after backfill, Turso a strict superset. The retained-table statements in §4 and §7 describe the state at this record's 2026-11-24 writing and are superseded by this addendum; the README's project-deleted statement is the current truth, which resolves the documentation conflict §7 flagged, in the README's favour.
+
+**Open question 2 (cold export beyond 90 days)** remains Drew's call and is not required by #5693's acceptance; the 90-day hot prune stands as the retention policy.
+
+## 10. Change log
 
 - 2026-11-24: consolidated the original placement/cutover intent with verified implementation state and the still-gated Postgres archive decision; no operational changes authorized or performed by this document.
+- 2026-11-29: closeout addendum (§9) — #5693 acceptance mapped to evidence; archive-drop gate recorded moot after the muse-dev2 project's deletion; index entry added to doc/README.md.

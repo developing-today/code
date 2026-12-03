@@ -1,12 +1,13 @@
 # The Workers, as one platform
 
-This repository holds eighteen Cloudflare Workers. On 2026-11-23,
-fourteen answered at their addresses. Two of those are deployed from
-GitHub Actions (the PM console and the pkarr door). The other twelve
-were deployed by someone running `wrangler deploy` on a machine, and
-nothing in the repository says which commit each is running.
+This repository holds twenty-four Cloudflare Workers (registry
+re-derived 2026-12-02 at `09ddc2b`, following #17422 + #17455 + #17664).
+The registry records twenty in service and four not deployed. Eighteen
+in-service entries use Actions release workflows; two — pm-notify and
+atlas-search — still have by-hand release paths. The by-hand paths do
+not automatically refresh `lastDeployedCommit` in the registry.
 
-[`workers.json`](workers.json) lists all eighteen: where each lives,
+[`workers.json`](workers.json) lists all twenty-four: where each lives,
 what it does, whether it is in service, how it gets there, and what
 joining the platform means for it. The PM app's Platform screen (More,
 Platform) is drawn from that file, read from the repository by the

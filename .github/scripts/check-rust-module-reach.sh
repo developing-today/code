@@ -25,6 +25,12 @@
 # the definition compiles nothing, and what an invocation expands to
 # cannot be read from the text. Declare the module outside the macro.
 #
+# Crates under a `vendor/` directory are out of scope (#17999): a
+# vendored copy's root is upstream's file, kept byte-close to upstream
+# for diffing (pkgs/id/vendor/README.md), and the workspace excludes
+# it. Files upstream ships but does not compile (modules commented
+# out in the vendored root) are not first-party wiring omissions.
+#
 # Usage: check-rust-module-reach.sh [REPO_ROOT [PACKAGE_DIR...]]
 #   PACKAGE_DIR defaults to pkgs/id and pkgs/fleet, relative to REPO_ROOT.
 # Exit: 0 = every file is reached; 1 = unreached files or a crate with no
@@ -43,7 +49,7 @@ from pathlib import Path
 root = Path(sys.argv[1])
 packages = sys.argv[2:] or ["pkgs/id", "pkgs/fleet"]
 
-SKIP_DIRS = {"target", "node_modules", ".git", "result"}
+SKIP_DIRS = {"target", "node_modules", ".git", "result", "vendor"}
 
 
 def mask(text):

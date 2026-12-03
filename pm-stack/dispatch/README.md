@@ -20,6 +20,21 @@ public tunnel hostname (see Public reachability).
 Unauthenticated. `{ ok: true, status: "ok", version: <build version> }`
 (the source commit of the deployed checkout).
 
+### `POST /v1/driver/cycle` — one laptop fallback probe
+
+Loopback/tailnet only. Requires the dedicated laptop driver token in
+`~/.config/fleet/pm-dispatch-laptop-driver-token` (or the path named by
+`PM_DISPATCH_HOSTED_DRIVER_TOKEN_FILE`) as the bearer token. This token is
+separate from `DISPATCH_API_TOKEN` and is scoped to the hosted door's
+`driver:read` and `driver:write` routes.
+
+The request body must be `{}`. The process reads the hosted lease, stands
+down with `409` while another driver holds it, then conditionally claims
+the `laptop` lease, records one zero-count control-plane cycle, and releases
+the lease. It does not read, evaluate, or launch jobs. The response is
+`201` after both the cycle write and release succeed; an uncertain write or
+release returns `502` with the cycle id and observed outcomes.
+
 ### `POST /v1/sessions` — launch now
 
 Launches an OpenCode session on the laptop's standing server
@@ -76,10 +91,21 @@ the policy shipped with the package and the quota gatherer's
 `~/.local/state/pm-aggregator/quota-current.json`). A refusal is written to
 the dispatcher journal verbatim and fails the pre-commit launch, so the
 existing failure path cancels the queue task and records the reason on its
-issue before any worktree or OpenCode session is created. Requests with no
-model hint or a provider outside the account-specific Go/Zen and ClinePass
-mappings are not covered by this slice; the remaining model-to-pool map is
-still needed for full rollout.
+issue before any worktree or OpenCode session is created. The emitted
+record is written to the dispatcher journal as a `placement-record: {json}`
+line carrying the #4986 record fields (option, rule, pool_read_at,
+supervision) — the OpenChamber dispatcher half of #4986 acceptance item 2
+(#16612). The steward hard-stop registry can be wired with
+`PM_DISPATCH_PLACEMENT_HARD_STOPS`, the same source the queue-claim path
+consumes (#15851): a stopped pool refuses pre-commit exactly like a
+monthly-guard refusal. A request with no model hint is resolved against
+the dispatcher's own default route before the guard runs when
+`PM_DISPATCH_PLACEMENT_DEFAULT_MODEL` ("provider/model") is configured:
+the guard records that route and the session is seated on it, so the
+record names the pool the launch actually draws on. With no default
+configured, no-model requests stay unrecorded (a countable
+`placement-guard: skipped` line in the journal), as do providers whose
+pool is credential-split or otherwise unmapped.
 
 If both fresh quota reads fail but a valid last-known monthly measurement
 exists, `placement-record` records B4 reliance, writes that fallback to the

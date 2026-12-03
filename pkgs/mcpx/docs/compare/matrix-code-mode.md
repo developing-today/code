@@ -16,7 +16,7 @@ often enough to matter. lootbox means the deployed build (upstream `587a5a1` plu
 differences from the register; group B lists where each product does something better than mcpx, including the
 places where that conflicts with mcpx's goal.
 The reasoning and nuance for every row are in [register/code-mode.md](register/code-mode.md). Legend and citation
-conventions: [README.md](README.md).
+conventions: [README.md](./).
 
 Cloudflare cells cite a page and its section heading: **how** =
 https://developers.cloudflare.com/agents/tools/codemode/how-it-works/, **api** =

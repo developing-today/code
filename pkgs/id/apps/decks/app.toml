@@ -1,0 +1,21 @@
+[app]
+id = "decks"
+name = "Decks"
+version = "0.1.0"
+description = "Pure Markdown slide deck viewer with --- slide splitting, safe index clamping, speaker notes toggle, and overview grid mode."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/decks"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/decks-web.wasm"
+purity = "pure"
+permissions = []

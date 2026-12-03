@@ -358,3 +358,14 @@ describe("queuePanelHtml (#9921)", () => {
     expect(html).toContain("unavailable in the current source");
   });
 });
+
+describe("projectQueueTask priority (#16860)", () => {
+  test("a stored priority projects unchanged", () => {
+    expect(projectQueueTask(TASKS[0]).priority).toBe(5);
+  });
+  test("untriaged priority projects as null, never a fabricated 0", () => {
+    // TASKS[1] carries no priority field (broker NULL = untriaged).
+    expect(projectQueueTask(TASKS[1]).priority).toBeNull();
+    expect(projectQueueTask({ id: 7, queue: "q", status: "queued", priority: null }).priority).toBeNull();
+  });
+});

@@ -124,7 +124,40 @@ function fmtN(v, d) {
   return v == null ? "—" : String(Math.round(v * Math.pow(10, d)) / Math.pow(10, d));
 }
 
-export function computeRecommendations(rows, R, bandCount, scoreName) {
+// Site 1's "Tune this band" (#1400): the recommendation settings a band
+// may override. An override applies only to its own score tier; an empty
+// value inherits the global setting, and "none" on an absolute limit
+// lifts that limit inside the band. An unknown key or an unreadable
+// number is ignored.
+export var BAND_OVERRIDE_KEYS = ["allow", "speedPriority", "priceAllow", "slowAllow", "altWindow", "diversity", "dominance", "perBand", "maxCost", "maxSec"];
+
+export function bandSettings(R, overrides, tier) {
+  var out = {};
+  Object.keys(R || {}).forEach(function (k) { out[k] = R[k]; });
+  var o = overrides && Object.prototype.hasOwnProperty.call(overrides, String(tier)) ? overrides[String(tier)] : null;
+  var changed = [];
+  if (o && typeof o === "object") {
+    BAND_OVERRIDE_KEYS.forEach(function (k) {
+      if (!Object.prototype.hasOwnProperty.call(o, k)) return;
+      var v = o[k];
+      if (v === "" || v == null) return;
+      if (v === "none") {
+        if (k !== "maxCost" && k !== "maxSec") return;
+        v = "";
+      } else if (k !== "diversity" && k !== "dominance") {
+        // A numeric setting takes only a finite, non-negative number; an
+        // unreadable value is ignored rather than silently disabling a gate.
+        var num = Number(v);
+        if (!isFinite(num) || num < 0) return;
+      }
+      out[k] = v;
+      changed.push(k);
+    });
+  }
+  return { settings: out, overridden: changed };
+}
+
+export function computeRecommendations(rows, R0, bandCount, scoreName, overrides) {
   var scored = rows.filter(function (p) { return p.score != null; });
   if (!scored.length) return { bands: [], empty: "No scored configurations are visible under the current filters." };
   var lo = Math.min.apply(null, scored.map(function (p) { return p.score; }));
@@ -136,6 +169,8 @@ export function computeRecommendations(rows, R, bandCount, scoreName) {
     var bLo = lo + i * w, bHi = i === n - 1 ? hi : lo + (i + 1) * w;
     var members = scored.filter(function (p) { return p.score >= bLo && (i === n - 1 ? p.score <= bHi : p.score < bHi); });
     if (!members.length) continue;
+    var tuned = bandSettings(R0, overrides, i);
+    var R = tuned.settings;
     var best = Math.max.apply(null, members.map(function (p) { return p.score; }));
     var decision = {};
     var candidates = [];
@@ -206,6 +241,7 @@ export function computeRecommendations(rows, R, bandCount, scoreName) {
       label: "Score band " + (bands.length + 1) + " · " + scoreName + " " + fmtN(bLo, 2) + (i === n - 1 ? " to ≤ " : " to < ") + fmtN(bHi, 2),
       members: members, best: best, ref: ref, picks: picks, decision: decision,
       priceCeil: priceCeil, timeCeil: timeCeil, floor: best - Number(R.allow),
+      tier: i, settings: R, overridden: tuned.overridden,
     });
   }
   return { bands: bands, empty: null };
@@ -364,6 +400,57 @@ export function applyDominanceFilters(rows, opts) {
     });
   });
   return out;
+}
+
+// --- provider-level selection/filtering (#9853 item 4) ---------------------
+// Provider multi-select for the plan/model tables, as pure computations
+// so the Muse Spaces (AI Benchmarks / AI Plans & Usage) run exactly the
+// code the PM-stack views run (#9852 item 4 shipped provider selection
+// only inside render.ts's inline browser script, which no other surface
+// can import). Semantics mirror that implementation: a row carries a
+// `provider` id and a display `providerName`; an empty selection means
+// "all providers" (the providerAny=false state); once a selection is
+// active, a row survives only when its provider id is selected, so a
+// row with no provider id is hidden while a selection is active.
+
+// providerFacets(rows): the selectable provider list for a row set —
+// one entry per distinct provider id, with its display name (falling
+// back to the id) and row count, sorted by display name then id so
+// every surface renders the same chip order.
+export function providerFacets(rows) {
+  var seen = {};
+  var out = [];
+  (rows || []).forEach(function (p) {
+    if (!p || p.provider == null || p.provider === "") return;
+    var id = String(p.provider);
+    if (!seen[id]) {
+      seen[id] = { provider: id, providerName: p.providerName ? String(p.providerName) : id, count: 0 };
+      out.push(seen[id]);
+    }
+    seen[id].count++;
+  });
+  out.sort(function (a, b) {
+    return a.providerName < b.providerName ? -1 : a.providerName > b.providerName ? 1
+      : a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0;
+  });
+  return out;
+}
+
+// filterByProviders(rows, selected): `selected` is the selected provider
+// ids as an array, a Set, or a { id: truthy } map (the S.providers
+// shape). Null/undefined/empty selection returns every row (a copy);
+// otherwise only rows whose provider id is selected, in input order.
+export function filterByProviders(rows, selected) {
+  var set = {};
+  var n = 0;
+  if (selected) {
+    var ids = typeof selected.forEach === "function" && !Array.isArray(selected)
+      ? Array.from(selected)
+      : Array.isArray(selected) ? selected : Object.keys(selected).filter(function (k) { return selected[k]; });
+    ids.forEach(function (id) { set[String(id)] = true; n++; });
+  }
+  if (!n) return rows.slice();
+  return rows.filter(function (p) { return p && p.provider != null && !!set[String(p.provider)]; });
 }
 
 // --- /aa chart zoom/pan viewBox behavior (#9581) ---------------------------

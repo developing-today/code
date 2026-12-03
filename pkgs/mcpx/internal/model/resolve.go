@@ -200,6 +200,8 @@ func (r *profileRouter) generateProfile(ctx context.Context, name string, profil
 		}
 	}
 	var failures []string
+	attempted := false
+	var lastErr error
 	for _, entry := range profile.Models {
 		provider, modelID := SplitModelID(strings.TrimSpace(entry))
 		if provider == "" || modelID == "" {
@@ -221,6 +223,7 @@ func (r *profileRouter) generateProfile(ctx context.Context, name string, profil
 		if profile.Budget > 0 && (call.MaxTokens <= 0 || call.MaxTokens > profile.Budget) {
 			call.MaxTokens = profile.Budget
 		}
+		attempted = true
 		resp, callErr := p.Generate(callCtx, call)
 		cancel()
 		if callErr == nil && strings.TrimSpace(resp.Text) != "" {
@@ -239,7 +242,20 @@ func (r *profileRouter) generateProfile(ctx context.Context, name string, profil
 		if callErr == nil {
 			callErr = fmt.Errorf("provider returned empty output")
 		}
+		lastErr = callErr
 		failures = append(failures, fmt.Sprintf("%s: %v", entry, callErr))
+	}
+	// Exhaustion classification (script-generate contract section 6):
+	// typed attempt failures are preserved, never flattened into
+	// ErrUnavailable by classifying from the failure text. An expired
+	// overall deadline is a timeout; a chain that reached at least one
+	// provider reports that provider's last failure; ErrUnavailable is
+	// only for a chain no configured backend could be attempted on.
+	if err := ctx.Err(); err != nil {
+		return Response{}, fmt.Errorf("model: profile %q exhausted (%s): %w", name, strings.Join(failures, "; "), err)
+	}
+	if attempted {
+		return Response{}, fmt.Errorf("model: profile %q exhausted (%s): %w", name, strings.Join(failures, "; "), lastErr)
 	}
 	return Response{}, fmt.Errorf("model: profile %q exhausted (%s): %w", name, strings.Join(failures, "; "), ErrUnavailable)
 }
@@ -330,6 +346,13 @@ func configured(cfg Config, name string, lookup func(string) string) Provider {
 		key = lookup(cfg.APIKeyEnv)
 	}
 	p := NewOpenAIProvider(name, base, key, cfg.Timeout)
-	p.defaultModel = ModelID(cfg.DefaultModel)
+	// The default is this provider's only when it is bare or names this
+	// provider: stripping another provider's prefix would send its
+	// model to this endpoint (the routing guarantee again). A
+	// mismatched default is no default -- a call naming no model then
+	// reports unavailable instead of misrouting.
+	if prefix, _ := SplitModelID(cfg.DefaultModel); prefix == "" || strings.EqualFold(prefix, name) {
+		p.defaultModel = ModelID(cfg.DefaultModel)
+	}
 	return p
 }

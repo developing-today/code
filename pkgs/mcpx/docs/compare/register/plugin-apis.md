@@ -17,7 +17,7 @@ worked under v1. The more robust v2 route for session identity is not a plugin a
 `_meta["ai.opencode/sessionID"]` on every MCP call (the `_meta` and process-model areas), and v2's code mode will wrap
 mcpx itself unless mcpx is configured `codemode: false`.
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID     | Difference                                                                | Labels                                                       | Where it exists                                                    | mcpx @ 05c78b2                                                                                                      | Value     | Effort | Risk |
 | ------ | ------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- | --------- | ------ | ---- |

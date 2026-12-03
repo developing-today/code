@@ -10,9 +10,10 @@
  * `hosted-per-user` disclosure context with the same per-query
  * Durable Object cache. Callers authenticated by AGENT_TOKENS
  * each search under their own ceiling; callers on the shared
- * gate token search under the surface pin. Corpus scoping is the
- * named follow-on slice (no corpus dimension exists in the
- * branch queries yet) and is deliberately not improvised here.
+ * gate token search under the surface pin. Corpus scoping
+ * (#16880) resolves with the ceiling: an agent whose policy
+ * names a corpus allowlist searches only within it, enforced
+ * in the service's branch queries and verified on the way back.
  *
  * Nothing else is exposed: cache purge is a write and cache
  * inspect is an operator/audit surface, so neither becomes a
@@ -132,6 +133,7 @@ async function handleMessage(
   protocolVersion: string | null,
   agentId: string,
   ceiling: Ceiling,
+  corpora?: readonly string[],
 ): Promise<Record<string, unknown> | null> {
   if (!("id" in msg)) return null;
   const id: JsonRpcId = msg.id ?? null;
@@ -172,7 +174,7 @@ async function handleMessage(
       const k = clampK(args.k);
       let outcome: Awaited<ReturnType<typeof executeSearch>>;
       try {
-        outcome = await executeSearch(env, query, k, { ceiling });
+        outcome = await executeSearch(env, query, k, { ceiling, corpora });
       } catch (error) {
         await recordQueryAudit(agentId, ceiling, query, k, 500);
         throw error;
@@ -206,7 +208,13 @@ function jsonResponse(status: number, body: unknown): Response {
  * applied the gate and resolved the caller's policy ceiling;
  * this owns the JSON-RPC layer only.
  */
-export async function handleMcp(req: Request, env: SearchEnv, agentId: string, ceiling: Ceiling): Promise<Response> {
+export async function handleMcp(
+  req: Request,
+  env: SearchEnv,
+  agentId: string,
+  ceiling: Ceiling,
+  corpora?: readonly string[],
+): Promise<Response> {
   const raw = await readTextUpTo(req);
   if (raw === null) {
     return jsonResponse(413, rpcError(null, -32600, "body is larger than the 64 KiB limit"));
@@ -228,7 +236,7 @@ export async function handleMcp(req: Request, env: SearchEnv, agentId: string, c
         responses.push(rpcError(null, -32600, "invalid request: batch items must be objects"));
         continue;
       }
-      const resp = await handleMessage(item as JsonRpcMessage, env, protocolVersion, agentId, ceiling);
+      const resp = await handleMessage(item as JsonRpcMessage, env, protocolVersion, agentId, ceiling, corpora);
       if (resp !== null) responses.push(resp);
     }
     if (responses.length === 0) return new Response(null, { status: 202 });
@@ -237,7 +245,7 @@ export async function handleMcp(req: Request, env: SearchEnv, agentId: string, c
   if (typeof parsed !== "object" || parsed === null) {
     return jsonResponse(400, rpcError(null, -32600, "invalid request: body must be a JSON object or batch"));
   }
-  const resp = await handleMessage(parsed as JsonRpcMessage, env, protocolVersion, agentId, ceiling);
+  const resp = await handleMessage(parsed as JsonRpcMessage, env, protocolVersion, agentId, ceiling, corpora);
   if (resp === null) return new Response(null, { status: 202 });
   return jsonResponse(200, resp);
 }

@@ -20,6 +20,11 @@ import {
   negotiate,
   resolveOutcome,
 } from "../src/indexeddb_store.ts";
+import {
+  DRAFT_DB_NAME,
+  DraftStore,
+  draftSyncDecision,
+} from "../../web/src/draft-store.ts";
 
 interface FixtureStep {
   op: string;
@@ -266,6 +271,44 @@ async function probeStorage(): Promise<{
   }
 }
 
+/**
+ * The web-wiring probe (#14774 slice 4, #16808 remainder): the
+ * production `DraftStore` from `pkgs/id/web` — the exact class
+ * `main.ts` opens — driven against the real engine's IndexedDB.
+ * A draft written through it must read back, list in key order,
+ * survive a close/reopen of the production database (the offline
+ * write / later-session read-back path), carry the sync decision
+ * the store layer applies at editor open, and clear.
+ */
+async function probeDraftStore() {
+  await IndexedDbStore.deleteDatabase(DRAFT_DB_NAME);
+  const doc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "offline" }] }] };
+  let store = await DraftStore.open();
+  try {
+    await store.saveDraft("b.md", "hash-b", doc, 2000);
+    await store.saveDraft("a.md", "hash-a", doc, 1000);
+    const loaded = await store.loadDraft("a.md");
+    const listed = (await store.listDrafts()).map((draft) => draft.name);
+    const decisions = {
+      matching: draftSyncDecision(loaded, "hash-a"),
+      diverged: draftSyncDecision(loaded, "hash-z"),
+      missing: draftSyncDecision(loaded, undefined),
+      absent: draftSyncDecision(await store.loadDraft("absent.md"), "hash-a"),
+    };
+    store.close();
+    // Reopen the production database: the draft must still be there.
+    store = await DraftStore.open();
+    const reopened = await store.loadDraft("a.md");
+    await store.clearDraft("a.md", 3000);
+    const afterClear = await store.loadDraft("a.md");
+    const remaining = (await store.listDrafts()).map((draft) => draft.name);
+    return { loaded, listed, decisions, reopened, afterClear, remaining };
+  } finally {
+    store.close();
+    await IndexedDbStore.deleteDatabase(DRAFT_DB_NAME);
+  }
+}
+
 export async function runInBrowser(fixture: { vectors: FixtureStep[] }): Promise<unknown> {
   const run1 = await runVectors(fixture, "run1");
   const run2 = await runVectors(fixture, "run2");
@@ -282,6 +325,7 @@ export async function runInBrowser(fixture: { vectors: FixtureStep[] }): Promise
       upgrade: await probeUpgrade(),
       storage: await probeStorage(),
       metaNamespace: await probeMetaNamespace(),
+      draftStore: await probeDraftStore(),
     },
   };
 }

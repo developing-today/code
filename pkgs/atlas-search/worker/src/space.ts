@@ -34,9 +34,55 @@ export const CEILING = "personal";
 export const CEILINGS = ["shareable", "personal", "local-only", "secret-bearing"] as const;
 export type Ceiling = (typeof CEILINGS)[number];
 
+/**
+ * The canonical ladder name for each ceiling rung (#13506 stage 4:
+ * public < internal < private < sensitive). The search service
+ * reports `effective_ceiling` under these names from the
+ * effective-ceiling output slice on; an older service reports the
+ * legacy name. Requests and cache-key material keep the legacy
+ * names above.
+ */
+export const CANONICAL_CEILING: Readonly<Record<Ceiling, string>> = {
+  shareable: "public",
+  personal: "internal",
+  "local-only": "private",
+  "secret-bearing": "sensitive",
+};
+
+/**
+ * True when a service-reported `effective_ceiling` names exactly the
+ * rung `ceiling`, in either spelling. Any other value, including a
+ * different rung's canonical name, is a mismatch.
+ */
+export function reportsCeiling(reported: unknown, ceiling: Ceiling): boolean {
+  return reported === ceiling || reported === CANONICAL_CEILING[ceiling];
+}
+
 /** True for exactly the four canonical ceiling names. */
 export function isCeiling(value: unknown): value is Ceiling {
   return typeof value === "string" && (CEILINGS as readonly string[]).includes(value);
+}
+
+/**
+ * Corpus ids (#16880): staging-unit ids, the same shape the
+ * search service accepts for a corpus scope and the stage
+ * registry accepts for a unit — `[A-Za-z0-9._-]`, 1–128 chars.
+ */
+const CORPUS_ID = /^[A-Za-z0-9._-]{1,128}$/;
+
+/** True for a well-formed corpus id. */
+export function isCorpusId(value: unknown): value is string {
+  return typeof value === "string" && CORPUS_ID.test(value);
+}
+
+/**
+ * The canonical form of a corpus scope: sorted, deduplicated.
+ * Scopes are sets — order and repetition carry no meaning — so
+ * every key, request, and effective-scope comparison uses this
+ * form (mirrors atlas-proto's `normalize_corpora`).
+ */
+export function normalizeCorpora(corpora: readonly string[]): string[] {
+  return [...new Set(corpora)].sort();
 }
 
 /** The disclosure contexts a cached answer may be bound for (PR #12627 type layer). */

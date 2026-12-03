@@ -278,6 +278,7 @@ func NewRegistry(cfg *config.Config, paths Paths, logf func(string, ...any)) (*R
 		p, shared := byPoolID[id]
 		if !shared {
 			p = pool.New(s)
+			p.StateDir = paths.State
 			byPoolID[id] = p
 		}
 		r.pools[s.Name] = p
@@ -291,6 +292,17 @@ func NewRegistry(cfg *config.Config, paths Paths, logf func(string, ...any)) (*R
 	}
 	r.warnDeadArgumentRules()
 	return r, nil
+}
+
+// supervisorStateDir returns the state directory supervisor sockets live under:
+// the registry's configured paths.State when set, falling back to
+// mcpclient.StateDir() so paths.state overrides propagate to supervised
+// transports, takeover orphan termination, and startup reaping.
+func (r *Registry) supervisorStateDir() string {
+	if r.paths.State != "" {
+		return r.paths.State
+	}
+	return mcpclient.StateDir()
 }
 
 // warnDeadArgumentRules logs each argument rule (#1986) that matches
@@ -1987,6 +1999,61 @@ func (r *Registry) Tools(namespaces []string) []ToolInfo {
 		}
 	}
 	return out
+}
+
+// NamespacesFor is Namespaces narrowed to the caller's ceiling: a
+// keyed caller sees only the namespaces its ceiling permits at least
+// one tool in, with the tool count narrowed to the permitted tools, so
+// a denied namespace is absent from the listing rather than merely
+// uncallable. Anonymous callers get the unfiltered listing; a keyed
+// caller whose ceiling cannot be resolved gets the resolution error.
+func (r *Registry) NamespacesFor(ctx context.Context, prof config.Profile) ([]NamespaceInfo, error) {
+	infos := r.Namespaces(prof)
+	ceiling, keyed, err := r.ceilingFor(ctx)
+	if err != nil || !keyed || ceiling.allowsAll() {
+		return infos, err
+	}
+	counts := make(map[string]int)
+	for _, t := range r.Tools(nil) {
+		if ceiling.allowsTool(t.Namespace, t.Tool) {
+			counts[t.Namespace]++
+		}
+	}
+	out := make([]NamespaceInfo, 0, len(infos))
+	for _, info := range infos {
+		n, ok := counts[info.Namespace]
+		if !ok {
+			continue
+		}
+		info.Tools = n
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// ToolsFor is Tools narrowed to the caller's ceiling: a keyed caller
+// sees only the tools its ceiling permits. Anonymous callers get the
+// unfiltered listing; a keyed caller whose ceiling cannot be resolved
+// gets the resolution error.
+func (r *Registry) ToolsFor(ctx context.Context, namespaces []string) ([]ToolInfo, error) {
+	return r.filterToolsForCeiling(ctx, r.Tools(namespaces))
+}
+
+// filterToolsForCeiling drops every tool the context's ceiling does not
+// permit. It is the listing half of authorizeToolCall: what a keyed
+// caller cannot call, it cannot discover either.
+func (r *Registry) filterToolsForCeiling(ctx context.Context, tools []ToolInfo) ([]ToolInfo, error) {
+	ceiling, keyed, err := r.ceilingFor(ctx)
+	if err != nil || !keyed || ceiling.allowsAll() {
+		return tools, err
+	}
+	out := make([]ToolInfo, 0, len(tools))
+	for _, t := range tools {
+		if ceiling.allowsTool(t.Namespace, t.Tool) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }
 
 // Search ranks tools against a free-text query. Exact and prefix matches on

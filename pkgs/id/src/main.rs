@@ -316,6 +316,8 @@ async fn main() -> Result<()> {
                 web_cookie_secure,
                 gallery_dir,
                 gallery_accept_publish,
+                registry_lists,
+                registry_keys,
                 world,
                 world_admin_token,
                 world_module,
@@ -345,7 +347,15 @@ async fn main() -> Result<()> {
                 world_runtime,
                 allow_node,
                 open_writes,
-                ..
+                apps_dir,
+                html_port,
+                gopher_port,
+                gemini_port,
+                telnet_port,
+                telnet_bind,
+                telnet_allow_encrypted_overlay,
+                telnet_line_mode,
+                telnet_app,
             } = args;
             cmd_serve(ServeOptions {
                 ephemeral,
@@ -372,6 +382,8 @@ async fn main() -> Result<()> {
                 web_cookie_secure,
                 gallery_dir,
                 gallery_accept_publish,
+                registry_lists,
+                registry_keys,
                 world,
                 world_admin_token,
                 world_module,
@@ -401,6 +413,15 @@ async fn main() -> Result<()> {
                 world_runtime,
                 allow_node,
                 open_writes,
+                apps_dir,
+                html_port,
+                gopher_port,
+                gemini_port,
+                telnet_port,
+                telnet_bind,
+                telnet_allow_encrypted_overlay,
+                telnet_line_mode,
+                telnet_app,
             })
             .await
         }
@@ -486,6 +507,7 @@ async fn main() -> Result<()> {
         }
         Some(Command::Publications) => id::commands::cmd_publications().await,
         Some(Command::Gallery(args)) => id::commands::cmd_gallery(args),
+        Some(Command::Registry(args)) => id::commands::cmd_registry(&args),
         Some(Command::Petname { json, command }) => id::commands::cmd_petname(command, json),
         #[cfg(feature = "sandbox")]
         Some(Command::MatchAudit(command)) => id::commands::cmd_match_audit(command),

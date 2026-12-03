@@ -76,3 +76,19 @@ jobs:
       - name: Vet
         working-directory: pkgs/identity
         run: go vet -tags ${{ matrix.tags }} ./...
+
+      # Test (#17783): the module's suite (7 tests in auth/, web/ and
+      # cmd/ssh/, including the credential-material and JWT log guards)
+      # was built and vetted but never run. Guard on the suite files
+      # existing so a missing suite fails loudly instead of `go test`
+      # reporting a false green (the go-modules-build.yml chat pattern).
+      - name: Test
+        working-directory: pkgs/identity
+        run: |
+          for f in auth/auth_logging_test.go web/auth_logging_test.go cmd/ssh/layout_test.go cmd/ssh/metrics_test.go cmd/ssh/ssh_logging_test.go; do
+            if [[ ! -f "$f" ]]; then
+              echo "pkgs/identity/$f is missing; refusing to report a test pass with no tests."
+              exit 1
+            fi
+          done
+          go test -tags ${{ matrix.tags }} ./...

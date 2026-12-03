@@ -1,0 +1,45 @@
+=== ISSUE 13126 ===
+TITLE: pm-console on amd stopped taking merges at 2026-11-23T00:20Z
+STATE: open  ID: 6555506819
+LABELS: kind/bug, status/parked, priority/normal, queue/parked, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Report from queue task 21097 (tracking issue #12776), diagnosed and verified 2026-11-23 ~02:37–02:50 CST by Lane NT (archer).
+
+## Which link was broken
+
+Link 1 — **pm-git-sync could not pull**: the laptop's primary checkout `~/git/code` carried a local, never-pushed commit, so every `git pull --ff-only` failed once origin/main moved past it. The checkout froze, so pm-console-redeploy had nothing new to deploy and the console kept serving the last deployed code (hostVersion `6226e4d93599`, main as of 2026-11-23T00:20Z) while staying up and reporting fresh `hostSeen`. This is the dispatch prompt's case 1 (a local commit that is not on origin stops the pull). It is **not** the flake.lock case, so nothing is owed on #12520.
+
+## Evidence
+
+- The local commit: `8e472164d4cfa15c5154c7d84585cf95c8898773` — "fix(opencode-claimant): raise poll timeout 30s -> 300s so live fires pass the gate", committed 2026-11-22 20:04:53 CST directly in the primary (touches `pm-stack/opencode-claimant/claimant.py` only).
+- First sync failure, `journalctl --user -u pm-git-sync.service`, 2026-11-22 20:11:16 CST, repeating every ~30 s for ~5.5 hours:
+  - `fatal: Not possible to fast-forward, aborting.`
+  - `pm-git-sync: FAIL git pull --ff-only 8e472164d4cfa15c5154c7d84585cf95c8898773 -> 24be6fdd6f40b3ea13e89763a1c7de8ba6189ec0 in /home/user/git/code`
+- Aggravator: at 2026-11-23 01:39:38 CST the checkout was moved to a detached HEAD (`e4968ed23ee`, "checkout: moving from main to FETCH_HEAD" in the HEAD reflog) during lane verification activity, which would have kept sync from advancing even had the divergence been cleared first.
+- The redeploy and service links were never broken: once the checkout moved, pm-console-redeploy.service deployed within a minute and pm-console.service restarted (01:47:51 CST); its journal shows clean one-minute runs throughout.
+
+## What fixed it
+
+The checkout repair landed at 2026-11-23 01:46:57–01:47:00 CST (primary-seat fix, recorded in the HEAD reflog): checkout `main`, then `merge --ff-only origin/main` to `fe34e5cd9da`. `git pull --ff-only` fast-forwards resume in the reflog immediately after (01:49, 01:50, 01:52, 01:55, …) and continue to current main.
+
+The unpushed claimant commit was **not** discarded: it is preserved on branch `parked/opencode-claimant-poll-timeout-20261122` in `~/git/code` (pointing at `8e472164d4cf`). Its change is not on main — current main's `claimant.py` still carries `timeout=30` in `run_poll` — so its owner still needs to land it properly (worktree + PR) if the 300 s gate is still wanted.
+
+## Acceptance, verified 2026-11-23 ~02:50 CST
+
+- `https://pm-console-edge.developing-today.workers.dev/console/health`: `hostVersion` = `fe34e5cd9da1`, `hostSeen` fresh, `ok: true`.
+- Ancestry: compare `45191b4e2e14...fe34e5cd9da1` = ahead 384 / behind 0, so the running version contains `45191b4e2e14` as required.
+- Nothing is queued behind it: compare `fe34e5cd9da1...d3bec26356c4` (current main) shows **zero** changed files under `pm-stack/console` or `pm-stack/systemd`, so the deployed console code is current with main.
+- `~/git/code` is on `main` at origin/main; pm-git-sync.timer, pm-console-redeploy.timer and pm-console.service all active.
+
+## What would have caught it sooner
+
+pm-git-sync logged a clear FAIL every 30 seconds for ~5.5 hours and nothing surfaced it; the console's own health stayed green because the service was up — only the *age* of `hostVersion` showed the stall. Either signal would have caught this in minutes: (a) alert on pm-git-sync.service failure / repeated `FAIL git pull` lines, or (b) a staleness check on the console health `hostVersion` (alert when the running version is more than ~15 minutes behind origin/main while merges are landing). The stewardship cycle's fleet-feed staleness check (added 2026-11-23 under #2990) watches the aggregator feed, not the console hostVersion, so this class is still uninstrumented.
+
+
+--- COMMENTS (last 4) ---
+2026-11-27T03:58:52Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=openchamber lane=oc-code-06 state=parked -->  **Fresh check — Lane oc-code-06, 2026-11-27 ~03:55–04:00 UTC.** Queue task 24202 re-checked the parked resume condition; it remains unmet, unchanged 
+2026-11-27T06:04:03Z dezren39: <!-- agent-note:v1 agent=archer lane=2352-B state=parked -->  **Fresh check — Lane 2352-B (archer), 2026-11-27 ~06:00–06:05 UTC.** Queue task 24202 re-checked the parked resume condition for #13126. One leg changed, the 
+2026-11-28T12:00:38Z dezren39: <!-- agent-note:v1 agent=archer lane=0552-E state=parked task=24202 at=2026-11-28T12:02Z --> 🤖 **Agent note · parked — lane 0552-E (bravo SUSTAIN queue-draw, 2026-11-28 05:52 CST)**  Premise + ownership check firsthand (
+2026-11-28T12:48:08Z dezren39: Agent note — lane 0637-E (queue task 24202 re-draw), 2026-11-28 06:37 CST alpha DRIVE queue-draw.  Premise + ownership check: read this issue and ALL 10 comments. This task was parked today at 12:02Z by lane 0552-E (comm
+--- BLOCKED_BY ---

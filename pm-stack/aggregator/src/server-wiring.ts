@@ -6,6 +6,7 @@ import { ActionsStore, type NewAction } from "./actions.ts";
 import { effectiveStandingAuto } from "./tier-items.ts";
 import { CommentsStore } from "./comments.ts";
 import { PromptsStore } from "./prompts.ts";
+import { fleetPromptEnqueuer } from "./prompt-queue.ts";
 import { ViewsStore } from "./views.ts";
 import { EventsStore, emitEvent } from "./events.ts";
 import { FreshnessStore, type FreshnessInput } from "./freshness.ts";
@@ -45,6 +46,9 @@ import { watchdogTierItems } from "./watchdog.ts";
 import { buildAttention } from "./derive.ts";
 import type { Comment, GhItem, ProjectPoolItem, QuotaView, RefKey, UsageView } from "./model.ts";
 import { SpendRollupStore } from "./spend-rollups.ts";
+import { costAnomalyCensusSeams, productionCostAnomalyEvidence } from "./cost-anomaly-activation.ts";
+import { CostAnomalyCensusStore } from "./cost-anomaly-census-store.ts";
+import { productionSpendIngestion } from "./spend-ingestion.ts";
 import { buildSpendCards, type SpendCardsView } from "./spend-cards.ts";
 import { identitiesFromRecords, type AuthorIdentity } from "./registry.ts";
 import { type CommentFormOpts } from "./render.ts";
@@ -79,6 +83,10 @@ export const cfg = loadConfig();
 export const dashboardResponseWithinDeadline = createDashboardResponseDeadline({ persistDir: cfg.lastGoodDir });
 export const promptsStore = new PromptsStore(cfg.promptsFile);
 export const promptAttachmentsStore = new PromptAttachmentsStore(cfg.promptAttachmentsDir);
+/** #10032 S1: null leaves submissions stored only (PM_AGG_PROMPT_QUEUE unset). */
+export const promptEnqueuer = cfg.promptQueue
+  ? fleetPromptEnqueuer({ fleetBin: process.env.FLEET_BIN ?? "fleet", queue: cfg.promptQueue })
+  : null;
 export const roadmapAnnotationsStore = new RoadmapAnnotationsStore(cfg.roadmapAnnotationsFile);
 export const coverageStore = new CoverageSnapshotStore(cfg.coverageSnapshotFile);
 export const itemHistoryStore = new ItemHistoryStore(cfg.itemHistoryFile);
@@ -95,6 +103,34 @@ export const loadSpendCards = async (): Promise<SpendCardsView | null> => {
     return null;
   }
 };
+
+/** #4825: the production cost-anomaly evidence loader for the alert
+ * engine — built only when the operator opts in via
+ * PM_COST_ANOMALY_ENABLED (cost-anomaly-activation.ts); undefined =
+ * the detector stays dormant. It reads the same rollup store as the
+ * spend cards, and the busiest-root and source-total seams read the
+ * censuses spend ingestion records each tick (costAnomalyCensus).
+ * Closure counts and charge activity are not supplied yet, so those
+ * classes stay suppressed — never fabricated (see COST-ANOMALY.md). */
+export const costAnomalyCensus = new CostAnomalyCensusStore();
+export const costAnomalyEvidence = productionCostAnomalyEvidence(process.env, {
+  readRollups: () => spendRollupStore.readAll(),
+  ...costAnomalyCensusSeams(costAnomalyCensus),
+});
+
+/** #18127: the production rollup-ingestion tick for the same store —
+ * built only when the operator opts in via PM_SPEND_INGESTION_ENABLED
+ * (spend-ingestion.ts); undefined = no ingestion timer is started and
+ * the store stays whatever it was. When enabled it reads the usage +
+ * bindings + pool exports on the alert tick's cadence (server.ts) and
+ * appends the attribution → rollups pipeline's output; any missing,
+ * stale, or not-ok export suppresses the tick's append entirely. */
+export const spendRollupIngestion = productionSpendIngestion(
+  process.env,
+  spendRollupStore,
+  undefined,
+  costAnomalyCensus,
+);
 
 export async function readyAgentDispatchStates(items: Map<RefKey, GhItem>) {
   const targets = [...items.values()].filter(

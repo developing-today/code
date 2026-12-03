@@ -306,7 +306,7 @@ jobs:
           SOURCE_SHA: ${{ needs.upload.outputs.source_sha }}
         run: |
           serving_version=""
-          for attempt in $(seq 1 20); do
+          for _ in $(seq 1 20); do
             serving_version="$(cf -q workers deployments list --worker pm-console-edge | node -e '
               const data = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
               const items = [data, data?.result, data?.result?.items, data?.items, data?.deployments].find(Array.isArray);
@@ -329,7 +329,7 @@ jobs:
           url="https://pm-console-edge.${sub}.workers.dev/console/health"
           want="${SOURCE_SHA::12}"
           got=""
-          for attempt in $(seq 1 20); do
+          for _ in $(seq 1 20); do
             got="$(curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("version") if d.get("ok") and d.get("edge") else "")' 2>/dev/null || true)"
             [ "$got" = "$want" ] && break
             sleep 6

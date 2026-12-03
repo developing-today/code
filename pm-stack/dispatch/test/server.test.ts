@@ -159,6 +159,15 @@ describe("POST /v1/agent-wake", () => {
         expect.stringContaining("fleet agent next --agent agent-next-20-local"),
       );
       expect(sendPrompt.mock.calls[0]?.[1]).not.toContain("bridge summary that must not become a task prompt");
+      // #16811: an empty draw must start the keep-scanning ladder, never
+      // end the session — the prompt carries the shortlist/scan procedure
+      // and no stop-on-empty instruction.
+      const prompt = sendPrompt.mock.calls[0]?.[1] ?? "";
+      expect(prompt).not.toContain("report that and stop");
+      expect(prompt).toContain("never a reason to stop");
+      expect(prompt).toContain("fleet agent shortlist fill");
+      expect(prompt).toContain("200 at a time");
+      expect(prompt).toContain("at least 3 real-work PRs");
     } finally {
       createSession.mockRestore();
       sendPrompt.mockRestore();
@@ -401,6 +410,59 @@ describe("launch-path request logging (#6992)", () => {
       expect(line).toContain("enqueue=");
       expect(line).toContain("task=42");
       expect(line).toContain("session=ses_abc");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("LaunchLog completion line names the failure once fail() records it", () => {
+    const spy = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const log = new LaunchLog();
+      log.leg("session");
+      log.fail(new Error("queue broker /claim-flow unreachable:\n  The operation timed out"));
+      log.done("POST", "/v1/sessions", 502, 26176);
+      const line = String(spy.mock.calls[0]?.[0] ?? "");
+      expect(line).toContain("status=502");
+      // The error rides the completion line, collapsed to one line so
+      // the journal entry stays a single greppable record.
+      expect(line).toContain('error="queue broker /claim-flow unreachable: The operation timed out"');
+      expect(line).not.toContain("\n  The operation");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("LaunchLog caps the recorded failure at 200 chars and omits error= when none was recorded", () => {
+    const spy = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const capped = new LaunchLog();
+      capped.fail(new Error("x".repeat(500)));
+      capped.done("POST", "/v1/sessions", 502);
+      const cappedLine = String(spy.mock.calls[0]?.[0] ?? "");
+      expect(cappedLine).toContain(`error="${"x".repeat(200)}"`);
+      expect(cappedLine).not.toContain("x".repeat(201));
+
+      const clean = new LaunchLog();
+      clean.done("POST", "/v1/sessions", 201, 42, "ses_abc");
+      const cleanLine = String(spy.mock.calls[1]?.[0] ?? "");
+      expect(cleanLine).not.toContain("error=");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("POST /v1/sessions failure completion line names the queue error (502 while unconfigured)", async () => {
+    const spy = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const res = await handler(sessionsRequest(signOidc("developing-today/code"), base));
+      expect(res.status).toBe(502);
+      const line = spy.mock.calls
+        .map((c) => String(c[0] ?? ""))
+        .find((l) => l.includes("[dispatch-request] POST /v1/sessions"));
+      expect(line).toBeDefined();
+      expect(line).toContain('error="');
+      expect(line).toContain("queue unavailable");
     } finally {
       spy.mockRestore();
     }

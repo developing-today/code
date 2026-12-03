@@ -12,6 +12,7 @@
  *
  * Routes:
  *   GET  /health                    (open; liveness only)
+ *   GET  /version                   (open; deployed commit, #15793)
  *   POST /v1/search  {query, k?, session?} (gated) -> miss or hit envelope
  *   GET  /v1/cache/inspect?query=&k= (gated) -> DO metadata readback
  *   POST /v1/cache/purge {query, k?} (gated) -> delete one cached query
@@ -29,18 +30,24 @@ import { QueryCache } from "./cache_do";
 import { normalizeQuery, queryKey } from "./key";
 import { handleMcp } from "./mcp";
 import { authenticateMcpAgent } from "./mcp_auth";
-import { ceilingForAgent, parseAgentPolicy } from "./mcp_policy";
+import { ceilingForAgent, corporaForAgent, parseAgentPolicy } from "./mcp_policy";
 import { clampK, DEFAULT_K, doJsonObject, executeSearch, malformedDoPayload } from "./search";
 import { AuditError, compareAudited, pinForAudit } from "./audit_report";
 import { RetainedObjectError } from "./retained_object";
 import { promoteClass, RetentionReportError, runRetentionReport, runScheduledCycle } from "./retention_report";
 import { recordSearch, validSession } from "./search_history";
-import { CEILING, CONTEXT } from "./space";
+import { recordArchivedAnswer, type ArchiveSink } from "./query_archive";
+import { CEILING, CONTEXT, EMBED_MODEL } from "./space";
+import { versionAnswer } from "./version";
+import { WatermarkCoordinator } from "./watermark_do";
 
-export { QueryCache };
+export { QueryCache, WatermarkCoordinator };
 
 export interface Env {
   QUERY_CACHE: DurableObjectNamespace;
+  /** Corpus watermark coordinating DO (#18630, design §5.1): keeps
+   * the highest corpus_watermark the service has reported. */
+  WATERMARK: DurableObjectNamespace;
   /** D1 tenant hot cache binding (#9134 §5, #13100); optional so a
    * deploy without the database provisioned still typechecks and
    * runs the pre-cache path. */
@@ -51,6 +58,10 @@ export interface Env {
    * session, kept only while its class is enabled there, and the admin
    * audit set the comparison report reads. */
   RETAINED?: D1Database;
+  /** Cold-tier archive sink (#9099 §4.2, slice G3): the daily
+   * query-archive files' store, provisioned with the §B backup mesh;
+   * absent until then, in which case no served answer is archived. */
+  ARCHIVE_SINK?: ArchiveSink;
   GATE_TOKEN: string;
   /** Optional secret JSON object mapping stable agent ids to MCP bearer tokens. */
   AGENT_TOKENS?: string;
@@ -58,6 +69,16 @@ export interface Env {
    * ceilings (#8625 slice: ceilings); absent entries default to the
    * surface pin. Malformed policy fails the MCP route closed. */
   AGENT_POLICY?: string;
+  /** The commit this deployment was built from, stamped per deploy at
+   * build time (cloudflare.config.ts; #15793 criterion 1); absent or
+   * blank when the deploy was unstamped, in which case /version
+   * answers "unknown". */
+  VERSION?: string;
+  /** Cloudflare version metadata for this deploy (G4, #18610),
+   * bound as CF_VERSION_METADATA in wrangler.toml /
+   * cloudflare.config.ts; /version reports its id and tag beside
+   * the stamped commit. Absent on deploys without the binding. */
+  CF_VERSION_METADATA?: { id: string; tag?: string };
   SERVICE_BASE: string;
   SERVICE_TOKEN: string;
   ACCESS_CLIENT_ID: string;
@@ -174,6 +195,13 @@ export default {
       return Response.json({ status: "ok", service: "atlas-search-worker" });
     }
 
+    if (url.pathname === "/version") {
+      // #15793 criterion 1: unauthenticated, with /health ahead of every
+      // gated route — it reads no state and no secret.
+      if (req.method !== "GET") return errorJson(405, "method_not_allowed", "use GET for /version");
+      return Response.json(versionAnswer(env));
+    }
+
     if (req.method === "POST" && url.pathname === "/v1/search") {
       if (!(await gateOk(env, req))) {
         return errorJson(401, "unauthorized", "missing or invalid gate token");
@@ -207,6 +235,28 @@ export default {
       }
       const k = clampK(body.k);
       const { status, payload } = await executeSearch(env, query, k);
+      if (status === 200) {
+        // Query archive (#9099 §4, slice G3) is best effort and covers
+        // every answered search, session or not: it never changes or
+        // fails the answer.
+        try {
+          await recordArchivedAnswer(env.RETAINED, env.ARCHIVE_SINK, {
+            queryId: `q-${crypto.randomUUID()}`,
+            query,
+            parameters: { k, ceiling: CEILING, context: CONTEXT, corpora: [] },
+            versions: {
+              search_build: null,
+              worker: versionAnswer(env).version,
+              embedder: EMBED_MODEL,
+              corpus_watermark: null,
+              registry_digest: null,
+            },
+            result: payload.result,
+          });
+        } catch (error) {
+          console.warn(`query archive not recorded: ${(error as Error).message}`);
+        }
+      }
       if (status === 200 && session !== undefined) {
         // Search history (#9140 slice 3) is best effort: it never changes
         // or fails the answer.
@@ -238,7 +288,7 @@ export default {
       // keyed or reach a Durable Object.
       if (!query) return errorJson(400, "bad_request", "query must not be empty");
       const k = clampK(Number(url.searchParams.get("k") ?? DEFAULT_K));
-      const key = await queryKey({ q: query, k, ceiling: CEILING, context: CONTEXT });
+      const key = await queryKey({ q: query, k, ceiling: CEILING, context: CONTEXT, corpora: [] });
       const stub = env.QUERY_CACHE.get(env.QUERY_CACHE.idFromName(key));
       const resp = await stub.fetch("https://do/inspect");
       const meta = await doJsonObject(resp);
@@ -270,7 +320,7 @@ export default {
       const query = normalizeQuery(body.query);
       if (!query) return errorJson(400, "bad_request", "query must not be empty");
       const k = clampK(body.k);
-      const key = await queryKey({ q: query, k, ceiling: CEILING, context: CONTEXT });
+      const key = await queryKey({ q: query, k, ceiling: CEILING, context: CONTEXT, corpora: [] });
       const stub = env.QUERY_CACHE.get(env.QUERY_CACHE.idFromName(key));
       const resp = await stub.fetch("https://do/purge", { method: "POST" });
       const result = await doJsonObject(resp);
@@ -306,14 +356,16 @@ export default {
       // malformed policy fails the route closed — serving under an
       // unknown ceiling rule is worse than serving nothing.
       let ceiling: ReturnType<typeof ceilingForAgent> = CEILING;
+      let corpora: ReturnType<typeof corporaForAgent>;
       if (env.AGENT_POLICY !== undefined) {
         const table = parseAgentPolicy(env.AGENT_POLICY);
         if (!table) {
           return errorJson(500, "policy_misconfigured", "the agent policy is malformed");
         }
         ceiling = ceilingForAgent(table, agentId);
+        corpora = corporaForAgent(table, agentId);
       }
-      return handleMcp(req, env, agentId, ceiling);
+      return handleMcp(req, env, agentId, ceiling, corpora);
     }
 
     return errorJson(404, "not_found", "no route");

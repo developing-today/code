@@ -45,6 +45,8 @@
   callPackage,
   craneLib ? null,
   doCheck ? true,
+  openssl,
+  pkgconf,
   sourceRev ? "unknown",
   # The derived per-app version (#8566), computed by the release
   # tooling where the git history exists (the nix build source has
@@ -76,7 +78,7 @@ let
   # cargo runs from pkgs/fleet inside it. The fleet Cargo.lock covers
   # the atlas crates' external dependencies.
   fleetSrc = lib.fileset.toSource {
-    root = ./..;
+    root = ../..;
     fileset = lib.fileset.unions [
       ./.
       ../atlas-search/Cargo.toml
@@ -84,6 +86,14 @@ let
       # atlas-core include_str!s the stage DDL from schema/ (stage.rs);
       # without it the fleet build fails on the missing .sql files.
       ../atlas-search/schema
+      # atlas-core tests include_str! id_projection_rows.json from
+      # fixtures/ (#16152 follow-on: same missing-file class).
+      ../atlas-search/fixtures
+      # fleet-transport's registry-deserialize test include_str!s the
+      # shared language-neutral contract at the repo-root config/
+      # (#16152 follow-on: the PR-branch static re-dispatch failed on
+      # this file missing from the pkgs-rooted source, not on OpenSSL).
+      ../../config/transport-adapters/registry.json
     ];
   };
 
@@ -185,8 +195,8 @@ let
           inherit pname;
           version = "0.1.0";
           src = fleetSrc;
-          sourceRoot = "${fleetSrc.name}/fleet";
-          # The workspace root is the fleet/ subdir of the source,
+          sourceRoot = "${fleetSrc.name}/pkgs/fleet";
+          # The workspace root is the pkgs/fleet/ subdir of the source,
           # and so is its lockfile; crane vendors from the lockfile
           # path it is given, not from the source root.
           cargoLock = ./Cargo.lock;
@@ -195,6 +205,14 @@ let
           # buildDepsOnly also builds test targets unless this is forwarded.
           # Runtime NixOS packages skip those; checked package outputs keep them.
           inherit doCheck;
+          # fleet-queue pulls fleet-cert, whose `openssl` crate needs
+          # openssl-sys to find a system OpenSSL (#16152: the PKCS#12
+          # slice 9344ea8b282 put openssl-sys in every variant's
+          # graph). The sandbox has no system OpenSSL, so provide
+          # nixpkgs' (pkg-config discovery via the standard hooks),
+          # following the pkgs/id/default.nix pattern.
+          buildInputs = [ openssl ];
+          nativeBuildInputs = [ pkgconf ];
           env = envAttrs;
         };
 
@@ -235,6 +253,11 @@ let
           # the check phase (#6400).
           preCheck = ''
             export HOME="$TMPDIR/fleet-check-home"
+            # The Nix package check's parallel harness can exit abruptly
+            # (exit 3) in fleet-queue after partial output. A serialized
+            # harness passed the same queue-broker package derivation on
+            # Fleet; tests still exercise their own internal concurrency.
+            export RUST_TEST_THREADS=1
             mkdir -p "$HOME"
           '';
 
@@ -247,8 +270,20 @@ let
         inherit pname;
         version = "0.1.0";
         src = fleetSrc;
-        sourceRoot = "${fleetSrc.name}/fleet";
+        sourceRoot = "${fleetSrc.name}/pkgs/fleet";
         cargoLock.lockFile = ./Cargo.lock;
+
+        # Same OpenSSL wiring as the crane path above (#16946): the
+        # workspace graph pulls fleet-cert, whose openssl-sys finds
+        # OpenSSL via pkg-config. The crane branch carries
+        # buildInputs/nativeBuildInputs for this; the monolithic
+        # branch did not, so the callPackage route (craneLib == null
+        # — e.g. nixos/home/laptop-backups.nix) died with "Could not
+        # find openssl via pkg-config: The pkg-config command could
+        # not be found." Static variants keep the explicit
+        # OPENSSL_* env below instead (pkgsStatic OpenSSL).
+        buildInputs = lib.optionals (!static) [ openssl ];
+        nativeBuildInputs = lib.optionals (!static) [ pkgconf ];
 
         nativeCheckInputs = checkTools;
         cargoBuildFlags = cargoFlags;
@@ -257,10 +292,31 @@ let
         # Same check-phase HOME fix as the crane path above (#6400).
         preCheck = ''
           export HOME="$TMPDIR/fleet-check-home"
+          # Keep the Nix package check deterministic across the monolithic
+          # callPackage path and the crane path above. The serialized
+          # harness passed on Fleet after the parallel run exited 3 during
+          # fleet-queue tests; individual tests retain their own concurrency.
+          export RUST_TEST_THREADS=1
           mkdir -p "$HOME"
         '';
 
-        env = envAttrs;
+        # The static (pkgsStatic) variants link fleet-cert in the full
+        # profile, whose `openssl` crate needs openssl-sys to find a
+        # musl OpenSSL: pkgsStatic's stdenv provides no pkg-config
+        # search path for it, so the build died with "Could not find
+        # directory of OpenSSL installation" (#16152, the fleet-smoke
+        # static-leg failure). Point openssl-sys at the pkgsStatic
+        # OpenSSL explicitly, following the pkgs/id/default.nix
+        # pattern, and require the static archive.
+        env =
+          envAttrs
+          // lib.optionalAttrs static {
+            OPENSSL_DIR = "${pkgsStatic.openssl.dev}";
+            OPENSSL_LIB_DIR = "${pkgsStatic.openssl.out}/lib";
+            OPENSSL_INCLUDE_DIR = "${pkgsStatic.openssl.dev}/include";
+            OPENSSL_STATIC = "1";
+            OPENSSL_NO_VENDOR = "1";
+          };
 
         inherit postInstall postFixup;
 
@@ -300,7 +356,7 @@ in
     nativeCheckInputs = checkTools;
     version = "0.1.0";
     src = fleetSrc;
-    sourceRoot = "${fleetSrc.name}/fleet";
+    sourceRoot = "${fleetSrc.name}/pkgs/fleet";
     cargoLock.lockFile = ./Cargo.lock;
 
     cargoBuildFlags = [

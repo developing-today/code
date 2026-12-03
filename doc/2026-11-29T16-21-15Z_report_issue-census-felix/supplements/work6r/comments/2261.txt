@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: complete decision record (PoC landed review-gated via PR #10660; draft PRs #16409/#15735 carry the review surface); criteria 1-2 verified met in-thread.
+GAPS: none material for pickup.
+FIXES I APPLIED: none needed — priority/normal was added by the parallel census pass today; status labels are accurate.
+REMAINS: criterion 3 is Drewry's Adopt / Drop / Adapt call on the swarm substrate — FOR DREWRY. It also gates #2262's remainder.

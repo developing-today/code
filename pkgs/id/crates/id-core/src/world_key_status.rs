@@ -12,8 +12,8 @@
 //! Unknown key status is never reported as valid, and revocation never
 //! silently rebinds an old key's history to a different key.
 //!
-//! The crate-root export belongs to the separate crate-wiring slice.  The
-//! module therefore uses the same `crate::` leaf paths as the other
+//! The crate-root export landed in the crate-wiring slice (#17999).
+//! The module uses the same `crate::` leaf paths as the other
 //! extracted ID slices and can be included by path by its integration test.
 
 use std::collections::BTreeMap;

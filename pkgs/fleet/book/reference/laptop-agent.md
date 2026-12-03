@@ -18,7 +18,7 @@ Every verb's call goes down a four-leg **ladder**, in order; the first leg that 
 
 1. **Broker** — the warm session-broker socket (default `~/.cache/laptop-agent/broker.sock`): the framed protocol (8-byte big-endian length + JSON `{method, path, body, trip}`; reply framed the same way, `{status, body}`). Absent when no socket file exists.
 2. **Cloudflare** — TLS through the egress proxy to the tunnel hostname, with the Access service token resolved by name (secret name `cloudflare.access-laptop-agent`) _only when this leg is tried_, so a healthy broker never pays for the resolution; a resolution failure is cached 60 s.
-3. **Tailscale** — HTTP CONNECT through the egress proxy at port **3130** to `100.99.113.103:4799`.
+3. **Tailscale** — HTTP CONNECT through the egress proxy at port **3130** to `100.99.113.103:4799`. With `LAPTOP_AGENT_TLS_TRUST_STORE` set, the tunnel carries TLS validated against that trust store (fail closed; `LAPTOP_AGENT_TLS_BREAK_GLASS=laptop-agent` is the named override). Setting `LAPTOP_AGENT_TLS_CLIENT_CERT_FILE` and `LAPTOP_AGENT_TLS_CLIENT_KEY_FILE` together also presents this host's `broker-client` leaf on that handshake (BT-6), so the daemon can log who is calling; setting only one, or either without TLS, makes the leg absent. The `X-Agent-Token` is still required either way.
 4. **SSH** — the daemon's surfaces (`/health`, `/exec`, `/jobs`) re-run as shell commands over `~/tools/laptop-ssh-real.sh`, for when the daemon itself is down. It owns `sshfb-` jobs, spooled on the laptop under `~/.local/state/laptop-agent/sshfb-jobs/`. `LAPTOP_AGENT_NO_SSH_FALLBACK` turns it off.
 
 **SSH-owned jobs:** requests for `/jobs/sshfb-*` (including poll query parameters and `/kill`) go only to SSH, even after the daemon or broker recovers. If SSH is missing, disabled, or fails, the call errors without consulting unrelated HTTP job stores. Collection requests (`/jobs`) and other job IDs keep the normal ladder. The HTTP-only `fleet http` surface cannot access SSH-owned jobs and fails clearly rather than looking them up in the daemon.
@@ -36,10 +36,11 @@ usage: fleet laptop-agent <command>
   health
   jobs
   kill JOB
+  exec-batch FILE.json
   exec [--cwd DIR] [--timeout SECS] [--shell] -- CMD...
-  run  [--cwd DIR] [--shell] -- CMD...
+  run  [--cwd DIR] [--timeout SECS] [--shell] -- CMD...
   poll JOB [--wait SECS]
-  fetch REMOTE_PATH LOCAL_PATH
+  fetch [--chunk BYTES] REMOTE_PATH LOCAL_PATH
 ```
 
 ## fleet laptop-agent health
@@ -101,6 +102,35 @@ $ fleet laptop-agent exec --timeout 300 -- cargo build
 ```
 
 Runs `cargo build` synchronously on the laptop with a 300 s timeout and returns its exit code.
+
+## fleet laptop-agent exec-batch
+
+```
+fleet laptop-agent exec-batch FILE.json
+```
+
+| Flag | Argument    | Default | Meaning                                                                                                       |
+| ---- | ----------- | ------- | ------------------------------------------------------------------------------------------------------------- |
+| —    | `FILE.json` | —       | Exactly one positional: the batch file. Zero or two positionals, or a leading dash, is a usage error, exit 2. |
+
+### Behaviour
+
+**Synchronous** batch run: the file is a JSON object — the same body `exec` posts — `{cmds: [spec, …], timeout_s}`, with `timeout_s` defaulting to 120 when absent. Each spec is an `exec` command spec (`{cwd, argv}` or `{cwd, shell}`). Before anything is sent, every command's `cwd`/words pass the job guard; a guard rejection, an unreadable file, or invalid JSON (the file must contain a JSON object, `cmds` must be an array, `timeout_s` a whole number) exits 1 with nothing sent. The file body is then posted unchanged as one `POST /exec`, and the daemon's reply renders as pretty JSON. A result truncated at the **1 MiB per stream** capture cap (tail kept) warns once per truncated result on stderr. On client-deadline expiry (timeout + 15 s transport grace) it best-effort cancels by trip and exits **124**.
+
+### Exit codes
+
+- The worst per-command outcome: an error counts `1`, a timeout `124`, otherwise the largest per-command exit code.
+- `1` — transport failure, guard rejection, or an unreadable/invalid batch file.
+- `2` — usage.
+- `124` — client-deadline timeout.
+
+### Example
+
+```console
+$ fleet laptop-agent exec-batch batch.json
+```
+
+Runs every command in `batch.json` synchronously on the laptop as one request and prints the daemon's reply as pretty JSON.
 
 ## fleet laptop-agent run
 
@@ -223,17 +253,18 @@ Kills the named job and prints the daemon's reply.
 ## fleet laptop-agent fetch
 
 ```
-fleet laptop-agent fetch REMOTE_PATH LOCAL_PATH
+fleet laptop-agent fetch [--chunk BYTES] REMOTE_PATH LOCAL_PATH
 ```
 
-| Flag                       | Argument | Default  | Meaning                                                  |
-| -------------------------- | -------- | -------- | -------------------------------------------------------- |
-| `REMOTE_PATH` (positional) | path     | required | File path on the laptop.                                 |
-| `LOCAL_PATH` (positional)  | path     | required | Destination path on this host. This verb takes no flags. |
+| Flag                       | Argument | Default           | Meaning                                                                                                                                                    |
+| -------------------------- | -------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--chunk`                  | `BYTES`  | `1048576` (1 MiB) | Range size for the pull, `1..=1048576` (the daemon caps one request at 1 MiB). May appear anywhere among the words, as `--chunk BYTES` or `--chunk=BYTES`. |
+| `REMOTE_PATH` (positional) | path     | required          | File path on the laptop.                                                                                                                                   |
+| `LOCAL_PATH` (positional)  | path     | required          | Destination path on this host.                                                                                                                             |
 
 ### Behaviour
 
-Hash-checked copy with resume. First it sizes and hashes the remote file _on the laptop_ (`wc -c` and `shasum -a 256` through `/exec`). An existing destination is resumed from its current size — only the missing tail is pulled, in **1 MiB** raw ranges via `GET /file?path=…&off=…&len=1048576` — and a destination longer than the remote file is refused, never appended to. The SHA-256 of the complete file (existing prefix + downloaded tail) is verified against the remote hash before anything is appended — a mismatch writes nothing and exits 1. On success it prints the legacy receipt: `fetched N bytes from REMOTE -> LOCAL in T round trip(s)`, with `(resumed from offset K)` when a partial destination was continued.
+Hash-checked copy with resume. First it sizes and hashes the remote file _on the laptop_ (`wc -c` and `shasum -a 256` through `/exec`). An existing destination is resumed from its current size — only the missing tail is pulled, in raw ranges of `--chunk` bytes (1 MiB by default) via `GET /file?path=…&off=…&len=<chunk>` — and a destination longer than the remote file is refused, never appended to. The SHA-256 of the complete file (existing prefix + downloaded tail) is verified against the remote hash before anything is appended — a mismatch writes nothing and exits 1. On success it prints the legacy receipt: `fetched N bytes from REMOTE -> LOCAL in T round trip(s)`, with `(resumed from offset K)` when a partial destination was continued.
 
 ### Exit codes
 

@@ -100,12 +100,16 @@ use id_sync::relay_gate::RelayGate;
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, ChainedRelayProtocol};
 
 mod gossip;
+mod protocols;
 mod startup;
 
 use gossip::{
     GROUP_WARNING_INTERVAL, GroupWarningWatcher, MAX_STALE_PROBES_PER_PASS,
     evaluate_group_warnings, presence_heartbeat_period, receive_presence_heartbeat,
     run_gossip_loop, select_stale_probe_batch, unix_now,
+};
+use protocols::{
+    ProtocolLockInfo, ProtocolServeOptions, bind_protocol_listeners, validate_protocol_options,
 };
 #[cfg(feature = "web")]
 use startup::build_blob_gate;
@@ -116,6 +120,19 @@ pub use startup::{
 #[cfg(feature = "world")]
 use startup::{
     serve_freshness_window, serve_pull_policy, server_config_directory_path, world_protocol_for,
+};
+pub use worlds::{
+    DEFAULT_HOST_IDLE_SECS, DEFAULT_WORLD_IDLE_SECS, build_access_policy, resolve_world_idle_secs,
+};
+// `worlds` gates its world-hosting items behind `feature = "world"`; these
+// imports split the same way so the no-world build compiles (#13843).
+#[cfg(feature = "world")]
+pub use worlds::{WORLDS_DIR, world_dir};
+use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_path};
+#[cfg(feature = "world")]
+use worlds::{
+    OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, discover_platform_dir, mail_sink,
+    partition_create_refused, resolve_compiler, visible_worlds, world_visible,
 };
 
 /// Print a status line to stdout **without panicking** if stdout is gone.
@@ -140,6 +157,8 @@ macro_rules! status_err {
         let _ = writeln!(std::io::stderr(), $($arg)*);
     }};
 }
+
+mod worlds;
 
 /// Information about a running serve instance.
 ///
@@ -184,6 +203,21 @@ pub struct ServeInfo {
     /// back to PID-existence liveness only.
     #[serde(default)]
     pub start_time: Option<u64>,
+    /// Standalone `roc-html` listener socket address (`IP:port`), if enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html_addr: Option<String>,
+    /// Standalone `roc-gopher` listener socket address (`IP:port`), if enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gopher_addr: Option<String>,
+    /// Standalone `roc-gemini` listener socket address (`IP:port`), if enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gemini_addr: Option<String>,
+    /// Lowercase hex SHA-256 TOFU fingerprint of the standalone Gemini TLS cert, if enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gemini_fingerprint: Option<String>,
+    /// Standalone `roc-telnet` listener socket address (`IP:port`), if enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telnet_addr: Option<String>,
 }
 
 /// Ownership token for the discovery lock written by one `id serve` process.
@@ -315,6 +349,22 @@ pub async fn create_serve_lock(
     web_port: Option<u16>,
     web_bindings: Vec<String>,
 ) -> Result<ServeLock> {
+    create_serve_lock_with_protocols(
+        node_id,
+        addrs,
+        web_port,
+        web_bindings,
+        ProtocolLockInfo::default(),
+    )
+}
+
+fn create_serve_lock_with_protocols(
+    node_id: &EndpointId,
+    addrs: &[SocketAddr],
+    web_port: Option<u16>,
+    web_bindings: Vec<String>,
+    protocols: ProtocolLockInfo,
+) -> Result<ServeLock> {
     let info = ServeInfo {
         node_id: node_id.to_string(),
         pid: std::process::id(),
@@ -322,6 +372,11 @@ pub async fn create_serve_lock(
         web_port,
         web_bindings,
         start_time: get_process_start_time(std::process::id()),
+        html_addr: protocols.html_addr,
+        gopher_addr: protocols.gopher_addr,
+        gemini_addr: protocols.gemini_addr,
+        gemini_fingerprint: protocols.gemini_fingerprint,
+        telnet_addr: protocols.telnet_addr,
     };
     let contents = serde_json::to_string_pretty(&info)?;
     let lock_path = Path::new(SERVE_LOCK);
@@ -431,6 +486,11 @@ pub struct ServeOptions {
     pub gallery_dir: Option<std::path::PathBuf>,
     /// Accept registry publishes from any peer over Iroh.
     pub gallery_accept_publish: bool,
+    /// Registry list files or directories served read-only under
+    /// `/api/registry` with `--web` (#18467), in attribution order.
+    pub registry_lists: Vec<std::path::PathBuf>,
+    /// When not empty, the only registry keys whose lists are served.
+    pub registry_keys: Vec<String>,
     /// Host a multiplayer world (durable unless `ephemeral`).
     pub world: bool,
     /// Admin secret required to mint world guest capabilities.
@@ -494,6 +554,24 @@ pub struct ServeOptions {
     pub allow_node: Vec<String>,
     /// Let every peer modify the store.
     pub open_writes: bool,
+    /// Directory containing unpacked multi-platform Roc apps (`app.toml` folders).
+    pub apps_dir: Option<PathBuf>,
+    /// Standalone zero-WASM semantic HTML listener port (`0` = random).
+    pub html_port: Option<u16>,
+    /// Standalone RFC 1436 Gopher listener port (`0` = random).
+    pub gopher_port: Option<u16>,
+    /// Standalone TLS Gemini listener port (`0` = random).
+    pub gemini_port: Option<u16>,
+    /// Standalone Telnet listener port (`0` = random).
+    pub telnet_port: Option<u16>,
+    /// Bind address override for standalone Telnet (defaults to `bind`).
+    pub telnet_bind: Option<std::net::IpAddr>,
+    /// Opt-in `#13929 Q4` override allowing non-loopback plaintext Telnet over an encrypted overlay.
+    pub telnet_allow_encrypted_overlay: bool,
+    /// Run standalone Telnet in escape-free NVT line mode (zero `0x1B` bytes).
+    pub telnet_line_mode: bool,
+    /// Initial `roc-telnet` app ID selected for newly connected Telnet sessions.
+    pub telnet_app: Option<String>,
 }
 
 /// What a web listener serves: the content target of a binding
@@ -797,579 +875,24 @@ fn validate_world_options(
     Ok(())
 }
 
-/// Build the write-access policy for a server.
-///
-/// Trusted automatically: the server's own key and this data directory's
-/// client key (so the local CLI and REPL work without setup). Added to those:
-/// `--allow-node` IDs and the `.iroh-allowed` file. With `open_writes`, every
-/// peer may write.
-///
-/// # Errors
-///
-/// Fails if an `--allow-node` value is not a valid node ID.
-pub async fn build_access_policy(
-    node_id: EndpointId,
-    allow_node: &[String],
-    open_writes: bool,
-) -> Result<id_core::access::AccessPolicy> {
-    use id_core::access::{AccessPolicy, load_allowed_nodes};
-    if open_writes {
-        return Ok(AccessPolicy::open());
-    }
-    let client_key = load_or_create_keypair(crate::CLIENT_KEY_FILE).await?;
-    let mut writers = vec![node_id, client_key.public()];
-    for id in allow_node {
-        writers.push(
-            id.parse::<EndpointId>()
-                .map_err(|e| anyhow::anyhow!("invalid --allow-node {id:?}: {e}"))?,
-        );
-    }
-    writers.extend(load_allowed_nodes(std::path::Path::new(".")));
-    Ok(AccessPolicy::restricted(writers))
-}
-
-/// Root directory for durable worlds, relative to the data directory.
-#[cfg(feature = "world")]
-pub const WORLDS_DIR: &str = ".id-worlds";
-
-/// Idle window when `--world-idle-secs` is not given.
-pub const DEFAULT_WORLD_IDLE_SECS: u64 = 600;
-
-/// Idle window under `--world-host` when `--world-idle-secs` is not given:
-/// the hosted-worlds design's 15 minutes (#10694).
-pub const DEFAULT_HOST_IDLE_SECS: u64 = 900;
-
-/// The idle window `serve` uses, from `--world-idle-secs` and
-/// `--world-host`.
-///
-/// # Errors
-///
-/// Refuses `0` under `--world-host`: a hosted world always sleeps once its
-/// last client has been gone for the window, and `id host pin` is how an
-/// operator keeps one awake.
-pub fn resolve_world_idle_secs(given: Option<u64>, world_host: bool) -> Result<u64> {
-    match (given, world_host) {
-        (Some(0), true) => anyhow::bail!(
-            "--world-idle-secs 0 would keep every hosted world awake: \
-             pin the worlds that must stay live with `id host pin` instead"
-        ),
-        (Some(secs), _) => Ok(secs),
-        (None, true) => Ok(DEFAULT_HOST_IDLE_SECS),
-        (None, false) => Ok(DEFAULT_WORLD_IDLE_SECS),
-    }
-}
-
-#[cfg(feature = "world")]
-const OUTBOX_FLUSH_SECS: u64 = 30;
-
-/// Directory of one durable world, relative to the data directory.
-#[cfg(feature = "world")]
-#[must_use]
-pub fn world_dir(name: &str) -> PathBuf {
-    PathBuf::from(WORLDS_DIR).join(name)
-}
-
-/// Resolve the compile settings: an explicit flag, the environment, or the
-/// conventional repository layout. Absence is fine (compilation stays off).
-///
-/// An explicit flag or `ID_ROC_PLATFORM` that is not a built platform is an
-/// error. A conventional checkout that is not built (no
-/// `targets/wasm32/host.wasm`, as in a source tree or the nix test sandbox)
-/// only leaves compilation off: the operator never asked for it.
-#[cfg(feature = "world")]
-fn resolve_compiler(
-    roc_bin: Option<String>,
-    roc_platform: Option<PathBuf>,
-) -> Result<Option<id_worlds::world_compile::Compiler>> {
-    let explicit =
-        roc_platform.or_else(|| std::env::var("ID_ROC_PLATFORM").ok().map(PathBuf::from));
-    let Some(platform) = explicit.or_else(|| discover_platform_dir(Path::new("."))) else {
-        return Ok(None);
-    };
-    let roc_bin = roc_bin
-        .or_else(|| std::env::var("ID_ROC_BIN").ok())
-        .unwrap_or_else(|| "roc".to_owned());
-    let compiler = id_worlds::world_compile::Compiler::new(platform, roc_bin)?;
-    info!(
-        platform = %compiler.platform_dir.display(),
-        roc = %compiler.roc_bin,
-        "world: on-the-fly compilation enabled"
-    );
-    // The shared compiled-world cache (design #5965 §2/§4, P1 in
-    // #6235) is opt-in: ID_WORLD_COMPILE_CACHE_DIR names its root,
-    // ID_WORLD_COMPILE_CACHE_LRU_BYTES its tier-1 budget (default
-    // 2 GiB). Unset, compiles behave exactly as before the cache.
-    let Some(cache_dir) = std::env::var("ID_WORLD_COMPILE_CACHE_DIR")
-        .ok()
-        .filter(|dir| !dir.is_empty())
-    else {
-        return Ok(Some(compiler));
-    };
-    let lru_bytes = std::env::var("ID_WORLD_COMPILE_CACHE_LRU_BYTES")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(id_worlds::world_cache::DEFAULT_LRU_BYTES);
-    let cache = id_worlds::world_cache::WorldCache::open(PathBuf::from(&cache_dir), lru_bytes)?;
-    info!(
-        cache_dir,
-        lru_bytes, "world: shared compiled-world cache enabled"
-    );
-    Ok(Some(compiler.with_cache(std::sync::Arc::new(cache))))
-}
-
-/// The conventional platform checkout (`examples/roc-world`, or
-/// `../examples/roc-world` from a subdirectory such as `e2e/`) under
-/// `base`, when one is present and built. An unbuilt checkout is skipped
-/// with a warning rather than failing the server.
-#[cfg(feature = "world")]
-fn discover_platform_dir(base: &Path) -> Option<PathBuf> {
-    let found = ["examples/roc-world", "../examples/roc-world"]
-        .into_iter()
-        .map(|rel| base.join(rel))
-        .find(|dir| dir.is_dir())?;
-    if id_worlds::world_compile::is_platform_dir(&found) {
-        Some(found)
-    } else {
-        warn!(
-            platform = %found.display(),
-            "world: platform checkout has no built host (targets/wasm32/host.wasm); on-the-fly compilation stays off"
-        );
-        None
-    }
-}
-
-/// Builds this server's worlds: durable under [`WORLDS_DIR`] unless
-/// `ephemeral`. The `--world-module` goes through the same journaled install
-/// as an admin upload, so it is pinned, downloadable and restored after a
-/// restart; it is only installed when it differs from the module the world
-/// already runs. It applies to the default world only.
-#[cfg(feature = "world")]
-fn mail_sink(
-    outbox: Option<PathBuf>,
-    command: Option<PathBuf>,
-    smtp: Option<SocketAddr>,
-    from: Option<String>,
-) -> Result<Option<Arc<dyn id_directory::directory_mail::MailSink>>> {
-    use anyhow::Context as _;
-    use id_directory::directory_mail::{CommandSink, MailSink, OutboxSink, SmtpSink};
-    let sink: Arc<dyn MailSink> = match (outbox, command, smtp) {
-        (Some(dir), _, _) => Arc::new(OutboxSink::new(dir)),
-        (None, Some(program), _) => Arc::new(CommandSink::new(program, Vec::new())),
-        (None, None, Some(relay)) => {
-            let from = from.context("--world-mail-from is needed with --world-mail-smtp")?;
-            Arc::new(SmtpSink::new(relay, from)?)
-        }
-        (None, None, None) => return Ok(None),
-    };
-    Ok(Some(sink))
-}
-
-/// The server's capability ceiling: the named capabilities, or the default
-/// ceiling ([`id_caps::world_caps::default_ceiling_names`]) when no list is
-/// given — providers whose manifest default is `Excluded` do not join a
-/// server by registration alone (#838). Like a world ceiling, it names
-/// capabilities; `*` is refused.
-#[cfg(feature = "world")]
-fn allowed_caps(names: Option<&[String]>) -> Result<std::collections::BTreeSet<String>> {
-    match names {
-        None => Ok(id_caps::world_caps::default_ceiling_names()),
-        Some(names) => {
-            id_caps::world_caps::validate_ceiling_names(names)?;
-            Ok(names.iter().cloned().collect())
+/// Wait for the first shutdown signal: SIGINT (`ctrl_c`) on every
+/// platform, plus SIGTERM on Unix (#17070 — see the call site in
+/// [`cmd_serve`] for why SIGTERM must take the graceful path too).
+async fn wait_for_shutdown_signal() -> Result<()> {
+    #[cfg(unix)]
+    {
+        let mut sigterm =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result?,
+            _ = sigterm.recv() => {}
         }
     }
-}
-
-#[cfg(feature = "world")]
-struct ServeWorlds {
-    ephemeral: bool,
-    admin_token: Option<String>,
-    boundary_config: Option<crate::server_config::Boundaries>,
-    boundary_server: String,
-    blobs: iroh_blobs::api::Store,
-    docs: Docs,
-    checkpoint_every: u64,
-    default_world: String,
-    default_module: Option<PathBuf>,
-    grant_on_use: bool,
-    server_caps: std::collections::BTreeSet<String>,
-    compiler: Option<id_worlds::world_compile::Compiler>,
-    native: bool,
-    source_only: bool,
-    trusted_module_keys: Vec<[u8; 32]>,
-    runtime: id_caps::world_limits::RuntimeLimits,
-    mail: Option<Arc<dyn id_directory::directory_mail::MailSink>>,
-    /// The jurisdiction partition this server's worlds live in
-    /// (`--world-partition`, #3898); `None` serves unassigned local worlds.
-    partition: Option<String>,
-}
-
-#[cfg(feature = "world")]
-impl id_worlds::world_hub::WorldOpener for ServeWorlds {
-    fn open<'a>(&'a self, name: &'a str, create: bool) -> id_worlds::world_hub::OpenFuture<'a> {
-        Box::pin(async move {
-            if !create && !self.exists(name) {
-                return Ok(None);
-            }
-            // A partition-scoped server never creates over a name that is
-            // already present on disk but not bound to its partition: it
-            // answers exactly as for a name it may not create (#3898).
-            if create
-                && partition_create_refused(Path::new(WORLDS_DIR), name, self.partition.as_deref())
-            {
-                return Ok(None);
-            }
-            self.open_world(name).await.map(Some)
-        })
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await?;
     }
-
-    fn exists(&self, name: &str) -> bool {
-        !self.ephemeral && world_visible(Path::new(WORLDS_DIR), name, self.partition.as_deref())
-    }
-
-    fn list(&self) -> Vec<String> {
-        if self.ephemeral {
-            return Vec::new();
-        }
-        visible_worlds(Path::new(WORLDS_DIR), self.partition.as_deref())
-    }
-
-    fn durable(&self) -> bool {
-        !self.ephemeral
-    }
-
-    fn stored_bytes(&self, name: &str) -> Option<u64> {
-        // The journal is the world's durable bytes (#1067, F12.10):
-        // a stat, never an open, so it stays cheap under the hub's
-        // slot-map lock. Ephemeral servers keep nothing, and a missing
-        // journal (a world about to be created) measures zero via the
-        // hub's `unwrap_or(0)`.
-        if self.ephemeral {
-            return None;
-        }
-        std::fs::metadata(
-            Path::new(WORLDS_DIR)
-                .join(name)
-                .join(id_worlds::world_store::JOURNAL_FILE),
-        )
-        .ok()
-        .map(|meta| meta.len())
-    }
-}
-
-/// Whether `name` is a durable world under `root` that this server may
-/// see. Unscoped, any journal counts; scoped to a partition (#3898), only
-/// a journal bound to that partition does, so worlds bound elsewhere,
-/// unassigned legacy worlds and malformed bindings all read as absent.
-#[cfg(feature = "world")]
-fn world_visible(root: &Path, name: &str, partition: Option<&str>) -> bool {
-    let dir = root.join(name);
-    match partition {
-        None => dir.join("journal.jsonl").is_file(),
-        Some(partition) => id_worlds::world_store::world_bound_to_partition(&dir, name, partition),
-    }
-}
-
-/// The world names under `root` that [`world_visible`] admits, sorted.
-#[cfg(feature = "world")]
-fn visible_worlds(root: &Path, partition: Option<&str>) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| id_worlds::world_hub::validate_world_name(name).is_ok())
-        .filter(|name| world_visible(root, name, partition))
-        .collect();
-    names.sort();
-    names
-}
-
-/// Whether a partition-scoped server must refuse to create `name`: a
-/// journal or partition record is already there but the world is not
-/// bound to this partition. Fail closed; an interrupted creation that
-/// left only a record is for the operator to clear.
-#[cfg(feature = "world")]
-fn partition_create_refused(root: &Path, name: &str, partition: Option<&str>) -> bool {
-    let Some(partition) = partition else {
-        return false;
-    };
-    let dir = root.join(name);
-    let present = ["journal.jsonl", "journal.jsonl.partition.json"]
-        .iter()
-        .any(|file| std::fs::symlink_metadata(dir.join(file)).is_ok());
-    present && !id_worlds::world_store::world_bound_to_partition(&dir, name, partition)
-}
-
-#[cfg(feature = "world")]
-impl ServeWorlds {
-    async fn open_world(&self, name: &str) -> Result<id_worlds::world_session::WorldService> {
-        use id_worlds::world::{WorldCore, WorldHandle, WorldLimits};
-        use id_worlds::world_session::WorldService;
-
-        let limits = WorldLimits {
-            checkpoint_every: self.checkpoint_every,
-            grant_on_use: self.grant_on_use,
-            server_caps: self.server_caps.clone(),
-            ..WorldLimits::default()
-        };
-        let runtime = self.runtime;
-        // Until the serving process has live placement evidence sources, an
-        // enabled boundary receives no claims and therefore fails closed.
-        let boundary_gate = self.boundary_config.as_ref().map(|boundaries| {
-            Arc::new(
-                crate::boundary_gate::ServerBoundaryGate::without_hop_evidence(
-                    boundaries.clone(),
-                    self.boundary_server.clone(),
-                    Some(name.to_owned()),
-                    Arc::new(crate::boundary_evidence::AppEvidenceVerifier::default()),
-                ),
-            ) as Arc<dyn id_directory::directory::BoundaryGate>
-        });
-        let make = {
-            let admin_token = self.admin_token.clone();
-            let blobs = self.blobs.clone();
-            let mail = self.mail.clone();
-            let source_only = self.source_only;
-            let trusted_module_keys = self.trusted_module_keys.clone();
-            move |handle| {
-                let service = WorldService::new(handle, admin_token)
-                    .with_blob_store(blobs)
-                    .with_runtime_limits(runtime)
-                    .with_source_only(source_only)
-                    .with_module_trust_keys(trusted_module_keys);
-                match &mail {
-                    Some(sink) => service.with_mail(Arc::clone(sink)),
-                    None => service,
-                }
-            }
-        };
-        let dir = world_dir(name);
-        let namespace_file = (!self.ephemeral).then(|| dir.join("records.namespace"));
-        let records =
-            id_worlds::world_records::RecordsStore::open(&self.docs, namespace_file.as_deref())
-                .await?;
-        info!(
-            world = name,
-            namespace = %records.namespace(),
-            "world: records document ready"
-        );
-        info!(
-            world = name,
-            ephemeral = self.ephemeral,
-            "serve startup: records ready, building world service (#190 breadcrumb)"
-        );
-        let service = if self.ephemeral {
-            let mut core = WorldCore::new(name, limits)?;
-            if let Some(gate) = boundary_gate {
-                core.directory_mut().set_boundary_gate(Arc::clone(&gate));
-                core.set_world_boundary_gate(gate);
-            }
-            make(WorldHandle::spawn_with_device_manifest(
-                core,
-                Box::<id_worlds::world::EmptyWorldProgram>::default(),
-                Some(WorldHandle::host_device_manifest()),
-            ))
-            .with_records_store(records)
-        } else {
-            let (service, report) = match self.partition.as_deref() {
-                Some(partition) => {
-                    id_worlds::world_store::open_world_in_partition(
-                        &dir,
-                        name,
-                        partition,
-                        limits,
-                        runtime,
-                        boundary_gate,
-                        make,
-                    )
-                    .await?
-                }
-                None => {
-                    id_worlds::world_store::open_world_with_directory_gate(
-                        &dir,
-                        name,
-                        limits,
-                        runtime,
-                        boundary_gate,
-                        make,
-                    )
-                    .await?
-                }
-            };
-            status!(
-                "world {name}: restored {} at sequence {} ({} input(s) replayed)",
-                dir.display(),
-                report.sequence,
-                report.replayed_inputs
-            );
-            if let Some(error) = &report.program_error {
-                status_err!("warning: world {name}: program not restored ({error}); reinstall it");
-            }
-            service.with_records_store(records)
-        };
-        info!(
-            world = name,
-            "serve startup: world service built (#190 breadcrumb)"
-        );
-
-        let service = if self.native {
-            service.with_native_enabled()
-        } else {
-            service
-        };
-        let service = match self.compiler.clone() {
-            Some(compiler) => service.with_compiler(compiler),
-            None => service,
-        };
-        if name == self.default_world
-            && let Some(path) = self.default_module.as_deref()
-        {
-            self.install_default_module(&service, path).await?;
-        }
-        info!(
-            world = name,
-            "serve startup: world open complete (#190 breadcrumb)"
-        );
-        Ok(service)
-    }
-
-    #[cfg(feature = "sandbox")]
-    async fn install_default_module(
-        &self,
-        service: &id_worlds::world_session::WorldService,
-        path: &std::path::Path,
-    ) -> Result<()> {
-        let metadata = tokio::fs::metadata(path).await?;
-        ensure!(
-            usize::try_from(metadata.len())
-                .is_ok_and(|len| len <= id_worlds::world_session::MAX_WORLD_MODULE_BYTES),
-            "world module exceeds the configured module size limit"
-        );
-        let wasm = tokio::fs::read(path).await?;
-        let hash = id_worlds::world_session::module_hash(&wasm);
-        if service.active_module_hash().await.as_deref() == Some(hash.as_str()) {
-            info!(module = %path.display(), "world: module already active");
-        } else {
-            let seed = rand::rng().random::<u64>();
-            service
-                .install_wasm(self.admin_token.as_deref(), wasm, seed, &hash)
-                .await
-                .map_err(|e| anyhow::anyhow!("install {}: {e:?}", path.display()))?;
-            info!(module = %path.display(), seed, "world: installed module");
-        }
-        Ok(())
-    }
-
-    #[cfg(not(feature = "sandbox"))]
-    #[allow(clippy::unused_async)]
-    async fn install_default_module(
-        &self,
-        _service: &id_worlds::world_session::WorldService,
-        _path: &std::path::Path,
-    ) -> Result<()> {
-        anyhow::bail!("--world-module requires a build with the `sandbox` feature");
-    }
-}
-
-/// The group log the serve warning watcher reads: the global
-/// `--groups-log` option when given, else the default file name —
-/// resolved with the group commands' semantics (#2778; serve used
-/// to hardcode the default and ignore the option).
-/// The transport set this node currently advertises (#8214
-/// slice 4): its endpoint's direct UDP socket addresses and its
-/// home relay, in the #5671 fallback order (direct first, relay
-/// second). Recomputed from the live endpoint address, so a
-/// watcher re-minting on change always signs the current set.
-fn ad_transports(
-    endpoint: &iroh::endpoint::Endpoint,
-) -> Vec<id_core::transport_advertisement::TransportEntry> {
-    use id_core::transport_advertisement::{TransportEntry, TransportKind};
-    let mut out = Vec::new();
-    for addr in endpoint.addr().addrs {
-        match addr {
-            iroh::TransportAddr::Ip(socket) => out.push(TransportEntry {
-                kind: TransportKind::Udp,
-                endpoint: socket.to_string(),
-                priority: 10,
-                broker: None,
-            }),
-            iroh::TransportAddr::Relay(url) => out.push(TransportEntry {
-                kind: TransportKind::RelayUdp,
-                endpoint: url.to_string(),
-                priority: 20,
-                broker: None,
-            }),
-            _ => {}
-        }
-    }
-    out
-}
-
-/// Unix seconds now, for advertisement minting.
-fn ad_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-fn serve_groups_log_path(path: Option<PathBuf>) -> PathBuf {
-    crate::commands::group::log_path(path)
-}
-
-/// Starts the serve process.
-///
-/// Initializes the Iroh endpoint, blob store, protocol handlers, and
-/// (optionally) gossip-based peer discovery, then waits for incoming
-/// connections until interrupted with Ctrl+C.
-///
-/// # Arguments
-///
-/// * `ephemeral` - If `true`, use in-memory storage (lost on exit)
-/// * `no_relay` - If `true`, disable relay servers (direct connections only)
-/// * `no_gossip` - If `true`, disable gossip/DHT peer discovery entirely
-/// * `web` - If `true`, start the web interface (requires `web` feature)
-/// * `port` - Port for the web interface (default 3000)
-/// * `bootstrap` - Additional node IDs for manual peer bootstrapping
-/// * `topic` - Custom gossip topic name (default: from `defaults.json` or `DEFAULT_TOPIC`)
-/// * `topic_secret` - Custom shared secret for topic access control
-/// * `no_default_bootstrap` - If `true`, skip default bootstrap nodes from `defaults.json`
-/// * `no_default_topic` - If `true`, skip file topic/secret defaults
-///
-/// # Behavior
-///
-/// 1. Loads or creates the node keypair
-/// 2. Opens the blob store (persistent or ephemeral)
-/// 3. Creates the Iroh endpoint with DNS/Pkarr address lookup
-/// 4. Creates peer discovery table
-/// 5. Unless `no_gossip`: creates gossip instance, registers gossip ALPN,
-///    joins topic via DHT, spawns announce/receive/cleanup tasks
-/// 6. Registers `MetaProtocol` and `BlobsProtocol` handlers
-/// 7. Optionally starts the web interface on the specified port
-/// 8. Creates the lock file for local process discovery
-/// 9. Waits for Ctrl+C
-/// 10. Cleans up and exits
-///
-/// # Output
-///
-/// Prints the node ID, mode, and peer discovery status to stdout.
-/// Status messages go to stderr.
-
-fn resolve_network_overrides(
-    default_relay: id_core::connectivity::RelayPolicy,
-    default_gossip: bool,
-    no_relay: bool,
-    gossip: bool,
-    no_gossip: bool,
-) -> (id_core::connectivity::RelayPolicy, bool) {
-    let relay = if no_relay {
-        id_core::connectivity::RelayPolicy::Disabled
-    } else {
-        default_relay
-    };
-    let gossip = gossip || (default_gossip && !no_gossip);
-    (relay, gossip)
+    Ok(())
 }
 
 pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
@@ -1398,6 +921,8 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         web_cookie_secure,
         gallery_dir,
         gallery_accept_publish,
+        registry_lists,
+        registry_keys,
         world,
         world_admin_token,
         world_module,
@@ -1427,6 +952,15 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         world_runtime,
         allow_node,
         open_writes,
+        apps_dir,
+        html_port,
+        gopher_port,
+        gemini_port,
+        telnet_port,
+        telnet_bind,
+        telnet_allow_encrypted_overlay,
+        telnet_line_mode,
+        telnet_app,
     } = opts;
     // Resolved early (not at the group-warning block below) so the gossip
     // receive task can fold the same log for receipt-side membership scoping
@@ -1439,12 +973,23 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     // mode that left web-waiting integration tests to die on a startup
     // timeout instead of hearing the real reason.
     #[cfg(not(feature = "web"))]
-    if web || !web_listen.is_empty() || port_explicit || bind_explicit {
-        anyhow::bail!(
-            "the web interface was requested (--web/--web-listen/--port/--bind), \
-             but this id binary was built without the `web` feature; \
-             rebuild with `--features web` to serve it"
-        );
+    {
+        let any_non_web_listener = world_ssh_port.is_some()
+            || html_port.is_some()
+            || gopher_port.is_some()
+            || gemini_port.is_some()
+            || telnet_port.is_some();
+        if web
+            || !web_listen.is_empty()
+            || port_explicit
+            || (bind_explicit && !any_non_web_listener)
+        {
+            anyhow::bail!(
+                "the web interface was requested (--web/--web-listen/--port/--bind), \
+                 but this id binary was built without the `web` feature; \
+                 rebuild with `--features web` to serve it"
+            );
+        }
     }
     validate_world_options(
         world,
@@ -1554,20 +1099,31 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
             status!("{warning}");
         }
     }
-    let apps_root = std::env::var_os("ID_APPS_DIR")
-        .map(PathBuf::from)
+    let apps_root = apps_dir
+        .or_else(|| std::env::var_os("ID_APPS_DIR").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("apps"));
     let app_discovery = crate::app_manifest::discover_apps(&apps_root);
     // #14226: the discovered apps' run manifests, which the web
     // surface's `POST /v1/runs` loader checks app runs against.
     #[cfg(feature = "web")]
     let run_apps = crate::app_manifest::run_apps(&app_discovery.apps);
-    for app in app_discovery.apps {
+    for app in &app_discovery.apps {
         info!(app = %app.manifest.app.id, path = %app.path.display(), "serve: discovered app");
     }
-    for error in app_discovery.errors {
+    for error in &app_discovery.errors {
         warn!(%error, "serve: app discovery failed");
     }
+    let protocol_opts = ProtocolServeOptions {
+        html_port,
+        gopher_port,
+        gemini_port,
+        telnet_port,
+        telnet_bind,
+        telnet_allow_encrypted_overlay,
+        telnet_line_mode,
+        telnet_app,
+    };
+    validate_protocol_options(&protocol_opts, bind, &app_discovery.apps)?;
     #[cfg(not(feature = "world"))]
     let _ = (&world_allowed_caps, &world_module_trust_keys);
     let key = load_or_create_keypair(KEY_FILE).await?;
@@ -2081,6 +1637,23 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         }
         None => None,
     };
+    // #18467: the operator's registry list copies, verified as a client
+    // verifies them. A list that does not verify stops the start rather
+    // than being served or skipped.
+    #[cfg(not(feature = "web"))]
+    let _ = (registry_lists, registry_keys);
+    #[cfg(feature = "web")]
+    let registry_lists = if registry_lists.is_empty() {
+        Vec::new()
+    } else {
+        let lists = crate::commands::registry::load_lists(&registry_lists, &registry_keys)
+            .map_err(|error| anyhow::anyhow!("load the --registry-list lists: {error:#}"))?;
+        info!(
+            "registry: serving {} verified lists read-only under /api/registry",
+            lists.len()
+        );
+        lists
+    };
     let router_builder = Router::builder(endpoint.clone())
         .accept(META_ALPN, meta)
         .accept(BLOBS_ALPN, blobs)
@@ -2377,11 +1950,19 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         "this build has no SSH support (feature `ssh`)"
     );
 
+    let protocol_listeners =
+        bind_protocol_listeners(&protocol_opts, bind, &app_discovery.apps).await?;
+
     // Write the lock file before printing status so it exists when callers
     // detect the server via stdout output (integration tests depend on this).
     info!("serve startup: writing serve lock (#190 breadcrumb)");
-    let serve_lock =
-        create_serve_lock(&serve_node_id, &local_addrs, web_port, web_binding_addrs).await?;
+    let serve_lock = create_serve_lock_with_protocols(
+        &serve_node_id,
+        &local_addrs,
+        web_port,
+        web_binding_addrs,
+        protocol_listeners.lock_info(),
+    )?;
     info!("serve startup: serve lock written, printing node status (#190 breadcrumb)");
 
     status!("node: {serve_node_id}");
@@ -2516,6 +2097,11 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 minter
             };
             let gallery = gallery.clone();
+            let registry = (!registry_lists.is_empty()).then(|| {
+                Arc::new(id_web::registry::RegistryService::new(
+                    registry_lists.clone(),
+                ))
+            });
             let (web_routers, surface) = id_web::web_routers_with_surface(
                 store_handle.clone(),
                 Some(peer_discovery.clone()),
@@ -2533,9 +2119,30 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 Some(endpoint.clone()),
                 Some(std::sync::Arc::clone(&transport_ad_minter)),
                 gallery,
+                registry,
                 Some(run_apps),
             )
             .await?;
+            if let Some((gemini_addr, gemini_fp)) = protocol_listeners.gemini_tofu_pin() {
+                surface.default_home().seed_tofu_pin_if_absent(
+                    &gemini_addr.ip().to_string(),
+                    gemini_addr.port(),
+                    gemini_fp,
+                );
+                if gemini_addr.ip().is_loopback() {
+                    surface.default_home().seed_tofu_pin_if_absent(
+                        "localhost",
+                        gemini_addr.port(),
+                        gemini_fp,
+                    );
+                }
+            }
+            #[cfg(feature = "ssh")]
+            if let Some((_, _, _, ref host_key, _)) = ssh {
+                surface.default_home().set_default_ssh_expected_fp(
+                    &id_worlds::world_ssh::host_key_fingerprint(host_key),
+                );
+            }
             publication_surface = Some(surface);
             for ((listener_addr, listener, target), web_router) in
                 web_listeners.into_iter().zip(web_routers)
@@ -2721,6 +2328,11 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         })
     });
 
+    for line in protocol_listeners.status_lines() {
+        status!("{line}");
+    }
+    let protocol_handles = protocol_listeners.spawn();
+
     // Group warnings (P4.9, #799): one persistent Evaluator for the life of
     // the process. The first pass runs here so active warnings surface in
     // the CLI status output at startup; the spawned task then re-evaluates
@@ -2770,7 +2382,17 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         _ => None,
     };
 
-    tokio::signal::ctrl_c().await?;
+    // Shut down gracefully on SIGINT *and* SIGTERM (#17070). The blob
+    // store acknowledges writes (e.g. `tags().set()`) before its redb
+    // batch commits — the batch closes up to ~1s later — so a process
+    // killed inside that window loses acknowledged writes. SIGTERM is
+    // the standard stop signal (containers, systemd, test harnesses
+    // killing their own server); awaiting only `ctrl_c()` meant a
+    // SIGTERM terminated the process instantly, mid-batch, and a file
+    // created just before the stop was gone after restart. Running the
+    // normal shutdown path below lets `store.shutdown()` drain and
+    // commit the pending batch first.
+    wait_for_shutdown_signal().await?;
     remove_serve_lock(serve_lock).await?;
     router.shutdown().await?;
     #[cfg(feature = "web")]
@@ -2788,6 +2410,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
         ssh_task.abort();
         let _ = ssh_task.await;
     }
+    protocol_handles.shutdown().await;
     #[cfg(feature = "world")]
     if let Some(flush) = outbox_flush {
         flush.abort();
@@ -3045,6 +2668,11 @@ mod tests {
             web_port: None,
             web_bindings: Vec::new(),
             start_time: None,
+            html_addr: None,
+            gopher_addr: None,
+            gemini_addr: None,
+            gemini_fingerprint: None,
+            telnet_addr: None,
         })
         .unwrap();
         let current = r#"{"pid":42}"#;
@@ -3161,26 +2789,35 @@ mod tests {
         group_log_with_members_at(&dir.join(GROUPS_FILE_NAME), members)
     }
 
+    // The members arrive in the group's create event, which a normal group
+    // accepts (the fold's `new_group` gives each the role it names), so the
+    // fixture costs one fold. Adding them one by one cost two folds of the
+    // whole log per member, which made the 96-member fixtures the slowest
+    // tests in the `pkgs/id` unit suite (#15142); the projection the serve
+    // warning path reads is the same either way.
     fn group_log_with_members_at(path: &std::path::Path, members: usize) -> Hash {
         use id_events::groups::Role;
-        use id_groups::groups::actions::NewGroup;
+        use id_groups::groups::{Body, Create, Outcome, Policy, Template};
 
         let mut log = GroupLog::open(path).unwrap();
         let author: GroupKey = [1; 32];
+        let initial = (1..members)
+            .map(|i| ([u8::try_from(i + 1).unwrap(); 32], Role::Read))
+            .collect();
         let created = log
-            .create(
+            .record(
                 author,
-                NewGroup::Normal {
-                    max: None,
+                None,
+                Body::Create(Create {
+                    template: Template::Custom,
+                    policy: Policy::default(),
+                    members: initial,
                     admins_on_create: false,
-                },
+                }),
             )
             .unwrap();
-        for i in 1..members {
-            let member: GroupKey = [u8::try_from(i + 1).unwrap(); 32];
-            log.add(author, created.group, member, Role::Read).unwrap();
-        }
-        created.group
+        assert_eq!(created.outcome, Outcome::Applied);
+        created.event
     }
 
     #[test]
@@ -3747,6 +3384,11 @@ mod tests {
             web_port: Some(3000),
             web_bindings: vec!["127.0.0.1:3000".to_owned()],
             start_time: None,
+            html_addr: None,
+            gopher_addr: None,
+            gemini_addr: None,
+            gemini_fingerprint: None,
+            telnet_addr: None,
         };
 
         assert_eq!(info.node_id, node_id.to_string());
@@ -3769,6 +3411,11 @@ mod tests {
             web_port: None,
             web_bindings: Vec::new(),
             start_time: None,
+            html_addr: None,
+            gopher_addr: None,
+            gemini_addr: None,
+            gemini_fingerprint: None,
+            telnet_addr: None,
         };
 
         let cloned = info.clone();
@@ -3787,6 +3434,11 @@ mod tests {
             web_port: Some(3001),
             web_bindings: vec!["127.0.0.1:3001".to_owned(), "[::1]:3001".to_owned()],
             start_time: None,
+            html_addr: Some("127.0.0.1:8081".to_owned()),
+            gopher_addr: Some("127.0.0.1:7070".to_owned()),
+            gemini_addr: Some("127.0.0.1:1965".to_owned()),
+            gemini_fingerprint: Some("a".repeat(64)),
+            telnet_addr: Some("127.0.0.1:2323".to_owned()),
         };
 
         let json = serde_json::to_string(&info).unwrap();
@@ -3795,6 +3447,11 @@ mod tests {
         assert_eq!(parsed.pid, 42);
         assert_eq!(parsed.addrs.len(), 2);
         assert_eq!(parsed.web_port, Some(3001));
+        assert_eq!(parsed.html_addr.as_deref(), Some("127.0.0.1:8081"));
+        assert_eq!(parsed.gopher_addr.as_deref(), Some("127.0.0.1:7070"));
+        assert_eq!(parsed.gemini_addr.as_deref(), Some("127.0.0.1:1965"));
+        assert_eq!(parsed.gemini_fingerprint.as_deref(), Some("a".repeat(64).as_str()));
+        assert_eq!(parsed.telnet_addr.as_deref(), Some("127.0.0.1:2323"));
     }
 
     #[test]
@@ -3806,11 +3463,22 @@ mod tests {
             web_port: None,
             web_bindings: Vec::new(),
             start_time: None,
+            html_addr: None,
+            gopher_addr: None,
+            gemini_addr: None,
+            gemini_fingerprint: None,
+            telnet_addr: None,
         };
 
         let json = serde_json::to_string(&info).unwrap();
+        assert!(!json.contains("html_addr"));
+        assert!(!json.contains("gopher_addr"));
+        assert!(!json.contains("gemini_addr"));
+        assert!(!json.contains("gemini_fingerprint"));
+        assert!(!json.contains("telnet_addr"));
         let parsed: ServeInfo = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.web_port, None);
+        assert_eq!(parsed.html_addr, None);
     }
 
     #[test]

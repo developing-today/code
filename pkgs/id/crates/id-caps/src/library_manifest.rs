@@ -303,6 +303,18 @@ impl LibraryManifest {
         self.requirements.is_empty()
     }
 
+    /// True when every declared platform requirement is structurally
+    /// [`PurityClass::Pure`](crate::world_caps::PurityClass::Pure) in `catalog`.
+    ///
+    /// Fail-closed: any requirement unknown to `catalog` resolves to
+    /// `PurityClass::Impure(ImpurityKind::Unknown)` and returns `false`.
+    #[must_use]
+    pub fn is_structurally_pure(&self, catalog: &crate::world_caps::ProviderRegistry) -> bool {
+        self.requirements
+            .iter()
+            .all(|req| catalog.purity_for_name(&req.name).is_pure())
+    }
+
     /// The declared requirement names as a set.
     #[must_use]
     pub fn requirement_names(&self) -> BTreeSet<&str> {

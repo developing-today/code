@@ -44,7 +44,7 @@ ranking, with default `personal`.
 
 ## The two commands and their flags
 
-The surface is 2 commands and 25 flags in the survey's count, plus the two
+The surface is 2 commands and 24 flags in the survey's count, plus the two
 positionals `&lt;query&gt;` and `&lt;chunk_id&gt;`. There are no other verbs:
 no `serve`, `init`, `fetch-model`, `traces` or `feedback` — those exist only
 in Rust.
@@ -167,7 +167,7 @@ named; neither side is silently corrected here.
    follows the pointer inside the repository will not find it.
 5. **Two copies, two lengths.** The design of record describes the Python as
    1,177 lines — true of the hatch-personal copy in the turso-atlas scripts
-   tree. The in-repo copy at `pkgs/atlas-search/atlas_search.py` is 1,629
+   tree. The in-repo copy at `pkgs/atlas-search/atlas_search.py` is 1,674
    lines. The two copies are not the same file version, so "the Python
    reference" needs a which-copy qualifier wherever a line count or a
    specific behaviour is cited.

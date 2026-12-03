@@ -4644,6 +4644,307 @@ mod serve_tests {
         server.stop();
     }
 
+    /// Standalone HTML, Gopher, Gemini (TLS + TOFU SHA-256), and Telnet
+    /// listeners bind ephemeral ports before `.iroh-serve.lock` is published,
+    /// serve real apps over loopback, shut down cleanly on SIGINT, and enforce
+    /// the `#13929 Q4` non-loopback plaintext Telnet gate before binding.
+    #[test]
+    fn test_serve_protocol_listeners_lifecycle_and_q4_gate() {
+        use rustls::client::danger::{
+            HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
+        };
+        use rustls::crypto::WebPkiSupportedAlgorithms;
+        use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+        use rustls::{DigitallySignedStruct, Error as RustlsError, SignatureScheme};
+        use sha2::{Digest, Sha256};
+        use std::fmt::Write as _;
+
+        #[derive(Debug)]
+        struct CaptureLeafSha256 {
+            algs: WebPkiSupportedAlgorithms,
+            sha256: Arc<Mutex<Option<String>>>,
+        }
+
+        impl ServerCertVerifier for CaptureLeafSha256 {
+            fn verify_server_cert(
+                &self,
+                end_entity: &CertificateDer<'_>,
+                _intermediates: &[CertificateDer<'_>],
+                _server_name: &ServerName<'_>,
+                _ocsp_response: &[u8],
+                _now: UnixTime,
+            ) -> Result<ServerCertVerified, RustlsError> {
+                let mut hex = String::with_capacity(64);
+                for byte in Sha256::digest(end_entity.as_ref()) {
+                    let _ = write!(hex, "{byte:02x}");
+                }
+                *self.sha256.lock().unwrap() = Some(hex);
+                Ok(ServerCertVerified::assertion())
+            }
+
+            fn verify_tls12_signature(
+                &self,
+                message: &[u8],
+                cert: &CertificateDer<'_>,
+                dss: &DigitallySignedStruct,
+            ) -> Result<HandshakeSignatureValid, RustlsError> {
+                rustls::crypto::verify_tls12_signature(message, cert, dss, &self.algs)
+            }
+
+            fn verify_tls13_signature(
+                &self,
+                message: &[u8],
+                cert: &CertificateDer<'_>,
+                dss: &DigitallySignedStruct,
+            ) -> Result<HandshakeSignatureValid, RustlsError> {
+                rustls::crypto::verify_tls13_signature(message, cert, dss, &self.algs)
+            }
+
+            fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+                self.algs.supported_schemes()
+            }
+        }
+
+        let tmp = TempDir::new().unwrap();
+        let apps_path = apps_dir();
+        let apps_str = apps_path.to_str().unwrap();
+        let mut server = ServerHandle::spawn_with_args(
+            tmp.path(),
+            &[
+                "--apps-dir",
+                apps_str,
+                "--html-port",
+                "0",
+                "--gopher-port",
+                "0",
+                "--gemini-port",
+                "0",
+                "--telnet-port",
+                "0",
+                "--telnet-line-mode",
+                "--telnet-app",
+                "tic-tac-toe",
+            ],
+        );
+        server.wait_ready();
+
+        let lock_content = fs::read_to_string(server.lock_file_path()).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&lock_content).unwrap();
+        let html_addr: std::net::SocketAddr = json["html_addr"]
+            .as_str()
+            .expect("html_addr in lock")
+            .parse()
+            .unwrap();
+        let gopher_addr: std::net::SocketAddr = json["gopher_addr"]
+            .as_str()
+            .expect("gopher_addr in lock")
+            .parse()
+            .unwrap();
+        let gemini_addr: std::net::SocketAddr = json["gemini_addr"]
+            .as_str()
+            .expect("gemini_addr in lock")
+            .parse()
+            .unwrap();
+        let gemini_fp = json["gemini_fingerprint"]
+            .as_str()
+            .expect("gemini_fingerprint in lock")
+            .to_owned();
+        let telnet_addr: std::net::SocketAddr = json["telnet_addr"]
+            .as_str()
+            .expect("telnet_addr in lock")
+            .parse()
+            .unwrap();
+        assert_ne!(html_addr.port(), 0);
+        assert_ne!(gopher_addr.port(), 0);
+        assert_ne!(gemini_addr.port(), 0);
+        assert_eq!(gemini_fp.len(), 64);
+        assert_ne!(telnet_addr.port(), 0);
+
+        // 1. HTML probe
+        {
+            let mut stream =
+                StdTcpStream::connect_timeout(&html_addr, Duration::from_secs(5)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            stream
+                .write_all(
+                    b"GET /native/tic-tac-toe HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            let mut body = String::new();
+            stream.read_to_string(&mut body).unwrap();
+            assert!(body.starts_with("HTTP/1.1 200 OK\r\n"), "got: {body}");
+            assert!(!body.contains("<script"));
+            assert!(!body.contains("WebAssembly"));
+            #[cfg(feature = "sandbox")]
+            assert!(body.contains("---------  plays=0 next=X"), "got: {body}");
+        }
+
+        // 2. Gopher probe (root menu + /doc/1 dot-stuffing)
+        {
+            let mut stream =
+                StdTcpStream::connect_timeout(&gopher_addr, Duration::from_secs(5)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            stream.write_all(b"\r\n").unwrap();
+            let mut root = String::new();
+            stream.read_to_string(&mut root).unwrap();
+            assert!(root.ends_with("\r\n.\r\n"));
+            assert!(!root.contains('\x1b'));
+            assert!(root.contains("1tic-tac-toe\t/apps/tic-tac-toe\t"));
+
+            let mut doc_stream =
+                StdTcpStream::connect_timeout(&gopher_addr, Duration::from_secs(5)).unwrap();
+            doc_stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            doc_stream.write_all(b"/doc/1\r\n").unwrap();
+            let mut doc = String::new();
+            doc_stream.read_to_string(&mut doc).unwrap();
+            assert!(doc.contains("\r\n..leading-dot\r\n"));
+            assert!(doc.ends_with("\r\n.\r\n"));
+        }
+
+        // 3. Gemini live TLS + SHA-256 TOFU fingerprint probe
+        {
+            let provider = rustls::crypto::ring::default_provider();
+            let algs = provider.signature_verification_algorithms;
+            let _ = provider.install_default();
+            let captured = Arc::new(Mutex::new(None));
+            let verifier = Arc::new(CaptureLeafSha256 {
+                algs,
+                sha256: Arc::clone(&captured),
+            });
+            let config = rustls::ClientConfig::builder()
+                .dangerous()
+                .with_custom_certificate_verifier(verifier)
+                .with_no_client_auth();
+            let sni = ServerName::try_from("localhost".to_owned()).unwrap();
+            let conn = rustls::ClientConnection::new(Arc::new(config), sni).unwrap();
+            let tcp =
+                StdTcpStream::connect_timeout(&gemini_addr, Duration::from_secs(5)).unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut tls = rustls::StreamOwned::new(conn, tcp);
+            let req = format!("gemini://{gemini_addr}/\r\n");
+            tls.write_all(req.as_bytes()).unwrap();
+            tls.flush().unwrap();
+            let mut gem_bytes = Vec::new();
+            if let Err(err) = tls.read_to_end(&mut gem_bytes) {
+                assert!(
+                    err.kind() == std::io::ErrorKind::UnexpectedEof && !gem_bytes.is_empty(),
+                    "unexpected TLS read error: {err}"
+                );
+            }
+            let leaf_sha = captured.lock().unwrap().clone().expect("captured leaf sha256");
+            assert_eq!(leaf_sha, gemini_fp);
+            let gem_text = String::from_utf8(gem_bytes).unwrap();
+            assert!(gem_text.starts_with("20 text/gemini\r\n"), "got: {gem_text}");
+            assert!(gem_text.contains("# id Gemini Platform"));
+            assert!(gem_text.contains("=> /apps/tic-tac-toe tic-tac-toe"));
+        }
+
+        // 4. Telnet probe (RFC 1073 NAWS 80x24 + RFC 1091 TTYPE SEND/IS + live input + zero ESC)
+        {
+            const IAC: u8 = 255;
+            const WILL: u8 = 251;
+            const SB: u8 = 250;
+            const SE: u8 = 240;
+            const OPT_TTYPE: u8 = 24;
+            const OPT_NAWS: u8 = 31;
+            const TTYPE_IS: u8 = 0;
+            const TTYPE_SEND: u8 = 1;
+
+            let mut stream =
+                StdTcpStream::connect_timeout(&telnet_addr, Duration::from_secs(5)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+
+            let read_until = |s: &mut StdTcpStream, acc: &mut Vec<u8>, needle: &[u8]| {
+                let mut buf = [0u8; 1024];
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while !acc.windows(needle.len()).any(|w| w == needle) {
+                    assert!(
+                        Instant::now() < deadline,
+                        "timed out waiting for {needle:?}, got {:?}",
+                        String::from_utf8_lossy(acc)
+                    );
+                    let n = s.read(&mut buf).unwrap();
+                    assert!(n > 0, "EOF before {needle:?}");
+                    acc.extend_from_slice(&buf[..n]);
+                }
+            };
+
+            let mut acc = Vec::new();
+            read_until(&mut stream, &mut acc, b"WELCOME ID-TELNET\r\n");
+
+            stream
+                .write_all(&[
+                    IAC, WILL, OPT_NAWS, IAC, SB, OPT_NAWS, 0, 80, 0, 24, IAC, SE, IAC, WILL,
+                    OPT_TTYPE,
+                ])
+                .unwrap();
+            read_until(
+                &mut stream,
+                &mut acc,
+                &[IAC, SB, OPT_TTYPE, TTYPE_SEND, IAC, SE],
+            );
+            read_until(&mut stream, &mut acc, b"NAWS=80x24\r\n");
+
+            let mut ttype = vec![IAC, SB, OPT_TTYPE, TTYPE_IS];
+            ttype.extend_from_slice(b"xterm-256color");
+            ttype.extend_from_slice(&[IAC, SE]);
+            stream.write_all(&ttype).unwrap();
+            read_until(&mut stream, &mut acc, b"TTYPE=xterm-256color\r\n");
+
+            stream.write_all(b"0\r\n/quit\r\n").unwrap();
+            read_until(&mut stream, &mut acc, b"ECHO:0\r\n");
+            #[cfg(feature = "sandbox")]
+            read_until(&mut stream, &mut acc, b"X--------  plays=1 next=O\r\n");
+            assert!(!acc.contains(&0x1b), "line_mode must emit zero ESC bytes");
+        }
+
+        // Clean SIGINT shutdown removes .iroh-serve.lock
+        let lock_path = server.lock_file_path();
+        server.stop();
+        assert!(
+            !lock_path.exists(),
+            "lock file should be removed after SIGINT shutdown"
+        );
+
+        // 5. #13929 Q4 gate: non-loopback Telnet bind fails fast without creating a lock file
+        let q4_tmp = TempDir::new().unwrap();
+        let output = run_cmd(
+            &[
+                "serve",
+                "--ephemeral",
+                "--no-relay",
+                "--no-gossip",
+                "--no-mdns",
+                "--telnet-port",
+                "0",
+                "--telnet-bind",
+                "203.0.113.10",
+            ],
+            q4_tmp.path(),
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "non-loopback plaintext telnet must fail under #13929 Q4: {stderr}"
+        );
+        assert!(
+            stderr.contains("#13929 Q4 plaintext gate"),
+            "stderr must mention #13929 Q4 plaintext gate, got: {stderr}"
+        );
+        assert!(
+            !q4_tmp.path().join(SERVE_LOCK).exists(),
+            "failed Q4 gate startup must not leave a lock file"
+        );
+    }
+
     /// A later bind failure aborts startup before any listener is served or
     /// the serve lock advertises a partial topology.
     #[test]

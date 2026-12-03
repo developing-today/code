@@ -44,6 +44,9 @@ type toolCeilingDenied struct {
 }
 
 func (e toolCeilingDenied) Error() string {
+	if e.tool == "" {
+		return fmt.Sprintf("capability ceiling %q cannot be resolved: %s", e.ceiling, e.reason)
+	}
 	return fmt.Sprintf("tool %q refused by capability ceiling %q: %s", e.tool, e.ceiling, e.reason)
 }
 
@@ -52,17 +55,36 @@ type configuredToolCeiling struct {
 	Tools []string `json:"tools"`
 }
 
-// authorizeToolCall applies the authenticated key's configured upstream
-// tool allowlist. Anonymous callers retain the pre-ceiling behavior; keyed
-// callers fail closed when their ceiling or its policy cannot be resolved.
-func (r *Registry) authorizeToolCall(ctx context.Context, namespace, tool string) error {
-	identity, keyed := KeyIdentityFrom(ctx)
-	if !keyed {
-		return nil
-	}
+// allowsTool reports whether the ceiling's allowlist permits the exact
+// namespace:tool pair. The bare "*" entry permits every upstream tool.
+func (c configuredToolCeiling) allowsTool(namespace, tool string) bool {
 	toolRef := namespace + ":" + tool
-	deny := func(reason string) error {
-		return toolCeilingDenied{ceiling: identity.Ceiling, tool: toolRef, reason: reason}
+	for _, candidate := range c.Tools {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "*" || candidate == toolRef {
+			return true
+		}
+	}
+	return false
+}
+
+// allowsAll reports whether the ceiling permits every upstream tool.
+func (c configuredToolCeiling) allowsAll() bool {
+	for _, candidate := range c.Tools {
+		if strings.TrimSpace(candidate) == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveCeiling resolves an authenticated identity's named ceiling from
+// the configured tool policy. Every failure is a toolCeilingDenied with
+// no tool named: the policy, not a particular call, is what failed, and
+// keyed callers fail closed on it exactly as tool calls do.
+func (r *Registry) resolveCeiling(identity KeyIdentity) (configuredToolCeiling, error) {
+	deny := func(reason string) (configuredToolCeiling, error) {
+		return configuredToolCeiling{}, toolCeilingDenied{ceiling: identity.Ceiling, reason: reason}
 	}
 	if r == nil || r.set == nil {
 		return deny("configured tool policy is unavailable")
@@ -82,8 +104,6 @@ func (r *Registry) authorizeToolCall(ctx context.Context, namespace, tool string
 		return deny("configured tool policy has trailing data")
 	}
 
-	found := false
-	allowed := false
 	seen := make(map[string]struct{}, len(ceilings))
 	for _, ceiling := range ceilings {
 		name := strings.TrimSpace(ceiling.Name)
@@ -97,22 +117,50 @@ func (r *Registry) authorizeToolCall(ctx context.Context, namespace, tool string
 		if name != identity.Ceiling {
 			continue
 		}
-		found = true
 		for _, candidate := range ceiling.Tools {
-			candidate = strings.TrimSpace(candidate)
-			if candidate == "" {
+			if strings.TrimSpace(candidate) == "" {
 				return deny("configured tool policy contains an empty tool name")
 			}
-			if candidate == "*" || candidate == toolRef {
-				allowed = true
-			}
 		}
+		return ceiling, nil
 	}
-	if !found {
-		return deny("the key references an unknown ceiling")
+	return deny("the key references an unknown ceiling")
+}
+
+// ceilingFor resolves the request context's ceiling, when the caller
+// authenticated with a key. keyed is false for anonymous callers, who
+// keep the pre-ceiling listing and call behavior.
+func (r *Registry) ceilingFor(ctx context.Context) (ceiling configuredToolCeiling, keyed bool, err error) {
+	identity, keyed := KeyIdentityFrom(ctx)
+	if !keyed {
+		return configuredToolCeiling{}, false, nil
 	}
-	if !allowed {
-		return deny("the tool is not in the configured allowlist")
+	ceiling, err = r.resolveCeiling(identity)
+	if err != nil {
+		return configuredToolCeiling{}, true, err
+	}
+	return ceiling, true, nil
+}
+
+// authorizeToolCall applies the authenticated key's configured upstream
+// tool allowlist. Anonymous callers retain the pre-ceiling behavior; keyed
+// callers fail closed when their ceiling or its policy cannot be resolved.
+func (r *Registry) authorizeToolCall(ctx context.Context, namespace, tool string) error {
+	identity, keyed := KeyIdentityFrom(ctx)
+	if !keyed {
+		return nil
+	}
+	ceiling, err := r.resolveCeiling(identity)
+	if err != nil {
+		if denied, ok := err.(toolCeilingDenied); ok {
+			denied.tool = namespace + ":" + tool
+			return denied
+		}
+		return err
+	}
+	if !ceiling.allowsTool(namespace, tool) {
+		return toolCeilingDenied{ceiling: identity.Ceiling, tool: namespace + ":" + tool,
+			reason: "the tool is not in the configured allowlist"}
 	}
 	return nil
 }
@@ -962,16 +1010,19 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.route(mux, "POST /v1/elicit/{id}/{action}", s.handleElicitAnswer)
 	s.route(mux, "POST /v1/log", s.handleLogRecord)
 	s.route(mux, "GET /v1/resource-templates", func(w http.ResponseWriter, r *http.Request) {
+		s.warmIfCold(r.Context())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"resourceTemplates": s.reg.ResourceTemplates(splitCSV(r.URL.Query().Get("ns"))),
 		})
 	})
 	s.route(mux, "GET /v1/prompts", func(w http.ResponseWriter, r *http.Request) {
+		s.warmIfCold(r.Context())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"prompts": s.reg.Prompts(splitCSV(r.URL.Query().Get("ns"))),
 		})
 	})
 	s.route(mux, "GET /v1/resources", func(w http.ResponseWriter, r *http.Request) {
+		s.warmIfCold(r.Context())
 		writeJSON(w, http.StatusOK, map[string]any{
 			"resources": s.reg.Resources(splitCSV(r.URL.Query().Get("ns"))),
 		})
@@ -1007,6 +1058,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.route(mux, "POST /v1/calls/{run}", s.handleCallHistoryBegin)
 	s.route(mux, "GET /v1/calls/{run}", s.handleCallHistorySnapshot)
 	s.route(mux, "POST /v1/batch", s.handleBatch)
+	s.route(mux, "POST /v1/generate", s.handleGenerate)
 	s.route(mux, "POST /v1/resource", s.handleResource)
 	s.route(mux, "POST /v1/session/release", s.handleRelease)
 	s.route(mux, "POST /v1/session/kill", s.handleKill)
@@ -1109,15 +1161,32 @@ func profileOf(r *http.Request) config.Profile {
 }
 
 func (s *Server) handleNamespaces(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, s.reg.Namespaces(profileOf(r)))
+	// Enumeration route: same cold-cache hazard as handleTypes.
+	s.warmIfCold(r.Context())
+	infos, err := s.reg.NamespacesFor(r.Context(), profileOf(r))
+	if err != nil {
+		writeErr(w, failureStatus(err), err)
+		return
+	}
+	writeJSON(w, 200, infos)
 }
 
 func (s *Server) handleTools(w http.ResponseWriter, r *http.Request) {
+	// Same cold-enumeration hazard as handleTypes: warm first.
+	s.warmIfCold(r.Context())
 	ns := splitCSV(r.URL.Query().Get("ns"))
-	writeJSON(w, 200, s.reg.Tools(ns))
+	tools, err := s.reg.ToolsFor(r.Context(), ns)
+	if err != nil {
+		writeErr(w, failureStatus(err), err)
+		return
+	}
+	writeJSON(w, 200, tools)
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	// Search reads the cached catalogue; on a cold cache it would answer
+	// "no matching tools" as if authoritative (#15689).
+	s.warmIfCold(r.Context())
 	limit, ok := parseOptionalIntQuery(w, r.URL.Query(), "limit")
 	if !ok {
 		return
@@ -1140,14 +1209,26 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	tag := r.URL.Query().Get("tag")
 	explain := r.URL.Query().Get("explain") == "true" || r.URL.Query().Get("explain") == "1"
+	var results []ToolInfo
 	if tag != "" || explain {
-		writeJSON(w, 200, s.reg.SearchSemanticOpts(r.URL.Query().Get("q"), limit, semantic, tag, explain))
+		results = s.reg.SearchSemanticOpts(r.URL.Query().Get("q"), limit, semantic, tag, explain)
+	} else {
+		results = s.reg.SearchSemantic(r.URL.Query().Get("q"), limit, semantic)
+	}
+	results, err := s.reg.filterToolsForCeiling(r.Context(), results)
+	if err != nil {
+		writeErr(w, failureStatus(err), err)
 		return
 	}
-	writeJSON(w, 200, s.reg.SearchSemantic(r.URL.Query().Get("q"), limit, semantic))
+	writeJSON(w, 200, results)
 }
 
 func (s *Server) handleTypes(w http.ResponseWriter, r *http.Request) {
+	// Enumeration, not a call: a cold cache would publish an empty
+	// catalogue as authoritative (discover/tools-list/catalog cluster,
+	// #15689). The CLI's run/exec path no longer waits for schemas
+	// (background refresh), so this route waits when nothing is cached yet.
+	s.warmIfCold(r.Context())
 	nss, err := s.reg.CodegenNamespaces(splitCSV(r.URL.Query().Get("ns")), profileOf(r))
 	if err != nil {
 		writeErr(w, 400, err)
@@ -1162,6 +1243,8 @@ func (s *Server) handleTypes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
+	// Same cold-enumeration hazard as handleTypes below: warm first.
+	s.warmIfCold(r.Context())
 	nss, err := s.reg.CodegenNamespaces(splitCSV(r.URL.Query().Get("ns")), profileOf(r))
 	if err != nil {
 		writeErr(w, 400, err)
@@ -1194,6 +1277,10 @@ func (s *Server) handleClient(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Local mcpx run/exec fetch the generated client here and enumerate it
+	// on the script's first lines, so a cold cache must be read now rather
+	// than in the background (TestExamples/discover, #15689).
+	s.warmIfCold(r.Context())
 	nss, err := s.reg.CodegenNamespaces(splitCSV(r.URL.Query().Get("ns")), profileOf(r))
 	if err != nil {
 		writeErr(w, 400, err)
@@ -1216,6 +1303,8 @@ func (s *Server) handleGlobals(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Generated-client route: same cold-cache hazard as handleClient.
+	s.warmIfCold(r.Context())
 	nss, err := s.reg.CodegenNamespaces(splitCSV(r.URL.Query().Get("ns")), profileOf(r))
 	if err != nil {
 		writeErr(w, 400, err)

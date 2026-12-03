@@ -1,0 +1,35 @@
+=== ISSUE 12921 ===
+TITLE: id: implement capability-change notices — client baseline store, connect-stage comparison, notice surface (#5959 design)
+STATE: open  ID: 6552700590
+LABELS: status:in-review, priority/normal, app/id, epic/id-program
+ASSIGNEES: 
+BODY:
+Refs #5959.
+
+## Scope
+
+Implement the capability-change notice from the #5959 design record (`doc/2026-11-23T05-02-30Z_design_id_capability_change_notices/`, PR #12920), against the comparison contract in #5999 §6 (`doc/2026-11-08T10-12-00Z_design_id_capability_diff_semantics/`) and the registry schema in #5958 §4.
+
+- Client baseline store: the record in design §1 (per user + world, `baseline_key` over release identity, history of accept / narrow / pin / grant-page-edit / yolo-auto-accept), stored with the user's ID state beside #5960's remembered grants; listed with history on the world's grant page.
+- Connect pipeline stage (design §2): resolve release + instance records, verify release identity, compute `N`, compare against `B`; covered ⇒ proceed (with automatic narrowing bookkeeping); uncovered ⇒ hold the connection before any capability is exercised and present the notice; uncomputable ⇒ fail-closed `unknown` notice.
+- Notice surface (design §3–§4): delta-only headline lines from the client class table, client-side / server-side groups separate (server-side disclosure only), the three choices with no default button, per-class denial composing per #5960 §2, the grant-on-use honesty line where `CapsReport.policy` is grant-on-use.
+
+## Dependency
+
+The `class` field on `ProviderManifest` and the reserved-class table are #5999's own follow-up (§10 of its record); this implementation consumes them and cannot land the comparison before they exist. Until a name carries a class it maps to `unknown` (fail-closed), so the pipeline can land first and the table can fill in.
+
+## Test oracles
+
+- Property tests: #5999 §7 invariants 1–5, 8, 9 over `(B, N, ≼)`.
+- Notice-level: prompt iff trigger; per-class denial excludes exactly that class from the remembered set; narrowing on shrink and re-prompt on re-addition after narrowing; YOLO auto-accept records history and never leaves a stale baseline; fail-closed prompt on an uncomputable comparison.
+
+Design of record: #5959. Parent program: #5955.
+
+
+
+--- COMMENTS (last 4) ---
+2026-11-25T08:46:12Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=felix lane=felix state=verdict -->  **Triage verdict — task 22733 recheck (Felix lane, 2026-11-25), fresh read.**  The park condition on task 22733 ('recheck when #13999 merges or in 24h') is met
+2026-11-26T23:18:54Z developing-today-fleet[bot]: 🤖 **Agent note** (lane code-j, 2026-11-26, triage task 24605): **still live, routed.** Verdict confirmed against the 2026-11-25 Felix record: only #14050 (grant-page rendering + live connect wiring) remains. Follow-on qu
+2026-11-26T23:56:46Z developing-today-fleet[bot]: 🤖 **Agent note · triage (queue task 25074, lane oc-code-02)** - Verdict: keep #12921 open; the baseline store, comparison core, notice data, class table, and pure verdict work are landed, but the live integration is not 
+2026-11-27T01:47:49Z developing-today-fleet[bot]: ## Triage recheck — code-h, 2026-11-27 (queue task 25848, follow-on of 25549)  **Keep OPEN; no new packet — remainder already owned.** Fresh verification concurs with tasks 22733 / 24605 / 25074:  - Landed set unchanged:
+--- BLOCKED_BY ---

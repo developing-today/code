@@ -11,9 +11,10 @@
 //! - `callback` consumes the state handle (single-use), exchanges
 //!   the upstream code, verifies the upstream identity (OIDC: the
 //!   ID token's signature against the upstream JWKS plus iss/aud/
-//!   exp/nonce; GitHub: the numeric user id), then enforces the
-//!   deny-by-default allowlist in the provider — before any link or
-//!   code exists.
+//!   exp/nonce; GitHub: the numeric user id), then resolves the
+//!   identity: a store row's status decides for known identities
+//!   (#16749), and the deny-by-default allowlist gates identities
+//!   the store has never seen — before any link or code exists.
 //! - Linking (#13415) and enrollment (#15249): an allowlisted
 //!   identity the store has never seen enrolls by this login into
 //!   a fresh account of its own holding only `read-only` (design
@@ -28,9 +29,7 @@
 //!   relying party. Every outcome — redirect, denial, link — is
 //!   audited; a failed audit write fails the attempt closed.
 
-use crate::flow::{
-    AuthorizeParams, FlowState, denied, err_json, issue_code, validate_authorize_request,
-};
+use crate::flow::{AuthorizeParams, FlowState, denied, err_json, validate_authorize_request};
 use crate::registry::{now_unix, random_b64url, url_encode};
 use crate::upstream::{
     DoorRuntime, exchange_upstream_code, fetch_github_user, fetch_github_verified_email,
@@ -59,6 +58,9 @@ pub struct PendingDoor {
     pub door: String,
     pub upstream_nonce: Option<String>,
     pub pkce_verifier: Option<String>,
+    /// A parked first factor this door login is the second step of
+    /// (#13974), carried from the start link.
+    pub factor_pending: Option<String>,
     pub expires_at: i64,
 }
 
@@ -149,6 +151,7 @@ pub async fn door_start(
         door: name.clone(),
         upstream_nonce: upstream_nonce.clone(),
         pkce_verifier: pkce_verifier.clone(),
+        factor_pending: p.factor_pending.clone(),
         expires_at: now_unix() + PENDING_TTL_SECS,
     };
     match flow.pending_doors.lock() {
@@ -442,11 +445,19 @@ pub async fn door_callback(
     };
     let identity_key = format!("{}:{}", door.identity_provider(), subject);
 
+    // Store-first for known identities (#16749): the link state is
+    // read once, up front. When the store already has a row for this
+    // identity, its status alone decides the outcome in the match
+    // below — in particular an operator-approved email-match claim
+    // logs in even though approval never touched the config
+    // allowlist. The email-match claim path and the allowlist gate
+    // below apply only to identities the store has never seen.
+    let link_status = flow.identities.status(&name, &subject);
+
     // A verified email can propose a link to one uniquely matching
     // account, but never grants access. This narrow path is checked
-    // only for identities the store has never seen; active, pending,
-    // and unlinked rows continue through the existing allowlist/state gates.
-    if matches!(flow.identities.status(&name, &subject), Ok(None)) {
+    // only for identities the store has never seen.
+    if matches!(link_status, Ok(None)) {
         if let Some(email) = verified_email.as_deref() {
             let matched_account = match flow.identities.account_id_for_email(email) {
                 Ok(account) => account,
@@ -482,32 +493,36 @@ pub async fn door_callback(
                 );
             }
         }
-    }
 
-    // Deny-by-default gate, enforced in the provider, before any
-    // direct link or code exists. Email-match above creates pending only.
-    if !flow.registry.is_allowlisted(&identity_key) {
-        return denied(
-            flow,
-            &endpoint(&name),
-            "not_allowlisted",
-            &client_id,
-            &identity_key,
-            StatusCode::FORBIDDEN,
-            "access_denied",
-            "identity is not on the allowlist",
-        );
+        // Deny-by-default gate for never-seen identities, enforced
+        // in the provider, before any direct link or code exists.
+        // Email-match above creates pending only; a never-seen
+        // identity with no email match must be allowlisted to
+        // enroll below.
+        if !flow.registry.is_allowlisted(&identity_key) {
+            return denied(
+                flow,
+                &endpoint(&name),
+                "not_allowlisted",
+                &client_id,
+                &identity_key,
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "identity is not on the allowlist",
+            );
+        }
     }
 
     // Link state (#13415/#13972): active proceeds on the account
     // its row names; pending is denied without issuing a code;
     // unlinked is denied (an operator's unlink is never silently
-    // undone); never-seen ENROLLS by this login into a fresh
-    // account of its own holding only `read-only` (#15249, design
-    // #9086 §4.4) — never into the config account, whose declared
-    // identities were seeded at startup — with the event in the
-    // identity history and the audit record.
-    let account_id = match flow.identities.status(&name, &subject) {
+    // undone); never-seen (and allowlisted, per the gate above)
+    // ENROLLS by this login into a fresh account of its own holding
+    // only `read-only` (#15249, design #9086 §4.4) — never into the
+    // config account, whose declared identities were seeded at
+    // startup — with the event in the identity history and the
+    // audit record.
+    let account_id = match link_status {
         Ok(Some(ref s)) if s == "active" => match flow.identities.account_id_for(&name, &subject) {
             Ok(Some(id)) => id,
             _ => {
@@ -579,26 +594,26 @@ pub async fn door_callback(
         }
     };
 
-    // Success: mint one of our own codes, bound to the relying
-    // party's original request and to the resolved account, and
-    // hand the user back.
-    let code = match issue_code(
+    // Door login verified: the factor goes through the two-factor
+    // gate (#13974), which mints our code — bound to the relying
+    // party's original request and the resolved account — and the
+    // account session once the account's policy is satisfied.
+    crate::factors::complete_sign_in(
         flow,
-        &pending.client_id,
-        &pending.redirect_uri,
-        &pending.code_challenge,
-        &account_id,
-        &identity_key,
-        pending.nonce.as_deref(),
-        &pending.scope,
-        &endpoint(&name),
-    ) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-    let mut location = format!("{}?code={code}", pending.redirect_uri);
-    if let Some(state) = &pending.rp_state {
-        location.push_str(&format!("&state={state}"));
-    }
-    (StatusCode::FOUND, [(header::LOCATION, location)]).into_response()
+        crate::factors::SignIn {
+            continuation: crate::factors::Continuation {
+                client_id: pending.client_id.clone(),
+                redirect_uri: pending.redirect_uri.clone(),
+                code_challenge: pending.code_challenge.clone(),
+                nonce: pending.nonce.clone(),
+                scope: pending.scope.clone(),
+                rp_state: pending.rp_state.clone(),
+            },
+            account_id: &account_id,
+            factor: crate::factors::Factor::provider(&name, &subject),
+            identity_key: &identity_key,
+            audit_endpoint: &endpoint(&name),
+            factor_pending: pending.factor_pending.as_deref(),
+        },
+    )
 }

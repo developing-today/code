@@ -38,10 +38,14 @@ export interface Env extends OAuthEnv {
   ACCESS_CLIENT_ID: string;
   ACCESS_CLIENT_SECRET: string;
   // Bearer for the owner's machine clients (mcpx, curl): a Worker
-  // secret staged by the publish workflow from the GitHub environment
+  // secret staged by the automatic release workflow from the environment
   // secret of the same name; canonical value in fleet secrets as
   // desktop-commander.machine-bearer.
   MACHINE_BEARER: string;
+  // The commit this deployment was built from, stamped per deploy as
+  // a plain-text var (#15793 criterion 1); absent/blank when the deploy
+  // was unstamped, in which case /version answers "unknown".
+  VERSION?: string;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -49,6 +53,15 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { "content-type": "application/json" },
   });
+}
+
+/** The #15793 criterion-1 answer: the deployed commit from the
+ * VERSION var (stamped per deploy), or "unknown" unstamped — the
+ * `version`-field shape the edge probe reads (commitOf in
+ * pm-stack/console/edge/src/worker-checks.ts). */
+export function versionAnswer(env: Env): { ok: true; service: string; version: string } {
+  const version = typeof env.VERSION === "string" ? env.VERSION.trim() : "";
+  return { ok: true, service: "desktop-commander", version: version || "unknown" };
 }
 
 async function isAuthorizedMcpCaller(request: Request, env: Env): Promise<boolean> {
@@ -65,6 +78,13 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    // #15793 criterion 1: unauthenticated, ahead of every other
+    // route — it reads no state and no secret.
+    if (path === "/version") {
+      if (request.method !== "GET") return json({ error: "method not allowed" }, 405);
+      return json(versionAnswer(env));
+    }
 
     if (path === "/healthz") {
       return json({ ok: true, service: "desktop-commander" });

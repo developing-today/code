@@ -6,7 +6,10 @@
 use std::{net::SocketAddr, time::Duration};
 
 use anyhow::{Context, Result, bail};
-use id_worlds::{shell_contract::ShellContract, world_net::WorldClient};
+use id_worlds::{
+    shell_contract::{Phase, ShellContract},
+    world_net::WorldClient,
+};
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
 use serde::Serialize;
@@ -14,6 +17,70 @@ use serde_json::{Value, json};
 
 /// Maximum time the initial join waits for a complete host view.
 pub const INITIAL_VIEW_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Click threshold in milliseconds for a relayed tap: a stationary
+/// release held for less than this is classified a click. This is the
+/// `GestureTranslator` click threshold from the input event model
+/// design (Decision 2, `world_session::gesture::CLICK_THRESHOLD_MS`),
+/// mirrored here because the translator itself is crate-private to
+/// `id-worlds`; the wire frames below are exactly the frames it emits
+/// for a tap (a `press` frame, then a `release` frame whose
+/// `is_click` classification the app derives the click from).
+pub const TAP_CLICK_THRESHOLD_MS: u64 = 250;
+
+/// Build the accepted `pointer` frames one Android tap produces
+/// (#1831 slice S3c): a primary-pointer `press` at the tapped surface
+/// cell, then a `release` at the same cell carrying the measured
+/// hold time, the primary button, and the click classification
+/// (`held_duration_ms < TAP_CLICK_THRESHOLD_MS`, matching the
+/// `GestureTranslator` tap mapping — a tap never moves, so the
+/// translator's not-moved condition always holds).
+///
+/// Coordinates are surface cells, never device pixels: the shell
+/// maps pixels to cells at its edge, per the design. The frames are
+/// validated against the embedded shell contract by
+/// [`RemoteWorldSession::send_tap`] before they reach the wire; the
+/// shell contract is the oracle for their shape.
+pub fn tap_pointer_frames(x: u16, y: u16, held_duration_ms: u64) -> Vec<Value> {
+    vec![
+        json!({
+            "type": "pointer",
+            "event": "press",
+            "environment": "android",
+            "pointer_id": 0,
+            "x": x,
+            "y": y,
+        }),
+        json!({
+            "type": "pointer",
+            "event": "release",
+            "environment": "android",
+            "pointer_id": 0,
+            "x": x,
+            "y": y,
+            "button": "primary",
+            "held_duration_ms": held_duration_ms,
+            "is_click": held_duration_ms < TAP_CLICK_THRESHOLD_MS,
+        }),
+    ]
+}
+
+/// Validate one client frame against the embedded shell contract
+/// in the joined phase (the only phase a joined session sends in),
+/// returning its contract frame kind. The shell contract is the
+/// oracle: a frame it rejects is never sent.
+///
+/// # Errors
+///
+/// Returns an error naming the contract violation for a malformed
+/// or unaccepted frame.
+pub fn check_client_frame(frame: &Value) -> Result<String> {
+    let contract = ShellContract::embedded().map_err(anyhow::Error::msg)?;
+    contract
+        .check_client_frame(frame, Phase::Joined)
+        .map(str::to_owned)
+        .map_err(anyhow::Error::msg)
+}
 
 /// Bind a client endpoint with Iroh's standard relay and address lookup.
 ///
@@ -38,10 +105,24 @@ pub struct RemoteView {
     pub surface: Option<Value>,
 }
 
+/// The value a recorded join frame carries in place of the real join
+/// capability (#18570): a capability is a secret, so a recording made
+/// for the shell conformance suite redacts it. The frame's shape —
+/// the only thing the suite checks — is the one `join_world_session`
+/// actually sent.
+pub const RECORDED_CAPABILITY_PLACEHOLDER: &str = "recorded-capability";
+
 /// A connected `/id-world/1` client stream that can read subsequent views.
+///
+/// Every frame the session sends or receives is recorded in shell
+/// suite transcript shape (`{"from": "client"|"server", "frame": …}`),
+/// so a session driven through [`join_world_session`] can be replayed
+/// against the shell conformance suite (#18570). The recording is the
+/// app's actual join and view path, not a hand-written transcript.
 #[derive(Debug)]
 pub struct RemoteWorldSession {
     client: WorldClient,
+    recorded: Vec<Value>,
 }
 
 impl RemoteWorldSession {
@@ -49,6 +130,78 @@ impl RemoteWorldSession {
     ///
     /// Non-view session frames are consumed while waiting. Connection closure
     /// and host refusals are explicit errors.
+    /// Send one accepted `pointer` frame through this session.
+    ///
+    /// The frame is validated against the embedded shell contract
+    /// first and refused locally when the contract rejects it, so a
+    /// malformed producer frame never reaches the host. A host that
+    /// cannot accept the event (for example an app that did not
+    /// declare pointer input in its manifest) answers with an
+    /// explicit `input_refused` frame — an input event is never
+    /// silently dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error for an unaccepted frame, or a
+    /// transport error when the stream is closed.
+    pub async fn send_pointer_frame(&mut self, frame: &Value) -> Result<()> {
+        let kind = check_client_frame(frame)?;
+        if kind != "pointer" {
+            bail!("only pointer frames are relayed here, got a {kind} frame");
+        }
+        self.client
+            .send_json(frame)
+            .await
+            .context("send pointer frame to world host")?;
+        self.record("client", frame);
+        Ok(())
+    }
+
+    /// Record one frame in suite transcript shape. A join frame's
+    /// capability is redacted to [`RECORDED_CAPABILITY_PLACEHOLDER`]:
+    /// recordings are committed artifacts and must not carry a secret.
+    fn record(&mut self, from: &str, frame: &Value) {
+        let mut frame = frame.clone();
+        if frame.get("type").and_then(Value::as_str) == Some("join") {
+            frame["capability"] = Value::String(RECORDED_CAPABILITY_PLACEHOLDER.to_owned());
+        }
+        self.recorded.push(json!({ "from": from, "frame": frame }));
+    }
+
+    /// The frames this session has sent and received so far, in order,
+    /// in shell suite transcript shape.
+    #[must_use]
+    pub fn recorded_frames(&self) -> &[Value] {
+        &self.recorded
+    }
+
+    /// The recorded session as JSONL transcript text (one
+    /// `{"from":…,"frame":…}` line per frame), the shape the shell
+    /// conformance suite reads.
+    #[must_use]
+    pub fn recorded_session_jsonl(&self) -> String {
+        let mut out = String::new();
+        for line in &self.recorded {
+            out.push_str(&line.to_string());
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Relay one Android tap at surface cell (`x`, `y`) through this
+    /// session (#1831 slice S3c): the `press` + `release` frames
+    /// from [`tap_pointer_frames`], in order.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::send_pointer_frame`].
+    pub async fn send_tap(&mut self, x: u16, y: u16, held_duration_ms: u64) -> Result<()> {
+        for frame in tap_pointer_frames(x, y, held_duration_ms) {
+            self.send_pointer_frame(&frame).await?;
+        }
+        Ok(())
+    }
+
     pub async fn next_view(&mut self) -> Result<RemoteView> {
         loop {
             let frame = self
@@ -57,6 +210,7 @@ impl RemoteWorldSession {
                 .await
                 .context("receive world-session frame")?
                 .context("world host closed before sending a view")?;
+            self.record("server", &frame);
             if let Some(view) = parse_view_frame(&frame)? {
                 return Ok(view);
             }
@@ -140,16 +294,21 @@ pub async fn join_world_session(
         .await
         .context("connect to world host")?;
     client = client.with_world(world.filter(|name| !name.trim().is_empty()));
-    client
-        .send_json(&json!({
-            "type": "join",
-            "capability": capability,
-            "after": null,
-        }))
+    let join_frame = json!({
+        "type": "join",
+        "capability": capability,
+        "after": null,
+    });
+    let mut session = RemoteWorldSession {
+        client,
+        recorded: Vec::new(),
+    };
+    session
+        .client
+        .send_json(&join_frame)
         .await
         .context("send world-session join")?;
-
-    let mut session = RemoteWorldSession { client };
+    session.record("client", &join_frame);
     let first_view = tokio::time::timeout(INITIAL_VIEW_TIMEOUT, session.next_view())
         .await
         .context("timed out waiting for the initial host view")??;
@@ -200,7 +359,10 @@ mod tests {
     use iroh::{EndpointAddr, EndpointId, TransportAddr};
     use serde_json::json;
 
-    use super::{RemoteView, parse_endpoint_addr, parse_view_frame};
+    use super::{
+        RemoteView, TAP_CLICK_THRESHOLD_MS, check_client_frame, parse_endpoint_addr,
+        parse_view_frame, tap_pointer_frames,
+    };
 
     #[test]
     fn compact_node_and_socket_address_parses_to_direct_endpoint_address() {
@@ -241,5 +403,41 @@ mod tests {
                 surface: None,
             })
         );
+    }
+
+    #[test]
+    fn tap_frames_are_accepted_pointer_frames_under_the_shell_contract() {
+        // Oracle: the embedded shell contract (the accepted input
+        // event model) — both frames of a tap must validate as
+        // `pointer` frames before the bridge may send them.
+        let frames = tap_pointer_frames(3, 2, 100);
+        assert_eq!(frames.len(), 2, "a tap is exactly press + release");
+        for frame in &frames {
+            assert_eq!(
+                check_client_frame(frame).expect("tap frame conforms to the shell contract"),
+                "pointer"
+            );
+            assert_eq!(frame["environment"], "android");
+            assert_eq!(frame["pointer_id"], 0);
+            assert_eq!(frame["x"], 3);
+            assert_eq!(frame["y"], 2);
+        }
+        assert_eq!(frames[0]["event"], "press");
+        assert_eq!(frames[1]["event"], "release");
+    }
+
+    #[test]
+    fn tap_release_classifies_click_like_the_gesture_translator() {
+        // Oracle: the GestureTranslator tap mapping (design Decision
+        // 2) — a stationary release held under the click threshold
+        // is a click; at or past it, a deliberate slow press is not.
+        let click = tap_pointer_frames(0, 0, TAP_CLICK_THRESHOLD_MS - 1);
+        assert_eq!(click[1]["is_click"], true);
+        assert_eq!(click[1]["button"], "primary");
+        assert_eq!(click[1]["held_duration_ms"], TAP_CLICK_THRESHOLD_MS - 1);
+
+        let slow_press = tap_pointer_frames(0, 0, TAP_CLICK_THRESHOLD_MS);
+        assert_eq!(slow_press[1]["is_click"], false);
+        assert_eq!(slow_press[1]["held_duration_ms"], TAP_CLICK_THRESHOLD_MS);
     }
 }

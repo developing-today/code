@@ -368,7 +368,9 @@ pub fn owner_load_coverage_json(ctx: &Ctx) -> Value {
 // `Gh` is re-exported here so `&dyn Gh` paths are unchanged.
 mod gh;
 pub use gh::Gh;
-pub(crate) use gh::{RealGh, first_token, home_dir, hosts_yml_token};
+pub(crate) use gh::{
+    RealGh, first_token, home_dir, hosts_yml_token, is_app_installation_token, pick_user_token,
+};
 
 // ---------------------------------------------------------------- registry
 
@@ -568,213 +570,14 @@ fn find_surface<'a>(registry: &'a Value, id: &str) -> Option<&'a Value> {
 
 // ------------------------------------------------------------ session store
 
-fn state_dir() -> String {
-    std::env::var("FLEET_PLACE_STATE")
-        .unwrap_or_else(|_| format!("{}/.local/state/fleet-place", home_dir()))
-}
-
-fn state_file() -> String {
-    format!("{}/sessions.json", state_dir())
-}
-
-/// Interprocess lock for the session store: a lock directory
-/// created with create_dir (atomic) next to the store file.
-/// Holders write pid+epoch into it; a lock older than 120s is
-/// stale (crashed holder) and is broken. This serializes the
-/// store's read-modify-write transactions so concurrent
-/// dispatches/status calls cannot drop each other's sessions
-/// (Codex P1 on PR #8325).
-struct StoreLock {
-    dir: String,
-}
-
-impl StoreLock {
-    fn acquire() -> R<StoreLock> {
-        let dir = format!("{}/sessions.lockdir", state_dir());
-        std::fs::create_dir_all(state_dir())
-            .map_err(|e| Die(format!("cannot create state dir: {e}")))?;
-        let deadline = std::time::Instant::now() + Duration::from_secs(15);
-        loop {
-            match std::fs::create_dir(&dir) {
-                Ok(()) => {
-                    let _ = std::fs::write(
-                        format!("{dir}/owner"),
-                        format!("{} {}", std::process::id(), now_epoch()),
-                    );
-                    return Ok(StoreLock { dir });
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let stale = std::fs::metadata(&dir)
-                        .and_then(|m| m.modified())
-                        .map(|t| t.elapsed().map(|d| d.as_secs() > 120).unwrap_or(false))
-                        .unwrap_or(false);
-                    if stale {
-                        let _ = std::fs::remove_dir_all(&dir);
-                        continue;
-                    }
-                    if std::time::Instant::now() > deadline {
-                        return die(format!(
-                            "session store is locked by another fleet-place process ({dir}); retry shortly"
-                        ));
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                Err(e) => {
-                    return die(format!("cannot lock session store {dir}: {e}"));
-                }
-            }
-        }
-    }
-}
-
-impl Drop for StoreLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn with_store_lock<T>(f: impl FnOnce() -> R<T>) -> R<T> {
-    let _guard = StoreLock::acquire()?;
-    f()
-}
-
-/// Commit one new session record (and optionally its Blacksmith
-/// ledger entry) under the store lock, merging into the CURRENT
-/// store on disk — records written by other processes since this
-/// process loaded its snapshot are preserved. The local commit is
-/// the commit: afterwards the record mirrors best-effort to the
-/// queue backend (#13146), where a failure changes nothing locally.
-fn commit_new_session(
-    rec: &Value,
-    blacksmith_entry: Option<&Value>,
-    remote: &dyn remote::SessionRemote,
-) -> R<()> {
-    let handle = rec
-        .get("handle")
-        .and_then(|h| h.as_str())
-        .unwrap_or("")
-        .to_string();
-    with_store_lock(|| {
-        let mut store = load_store();
-        if let Some(sessions) = store["sessions"].as_object_mut() {
-            sessions.insert(handle.clone(), rec.clone());
-        }
-        if let Some(entry) = blacksmith_entry {
-            if let Some(arr) = store["blacksmith_dispatches"].as_array_mut() {
-                let exists = arr
-                    .iter()
-                    .any(|d| d.get("handle").and_then(|h| h.as_str()) == Some(handle.as_str()));
-                if !exists {
-                    arr.push(entry.clone());
-                }
-            }
-        }
-        save_store(&store)
-    })?;
-    let _ = remote.put(rec);
-    Ok(())
-}
-
-fn load_store() -> Value {
-    let path = state_file();
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        if let Ok(v) = serde_json::from_str::<Value>(&text) {
-            return v;
-        }
-    }
-    json!({ "sessions": {}, "blacksmith_dispatches": [] })
-}
-
-fn save_store(store: &Value) -> R<()> {
-    let dir = state_dir();
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| Die(format!("cannot create state dir {dir}: {e}")))?;
-    let path = state_file();
-    let tmp = format!("{path}.tmp{}", std::process::id());
-    let mut text = serde_json::to_string_pretty(store).unwrap_or_default();
-    text.push('\n');
-    // Keys sorted for a stable store file, as the reference wrote it.
-    let text = sort_json_keys(&text);
-    std::fs::write(&tmp, text)
-        .and_then(|_| std::fs::rename(&tmp, &path))
-        .map_err(|e| Die(format!("cannot write session store {path}: {e}")))
-}
-
-fn sort_json_keys(text: &str) -> String {
-    fn sort(v: &Value) -> Value {
-        match v {
-            Value::Object(m) => {
-                let mut keys: Vec<&String> = m.keys().collect();
-                keys.sort();
-                let mut out = Map::new();
-                for k in keys {
-                    out.insert(k.clone(), sort(&m[k]));
-                }
-                Value::Object(out)
-            }
-            Value::Array(a) => Value::Array(a.iter().map(sort).collect()),
-            other => other.clone(),
-        }
-    }
-    match serde_json::from_str::<Value>(text) {
-        Ok(v) => serde_json::to_string_pretty(&sort(&v)).unwrap_or_else(|_| text.to_string()),
-        Err(_) => text.to_string(),
-    }
-}
-
-fn new_handle<Src: rand_source::RandSource>(rng: &Src) -> String {
-    let bytes = rng.bytes16();
-    let mut out = String::with_capacity(35);
-    out.push_str("fp_");
-    for b in bytes {
-        out.push_str(&format!("{b:02x}"));
-    }
-    out
-}
-
-/// Randomness for handles, behind a tiny seam so tests are
-/// deterministic. Production reads /dev/urandom.
-mod rand_source {
-    pub trait RandSource {
-        fn bytes16(&self) -> [u8; 16];
-    }
-    pub struct URandom;
-    impl RandSource for URandom {
-        fn bytes16(&self) -> [u8; 16] {
-            use std::io::Read;
-            let mut buf = [0u8; 16];
-            // Read exactly 16 bytes: /dev/urandom is an endless
-            // stream, so a read-to-end here would never return.
-            if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-                if f.read_exact(&mut buf).is_ok() {
-                    return buf;
-                }
-            }
-            // Fallback: time + pid mixing (never expected on Linux).
-            let seed = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0)
-                ^ (std::process::id() as u64) << 32;
-            let mut x = seed | 1;
-            for b in buf.iter_mut() {
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                *b = (x >> 32) as u8;
-            }
-            buf
-        }
-    }
-}
-
-fn submitted_by() -> String {
-    let user = std::env::var("USER").unwrap_or_else(|_| "unknown".to_string());
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "unknown".to_string());
-    format!("{user}@{host}")
-}
+mod store;
+pub(crate) use store::rand_source;
+pub use store::registry_without_surfaces;
+pub(crate) use store::state_file;
+pub(crate) use store::{
+    commit_new_session, failed_session_record, load_store, new_handle, save_store, submitted_by,
+    with_store_lock,
+};
 
 // ---------------------------------------------------------------- adapters
 
@@ -1468,6 +1271,83 @@ fn refresh_session(store: &mut Value, handle: &str, registry: &Value, gh: &dyn G
     Ok(rec)
 }
 
+/// Session states that never change again; reconciliation skips them.
+const TERMINAL_SESSION_STATES: [&str; 4] = ["succeeded", "failed", "cancelled", "expired"];
+
+/// How long a session may sit non-terminal WITHOUT a run before it
+/// is expired (#16824): placement either produces a run within
+/// minutes or the attempt never landed. The registry froze with
+/// records 4–6 days old still claiming queued/running because
+/// nothing ever reconciled them.
+const SESSION_NO_RUN_EXPIRY_SECS: i64 = 24 * 3600;
+
+/// Reconcile every non-terminal session record in the store
+/// against reality (#16824 fix-list item 3):
+/// - a record WITH a run is refreshed from the Actions run state
+///   (the same refresh `session status` performs for one handle);
+/// - a record WITHOUT a run whose placement never happened within
+///   SESSION_NO_RUN_EXPIRY_SECS is marked `expired` — except
+///   coordinator-claimed records (a `claim_handle` is present):
+///   those are the coordinator's to settle, never expired here.
+/// Returns how many records changed state. Best-effort per record:
+/// a refresh error leaves that record untouched.
+fn reconcile_sessions(store: &mut Value, registry: &Value, gh: &dyn Gh, now: i64) -> usize {
+    let handles: Vec<String> = store
+        .get("sessions")
+        .and_then(|s| s.as_object())
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    let mut changed = 0;
+    for handle in handles {
+        let (state, has_run, has_claim, created) =
+            match store.get("sessions").and_then(|s| s.get(&handle)) {
+                Some(rec) => (
+                    rec.get("state")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                    rec.get("run_id").and_then(Value::as_i64).is_some(),
+                    rec.get("claim_handle").and_then(Value::as_str).is_some(),
+                    rec.get("created_at")
+                        .and_then(Value::as_str)
+                        .and_then(parse_iso),
+                ),
+                None => continue,
+            };
+        if TERMINAL_SESSION_STATES.contains(&state.as_str()) {
+            continue;
+        }
+        if has_run {
+            if let Ok(rec) = refresh_session(store, &handle, registry, gh) {
+                if rec.get("state").and_then(Value::as_str).unwrap_or("") != state {
+                    changed += 1;
+                }
+            }
+            continue;
+        }
+        if has_claim {
+            continue;
+        }
+        if let Some(created) = created {
+            if now - created > SESSION_NO_RUN_EXPIRY_SECS {
+                if let Some(rec) = store
+                    .get_mut("sessions")
+                    .and_then(|s| s.as_object_mut())
+                    .and_then(|m| m.get_mut(&handle))
+                {
+                    rec["state"] = json!("expired");
+                    rec["updated_at"] = json!(iso_from_epoch(now));
+                    rec["expiry_note"] = json!(
+                        "no run recorded within 24h of placement; expired by reconciliation (#16824)"
+                    );
+                    changed += 1;
+                }
+            }
+        }
+    }
+    changed
+}
+
 // --------------------------------------------------------------------- CLI
 
 struct Cli {
@@ -1982,202 +1862,285 @@ fn run_dispatch(args: &[String]) -> R<i32> {
     let mut claim_error = coord_error;
     let mut claim: Option<(coordinator::ClaimDecision, Option<Value>)> = None;
     let mut refused_once = false;
-    // #13765 claim-before-dispatch: a chosen surface is claimed from the
-    // coordinator first. A refused claim (budget spent) re-decides once
-    // with Blacksmith removed and claims the replacement.
-    while let Some(ad) = chosen.as_ref() {
-        let sid = surf_str(ad.surface(), "id").to_string();
-        let answer = coord.claim(
-            &handle,
-            &sid,
-            &seat,
-            coordinator::CLAIM_ESTIMATE_MINUTES,
-            job.allow_paid_blacksmith,
-        );
-        let (decision, claim_answer, err) = coordinator::classify_claim(answer);
-        if err.is_some() {
-            claim_error = err;
-        }
-        if decision == coordinator::ClaimDecision::Refused && !refused_once {
-            refused_once = true;
-            reasoning.push(format!(
-                "coordinator refused {sid} (budget spent); re-decided without Blacksmith"
-            ));
-            let reg2 = coordinator::registry_without_blacksmith(&registry);
-            let ctx2 = build_ctx(
-                &reg2,
-                &store,
-                laptop_busy_flag,
-                &assume_owner_load,
-                assume_blacksmith_used,
-                &gh,
-            );
-            let (next, mut reasoning2) = decide(&reg2, &job, &ctx2, &gh)?;
-            reasoning.append(&mut reasoning2);
-            chosen = next;
-            continue;
-        }
-        claim = Some((decision, claim_answer));
-        break;
-    }
-    let placement_path = match &claim {
-        Some((decision, _)) => coordinator::placement_path(decision),
-        None => coord_path,
-    };
-    let mut rec = Map::new();
-    rec.insert("handle".into(), json!(handle));
-    rec.insert("job".into(), job.to_json());
-    rec.insert("placement_path".into(), json!(placement_path));
-    if let Some(err) = &claim_error {
-        rec.insert("coord_error".into(), json!(err));
-    }
-    rec.insert("decision_reasoning".into(), json!(reasoning));
-    rec.insert("owner_load_coverage".into(), owner_load_coverage_json(&ctx));
-    rec.insert("submitted_by".into(), json!(submitted_by()));
-    rec.insert(
-        "actor".into(),
-        json!(dispatch_actor(chosen.as_ref().map(|ad| ad.surface()))),
-    );
-    rec.insert("created_at".into(), json!(now_iso()));
-    rec.insert("updated_at".into(), json!(now_iso()));
-    match (chosen, claim) {
-        (Some(ad), Some((coordinator::ClaimDecision::Queued, claim_answer))) => {
+    // #16824 item 1: surfaces whose dispatch already failed on this
+    // invocation, and the attempt records (surface + error) in
+    // order. A failed dispatch no longer aborts the whole dispatch
+    // leaving no session record: the claim+dispatch block below
+    // runs once per attempted surface, falls through to the next
+    // eligible surface after a failure, and commits exactly one
+    // session record per handle — dispatched, queued, or failed —
+    // whose `dispatch_attempts` and decision reasoning name every
+    // attempt. (The block is intentionally not re-indented.)
+    let mut tried_surfaces: Vec<String> = Vec::new();
+    let mut dispatch_attempts: Vec<Value> = Vec::new();
+    loop {
+        // #13765 claim-before-dispatch: a chosen surface is claimed from the
+        // coordinator first. A refused claim (budget spent) re-decides once
+        // with Blacksmith removed and claims the replacement.
+        while let Some(ad) = chosen.as_ref() {
             let sid = surf_str(ad.surface(), "id").to_string();
-            let position = claim_answer
-                .as_ref()
-                .and_then(|v| v.get("position"))
-                .and_then(|p| p.as_i64());
-            let mut queued = coordinator::queued_session_record(
+            let answer = coord.claim(
                 &handle,
-                job.to_json(),
                 &sid,
-                &handle,
-                &reasoning,
-                owner_load_coverage_json(&ctx),
-                &submitted_by(),
-                dispatch_actor(Some(ad.surface())),
-                &now_iso(),
+                &seat,
+                coordinator::CLAIM_ESTIMATE_MINUTES,
+                job.allow_paid_blacksmith,
             );
-            if let Some(obj) = queued.as_object_mut() {
-                if let Some(err) = &claim_error {
-                    obj.insert("coord_error".into(), json!(err));
-                }
+            let (decision, claim_answer, err) = coordinator::classify_claim(answer);
+            if err.is_some() {
+                claim_error = err;
             }
-            commit_new_session(&queued, None, &*remote)?;
-            out.insert("handle".into(), json!(handle));
-            out.insert("state".into(), json!("queued"));
-            out.insert("placement_path".into(), json!(placement_path));
-            if let Some(pos) = position {
-                out.insert("queue_position".into(), json!(pos));
-            }
-        }
-        (Some(ad), Some((decision, _))) if coordinator::dispatch_now(&decision) => {
-            let granted = decision == coordinator::ClaimDecision::Granted;
-            let result = match ad.dispatch(&job, &gh) {
-                Ok(r) => r,
-                Err(e) => {
-                    if granted {
-                        let _ = coord.release(&handle, None);
-                    }
-                    return Err(e);
-                }
-            };
-            let surface = ad.surface().clone();
-            let sid = surf_str(&surface, "id").to_string();
-            let kind = surf_str(&surface, "kind").to_string();
-            let runner_repo = surf_str(&surface, "repo").to_string();
-            rec.insert("surface".into(), json!(sid));
-            rec.insert("surface_kind".into(), json!(kind));
-            if !runner_repo.is_empty() {
-                rec.insert("runner_repo".into(), json!(runner_repo.clone()));
-            }
-            if let Some(run_id) = result.run_id {
-                rec.insert(
-                    "portable_id".into(),
-                    json!(format!("{runner_repo}#{run_id}")),
+            if decision == coordinator::ClaimDecision::Refused && !refused_once {
+                refused_once = true;
+                reasoning.push(format!(
+                    "coordinator refused {sid} (budget spent); re-decided without Blacksmith"
+                ));
+                let reg2 = coordinator::registry_without_blacksmith(&registry);
+                let ctx2 = build_ctx(
+                    &reg2,
+                    &store,
+                    laptop_busy_flag,
+                    &assume_owner_load,
+                    assume_blacksmith_used,
+                    &gh,
                 );
+                let (next, mut reasoning2) = decide(&reg2, &job, &ctx2, &gh)?;
+                reasoning.append(&mut reasoning2);
+                chosen = next;
+                continue;
             }
-            if granted {
-                rec.insert("claim_handle".into(), json!(handle));
+            claim = Some((decision, claim_answer));
+            break;
+        }
+        let placement_path = match &claim {
+            Some((decision, _)) => coordinator::placement_path(decision),
+            None => coord_path,
+        };
+        let mut rec = Map::new();
+        rec.insert("handle".into(), json!(handle));
+        rec.insert("job".into(), job.to_json());
+        rec.insert("placement_path".into(), json!(placement_path));
+        if let Some(err) = &claim_error {
+            rec.insert("coord_error".into(), json!(err));
+        }
+        rec.insert("decision_reasoning".into(), json!(reasoning));
+        rec.insert("owner_load_coverage".into(), owner_load_coverage_json(&ctx));
+        rec.insert("submitted_by".into(), json!(submitted_by()));
+        rec.insert(
+            "actor".into(),
+            json!(dispatch_actor(chosen.as_ref().map(|ad| ad.surface()))),
+        );
+        rec.insert("created_at".into(), json!(now_iso()));
+        rec.insert("updated_at".into(), json!(now_iso()));
+        match (chosen, claim) {
+            (Some(ad), Some((coordinator::ClaimDecision::Queued, claim_answer))) => {
+                let sid = surf_str(ad.surface(), "id").to_string();
+                let position = claim_answer
+                    .as_ref()
+                    .and_then(|v| v.get("position"))
+                    .and_then(|p| p.as_i64());
+                let mut queued = coordinator::queued_session_record(
+                    &handle,
+                    job.to_json(),
+                    &sid,
+                    &handle,
+                    &reasoning,
+                    owner_load_coverage_json(&ctx),
+                    &submitted_by(),
+                    dispatch_actor(Some(ad.surface())),
+                    &now_iso(),
+                );
+                if let Some(obj) = queued.as_object_mut() {
+                    if let Some(err) = &claim_error {
+                        obj.insert("coord_error".into(), json!(err));
+                    }
+                    if !dispatch_attempts.is_empty() {
+                        obj.insert("dispatch_attempts".into(), json!(dispatch_attempts.clone()));
+                    }
+                }
+                commit_new_session(&queued, None, &*remote)?;
+                out.insert("handle".into(), json!(handle));
+                out.insert("state".into(), json!("queued"));
+                out.insert("placement_path".into(), json!(placement_path));
+                if let Some(pos) = position {
+                    out.insert("queue_position".into(), json!(pos));
+                }
+                break;
             }
-            rec.insert(
-                "run_id".into(),
-                result.run_id.map(Value::from).unwrap_or(Value::Null),
-            );
-            rec.insert(
-                "run_url".into(),
-                result
-                    .run_url
-                    .clone()
-                    .map(Value::from)
-                    .unwrap_or(Value::Null),
-            );
-            rec.insert(
-                "state".into(),
-                json!(match &result.terminal_state {
-                    Some(s) => s.clone(),
-                    None => {
-                        if result.run_id.is_some() {
-                            "queued".to_string()
+            (Some(ad), Some((decision, _))) if coordinator::dispatch_now(&decision) => {
+                let granted = decision == coordinator::ClaimDecision::Granted;
+                let result = match ad.dispatch(&job, &gh) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        if granted {
+                            let _ = coord.release(&handle, None);
+                        }
+                        // #16824 item 1: record the failed attempt and
+                        // fall through to the next eligible surface
+                        // instead of failing the whole dispatch with no
+                        // session record (the fleet-forks 403 left zero
+                        // sessions and no decision reasoning). A pinned
+                        // surface is explicit operator intent — no
+                        // fall-through — but its failed attempt is still
+                        // recorded before the error surfaces.
+                        let failed_sid = surf_str(ad.surface(), "id").to_string();
+                        let error_text = e.0.clone();
+                        dispatch_attempts.push(json!({
+                            "surface": failed_sid,
+                            "error": error_text,
+                        }));
+                        reasoning.push(format!("dispatch to {failed_sid} failed: {error_text}"));
+                        tried_surfaces.push(failed_sid.clone());
+                        let next = if job.surface_pin.is_none() {
+                            let reg2 = registry_without_surfaces(&registry, &tried_surfaces);
+                            let ctx2 = build_ctx(
+                                &reg2,
+                                &store,
+                                laptop_busy_flag,
+                                &assume_owner_load,
+                                assume_blacksmith_used,
+                                &gh,
+                            );
+                            match decide(&reg2, &job, &ctx2, &gh) {
+                                Ok((next, mut reasoning2)) => {
+                                    reasoning.append(&mut reasoning2);
+                                    next
+                                }
+                                Err(_) => None,
+                            }
                         } else {
-                            "dispatched".to_string()
+                            None
+                        };
+                        match next {
+                            Some(next_ad) => {
+                                reasoning.push(format!(
+                                    "falling through to {} after the {failed_sid} dispatch failure",
+                                    surf_str(next_ad.surface(), "id")
+                                ));
+                                chosen = Some(next_ad);
+                                claim = None;
+                                continue;
+                            }
+                            None => {
+                                let failed = failed_session_record(
+                                    rec,
+                                    &failed_sid,
+                                    &dispatch_attempts,
+                                    &reasoning,
+                                );
+                                commit_new_session(&failed, None, &*remote)?;
+                                return Err(e);
+                            }
                         }
                     }
-                }),
-            );
-            if granted {
-                if let Err(e) = coord.confirm(&handle, result.run_id) {
-                    rec.insert("confirm_error".into(), json!(e));
-                }
-            }
-            if let Some(note) = &result.note {
-                rec.insert("note".into(), json!(note));
-            }
-            if let Some(cs) = &result.codespace {
-                rec.insert("codespace".into(), json!(cs));
-            }
-            let blacksmith_entry = if kind == "blacksmith" {
-                Some(json!({
-                    "handle": handle,
-                    "month": current_month(),
-                    "minutes": 0.0,
-                    "run_id": result.run_id,
-                    "note": "minutes reconciled from the run's duration on later invocations",
-                    "reconciled": false,
-                }))
-            } else {
-                None
-            };
-            commit_new_session(&Value::Object(rec), blacksmith_entry.as_ref(), &*remote)?;
-            out.insert("handle".into(), json!(handle));
-            out.insert("placement_path".into(), json!(placement_path));
-            if let Some(run_id) = result.run_id {
+                };
+                let surface = ad.surface().clone();
+                let sid = surf_str(&surface, "id").to_string();
+                let kind = surf_str(&surface, "kind").to_string();
+                let runner_repo = surf_str(&surface, "repo").to_string();
+                rec.insert("surface".into(), json!(sid));
+                rec.insert("surface_kind".into(), json!(kind));
                 if !runner_repo.is_empty() {
-                    out.insert("runner_repo".into(), json!(runner_repo));
-                    out.insert(
+                    rec.insert("runner_repo".into(), json!(runner_repo.clone()));
+                }
+                if let Some(run_id) = result.run_id {
+                    rec.insert(
                         "portable_id".into(),
                         json!(format!("{runner_repo}#{run_id}")),
                     );
                 }
+                if granted {
+                    rec.insert("claim_handle".into(), json!(handle));
+                }
+                rec.insert(
+                    "run_id".into(),
+                    result.run_id.map(Value::from).unwrap_or(Value::Null),
+                );
+                rec.insert(
+                    "run_url".into(),
+                    result
+                        .run_url
+                        .clone()
+                        .map(Value::from)
+                        .unwrap_or(Value::Null),
+                );
+                rec.insert(
+                    "state".into(),
+                    json!(match &result.terminal_state {
+                        Some(s) => s.clone(),
+                        None => {
+                            if result.run_id.is_some() {
+                                "queued".to_string()
+                            } else {
+                                "dispatched".to_string()
+                            }
+                        }
+                    }),
+                );
+                if granted {
+                    if let Err(e) = coord.confirm(&handle, result.run_id) {
+                        rec.insert("confirm_error".into(), json!(e));
+                    }
+                }
+                if let Some(note) = &result.note {
+                    rec.insert("note".into(), json!(note));
+                }
+                if let Some(cs) = &result.codespace {
+                    rec.insert("codespace".into(), json!(cs));
+                }
+                if !dispatch_attempts.is_empty() {
+                    // #16824 item 1: earlier surfaces failed before this
+                    // one dispatched — the attempts stay on the record.
+                    rec.insert("dispatch_attempts".into(), json!(dispatch_attempts));
+                }
+                let blacksmith_entry = if kind == "blacksmith" {
+                    Some(json!({
+                        "handle": handle,
+                        "month": current_month(),
+                        "minutes": 0.0,
+                        "run_id": result.run_id,
+                        "note": "minutes reconciled from the run's duration on later invocations",
+                        "reconciled": false,
+                    }))
+                } else {
+                    None
+                };
+                commit_new_session(&Value::Object(rec), blacksmith_entry.as_ref(), &*remote)?;
+                out.insert("handle".into(), json!(handle));
+                out.insert("placement_path".into(), json!(placement_path));
+                if let Some(run_id) = result.run_id {
+                    if !runner_repo.is_empty() {
+                        out.insert("runner_repo".into(), json!(runner_repo));
+                        out.insert(
+                            "portable_id".into(),
+                            json!(format!("{runner_repo}#{run_id}")),
+                        );
+                    }
+                }
+                out.insert(
+                    "run_id".into(),
+                    result.run_id.map(Value::from).unwrap_or(Value::Null),
+                );
+                out.insert(
+                    "run_url".into(),
+                    result.run_url.map(Value::from).unwrap_or(Value::Null),
+                );
+                break;
             }
-            out.insert(
-                "run_id".into(),
-                result.run_id.map(Value::from).unwrap_or(Value::Null),
-            );
-            out.insert(
-                "run_url".into(),
-                result.run_url.map(Value::from).unwrap_or(Value::Null),
-            );
-        }
-        _ => {
-            rec.insert("surface".into(), Value::Null);
-            rec.insert("run_id".into(), Value::Null);
-            rec.insert("run_url".into(), Value::Null);
-            rec.insert("state".into(), json!("queued"));
-            commit_new_session(&Value::Object(rec), None, &*remote)?;
-            out.insert("handle".into(), json!(handle));
-            out.insert("state".into(), json!("queued"));
-            out.insert("placement_path".into(), json!(placement_path));
+            _ => {
+                rec.insert("surface".into(), Value::Null);
+                rec.insert("run_id".into(), Value::Null);
+                rec.insert("run_url".into(), Value::Null);
+                rec.insert("state".into(), json!("queued"));
+                if !dispatch_attempts.is_empty() {
+                    rec.insert("dispatch_attempts".into(), json!(dispatch_attempts.clone()));
+                }
+                commit_new_session(&Value::Object(rec), None, &*remote)?;
+                out.insert("handle".into(), json!(handle));
+                out.insert("state".into(), json!("queued"));
+                out.insert("placement_path".into(), json!(placement_path));
+                break;
+            }
         }
     }
     // #13146: opportunistic migration — push any local records the
@@ -2257,7 +2220,7 @@ fn run_session(args: &[String]) -> R<i32> {
                     )
                 });
             } else {
-                let terminal = ["succeeded", "failed", "cancelled"]
+                let terminal = TERMINAL_SESSION_STATES
                     .contains(&rec.get("state").and_then(|s| s.as_str()).unwrap_or(""));
                 let mut out = rec.as_object().cloned().unwrap_or_default();
                 out.insert("terminal".into(), json!(terminal));
@@ -2281,7 +2244,18 @@ fn run_session(args: &[String]) -> R<i32> {
         }
         "list" => {
             let mine = rest.iter().any(|a| a == "--mine");
-            let store = load_store();
+            // #16824: listing used to print stored states verbatim,
+            // so records whose runs finished days ago — or whose
+            // placement never produced a run — showed queued/running
+            // forever. Reconcile the local store first (under the
+            // store lock, persisted), then list as before.
+            let registry = registry_value(&cli)?;
+            let store = with_store_lock(|| {
+                let mut store = load_store();
+                let _ = reconcile_sessions(&mut store, &registry, &gh, now_epoch());
+                save_store(&store)?;
+                Ok(store)
+            })?;
             let me = submitted_by();
             let local_sessions: Vec<Value> = store
                 .get("sessions")
@@ -2394,6 +2368,86 @@ mod tests {
     /// swap each other's state dir, and one test removing the
     /// variable would drop the other into the real user store).
     static STORE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// #16824 item 1: the fall-through re-decide drops exactly the
+    /// surfaces whose dispatch already failed, in any order, and
+    /// keeps everything else — the failed surface (the fleet-forks
+    /// 403) must not be re-picked, the next eligible one must be.
+    /// Oracle: the canned three-surface registry.
+    #[test]
+    fn registry_without_surfaces_drops_only_the_failed() {
+        let reg = json!({"surfaces": [
+            {"id": "fleet-forks", "kind": "github-actions"},
+            {"id": "fleet-org", "kind": "github-actions"},
+            {"id": "fleet-org-blacksmith", "kind": "blacksmith"},
+        ]});
+        let ids = |v: &Value| -> Vec<String> {
+            v["surfaces"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|s| s.get("id").and_then(|i| i.as_str()).map(str::to_string))
+                .collect()
+        };
+        let after = registry_without_surfaces(&reg, &["fleet-forks".to_string()]);
+        assert_eq!(ids(&after), vec!["fleet-org", "fleet-org-blacksmith"]);
+        // The original registry is untouched (the caller re-decides
+        // from the clone; the full set still exists for the record).
+        assert_eq!(ids(&reg).len(), 3);
+        // Removing every surface leaves an empty cascade, and a
+        // registry without a surfaces key passes through unchanged.
+        let none = registry_without_surfaces(
+            &reg,
+            &[
+                "fleet-forks".to_string(),
+                "fleet-org".to_string(),
+                "fleet-org-blacksmith".to_string(),
+            ],
+        );
+        assert!(ids(&none).is_empty());
+        assert_eq!(
+            registry_without_surfaces(&json!({}), &["x".to_string()]),
+            json!({})
+        );
+    }
+
+    /// #16824 item 1: a dispatch whose surfaces all failed still
+    /// commits a session record — state `failed`, the last surface
+    /// tried, every attempt with its error, and the full decision
+    /// reasoning — instead of the pre-fix behavior of returning the
+    /// error with zero sessions recorded. Oracle: the canned base
+    /// record + attempt list, mirroring the 2026-11-29 fleet-forks
+    /// 403.
+    #[test]
+    fn failed_session_record_carries_every_attempt() {
+        let mut base = Map::new();
+        base.insert("handle".into(), json!("fp_test"));
+        base.insert("placement_path".into(), json!("singular-fallback"));
+        let attempts = vec![
+            json!({"surface": "fleet-forks",
+                    "error": "dispatch to fleet-forks failed: HTTP 403: Resource not accessible by integration"}),
+            json!({"surface": "fleet-org",
+                    "error": "dispatch to fleet-org failed: HTTP 403: Resource not accessible by integration"}),
+        ];
+        let reasoning = vec![
+            "dispatch to fleet-forks failed: HTTP 403: Resource not accessible by integration"
+                .to_string(),
+            "dispatch to fleet-org failed: HTTP 403: Resource not accessible by integration"
+                .to_string(),
+        ];
+        let rec = failed_session_record(base, "fleet-org", &attempts, &reasoning);
+        assert_eq!(rec["handle"], "fp_test");
+        assert_eq!(rec["state"], "failed");
+        assert_eq!(rec["surface"], "fleet-org");
+        assert_eq!(rec["run_id"], Value::Null);
+        assert_eq!(rec["run_url"], Value::Null);
+        assert_eq!(rec["dispatch_attempts"], json!(attempts));
+        assert_eq!(
+            rec["decision_reasoning"],
+            json!(reasoning),
+            "the reasoning the operator reads names each failed attempt"
+        );
+    }
 
     struct FakeGh {
         tokens_ok: bool,
@@ -3398,6 +3452,57 @@ mod tests {
     }
 
     #[test]
+    fn reconcile_sessions_expires_stale_runless_records() {
+        // Oracle: #16824 fix-list item 3 — a non-terminal record
+        // whose placement never produced a run within the bounded
+        // window is expired; a fresh runless record and a
+        // coordinator-claimed record are left alone.
+        let reg = registry();
+        let now = parse_iso("2026-01-04T00:00:00Z").unwrap();
+        let mut store = json!({
+            "sessions": {
+                "fp_old": { "handle": "fp_old", "surface": "fleet-personal", "state": "queued", "created_at": "2026-01-01T00:00:00Z" },
+                "fp_fresh": { "handle": "fp_fresh", "surface": "fleet-personal", "state": "queued", "created_at": "2026-01-03T23:00:00Z" },
+                "fp_claimed": { "handle": "fp_claimed", "surface": "fleet-personal", "state": "queued", "claim_handle": "cq_1", "created_at": "2026-01-01T00:00:00Z" }
+            },
+            "blacksmith_dispatches": []
+        });
+        let gh = FakeGh::default();
+        let changed = reconcile_sessions(&mut store, &reg, &gh, now);
+        assert_eq!(changed, 1);
+        assert_eq!(store["sessions"]["fp_old"]["state"], json!("expired"));
+        assert_eq!(store["sessions"]["fp_fresh"]["state"], json!("queued"));
+        assert_eq!(store["sessions"]["fp_claimed"]["state"], json!("queued"));
+    }
+
+    #[test]
+    fn reconcile_sessions_refreshes_run_backed_records() {
+        // Oracle: #16824 fix-list item 3 — a queued record whose
+        // Actions run completed reconciles to the run's terminal
+        // state; an already-terminal record is never touched.
+        let reg = registry();
+        let now = parse_iso("2026-01-04T00:00:00Z").unwrap();
+        let mut store = json!({
+            "sessions": {
+                "fp_run": { "handle": "fp_run", "surface": "fleet-personal", "state": "queued", "run_id": 4242, "created_at": "2026-01-01T00:00:00Z" },
+                "fp_done": { "handle": "fp_done", "surface": "fleet-personal", "state": "succeeded", "run_id": 9999, "created_at": "2026-01-01T00:00:00Z" }
+            },
+            "blacksmith_dispatches": []
+        });
+        let gh = FakeGh {
+            runs_by_id: Map2::from([(
+                4242,
+                json!({ "status": "completed", "conclusion": "failure" }),
+            )]),
+            ..Default::default()
+        };
+        let changed = reconcile_sessions(&mut store, &reg, &gh, now);
+        assert_eq!(changed, 1);
+        assert_eq!(store["sessions"]["fp_run"]["state"], json!("failed"));
+        assert_eq!(store["sessions"]["fp_done"]["state"], json!("succeeded"));
+    }
+
+    #[test]
     fn store_roundtrip_preserves_sessions() {
         let _store_env_guard = STORE_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let dir = std::env::temp_dir().join(format!("fleet-place-test-{}", std::process::id()));
@@ -3443,6 +3548,45 @@ mod tests {
         // An empty value and a file without the line are misses.
         assert_eq!(hosts_yml_token("oauth_token:\n"), None);
         assert_eq!(hosts_yml_token("github.com:\n    user: someone\n"), None);
+    }
+
+    #[test]
+    fn app_installation_tokens_are_not_user_tokens() {
+        // Oracle: GitHub's token-kind prefixes. `ghs_` (and the
+        // legacy `v1.` shape) are App installation/server-to-server
+        // tokens; the user kinds are OAuth `gho_`, user-to-server
+        // `ghu_`, classic PAT `ghp_` and fine-grained
+        // `github_pat_`.
+        assert!(is_app_installation_token("ghs_abc123"));
+        assert!(is_app_installation_token("v1.abcdef"));
+        assert!(!is_app_installation_token("gho_abc123"));
+        assert!(!is_app_installation_token("ghu_abc123"));
+        assert!(!is_app_installation_token("ghp_abc123"));
+        assert!(!is_app_installation_token("github_pat_abc123"));
+        assert!(!is_app_installation_token("plain-token"));
+    }
+
+    #[test]
+    fn pick_user_token_falls_through_an_installation_token() {
+        // Oracle: #16824 item 2 — a user-token chain whose first
+        // lookup holds an App installation token (a seat whose
+        // GH_TOKEN slot carries one) must fall through to the next
+        // real user credential instead of dispatching as the App;
+        // a chain with only installation tokens yields None, so the
+        // surface reports ineligible rather than 403ing.
+        let installation = || Some("ghs_installation\n".to_string());
+        let user = || Some(" gho_user \n".to_string());
+        let none = || None;
+        assert_eq!(
+            pick_user_token(&[&installation, &user]).as_deref(),
+            Some("gho_user")
+        );
+        assert_eq!(
+            pick_user_token(&[&user, &installation]).as_deref(),
+            Some("gho_user")
+        );
+        assert_eq!(pick_user_token(&[&installation, &none]), None);
+        assert_eq!(pick_user_token(&[&none]), None);
     }
 
     #[test]
@@ -4045,6 +4189,79 @@ mod tests {
         let pairs = [("fleet.laptop-agent-token", "abc")];
         let resolve = stub_resolver(&pairs);
         assert!(reject_secrets_in_command("echo abc", &resolve).is_ok());
+    }
+
+    #[test]
+    fn dispatch_refuses_command_carrying_t3_proxy_credential() {
+        // #16368: the T3 credential is the password in the seat's
+        // HTTPS_PROXY userinfo — no broker name covers it, so the
+        // named-secret refusal alone would let it through as
+        // dispatch metadata.
+        use super::adapters::reject_proxy_credential_in_command;
+        let password = "proxy-password-0123456789";
+        let url = format!("http://seat:{password}@proxy.example:3130");
+        for cmd in [
+            format!("HTTPS_PROXY={url} fleet ssh health"),
+            format!("fleet ssh exec -- curl -x http://seat:{password}@proxy.example:3130 ."),
+            format!("echo {password}"),
+        ] {
+            let err = match reject_proxy_credential_in_command(&cmd, Some(&url)) {
+                Ok(()) => panic!("a command carrying the T3 proxy credential must die"),
+                Err(e) => e,
+            };
+            assert!(err.0.contains("HTTPS_PROXY"), "{}", err.0);
+            assert!(
+                !err.0.contains(password),
+                "the error must not echo the credential"
+            );
+            assert!(!err.0.contains(&cmd), "the error must not echo the command");
+        }
+    }
+
+    #[test]
+    fn dispatch_refuses_percent_encoded_t3_proxy_credential() {
+        // The tunnel percent-decodes the userinfo before use, so
+        // the decoded form of an encoded password is the same
+        // credential and must match too.
+        use super::adapters::{embedded_proxy_credential, reject_proxy_credential_in_command};
+        let url = "http://seat:p%40ssword-0123456789@proxy.example:3130";
+        assert!(embedded_proxy_credential("echo p@ssword-0123456789", url));
+        assert!(reject_proxy_credential_in_command("echo p@ssword-0123456789", Some(url)).is_err());
+    }
+
+    #[test]
+    fn dispatch_allows_credential_free_proxy_env() {
+        // The in-job T3 provisioning shape (#16368): join the
+        // tailnet inside the job and export tailscaled's local
+        // CONNECT proxy — a credential-free URL leaks nothing and
+        // must stay dispatchable. Unset proxy likewise.
+        use super::adapters::reject_proxy_credential_in_command;
+        let cmd = "export HTTPS_PROXY=http://127.0.0.1:3130; fleet ssh health";
+        assert!(reject_proxy_credential_in_command(cmd, Some("http://127.0.0.1:3130")).is_ok());
+        assert!(reject_proxy_credential_in_command(cmd, None).is_ok());
+        assert!(
+            reject_proxy_credential_in_command(
+                "nix build .#mcpx",
+                Some("http://seat:proxy-password-0123456789@proxy.example:3130")
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn proxy_credential_values_extracts_password_only() {
+        use super::adapters::proxy_credential_values;
+        assert_eq!(
+            proxy_credential_values("http://seat:proxy-password-0123456789@proxy.example:3130"),
+            vec!["proxy-password-0123456789".to_string()]
+        );
+        // No userinfo, userinfo without a password, and a short
+        // password under the shared floor all carry no matchable
+        // credential.
+        assert!(proxy_credential_values("http://127.0.0.1:3130").is_empty());
+        assert!(proxy_credential_values("http://seat@proxy.example:3130").is_empty());
+        assert!(proxy_credential_values("http://seat:short@proxy.example:3130").is_empty());
+        assert!(proxy_credential_values("").is_empty());
     }
 
     #[test]

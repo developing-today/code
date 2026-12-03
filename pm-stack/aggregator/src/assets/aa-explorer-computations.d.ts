@@ -32,6 +32,12 @@ export function applyInequalityFilters<T extends { key: string }>(
 export function logEdges(values: Array<number | null | undefined>, count: number): number[];
 export function scoreEdges<T extends { score?: number | null }>(rows: T[], count: number): number[];
 export function bandIndex(value: number, edges: number[]): number;
+export const BAND_OVERRIDE_KEYS: string[];
+export function bandSettings(
+  settings: Record<string, string | number>,
+  overrides: Record<string, Record<string, string | number | null>> | null | undefined,
+  tier: number | string,
+): { settings: Record<string, string | number>; overridden: string[] };
 export function computeRecommendations<
   T extends { key: string; score?: number | null; cost?: number | null; time?: number | null; creator: string },
 >(
@@ -39,11 +45,15 @@ export function computeRecommendations<
   settings: Record<string, string | number>,
   bandCount: number | string,
   scoreName: string,
+  overrides?: Record<string, Record<string, string | number | null>> | null,
 ): {
   bands: Array<{
     members: T[];
     picks: Array<{ p: T; factor: number }>;
     decision: Record<string, string>;
+    tier: number;
+    settings: Record<string, string | number>;
+    overridden: string[];
     [key: string]: unknown;
   }>;
   empty: string | null;
@@ -70,6 +80,13 @@ export function sortRows<T extends { key: string }>(
 export function applyDominanceFilters<
   T extends { key: string; score?: number | null; cost?: number | null; time?: number | null },
 >(rows: T[], opts: { dominated?: boolean; slower?: boolean; dumber?: boolean; pricier?: boolean }): T[];
+export function providerFacets<T extends { provider?: string | null; providerName?: string | null }>(
+  rows: T[],
+): Array<{ provider: string; providerName: string; count: number }>;
+export function filterByProviders<T extends { provider?: string | null }>(
+  rows: T[],
+  selected: string[] | Set<string> | Record<string, unknown> | null | undefined,
+): T[];
 export function unpricedScoredPoints<
   T extends { score?: number | null; cost?: number | null; family?: string; effort?: string | null },
 >(points: T[]): T[];

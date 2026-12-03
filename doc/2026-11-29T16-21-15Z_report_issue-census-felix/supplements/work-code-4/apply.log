@@ -1,0 +1,135 @@
+[1/134] #9497: adds=[] removes=[] edges={} comment=True
+[2/134] #9495: adds=[] removes=[] edges={} comment=True
+[3/134] #9494: adds=[] removes=[] edges={} comment=True
+[4/134] #9493: adds=[] removes=[] edges={} comment=True
+[5/134] #9492: adds=[] removes=[] edges={} comment=True
+[6/134] #9491: adds=[] removes=[] edges={} comment=True
+[7/134] #9490: adds=[] removes=[] edges={} comment=True
+[8/134] #9489: adds=[] removes=[] edges={'9198': 'ok'} comment=True
+[9/134] #9488: adds=[] removes=[] edges={} comment=True
+[10/134] #9487: adds=[] removes=[] edges={} comment=True
+[11/134] #9485: adds=[] removes=[] edges={} comment=True
+[12/134] #9480: adds=[] removes=[] edges={} comment=True
+[13/134] #9477: adds=[] removes=[] edges={} comment=True
+[14/134] #9476: adds=[] removes=[] edges={} comment=True
+[15/134] #9475: adds=[] removes=[] edges={} comment=True
+[16/134] #9474: adds=[] removes=[] edges={} comment=True
+[17/134] #9473: adds=[] removes=[] edges={} comment=True
+[18/134] #9471: adds=[] removes=[] edges={} comment=True
+[19/134] #9470: adds=[] removes=[] edges={} comment=True
+[20/134] #9469: adds=[] removes=[] edges={} comment=True
+[21/134] #9465: adds=[] removes=[] edges={} comment=True
+[22/134] #9464: adds=[] removes=[] edges={} comment=True
+[23/134] #9462: adds=[] removes=[] edges={} comment=True
+[24/134] #9461: adds=[] removes=[] edges={} comment=True
+[25/134] #9460: adds=[] removes=[] edges={} comment=True
+[26/134] #9459: adds=[] removes=[] edges={} comment=True
+[27/134] #9458: adds=[] removes=[] edges={} comment=True
+[28/134] #9457: adds=[] removes=[] edges={} comment=True
+[29/134] #9456: already done
+[30/134] #9455: adds=[] removes=[] edges={} comment=True
+[31/134] #9454: adds=[] removes=[] edges={} comment=True
+[32/134] #9453: adds=[] removes=[] edges={} comment=True
+[33/134] #9450: adds=[] removes=[] edges={} comment=True
+[34/134] #9449: adds=[] removes=[] edges={} comment=True
+[35/134] #9448: adds=[] removes=[] edges={} comment=True
+[36/134] #9447: adds=[] removes=[] edges={} comment=True
+[37/134] #9446: adds=[] removes=[] edges={} comment=True
+[38/134] #9444: adds=[] removes=[] edges={} comment=True
+[39/134] #9443: adds=[] removes=[] edges={} comment=True
+[40/134] #9442: adds=[] removes=[] edges={} comment=True
+[41/134] #9441: adds=[] removes=[] edges={} comment=True
+[42/134] #9440: adds=[] removes=[] edges={} comment=True
+[43/134] #9437: adds=[] removes=[] edges={} comment=True
+[44/134] #9434: adds=[] removes=[] edges={} comment=True
+[45/134] #9432: adds=[] removes=[] edges={} comment=True
+[46/134] #9430: adds=[] removes=[] edges={} comment=True
+[47/134] #9429: adds=[] removes=[] edges={} comment=True
+[48/134] #9399: adds=['kind/tracker'] removes=[] edges={} comment=True
+[49/134] #9372: already done
+[50/134] #9371: adds=['kind/feature'] removes=[] edges={'9365': 'ok', '9366': 'ok', '9367': 'ok', '9368': 'ok', '9369': 'ok', '9370': 'ok', '9372': 'ok'} comment=True
+[51/134] #9370: adds=['kind/feature'] removes=[] edges={'9365': 'ok', '9366': 'ok', '9367': 'ok', '9368': 'ok'} comment=True
+[52/134] #9369: adds=['kind/feature'] removes=[] edges={} comment=True
+[53/134] #9368: adds=['kind/feature'] removes=[] edges={'9365': 'ok', '9366': 'ok', '9367': 'ok'} comment=True
+[54/134] #9367: adds=['kind/feature'] removes=[] edges={} comment=True
+[55/134] #9366: adds=['kind/feature'] removes=[] edges={'9365': 'ok', '9367': 'ok'} comment=True
+[56/134] #9365: adds=['kind/feature'] removes=[] edges={} comment=True
+[57/134] #9359: adds=['kind/design'] removes=[] edges={} comment=True
+[58/134] #9221: adds=[] removes=[] edges={} comment=True
+[59/134] #9209: adds=[] removes=[] edges={} comment=True
+[60/134] #9208: adds=[] removes=[] edges={} comment=True
+[61/134] #9206: adds=[] removes=[] edges={} comment=True
+[62/134] #9204: adds=[] removes=[] edges={} comment=True
+[63/134] #9201: adds=[] removes=[] edges={} comment=True
+[64/134] #9199: adds=[] removes=[] edges={} comment=True
+[65/134] #9198: adds=[] removes=[] edges={} comment=True
+[66/134] #9196: adds=[] removes=[] edges={} comment=True
+[67/134] #9179: adds=[] removes=[] edges={} comment=True
+[68/134] #9178: adds=[] removes=[] edges={} comment=True
+[69/134] #9167: adds=[] removes=[] edges={} comment=True
+[70/134] #9166: adds=[] removes=[] edges={} comment=True
+[71/134] #9165: adds=[] removes=[] edges={} comment=True
+[72/134] #9164: adds=[] removes=[] edges={} comment=True
+[73/134] #9163: adds=[] removes=['priority/normal'] edges={'9245': 'failed: gh: An error occurred while adding the blocking issue to the issue. Validation failed: Target issue may only be an issue (HTTP 422)\n'} comment=True
+[74/134] #9162: adds=[] removes=[] edges={} comment=True
+[75/134] #9160: adds=[] removes=[] edges={} comment=True
+[76/134] #9159: adds=[] removes=[] edges={'9245': 'failed: gh: An error occurred while adding the blocking issue to the issue. Validation failed: Target issue may only be an issue (HTTP 422)\n'} comment=True
+[77/134] #9158: adds=[] removes=['priority/normal'] edges={} comment=True
+[78/134] #9157: adds=[] removes=[] edges={'9245': 'failed: gh: An error occurred while adding the blocking issue to the issue. Validation failed: Target issue may only be an issue (HTTP 422)\n'} comment=True
+[79/134] #9156: adds=[] removes=[] edges={} comment=True
+[80/134] #9155: adds=[] removes=[] edges={} comment=True
+[81/134] #9140: adds=[] removes=[] edges={} comment=True
+[82/134] #9135: adds=[] removes=[] edges={} comment=True
+[83/134] #9133: adds=[] removes=[] edges={} comment=True
+[84/134] #9111: adds=[] removes=[] edges={} comment=True
+[85/134] #9109: adds=['kind/tracker'] removes=[] edges={} comment=True
+[86/134] #9106: adds=['kind/tracker'] removes=[] edges={} comment=True
+[87/134] #9101: adds=[] removes=[] edges={} comment=True
+[88/134] #9100: adds=[] removes=[] edges={} comment=True
+[89/134] #9099: adds=[] removes=[] edges={} comment=True
+[90/134] #9098: adds=[] removes=[] edges={} comment=True
+[91/134] #9097: adds=[] removes=[] edges={} comment=True
+[92/134] #9095: adds=[] removes=[] edges={} comment=True
+[93/134] #9093: adds=[] removes=[] edges={} comment=True
+[94/134] #9092: adds=[] removes=[] edges={} comment=True
+[95/134] #9091: adds=[] removes=[] edges={'9179': 'ok'} comment=True
+[96/134] #9086: adds=[] removes=[] edges={} comment=True
+[97/134] #9084: adds=[] removes=[] edges={} comment=True
+[98/134] #9079: adds=[] removes=[] edges={} comment=True
+[99/134] #9078: adds=['kind/tracker'] removes=[] edges={} comment=True
+[100/134] #9077: adds=[] removes=['priority/normal'] edges={} comment=True
+[101/134] #9068: adds=[] removes=[] edges={} comment=True
+[102/134] #9060: adds=['kind/tracker'] removes=[] edges={} comment=True
+[103/134] #8993: adds=['kind/tracker'] removes=[] edges={} comment=True
+[104/134] #8992: adds=['kind/tracker'] removes=[] edges={} comment=True
+[105/134] #8991: adds=['kind/tracker'] removes=[] edges={} comment=True
+[106/134] #8990: adds=['kind/tracker'] removes=[] edges={} comment=True
+[107/134] #8989: adds=['kind/tracker'] removes=[] edges={} comment=True
+[108/134] #8988: adds=['kind/tracker'] removes=[] edges={} comment=True
+[109/134] #8987: adds=['kind/tracker'] removes=[] edges={} comment=True
+[110/134] #8986: adds=['kind/tracker'] removes=[] edges={} comment=True
+[111/134] #8985: adds=['kind/tracker'] removes=[] edges={} comment=True
+[112/134] #8983: adds=['kind/tracker'] removes=[] edges={} comment=True
+[113/134] #8979: adds=['kind/tracker'] removes=[] edges={} comment=True
+[114/134] #8978: adds=['kind/tracker'] removes=[] edges={} comment=True
+[115/134] #8976: adds=['kind/tracker'] removes=[] edges={} comment=True
+[116/134] #8926: adds=[] removes=[] edges={} comment=True
+[117/134] #8925: adds=['kind/bug'] removes=[] edges={} comment=True
+[118/134] #8886: adds=['kind/tracker'] removes=['priority/low'] edges={} comment=True
+[119/134] #8873: adds=[] removes=[] edges={} comment=True
+[120/134] #8872: adds=[] removes=[] edges={} comment=True
+[121/134] #8870: adds=[] removes=['priority/low'] edges={} comment=True
+[122/134] #8837: adds=[] removes=[] edges={} comment=True
+[123/134] #8836: adds=[] removes=[] edges={} comment=True
+[124/134] #8835: adds=[] removes=[] edges={} comment=True
+[125/134] #8833: adds=[] removes=[] edges={} comment=True
+[126/134] #8832: adds=[] removes=[] edges={} comment=True
+[127/134] #8831: adds=[] removes=[] edges={} comment=True
+[128/134] #8830: adds=[] removes=[] edges={} comment=True
+[129/134] #8829: adds=[] removes=[] edges={} comment=True
+[130/134] #8827: adds=[] removes=[] edges={} comment=True
+[131/134] #8826: adds=[] removes=[] edges={} comment=True
+[132/134] #8825: adds=[] removes=[] edges={} comment=True
+[133/134] #8824: adds=[] removes=[] edges={} comment=True
+[134/134] #8823: adds=[] removes=[] edges={} comment=True
+APPLY DONE

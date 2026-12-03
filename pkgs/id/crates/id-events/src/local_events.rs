@@ -36,8 +36,9 @@ use id_store::chat_anchor::{AnchorProjection, CHAT_ANCHOR_KIND, ChatAnchor, proj
 use id_store::documents::{DOCUMENT_KIND, DocumentRef, REMOVAL_KIND};
 use id_store::identity::{IDENTITY_KIND, is_identity_kind};
 use id_store::notes::{
-    AppliedNote, CREATE_KIND as NOTE_CREATE_KIND, NoteFoldError, NoteOp, NoteRecord,
-    REVISE_KIND as NOTE_REVISE_KIND, check_note_op, fold_notes,
+    AppliedNote, CREATE_KIND as NOTE_CREATE_KIND, NoteAccess, NoteFoldError, NoteOp, NoteRecord,
+    REVISE_KIND as NOTE_REVISE_KIND, SET_ACCESS_KIND as NOTE_SET_ACCESS_KIND, check_note_op,
+    fold_notes,
 };
 use id_store::search::{Hit, ValueMatch, search_store};
 use id_store::store_traits::SharedEventStore;
@@ -49,6 +50,7 @@ mod talk;
 mod threads;
 
 pub use talk::TalkEntry;
+pub use threads::{AcceptedThreadProposal, SentThreadStep};
 
 /// The directory the event store lives in, under the data directory, unless `--event-store` names
 /// another.
@@ -113,6 +115,20 @@ pub enum Entry {
         /// edit (#7849).
         proposal: Option<Hash>,
     },
+    /// A `note.set_access` of the note it names (#16717): the note's access
+    /// policy, carried in the log so the policy replicates with the note.
+    NoteSetAccess {
+        /// The event's ID.
+        id: Hash,
+        /// The key that signed it.
+        author: AuthorKey,
+        /// The note's stable ID.
+        note: Hash,
+        /// The access policy the event sets.
+        access: NoteAccess,
+        /// The policy events this one supersedes.
+        parents: Vec<Hash>,
+    },
     /// A `document.remove` of the document it names.
     Remove {
         /// The event's ID.
@@ -134,6 +150,7 @@ impl Entry {
             | Self::Clear { id, .. }
             | Self::NoteCreate { id, .. }
             | Self::NoteRevise { id, .. }
+            | Self::NoteSetAccess { id, .. }
             | Self::Remove { id, .. } => *id,
         }
     }
@@ -147,6 +164,7 @@ impl Entry {
             | Self::Clear { author, .. }
             | Self::NoteCreate { author, .. }
             | Self::NoteRevise { author, .. }
+            | Self::NoteSetAccess { author, .. }
             | Self::Remove { author, .. } => *author,
         }
     }
@@ -160,6 +178,7 @@ impl Entry {
             Self::Clear { .. } => CLEAR_KIND,
             Self::NoteCreate { .. } => NOTE_CREATE_KIND,
             Self::NoteRevise { .. } => NOTE_REVISE_KIND,
+            Self::NoteSetAccess { .. } => NOTE_SET_ACCESS_KIND,
             Self::Remove { .. } => REMOVAL_KIND,
         }
     }
@@ -195,7 +214,13 @@ type Log = (HashMap<Hash, Entry>, HashMap<Hash, Vec<Hash>>);
 ///
 /// Unknown/foreign-parent revisions are removed first. If the remaining same-note graph is
 /// cyclic, remove a revision identified by the strict fold and repeat so its dependents are
-/// quarantined too; unrelated healthy notes remain readable.
+/// quarantined too; unrelated healthy notes remain readable. Policy events fold by the same
+/// discipline: one naming an unknown note or a parent outside its note's policy chain is
+/// removed by the same retain, and a forged policy event — one its author held no Admin to
+/// sign — is quarantined by the fold-error arm below, so one bad policy event cannot disable
+/// the healthy notes either. (The strict [`fold_notes`] still refuses a forged policy event
+/// outright; quarantine is this store projection's choice, so a poisoned remote log degrades
+/// to its healthy notes instead of none.)
 fn fold_remote_notes(
     mut applied: Vec<AppliedNote>,
 ) -> std::result::Result<Vec<NoteRecord>, NoteFoldError> {
@@ -205,12 +230,19 @@ fn fold_remote_notes(
             .map(|event| match &event.op {
                 NoteOp::Create { .. } => (event.id, event.id),
                 NoteOp::Revise { note, .. } => (event.id, *note),
+                NoteOp::SetAccess { note, .. } => (event.id, *note),
             })
             .collect();
         let before = applied.len();
         applied.retain(|event| match &event.op {
             NoteOp::Create { .. } => true,
             NoteOp::Revise { note, parents, .. } => {
+                owners.get(note) == Some(note)
+                    && parents
+                        .iter()
+                        .all(|parent| owners.get(parent) == Some(note))
+            }
+            NoteOp::SetAccess { note, parents, .. } => {
                 owners.get(note) == Some(note)
                     && parents
                         .iter()
@@ -224,6 +256,12 @@ fn fold_remote_notes(
         match fold_notes(&applied) {
             Err(NoteFoldError::CyclicParent { revision, .. }) => {
                 applied.retain(|event| event.id != revision);
+            }
+            Err(NoteFoldError::UnauthorizedPolicy { event, .. }) => {
+                applied.retain(|held| held.id != event);
+            }
+            Err(NoteFoldError::PolicyParentNotPolicy { event, .. }) => {
+                applied.retain(|held| held.id != event);
             }
             result => return result,
         }
@@ -1043,6 +1081,21 @@ impl LocalEvents {
                         proposal: *proposal,
                     },
                 }),
+                Entry::NoteSetAccess {
+                    id,
+                    author,
+                    note,
+                    access,
+                    parents,
+                } => Some(AppliedNote {
+                    id: *id,
+                    author: *author,
+                    op: NoteOp::SetAccess {
+                        note: *note,
+                        access: access.clone(),
+                        parents: parents.clone(),
+                    },
+                }),
                 _ => None,
             })
             .collect();
@@ -1138,6 +1191,7 @@ impl LocalEvents {
                     document: removed, ..
                 } => *removed == document,
                 Entry::NoteCreate { .. } | Entry::NoteRevise { .. } => false,
+                Entry::NoteSetAccess { .. } => false,
             })
             .cloned()
             .collect())
@@ -1316,6 +1370,23 @@ fn entry_of(event: &Event) -> Option<Entry> {
             content: content.clone(),
             parents: parents.clone(),
             proposal: *proposal,
+        }),
+        (
+            NOTE_SET_ACCESS_KIND,
+            _,
+            _,
+            _,
+            Some(NoteOp::SetAccess {
+                note,
+                access,
+                parents,
+            }),
+        ) => Some(Entry::NoteSetAccess {
+            id,
+            author,
+            note: *note,
+            access: access.clone(),
+            parents: parents.clone(),
         }),
         (
             SET_KIND,
@@ -1648,6 +1719,70 @@ mod tests {
             assert_eq!(notes[1].id, id(20));
             assert_eq!(notes[1].revisions.len(), 1);
         }
+    }
+
+    #[test]
+    fn test_remote_policy_events_fold_and_a_forged_one_is_quarantined() {
+        // #16717: a note.set_access event received from a peer folds into the
+        // note's recorded policy through the store projection, and a forged
+        // one (signed by a non-Admin) is quarantined instead of disabling
+        // the healthy notes around it.
+        use id_store::notes::{NoteAccess, NoteGrant, NotePrincipal, NoteRole};
+
+        fn applied_create(byte: u8) -> AppliedNote {
+            AppliedNote {
+                id: id(byte),
+                author: [1; 32],
+                op: NoteOp::Create {
+                    content: DocumentRef::for_bytes("text/markdown", b"note").unwrap(),
+                },
+            }
+        }
+
+        fn applied_set_access(event: u8, note: u8, by: u8, parents: &[u8]) -> AppliedNote {
+            AppliedNote {
+                id: id(event),
+                author: [by; 32],
+                op: NoteOp::SetAccess {
+                    note: id(note),
+                    access: NoteAccess::Scoped(vec![NoteGrant {
+                        principal: NotePrincipal::User([2; 32]),
+                        role: NoteRole::Read,
+                    }]),
+                    parents: parents.iter().map(|parent| id(*parent)).collect(),
+                },
+            }
+        }
+
+        // The owner's policy event folds: the note record carries the policy.
+        let notes = fold_remote_notes(vec![
+            applied_create(10),
+            applied_set_access(20, 10, 1, &[]),
+            applied_create(30),
+        ])
+        .unwrap();
+        assert_eq!(notes.len(), 2);
+        assert_eq!(
+            notes[0].policy,
+            Some(NoteAccess::Scoped(vec![NoteGrant {
+                principal: NotePrincipal::User([2; 32]),
+                role: NoteRole::Read,
+            }]))
+        );
+        assert_eq!(notes[0].policy_heads, vec![id(20)]);
+        assert_eq!(notes[1].policy, None);
+
+        // A forged policy event (author 9 holds no Admin) is quarantined:
+        // both notes still fold, and the scoped note keeps no policy from
+        // the forgery.
+        let notes = fold_remote_notes(vec![
+            applied_create(10),
+            applied_set_access(20, 10, 9, &[]),
+            applied_create(30),
+        ])
+        .unwrap();
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0].policy, None);
     }
 
     #[test]
@@ -2351,9 +2486,25 @@ mod chat_tests {
 
         // Alice accepts the first by making the edit that cites it, then resolves
         // the thread with that edit.
-        let edit = node_a
-            .accept_proposal(note, "text/markdown", b"taken", &[note], Some(accepted))
+        assert!(
+            node_c
+                .accept_thread_proposal(group, accepted, "text/markdown", b"taken", &[])
+                .is_err()
+        );
+        let unknown = Hash::digest(b"no such proposal");
+        assert!(
+            node_a
+                .accept_thread_proposal(group, unknown, "text/markdown", b"taken", &[])
+                .is_err()
+        );
+        let outcome = node_a
+            .accept_thread_proposal(group, accepted, "text/markdown", b"taken", &[])
             .unwrap();
+        assert_eq!(outcome.note, note);
+        assert_eq!(outcome.line, format!("accept {}", accepted.to_hex()));
+        // The proposal's content is the blob of `take`, so `taken` is an edit of it.
+        assert!(!outcome.matches_proposal);
+        let edit = outcome.revision;
         let resolution = node_a
             .send_thread_event(
                 group,
@@ -2390,6 +2541,71 @@ mod chat_tests {
         assert_eq!(open_review.base, BaseStanding::Stale { heads });
         let taken = review.iter().find(|r| r.record.id == accepted).unwrap();
         assert_eq!(taken.base, BaseStanding::Closed);
+
+        // The text view: the resolution line first, then one line per proposal, with
+        // the open one marked stale against the note's current head. A non-member's
+        // read stays closed.
+        let lines = node_a.thread_lines(group).unwrap();
+        assert_eq!(
+            lines.len(),
+            1 + node_a.thread_view(group).unwrap().proposals.len()
+        );
+        assert!(lines[0].starts_with(&format!("thread {} resolved: edit ", thread.to_hex())));
+        let open_line = lines
+            .iter()
+            .find(|line| line.starts_with(&format!("proposal {} ", open.to_hex())))
+            .unwrap();
+        assert!(open_line.contains("stale"), "{open_line}");
+        assert!(lines.iter().all(|line| !line.starts_with("refused events")));
+        assert!(node_c.thread_lines(group).is_err());
+        assert!(node_a.is_member(group).unwrap());
+        assert!(!node_c.is_member(group).unwrap());
+    }
+
+    #[test]
+    fn test_a_thread_line_signs_the_step_it_names_and_only_for_a_member() {
+        use id_store::thread_resolution::CHAT_RESOLUTION_KIND;
+
+        let (alice, bob, carol) = (key(74), key(75), key(76));
+        let (create, body) = create_event(&alice, &bob);
+        let group = create.id;
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_c = tempfile::tempdir().unwrap();
+        let mut node_a = node(dir_a.path(), alice, &create, &body);
+        let mut node_c = node(dir_c.path(), carol, &create, &body);
+        let thread = Hash::digest(b"a thread to close").to_hex();
+
+        // The line is written back in its canonical form, and the step it names is
+        // signed and shows in the member's thread view.
+        let step = node_a
+            .send_thread_line(group, &format!("  resolve {thread}   no-action "))
+            .unwrap();
+        assert_eq!(step.kind, CHAT_RESOLUTION_KIND);
+        assert_eq!(step.line, format!("resolve {thread} no-action"));
+        let lines = node_a.thread_lines(group).unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with(&format!("thread {thread} resolved: no action"))),
+            "{lines:?}"
+        );
+
+        // `accept` names no event of its own, a malformed line is refused before
+        // anything is signed, and a non-member's step is refused at admission.
+        let accept = node_a.send_thread_line(group, &format!("accept {thread}"));
+        assert!(
+            accept
+                .unwrap_err()
+                .to_string()
+                .contains("names no thread event")
+        );
+        assert!(node_a.send_thread_line(group, "resolve nonsense").is_err());
+        assert!(
+            node_c
+                .send_thread_line(group, &format!("resolve {thread} no-action"))
+                .is_err()
+        );
+        assert_eq!(node_a.thread_lines(group).unwrap(), lines);
     }
 
     #[test]

@@ -6,6 +6,7 @@ import { FailClosed, parseBindingId } from "./routing.ts";
 export interface TenancyRegistryStatement {
   bind(...values: Array<string | number | null>): TenancyRegistryStatement;
   first<T extends Record<string, unknown>>(): Promise<T | null>;
+  run?(): Promise<unknown>;
 }
 
 /** Central tenancy database binding (D1 in the local Worker harness). */
@@ -19,10 +20,51 @@ export interface RegistryBinding {
   accountState: string;
 }
 
+export interface RegistryAccount {
+  accountId: string;
+  sub: string;
+  state: string;
+  tier: string;
+}
+
+/** Account values from the authenticated login flow. The caller is responsible
+ * for supplying a service-minted accountId and the provider subject that was
+ * verified by OIDC/OPAQUE; this writer is not a public route. */
+export interface AuthenticatedAccountRecord {
+  accountId: string;
+  sub: string;
+  emailContact: string | null;
+  createdAt: string;
+  tier: string;
+}
+
+/** A first binding after the client-held ID-key proof has been verified. */
+export interface VerifiedInitialBinding {
+  bindingId: string;
+  accountId: string;
+  irohId: string;
+  boundAt: string;
+}
+
 export type ProvisioningBlockReason = "binding_missing" | "binding_not_active" | "account_not_active";
 
 type RegistryRow = Record<string, unknown> & {
   binding_id: string;
+  binding_status: string;
+  account_state: string;
+};
+
+type AccountRow = Record<string, unknown> & {
+  account_id: string;
+  sub: string;
+  state: string;
+  tier: string;
+};
+
+type BindingDetailsRow = Record<string, unknown> & {
+  binding_id: string;
+  account_id: string;
+  iroh_id: string;
   binding_status: string;
   account_state: string;
 };
@@ -36,8 +78,165 @@ const LOOKUP_BINDING = `
    WHERE b.binding_id = ?
 `;
 
+const INSERT_ACCOUNT = `
+  INSERT INTO account (account_id, sub, email_contact, created_at, state, tier)
+  VALUES (?, ?, ?, ?, 'active', ?)
+  ON CONFLICT(sub) DO NOTHING
+`;
+
+const LOOKUP_ACCOUNT = `
+  SELECT account_id, sub, state, tier
+    FROM account
+   WHERE sub = ?
+`;
+
+const INSERT_INITIAL_BINDING = `
+  INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at)
+  SELECT ?, a.account_id, ?, 'active', ?
+    FROM account AS a
+   WHERE a.account_id = ?
+     AND a.state = 'active'
+     AND NOT EXISTS (
+       SELECT 1 FROM binding AS b
+        WHERE b.account_id = a.account_id AND b.status = 'active'
+     )
+  ON CONFLICT(binding_id) DO NOTHING
+`;
+
+const LOOKUP_BINDING_DETAILS = `
+  SELECT b.binding_id AS binding_id,
+         b.account_id AS account_id,
+         b.iroh_id AS iroh_id,
+         b.status AS binding_status,
+         a.state AS account_state
+    FROM binding AS b
+    JOIN account AS a ON a.account_id = b.account_id
+   WHERE b.binding_id = ?
+`;
+
+const LOOKUP_ACTIVE_BINDING = `
+  SELECT binding_id
+    FROM binding
+   WHERE account_id = ? AND status = 'active'
+   LIMIT 1
+`;
+
 export class TenancyRegistry {
   constructor(private readonly database?: TenancyDatabase) {}
+
+  /** Create the central account on first verified sign-in, or return the
+   * existing row for the same provider subject. Retries never replace the
+   * service-minted id, contact field, tier, or state. */
+  async createOrGetAccount(input: AuthenticatedAccountRecord): Promise<RegistryAccount> {
+    if (
+      !input.accountId || !input.sub || !input.createdAt || !input.tier ||
+      (input.emailContact !== null && typeof input.emailContact !== "string")
+    ) {
+      throw new FailClosed(400, "invalid_account_record", "authenticated account record is incomplete");
+    }
+    const database = this.requireDatabase();
+    const insert = database.prepare(INSERT_ACCOUNT).bind(
+      input.accountId,
+      input.sub,
+      input.emailContact,
+      input.createdAt,
+      input.tier,
+    );
+    if (!insert.run) {
+      throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry cannot write accounts; failing closed");
+    }
+    try {
+      await insert.run();
+    } catch {
+      // A repeated provider subject is resolved by the read below. A failed
+      // insert with no matching row remains fail-closed.
+    }
+
+    let row: AccountRow | null;
+    try {
+      row = await database.prepare(LOOKUP_ACCOUNT).bind(input.sub).first<AccountRow>();
+    } catch {
+      throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed");
+    }
+    if (row === null) {
+      throw new FailClosed(503, "invalid_tenancy_registry_record", "account write did not produce an authoritative row; failing closed");
+    }
+    if (
+      typeof row.account_id !== "string" ||
+      typeof row.sub !== "string" ||
+      row.sub !== input.sub ||
+      typeof row.state !== "string" ||
+      typeof row.tier !== "string"
+    ) {
+      throw new FailClosed(503, "invalid_tenancy_registry_record", "central tenancy registry returned an invalid account record; failing closed");
+    }
+    return { accountId: row.account_id, sub: row.sub, state: row.state, tier: row.tier };
+  }
+
+  /** Persist the first active binding only after the login authorizer has
+   * verified the client-held ID-key proof. This storage seam is internal and
+   * is not exposed by the Worker fetch router. The schema remains the final
+   * authority for binding-id uniqueness and the one-active-binding invariant. */
+  async createInitialBinding(input: VerifiedInitialBinding): Promise<RegistryBinding> {
+    if (!input.accountId || !input.irohId || !input.boundAt) {
+      throw new FailClosed(400, "invalid_binding_record", "verified binding record is incomplete");
+    }
+    const bindingId = parseBindingId(input.bindingId);
+    const database = this.requireDatabase();
+    const insert = database.prepare(INSERT_INITIAL_BINDING).bind(
+      bindingId,
+      input.irohId,
+      input.boundAt,
+      input.accountId,
+    );
+    if (!insert.run) {
+      throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry cannot write bindings; failing closed");
+    }
+    try {
+      await insert.run();
+    } catch {
+      throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry rejected a binding write; failing closed");
+    }
+
+    let row: BindingDetailsRow | null;
+    try {
+      row = await database.prepare(LOOKUP_BINDING_DETAILS).bind(bindingId).first<BindingDetailsRow>();
+    } catch {
+      throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed");
+    }
+    if (row === null) {
+      let account: (Record<string, unknown> & { state: string }) | null;
+      try {
+        account = await database.prepare("SELECT state FROM account WHERE account_id = ?")
+          .bind(input.accountId).first<Record<string, unknown> & { state: string }>();
+      } catch {
+        throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed");
+      }
+      if (account === null || account.state !== "active") {
+        throw new FailClosed(403, "registry_account_inactive", "an active central account is required before binding");
+      }
+      let existing: Record<string, unknown> | null;
+      try {
+        existing = await database.prepare(LOOKUP_ACTIVE_BINDING).bind(input.accountId).first<Record<string, unknown>>();
+      } catch {
+        throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed");
+      }
+      if (existing !== null) {
+        throw new FailClosed(409, "registry_binding_conflict", "account already has an active binding");
+      }
+      throw new FailClosed(503, "invalid_tenancy_registry_record", "binding write did not produce an authoritative row; failing closed");
+    }
+    if (
+      row.binding_id !== bindingId ||
+      row.account_id !== input.accountId ||
+      row.iroh_id !== input.irohId ||
+      row.binding_status !== "active" ||
+      row.account_state !== "active"
+    ) {
+      throw new FailClosed(409, "registry_binding_conflict", "binding id already names a different or inactive registry row");
+    }
+    return { bindingId: row.binding_id, bindingStatus: row.binding_status, accountState: row.account_state };
+  }
 
   /** Read the central binding and its owning account state. Missing rows
    * return null; database and corrupt-row errors fail closed. */
@@ -80,6 +279,17 @@ export class TenancyRegistry {
       bindingStatus: row.binding_status,
       accountState: row.account_state,
     };
+  }
+
+  private requireDatabase(): TenancyDatabase {
+    if (!this.database) {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry is not configured; failing closed",
+      );
+    }
+    return this.database;
   }
 
   /** Why an account/binding pair cannot start tenant provisioning, or null

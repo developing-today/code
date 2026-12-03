@@ -1,6 +1,6 @@
 # fleet queue: lifecycle verbs
 
-The lifecycle verbs move a claimed task through its life: attribution (`lane`, `bind`), lease care (`heartbeat`, `checkpoint`), waiting (`park`, `wake`, `block`, `unblock`, `dep-recheck`, `quarantine-recheck`, `repair`, `resolution-backfill`), and the terminal/revival verbs (`cancel`, `revive`, `fail`, `complete`, `verify-disposition`).
+The lifecycle verbs move a claimed task through its life: attribution (`lane`, `bind`), lease care (`heartbeat`, `checkpoint`), waiting (`park`, `wake`, `block`, `unblock`, `dep-recheck`, `quarantine-recheck`, `time-recheck`, `repair`, `resolution-backfill`), and the terminal/revival verbs (`cancel`, `revive`, `fail`, `complete`, `verify-disposition`).
 
 Shared rules, stated in [fleet queue: core verbs](queue-core.md) and not repeated in full here: the global exit-code vocabulary (0 ok, 1 gate/not-found, 2 usage, 3 transport/401, 4 broker store failure, 5 no-claim/no-row, 6 fallback switch); the `--worker` default `repo-worker-code`; the `--lane` resolution (flag → env `REPO_QUEUE_LANE` → null, broker checks worker alone); and `--progress` / `--progress-file` mutual exclusion.
 
@@ -142,6 +142,8 @@ usage: repo-queue park <task-id> [--worker <id>] [--lane <id>] --reason <text> [
 - **Person-wait guard (FDR-0013):** a park whose ready-condition kind is `person_answer`, or whose reason text names the owner as the release, is refused client-side (exit 2, before broker contact) unless it is a valid hands item; a valid hands item is stamped into `progress.hands = {kind, action}`. See the full guard under `block` below.
 - Park stamps `last_checked_at = now`, resets `check_outcome`, and the **park revalidation sweeper** later records `check_outcome` ∈ `confirmed` (condition unmet; park untouched), `released` (condition met → status `queued`, `not_before` null, `park_released` event), or `stale` (cannot verify).
 - **Revalidation mode (#16006):** the scheduled sweep runs LIVE by default — a satisfied broker-condition park (`task_terminal`, `task_status`, `event_seen`) is released to `queued` with a `park_released` event. Pass `observe_only=true` for a non-mutating observe cycle (releases logged as `would_release`). The home-manager sweeper opts out by writing `observe` to `~/.config/queue-broker/revalidator-mode`; an absent file (or `enabled`) keeps the live default. `person_answer` parks never release via the sweeper — they still require the person's `/wake`.
+- **Live verification, 2026-11-28 (lane oc-code-08, #16006 criterion 4):** manual live `/sweep {"revalidate":true,"observe_only":false,"min_age_seconds":86400,"limit":40}` (expire/prune/dep/quarantine riders off; those run on their own timers) against the deployed broker. Observe pass first: 163 checked → 21 `would_release`, 0 mutations. Live passes: 63 checked → 5 `released` (tasks 24407, 25348, 25428, 25539, 25461 — every one from the observe `would_release` set). Within minutes 24407/25539 were claimed, 25348/25461 reached done, and 25428 was claimed then re-parked with a new wait: resumed work, not stranded rows. Parked census 319 → 306 across the run; every departure is attributed (5 sweeper releases, 1 external claim, other-lane dispositions in the window; 7 new parks by other lanes). The sweep mutated no unrelated row. Caveats: the laptop's installed `fleet-queue-sweeper` generation still sends explicit `observe_only=true` (mode file absent, pre-#16006 script) — the scheduled 05:17 path goes live on the next home-manager switch, deliberately not run from this lane. Four satisfied parks (23023, 21693, 23789, 21659) remain parked with freshly stamped `last_checked_at` and await the next live cycle.
+- **Follow-up census, 2026-11-28 (lane code-g, #16006 criterion 4):** read-only observe `/sweep {"expire":false,"revalidate":true,"observe_only":true,"min_age_seconds":86400,"limit":40,"dep_recheck":false}` → 2 checked, both `stale`, 0 mutations. The four parks named above as awaiting the next live cycle have all moved without a second live sweep: 23789 was released by the oc-code-08 live run and is now done (lane code-h; `progress.park_revalidation.outcome=released at 2026-11-28T03:41:46Z`); 21693 is claimed by lane code-j (lease to 08:11Z); 23023 and 21659 remain parked with active lanes (oc-code-04, `not_before` 06:37Z; oc-code-02, S5a+S5b landed as PR #16433). Installed `fleet-queue-sweeper` generation verified still pre-#16006 (defaults `mode="observe"`, mode file absent) — the scheduled 05:17 path goes live on the next home-manager switch, a hands step deliberately not run from this lane.
 - Output: row (or `{task, lane_ledger[, follow_on_task_id]}`); a park closes the session binding window on the timeline.
 
 Exit codes: 0 parked · 2 usage / missing `--reason` / both delay flags / bad ready-condition / person-wait refusal · 3 transport · 4 broker store failure · 5 no matching claimed row.
@@ -201,13 +203,13 @@ usage: repo-queue block <task-id> [--worker <id>] [--lane <id>] --reason-class <
 | `--hands`                | `physical\|interactive-login\|payment\|signature` | unset                            | Hands kind for a valid person-wait (FDR-0013); must come with `--action`.                                            |
 | `--action`               | text                                              | unset                            | One sentence a person can do in five minutes: a single line of ≤200 chars that must not itself ask for a decision.   |
 
-**Behaviour.** Sets status `blocked`; the row keeps its claim identity in progress/ledger terms but is out of the claimable pool until unblocked, dep-cleared, or TTL-expired. Output: the row, exit 0. (The claim path also uses `/block` internally with reason-class `fallback_held` for the double-serve guard — see [core verbs](queue-core.md).) After a `/block`, the broker fire-and-forget raises the needs-drew alert for an escalated block, mirroring the client's own raise.
+**Behaviour.** Sets status `blocked`; the row keeps its claim identity in progress/ledger terms but is out of the claimable pool until unblocked, dep-cleared, or TTL-expired. Output: the row, exit 0. (The claim path also uses `/block` internally with reason-class `fallback_held` for the double-serve guard — see [core verbs](queue-core.md).) After a `/block`, the broker fire-and-forget raises the needs-user alert for an escalated block (alert key `needs-user:<ledger-id>`, renamed from `needs-drew:` by #13507 A3), mirroring the client's own raise.
 
 **Typed dependency blocks.** The parsed deps array sent to the broker is `[{kind:"pr"|"issue", repo, number} | {kind:"ci", repo, run_id} | {kind:"task", task_id}]` — never a prose block the broker cannot watch. The deps are stored on the task row in the **`blocked_deps`** column (TEXT, JSON) — the state the task calls `dep_blocked` when `blocked_deps` is non-empty — alongside `dep_recheck_seconds`, `dep_next_recheck_at`, and `dep_blocked_until`. The broker watches these deps and releases the task itself when they clear, or when the max TTL expires. Production cadence: the broker's sweep fires the dep recheck every minute; the `dep-recheck` verb is the manual trigger.
 
-**Person-wait guard (FDR-0013).** A block whose reason class is one of `escalated-to-user`, `drew_decision`, `person-answer`, or whose blocker text contains an owner-wait phrase ("awaiting drew", "needs the owner", "owner decision", "waiting for the owner", … — an 18-phrase list), waits on a person and is **refused** (exit 2, before broker contact) unless it is a hands item: `--hands physical|interactive-login|payment|signature` **and** `--action "<one sentence a person can do in five minutes>"`. The refusal text tells the worker a choice is theirs to make. Passing `--hands`/`--action` on a block that does _not_ wait on a person is also an error. A valid hands item is stamped `progress.hands`. The same guard applies to `park`.
+**Person-wait guard (FDR-0013).** A block whose reason class is one of `escalated-to-user`, `drew_decision`, `user_decision`, `person-answer`, or whose blocker text contains an owner-wait phrase ("awaiting drew", "needs the owner", "owner decision", "waiting for the owner", … — an 18-phrase list), waits on a person and is **refused** (exit 2, before broker contact) unless it is a hands item: `--hands physical|interactive-login|payment|signature` **and** `--action "<one sentence a person can do in five minutes>"`. The refusal text tells the worker a choice is theirs to make. Passing `--hands`/`--action` on a block that does _not_ wait on a person is also an error. A valid hands item is stamped `progress.hands`. (`user_decision` is the role-term successor of `drew_decision`, #13507 A4: both classes are recognised while stored rows still carry the old one.) The same guard applies to `park`.
 
-**Needs-drew payload.** Only for `--reason-class escalated-to-user` **with** `--ledger-id` and `--question`. Then the client stamps `progress.needs_drew.ledger_id`, sends a `needs_drew {ledger_id, question, context?, options, links}` object in the `/block` body, and _after the block lands_ posts the alert to the PM aggregator's alerts-intake (token resolved by name through fleet-secrets; value never printed). A failed alert post only warns on stderr — the block already succeeded and the verb still exits 0. Without ledger-id + question, an escalated block behaves exactly as before.
+**Needs-user payload (dual-key).** Only for `--reason-class escalated-to-user` **with** `--ledger-id` and `--question`. Then the client stamps the ledger id under both `progress.needs_user.ledger_id` and the legacy `progress.needs_drew.ledger_id`, and sends the payload object in the `/block` body under both keys — `needs_user {ledger_id, question, context?, options, links}` is the written key now (#13507 A1), `needs_drew` rides along for pre-rename brokers, and a receiving broker reads `needs_user` first — and _after the block lands_ posts the alert to the PM aggregator's alerts-intake (token resolved by name through fleet-secrets; value never printed). A failed alert post only warns on stderr — the block already succeeded and the verb still exits 0. Without ledger-id + question, an escalated block behaves exactly as before.
 
 Exit codes: 0 blocked · 2 usage / missing `--reason-class` or `--blocker` / bad dep ref / bad options/links shape / person-wait refusal / hands flags on a non-person block · 3 transport · 4 broker store failure · 5 no matching claimed row.
 
@@ -284,6 +286,21 @@ Exit codes: 0 ok · 2 usage · 3 transport · 4 broker store failure.
 $ fleet queue quarantine-recheck
 {"checked": 3, "requeued": 1, "still_quarantined": 2}
 ```
+
+## fleet queue time-recheck
+
+```text
+usage: repo-queue time-recheck [--task <id>] [--limit <n>]
+```
+
+| Flag      | Argument | Default               | Meaning                                            |
+| --------- | -------- | --------------------- | -------------------------------------------------- |
+| `--task`  | task id  | unset                 | Force one task's recheck instead of a full pass.   |
+| `--limit` | integer  | no documented default | Pass size limit; forwarded verbatim to the broker. |
+
+**Behaviour.** Runs the broker's time recheck pass now, or forces one blocked task's recheck with `--task`. The pass requeues blocked rows whose `{"kind": "time"}` ready condition has lapsed — the tasks `park` and `block` set aside until a time. Production cadence is the broker sweep's; this is the manual trigger (#14212). Output: the pass result row as JSON.
+
+Exit codes: 0 ok · 2 usage · 3 transport · 4 broker store failure.
 
 ## fleet queue repair
 
@@ -509,3 +526,105 @@ inventory, so `fleet queue --help` shows it.
 
 Exit codes: 0 success · 2 usage (including a missing or unresolvable
 priority).
+
+## fleet queue resume-update
+
+```text
+usage: repo-queue resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]
+```
+
+| Flag              | Argument   | Default                           | Meaning                                                                                                                                             |
+| ----------------- | ---------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<task-id>`       | task id    | required                          | The live task whose resume hint changes. Terminal tasks are refused.                                                                                |
+| `--session`       | session id | unset                             | The new `resume_session_id` hint (trimmed; must be non-empty). Mutually exclusive with `--clear`.                                                   |
+| `--clear`         | —          | off                               | Clear the hint (store NULL — no hint, the ordinary claim path).                                                                                     |
+| `--worker`        | worker id  | the authenticated caller identity | The acting worker. The actor is the authenticated caller identity presented over the broker's token channel; no free-form actor string is accepted. |
+| `--bound-session` | session id | unset                             | Presents the task's live-bound session (lane ledger) as the authorization path, for a caller acting for that session rather than as its worker.     |
+| `--operator`      | —          | off                               | Explicit operator action. Authorizes only together with `--reason`.                                                                                 |
+| `--reason`        | text       | unset                             | Why the hint changed; recorded in the audit event. Required on the operator path.                                                                   |
+
+**Behaviour.** Calls the broker's `POST /resume-update` (#9178 §1
+criterion 2, update half; the enqueue half landed with the storage
+and claim-wire slices). The broker authorizes the caller as the
+task creator (the actor on the task's `enqueued` event), the
+currently bound worker or session, or a reasoned operator action,
+and refuses everyone else — the refusal is itself recorded as a
+`resume_update_refused` event. A successful change updates the
+row's `resume_session_id` under a compare-and-swap guard and
+records a `resume_updated` event carrying actor, prior value, new
+value, reason, and the authorizing path. Setting the value the row
+already carries is a no-op (`changed: false`, no event). Prints
+the served task row as JSON.
+
+Exit codes: 0 success · 2 usage (including a blank/non-string
+`--session`, `--session` with `--clear`, a terminal task, an
+unauthorized caller, or a concurrent change to retry).
+
+## fleet queue manual-only-update
+
+```text
+usage: repo-queue manual-only-update <task-id> [--set | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]
+```
+
+| Flag              | Argument   | Default                           | Meaning                                                                                                                                             |
+| ----------------- | ---------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<task-id>`       | task id    | required                          | The live task whose `manual_only` flag changes. Terminal tasks are refused.                                                                         |
+| `--set`           | —          | off                               | Mark the task manual-only: automatic pick paths skip it; it can still be claimed by id. Mutually exclusive with `--clear`.                          |
+| `--clear`         | —          | off                               | Clear the flag: the task returns to the automatic pick paths.                                                                                       |
+| `--worker`        | worker id  | the authenticated caller identity | The acting worker. The actor is the authenticated caller identity presented over the broker's token channel; no free-form actor string is accepted. |
+| `--bound-session` | session id | unset                             | Presents the task's live-bound session (lane ledger) as the authorization path, for a caller acting for that session rather than as its worker.     |
+| `--operator`      | —          | off                               | Explicit operator action. Authorizes only together with `--reason`.                                                                                 |
+| `--reason`        | text       | unset                             | Why the flag changed; recorded in the audit event. Required on the operator path.                                                                   |
+
+**Behaviour.** Calls the broker's `POST /manual-only-update`
+(#9178 §4 criterion 1, update half; #16666). Enqueue could already
+set the flag and both automatic pick paths honor it, but this is
+the first production path that changes it on a live task — the
+§4 migration's parked-for-manual conversions run through it. The
+broker authorizes the caller as the task creator (the actor on
+the task's `enqueued` event), the currently bound worker or
+session, or a reasoned operator action, and refuses everyone
+else — the refusal is itself recorded as a
+`manual_only_update_refused` event. A successful change updates
+the row's `manual_only` under a compare-and-swap guard and
+records a `manual_only_updated` event carrying actor, prior
+value, new value, reason, and the authorizing path. Setting the
+value the row already carries is a no-op (`changed: false`, no
+event). Prints the served task row as JSON.
+
+Exit codes: 0 success · 2 usage (including `--set` with
+`--clear`, neither flag, a terminal task, an unauthorized
+caller, or a concurrent change to retry).
+
+## fleet queue lane-share
+
+```text
+usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]
+```
+
+| Flag        | Argument   | Default       | Meaning                                                                                                                      |
+| ----------- | ---------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `--from`    | YYYY-MM-DD | from `--days` | First day of the inclusive measurement range. Must be passed together with `--through`.                                      |
+| `--through` | YYYY-MM-DD | today (UTC)   | Last day of the inclusive measurement range. Must be passed together with `--from`.                                          |
+| `--days`    | count      | 8             | Range length in days ending today (UTC) when `--from`/`--through` are absent: a full 7-day window plus the day it closes on. |
+| `--out`     | path       | unset         | Also write the printed document to this file — the daily producer's `lane-share.json`.                                       |
+
+**Behaviour.** Calls the broker's `POST /lane-share-rows`
+(#1657), which starts from every terminal task in the range and
+left-joins the lane ledger (`repo_task_lane_ledger`, #1654), so
+tasks without an assignment record stay visible as `unrecorded`
+exclusions. The client maps the rows into the pure lane-share
+tally (`fleet-queue::lane_share`) and prints the
+`lane-share.json` document: per-day tallies fleet-wide and per
+queue (assignments by lane, fallbacks by reason, exclusions by
+reason — every tally reconciles, `opencode + direct + excluded
+== total`), the rolling 7-day executed share
+(`opencode / (opencode + direct)`; excluded rows are reported
+alongside, never in the denominator), the dates on which the
+below-floor alert fires (rolling share under 50% on two
+consecutive days, exactly once per streak), and the latest
+day's rolling share as the headline.
+
+Exit codes: 0 success · 1 output write failure · 2 usage
+(including only one of `--from`/`--through`, or a `--days`
+below 1) · 3 broker path unavailable.

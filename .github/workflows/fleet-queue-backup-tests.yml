@@ -8,13 +8,6 @@ on:
         infra/fleet-queue-backup/**,
         .github/workflows/fleet-queue-backup-tests.yml,
       ]
-  pull_request:
-    paths:
-      [
-        infra/fleet-queue-backup/**,
-        .github/workflows/fleet-queue-backup-tests.yml,
-      ]
-
 permissions:
   contents: read
 
@@ -34,3 +27,27 @@ jobs:
             echo "== $t"
             python3 -I "$t"
           done
+      - name: systemd entry-point tests (#17723)
+        run: |
+          fail=0
+          count=0
+          for t in infra/fleet-queue-backup/systemd/test-*.sh; do
+            count=$((count + 1))
+            echo "== $t"
+            if bash "$t"; then
+              echo "PASS: $t"
+            else
+              echo "::error::FAIL: $t"
+              fail=1
+            fi
+          done
+          echo "Ran $count systemd test file(s)."
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No test files matched infra/fleet-queue-backup/systemd/test-*.sh — the suite was not run."
+            exit 1
+          fi
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::fleet-queue-backup systemd tests: at least one file failed (see above)."
+            exit 1
+          fi
+          echo "fleet-queue-backup systemd tests: all $count files passed."

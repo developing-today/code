@@ -1,0 +1,22 @@
+# iroh-dns-server registration config - issue #14719, slice 3.
+#
+# Loopback-only registration shape, mirroring the upstream
+# config.dev.toml / Config::default field layout: the DNS plane and
+# the pkarr HTTP plane (PUT/GET /pkarr, /dns-query) bind 127.0.0.1,
+# HTTPS and metrics stay off, and the origin/SOA names are the
+# upstream example placeholders. Activation replaces the names with
+# our zone (publication discipline: #14717) and rebinds as the
+# public door requires; nothing here is live DNS state.
+
+[http]
+port = 8080
+bind_addr = "127.0.0.1"
+
+[dns]
+port = 5300
+bind_addr = "127.0.0.1"
+origins = ["irohdns.example.", "."]
+default_soa = "irohdns.example hostmaster.irohdns.example 0 10800 3600 604800 3600"
+default_ttl = 900
+rr_a = "127.0.0.1"
+rr_ns = "ns1.irohdns.example."

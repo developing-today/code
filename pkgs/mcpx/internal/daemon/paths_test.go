@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/daemon"
 )
@@ -280,6 +282,49 @@ func TestProcessAlive(t *testing.T) {
 	}
 	if daemon.ProcessAlive(0) || daemon.ProcessAlive(-1) {
 		t.Error("a non-positive pid is never a live daemon")
+	}
+}
+
+// #16312: a process that has exited but not been reaped is a zombie, and
+// a signal-0 probe reads it as alive forever in a container whose PID 1
+// does not reap orphans — a stopped daemon then reads as alive past every
+// caller's bound. ProcessAlive must read a zombie as dead.
+//
+// Oracle: the test owns the process's lifecycle. A started child is
+// alive; once killed it is a zombie until Wait reaps it, and ProcessAlive
+// must turn false at that middle step, not only after the reap. Platforms
+// other than linux and darwin have no sound zombie probe (processExited
+// falls back to signal 0 there), so the middle step is only asserted
+// where the probe exists.
+func TestProcessAliveReadsAZombieAsDead(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("no zombie probe on this platform")
+	}
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+
+	if !daemon.ProcessAlive(pid) {
+		t.Fatalf("ProcessAlive(%d) reports a running child as dead", pid)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for daemon.ProcessAlive(pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("ProcessAlive(%d) reports a killed, unreaped child (a zombie) as alive", pid)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := cmd.Wait(); err == nil {
+		t.Fatal("a killed child should report a non-nil wait status")
+	}
+	if daemon.ProcessAlive(pid) {
+		t.Fatalf("ProcessAlive(%d) reports a reaped child as alive", pid)
 	}
 }
 

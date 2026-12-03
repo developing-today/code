@@ -782,9 +782,14 @@ export interface TodayView {
   sectionDiagnosis?: SectionDiagnosis;
 }
 
-const PRIORITY_ORDER: Record<string, number> = { urgent: 0, high: 1, normal: 2, medium: 2, low: 3 };
+// Ratified band vocabulary (#9199, doc/agents/priority-model.md):
+// critical, high, normal, low — critical ranks first. Legacy `medium`
+// (a pre-taxonomy label) is tolerated by mapping it explicitly to
+// normal here. `urgent` was never a label in the taxonomy and is
+// removed (#16860); an absent/unrecognized value ranks as normal.
+const PRIORITY_ORDER: Record<string, number> = { critical: 0, high: 1, normal: 2, medium: 2, low: 3 };
 
-function priorityRank(priority: string | undefined): number {
+export function priorityRank(priority: string | undefined): number {
   const key = (priority ?? "normal").toLowerCase();
   return Object.hasOwn(PRIORITY_ORDER, key) ? PRIORITY_ORDER[key] : 2;
 }

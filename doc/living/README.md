@@ -1,7 +1,7 @@
 ---
 created: 2026-11-23
-last-modified: 2026-11-24
-revision: 2
+last-modified: 2026-12-02
+revision: 6
 ---
 
 # Living documents
@@ -34,8 +34,16 @@ Data files that are appended mechanically (e.g. dataset tables) may live beside 
 - [`decentralized-systems-stats.md`](decentralized-systems-stats.md) — verified quantitative dataset for decentralized-systems projects.
 - [`iroh/`](iroh/) — iroh ecosystem catalogues maintained by the weekly iroh digest (blog catalogue; talks and announcements).
 - [`roc/`](roc/) — Roc ecosystem catalogues maintained by the weekly Roc digest and media sweep (talks and announcements).
+- [`service-catalogue/`](service-catalogue/) — services, platforms, model labs, agents, and benchmarks: offerings, free/trial/eval terms, and value-today assessments, with a master free-tiers table.
+- [`patch-series-exchange.md`](patch-series-exchange.md) — the two-way contract for landing patch series from an authoring seat that cannot push: immutable published patches, manifest and rebase duties on their side, git-am + merge-up on ours.
+- [`design-register-intake-and-repair.md`](design-register-intake-and-repair.md) — the design register's new-design intake checklist, repair-item format and invariant keys (#8986 slice 2).
+- [`atlas-v1-design-set-ledger.md`](atlas-v1-design-set-ledger.md) — the Atlas v1 design mill's running checklist: workstreams A to I against their designs on `main` and their implementation issues (#9091).
 
 ## Change log
 
 - r1 (2026-11-23): Folder created under the DOCS-MIGRATION programme (#5983) with the header contract and the first living documents (flag-observations; iroh and roc catalogues follow in their own PRs).
 - r2 (2026-11-24): Added the decentralized-systems quantitative stats dataset migrated under #13877.
+- r3 (2026-11-30): Added the service catalogue (132 services, 10 groups, master free/trial/eval table).
+- r4 (2026-12-01): Added the patch-series exchange strategy, written from the first exchange (Series A PR #18145; Series B PR #18154).
+- r5 (2026-12-02): Added the design register intake and repair protocol (#8986 slice 2).
+- r6 (2026-12-02): Added the Atlas v1 design-set ledger (#9091).

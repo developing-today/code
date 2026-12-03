@@ -54,14 +54,21 @@ pub mod ctx_scope;
 #[cfg(all(test, feature = "queue-broker"))]
 mod hrana_double;
 mod label_enrich;
+mod lane_share;
 mod lifecycle;
+mod lifecycle_flow;
+mod lifecycle_limits;
+mod lifecycle_park;
+mod lifecycle_wake;
 mod links;
 mod notes;
+mod origination;
 mod placement_coord;
 mod placement_sessions;
 mod repair;
 mod stacks_outbox;
 mod staleness;
+mod sweep;
 mod work_identity;
 
 pub use actions_exec::*;
@@ -72,14 +79,21 @@ pub use claim_filter::*;
 pub use closed_bound::*;
 pub use core::*;
 pub use label_enrich::*;
+pub use lane_share::*;
 pub use lifecycle::*;
+pub use lifecycle_flow::*;
+pub use lifecycle_limits::*;
+pub use lifecycle_park::*;
+pub use lifecycle_wake::*;
 pub use links::*;
 pub use notes::*;
+pub use origination::*;
 pub use placement_coord::*;
 pub use placement_sessions::*;
 pub use repair::*;
 pub use stacks_outbox::*;
 pub use staleness::*;
+pub use sweep::*;
 pub use work_identity::*;
 
 #[cfg(test)]
@@ -98,11 +112,16 @@ mod tests {
             include_str!("turso_queue/claim.rs"),
             include_str!("turso_queue/claim_filter.rs"),
             include_str!("turso_queue/label_enrich.rs"),
+            include_str!("turso_queue/lifecycle_flow.rs"),
             include_str!("turso_queue/lifecycle.rs"),
+            include_str!("turso_queue/lifecycle_limits.rs"),
+            include_str!("turso_queue/lifecycle_park.rs"),
+            include_str!("turso_queue/lifecycle_wake.rs"),
             include_str!("turso_queue/placement_coord.rs"),
             include_str!("turso_queue/admin.rs"),
             include_str!("turso_queue/stacks_outbox.rs"),
             include_str!("turso_queue/staleness.rs"),
+            include_str!("turso_queue/sweep.rs"),
             include_str!("turso_queue/work_identity.rs"),
             include_str!("turso_queue/closed_bound.rs"),
             include_str!("turso_queue/admin_time.rs"),
@@ -1094,6 +1113,186 @@ mod tests {
         );
     }
 
+    /// A #16349-shaped triage packet: the production shape of
+    /// packet_13091 but kind triage with a matching :triage: key
+    /// (triage timebox 20, payload labels set so the mirror
+    /// enrichment — and its backend call — is skipped).
+    fn packet_16349(issue: i64) -> Value {
+        let mut p = packet_13091(issue);
+        p["dedupe_key"] = json!(format!(
+            "repo-health:v1:triage:developing-today/code:issue:{issue}"
+        ));
+        p["payload"]["kind"] = json!("triage");
+        p["payload"]["timebox_minutes"] = json!(20);
+        p
+    }
+
+    fn payload_16349(issue: i64) -> Value {
+        packet_16349(issue)["payload"].clone()
+    }
+
+    #[test]
+    fn enqueue_triage_after_completion_on_the_same_key_revives_16349() {
+        // #16349 monitor scenario, no fix follow-on ever landed:
+        // a triage re-file is a reassessment, not re-served work.
+        // Over a done predecessor with the same key the broker
+        // files a fresh queued row with the revived_from link (the
+        // #6838 revive path; #16007 recovery), instead of returning
+        // the done row the way #13091 requires for fix packets.
+        // The fix-key route answers the recovery check's follow-on
+        // lookup: no fix follow-on exists, so nothing covers the
+        // issue and the re-file revives.
+        let done = task_row_13091(
+            4242,
+            "done",
+            &payload_16349(10283),
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+        let fresh = task_row_13091(
+            4243,
+            "queued",
+            &payload_16349(10283),
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+        let (url, captured) = stub_pipeline_routed_13091(vec![
+            (
+                "repo-health:v1:fix:developing-today/code:issue:10283",
+                task_select_reply_13091(vec![]),
+            ),
+            ("dedupe_key = ?", task_select_reply_13091(vec![done])),
+            ("status IN (", task_select_reply_13091(vec![])),
+            ("status = 'done'", task_select_reply_13091(vec![])),
+            ("INSERT INTO tasks", insert_ok_13091(4243)),
+            (
+                "FROM tasks WHERE id = ?",
+                task_select_reply_13091(vec![fresh]),
+            ),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let req = json!({"queue": "repo-health-code-pilot", "packet": packet_16349(10283)});
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], 4243, "{out}");
+        assert_eq!(out["row"]["status"], "queued", "{out}");
+        assert_eq!(out["revived_from"]["task_id"], 4242, "{out}");
+        let bodies = captured.lock().unwrap();
+        assert!(
+            bodies.iter().any(|b| b.contains("INSERT INTO tasks")),
+            "a done triage predecessor must revive, not absorb: {bodies:?}"
+        );
+    }
+
+    #[test]
+    fn enqueue_triage_after_completion_under_another_key_revives_16349() {
+        // The identity twin of the same-key rule: a done triage
+        // holder under a different key must not absorb a triage
+        // re-file either. The stub answers the done-identity lookup
+        // with the holder itself, so only a skipped lookup files.
+        let done = task_row_13091(
+            4242,
+            "done",
+            &payload_16349(10283),
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+        let fresh = task_row_13091(
+            4243,
+            "queued",
+            &payload_16349(10283),
+            "repo-health:v1:triage:developing-today/code:issue:10283:dispatch:0123abcd",
+        );
+        let (url, captured) = stub_pipeline_routed_13091(vec![
+            (
+                "repo-health:v1:fix:developing-today/code:issue:10283",
+                task_select_reply_13091(vec![]),
+            ),
+            ("dedupe_key = ?", task_select_reply_13091(vec![])),
+            ("status IN (", task_select_reply_13091(vec![])),
+            ("status = 'done'", task_select_reply_13091(vec![done])),
+            ("INSERT INTO tasks", insert_ok_13091(4243)),
+            (
+                "FROM tasks WHERE id = ?",
+                task_select_reply_13091(vec![fresh]),
+            ),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let mut packet = packet_16349(10283);
+        packet["dedupe_key"] =
+            json!("repo-health:v1:triage:developing-today/code:issue:10283:dispatch:0123abcd");
+        let req = json!({"queue": "repo-health-code-pilot", "packet": packet});
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], 4243, "{out}");
+        assert!(
+            out.get("work_identity_collision").is_none(),
+            "no done holder absorbs a triage re-file: {out}"
+        );
+        let bodies = captured.lock().unwrap();
+        assert!(
+            bodies.iter().any(|b| b.contains("INSERT INTO tasks")),
+            "a done triage identity holder must not absorb: {bodies:?}"
+        );
+    }
+
+    #[test]
+    fn enqueue_triage_after_done_follow_on_revives_16349() {
+        // #16349 remainder beyond #16007: the fix follow-on already
+        // completed, but the issue is still open and labelled
+        // queue/queued with no live task, so the monitor re-files
+        // triage. A done fix is not the issue being done — the
+        // re-triage is the reassessment the label asks for, and its
+        // verdict (already-resolved or still-open) is what finally
+        // reconciles the label. The broker files a fresh queued row;
+        // no fix work is re-served (a follow-on the re-triage files
+        // carries the deterministic fix key, still absorbed by the
+        // #13091 done-fix rule) and a closed issue retires the
+        // revival at claim time (#10626).
+        let done_triage = task_row_13091(
+            4242,
+            "done",
+            &payload_16349(10283),
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+        let done_fix = task_row_13091(
+            4244,
+            "done",
+            &payload_13091(10283),
+            "repo-health:v1:fix:developing-today/code:issue:10283",
+        );
+        let fresh = task_row_13091(
+            4243,
+            "queued",
+            &payload_16349(10283),
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+        let (url, captured) = stub_pipeline_routed_13091(vec![
+            (
+                "repo-health:v1:fix:developing-today/code:issue:10283",
+                task_select_reply_13091(vec![done_fix.clone()]),
+            ),
+            ("= 'small_fix'", task_select_reply_13091(vec![done_fix])),
+            ("dedupe_key = ?", task_select_reply_13091(vec![done_triage])),
+            ("status IN (", task_select_reply_13091(vec![])),
+            ("status = 'done'", task_select_reply_13091(vec![])),
+            ("INSERT INTO tasks", insert_ok_13091(4243)),
+            (
+                "FROM tasks WHERE id = ?",
+                task_select_reply_13091(vec![fresh]),
+            ),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let req = json!({"queue": "repo-health-code-pilot", "packet": packet_16349(10283)});
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], 4243, "{out}");
+        assert_eq!(out["row"]["status"], "queued", "{out}");
+        assert_eq!(out["revived_from"]["task_id"], 4242, "{out}");
+        let bodies = captured.lock().unwrap();
+        assert!(
+            bodies.iter().any(|b| b.contains("INSERT INTO tasks")),
+            "a done fix follow-on must not block triage reassessment: {bodies:?}"
+        );
+    }
+
     #[test]
     fn enqueue_terminal_key_match_reports_dedupe_match_10627() {
         // The fleet monitor's 2026-11-25 finding on #10627: a fresh
@@ -1528,15 +1727,31 @@ mod tests {
                 .contains("SET lease_until = CASE WHEN julianday(lease_until) >= julianday(?1)"),
             "heartbeat statement must advance lease_until: {heartbeat_sql}"
         );
-        // Checkpoint's verb body touches no lease column.
+        // Checkpoint's verb body touches no lease column. The body
+        // ends at the next top-level item: verb_checkpoint is the
+        // last verb in lifecycle.rs, so the item after it is a
+        // #[cfg(test)] module whose SQL fixtures legitimately name
+        // lease_until — bounding only at the next verb slices to
+        // EOF and judges the test modules instead of the verb
+        // (#16774). The progress write is asserted present so the
+        // slice can never pass vacuously on an empty extraction.
         let lifecycle_src = include_str!("turso_queue/lifecycle.rs");
         let start = lifecycle_src
             .find("pub(crate) fn verb_checkpoint")
             .expect("verb_checkpoint exists");
         let body = &lifecycle_src[start..];
-        let end = body.find("\npub(crate) fn ").unwrap_or(body.len());
+        let end = ["\npub(crate) fn ", "\n#[cfg(test)]"]
+            .iter()
+            .filter_map(|marker| body.find(marker))
+            .min()
+            .unwrap_or(body.len());
+        let body = &body[..end];
         assert!(
-            !body[..end].contains("lease_until"),
+            body.contains("UPDATE tasks SET progress = ?"),
+            "extracted slice is verb_checkpoint's body: {body}"
+        );
+        assert!(
+            !body.contains("lease_until"),
             "verb_checkpoint must not write lease_until"
         );
     }
@@ -3166,6 +3381,130 @@ mod tests {
                 "only the unsatisfied/person parks stamp: {s}"
             );
         }
+    }
+
+    #[test]
+    fn revalidation_rate_bound_16006() {
+        // #16006 appended criterion: revalidation is rate-bounded —
+        // no wake storm when many conditions flip at once, with the
+        // cadence/backoff observable in task history.
+        //
+        // Oracle (oracle: the per-cycle bound): the default scheduled
+        // /sweep path asks the store for at most `limit` oldest-due
+        // parked rows (default 500) whose last check is older than
+        // `min_age_seconds` (default 24h), and every examined row
+        // leaves a history-visible event (park_released on release,
+        // park_revalidated otherwise) plus a fresh last_checked_at —
+        // so a mass condition flip drains at most one bounded batch
+        // per sweep and never re-wakes inside the backoff window.
+        let parked = task_select_reply_13091(vec![
+            parked_row_16006(401, &json!({"kind": "task_terminal", "task_id": 100})),
+            parked_row_16006(
+                402,
+                &json!({"kind": "task_status", "task_id": 200, "status": "blocked"}),
+            ),
+            parked_row_16006(
+                403,
+                &json!({"kind": "event_seen", "task_id": 300, "event_kind": "wake_ping"}),
+            ),
+            parked_row_16006(404, &json!({"kind": "person_answer"})),
+        ]);
+        let (url, captured) = stub_pipeline_routed_13091(vec![
+            ("\"value\":\"100\"", status_reply_16006("done")),
+            ("\"value\":\"200\"", status_reply_16006("queued")),
+            ("FROM events WHERE task_id", count_reply_16006(1)),
+            ("FROM tasks WHERE status = 'parked'", parked),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        // A tight explicit bound: at most 2 rows per cycle with a
+        // 1h backoff — the request must carry both to the store.
+        // (The stub has no SQL engine and answers canned rows
+        // regardless of LIMIT; the oracle asserts the bound is
+        // requested on the wire, which is what a real store
+        // enforces. Outcome counts below prove all four canned rows
+        // were examined exactly once this cycle.)
+        let out = verb_sweep(
+            &backend,
+            &json!({
+                "revalidate": true,
+                "expire": false,
+                "dep_recheck": false,
+                "quarantine_recheck": false,
+                "time_recheck": false,
+                "closed_bound": false,
+                "labels_sync": false,
+                "limit": 2,
+                "min_age_seconds": 3600,
+            }),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        let rev = &out["row"]["revalidation"];
+        assert_eq!(rev["released"], 2, "{out}");
+        assert_eq!(rev["confirmed"], 1, "{out}");
+        assert_eq!(rev["stale"], 1, "{out}");
+        let bodies = captured.lock().unwrap();
+        // 1. The parked read is bounded and oldest-due-first: one
+        // SELECT carrying LIMIT 2 and a ~1h-ago cutoff arg.
+        let selects: Vec<&String> = bodies
+            .iter()
+            .filter(|b| b.contains("FROM tasks WHERE status = 'parked'"))
+            .collect();
+        assert_eq!(selects.len(), 1, "{bodies:?}");
+        let sel: Value = serde_json::from_str(selects[0]).unwrap();
+        let stmt = sel["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| {
+                r["stmt"]["sql"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("FROM tasks WHERE status = 'parked'")
+            })
+            .expect("parked SELECT stmt")["stmt"]
+            .clone();
+        let sql = stmt["sql"].as_str().unwrap_or("");
+        assert!(
+            sql.contains("ORDER BY COALESCE(last_checked_at, updated_at) ASC"),
+            "{sql}"
+        );
+        assert!(sql.contains("LIMIT ?"), "{sql}");
+        let args = stmt["args"].as_array().cloned().unwrap_or_default();
+        assert_eq!(args.len(), 2, "{stmt}");
+        assert_eq!(args[1]["value"], "2", "{stmt}");
+        let cutoff = args[0]["value"].as_str().unwrap_or("").to_string();
+        assert!(cutoff.len() >= 20 && cutoff.ends_with('Z'), "{stmt}");
+        assert!(cutoff < now_iso(), "{stmt}");
+        // 2. Every examined row leaves history: 2 releases + 2
+        // check-stamps as events, so the cadence is observable in
+        // the event/task-history read surfaces.
+        let released_bodies = bodies
+            .iter()
+            .filter(|b| b.contains("\"park_released\""))
+            .count();
+        let revalidated_bodies = bodies
+            .iter()
+            .filter(|b| b.contains("\"park_revalidated\""))
+            .count();
+        assert_eq!(released_bodies, 2, "{bodies:?}");
+        assert_eq!(revalidated_bodies, 2, "{bodies:?}");
+        // 3. The broker defaults bound the unattended path: with no
+        // limit/min_age keys the cycle still caps at 500 rows with
+        // a 24h backoff — asserted at the source of the default.
+        let src = test_source();
+        let sweep_seg = src
+            .split("fn verb_sweep(")
+            .nth(1)
+            .and_then(|s| s.split("\n/// `/coverage`").next())
+            .unwrap_or("");
+        assert!(
+            sweep_seg.contains("req_i64(req, \"limit\").unwrap_or(500)"),
+            "the default sweep cycle must stay capped"
+        );
+        assert!(
+            sweep_seg.contains("req_i64(req, \"min_age_seconds\").unwrap_or(86_400)"),
+            "the default sweep cycle must keep its backoff"
+        );
     }
 
     #[test]

@@ -20,6 +20,9 @@ id-core = { path = "../id-core", default-features = false }
 id-directory = { path = "../id-directory", default-features = false }
 id-events = { path = "../id-events", default-features = false }
 id-groups = { path = "../id-groups", default-features = false }
+id-platform-gemini = { path = "../id-platform-gemini" }
+id-platform-gopher = { path = "../id-platform-gopher" }
+id-platform-html = { path = "../id-platform-html" }
 id-store = { path = "../id-store", default-features = false }
 id-sync = { path = "../id-sync", default-features = false }
 id-web = { path = "../id-web", default-features = false, optional = true }

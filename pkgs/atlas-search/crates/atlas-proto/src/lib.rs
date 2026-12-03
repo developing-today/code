@@ -42,8 +42,8 @@ impl Sensitivity {
     /// Parse a requested ceiling (#13506): a legacy spelling or a
     /// canonical ladder name (`public < internal < private <
     /// sensitive`). Stored and reported values stay on
-    /// [`Sensitivity::from_name`] and [`Sensitivity::name`] until the
-    /// output cutover is decided.
+    /// [`Sensitivity::from_name`] and [`Sensitivity::name`]; reported
+    /// `effective_ceiling` fields are read in either spelling.
     pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
         Sensitivity::from_name(name).or(match name {
             "public" => Some(Sensitivity::Shareable),
@@ -92,9 +92,13 @@ const CEILING_NAMES: [&str; 8] = [
     "sensitive",
 ];
 
-/// Deserialize a requested ceiling, accepting either spelling. Only
-/// request ceilings use this; every other sensitivity field keeps
-/// the strict legacy serde names.
+/// Deserialize a ceiling, accepting either spelling. Request
+/// ceilings and the reported `effective_ceiling` fields use this, so
+/// a reader is ready for a service that reports canonical names
+/// (#13506 stage 4). The service itself keeps reporting the legacy
+/// name until the atlas-search Worker that checks it is redeployed
+/// with its either-spelling check; every other sensitivity field
+/// keeps the strict legacy serde names.
 fn deserialize_ceiling<'de, D>(deserializer: D) -> Result<Sensitivity, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -312,6 +316,15 @@ fn default_embedder() -> String {
     "auto".to_string()
 }
 
+/// The design maximum for every candidate-depth knob (design
+/// section 2): the per-branch `pool`, and the query-time
+/// `shard_top_k` / `global_top_k` fan-out limits. Single-sourced
+/// here (#5774) so the CLI, the server, and this contract's own
+/// validation enforce the same cap — a guard rail against an
+/// absurd depth melting the shards, defined once rather than as a
+/// hardcoded literal at each enforcement site.
+pub const MAX_POOL_ENTRIES: usize = 400;
+
 /// Query-time controls shared by the CLI, raw JSON request and atlas-core.
 /// The shape and provisional production defaults are versioned together in
 /// `query-parameters-v1.json`. Controls for stages not implemented yet
@@ -328,6 +341,17 @@ pub struct SearchParametersV1 {
     pub fts_weight: f64,
     #[serde(default = "default_vector_weight")]
     pub vector_weight: f64,
+    /// Per-signal score multipliers (#5774): scale a signal's
+    /// fused score contribution independently of its RRF weight.
+    /// The weight shapes the rank contribution (and a weight of 0
+    /// removes the signal); the multiplier scales the resulting
+    /// score, so benchmark sweeps can re-scale a signal without
+    /// restating its weight. A multiplier of 0 zeroes the signal's
+    /// score contribution while its ranks still record provenance.
+    #[serde(default = "default_fts_multiplier")]
+    pub fts_multiplier: f64,
+    #[serde(default = "default_vector_multiplier")]
+    pub vector_multiplier: f64,
     #[serde(default = "default_jaccard_depth")]
     pub jaccard_depth: usize,
     #[serde(default = "default_jaccard_threshold")]
@@ -348,6 +372,18 @@ pub struct SearchParametersV1 {
     /// still land in the cache (refresh semantics).
     #[serde(default = "default_no_cache")]
     pub no_cache: bool,
+    /// #9092 A2 (issue #18628): serve only a fresh cached entry.
+    /// A stale entry is never served, even inside the staleness
+    /// window (design #9092 s5.2/s5.3): the request runs and
+    /// refreshes the entry. This is the one documented exception
+    /// in `canonical_key_material` — the flag is NOT key
+    /// material, because it changes whether the cache is used,
+    /// never what a correct answer is. In the service, entries
+    /// are snapshot-bound, so a realtime request after a snapshot
+    /// change already runs rather than serves; the staleness
+    /// window the flag guards is the Worker's (A3, A4).
+    #[serde(default = "default_realtime")]
+    pub realtime: bool,
     /// #5668 slice 2: block for the full fused result instead of
     /// returning a job handle + first page. The service protocol
     /// default is false; the CLI one-shot sets it (its mode
@@ -382,6 +418,12 @@ fn default_fts_weight() -> f64 {
 fn default_vector_weight() -> f64 {
     default_f64("vector_weight")
 }
+fn default_fts_multiplier() -> f64 {
+    default_f64("fts_multiplier")
+}
+fn default_vector_multiplier() -> f64 {
+    default_f64("vector_multiplier")
+}
 fn default_jaccard_depth() -> usize {
     default_usize("jaccard_depth")
 }
@@ -402,6 +444,9 @@ fn default_raw() -> bool {
 }
 fn default_no_cache() -> bool {
     default_bool("no_cache")
+}
+fn default_realtime() -> bool {
+    default_bool("realtime")
 }
 fn default_wait() -> bool {
     default_bool("wait")
@@ -480,9 +525,12 @@ impl SearchParametersV1 {
             ("shard_top_k", self.shard_top_k),
             ("global_top_k", self.global_top_k),
         ] {
-            if !(1..=400).contains(&value) {
-                return Err(format!("{name} must be between 1 and 400"));
+            if !(1..=MAX_POOL_ENTRIES).contains(&value) {
+                return Err(format!("{name} must be between 1 and {MAX_POOL_ENTRIES}"));
             }
+        }
+        if self.jaccard_depth > 4000 {
+            return Err("jaccard_depth must be between 0 and 4000".to_string());
         }
         if self.rrf_k == 0 || self.rrf_k > 10_000 {
             return Err("rrf_k must be between 1 and 10000".to_string());
@@ -490,6 +538,8 @@ impl SearchParametersV1 {
         for (name, value) in [
             ("fts_weight", self.fts_weight),
             ("vector_weight", self.vector_weight),
+            ("fts_multiplier", self.fts_multiplier),
+            ("vector_multiplier", self.vector_multiplier),
         ] {
             if !value.is_finite() || value < 0.0 {
                 return Err(format!("{name} must be a finite non-negative number"));
@@ -497,6 +547,11 @@ impl SearchParametersV1 {
         }
         if self.fts_weight == 0.0 && self.vector_weight == 0.0 {
             return Err("at least one of fts_weight or vector_weight must be positive".to_string());
+        }
+        if self.fts_multiplier == 0.0 && self.vector_multiplier == 0.0 {
+            return Err(
+                "at least one of fts_multiplier or vector_multiplier must be positive".to_string(),
+            );
         }
         if !self.jaccard_threshold.is_finite()
             || self.jaccard_threshold < 0.0
@@ -533,7 +588,13 @@ impl SearchParametersV1 {
     /// constructor: the service dedupe key stores it verbatim and
     /// the result cache hashes it (see result_cache_key); a flag
     /// added here must be added to this string, and the flag
-    /// sensitivity tests below fail until it is.
+    /// sensitivity tests below fail until it is. The single
+    /// documented exception is `realtime` (#18628, design #9092
+    /// s5.3 as corrected 2026-12-02T23:12Z): it is deliberately
+    /// absent from this string, so the cache key is identical
+    /// with and without the flag — pinned by
+    /// `realtime_is_excluded_from_the_cache_key` below. (`no_cache`
+    /// stays in the key, per #5668.)
     pub fn canonical_key_material(
         &self,
         expand: usize,
@@ -541,12 +602,14 @@ impl SearchParametersV1 {
         with_message: bool,
     ) -> String {
         format!(
-            "pv={}|shard_top_k={}|global_top_k={}|fts_weight={}|vector_weight={}|jaccard_depth={}|jaccard_threshold={}|rrf_k={}|planner={}|spell={}|hint={}|variant={:?}|raw={}|no_cache={}|wait={}|hydrate={}|raw_mode={}|expand={}|group={}|with_message={}",
+            "pv={}|shard_top_k={}|global_top_k={}|fts_weight={}|vector_weight={}|fts_multiplier={}|vector_multiplier={}|jaccard_depth={}|jaccard_threshold={}|rrf_k={}|planner={}|spell={}|hint={}|variant={:?}|raw={}|no_cache={}|wait={}|hydrate={}|raw_mode={}|expand={}|group={}|with_message={}",
             self.parameters_version,
             self.shard_top_k,
             self.global_top_k,
             self.fts_weight,
             self.vector_weight,
+            self.fts_multiplier,
+            self.vector_multiplier,
             self.jaccard_depth,
             self.jaccard_threshold,
             self.rrf_k,
@@ -577,12 +640,14 @@ impl SearchParametersV1 {
         query: &str,
         snapshot_id: &str,
         ceiling: &str,
+        corpora: &[String],
         expand: usize,
         group_by_session: bool,
         with_message: bool,
     ) -> String {
         let material = format!(
-            "atlas-result-cache/v1|query={query}|snapshot={snapshot_id}|ceiling={ceiling}|{}",
+            "atlas-result-cache/v1|query={query}|snapshot={snapshot_id}|ceiling={ceiling}|corpora={}|{}",
+            normalize_corpora(corpora).join(","),
             self.canonical_key_material(expand, group_by_session, with_message)
         );
         let digest = Sha256::digest(material.as_bytes());
@@ -606,12 +671,23 @@ pub struct SearchRequest {
     /// spelling is accepted (#13506).
     #[serde(default, deserialize_with = "deserialize_ceiling")]
     pub ceiling: Sensitivity,
+    /// The corpus scope (#16880): the corpora (staging-unit ids)
+    /// this search may draw from. Empty = unscoped, the
+    /// pre-corpus behavior. A non-empty scope is enforced inside
+    /// the branch queries (at shard selection, pre-ranking) and
+    /// reported back as the page's `effective_corpora`; branch
+    /// paths that cannot scope by corpus fail the job rather than
+    /// serving unscoped results. Like the ceiling, the scope is
+    /// part of the result-cache key material, so a result computed
+    /// for a wider scope can never serve a narrower one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corpora: Vec<String>,
     /// Final result entries to compute (flat results, or sessions
     /// when `group_by_session` is set).
     #[serde(default = "default_k")]
     pub k: usize,
     /// Per-branch candidate pool depth. The server enforces the
-    /// design maximum of 400.
+    /// design maximum, [`MAX_POOL_ENTRIES`].
     #[serde(default = "default_pool")]
     pub pool: usize,
     #[serde(default)]
@@ -656,6 +732,7 @@ impl Default for SearchRequest {
             mode: SearchMode::default(),
             filters: FilterSpec::default(),
             ceiling: Sensitivity::default(),
+            corpora: Vec::new(),
             k: default_k(),
             pool: default_pool(),
             group_by_session: false,
@@ -670,6 +747,17 @@ impl Default for SearchRequest {
             context: None,
         }
     }
+}
+
+/// The canonical form of a corpus scope (#16880): sorted,
+/// deduplicated. Scopes are sets — order and repetition in a
+/// request carry no meaning — so every comparison, cache key, and
+/// effective-scope report uses this form.
+pub fn normalize_corpora(corpora: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = corpora.to_vec();
+    out.sort();
+    out.dedup();
+    out
 }
 
 impl SearchRequest {
@@ -690,7 +778,12 @@ pub struct JobCreated {
     /// credential and cannot submit work.
     pub job_token: String,
     pub status: JobStatus,
+    #[serde(deserialize_with = "deserialize_ceiling")]
     pub effective_ceiling: Sensitivity,
+    /// The corpus scope the job runs under (#16880), in canonical
+    /// (sorted, deduplicated) form; empty = unscoped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_corpora: Vec<String>,
     /// Jobs ahead of / including this job in the bounded FIFO
     /// execution queue at response time (0 when it started
     /// immediately). Queueing is a protocol property: agent
@@ -751,7 +844,12 @@ pub struct JobStatusResponse {
     pub job_id: String,
     pub status: JobStatus,
     pub branch_states: BranchStates,
+    #[serde(deserialize_with = "deserialize_ceiling")]
     pub effective_ceiling: Sensitivity,
+    /// The corpus scope the job runs under (#16880), canonical
+    /// form; empty = unscoped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_corpora: Vec<String>,
     /// The requested per-branch pool actually used by the job.
     pub pool: usize,
     #[serde(default)]
@@ -780,7 +878,14 @@ pub struct JobStatusResponse {
 pub struct SearchPage {
     pub job_id: String,
     pub status: JobStatus,
+    #[serde(deserialize_with = "deserialize_ceiling")]
     pub effective_ceiling: Sensitivity,
+    /// The corpus scope this page was computed under (#16880),
+    /// canonical form; empty = unscoped. Callers that requested a
+    /// scope verify this equals it before serving or caching the
+    /// page — the same rule as `effective_ceiling`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effective_corpora: Vec<String>,
     pub envelope: Json,
     pub results: Vec<Json>,
     pub next_cursor: Option<String>,
@@ -801,6 +906,7 @@ pub struct JobSummary {
     pub query: String,
     pub mode: SearchMode,
     pub pool: usize,
+    #[serde(deserialize_with = "deserialize_ceiling")]
     pub effective_ceiling: Sensitivity,
     pub submitted_at_ms: u64,
     pub expires_at_ms: u64,
@@ -965,6 +1071,54 @@ mod tests {
     }
 
     #[test]
+    fn effective_ceiling_reads_either_spelling_and_still_reports_legacy() {
+        // #13506 stage 4: readers accept the canonical ladder name
+        // (public < internal < private < sensitive) and the legacy
+        // one. Emission stays legacy until the atlas-search Worker's
+        // either-spelling ceiling check is deployed; a deployed Worker
+        // that only knows the legacy name would refuse every search.
+        for (rung, legacy, canonical) in [
+            (Sensitivity::Shareable, "shareable", "public"),
+            (Sensitivity::Personal, "personal", "internal"),
+            (Sensitivity::LocalOnly, "local-only", "private"),
+            (Sensitivity::SecretBearing, "secret-bearing", "sensitive"),
+        ] {
+            let summary = JobSummary {
+                job_id: "j".into(),
+                status: JobStatus::Done,
+                query: "q".into(),
+                mode: SearchMode::Hybrid,
+                pool: 100,
+                effective_ceiling: rung,
+                submitted_at_ms: 0,
+                expires_at_ms: 1,
+                queue_position: None,
+            };
+            let wire = serde_json::to_value(&summary).unwrap();
+            assert_eq!(wire["effective_ceiling"], legacy);
+            for spelling in [legacy, canonical] {
+                let mut w = wire.clone();
+                w["effective_ceiling"] = serde_json::json!(spelling);
+                assert_eq!(
+                    serde_json::from_value::<JobSummary>(w.clone()).unwrap(),
+                    summary
+                );
+                let page: SearchPage = serde_json::from_value(serde_json::json!({
+                    "job_id": "j", "status": "done", "effective_ceiling": spelling,
+                    "envelope": {}, "results": [], "next_cursor": null, "total_results": 0
+                }))
+                .unwrap();
+                assert_eq!(page.effective_ceiling, rung);
+            }
+        }
+        let bad = serde_json::from_value::<JobSummary>(serde_json::json!({
+            "job_id": "j", "status": "done", "query": "q", "mode": "hybrid", "pool": 1,
+            "effective_ceiling": "secret", "submitted_at_ms": 0, "expires_at_ms": 1
+        }));
+        assert!(bad.is_err());
+    }
+
+    #[test]
     fn search_request_defaults_are_production_defaults() {
         let req: SearchRequest = serde_json::from_str("{\"query\":\"atlas\"}").unwrap();
         assert_eq!(req.mode, SearchMode::Hybrid);
@@ -984,6 +1138,8 @@ mod tests {
             "global_top_k":8,
             "fts_weight":1.5,
             "vector_weight":0.75,
+            "fts_multiplier":2.0,
+            "vector_multiplier":0.5,
             "jaccard_depth":0,
             "jaccard_threshold":0.0,
             "rrf_k":20,
@@ -997,13 +1153,34 @@ mod tests {
         assert_eq!(req.parameters.shard_top_k, 32);
         assert_eq!(req.parameters.global_top_k, 8);
         assert_eq!(req.parameters.rrf_k, 20);
+        assert_eq!(req.parameters.fts_multiplier, 2.0);
+        assert_eq!(req.parameters.vector_multiplier, 0.5);
         assert!(req.parameters.raw);
         let wire = serde_json::to_value(req).unwrap();
         assert_eq!(wire["shard_top_k"], 32);
         assert_eq!(wire["global_top_k"], 8);
         assert_eq!(wire["rrf_k"], 20);
+        assert_eq!(wire["fts_multiplier"], 2.0);
+        assert_eq!(wire["vector_multiplier"], 0.5);
         assert_eq!(wire["raw"], true);
         assert!(wire.get("parameters").is_none());
+    }
+
+    /// Oracle: design section 2's candidate-depth maximum — the
+    /// single-sourced cap is 400, and the top-k validation message
+    /// names it exactly as the CLI and server messages do.
+    #[test]
+    fn pool_cap_is_the_design_maximum_and_names_it() {
+        assert_eq!(MAX_POOL_ENTRIES, 400);
+        let mut p = SearchParametersV1::default();
+        p.shard_top_k = MAX_POOL_ENTRIES + 1;
+        assert_eq!(
+            p.validate(0).unwrap_err(),
+            "shard_top_k must be between 1 and 400"
+        );
+        let mut p = SearchParametersV1::default();
+        p.global_top_k = MAX_POOL_ENTRIES;
+        assert!(p.validate(0).is_ok());
     }
 
     #[test]
@@ -1015,6 +1192,11 @@ mod tests {
         let mut p = defaults.clone();
         p.jaccard_depth = 10;
         assert!(p.validate(0).is_ok());
+        // The JSON path carries the same guard-rail as the CLI (#5774).
+        p.jaccard_depth = 4000;
+        assert!(p.validate(0).is_ok());
+        p.jaccard_depth = 4001;
+        assert!(p.validate(0).unwrap_err().contains("jaccard_depth"));
         let mut p = defaults.clone();
         p.jaccard_threshold = 1.5;
         assert!(p.validate(0).unwrap_err().contains("jaccard_threshold"));
@@ -1027,6 +1209,23 @@ mod tests {
         let mut p = defaults.clone();
         p.fts_weight = f64::NAN;
         assert!(p.validate(0).unwrap_err().contains("finite"));
+        // Multipliers (#5774): finite non-negative, and not both
+        // zero (every fused score would be 0). One zero is the
+        // explicit per-query way to silence a signal's score.
+        let mut p = defaults.clone();
+        p.fts_multiplier = 0.0;
+        assert!(p.validate(0).is_ok());
+        let mut p = defaults.clone();
+        p.vector_multiplier = f64::NAN;
+        assert!(p.validate(0).unwrap_err().contains("finite"));
+        let mut p = defaults.clone();
+        p.fts_multiplier = 0.0;
+        p.vector_multiplier = 0.0;
+        assert!(
+            p.validate(0)
+                .unwrap_err()
+                .contains("fts_multiplier or vector_multiplier")
+        );
         let mut p = defaults;
         p.raw = true;
         assert!(p.validate(1).unwrap_err().contains("raw mode"));
@@ -1049,6 +1248,7 @@ mod tests {
     fn flag_defaults_come_from_the_versioned_json() {
         let p = SearchParametersV1::default();
         assert!(!p.no_cache);
+        assert!(!p.realtime);
         assert!(!p.wait);
         assert_eq!(p.hydrate, 0);
         assert_eq!(p.raw_mode, RawMode::Off);
@@ -1060,10 +1260,40 @@ mod tests {
     }
 
     #[test]
+    fn corpus_scope_changes_the_result_cache_key() {
+        // Oracle (#16880): the corpus scope is key material — a
+        // result computed for a wider scope can never serve a
+        // narrower one — and the scope is a set: order and
+        // repetition do not change the key.
+        let p = SearchParametersV1::default();
+        let key =
+            |corpora: &[String]| p.result_cache_key("q", "s", "personal", corpora, 0, false, false);
+        let a = vec!["agent-memory".to_string()];
+        let ab = vec!["agent-memory".to_string(), "fleet-memory".to_string()];
+        let ba = vec!["fleet-memory".to_string(), "agent-memory".to_string()];
+        assert_ne!(key(&[]), key(&a));
+        assert_ne!(key(&a), key(&ab));
+        assert_eq!(key(&ab), key(&ba), "scope is a set: order is not material");
+        assert_eq!(
+            key(&ab),
+            key(&[
+                "agent-memory".into(),
+                "agent-memory".into(),
+                "fleet-memory".into()
+            ]),
+            "scope is a set: repetition is not material"
+        );
+        assert_eq!(
+            normalize_corpora(&ba),
+            vec!["agent-memory".to_string(), "fleet-memory".to_string()]
+        );
+    }
+
+    #[test]
     fn every_flag_changes_the_result_cache_key() {
         let base = SearchParametersV1::default();
         let key = |p: &SearchParametersV1, expand: usize, group: bool, wm: bool| {
-            p.result_cache_key("query", "snap1", "personal", expand, group, wm)
+            p.result_cache_key("query", "snap1", "personal", &[], expand, group, wm)
         };
         let base_key = key(&base, 0, false, false);
         // Deterministic: same inputs, same key.
@@ -1072,15 +1302,15 @@ mod tests {
         // Query / snapshot / ceiling sensitivity.
         assert_ne!(
             base_key,
-            base.result_cache_key("other", "snap1", "personal", 0, false, false)
+            base.result_cache_key("other", "snap1", "personal", &[], 0, false, false)
         );
         assert_ne!(
             base_key,
-            base.result_cache_key("query", "snap2", "personal", 0, false, false)
+            base.result_cache_key("query", "snap2", "personal", &[], 0, false, false)
         );
         assert_ne!(
             base_key,
-            base.result_cache_key("query", "snap1", "local-only", 0, false, false)
+            base.result_cache_key("query", "snap1", "local-only", &[], 0, false, false)
         );
         // Each slice-2 flag, flipped one at a time.
         let mut p = base.clone();
@@ -1136,6 +1366,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn realtime_is_excluded_from_the_cache_key() {
+        // Oracle: #18628 acceptance — the cache key is identical
+        // with and without the flag (design #9092 s5.3, the one
+        // documented exception in canonical_key_material), while
+        // the flag itself round-trips on the wire and an old
+        // request without the field parses unchanged (covered by
+        // flag_defaults_come_from_the_versioned_json: the pre-A2
+        // shape {"raw": false} still equals the defaults).
+        let base = SearchParametersV1::default();
+        let mut p = base.clone();
+        p.realtime = true;
+        assert_eq!(
+            base.canonical_key_material(0, false, false),
+            p.canonical_key_material(0, false, false),
+            "realtime must not be canonical key material"
+        );
+        assert_eq!(
+            base.result_cache_key("query", "snap1", "personal", &[], 0, false, false),
+            p.result_cache_key("query", "snap1", "personal", &[], 0, false, false),
+            "realtime must not change the result cache key"
+        );
+        let req: SearchRequest =
+            serde_json::from_str("{\"query\":\"atlas\",\"realtime\":true}").unwrap();
+        assert!(req.parameters.realtime);
+        let wire = serde_json::to_value(&req).unwrap();
+        assert_eq!(wire["realtime"], true);
+        let req: SearchRequest = serde_json::from_str("{\"query\":\"atlas\"}").unwrap();
+        assert!(!req.parameters.realtime, "absent field defaults to false");
+    }
+
     proptest::proptest! {
         /// Property: the key is a function of exactly the inputs
         /// it claims -- two parameter sets that differ in any
@@ -1156,19 +1417,19 @@ mod tests {
             p.wait = wait;
             p.hydrate = hydrate;
             p.raw_mode = modes[raw_mode_idx];
-            let k1 = p.result_cache_key("q", "s", "personal", expand, group, false);
-            let k2 = p.result_cache_key("q", "s", "personal", expand, group, false);
+            let k1 = p.result_cache_key("q", "s", "personal", &[], expand, group, false);
+            let k2 = p.result_cache_key("q", "s", "personal", &[], expand, group, false);
             proptest::prop_assert_eq!(&k1, &k2);
             // Flip exactly one component: the key must move.
             let mut q = p.clone();
             q.no_cache = !q.no_cache;
-            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", expand, group, false));
+            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", &[], expand, group, false));
             let mut q = p.clone();
             q.hydrate += 1;
-            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", expand, group, false));
+            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", &[], expand, group, false));
             let mut q = p.clone();
             q.raw_mode = modes[(raw_mode_idx + 1) % 3];
-            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", expand, group, false));
+            proptest::prop_assert_ne!(&k1, &q.result_cache_key("q", "s", "personal", &[], expand, group, false));
         }
     }
 

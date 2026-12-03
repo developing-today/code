@@ -1,6 +1,6 @@
 # fleet queue: core verbs
 
-`fleet queue` is the repo work queue: enqueue, claim, and complete tasks through the queue broker. Inside the binary the same surface is the standalone `repo-queue` program, and every per-verb usage string says `repo-queue`, not `fleet queue`; the two spellings are identical. The full command list is: `validate, enqueue, list, claim, release, lane, bind, heartbeat, checkpoint, park, wake, block, unblock, dep-recheck, quarantine-recheck, cancel, revive, fail, complete, verify-disposition, timeline, history, show, staleness, needs-user, models, health, signal, fallback, dispatch, session, surfaces, outbox, stack`.
+`fleet queue` is the repo work queue: enqueue, claim, and complete tasks through the queue broker. Inside the binary the same surface is the standalone `repo-queue` program, and every per-verb usage string says `repo-queue`, not `fleet queue`; the two spellings are identical. The full command list is: `validate, enqueue, list, show, meta, claim, release, lane, bind, heartbeat, checkpoint, reprioritize, resume-update, manual-only-update, park, wake, block, unblock, link, note, dep-recheck, quarantine-recheck, time-recheck, repair, resolution-backfill, cancel, revive, fail, complete, verify-disposition, timeline, history, staleness, lane-share, needs-user, models, health, signal, fallback, dispatch, session, surfaces, placement-load, outbox, stack`.
 
 Task states are `queued`, `claimed`, `parked`, `blocked`, `needs_review` (live) and `done`, `failed`, `cancelled` (terminal).
 
@@ -58,9 +58,9 @@ usage: repo-queue validate <packet-path>
 
 **Behaviour.** Loads the packet and validates it _through the broker_ (`/validate`). An unreadable file dies exit 2 `cannot read packet file: …`; invalid JSON dies exit 2 `packet file is not valid JSON: …`. Validation failure dies with the broker's exit code and the joined error list. On success it prints, on stdout, `{"valid": true, "dedupe_key": <packet.dedupe_key|null>, "kind": <payload.kind|null>, "title": <packet.title|null>}`.
 
-The validator checks, among other things: `priority` on the design scale [10, 20, 30, 40, 50, 70, 90]; `max_attempts` 1..=1000 (design default 1000); payload size hard ceiling 16384 bytes (warn above 4096); the payload `schema` const `"repo-task/v1"`; `kind` one of six values the validator allows (`pr_shepherd, triage, small_fix, ci_investigation, second_pass, feature_slice`); `repo` on the validator's 9-repo allowlist; and the identity rule — a packet must carry at least one of `issue`, `prs` (non-empty), `set`, or `source`.
+The validator checks, among other things: `priority` on the design scale [10, 20, 30, 40, 50, 70, 90]; `max_attempts` 1..=1000 (design default 1000); payload size hard ceiling 16384 bytes (warn above 4096); the payload `schema` const `"repo-task/v1"`; `kind` one of seven values the validator allows (`pr_shepherd, triage, small_fix, ci_investigation, second_pass, feature_slice, prompt`); `repo` on the validator's 9-repo allowlist; and the identity rule — a packet must carry at least one of `issue`, `prs` (non-empty), `set`, `source`, or a prompt identity (`kind: "prompt"` with its `prompt` object).
 
-Known discrepancy: the published packet schema (`repo-task-v1.schema.json`) allows only 4 kinds and 8 repos; the validator allows 6 kinds (adding `second_pass`, `feature_slice`) and 9 repos (adding legacy `dezren39/nix`, kept for in-flight dedupe keys after the rename to `dezren39/darwin-nix`). A packet valid to the broker can be invalid against the published schema, and vice versa. This chapter documents the validator (source) behaviour.
+The published packet schema (`repo-task-v1.schema.json`) and the validator agree on both enums: the schema's `kind` enum is exactly the validator's seven `KINDS` and its `repo` enum is exactly the nine `FLEET_REPOS` (including legacy `dezren39/nix`, kept for in-flight dedupe keys after the rename to `dezren39/darwin-nix`). The parity is held by the validator's `schema_enums_match_validator` test (#13177), and the schema's prompt-identity branch likewise matches the validator (#16005). This chapter documents the validator (source) behaviour.
 
 Exit codes: 0 valid · 2 unreadable file / invalid JSON / usage · broker's exit code on validation failure.
 
@@ -146,7 +146,7 @@ task     priority  status  age   dedupe_key                                     
 ## fleet queue claim
 
 ```text
-usage: repo-queue claim [--queue <name>] [--worker <id>] [--lease-seconds <n>] [--lane <l>] [--task <id>] [--manual-override <reason>] [--count <n>] [--from-session <id>] [--platform <p>] [--session-id <id>] [--model-provider <p>] [--model-id <id>] [--model-variant <v>] [--filter <f>] [--pool <p>] [--launched-by <who>] [--remaining-budget-minutes <n>] [--handoff] [--bind]
+usage: repo-queue claim [--queue <name>] [--worker <id>] [--lease-seconds <n>] [--lane <l>] [--task <id>]... [--tasks <id,id,...>] [--take-over] [--manual-override <reason>] [--count <n>] [--from-session <id>] [--platform <p>] [--session-id <id>] [--model-provider <p>] [--model-id <id>] [--model-variant <v>] [--filter <f>] [--pool <p>] [--launched-by <who>] [--remaining-budget-minutes <n>] [--handoff] [--bind]
 ```
 
 | Flag                         | Argument          | Default                                       | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -155,7 +155,9 @@ usage: repo-queue claim [--queue <name>] [--worker <id>] [--lease-seconds <n>] [
 | `--worker`                   | worker id         | `repo-worker-code`                            | Claiming worker identity, stamped on the row + `leases` table. Passing it explicitly counts as claim intent even though it equals the default (see bare-claim refusal).                                                                                                                                                                                                                                                                                 |
 | `--lease-seconds`            | integer seconds   | 2700 (45 min)                                 | Lease length. Range 1..=86400, rejected outside, exit 2. A 0/negative lease is "born expired".                                                                                                                                                                                                                                                                                                                                                          |
 | `--lane`                     | lane id           | unset                                         | Lane identity for this claim; validated broker-side against the lane registry (unknown lane / worker mismatch / disabled lane / queue mismatch each refuse and claim nothing). Canonical lane universe: 6 families (`code, any, not-code, opencode, openchamber, nix`) × `a..=z` = 156 lanes, all enabled.                                                                                                                                              |
-| `--task`                     | task id           | unset                                         | By-id claim: take exactly that row when the by-id predicate allows (a queued row under the ordinary predicate, or a sink/handed-off row).                                                                                                                                                                                                                                                                                                               |
+| `--task`                     | task id           | unset                                         | By-id claim: take exactly that row when the by-id predicate allows (a queued row under the ordinary predicate, or a sink/handed-off row). Repeating `--task <id>` names the by-ids batch (the same batch as `--tasks`).                                                                                                                                                                                                                                 |
+| `--tasks`                    | id,id,...         | unset                                         | By-ids batch claim (#9178 §3): claim several named tasks for the claiming session in one operation, with a per-task outcome (`claimed`, `already-owned-by-this-session`, `skipped-claimed`, `not-found`, or `failed` with a reason). Never picks; combines with neither a single `--task`, `--count`, `--from-session`, `--manual-override`, `--handoff`, nor `--bind`.                                                                                 |
+| `--take-over`                | boolean           | off                                           | With a by-ids batch: transfer each named live-claimed task from its recorded holder session instead of skipping it. The transfer is atomic, both sides are recorded on the claimed event (prior worker/session, new worker/session, actor, time, reason); where the prior worker can be signalled it receives a hand-back/stop signal, and where it cannot that limitation is recorded. Requires a by-ids batch; without one, exit 2.                   |
 | `--count`                    | integer           | 1                                             | Batch claim: the broker runs the same atomic pick n times. Range 1..=5, enforced client- and broker-side; outside → exit 2.                                                                                                                                                                                                                                                                                                                             |
 | `--from-session`             | session id        | unset                                         | With `--task`: session-to-session **transfer**. The named session must be the task's current holder (its session mark is the capability); a mismatch refuses and leaves the claim untouched. The task never passes through queued/parked.                                                                                                                                                                                                               |
 | `--platform`                 | platform family   | unset                                         | A _mark_, not a filter: stamped on the row and the claimed event; a mismatched or undeclared claim claims items all the same.                                                                                                                                                                                                                                                                                                                           |
@@ -191,23 +193,37 @@ no claimable task — 0 queued (0 at the attempt cap, 0 not yet due), 0 parked d
 (exit 5)
 ```
 
-**Manual parked claim.** `--task ID --manual-override REASON` deliberately claims an
-under-cap parked task without incrementing attempts. The reason must be non-empty;
+**Manual parked claim.** `--task ID --manual-override REASON` deliberately claims a
+parked task without incrementing attempts — including a task parked at
+`max_attempts`: the cap is bypassed for this claim by the recorded override, and
+the attempt history is preserved, never reset. The reason must be non-empty;
 transfer (`--from-session`), handoff picks, and batches cannot be combined with it.
 The task's `result.manual_override` and the `claimed` event's `manual_override`
 record the worker/lane, supplied session, time, reason, and prior status, attempts,
 max-attempts, `not_before`, park reason/kind, wait kind, and ready condition. The live
 wait fields are cleared and unrelated result data is preserved. Without the flag a
 parked by-ID claim still refuses; queued and handed-off by-ID claims keep their
-ordinary behavior. Attempt-capped overrides and supervision handling are separate
-slices.
+ordinary behavior. Repeating the same claim while the same worker/session owns it
+is idempotent and returns the existing claim. The override is visible to
+supervision: a worker booting under it is not re-parked for the same recorded park
+condition (`park` refuses and records a `park_refused` event); a materially new
+condition may still park the task, with the new condition recorded.
 
-**Resume hint (storage, #9178 §1).** A packet may carry `resume_session_id`
+**Resume hint (#9178 §1).** A packet may carry `resume_session_id`
 (a non-empty session-id string; absent/null means no hint). The broker validates
 the shape at enqueue and persists the trimmed hint on the task row, where it is
-returned on reads and recorded on the `enqueued` event. The claim wire — session
-continuation, fallbacks, and requested-vs-actual audit — is a separate slice;
-until it lands, hinted and hint-less tasks claim exactly as before.
+returned on reads and recorded on the `enqueued` event; `resume-update`
+(see the lifecycle reference) changes it later under authorization. On claim,
+the `claimed` event records `resume_requested_session_id` (the hint),
+`resume_actual_session_id` (the session actually used; explicit null when the
+claim names none), and `resume_fallback` — the claimer-supplied FDR-0001 reason
+when the session actually used is a fallback for the hint: `missing_session`
+(the named session no longer exists on the target server) or
+`worktree_mismatch` (it exists in a different worktree; silent cross-worktree
+execution is prohibited). Any other `resume_fallback` value is refused as a
+caller error, so a substitution with no recorded reason stays distinguishable
+from a clean resume. Tasks without a hint emit none of these keys: their
+`claimed` event is byte-identical to before.
 
 ## fleet queue release
 
@@ -245,7 +261,7 @@ usage: repo-queue show <task-id> [--limit <n>] [--json]
 | `--limit`                | integer  | 10       | History tail length; validated with the list-limit rule (1..=500), rejected outside, exit 2. |
 | `--json`                 | boolean  | off      | Print the details + history as JSON instead of the rendered form.                            |
 
-**Behaviour.** Shows one task's current details + recent history: the rich `/list` row for the task is the source of truth for mutable state, plus the tail of the same 14-kind event timeline `timeline` reads (see [inspection and admin](queue-admin.md)). Task not found: stderr `repo-queue show: task <id> not found`, exit 1. A broker without `/events-list`: exit 3.
+**Behaviour.** Shows one task's current details + recent history: the rich `/list` row for the task is the source of truth for mutable state, plus the tail of the same 19-kind event timeline `timeline` reads (see [inspection and admin](queue-admin.md)). Task not found: stderr `repo-queue show: task <id> not found`, exit 1. A broker without `/events-list`: exit 3.
 
 Exit codes: 0 ok · 1 task not found · 2 usage · 3 transport / broker does not serve `/events-list` · 4 broker store failure.
 

@@ -1,0 +1,21 @@
+[app]
+id = "chip8"
+name = "CHIP-8 VM"
+version = "0.1.0"
+description = "A pure CHIP-8 bytecode VM and debugger with 64x32 framebuffer and halt diagnostics."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/chip8"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "screen"
+line_mode = true
+wasm_bundle = "web/chip8-web.wasm"
+purity = "pure"
+permissions = []

@@ -2,14 +2,16 @@
 // §9). The fleet-kv client's central plane: a host's `fleet kv` posts
 // its Hrana v2 pipeline here (FLEET_KV_URL = https://<door>/v1/kv), and
 // src/kv-door.ts checks every statement against the catalogue and the
-// caller before forwarding it to the shared primary. Service tokens
-// need the `kv` door in their route scope; admin statements also need
-// `kv-admin` (or the kv-admin role for a person or agent caller).
+// caller before forwarding it to the shared primary. Granted group
+// databases sit behind /v1/kv/groups/<database>/v2/pipeline with the
+// same checks plus the grant check. Service tokens need the `kv` door
+// in their route scope; admin statements also need `kv-admin` (or the
+// kv-admin role for a person or agent caller).
 
 import type { AuthDeps, CallerContext } from "../auth.ts";
 import { FailClosed } from "../errors.ts";
 import { handleKvBlobCapability, handleKvBlobPurge, handleKvBlobPut, handleKvBlobRead } from "../kv-blobs.ts";
-import { handleKvPipeline } from "../kv-door.ts";
+import { handleKvGroupPipeline, handleKvPipeline } from "../kv-door.ts";
 import type { RouteDef } from "../router.ts";
 
 function caller(ctx: CallerContext | null): CallerContext {
@@ -19,12 +21,31 @@ function caller(ctx: CallerContext | null): CallerContext {
   return ctx;
 }
 
+/** The group door's path shape: the database name is the one
+ * parameterized segment (src/kv-door.ts validates the name itself). */
+const KV_GROUP_PATH = /^\/v1\/kv\/groups\/[^/]+\/v2\/pipeline$/;
+
+function groupDatabase(req: Request): string {
+  return new URL(req.url).pathname.split("/")[4] ?? "";
+}
+
 export const routes: RouteDef[] = [
   {
     method: "POST",
     path: "/v1/kv/v2/pipeline",
     door: "kv",
     handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) => handleKvPipeline(req, caller(ctx), deps),
+  },
+  // The group door (#13316, design D014): a granted group database
+  // behind the same kv door scope. The handler grant-checks every
+  // namespace against the shared primary before forwarding.
+  {
+    method: "POST",
+    path: "/v1/kv/groups/:database/v2/pipeline",
+    match: (pathname: string) => KV_GROUP_PATH.test(pathname),
+    door: "kv",
+    handler: (req: Request, ctx: CallerContext | null, deps: AuthDeps) =>
+      handleKvGroupPipeline(req, caller(ctx), deps, groupDatabase(req)),
   },
   // The blob upload door (#13318, src/kv-blobs.ts): service tokens need
   // the `kv-upload` door in their route scope.

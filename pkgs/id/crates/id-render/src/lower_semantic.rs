@@ -1,0 +1,1131 @@
+//! Multi-platform semantic lowerers for `semantic/1` documents emitted by
+//! `Ui.roc` (`WorldSurface::Semantic`).
+//!
+//! Keeps `id-render` zero-dependency by working on a small, self-contained
+//! [`SemanticDoc`] IR (which protocol platforms and `id-core` construct from
+//! parsed JSON). Supports four native targets from ONE pure Roc app:
+//!
+//! 1. **Native HTML5 (`lower_semantic_html`)** — zero WASM, zero terminal
+//!    emulator, ARIA landmarks, `<form>`/`<input>`/`<button>` controls, and
+//!    `<embed-slot kind="wasm">` lowering to `<roc-wasm-app>` paired with a
+//!    mandatory `<noscript>` semantic fallback (WASM embedded in HTML!).
+//! 2. **Terminal TUI / Plain Text (`lower_semantic_terminal`)** — box-drawn
+//!    panels, numbered links `[1]`..`[9]`, inline form prompts, and an
+//!    escape-free plain-text mode (`ansi = false`, zero `0x1B` bytes).
+//! 3. **RFC 1436 Gopher (`lower_semantic_gopher`)** — canonical Gopher menu
+//!    lines (`i`, `0`, `1`, `7`, `h`) terminated with `.\r\n`.
+//! 4. **Gemini (`lower_semantic_gemini`)** — `text/gemini` Gemtext headings,
+//!    lists, quotes, links (`=>`), and structured `10`/`11` input prompt routes.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+/// One action declared on a [`SemanticDoc`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticDocAction {
+    /// Action identifier.
+    pub id: String,
+    /// Action verb or payload.
+    pub action: String,
+    /// Human-readable label.
+    pub label: String,
+}
+
+/// One node in a target-neutral `semantic/1` tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SemanticDocNode {
+    /// Plain inline text.
+    Text(String),
+    /// Structured element (`kind`, stringified `attrs`, optional leaf `text`, `children`).
+    Element {
+        /// Element tag name (`page`, `section`, `heading`, `link`, `form`, `embed-slot`, ...).
+        kind: String,
+        /// Element attributes.
+        attrs: BTreeMap<String, String>,
+        /// Optional direct text payload.
+        text: Option<String>,
+        /// Child nodes.
+        children: Vec<SemanticDocNode>,
+    },
+}
+
+/// Target-neutral `semantic/1` document consumed by all four multi-platform
+/// lowerers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticDoc {
+    /// Document title.
+    pub title: String,
+    /// Root semantic node.
+    pub root: SemanticDocNode,
+    /// Top-level actions.
+    pub actions: Vec<SemanticDocAction>,
+}
+
+/// Options for [`lower_semantic_html`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HtmlLowerOptions {
+    /// Base route prefix for form actions and relative links (e.g., `/native/chess`).
+    pub action_route: String,
+    /// Whether to wrap in a full `<!doctype html>` shell (`true`) or fragment (`false`).
+    pub full_document: bool,
+    /// Optional script URL for `<roc-wasm-app>` ONLY when the document actually
+    /// contains an `<embed-slot kind="wasm">`. Never emitted for pure zero-WASM pages.
+    pub wasm_embed_script: Option<String>,
+}
+
+impl Default for HtmlLowerOptions {
+    fn default() -> Self {
+        Self {
+            action_route: "/".to_owned(),
+            full_document: true,
+            wasm_embed_script: Some("/static/roc-web-wasm/embed.mjs".to_owned()),
+        }
+    }
+}
+
+/// Options for [`lower_semantic_terminal`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalLowerOptions {
+    /// Target viewport width in columns.
+    pub width: usize,
+    /// When `false`, emits zero ANSI escape bytes (`0x1B`) for line/text mode.
+    pub ansi: bool,
+}
+
+impl Default for TerminalLowerOptions {
+    fn default() -> Self {
+        Self {
+            width: 80,
+            ansi: true,
+        }
+    }
+}
+
+/// Result of lowering a [`SemanticDoc`] for terminal presentation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalLowerOutput {
+    /// Rendered terminal or plain-text lines joined by `\n`.
+    pub text: String,
+    /// Extracted numbered link targets (`1`-based index → target URI/action).
+    pub links: Vec<(usize, String)>,
+}
+
+/// Options for [`lower_semantic_gopher`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GopherLowerOptions {
+    /// Hostname emitted in RFC 1436 menu lines.
+    pub host: String,
+    /// TCP port emitted in RFC 1436 menu lines.
+    pub port: u16,
+    /// Base selector prefix (e.g., `/apps/qotd`).
+    pub base_selector: String,
+}
+
+impl Default for GopherLowerOptions {
+    fn default() -> Self {
+        Self {
+            host: "127.0.0.1".to_owned(),
+            port: 70,
+            base_selector: String::new(),
+        }
+    }
+}
+
+/// Result of lowering a [`SemanticDoc`] for Gemini (`text/gemini`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeminiLowerOutput {
+    /// Gemtext body (`20 text/gemini`).
+    pub body: String,
+    /// Extracted input prompts (`(route, prompt_label, sensitive)` for Gemini `10`/`11`).
+    pub input_prompts: Vec<(String, String, bool)>,
+}
+
+fn escape_html(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c if c.is_control() && c != '\n' && c != '\t' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn sanitize_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    if trimmed.starts_with("//") || trimmed.starts_with("/\\") || trimmed.starts_with('\\') {
+        return None;
+    }
+    if trimmed.starts_with('/') || trimmed.starts_with('#') || trimmed.starts_with('?') {
+        return Some(trimmed.to_owned());
+    }
+    if let Some((scheme, _)) = trimmed.split_once(':') {
+        let lower = scheme.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "http" | "https" | "id" | "gopher" | "gemini" | "mailto" | "ssh" | "telnet"
+        ) {
+            return Some(trimmed.to_owned());
+        }
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn contains_wasm_embed(node: &SemanticDocNode) -> bool {
+    match node {
+        SemanticDocNode::Text(_) => false,
+        SemanticDocNode::Element {
+            kind,
+            attrs,
+            children,
+            ..
+        } => {
+            if kind == "embed-slot"
+                && attrs
+                    .get("kind")
+                    .is_some_and(|k| k.eq_ignore_ascii_case("wasm"))
+            {
+                return true;
+            }
+            children.iter().any(contains_wasm_embed)
+        }
+    }
+}
+
+/// Lower a [`SemanticDoc`] into native semantic HTML5 + ARIA **without WASM**
+/// and **without any terminal emulator**.
+///
+/// Only when the document explicitly contains `<embed-slot kind="wasm">` does
+/// the output emit a `<roc-wasm-app>` custom element paired with a mandatory
+/// `<noscript>` semantic fallback.
+#[must_use]
+pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String {
+    let mut body = String::new();
+    lower_html_node(&doc.root, opts, &mut body);
+    if !doc.actions.is_empty() {
+        body.push_str("<nav class=\"id-actions\" aria-label=\"Actions\">");
+        for act in &doc.actions {
+            let _ = write!(
+                body,
+                "<form method=\"post\" action=\"{}\" class=\"id-action-form\">\
+                 <input type=\"hidden\" name=\"action\" value=\"{}\">\
+                 <button type=\"submit\">{}</button></form>",
+                escape_html(&opts.action_route),
+                escape_html(&act.action),
+                escape_html(&act.label),
+            );
+        }
+        body.push_str("</nav>");
+    }
+
+    if !opts.full_document {
+        return body;
+    }
+
+    let has_wasm = contains_wasm_embed(&doc.root);
+    let embed_script = if has_wasm {
+        opts.wasm_embed_script
+            .as_deref()
+            .and_then(sanitize_url)
+            .map(|src| format!("<script type=\"module\" src=\"{}\"></script>", escape_html(&src)))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
+         <title>{}</title>\n\
+         <style>body{{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;margin:0;padding:1rem}}\
+         .id-split{{display:flex;gap:1rem;flex-wrap:wrap}}.id-panel,.id-card{{border:1px solid #30363d;border-radius:8px;padding:0.75rem;background:#161b22}}\
+         .id-status-bar{{border-top:1px solid #30363d;padding:0.5rem;font-family:monospace;font-size:0.85rem}}\
+         a{{color:#58a6ff}}button{{background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:0.35rem 0.7rem;cursor:pointer}}\
+         table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #30363d;padding:0.35rem 0.5rem}}</style>\n\
+         </head>\n<body>\n<main data-id-surface=\"semantic-native\">\n{}\n</main>\n{}\n</body>\n</html>\n",
+        escape_html(&doc.title),
+        body,
+        embed_script,
+    )
+}
+
+fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut String) {
+    match node {
+        SemanticDocNode::Text(s) => out.push_str(&escape_html(s)),
+        SemanticDocNode::Element {
+            kind,
+            attrs,
+            text,
+            children,
+        } => match kind.as_str() {
+            "heading" => {
+                let lvl = attrs
+                    .get("level")
+                    .and_then(|v| v.parse::<u8>().ok())
+                    .unwrap_or(2)
+                    .clamp(1, 6);
+                let _ = write!(out, "<h{lvl}>");
+                if let Some(t) = text {
+                    out.push_str(&escape_html(t));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                let _ = write!(out, "</h{lvl}>");
+            }
+            "link" => {
+                let href = attrs
+                    .get("to")
+                    .or_else(|| attrs.get("href"))
+                    .and_then(|u| sanitize_url(u))
+                    .unwrap_or_else(|| "#".to_owned());
+                let _ = write!(out, "<a href=\"{}\">", escape_html(&href));
+                if let Some(t) = text {
+                    out.push_str(&escape_html(t));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</a>");
+            }
+            "form" => {
+                let action = attrs
+                    .get("action")
+                    .and_then(|u| sanitize_url(u))
+                    .unwrap_or_else(|| opts.action_route.clone());
+                let _ = write!(
+                    out,
+                    "<form method=\"post\" action=\"{}\">",
+                    escape_html(&action)
+                );
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</form>");
+            }
+            "field" => {
+                let name = attrs
+                    .get("name")
+                    .or_else(|| attrs.get("id"))
+                    .map(String::as_str)
+                    .unwrap_or("input");
+                let label = attrs.get("label").map(String::as_str).unwrap_or(name);
+                let input_type = match attrs.get("kind").map(String::as_str) {
+                    Some("secret" | "password") => "password",
+                    Some("number") => "number",
+                    Some("date") => "date",
+                    _ => "text",
+                };
+                let value = attrs.get("value").map(String::as_str).unwrap_or("");
+                let _ = write!(
+                    out,
+                    "<label>{}: <input type=\"{}\" name=\"{}\" value=\"{}\"></label>",
+                    escape_html(label),
+                    input_type,
+                    escape_html(name),
+                    escape_html(value),
+                );
+            }
+            "button" => {
+                let label = text
+                    .as_deref()
+                    .or_else(|| attrs.get("label").map(String::as_str))
+                    .unwrap_or("Submit");
+                let action = attrs.get("action").map(String::as_str).unwrap_or("");
+                if action.is_empty() {
+                    let _ = write!(out, "<button type=\"submit\">{}</button>", escape_html(label));
+                } else {
+                    let _ = write!(
+                        out,
+                        "<button type=\"submit\" name=\"action\" value=\"{}\">{}</button>",
+                        escape_html(action),
+                        escape_html(label),
+                    );
+                }
+            }
+            "embed-slot" => {
+                let embed_kind = attrs.get("kind").map(String::as_str).unwrap_or("app");
+                let app_id = attrs.get("app").map(String::as_str).unwrap_or("unknown");
+                let slot = attrs.get("slot").map(String::as_str).unwrap_or("slot");
+                let mode = attrs.get("mode").map(String::as_str).unwrap_or("embed");
+                let src = attrs
+                    .get("src")
+                    .and_then(|s| sanitize_url(s))
+                    .unwrap_or_else(|| format!("/apps/{app_id}/{app_id}-web.wasm"));
+                let fallback = attrs
+                    .get("fallback")
+                    .map(String::as_str)
+                    .unwrap_or("Interactive app");
+                if embed_kind.eq_ignore_ascii_case("wasm") {
+                    let _ = write!(
+                        out,
+                        "<roc-wasm-app data-app=\"{}\" data-slot=\"{}\" data-mode=\"{}\" src=\"{}\">\
+                         <noscript><div class=\"id-embed-fallback\" role=\"region\" aria-label=\"{}\">{}</div></noscript>\
+                         </roc-wasm-app>",
+                        escape_html(app_id),
+                        escape_html(slot),
+                        escape_html(mode),
+                        escape_html(&src),
+                        escape_html(app_id),
+                        escape_html(fallback),
+                    );
+                } else {
+                    let _ = write!(
+                        out,
+                        "<section class=\"id-embed-slot\" data-app=\"{}\" data-slot=\"{}\" data-mode=\"{}\">{}</section>",
+                        escape_html(app_id),
+                        escape_html(slot),
+                        escape_html(mode),
+                        escape_html(fallback),
+                    );
+                }
+            }
+            "image" => {
+                let alt = attrs.get("alt").map(String::as_str).unwrap_or("image");
+                if let Some(src) = attrs.get("src").and_then(|u| sanitize_url(u)) {
+                    let _ = write!(
+                        out,
+                        "<img src=\"{}\" alt=\"{}\">",
+                        escape_html(&src),
+                        escape_html(alt)
+                    );
+                } else {
+                    let _ = write!(out, "<figure aria-label=\"{}\">{}</figure>", escape_html(alt), escape_html(alt));
+                }
+            }
+            "list" => {
+                let tag = if attrs.get("kind").map(String::as_str) == Some("ordered") {
+                    "ol"
+                } else {
+                    "ul"
+                };
+                let _ = write!(out, "<{tag}>");
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                let _ = write!(out, "</{tag}>");
+            }
+            "item" => {
+                out.push_str("<li>");
+                if let Some(t) = text {
+                    out.push_str(&escape_html(t));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</li>");
+            }
+            "table" => {
+                out.push_str("<table>");
+                if let Some(title) = attrs.get("title") {
+                    let _ = write!(out, "<caption>{}</caption>", escape_html(title));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</table>");
+            }
+            "row" => {
+                out.push_str("<tr>");
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</tr>");
+            }
+            "cell" => {
+                let tag = if attrs.get("kind").map(String::as_str) == Some("header") {
+                    "th"
+                } else {
+                    "td"
+                };
+                let _ = write!(out, "<{tag}>");
+                if let Some(t) = text {
+                    out.push_str(&escape_html(t));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                let _ = write!(out, "</{tag}>");
+            }
+            "split" => {
+                let dir = attrs.get("direction").map(String::as_str).unwrap_or("h");
+                let _ = write!(
+                    out,
+                    "<div class=\"id-split\" data-direction=\"{}\">",
+                    escape_html(dir)
+                );
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</div>");
+            }
+            "panel" | "card" => {
+                let cls = if kind == "card" { "id-card" } else { "id-panel" };
+                let _ = write!(out, "<section class=\"{cls}\">");
+                if let Some(title) = attrs.get("title") {
+                    let _ = write!(out, "<h3>{}</h3>", escape_html(title));
+                }
+                if let Some(t) = text {
+                    out.push_str(&escape_html(t));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</section>");
+            }
+            "status-bar" => {
+                out.push_str("<footer class=\"id-status-bar\" role=\"status\">");
+                if let Some(t) = text {
+                    out.push_str(&escape_html(t));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</footer>");
+            }
+            "nav" => {
+                let label = attrs.get("title").map(String::as_str).unwrap_or("Navigation");
+                let _ = write!(out, "<nav aria-label=\"{}\">", escape_html(label));
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</nav>");
+            }
+            "strong" => {
+                out.push_str("<strong>");
+                if let Some(t) = text {
+                    out.push_str(&escape_html(t));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</strong>");
+            }
+            "emphasis" => {
+                out.push_str("<em>");
+                if let Some(t) = text {
+                    out.push_str(&escape_html(t));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</em>");
+            }
+            "code" | "pre" => {
+                let _ = write!(out, "<{kind}>");
+                if let Some(t) = text {
+                    out.push_str(&escape_html(t));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                let _ = write!(out, "</{kind}>");
+            }
+            "alert" => {
+                out.push_str("<div role=\"alert\" class=\"id-alert\">");
+                if let Some(t) = text {
+                    out.push_str(&escape_html(t));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</div>");
+            }
+            "divider" => out.push_str("<hr>"),
+            "text" | "note" => {
+                out.push_str("<p>");
+                if let Some(t) = text {
+                    out.push_str(&escape_html(t));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</p>");
+            }
+            _ => {
+                let _ = write!(out, "<section data-kind=\"{}\">", escape_html(kind));
+                if let Some(title) = attrs.get("title") {
+                    let _ = write!(out, "<h2>{}</h2>", escape_html(title));
+                }
+                if let Some(t) = text {
+                    out.push_str(&escape_html(t));
+                }
+                for child in children {
+                    lower_html_node(child, opts, out);
+                }
+                out.push_str("</section>");
+            }
+        },
+    }
+}
+
+fn strip_ctrl(s: &str) -> String {
+    s.chars()
+        .filter(|&c| !c.is_control() || c == ' ')
+        .collect()
+}
+
+fn flatten_text(node: &SemanticDocNode, out: &mut String) {
+    match node {
+        SemanticDocNode::Text(s) => out.push_str(&strip_ctrl(s)),
+        SemanticDocNode::Element { text, children, .. } => {
+            if let Some(t) = text {
+                out.push_str(&strip_ctrl(t));
+            }
+            for child in children {
+                flatten_text(child, out);
+            }
+        }
+    }
+}
+
+/// Lower a [`SemanticDoc`] into terminal TUI (box-drawn + ANSI styling) or
+/// strictly escape-free plain text (`opts.ansi == false`, zero `0x1B` bytes),
+/// numbering links `[1]`, `[2]`, ... for keyboard navigation.
+#[must_use]
+pub fn lower_semantic_terminal(doc: &SemanticDoc, opts: TerminalLowerOptions) -> TerminalLowerOutput {
+    let mut lines = Vec::new();
+    let mut links = Vec::new();
+    let rule = "─".repeat(opts.width.clamp(16, 120));
+
+    if !doc.title.trim().is_empty() {
+        let title = strip_ctrl(&doc.title);
+        if opts.ansi {
+            lines.push(format!("\x1b[1;36m{title}\x1b[0m"));
+            lines.push(rule.clone());
+        } else {
+            lines.push(title);
+            lines.push("-".repeat(opts.width.clamp(16, 80)));
+        }
+    }
+    lower_term_node(&doc.root, 0, opts, &mut links, &mut lines);
+    if !doc.actions.is_empty() {
+        let labels: Vec<String> = doc
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(i, a)| format!("[A{}] {}", i + 1, strip_ctrl(&a.label)))
+            .collect();
+        lines.push(labels.join("  "));
+    }
+
+    TerminalLowerOutput {
+        text: lines.join("\n"),
+        links,
+    }
+}
+
+fn lower_term_node(
+    node: &SemanticDocNode,
+    depth: usize,
+    opts: TerminalLowerOptions,
+    links: &mut Vec<(usize, String)>,
+    lines: &mut Vec<String>,
+) {
+    let pad = "  ".repeat(depth.min(6));
+    match node {
+        SemanticDocNode::Text(s) => {
+            let clean = strip_ctrl(s);
+            if !clean.trim().is_empty() {
+                lines.push(format!("{pad}{clean}"));
+            }
+        }
+        SemanticDocNode::Element {
+            kind,
+            attrs,
+            text,
+            children,
+        } => match kind.as_str() {
+            "heading" => {
+                let mut t = String::new();
+                flatten_text(node, &mut t);
+                if !t.trim().is_empty() {
+                    if opts.ansi {
+                        lines.push(format!("{pad}\x1b[1m{t}\x1b[0m"));
+                    } else {
+                        lines.push(format!("{pad}# {t}"));
+                    }
+                }
+            }
+            "link" => {
+                let mut label = String::new();
+                flatten_text(node, &mut label);
+                let target = attrs
+                    .get("to")
+                    .or_else(|| attrs.get("href"))
+                    .and_then(|u| sanitize_url(u))
+                    .unwrap_or_default();
+                let idx = links.len() + 1;
+                links.push((idx, target.clone()));
+                if opts.ansi {
+                    lines.push(format!("{pad}\x1b[34m[{idx}]\x1b[0m {label} ({target})"));
+                } else {
+                    lines.push(format!("{pad}[{idx}] {label} ({target})"));
+                }
+            }
+            "field" => {
+                let name = attrs
+                    .get("name")
+                    .or_else(|| attrs.get("id"))
+                    .map(String::as_str)
+                    .unwrap_or("field");
+                let label = attrs.get("label").map(String::as_str).unwrap_or(name);
+                let val = attrs.get("value").map(String::as_str).unwrap_or("");
+                lines.push(format!(
+                    "{pad}{}: [{}]",
+                    strip_ctrl(label),
+                    strip_ctrl(val)
+                ));
+            }
+            "button" => {
+                let label = text
+                    .as_deref()
+                    .or_else(|| attrs.get("label").map(String::as_str))
+                    .unwrap_or("Submit");
+                lines.push(format!("{pad}< {} >", strip_ctrl(label)));
+            }
+            "embed-slot" => {
+                let app = attrs.get("app").map(String::as_str).unwrap_or("app");
+                let fb = attrs.get("fallback").map(String::as_str).unwrap_or("");
+                lines.push(format!("{pad}[Embed: {}] {}", strip_ctrl(app), strip_ctrl(fb)));
+            }
+            "item" => {
+                let mut t = String::new();
+                if let Some(s) = text {
+                    t.push_str(&strip_ctrl(s));
+                }
+                if children.is_empty() {
+                    if !t.trim().is_empty() {
+                        lines.push(format!("{pad}* {t}"));
+                    }
+                } else {
+                    if !t.trim().is_empty() {
+                        lines.push(format!("{pad}* {t}"));
+                    }
+                    for child in children {
+                        lower_term_node(child, depth + 1, opts, links, lines);
+                    }
+                }
+            }
+            "row" => {
+                let mut cells = Vec::new();
+                for child in children {
+                    let mut c = String::new();
+                    flatten_text(child, &mut c);
+                    cells.push(c.trim().to_owned());
+                }
+                if !cells.is_empty() {
+                    lines.push(format!("{pad}| {} |", cells.join(" | ")));
+                }
+            }
+            "panel" | "card" => {
+                let title = attrs.get("title").map(String::as_str).unwrap_or(kind);
+                if opts.ansi {
+                    lines.push(format!("{pad}┌─ {} ─┐", strip_ctrl(title)));
+                } else {
+                    lines.push(format!("{pad}+- {} -+", strip_ctrl(title)));
+                }
+                if let Some(t) = text
+                    && !t.trim().is_empty()
+                {
+                    lines.push(format!("{pad}  {}", strip_ctrl(t)));
+                }
+                for child in children {
+                    lower_term_node(child, depth + 1, opts, links, lines);
+                }
+            }
+            "divider" => {
+                lines.push(format!("{pad}---"));
+            }
+            _ => {
+                if let Some(title) = attrs.get("title")
+                    && !title.trim().is_empty()
+                {
+                    lines.push(format!("{pad}== {} ==", strip_ctrl(title)));
+                }
+                if let Some(t) = text
+                    && !t.trim().is_empty()
+                {
+                    lines.push(format!("{pad}{}", strip_ctrl(t)));
+                }
+                for child in children {
+                    lower_term_node(child, depth + 1, opts, links, lines);
+                }
+            }
+        },
+    }
+}
+
+fn sanitize_gopher_field(s: &str) -> String {
+    s.chars()
+        .filter(|&c| !c.is_control() && c != '\t')
+        .collect()
+}
+
+/// Lower a [`SemanticDoc`] into RFC 1436 Gopher menu lines (`i`, `0`, `1`,
+/// `7`, `h`), ending with the canonical `.\r\n` terminator.
+#[must_use]
+pub fn lower_semantic_gopher(doc: &SemanticDoc, opts: &GopherLowerOptions) -> String {
+    let mut out = String::new();
+    let host = sanitize_gopher_field(&opts.host);
+    let port = opts.port;
+
+    if !doc.title.trim().is_empty() {
+        let _ = write!(
+            out,
+            "i{}\tfake\t(NULL)\t0\r\n",
+            sanitize_gopher_field(&doc.title)
+        );
+    }
+    lower_gopher_node(&doc.root, opts, &host, port, &mut out);
+    for act in &doc.actions {
+        let sel = format!(
+            "{}/action/{}",
+            opts.base_selector.trim_end_matches('/'),
+            sanitize_gopher_field(&act.action)
+        );
+        let _ = write!(
+            out,
+            "1{}\t{}\t{}\t{}\r\n",
+            sanitize_gopher_field(&act.label),
+            sel,
+            host,
+            port
+        );
+    }
+    out.push_str(".\r\n");
+    out
+}
+
+fn lower_gopher_node(
+    node: &SemanticDocNode,
+    opts: &GopherLowerOptions,
+    host: &str,
+    port: u16,
+    out: &mut String,
+) {
+    match node {
+        SemanticDocNode::Text(s) => {
+            let clean = sanitize_gopher_field(s);
+            if !clean.trim().is_empty() {
+                let _ = write!(out, "i{clean}\tfake\t(NULL)\t0\r\n");
+            }
+        }
+        SemanticDocNode::Element {
+            kind,
+            attrs,
+            text,
+            children,
+        } => match kind.as_str() {
+            "link" => {
+                let mut label = String::new();
+                flatten_text(node, &mut label);
+                let label = sanitize_gopher_field(&label);
+                let target = attrs
+                    .get("to")
+                    .or_else(|| attrs.get("href"))
+                    .and_then(|u| sanitize_url(u))
+                    .unwrap_or_else(|| "/".to_owned());
+                if target.starts_with("http://") || target.starts_with("https://") {
+                    let _ = write!(
+                        out,
+                        "h{label}\tURL:{}\t{host}\t{port}\r\n",
+                        sanitize_gopher_field(&target)
+                    );
+                } else {
+                    let item_type = if target.ends_with(".txt") || target.ends_with(".md") {
+                        '0'
+                    } else {
+                        '1'
+                    };
+                    let _ = write!(
+                        out,
+                        "{item_type}{label}\t{}\t{host}\t{port}\r\n",
+                        sanitize_gopher_field(&target)
+                    );
+                }
+            }
+            "form" => {
+                let title = attrs
+                    .get("title")
+                    .map(String::as_str)
+                    .unwrap_or("Submit Input");
+                let action = attrs
+                    .get("action")
+                    .and_then(|u| sanitize_url(u))
+                    .unwrap_or_else(|| format!("{}/input", opts.base_selector.trim_end_matches('/')));
+                let _ = write!(
+                    out,
+                    "7{}\t{}\t{host}\t{port}\r\n",
+                    sanitize_gopher_field(title),
+                    sanitize_gopher_field(&action)
+                );
+            }
+            "embed-slot" => {
+                let app = attrs.get("app").map(String::as_str).unwrap_or("app");
+                let fb = attrs.get("fallback").map(String::as_str).unwrap_or(app);
+                let sel = format!("/apps/{}", sanitize_gopher_field(app));
+                let _ = write!(
+                    out,
+                    "1{}\t{sel}\t{host}\t{port}\r\n",
+                    sanitize_gopher_field(fb)
+                );
+            }
+            _ => {
+                if let Some(title) = attrs.get("title")
+                    && !title.trim().is_empty()
+                {
+                    let _ = write!(
+                        out,
+                        "i=== {} ===\tfake\t(NULL)\t0\r\n",
+                        sanitize_gopher_field(title)
+                    );
+                }
+                if let Some(t) = text
+                    && !t.trim().is_empty()
+                {
+                    let _ = write!(out, "i{}\tfake\t(NULL)\t0\r\n", sanitize_gopher_field(t));
+                }
+                for child in children {
+                    lower_gopher_node(child, opts, host, port, out);
+                }
+            }
+        },
+    }
+}
+
+/// Lower a [`SemanticDoc`] into `text/gemini` Gemtext (`#`, `*`, `=>`, `>`)
+/// plus extracted `10` (normal) / `11` (sensitive) input prompt definitions.
+#[must_use]
+pub fn lower_semantic_gemini(doc: &SemanticDoc, base_route: &str) -> GeminiLowerOutput {
+    let mut body = String::new();
+    let mut input_prompts = Vec::new();
+    if !doc.title.trim().is_empty() {
+        let _ = writeln!(body, "# {}", strip_ctrl(&doc.title));
+        body.push('\n');
+    }
+    lower_gemini_node(&doc.root, base_route, &mut body, &mut input_prompts);
+    for act in &doc.actions {
+        let route = format!(
+            "{}/action/{}",
+            base_route.trim_end_matches('/'),
+            strip_ctrl(&act.action)
+        );
+        let _ = writeln!(body, "=> {route} {}", strip_ctrl(&act.label));
+    }
+    GeminiLowerOutput {
+        body,
+        input_prompts,
+    }
+}
+
+fn lower_gemini_node(
+    node: &SemanticDocNode,
+    base_route: &str,
+    body: &mut String,
+    prompts: &mut Vec<(String, String, bool)>,
+) {
+    match node {
+        SemanticDocNode::Text(s) => {
+            let clean = strip_ctrl(s);
+            if !clean.trim().is_empty() {
+                let _ = writeln!(body, "{clean}");
+            }
+        }
+        SemanticDocNode::Element {
+            kind,
+            attrs,
+            text,
+            children,
+        } => match kind.as_str() {
+            "heading" => {
+                let lvl = attrs
+                    .get("level")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(2)
+                    .clamp(1, 3);
+                let mut t = String::new();
+                flatten_text(node, &mut t);
+                if !t.trim().is_empty() {
+                    let hashes = "#".repeat(lvl);
+                    let _ = writeln!(body, "{hashes} {t}");
+                }
+            }
+            "link" => {
+                let mut label = String::new();
+                flatten_text(node, &mut label);
+                let target = attrs
+                    .get("to")
+                    .or_else(|| attrs.get("href"))
+                    .and_then(|u| sanitize_url(u))
+                    .unwrap_or_else(|| "/".to_owned());
+                let _ = writeln!(body, "=> {target} {label}");
+            }
+            "field" => {
+                let name = attrs
+                    .get("name")
+                    .or_else(|| attrs.get("id"))
+                    .map(String::as_str)
+                    .unwrap_or("input");
+                let label = attrs.get("label").map(String::as_str).unwrap_or(name);
+                let sensitive = matches!(
+                    attrs.get("kind").map(String::as_str),
+                    Some("secret" | "password")
+                );
+                let route = format!(
+                    "{}/input/{}",
+                    base_route.trim_end_matches('/'),
+                    strip_ctrl(name)
+                );
+                prompts.push((route.clone(), strip_ctrl(label), sensitive));
+                let tag = if sensitive { " [sensitive]" } else { "" };
+                let _ = writeln!(body, "=> {route} Input: {}{tag}", strip_ctrl(label));
+            }
+            "item" => {
+                let mut t = String::new();
+                flatten_text(node, &mut t);
+                if !t.trim().is_empty() {
+                    let _ = writeln!(body, "* {t}");
+                }
+            }
+            "alert" | "note" => {
+                let mut t = String::new();
+                flatten_text(node, &mut t);
+                if !t.trim().is_empty() {
+                    let _ = writeln!(body, "> {t}");
+                }
+            }
+            "embed-slot" => {
+                let app = attrs.get("app").map(String::as_str).unwrap_or("app");
+                let fb = attrs.get("fallback").map(String::as_str).unwrap_or(app);
+                let _ = writeln!(body, "=> /apps/{} {}", strip_ctrl(app), strip_ctrl(fb));
+            }
+            _ => {
+                if let Some(title) = attrs.get("title")
+                    && !title.trim().is_empty()
+                {
+                    let _ = writeln!(body, "## {}", strip_ctrl(title));
+                }
+                if let Some(t) = text
+                    && !t.trim().is_empty()
+                {
+                    let _ = writeln!(body, "{}", strip_ctrl(t));
+                }
+                for child in children {
+                    lower_gemini_node(child, base_route, body, prompts);
+                }
+            }
+        },
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn sample_doc(with_wasm_embed: bool) -> SemanticDoc {
+        let mut children = vec![
+            SemanticDocNode::Element {
+                kind: "heading".into(),
+                attrs: BTreeMap::from([("level".into(), "1".into())]),
+                text: Some("Bulletin".into()),
+                children: vec![],
+            },
+            SemanticDocNode::Element {
+                kind: "link".into(),
+                attrs: BTreeMap::from([("to".into(), "/thread/1".into())]),
+                text: Some("Read Thread".into()),
+                children: vec![],
+            },
+            SemanticDocNode::Element {
+                kind: "field".into(),
+                attrs: BTreeMap::from([
+                    ("name".into(), "pass".into()),
+                    ("label".into(), "Passphrase".into()),
+                    ("kind".into(), "secret".into()),
+                ]),
+                text: None,
+                children: vec![],
+            },
+        ];
+        if with_wasm_embed {
+            children.push(SemanticDocNode::Element {
+                kind: "embed-slot".into(),
+                attrs: BTreeMap::from([
+                    ("kind".into(), "wasm".into()),
+                    ("app".into(), "chess".into()),
+                    ("slot".into(), "board".into()),
+                    ("mode".into(), "embed".into()),
+                    ("fallback".into(), "Chess Board (No JS)".into()),
+                ]),
+                text: None,
+                children: vec![],
+            });
+        }
+        SemanticDoc {
+            title: "Forum".into(),
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::from([("title".into(), "General".into())]),
+                text: None,
+                children,
+            },
+            actions: vec![SemanticDocAction {
+                id: "new".into(),
+                action: "compose".into(),
+                label: "New Topic".into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn native_html_zero_wasm_and_wasm_in_html_embed() {
+        let pure_html = lower_semantic_html(&sample_doc(false), &HtmlLowerOptions::default());
+        assert!(pure_html.contains("data-id-surface=\"semantic-native\""));
+        assert!(!pure_html.contains("WebAssembly"));
+        assert!(!pure_html.contains("roc-wasm-app"));
+        assert!(!pure_html.contains("<script"));
+
+        let embed_html = lower_semantic_html(&sample_doc(true), &HtmlLowerOptions::default());
+        assert!(embed_html.contains("<roc-wasm-app"));
+        assert!(embed_html.contains("<noscript>"));
+        assert!(embed_html.contains("Chess Board (No JS)"));
+    }
+
+    #[test]
+    fn terminal_gopher_and_gemini_lowerings() {
+        let doc = sample_doc(true);
+
+        let plain = lower_semantic_terminal(
+            &doc,
+            TerminalLowerOptions {
+                width: 80,
+                ansi: false,
+            },
+        );
+        assert!(!plain.text.contains('\x1b'));
+        assert_eq!(plain.links, vec![(1, "/thread/1".to_owned())]);
+
+        let gopher = lower_semantic_gopher(&doc, &GopherLowerOptions::default());
+        assert!(gopher.ends_with(".\r\n"));
+        assert!(gopher.contains("1Read Thread\t/thread/1\t"));
+
+        let gemini = lower_semantic_gemini(&doc, "/forum");
+        assert!(gemini.body.contains("# Forum"));
+        assert!(gemini.body.contains("=> /thread/1 Read Thread"));
+        assert_eq!(
+            gemini.input_prompts,
+            vec![("/forum/input/pass".to_owned(), "Passphrase".to_owned(), true)]
+        );
+    }
+}

@@ -1,0 +1,45 @@
+[package]
+name = "id-platform-gemini"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Standalone TLS Gemini (gemini://) platform server and web-compat gateway for pure Roc apps"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+anyhow = "1"
+id-core = { path = "../id-core", default-features = false, features = ["world"] }
+id-platform-html = { path = "../id-platform-html" }
+id-render = { path = "../id-render" }
+rcgen = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "macros", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+
+[lints.rust]
+unsafe_code = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+rust_2024_compatibility = { level = "warn", priority = -1 }
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unimplemented = "deny"
+todo = "deny"
+dbg_macro = "deny"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+too_many_lines = "allow"

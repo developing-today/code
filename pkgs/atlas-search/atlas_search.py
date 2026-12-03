@@ -120,8 +120,9 @@ VEC_TABLE = "vec_snowflake_m_v2_768_f32"
 RRF_K = 10
 SENS_ORDER = ["shareable", "personal", "local-only", "secret-bearing"]
 # Canonical ladder names (#13506); accepted as caller ceilings and
-# dual-read from explicitly rung-typed published labels. Staging tier
-# columns are separate and must never be parsed by these helpers.
+# dual-read from explicitly rung-typed published labels. Search-envelope
+# `filters_applied.max_sensitivity` emits the canonical spelling. Staging
+# tier columns are separate and must never be parsed by these helpers.
 SENS_CANONICAL = {
     "public": "shareable",
     "internal": "personal",
@@ -785,7 +786,9 @@ class Filters:
         )
 
     def describe(self):
-        d = {"max_sensitivity": self.max_sensitivity}
+        # This is an emitted search-envelope value. Keep legacy spellings
+        # for input and SQL filtering, but report the canonical ceiling.
+        d = {"max_sensitivity": SENS_CANONICAL_INVERSE[self.max_sensitivity]}
         if self.kinds:
             d["kind"] = self.kinds
         if self.topics:

@@ -1,0 +1,31 @@
+=== ISSUE 13463 ===
+TITLE: impl(backups): mesh restore-verification rotation + watchdog surface (#1841)
+STATE: open  ID: 6564002074
+LABELS: kind/feature, task/small-fix, status/parked, user/review, priority/normal, work/assigned, meta/protocol-gap, epic/atlas-program
+ASSIGNEES: 
+BODY:
+Parent: #9093 (backup mesh) · Program: #8983 · Design: `doc/2026-11-23T16-34-18Z_design_backup_mesh/note.md` (landed with the #9093 design PR).
+House rules: any schedule this creates lands its `doc/fleet-schedule-registry.md` row in the same PR; secrets by name only (Bitwarden at runtime, repo-archive pattern); builds/tests run via remote dispatch, never on the laptop or sandbox.
+
+## Scope
+Backup-verified is not restore-verified. This issue owns the mesh's standing restore-verification rotation and its watchdog surface: every mesh leg is restore-verified on a schedule, and the #1841 laptop-backups watchdog reports mesh health (per-leg freshness + last restore verification per store) alongside the existing jobs. The per-leg issues (#13455, #13456, #13457, #13458, #13459, #13461, #13462) each carry their own first restore verification; this issue owns the *recurring* rotation after first light.
+
+## Terms (from the design)
+- Rotation: one leg's restore verification per week, cycling through all legs and all three stores (R2, laptop, Drive), so every store's copy of every leg is restore-proven at least quarterly.
+- A failed verification is a watchdog failure that names the leg and the store — and files/updates an issue, never just a log line.
+- Drill shape follows the #10300 cold-restore drill and the #8584 D1 restore drill: restore to an isolated scratch target only, production stores are never written by a drill, credentials by name only.
+- The existing monthly cold-store drill (cold-store-drill.timer) is the model and stays; the mesh rotation is additive.
+
+## Acceptance
+- [ ] The watchdog reports mesh legs (freshness + completion evidence, same standard as the cold-store check added in PR #10988) and a stale or failed leg reads as a watchdog failure naming it — demonstrated with one deliberately stalled test leg.
+- [ ] The first full rotation cycle completes: every leg × every store restore-verified once, results recorded on this issue.
+- [ ] A deliberately corrupted scratch snapshot is caught by the verification (integrity/row-count mismatch named), proving the check is not a rubber stamp.
+- [ ] Schedule registry rows updated in the implementation PR.
+
+
+--- COMMENTS (last 4) ---
+2026-11-28T02:24:49Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-01 state=triaged task=24588 at=2026-11-28T02:10:00Z -->  **Triage recheck — lane oc-code-01, 2026-11-28 ~02:10Z. Verdict unchanged: keep open, parked on prerequisite
+2026-11-28T02:49:05Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-04 task=24588 state=parked-on-prerequisite at=2026-11-28T03:10Z -->  **Triage recheck — lane oc-code-04, task 24588, 2026-11-28 ~03:10Z. Verdict unchanged: keep open
+2026-11-28T13:27:40Z dezren39: <!-- agent-note:v1 agent=archer lane=0707-J task=24588 state=parked-on-prerequisite -->  **Lane 0707-J re-park — queue task 24588 (2026-11-28, charlie ADVANCE). Verdict unchanged: keep open, gated on live prerequisites.*
+2026-11-29T15:02:27Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---

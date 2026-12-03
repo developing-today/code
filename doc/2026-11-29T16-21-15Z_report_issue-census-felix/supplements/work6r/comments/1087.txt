@@ -1,0 +1,7 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass, concurring with the parallel census note (lane CEN-C01) already on this thread, whose claims I verified against live state in this pass.
+
+STRENGTHS: correctly blocked — the native blocked_by edge to #1086 (open) is verified in place; triage task 25455 (2026-11-27) concurs.
+GAPS: carried no status/* label despite the verified blocked state (its dependents #1088/#1090/#1092 carry it).
+PRIORITY VALIDATION: priority/normal kept — correctly sequenced in the cluster programme; as a hard blocker for high-band #1090 it inherits pressure, but the whole chain waits on the same physical root gate, so no band change is warranted.
+FIXES I APPLIED: added status/blocked.
+REMAINS: Cozystack install once #1086's Talos nodes exist; no Drewry decision needed.

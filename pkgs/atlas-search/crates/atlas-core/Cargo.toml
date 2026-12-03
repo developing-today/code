@@ -9,7 +9,7 @@ description = "Atlas search semantics as a library: filters and sensitivity ceil
 [dependencies]
 atlas-embed = { path = "../atlas-embed" }
 atlas-proto = { path = "../atlas-proto" }
-arrow = { version = "58", optional = true }
+arrow = { version = "60", optional = true }
 base64 = "0.23"
 blake3 = "1"
 lance = { version = "14", default-features = false, optional = true }
@@ -22,6 +22,10 @@ unicode-normalization = "0.1"
 zstd = "0.14"
 thiserror = "2"
 ureq = { version = "3", features = ["rustls"] }
+libc = "0.2"
+# Read-only ZIP access for the ChatGPT export adapter (chatgpt.rs, #14162):
+# ChatGPT exports download as .zip archives of conversations*.json shards.
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [features]
 # The native memory-lancedb reader (`memory::read_lancedb_store` and

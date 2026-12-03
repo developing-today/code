@@ -57,6 +57,22 @@ cd "$REPO" || {
   echo "pm-git-sync: FAIL cannot cd $REPO"
   exit 1
 }
+# A second registered worktree on main can hold the shared deploy branch
+# away from the primary clone. Report it on every timer cycle so the
+# condition is visible in the journal without changing the sync decision.
+primary_worktree="$(pwd -P)"
+worktree_path=""
+while IFS= read -r line; do
+  case "$line" in
+  "worktree "*) worktree_path="${line#worktree }" ;;
+  "branch refs/heads/main")
+    if [ "$worktree_path" != "$primary_worktree" ]; then
+      echo "pm-git-sync: ALERT (#8170) registered worktree holds main: $worktree_path"
+    fi
+    ;;
+  "") worktree_path="" ;;
+  esac
+done < <(git worktree list --porcelain)
 branch="$(git branch --show-current)"
 if [ "$branch" != "main" ]; then
   echo "pm-git-sync: FAIL $REPO is on branch '$branch', not main — not pulling"

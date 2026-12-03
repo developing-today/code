@@ -38,12 +38,17 @@ members = [
   "crates/id-tui-shell",
   "crates/id-cli",
   "crates/id-import-notion",
+  "crates/id-import-atproto",
   "crates/id-client",
   "crates/id-android-remote",
   "crates/id-pg",
   "crates/id-grants",
   "crates/id-bevy-bridge",
+  "firmware",
   "crates/id-bevy-presenter",
+  "crates/id-platform-html",
+  "crates/id-platform-gopher",
+  "crates/id-platform-gemini",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
@@ -65,8 +70,12 @@ default-members = [
   "crates/id-currency-registry",
   "crates/id-web",
   "crates/id-render",
+  "crates/id-platform-html",
+  "crates/id-platform-gopher",
+  "crates/id-platform-gemini",
   "crates/id-cli",
   "crates/id-import-notion",
+  "crates/id-import-atproto",
   "crates/id-pg",
   "crates/id-grants",
   "crates/id-client",
@@ -260,7 +269,7 @@ rcgen = "0.14"
 # The CLI integration tests drive an SSH client against the world SSH
 # server; the server side (and its russh) lives in id-worlds since
 # step 5c, so the facade keeps russh for its tests only.
-russh = "=0.65.2"
+russh = "=0.65.4"
 proptest = "1.12"
 # Interop vectors for the canonical CBOR of event headers. Dev only.
 dcbor = "=0.25.2"
@@ -277,7 +286,7 @@ toml = "1"
 # n0-mainline 0.7, and the test passes its DhtBuilder into that crate, so a
 # direct 0.8 dependency puts two n0-mainline versions in the graph and the
 # test fails with E0308. Unify on 0.7 until the lookup crate moves to 0.8.
-n0-mainline = "0.7"
+n0-mainline = "0.8"
 # The lookup under test in tests/dht_testnet.rs (P7.3); the root package
 # only names it for that test, so it is a dev-dependency.
 iroh-mainline-address-lookup = "0.6"
@@ -412,6 +421,16 @@ inherits = "release"
 lto = false
 codegen-units = 256
 strip = false
+
+[profile.bootstrap]
+# The five-minute path builds a disposable CLI from a fresh clone. It does
+# not need release optimization; keeping codegen cheap is part of that
+# end-to-end time criterion. This profile is not used for shipped binaries.
+inherits = "dev"
+opt-level = 0
+debug = false
+incremental = false
+codegen-units = 256
 
 [profile.test]
 # Line tables only, not full debuginfo (#15181): with debug = true every

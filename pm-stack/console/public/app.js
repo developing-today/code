@@ -88,6 +88,24 @@ const empty = (text) => h("div", { class: "empty" }, text);
 const chip = (text, tone) => h("span", { class: `chip${tone ? ` ${tone}` : ""}` }, text);
 const ext = (href, text) => h("a", { href, target: "_blank", rel: "noopener" }, text);
 
+/** The one copy button, shared by every screen (#14433): copies its
+ * text and says so the same way wherever it stands. Agents (twice) and
+ * Sign-in each built their own before, with two different wordings for
+ * the same failure. */
+const copyButton = (text, label, cls = "small") =>
+  h(
+    "button",
+    {
+      class: cls,
+      onclick: () =>
+        navigator.clipboard
+          .writeText(text)
+          .then(() => toast("Copied"))
+          .catch(() => toast("Copying failed — select the text and copy it by hand", true)),
+    },
+    label,
+  );
+
 let toastTimer;
 function toast(message, bad, undo) {
   toastEl.replaceChildren(message);
@@ -691,21 +709,32 @@ function viewNow() {
     ...(b.now.length ? b.now.map((t) => taskCard(t, steer(t), sharedNow)) : [empty("No task is claimed right now.")]),
   ];
   if (s.moving.length) {
-    out.push(
-      h("h2", {}, "Agent sessions moving"),
-      ...s.moving.map((m) =>
-        card(
-          h("h3", {}, m.title || "(untitled session)"),
-          h(
-            "p",
-            { class: "meta" },
-            [m.agent, m.model, m.where, m.last ? `active ${ago(m.last)}` : "", m.tools ? `${m.tools} tool calls running` : ""]
-              .filter(Boolean)
-              .join(" · "),
-          ),
+    const sessionCard = (m) =>
+      card(
+        h("h3", {}, m.title || "(untitled session)"),
+        h(
+          "p",
+          { class: "meta" },
+          [m.agent, m.model, m.where, m.last ? `active ${ago(m.last)}` : "", m.tools ? `${m.tools} tool calls running` : ""]
+            .filter(Boolean)
+            .join(" · "),
         ),
-      ),
-    );
+      );
+    out.push(h("h2", {}, "Agent sessions moving"));
+    // Sessions from more than one machine (#13491): the section says
+    // which machine each runs on, so they are shown by machine. One
+    // machine reporting carries no by-machine shape and shows as before.
+    if (Array.isArray(s.machines) && s.machines.length > 1) {
+      const named = new Set(s.machines.map((x) => x.name));
+      for (const machine of s.machines) {
+        const own = s.moving.filter((m) => m.machine === machine.name);
+        if (own.length) out.push(h("h3", {}, `On ${machine.name}`), ...own.map(sessionCard));
+      }
+      const rest = s.moving.filter((m) => !named.has(m.machine));
+      if (rest.length) out.push(...rest.map(sessionCard));
+    } else {
+      out.push(...s.moving.map(sessionCard));
+    }
   }
   const blocked = blockedSaid(b.blockedKinds ?? b.blockedWhy);
   if ((b.counts.blocked ?? 0) > 0 && blocked.length) {
@@ -1274,27 +1303,59 @@ function questionCard(q) {
   );
 }
 
+/** One discovered question, as the Worker stores it (#13491): its
+ * text, and its ruling when it has one — an open one says what
+ * answering it offers. */
+function discoveredQuestionLine(q) {
+  if (q.resolution) {
+    if (q.resolution.kind === "answered") {
+      const labels = q.resolution.optionLabels?.length
+        ? q.resolution.optionLabels.join(", ")
+        : (q.resolution.optionLabel ?? q.resolution.optionId ?? "");
+      return `${q.question} — answered${labels ? `: ${labels}` : ""}`;
+    }
+    if (q.resolution.kind === "deferred") return `${q.question} — deferred`;
+    return `${q.question} — more information requested`;
+  }
+  const recommended = (q.recommendedOptionIds || [])
+    .map((id) => q.options.find((o) => o.id === id)?.label)
+    .filter(Boolean);
+  return (
+    `${q.question} — open · ${q.options.length} option${q.options.length === 1 ? "" : "s"}` +
+    (recommended.length ? ` · recommended: ${recommended.join(", ")}` : "")
+  );
+}
+
 /** The decision sets the edge discovered at the decision-events
- * Worker itself (#13491): there even while the laptop is away, and
- * said to be discovery only — a set's questions, and answering them,
- * still come with the laptop's report. */
+ * Worker itself (#13491): there even while the laptop is away.
+ * A set whose definitions the Worker holds shows its questions
+ * under its activity line; answering them still comes with the
+ * laptop, and the section's note says so. */
 function questionSetsNodes(doc) {
   const found = doc.questionSets;
   if (!found || !Array.isArray(found.sets) || !found.sets.length) return [];
-  return [
-    card(
-      h("h3", {}, "Decision sets, read at the edge"),
-      h("p", { class: "meta" }, found.note || ""),
-      ...found.sets.map((s) =>
-        h(
-          "p",
-          { class: "meta" },
-          `${s.setId} · ${s.events} events · last ${s.lastType ?? "nothing"} ${s.lastTs ?? ""}`.trim() +
-            (s.state ? ` · ${s.state.fannedOut ?? "—"} fanned out` : " · its state could not be read"),
-        ),
+  const nodes = [h("h3", {}, "Decision sets, read at the edge"), h("p", { class: "meta" }, found.note || "")];
+  for (const s of found.sets) {
+    nodes.push(
+      h(
+        "p",
+        { class: "meta" },
+        `${s.setId} · ${s.events} events · last ${s.lastType ?? "nothing"} ${s.lastTs ?? ""}`.trim() +
+          (s.state ? ` · ${s.state.fannedOut ?? "—"} fanned out` : " · its state could not be read"),
       ),
-    ),
-  ];
+    );
+    if (s.definitions) {
+      nodes.push(h("p", {}, s.definitions.title));
+      for (const item of s.definitions.items) {
+        for (const q of item.questions) {
+          nodes.push(h("p", { class: "meta" }, discoveredQuestionLine(q)));
+        }
+      }
+    } else if (s.definitionsError) {
+      nodes.push(h("p", { class: "meta" }, "Its questions could not be read."));
+    }
+  }
+  return [card(...nodes)];
 }
 
 function viewQuestions() {
@@ -2999,6 +3060,15 @@ export function machineSaid(machine, platform, now = Date.now(), serving = null)
   const when = machine.seen === null ? "" : ago(new Date(machine.seen).toISOString(), now);
   const version = machine.version ? String(machine.version).slice(0, 7) : "";
   const cloud = serving ? String(serving).slice(0, 7) : "";
+  const otherCommit = version && cloud && version !== cloud ? `Cloudflare runs ${cloud}: the two are on different code.` : "";
+  // The edge says how long the machine's code has differed from
+  // Cloudflare's by the tree it runs, once that has lasted long
+  // enough to say (#13833): a machine mid-update is never named.
+  const divergedMs = Number.isFinite(machine.treeDivergedFor) ? machine.treeDivergedFor : null;
+  const otherTree =
+    divergedMs === null
+      ? ""
+      : `It has run other code than Cloudflare for ${divergedMs < 5400_000 ? `${Math.round(divergedMs / 60_000)} min` : `${Math.round(divergedMs / 3600_000)} h`}.`;
   return {
     name: machine.name,
     reporting: machine.seen !== null && !machine.quiet,
@@ -3008,7 +3078,7 @@ export function machineSaid(machine, platform, now = Date.now(), serving = null)
     does: words((machine.actions || []).filter((kind) => !done.has(kind)), CAN_SAID),
     // A console older than this screen does not say what it can do.
     said: (machine.actions || []).length + (machine.sections || []).length > 0,
-    otherCode: version && cloud && version !== cloud ? `Cloudflare runs ${cloud}: the two are on different code.` : "",
+    otherCode: [otherCommit, otherTree].filter(Boolean).join(" "),
     // The platform's settings it runs with others of, each in a sentence.
     differs: (Array.isArray(machine.differs) ? machine.differs : []).map(differsSaid),
     settings: settingsTakenSaid(machine.settingsRev, platform?.settingsRev),
@@ -3043,6 +3113,9 @@ export function machinesMark(m, now = Date.now()) {
       (x.actions || []).length,
       (x.sections || []).length,
       x.quiet && x.seen ? Math.floor((now - x.seen) / 60_000) : 0,
+      // How long it has run other code than Cloudflare, by the minute:
+      // the saying appears, and grows, while nothing else changes.
+      x.treeDivergedFor ? Math.floor(x.treeDivergedFor / 60_000) : 0,
       Array.isArray(x.differs) ? x.differs : [],
       x.settingsRev ?? null,
     ]),
@@ -3061,6 +3134,63 @@ export function heldWaitsSaid(waits) {
     asked: "A machine was given this, or may have got it. It says what became of it when it is back; nobody else does it meanwhile.",
   };
   return typeof waits === "string" && Object.hasOwn(said, waits) ? said[waits] : "";
+}
+
+/** The enrollment code last minted on this screen, while it lasts
+ * (#13492): kept apart from the drawing, which is redone as machines
+ * report, so the code stays in view until it is used or runs out. */
+let enrollMinted = null;
+
+/** What the Machines screen says of a minted enrollment code: the code,
+ * the minutes it has left (at least one), and the settings to start the
+ * second machine's console with. Null when there is none, or it ran out. */
+export function enrollSaid(minted, origin, now = Date.now()) {
+  if (!minted || typeof minted.code !== "string") return null;
+  const until = Date.parse(minted.expiresAt);
+  if (!Number.isFinite(until) || until <= now) return null;
+  return {
+    code: minted.code,
+    minutes: Math.max(1, Math.ceil((until - now) / 60_000)),
+    settings: `PM_CONSOLE_EDGE_URL=${origin} PM_CONSOLE_ENROLL_CODE=${minted.code}`,
+  };
+}
+
+/** Remove one machine: its key stops being taken (#13492). */
+async function removeMachine(machine, button) {
+  const sure = await ask({
+    title: `Remove ${machine.name || "this machine"}?`,
+    text: "Its reports are turned away from now, and nothing more is sent to it. What it reported stays until another machine reports the same. To have it back, enroll it again with a new code.",
+    okLabel: "Remove",
+    danger: true,
+  });
+  if (sure === null) return;
+  if (button) button.disabled = true;
+  try {
+    const res = await fetch(`${API}machines/${encodeURIComponent(machine.kid)}`, {
+      method: "DELETE",
+      headers: { "X-PM-Console": "1" },
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error((data && data.error) || `http ${res.status}`);
+    toast(`Removed ${machine.name || "the machine"}`);
+    draw();
+  } catch (error) {
+    toast(`Could not remove it: ${error.message}`, true);
+    if (button) button.disabled = false;
+  }
+}
+
+/** Mint a code for another machine to enroll its key with (#13492). */
+async function mintEnrollCode(button) {
+  if (button) button.disabled = true;
+  try {
+    const got = await api("machines/enroll-code", {});
+    enrollMinted = { code: got.code, expiresAt: got.expiresAt };
+    draw();
+  } catch (error) {
+    toast(`Could not make a code: ${error.message}`, true);
+    if (button) button.disabled = false;
+  }
 }
 
 /** Machines: the platform's own part, each machine that reports and
@@ -3123,7 +3253,10 @@ async function viewMachines() {
       card(
         h("div", { class: "row" }, chip(s.reporting ? "reporting" : "away", s.reporting ? "good" : "warn")),
         h("h3", {}, s.name),
-        machine.kid ? h("p", { class: "meta" }, `Key ${machine.kid}`) : null,
+        machine.kid ? h("p", { class: "meta" }, `Key ${machine.kid}${machine.enrolled ? " · enrolled with a code" : ""}`) : null,
+        machine.kid && machine.enrolled && machine.seen === null
+          ? h("p", { class: "meta" }, "Enrolled, and has not reported yet.")
+          : null,
         ...held.filter((item) => machine.kid && item.forKid === machine.kid).map((item) =>
           h("p", { class: "meta" }, `Waiting here: ${Outbox.sayOf(item.kind, item.args)}`)),
         h("p", { class: "meta" }, [s.state, s.version ? `Running ${s.version}.` : "", s.otherCode].filter(Boolean).join(" ")),
@@ -3146,6 +3279,13 @@ async function viewMachines() {
                   ? h("details", {}, h("summary", {}, `Only it can do ${s.does.length} thing${s.does.length === 1 ? "" : "s"}`), h("ul", { class: "plain" }, s.does.map((what) => h("li", {}, what))))
                   : h("p", { class: "meta" }, "Nothing is left that only it can do."),
               ],
+        m.served === "edge" && machine.kid
+          ? h(
+              "div",
+              { class: "row end" },
+              h("button", { class: "small ghost", onclick: (e) => removeMachine(machine, e.target) }, "Remove"),
+            )
+          : null,
       ),
     );
   }
@@ -3162,6 +3302,12 @@ async function viewMachines() {
       ),
     );
   }
+  // A code is used once: when a machine joins the list after it was
+  // minted, it was used, and the way to mint another is shown again.
+  if (enrollMinted && enrollMinted.machines === undefined) enrollMinted.machines = m.machines.length;
+  else if (enrollMinted && m.machines.length > enrollMinted.machines) enrollMinted = null;
+  const minted = enrollSaid(enrollMinted, location.origin);
+  if (minted === null) enrollMinted = null;
   out.push(
     h("h2", {}, "More than one"),
     card(
@@ -3170,6 +3316,19 @@ async function viewMachines() {
         { class: "meta" },
         "Each enrolled machine reports under its own key. Actions go only to a machine that says it can do them. The tunnel machine can be asked directly; other machines take their waiting actions with their next report.",
       ),
+      m.served !== "edge"
+        ? h("p", { class: "meta" }, "Another machine is enrolled through Cloudflare: open the app at its Cloudflare address to add one.")
+        : minted === null
+          ? h(
+              "div",
+              { class: "row end" },
+              h("button", { class: "small", onclick: (e) => mintEnrollCode(e.target) }, "Enroll another machine"),
+            )
+          : [
+              h("p", {}, h("b", {}, "Code: "), h("code", {}, minted.code), ` · used once, for ${minted.minutes} more minute${minted.minutes === 1 ? "" : "s"}.`),
+              h("p", { class: "meta" }, "Start the console on the other machine with these settings. It enrolls its key with the code, then reports under it, and shows here by its name:"),
+              h("pre", {}, minted.settings),
+            ],
     ),
   );
   return out;
@@ -3237,6 +3396,18 @@ const GROUP_SAID = { platform: "The platform", fleet: "Fleet", data: "Data", id:
  * deploy went, and whether that needs looking at. */
 export function workerSaid(w, now = Date.now()) {
   if (w.state !== "in service") return { text: "Not deployed.", tone: "" };
+  // The edge's own last asking (#13494 step 3) is fresher than any
+  // deploy record: a Worker that did not answer it is said as that,
+  // and one that answered names the commit it is running.
+  if (w.check && !w.check.answering) {
+    return { text: `It did not answer the edge's check ${ago(new Date(w.check.askedAt).toISOString(), now)}.`, tone: "warn" };
+  }
+  if (w.check?.answering && w.check.commit) {
+    return {
+      text: `Answering: the edge asked ${ago(new Date(w.check.askedAt).toISOString(), now)}, and it named ${w.check.commit.slice(0, 7)} as the commit it runs.`,
+      tone: "good",
+    };
+  }
   if (w.deploy !== "actions") return { text: "In service. Deployed by hand, from a machine.", tone: "warn" };
   const run = w.run;
   if (!run) return { text: "In service. Deployed from Actions; it has not run on main yet.", tone: "" };
@@ -3376,7 +3547,11 @@ async function viewPlatform() {
         { class: "meta" },
         "One platform means each of these is deployed from Actions with a check and a way back, and is seen and managed from here. This list is the repository's own, and changes with a merge.",
       ),
-      p.checked ? h("p", { class: "meta" }, `Which are in service was last checked from outside on ${p.checked}.`) : null,
+      p.checksAt
+        ? h("p", { class: "meta" }, `The edge last asked each of them ${ago(p.checksAt)}: which are in service below is what answered.`)
+        : p.checked
+          ? h("p", { class: "meta" }, `Which are in service was last checked from outside on ${p.checked}.`)
+          : null,
       p.malformed ? h("p", { class: "why" }, `${p.malformed} entr${p.malformed === 1 ? "y" : "ies"} in the list could not be read and ${p.malformed === 1 ? "is" : "are"} not shown.`) : null,
     ),
   ];
@@ -3538,6 +3713,14 @@ export function unmetered(connection) {
   return connection.effectiveType === "4g";
 }
 
+/** Whether this browser can send what is kept while the app itself
+ * is closed: Chrome's Background Sync. Without it, what is kept while
+ * there is no connection goes when the app is open and the connection
+ * is back — a closed app sends when it is next opened (#13501). */
+export function sendsWhileClosed(win) {
+  return typeof win?.SyncManager === "function";
+}
+
 /** How long a copy of every screen kept unasked stands before it is
  * kept again unasked. */
 export const KEEP_ALL_EVERY_MS = 12 * 60 * 60_000;
@@ -3663,6 +3846,13 @@ async function viewDevice() {
       offline || failed > 0,
     );
   };
+  // How what is kept gets sent, said as this browser does it: Chrome
+  // sends with the app closed; the others send when the app is open
+  // and the connection is back, a closed app on its next opening
+  // (#13501).
+  const sentSaid = sendsWhileClosed(window)
+    ? "sent by itself when the connection is back, whether or not the app is open"
+    : "sent when the app is open and the connection is back; while the app is closed it waits, and goes when the app is next opened";
   return [
     card(
       h("h3", {}, signedOut ? "Signed out" : offline ? "No connection" : "Connected"),
@@ -3672,8 +3862,8 @@ async function viewDevice() {
         signedOut
           ? "The sign-in has run out. What you see is what this device last saw; what you do is kept here until you sign in again."
           : offline
-            ? "What you see is what this device last saw. What you do is kept here and sent by itself when the connection is back, whether or not the app is open."
-            : "What you do is sent at once. With no connection it is kept here, and sent by itself when the connection is back.",
+            ? `What you see is what this device last saw. What you do is kept here and ${sentSaid}.`
+            : `What you do is sent at once. With no connection it is kept here, and ${sentSaid}.`,
       ),
       !outbox ? h("p", { class: "why" }, "This browser will not let the app keep anything: with no connection, what you do here cannot be kept.") : null,
       signedOut
@@ -3693,6 +3883,11 @@ async function viewDevice() {
       ),
       h("p", { class: "meta" }, "What sets the connection up or carries a secret (notifications, phones, sign-in, the Cloudflare switch) is never kept: it needs a connection."),
       h(
+        "p",
+        { class: "meta" },
+        "What you did that has not been sent, and the copies of what you saw, are sealed on this device: encrypted with a key that stays on the device and cannot be read back out, so a copy of this browser's store taken elsewhere cannot be read. The app's own files are kept as they are — they are the app itself, the same for everyone. Sealing does not hold against code running in the app itself.",
+      ),
+      h(
         "div",
         { class: "row end" },
         h("button", { class: "ghost", onclick: forget }, "Forget what it last saw"),
@@ -3709,20 +3904,7 @@ async function viewSignin() {
   } catch (error) {
     return [empty(`The sign-in settings could not be read just now: ${error.message}`)];
   }
-  const copy = (text) =>
-    h(
-      "button",
-      {
-        class: "small ghost",
-        onclick: () =>
-          navigator.clipboard.writeText(text).then(
-            () => toast("Copied"),
-            () => toast("Could not copy. Select the text and copy it.", true),
-          ),
-      },
-      "Copy",
-    );
-  const value = (text) => h("div", { class: "row" }, h("code", { class: "wrap" }, text), copy(text));
+  const value = (text) => h("div", { class: "row" }, h("code", { class: "wrap" }, text), copyButton(text, "Copy", "small ghost"));
   const id = h("input", { type: "text", placeholder: "Client ID", autocomplete: "off", autocapitalize: "none", spellcheck: false });
   const secret = h("input", { type: "password", placeholder: "Client secret", autocomplete: "off" });
   const send = async (e) => {
@@ -4479,19 +4661,6 @@ async function viewAgents(sub) {
   // nor this console can show it again. That is the property, not a
   // courtesy: the bridge keeps only the value's hash.
   const showOnce = (title, note, value, command) => {
-    const copy = (what, label) =>
-      h(
-        "button",
-        {
-          class: "small",
-          onclick: () =>
-            navigator.clipboard
-              .writeText(what)
-              .then(() => toast("Copied"))
-              .catch(() => toast("Copying failed — select the text and copy it by hand", true)),
-        },
-        label,
-      );
     const node = card(
       h("h3", {}, title),
       h("p", { class: "why" }, note),
@@ -4500,8 +4669,8 @@ async function viewAgents(sub) {
       h(
         "div",
         { class: "row end" },
-        copy(value, "Copy the value"),
-        command ? copy(command, "Copy the command") : null,
+        copyButton(value, "Copy the value"),
+        command ? copyButton(command, "Copy the command") : null,
         h("button", { class: "small ghost", onclick: () => node.remove() }, "Hide it"),
       ),
     );
@@ -4690,19 +4859,6 @@ async function viewAgents(sub) {
         if (parsed.groups.length) pGroups.value = parsed.groups.join(", ");
         if (parsed.notesIdentity) pNotes.value = parsed.notesIdentity;
       }
-      const copyShared = (what, label) =>
-        h(
-          "button",
-          {
-            class: "small",
-            onclick: () =>
-              navigator.clipboard
-                .writeText(what)
-                .then(() => toast("Copied"))
-                .catch(() => toast("Copying failed — select the text and copy it by hand", true)),
-          },
-          label,
-        );
       handed = card(
         h("h3", {}, "An enroll command was shared to this phone"),
         h(
@@ -4716,8 +4872,8 @@ async function viewAgents(sub) {
         h(
           "div",
           { class: "row end" },
-          parsed ? copyShared(parsed.token, "Copy the token") : null,
-          copyShared(shared, "Copy the command"),
+          parsed ? copyButton(parsed.token, "Copy the token") : null,
+          copyButton(shared, "Copy the command"),
           h("button", { class: "small ghost", onclick: () => handed.remove() }, "Hide it"),
         ),
       );

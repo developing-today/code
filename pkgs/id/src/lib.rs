@@ -207,6 +207,7 @@ pub use id_core::access;
 pub use id_core::admission_gate;
 #[cfg(feature = "world")]
 pub mod artifact;
+pub use id_events::admission as events_admission;
 pub use id_events::attestation;
 pub mod backup;
 pub mod bench_ack_mode;
@@ -274,7 +275,9 @@ pub mod serve_proxy_keepalive;
 pub mod serve_proxy_leg;
 pub mod serve_proxy_mux;
 pub mod serve_proxy_route;
+pub mod serve_proxy_resume;
 pub mod serve_proxy_scheduler;
+pub mod serve_proxy_session;
 pub use id_core::membership;
 pub use id_core::migration_control;
 #[cfg(feature = "world")]

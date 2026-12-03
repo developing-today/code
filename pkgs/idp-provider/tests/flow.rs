@@ -116,6 +116,9 @@ fn harness() -> Harness {
         oidc_cert_paths: vec![],
         signing_key_paths: vec![],
         oidc_active_kid: None,
+        saml_key_paths: vec![],
+        saml_cert_paths: vec![],
+        saml_active_kid: None,
     };
     Harness {
         app: build_app_with_flow(config, jwks, Some(flow)),

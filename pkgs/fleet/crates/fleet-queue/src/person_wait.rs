@@ -21,7 +21,18 @@
 //! so with `--hands` and `--action`.
 
 /// Block reason classes whose release is a person.
-pub const PERSON_WAIT_CLASSES: [&str; 3] = ["escalated-to-user", "drew_decision", "person-answer"];
+///
+/// `user_decision` is the role-term successor of `drew_decision`
+/// (#13507 A4): both are recognised during the alias window — stored
+/// task rows already carry `drew_decision`, and the class list (like
+/// the `agent.task_waiting_class` view, migration 0027) keeps reading
+/// the old value until no stored row carries it.
+pub const PERSON_WAIT_CLASSES: [&str; 4] = [
+    "escalated-to-user",
+    "drew_decision",
+    "user_decision",
+    "person-answer",
+];
 
 /// Park ready-condition kinds whose release is a person.
 pub const PERSON_WAIT_CONDITION_KINDS: [&str; 1] = ["person_answer"];
@@ -186,6 +197,16 @@ mod tests {
             );
             assert!(err.contains("--hands"), "{err}");
         }
+    }
+
+    #[test]
+    fn user_decision_is_a_person_wait_class_and_drew_decision_still_is() {
+        // Oracle: #13507 A4 — the role-term class joins the list; the
+        // stored legacy class stays recognised for the alias window.
+        assert!(PERSON_WAIT_CLASSES.contains(&"user_decision"));
+        assert!(PERSON_WAIT_CLASSES.contains(&"drew_decision"));
+        let err = check(&block("user_decision", "which encoding should F12.11 use?")).unwrap_err();
+        assert!(err.contains("reason class 'user_decision'"), "{err}");
     }
 
     #[test]

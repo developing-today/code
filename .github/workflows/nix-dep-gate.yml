@@ -68,3 +68,5 @@ jobs:
           scripts/check-nix-dep-gate.sh --base "$base" --head "$head"
       - name: Run gate contract tests (#14195)
         run: python3 -m unittest discover -s scripts/tests -p 'test_check_nix_dep_gate.py' -v
+      - name: Run refresh contract tests (#14195)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_refresh_nix_dep_pins.py' -v

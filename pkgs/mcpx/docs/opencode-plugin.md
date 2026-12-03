@@ -456,7 +456,10 @@ Only (1) and (2) are required. Everything else degrades.
   `/v1` to it.
 - **Why.** 0.17 ms against 23 ms for a spawn, on a path that runs for every
   tool call. And in v2 there is no spawn available at all.
-- **How.** Bun's `fetch(url, {unix})`. Node's fetch cannot do this without
-  undici, so a Node harness uses the TCP endpoint instead.
+- **How.** A transport interface in `plugin/core/transport.ts`: Bun's
+  `fetch(url, {unix})` under Bun, `node:http` with `socketPath` under
+  Node (whose fetch silently ignores the `unix` option). A Node harness
+  dials the socket directly; the TCP endpoint remains for remote
+  daemons.
 - **General or opencode?** Almost entirely general. This is the part to
   extract when a second harness appears.

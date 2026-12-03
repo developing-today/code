@@ -51,6 +51,17 @@ are excluded, and measured load is consumed by the pool's
 least-loaded strategy. Missing load remains unknown — never zero
 (#13611) — and the strategy's unknown-last rule applies.
 
+The overlay lives in the queue broker (#14716): producers record
+per-offer liveness with `POST /overlay-report` (host registry id,
+offer, optional load/health; the broker stamps its own clock unless
+a report carries `seen_at`), and `fleet host` fetches the host's
+fresh view from `POST /overlay` before selecting. The fetch is
+best-effort with a short budget: if the broker does not answer, or
+answers with an empty view (nothing has reported yet), selection
+proceeds from the registry alone, exactly as before the wire
+existed. When the view is non-empty it governs: an offer with no
+fresh report is excluded, not assumed healthy.
+
 ## Output
 
 ```

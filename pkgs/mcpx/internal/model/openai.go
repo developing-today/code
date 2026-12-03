@@ -70,6 +70,14 @@ type chatMessage struct {
 }
 
 func (p *OpenAIProvider) Generate(ctx context.Context, req Request) (Response, error) {
+	if prefix, _ := SplitModelID(req.Model); prefix != "" && !strings.EqualFold(prefix, p.name) {
+		// A provider-qualified id is resolved against its own
+		// provider's endpoint before a backend is invoked (the
+		// routing guarantee above): refuse here, before any request
+		// is built, rather than strip the prefix and send the model
+		// to this provider's endpoint.
+		return Response{}, fmt.Errorf("model: request names provider %q but reached provider %q: %w", prefix, p.name, ErrWrongProvider)
+	}
 	modelID := ModelID(req.Model)
 	if modelID == "" {
 		modelID = p.defaultModel

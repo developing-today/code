@@ -813,6 +813,17 @@ test("parseArgs: no token is consumed twice (#3469)", () => {
   expectUsage(["--out-dir", "--account-id", "probeacct"], "--out-dir");
 });
 
+test("parseArgs: a repeated value flag is a usage error naming the flag (#16724)", () => {
+  // A duplicated flag used to silently retarget the run to the last value:
+  // --out-dir a --out-dir b wrote the export (and its failure document) to
+  // b with no signal a was ever passed. Now it is a usage error, raised by
+  // parseArgs before any directory creation or API call, so no artifact is
+  // written to either conflicting destination.
+  expectUsage(["--out-dir", "a", "--out-dir", "b"], "--out-dir");
+  expectUsage(["--account-id", "one", "--account-id", "two"], "--account-id");
+  expectUsage(["--out-dir", "a", "--account-id", "x", "--out-dir", "b"], "--out-dir");
+});
+
 test("parseArgs: unknown flags and bare positionals are usage errors (#3469)", () => {
   expectUsage(["--bogus", "x"], "--bogus");
   expectUsage(["--out-dir=out"], "--out-dir=out");
@@ -822,7 +833,8 @@ test("parseArgs: unknown flags and bare positionals are usage errors (#3469)", (
 // Property-based coverage for parseArgs (#3469, Codex P1 on PR #9009).
 // Oracle: the declared argv grammar — a stream is zero or more
 // (value-flag, value) pairs; a value is a non-empty token not starting
-// with "--"; a repeated flag's last occurrence wins. Streams are
+// with "--"; each flag appears at most once (a repeat is a usage
+// error, #16724). Streams are
 // generated from that grammar (valid) or by injecting exactly one
 // grammar violation (malformed), so the expected outcome is known by
 // construction, independent of the parser under test. Deterministic
@@ -837,16 +849,17 @@ function mulberry32(seed) {
   };
 }
 
-test("parseArgs property: generated valid streams parse, last value wins, no token consumed twice (#3469)", () => {
+test("parseArgs property: generated valid streams parse, no token consumed twice (#3469)", () => {
   const rand = mulberry32(0x3469c);
   const flags = ["--out-dir", "--account-id"];
   const plainValues = ["out", "a/b", "x", "-single", "probeacct", "19222"];
   const defaults = parseArgs([]);
   for (let iter = 0; iter < 250; iter++) {
     const pairs = [];
-    const n = Math.floor(rand() * 5);
+    const shuffled = [...flags].sort(() => rand() - 0.5);
+    const n = Math.floor(rand() * (flags.length + 1));
     for (let k = 0; k < n; k++) {
-      pairs.push([flags[Math.floor(rand() * flags.length)], plainValues[Math.floor(rand() * plainValues.length)]]);
+      pairs.push([shuffled[k], plainValues[Math.floor(rand() * plainValues.length)]]);
     }
     const argv = pairs.flat();
     const parsed = parseArgs(argv);
@@ -862,16 +875,19 @@ test("parseArgs property: generated malformed streams are usage errors naming th
   const rand = mulberry32(0x3469d);
   const flags = ["--out-dir", "--account-id"];
   for (let iter = 0; iter < 250; iter++) {
-    const kind = Math.floor(rand() * 3);
+    const kind = Math.floor(rand() * 4);
     const flag = flags[Math.floor(rand() * flags.length)];
     if (kind === 0) {
       const other = flags[Math.floor(rand() * flags.length)];
       expectUsage([flag, other, "x"], flag);
     } else if (kind === 1) {
       expectUsage(["--out-dir", "out", flag], flag);
-    } else {
+    } else if (kind === 2) {
       const bogus = "--bogus-" + Math.floor(rand() * 1000);
       expectUsage(["--out-dir", "out", bogus, "x"], bogus);
+    } else {
+      // A repeated value flag is a usage error naming the flag (#16724).
+      expectUsage([flag, "x", flag, "y"], flag);
     }
   }
 });

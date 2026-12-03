@@ -44,13 +44,29 @@
 # failure shape (code#9093): the timer fired and the service started,
 # but the 30-minute start timeout killed the every-DB Turso export
 # mid-flight, filing almost nothing.
+# fleet-queue (code#16990) is covered the same way as cold-store:
+# the export timer's last trigger (b), its service's last Result
+# (h), and the export's own run record
+# ($HOME/backups/fleet-queue/.last-run.json, written by the export
+# wrapper on every exit path, following the pm-dashboard pattern
+# in (a)) saying result=complete and finished within the
+# threshold. The units named are the D1 -> D1 leg
+# (fleet-queue-backup-export-d1), the export as it runs today
+# since the CF-3 retarget (code#14943, 2026-11-27): the Turso leg
+# (fleet-queue-backup-export) is retired and its timer disabled,
+# so covering it would fail forever on a supported configuration;
+# if queue authority ever rolls back to Turso, re-point this job's
+# unit names with the leg (doc/fleet-schedule-registry.md). Until
+# this job existed, a stopped or silently stale queue export was
+# named by nothing: the 2026-11-25 backup-paths audit found the
+# export's D1 metadata stale since 2026-11-23 with no alert.
 #
 # Usage: laptop-backups-watchdog [max-age-hours] [jobs]
 #   max-age-hours   (default 26, a little over one daily period; the
 #                   module option services.laptop-backups.watchdog
 #                   .maxAgeHours feeds this argument).
 #   jobs            comma-separated subset of
-#                   dashboard,repo-archive,state,opencode-db,cold-store,mesh
+#                   dashboard,repo-archive,state,opencode-db,cold-store,mesh,fleet-queue
 #                   (default dashboard,repo-archive). The module passes only the jobs
 #                   whose enable flag is on: a disabled job has no
 #                   record and no timer, so requiring them would fail
@@ -71,6 +87,7 @@ MAX_AGE_HOURS="${1:-26}"
 JOBS="${2:-dashboard,repo-archive}"
 want_job() { case ",$JOBS," in *",$1,"*) return 0 ;; *) return 1 ;; esac }
 RECORD="${LAPTOP_BACKUPS_RECORD:-$HOME/backups/dashboard/.last-run.json}"
+FQ_RECORD="${LAPTOP_BACKUPS_FLEET_QUEUE_RECORD:-$HOME/backups/fleet-queue/.last-run.json}"
 MANIFEST="${COLD_STORE_MANIFEST:-$HOME/.config/cold-store/manifest.sqlite}"
 # mesh restore-verification records (code#13463). Legs and stores are
 # the design's topology (§2); a new leg adds its name here and to the
@@ -136,6 +153,7 @@ want_job repo-archive && timers+=(repo-archive-backup.timer)
 want_job state && timers+=(laptop-state-backup.timer)
 want_job opencode-db && timers+=(opencode-db-backup.timer)
 want_job cold-store && timers+=(cold-store-nightly.timer)
+want_job fleet-queue && timers+=(fleet-queue-backup-export-d1.timer)
 for timer in "${timers[@]}"; do
   job="${timer%.timer}"
   raw="$(systemctl --user show -p LastTriggerUSec --value "$timer" 2>/dev/null || true)"
@@ -361,6 +379,55 @@ PYEOF
     ok) ;;
     unreadable | "") complain "cold-store-nightly: transfer ledger in $MANIFEST is unreadable" ;;
     *) complain "cold-store-nightly: transfer ledger $cs_verdict (threshold ${MAX_AGE_HOURS}h)" ;;
+    esac
+  fi
+fi
+
+# --- (h) fleet-queue-backup export completion evidence (code#16990) ---------
+# Same shape as cold-store (f): the timer trigger in (b) proves the
+# export was started, not that it finished. The service's last Result
+# must be success, and the export's own run record (written by the
+# export wrapper on every exit path, following the dashboard pattern
+# in (a)) must say result=complete and be fresh: a failed record is a
+# violation however fresh, so a nightly failure can never masquerade
+# as freshness, and a mid-flight kill (Result != success, no fresh
+# complete record) is named from both sides. The unit named is the
+# live D1 -> D1 leg (header note): the retired Turso leg's service
+# would read stale forever.
+if want_job fleet-queue; then
+  fq_result="$(systemctl --user show -p Result --value fleet-queue-backup-export-d1.service 2>/dev/null || true)"
+  if [ "$fq_result" != "success" ]; then
+    complain "fleet-queue-backup: last run result '${fq_result:-unknown}' is not success"
+  fi
+  if [ ! -f "$FQ_RECORD" ]; then
+    complain "fleet-queue-backup: no run record at $FQ_RECORD"
+  else
+    fq_verdict="$(
+      RECORD="$FQ_RECORD" NOW_EPOCH="$NOW_EPOCH" MAX_AGE_SEC="$MAX_AGE_SEC" SKEW_TOLERANCE_SEC="$SKEW_TOLERANCE_SEC" \
+        python3 - <<'PYEOF' 2>/dev/null
+import json, os
+from datetime import datetime, timezone
+try:
+    rec = json.load(open(os.environ["RECORD"]))
+    finished = datetime.strptime(rec["finished_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+except Exception:
+    print("unreadable")
+    raise SystemExit
+age = int(os.environ["NOW_EPOCH"]) - int(finished.timestamp())
+if rec.get("result") != "complete":
+    print(f"failed result={rec.get('result')} failing_step={rec.get('failing_step')} finished_at={rec.get('finished_at')}")
+elif age < -int(os.environ["SKEW_TOLERANCE_SEC"]):
+    print(f"future finished_at={rec.get('finished_at')} is {-age}s ahead of now (skew tolerance {os.environ['SKEW_TOLERANCE_SEC']}s)")
+elif age > int(os.environ["MAX_AGE_SEC"]):
+    print(f"stale age_hours={age // 3600} finished_at={rec.get('finished_at')}")
+else:
+    print("ok")
+PYEOF
+    )"
+    case "$fq_verdict" in
+    ok) ;;
+    unreadable | "") complain "fleet-queue-backup: run record at $FQ_RECORD is unreadable" ;;
+    *) complain "fleet-queue-backup: run record $fq_verdict (threshold ${MAX_AGE_HOURS}h)" ;;
     esac
   fi
 fi

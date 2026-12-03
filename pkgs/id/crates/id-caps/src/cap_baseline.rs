@@ -741,4 +741,32 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn table_version_two_baseline_is_not_short_circuited_under_v3() {
+        let mut stale_v2 = baseline();
+        stale_v2.table_version = 2;
+        assert_eq!(CAP_CLASS_TABLE_VERSION, 3);
+        assert_ne!(stale_v2.table_version, CAP_CLASS_TABLE_VERSION);
+        // Even with the same release identity, table_version 2 must recompute.
+        assert_eq!(
+            evaluate_connect(
+                Some(&stale_v2),
+                "release-a",
+                Some(&refs(&[CLASS_CHAT_READ, CLASS_CHAT_WRITE])),
+            ),
+            ConnectVerdict::Proceed {
+                message_set: vec![CLASS_CHAT_READ.to_owned(), CLASS_CHAT_WRITE.to_owned()],
+                narrowed: false,
+            }
+        );
+        // Without a fresh message set, stale table_version fails closed (Hold/unknown)
+        // instead of returning SameReleaseAndTable.
+        assert_eq!(
+            evaluate_connect(Some(&stale_v2), "release-a", None),
+            ConnectVerdict::Hold(CapDiff {
+                new_classes: vec![CLASS_UNKNOWN.to_owned()],
+            })
+        );
+    }
 }

@@ -13,7 +13,7 @@
 import type { Config } from "./config.ts";
 import { OpError } from "./errors.ts";
 import { plain } from "./plain.ts";
-import { WORKERS_FILE, workersList } from "./platform.ts";
+import { WORKERS_FILE, type WorkerCheckSet, withWorkerChecks, workerCheckSet, workersList } from "./platform.ts";
 import { STORES_FILE, storesList, type StoreRow } from "./stores.ts";
 import {
   type GitHubRun,
@@ -26,6 +26,9 @@ import { storeAnswered, storeLiveStatements, storeNotAnswering, type StoreLive }
 import { heldTokens, jwtExpiry, type TokenExpiry, tokenExpiry } from "./tokens.ts";
 import { TURSO_ADMIN_WORKFLOW, tursoAdminInputs, tursoAdminRequest, tursoAdminRun } from "./turso-admin.ts";
 import { timed, unread } from "./timed.ts";
+
+/** The secret the dashboard's intake checks its bearer against (#14084 S3). */
+export const ALERTS_INTAKE_TOKEN_NAME = "pm-aggregator.alerts-intake-token";
 
 export interface RunResult {
   code: number;
@@ -65,8 +68,12 @@ function fromStore(cell: { type?: string; value?: string | number | null } | und
 export const QUEUE_ASK_MS = 20_000;
 /** How long one store has to answer the Platform screen's asking. */
 export const STORE_ASK_MS = 10_000;
-/** Queue priorities, most urgent first (the queue's design scale). */
-export const PRIORITY_SCALE = [10, 20, 30, 40, 50, 70, 90] as const;
+/** Queue priorities, most urgent first: the steps of the `fleet.queue`
+ * v1 profile (`pkgs/fleet/crates/fleet-queue/src/work/priority.rs`),
+ * including the ratified #7030 bands 15 (expedite) and 25 (next-up).
+ * The bands are profile steps like any other: they are never snapped
+ * to a neighbouring scale value (#16858). */
+export const PRIORITY_SCALE = [10, 15, 20, 25, 30, 40, 50, 70, 90] as const;
 
 export { OpError };
 
@@ -129,15 +136,22 @@ export function parseUnits(text: string): Unit[] {
   return units;
 }
 
-/** Queue priority for owner-filed work, on the queue's design scale
- * (10, 20, 30, ...): lower is sooner and 30 is the bulk band. */
-export const RANK_PRIORITY: Record<Rank, number> = {
-  expedite: 10,
+/** Queue priority for owner-filed work: the `fleet.queue` v1 profile
+ * value of the rank's band, by name, never by arithmetic
+ * (`doc/agents/priority-model.md`; #16858). The ranks are intake
+ * labels, and the vocabulary resolves onto the bands one way:
+ * `expedite` is the ratified expedite band (15); `next` files at the
+ * ratified next-up band (25) — the label stays `next`, the band it
+ * files under is next-up; `now` is an Org Project gate, not a band,
+ * and files at high (20), its ladder place under critical; an
+ * unranked item (`none`) files at the profile default, normal (40). */
+export const RANK_PRIORITY: Record<Rank, (typeof PRIORITY_SCALE)[number]> = {
+  expedite: 15,
   "priority/critical": 10,
   now: 20,
   "priority/high": 20,
-  next: 30,
-  none: 30,
+  next: 25,
+  none: 40,
 };
 
 /** The triage task for an issue the owner filed from the console. Same
@@ -318,6 +332,9 @@ export function latestApply(got: unknown): ApplyProvenance | null {
 
 export class Ops {
   private queueToken: string | null = null;
+  /** The dashboard's alerts-intake bearer (#14084 S3), fetched by name
+   * when first needed and forgotten when the dashboard refuses it. */
+  private alertsIntakeBearer: string | null = null;
   /** What each token said of when it runs out, by its name, and when
    * that was read. Never the token itself. */
   private expiries = new Map<string, { at: number; expiresAt: number | null | undefined }>();
@@ -336,6 +353,19 @@ export class Ops {
     fetchImpl: Fetch = fetch as unknown as Fetch,
   ) {
     this.fetchImpl = plain(fetchImpl);
+  }
+
+  /** The bearer the console presents to the dashboard's intake, by the
+   * name the dashboard itself resolves; its value is never logged. */
+  async alertsIntakeToken(): Promise<string> {
+    if (this.alertsIntakeBearer === null) {
+      this.alertsIntakeBearer = (await this.must([this.cfg.fleetBin, "secrets", "get", ALERTS_INTAKE_TOKEN_NAME])).trim();
+    }
+    return this.alertsIntakeBearer;
+  }
+
+  forgetAlertsIntakeToken(): void {
+    this.alertsIntakeBearer = null;
   }
 
   async must(argv: string[], opts?: { stdin?: string; timeoutMs?: number }): Promise<string> {
@@ -1371,11 +1401,41 @@ export class Ops {
         flows.map(async (flow) => [flow, await last(flow).catch((e: Error) => ({ error: e.message }))] as const),
       ),
     );
+    // The edge's latest round of checks (#13494 step 3): where a
+    // source for it is wired, each Worker the round asked carries
+    // what the round found, and the round's own time stands in place
+    // of the hand-written `checked` day. No source, or a round that
+    // cannot be read, leaves the list as it was: hand state only.
+    const checks = await this.workerChecks();
     return {
       checked: list.checked,
+      checksAt: checks ? new Date(checks.askedAt).toISOString() : null,
       malformed: list.malformed,
-      workers: list.workers.map((w) => ({ ...w, run: w.workflow ? (runs.get(w.workflow) ?? null) : null })),
+      workers: withWorkerChecks(list.workers, checks).map((w) => ({
+        ...w,
+        run: w.workflow ? (runs.get(w.workflow) ?? null) : null,
+      })),
     };
+  }
+
+  /** Where the edge's last round of Worker checks is read from, where
+   * one is wired: at the edge, the object's own store; on a machine,
+   * the edge's health answer. Set by the side that starts this Ops;
+   * null where neither can be reached, and the Platform screen then
+   * shows the hand-written list alone. */
+  workerChecksSource: (() => Promise<unknown>) | null = null;
+
+  /** The edge's last round of Worker checks (#15793's store, read for
+   * #13494 step 3), or null when there is no source wired or what it
+   * gives is not a round: a round that cannot be read says nothing,
+   * rather than half of something. */
+  async workerChecks(): Promise<WorkerCheckSet | null> {
+    if (!this.workerChecksSource) return null;
+    try {
+      return workerCheckSet(await this.workerChecksSource());
+    } catch {
+      return null;
+    }
   }
 
   /** When each store token the platform holds runs out (#14255): the

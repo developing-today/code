@@ -73,7 +73,7 @@ rec {
     esp-dev-6.url = "github:dvdvgt/nixpkgs-esp-dev/f9b1e211262a4cc9c1a265b227def56ef01c2d56";
     # Antigravity CLI (agy), newest-upstream tracking (2026-11-16):
     # nixpkgs' antigravity-cli lags Google (fleet pin carries 1.4.8,
-    # nixpkgs master carries 1.5.6, upstream is 1.5.9). selfhost-it's
+    # upstream is 1.5.20 (2026-11-29). selfhost-it's
     # flake repackages the official binary and auto-tracks Google's
     # auto-updater manifest (deterministic update.sh, daily PRs), so
     # its pin is the newest release. Consumed as an overlay in

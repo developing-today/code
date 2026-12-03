@@ -41,13 +41,13 @@ Service configuration lives in **`~/.local/state/atlas-search/service.json`**, m
 
 The clamp is the security property: the server computes `effective = min(requested, token ceiling cap)`, records the effective ceiling on the job, and reports it in the result envelope. Raising a cap is a local edit by the user in that file — never something a request can do. The v1 client set and caps, as designed and configured:
 
-| Client                                                             | Ceiling cap      |
-| ------------------------------------------------------------------ | ---------------- |
-| The user's CLI on the laptop (`drew-cli`)                          | `secret-bearing` |
-| OpenChamber sessions                                               | `personal`       |
-| Fork / OpenCode agents                                             | `personal`       |
-| Sandbox scripts and Muse lanes via the tailnet (`sandbox-scripts`) | `personal`       |
-| The Worker (`cf-worker`)                                           | `personal`       |
+| Client                                                              | Ceiling cap      |
+| ------------------------------------------------------------------- | ---------------- |
+| The user's CLI on the laptop (`owner-cli`; legacy alias `drew-cli`) | `secret-bearing` |
+| OpenChamber sessions                                                | `personal`       |
+| Fork / OpenCode agents                                              | `personal`       |
+| Sandbox scripts and Muse lanes via the tailnet (`sandbox-scripts`)  | `personal`       |
+| The Worker (`cf-worker`)                                            | `personal`       |
 
 Aster is explicitly not a v1 client. The sensitivity ladder and the context intersection that further narrows a request are in [Sensitivity tiers and client ceilings](../concepts/sensitivity.md); the full variable and file inventory is in [Configuration and environment](../reference/configuration.md).
 
@@ -77,9 +77,9 @@ The Worker is the package in `pkgs/atlas-search/worker/`: name `atlas-search`, d
 
 ### Routes and the gate
 
-Five public routes: `GET /health` (open, liveness only, returns `{ "status": "ok", "service": "atlas-search-worker" }`), `POST /v1/search`, `GET /v1/cache/inspect`, `POST /v1/cache/purge`, and `POST /mcp` — the one-tool MCP surface in [The Atlas MCP server](../reference/mcp.md). Everything else is a 404.
+Ten public routes: `GET /health` (open, liveness only, returns `{ "status": "ok", "service": "atlas-search-worker" }`), `GET /version` (open, the version answer), `POST /v1/search`, `GET /v1/cache/inspect`, `POST /v1/cache/purge`, the four gate-checked retained-object admin routes (`POST /v1/admin/retained/audit`, `GET /v1/admin/retained/compare`, `POST /v1/admin/retained/report`, `POST /v1/admin/retained/promote` — see [Retained objects](../reference/retained-objects.md)), and `POST /mcp` — the one-tool MCP surface in [The Atlas MCP server](../reference/mcp.md). Everything else is a 404.
 
-Every route except `/health` is gated. REST routes use the shared `GATE_TOKEN`. `/mcp` uses the optional `AGENT_TOKENS` secret when configured: a JSON object maps stable agent ids to distinct bearer tokens, and the Worker derives `agent_id` from the matching credential (never from a request field or header). With that map configured, the shared token is not accepted on `/mcp`; without it, the legacy `GATE_TOKEN` resolves to `hosted-per-user`. Token comparisons hash both values and XOR-fold the digests. Valid MCP searches emit a structured Worker log event with the authenticated agent id, query SHA-256, k, status, and cache outcome; raw query text is not logged. Per-agent backend ceilings and corpus scoping are not implemented by this slice.
+Every route except `/health` and `/version` is gated. REST routes use the shared `GATE_TOKEN`. `/mcp` uses the optional `AGENT_TOKENS` secret when configured: a JSON object maps stable agent ids to distinct bearer tokens, and the Worker derives `agent_id` from the matching credential (never from a request field or header). With that map configured, the shared token is not accepted on `/mcp`; without it, the legacy `GATE_TOKEN` resolves to `hosted-per-user`. Token comparisons hash both values and XOR-fold the digests. Valid MCP searches emit a structured Worker log event with the authenticated agent id, query SHA-256, k, status, and cache outcome; raw query text is not logged. Per-agent backend ceilings and corpus scoping are not implemented by this slice.
 
 ### Bindings, variables, and secrets (names only)
 

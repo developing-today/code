@@ -7,48 +7,6 @@
 
 use super::*;
 
-/// #16007: whether this triage filing is the recovery filing for a
-/// completed triage whose fix follow-on failed or was cancelled.
-/// The follow-on's statuses come from the work-identity match (any
-/// queue), falling back to the exact follow-on dedupe key in this
-/// queue when no identity-matched follow-on exists (a follow-on
-/// whose payload carries no work identity). Only a triage filing
-/// can be a recovery filing; every other kind returns false and
-/// keeps the #13091 completed-work absorption.
-pub(crate) fn triage_recovery_filing(
-    t: &TursoBackend,
-    queue: &str,
-    kind: &str,
-    dedupe_key: Option<&str>,
-    identity: Option<&WorkIdentity>,
-) -> Result<bool, TErr> {
-    if kind != "triage" {
-        return Ok(false);
-    }
-    let mut statuses: Vec<String> = match identity {
-        Some(ident) => triage_follow_on_statuses(t, ident)?,
-        None => Vec::new(),
-    };
-    if statuses.is_empty() {
-        if let Some(fix_key) = dedupe_key.and_then(follow_on_key) {
-            let rows = t.query_objs(
-                &format!(
-                    "SELECT {TASK_COLS} FROM tasks WHERE queue = ? AND dedupe_key = ? \
-                     ORDER BY id ASC"
-                ),
-                &[Arg::Text(queue.to_string()), Arg::Text(fix_key)],
-                &TASK_JSON_COLS,
-            )?;
-            statuses = rows
-                .iter()
-                .filter_map(|r| r.get("status").and_then(|v| v.as_str()).map(str::to_string))
-                .collect();
-        }
-    }
-    let refs: Vec<&str> = statuses.iter().map(String::as_str).collect();
-    Ok(triage_recovery_needed(&refs))
-}
-
 pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
     let mut packet = req.get("packet").cloned().unwrap_or(Value::Null);
     let metadata = req.get("metadata").cloned().unwrap_or_else(|| json!({}));
@@ -175,31 +133,32 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
             // revive-on-enqueue (#6838), and a declared
             // dedupe_override still files its deliberate parallel
             // below, revive bookkeeping included.
+            // #16349: triage is the exception — a triage completion
+            // is not the issue being done (#7016 doctrine: the issue
+            // goes back in the queue as a fix follow-on unless triage
+            // exited it), so a triage re-file over a done predecessor
+            // is a reassessment, never re-served work. It always
+            // falls through and files a fresh claimable triage task
+            // (revive bookkeeping below links it to this
+            // predecessor). No fix work is re-served: a fix
+            // follow-on the re-triage files carries the deterministic
+            // fix key, still absorbed by this same rule; a closed
+            // issue retires the revival at claim time (#10626).
+            // #16007's narrower recovery (failed/cancelled/missing
+            // follow-on only) is subsumed: a done follow-on with the
+            // issue still open leaves the issue ownerless the same
+            // way, and only the re-triage verdict reconciles it.
             if override_reason.is_none() {
                 if let Some(row) = terminal
                     .as_ref()
                     .filter(|r| r.get("status").and_then(|v| v.as_str()) == Some("done"))
                 {
-                    // #16007: a COMPLETED triage predecessor is not
-                    // completed issue work when its fix follow-on
-                    // failed or was cancelled and no live or
-                    // completed follow-on covers the issue — the
-                    // reconciliation re-filing IS the recovery path,
-                    // so it falls through and files a fresh claimable
-                    // triage task (revive bookkeeping below links it
-                    // to this predecessor) instead of being absorbed.
                     let kind = task
                         .get("payload")
                         .and_then(|p| p.get("kind"))
                         .and_then(|k| k.as_str())
                         .unwrap_or("");
-                    if !triage_recovery_filing(
-                        t,
-                        &queue,
-                        kind,
-                        Some(dk.as_str()),
-                        identity.as_ref(),
-                    )? {
+                    if kind != "triage" {
                         // #10627: the absorption itself is #13091's
                         // standing rule; what was missing is the report.
                         // Name the terminal match in the envelope so a
@@ -237,25 +196,22 @@ pub(crate) fn verb_enqueue(t: &TursoBackend, req: &Value) -> Value {
             // broker knows its own completions locally; no probe
             // is involved. Failed and cancelled holders still
             // never block a filing.
-            // #16007: the same triage recovery exception as the
-            // dedupe-key check above — a completed triage holder
-            // whose fix follow-on failed or was cancelled (and no
-            // live or completed follow-on covers the issue) does not
-            // absorb a same-work-identity re-filing either; the
+            // #16349: the same triage exception as the dedupe-key
+            // check above — a completed triage holder never absorbs
+            // a same-work-identity triage re-filing either; the
             // filing falls through and creates the fresh claimable
             // triage task reconciliation needs.
-            let triage_recovery =
-                triage_recovery_filing(t, &queue, kind, dedupe.as_deref(), Some(ident))?;
-            if let Some(holder) = done_identity_holder(t, ident, kind)?.filter(|_| !triage_recovery)
-            {
-                let mut detail = collision_detail(&holder, ident);
-                detail["rule"] = json!("done_work_identity");
-                detail["hint"] = json!(
-                    "this work already completed under another task; a completed \
-                     task is never re-served (#13091) — file with \
-                     payload.dedupe_override=\"<reason>\" for a deliberate parallel"
-                );
-                return Ok((holder, None, Some(detail), None));
+            if kind != "triage" {
+                if let Some(holder) = done_identity_holder(t, ident, kind)? {
+                    let mut detail = collision_detail(&holder, ident);
+                    detail["rule"] = json!("done_work_identity");
+                    detail["hint"] = json!(
+                        "this work already completed under another task; a completed \
+                         task is never re-served (#13091) — file with \
+                         payload.dedupe_override=\"<reason>\" for a deliberate parallel"
+                    );
+                    return Ok((holder, None, Some(detail), None));
+                }
             }
         }
         let ins = t.exec(
@@ -814,6 +770,141 @@ pub(crate) fn record_session_unbound(
     )
 }
 
+/// #16909 (#2072 req 5, R1): the reserved namespace for assigned
+/// session IDs. Native session IDs carry the `ses_` shape (the
+/// bind path's valid_session_id contract); an `asg_` ID can never
+/// be one, so an assigned identity is distinguishable everywhere
+/// it appears — the ledger column, the events, the slice-4
+/// session-keyed rollups — with no reader change.
+pub(crate) const ASSIGNED_SESSION_PREFIX: &str = "asg_";
+
+/// One candidate assigned ID. Std-only entropy (unix seconds, pid,
+/// a process-wide counter, the worker name) mixed through a
+/// SplitMix-style finalizer; uniqueness is enforced by the
+/// worker_session_assignments table (UNIQUE session_id) and the
+/// caller's insert-or-re-read loop absorbs a collision.
+fn mint_assigned_session_id(worker: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut state = (now_unix() as u64)
+        ^ ((std::process::id() as u64) << 32)
+        ^ COUNTER
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    for b in worker.as_bytes() {
+        state ^= *b as u64;
+        state = state.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        state ^= state >> 27;
+    }
+    let mut out = String::with_capacity(36);
+    out.push_str(ASSIGNED_SESSION_PREFIX);
+    for _ in 0..2 {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        out.push_str(&format!("{z:016x}"));
+    }
+    out
+}
+
+/// #16909 (#2072 req 5, R1): the worker's assigned session ID —
+/// the durable worker_session_assignments record, minted on first
+/// use and reused across every later claim the worker makes. The
+/// insert-or-re-read shape keeps exactly one identity per worker
+/// even when two of its claims race: the PRIMARY KEY admits one
+/// row, and a mint that loses the race (or collides on the UNIQUE
+/// session_id) re-reads the winning row.
+pub(crate) fn assigned_session_id(t: &TursoBackend, worker: &str) -> Result<String, TErr> {
+    for _ in 0..8 {
+        let rows = t.query_objs(
+            "SELECT session_id FROM worker_session_assignments WHERE worker_id = ?",
+            &[Arg::Text(worker.to_string())],
+            &[],
+        )?;
+        if let Some(id) = rows
+            .first()
+            .and_then(|r| r.get("session_id"))
+            .and_then(|v| v.as_str())
+        {
+            return Ok(id.to_string());
+        }
+        let candidate = mint_assigned_session_id(worker);
+        t.exec(
+            "INSERT OR IGNORE INTO worker_session_assignments \
+             (worker_id, session_id, created_at) VALUES (?, ?, ?)",
+            &[
+                Arg::Text(worker.to_string()),
+                Arg::Text(candidate),
+                Arg::Text(now_iso()),
+            ],
+        )?;
+    }
+    Err(format!(
+        "assigned_session_id: could not mint a unique assigned session id for worker {worker}"
+    ))
+}
+
+/// #16909 (#2072 req 5, R1): bind a session-less claim to the
+/// worker's assigned session, in the same operation shape a
+/// native bind uses: progress carries the ID with its provenance
+/// (session_id_source = 'assigned', so no reader mistakes it for
+/// a native session), the lane ledger's session_id column carries
+/// it too (a minimal ledger row is created when lane assignment
+/// never ran — the record_execution shape), and the session_bound
+/// event records the binding window. A ledger row already
+/// carrying a session — a native bind — is never overwritten:
+/// the UPDATE is NULL-guarded. Returns (new progress, assigned
+/// ID).
+pub(crate) fn bind_assigned_session(
+    t: &TursoBackend,
+    worker: &str,
+    task_id: i64,
+    row: &Value,
+    progress: &Value,
+    trigger: &str,
+) -> Result<(Value, String), TErr> {
+    let assigned = assigned_session_id(t, worker)?;
+    let progress = merge_obj(
+        progress,
+        &json!({
+            "session_id": assigned,
+            "session_id_source": "assigned",
+            "launched_by": worker,
+        }),
+    );
+    t.exec(
+        "UPDATE tasks SET progress = ? WHERE id = ?",
+        &[Arg::Text(progress.to_string()), Arg::Int(task_id)],
+    )?;
+    if get_ledger(t, task_id)?.is_some() {
+        t.exec(
+            "UPDATE repo_task_lane_ledger SET session_id = ?, updated_at = ? \
+             WHERE task_id = ? AND session_id IS NULL",
+            &[
+                Arg::Text(assigned.clone()),
+                Arg::Text(now_iso()),
+                Arg::Int(task_id),
+            ],
+        )?;
+    } else {
+        let queue = row.get("queue").and_then(|v| v.as_str()).unwrap_or("");
+        t.exec(
+            "INSERT INTO repo_task_lane_ledger \
+             (queue, task_id, session_id, updated_at) VALUES (?, ?, ?, ?)",
+            &[
+                Arg::Text(queue.to_string()),
+                Arg::Int(task_id),
+                Arg::Text(assigned.clone()),
+                Arg::Text(now_iso()),
+            ],
+        )?;
+    }
+    record_session_bound(t, Some(worker), task_id, row, &assigned, trigger)?;
+    Ok((progress, assigned))
+}
+
 /// #8176 + #9046: stamp the claiming session's own model on a
 /// just-claimed row AND append the stamp to the task's model
 /// timeline (a model_stamp event). Claim-time semantics unchanged:
@@ -1307,6 +1398,7 @@ pub(crate) fn claim_by_id(
     family: Option<&str>,
     model: &Option<ClaimModel>,
     claim_session: Option<&str>,
+    resume_fallback: Option<&str>,
     pool: &Option<String>,
     manual_override: Option<&str>,
 ) -> Result<Option<Value>, TErr> {
@@ -1516,7 +1608,7 @@ pub(crate) fn claim_by_id(
             &[Arg::Text(progress.to_string()), Arg::Int(task_id)],
         )?;
         if let Some(obj) = row.as_object_mut() {
-            obj.insert("progress".to_string(), progress);
+            obj.insert("progress".to_string(), progress.clone());
         }
     }
     t.exec(
@@ -1547,6 +1639,21 @@ pub(crate) fn claim_by_id(
     if let Some(old) = &cleared {
         on_binding_cleared(t, worker, task_id, old, "claim_repo_task")?;
     }
+    // #16909 (#2072 req 5, R1): a by-id claim that names no session
+    // binds the worker's assigned session instead — the same
+    // pickup assignment the pick path makes, landed after the
+    // binding clear for the same reason (the clear NULLs the
+    // ledger's session column).
+    let assigned_session = if claim_session.is_none() {
+        let (progress, assigned) =
+            bind_assigned_session(t, worker, task_id, &row, &progress, "claim")?;
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("progress".to_string(), progress);
+        }
+        Some(assigned)
+    } else {
+        None
+    };
     let mut detail = json!({
         "lease_seconds": lease_seconds, "via": "claim_repo_task_turso",
         "cleared_session_id": cleared, "lane_id": lane,
@@ -1558,15 +1665,24 @@ pub(crate) fn claim_by_id(
     if let Some(audit) = manual_audit {
         detail["manual_override"] = audit;
     }
+    if let Some(assigned) = &assigned_session {
+        detail["session_id"] = json!(assigned);
+        detail["session_id_source"] = json!("assigned");
+    }
     // #9178 §1 (FDR-0001), claim-wire slice: when the task carries a
     // resume hint, the claimed event records both the requested
     // session and the session actually used (explicit null when the
     // claim names none), so a silent substitution is impossible.
-    // Unhinted tasks emit no new keys: their event is byte-identical
-    // to before.
+    // The fallback slice adds the recorded reason: `resume_fallback`
+    // is the claimer-supplied FDR-0001 value (validated in
+    // verb_claim), explicit null when the claim names none — a
+    // substitution with no recorded reason stays distinguishable
+    // from a clean resume. Unhinted tasks emit no new keys: their
+    // event is byte-identical to before.
     if let Some(requested) = row.get("resume_session_id").and_then(|v| v.as_str()) {
         detail["resume_requested_session_id"] = json!(requested);
         detail["resume_actual_session_id"] = claim_session.map(|s| json!(s)).unwrap_or(Value::Null);
+        detail["resume_fallback"] = resume_fallback.map(|f| json!(f)).unwrap_or(Value::Null);
     }
     event(
         t,

@@ -4,25 +4,34 @@
 //   route match (404) -> authenticate (401/403/503) -> caller-tenancy
 //   assertion (403 cross-tenant) -> route scope for service tokens
 //   (403) -> door handler.
-// Public routes are /health and /capabilities — the hosted door's
-// identity surface, which callers must be able to read before
+// Public routes are /health, /capabilities and /version (#15793:
+// the deployed-commit answer the edge probe reads; it names no
+// config value beyond the commit) — the hosted door's identity
+// surface, which callers must be able to read before
 // they hold a credential — plus the ingestion webhook receiver
 // (#12590): GitHub deliveries hold no fleet credential, so that
 // route is reachable without one and its handler authenticates
 // each delivery by its HMAC signature instead (failing closed:
-// 503 unconfigured, 401 unverified). Every other route requires
+// 503 unconfigured, 401 unverified) — plus the decisions door's
+// set pages (#18224): a page's authority is its per-set token,
+// which its handlers check themselves (403, showing nothing,
+// without it). Every other route requires
 // auth, including unknown paths' absence: an unmatched path is a
 // plain 404 and advertises nothing about the doors.
 
 import { assertCallerTenancy, authenticate, authorizeRoute, type AuthDeps, type CallerContext } from "./auth.ts";
 import { buildCapabilitiesDocument } from "./capabilities.ts";
 import { FailClosed } from "./errors.ts";
-import { buildHealthDocument } from "./health.ts";
+import { buildHealthDocument, versionAnswer } from "./health.ts";
 import { routes as bridgeRoutes } from "./routes/bridge.ts";
+import { DECISIONS_ROUTES as decisionsRoutes } from "./routes/decisions.ts";
+import { routes as feedRoutes } from "./routes/feed.ts";
+import { routes as actionsExecRoutes } from "./routes/actions-exec.ts";
 import { routes as ingestionRoutes } from "./routes/ingestion.ts";
 import { routes as kvRoutes } from "./routes/kv.ts";
 import { routes as queryRoutes } from "./routes/query.ts";
 import { routes as queueRoutes } from "./routes/queue.ts";
+import { routes as secretsRoutes } from "./routes/secrets.ts";
 import { routes as sessionRoutes } from "./routes/sessions.ts";
 import { routes as stampingRoutes } from "./routes/stamping.ts";
 import { routes as syncRoutes } from "./routes/sync.ts";
@@ -30,6 +39,11 @@ import { routes as syncRoutes } from "./routes/sync.ts";
 export interface RouteDef {
   method: string;
   path: string;
+  /** Optional pathname matcher for a parameterized route (the kv
+   * group door's database segment); when present it decides the
+   * match instead of the exact `path`, which then documents the
+   * route's shape. The handler reads the parameter from the URL. */
+  match?: (pathname: string) => boolean;
   /** Door id for service-token scoping; null for the public meta routes. */
   door: string | null;
   public?: boolean;
@@ -53,6 +67,13 @@ const META_ROUTES: RouteDef[] = [
   },
   {
     method: "GET",
+    path: "/version",
+    door: null,
+    public: true,
+    handler: (_req, _ctx, deps) => json(versionAnswer(deps.config)),
+  },
+  {
+    method: "GET",
     path: "/capabilities",
     door: null,
     public: true,
@@ -70,12 +91,16 @@ export const ROUTES: RouteDef[] = [
   ...syncRoutes,
   ...bridgeRoutes,
   ...kvRoutes,
+  ...secretsRoutes,
+  ...decisionsRoutes,
+  ...feedRoutes,
+  ...actionsExecRoutes,
 ];
 
 export async function dispatch(req: Request, deps: AuthDeps): Promise<Response> {
   try {
     const { pathname } = new URL(req.url);
-    const route = ROUTES.find((r) => r.method === req.method && r.path === pathname);
+    const route = ROUTES.find((r) => r.method === req.method && (r.match ? r.match(pathname) : r.path === pathname));
     if (!route) {
       throw new FailClosed(404, "not_found", "no such route");
     }

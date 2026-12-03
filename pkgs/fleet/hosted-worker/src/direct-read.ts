@@ -3,8 +3,9 @@
 // path: the mint of scoped, expiring, read-only tokens for the
 // metadata DB, and the scope inspector a bulk consumer (the collector,
 // component A's dashboard) runs before it trusts a token with a query
-// load. The live query execution against a deployed metadata DB is
-// the next slice; nothing here opens a DB connection.
+// load. The consumer half — the store that runs the query load over
+// this path — is src/direct-read-consumer.ts; nothing in this module
+// opens a DB connection.
 //
 // THE RULES (design §3.3; component G #9085 owns the program-wide
 // statement and supersedes if it rules differently):

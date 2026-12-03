@@ -433,8 +433,8 @@ fn keyset_or(ordering: &[OrderKey], cursor: &[Value]) -> Result<String, Refusal>
         for step in steps {
             let mut branch = prefix.clone();
             branch.push(step);
-            branches.push(if branch.len() == 1 {
-                branch.pop().expect("one branch part")
+            branches.push(if let [only] = branch.as_slice() {
+                only.clone()
             } else {
                 format!("and({})", branch.join(","))
             });

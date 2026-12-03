@@ -626,6 +626,17 @@ impl SearchBackend for LocalBackend {
     }
 
     fn branch_pools(&self, q: &BranchQuery, filters: &Filters) -> Result<BranchPools> {
+        // Corpus scoping (#16880) is enforced at shard selection in
+        // the fan-out; this single-store backend carries no
+        // per-corpus branch filter, so a scoped query fails closed
+        // here rather than serving unscoped results.
+        if !filters.corpora.is_empty() {
+            return Err(Error::fatal(
+                "corpus scoping is unavailable on the single-store backend: its branch \
+                 queries carry no per-corpus filter; corpus scopes are served by the \
+                 shard fan-out (#16880)",
+            ));
+        }
         let mut pools = BranchPools::default();
         if let Some(me) = &q.match_expr {
             let rows = self.execute(&fts_stmt(LOCAL_SHAPE, filters, me, q.pool))?;
@@ -642,7 +653,9 @@ impl SearchBackend for LocalBackend {
         if let Some(qvec) = &q.query_vector {
             let rows = self.execute(&local_allowed_stmt(LOCAL_SHAPE, filters))?;
             let allowed: HashSet<i64> = rows.iter().filter_map(|r| r.get_i64("cid")).collect();
-            let hits = self.vector_search(qvec, Some(&allowed), q.pool)?;
+            // #5774: shard_top_k / global_top_k bind the monolith's
+            // single-shard vector pool (see BranchQuery::vector_pool_limit).
+            let hits = self.vector_search(qvec, Some(&allowed), q.vector_pool_limit())?;
             pools.vector = hits
                 .into_iter()
                 .map(|(cid, sim)| BranchHit {

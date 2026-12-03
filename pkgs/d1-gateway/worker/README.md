@@ -18,11 +18,12 @@ pipeline, and Hrana batches shaped BEGIN / statements / conditional COMMIT /
 ROLLBACK, run as one atomic D1 batch; at most 100 bound parameters per
 statement and 100 KB per statement (D1 limits).
 
-Deploy: `.github/workflows/d1-gateway-deploy.yml` on every push to main that
-touches this directory (wrangler `versions upload`, then `versions deploy`);
-rollback by running the workflow with a version id. Locally:
-`nix run .#d1-gateway-deploy` with CLOUDFLARE_API_TOKEN and
-CLOUDFLARE_ACCOUNT_ID set.
+Deployments run through `.github/workflows/d1-gateway-deploy.yml` on pushes to
+main that touch this directory. The workflow builds and tests the Worker,
+stages a new version at 0%, checks that `/version` reports the merge commit,
+then promotes it to 100%. If that check fails, the previous version stays in
+service. To roll back, run the workflow manually with the existing version ID.
+Do not run `deploy.sh` directly; production deployments go through Actions.
 
 Copying a Turso database in: `infra/fleet-queue-backup/bin/export_to_d1.py
 --source-url https://<db>-dezren39.aws-us-east-1.turso.io --d1-name <db>`

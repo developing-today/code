@@ -1,0 +1,6 @@
+CREATE TABLE orch_items_new ( id text PRIMARY KEY CHECK (trim(id) <> ''), tier text NOT NULL CHECK (tier IN ('needsDrew', 'needsUser', 'needsOrchestrator')), kind text NOT NULL CHECK (trim(kind) <> ''), title text NOT NULL, source text NOT NULL, state text CHECK (state IS NULL OR trim(state) <> ''), reason text NOT NULL, ref text, since TEXT NOT NULL, last_seen_at TEXT NOT NULL, item TEXT NOT NULL CHECK (json_type(item) = 'object'), first_seen_run_id text NOT NULL REFERENCES orch_runs (run_id) ON DELETE RESTRICT, last_seen_run_id text NOT NULL REFERENCES orch_runs (run_id) ON DELETE RESTRICT, CONSTRAINT orch_items_seen_order_check CHECK (last_seen_at >= since), CONSTRAINT orch_items_document_identity_check CHECK ((json_extract(item, '$.id') = id) IS TRUE) );
+INSERT INTO orch_items_new (id, tier, kind, title, source, state, reason, ref, since, last_seen_at, item, first_seen_run_id, last_seen_run_id) SELECT id, CASE tier WHEN 'needsDrew' THEN 'needsUser' ELSE tier END, kind, title, source, state, reason, ref, since, last_seen_at, item, first_seen_run_id, last_seen_run_id FROM orch_items;
+DROP TABLE orch_items;
+ALTER TABLE orch_items_new RENAME TO orch_items;
+CREATE INDEX orch_items_tier_state_idx ON orch_items (tier, state);
+CREATE INDEX orch_items_last_seen_run_idx ON orch_items (last_seen_run_id);

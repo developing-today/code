@@ -17,7 +17,7 @@ methods HTTP 404. For mcpx, a dual-era proxy, the two things that matter most ar
 (every JSON-RPC error goes out as 200, which defeats the status-based era detection 2026 clients use). mcpx answering
 unknown notifications with an error is in the notifications register.
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID     | Difference                                                    | Labels                                                                | Where it exists                                               | mcpx @ 05c78b2                                                                                                                      | Value  | Effort | Risk |
 | ------ | ------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------ | ------ | ---- |

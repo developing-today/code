@@ -518,6 +518,7 @@ fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
         // lets the standalone path produce its exact validation
         // fatal. The caller checks this case before submitting.
         ceiling: Sensitivity::from_name(&parsed.max_sensitivity).unwrap_or(Sensitivity::Personal),
+        corpora: Vec::new(),
         k,
         pool,
         group_by_session: parsed.group_by_session,

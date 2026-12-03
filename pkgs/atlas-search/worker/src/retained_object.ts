@@ -15,7 +15,12 @@
 
 export type Family = "recommendation" | "search_history" | "hot_snapshot";
 
-export type RetentionClassName = "hot-short" | "recommendation" | "search-history" | "snapshot-audit";
+export type RetentionClassName =
+  | "hot-short"
+  | "recommendation"
+  | "search-history"
+  | "snapshot-audit"
+  | "query-archive";
 
 export const FAMILIES: readonly Family[] = ["recommendation", "search_history", "hot_snapshot"];
 
@@ -24,7 +29,11 @@ export const CLASS_NAMES: readonly RetentionClassName[] = [
   "recommendation",
   "search-history",
   "snapshot-audit",
+  "query-archive",
 ];
+
+/** windowMs value for a class with no time window (#9099 §4.2). */
+export const NO_WINDOW = 0;
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -66,6 +75,16 @@ export const DEFAULT_CLASSES: Readonly<Record<RetentionClassName, RetentionClass
     allowsQueryText: false,
     enabled: false,
   },
+  // The served-answer archive (#9099 §4.2, slice G3): no time window —
+  // answers are kept, with compaction (§4.5) — so the window is the
+  // NO_WINDOW value and age alone never retires an archive row.
+  "query-archive": {
+    name: "query-archive",
+    windowMs: NO_WINDOW,
+    keepNewest: 1,
+    allowsQueryText: false,
+    enabled: false,
+  },
 };
 
 /** The family a class holds; snapshot-audit holds any family. */
@@ -74,6 +93,7 @@ const CLASS_FAMILY: Readonly<Record<RetentionClassName, Family | undefined>> = {
   recommendation: "recommendation",
   "search-history": "search_history",
   "snapshot-audit": undefined,
+  "query-archive": "search_history",
 };
 
 /** A typed refusal: `code` is stable, `message` is for people. */
@@ -111,6 +131,14 @@ export function checkClass(rule: RetentionClass): RetentionClass {
     throw new RetainedObjectError("unknown_retention_class", `no retention class ${String(rule.name)}`);
   }
   const base = DEFAULT_CLASSES[rule.name];
+  // query-archive's default is no window at all (§4.2): any finite
+  // window narrows it, so only NO_WINDOW itself is at the default.
+  if (rule.name === "query-archive" && rule.windowMs !== NO_WINDOW) {
+    throw new RetainedObjectError(
+      "retention_below_default",
+      `class query-archive has no time window, not ${rule.windowMs} ms`,
+    );
+  }
   if (!Number.isSafeInteger(rule.windowMs) || rule.windowMs < base.windowMs) {
     throw new RetainedObjectError(
       "retention_below_default",
@@ -358,6 +386,7 @@ export class RetainedObjectStore {
          WHERE o.object_id = ?1
            AND o.retired_at_ms IS NULL
            AND (SELECT c.mode FROM atlas_retention_classes AS c WHERE c.class = o.class) = 'live-cold'
+           AND (SELECT c.window_ms FROM atlas_retention_classes AS c WHERE c.class = o.class) > 0
            AND o.version <= (SELECT MAX(version) FROM atlas_retained_objects WHERE object_id = ?1)
                             - (SELECT c.keep_newest FROM atlas_retention_classes AS c WHERE c.class = o.class)
            AND o.written_at_ms <= ?2 - (SELECT c.window_ms FROM atlas_retention_classes AS c WHERE c.class = o.class)

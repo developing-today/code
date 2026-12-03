@@ -17,16 +17,30 @@
 //!   * `set <name>` — write a secret (#15433, #10358 S4/D11): the
 //!     value is read from stdin, never argv, the name is mapped by
 //!     the profile's `Scope` exactly as `get` maps it, and the
-//!     write goes through fleet-secrets' `BwsStore`. `--store` /
-//!     `--vault` select the write store for this call; a
-//!     `1password` write exits 3 until an `op` write path exists.
+//!     write goes through fleet-secrets' `BwsStore` (or `OpStore`
+//!     for `--store 1password`, since #17143 added the `op` write
+//!     path). `--store` / `--vault` select the write store for
+//!     this call.
+//!   * `put <name>` — the dual-write put (#13948 S5, #17143): one
+//!     call writes BOTH stores (Bitwarden primary, 1Password
+//!     mirror), each stamped at write time with the sync metadata
+//!     naming the other side as counterpart. A one-sided outcome
+//!     is reported by store name, never claimed as both, and
+//!     leaves a name-only pending record in the store that landed
+//!     for the reconcile to close.
+//!   * `refresh` — force the local broker through its peer/upstream
+//!     legs now (#13948 S5 §5.4) instead of at the next tick, wait
+//!     for it to settle, and report which leg served it (`peer` |
+//!     `upstream-delta` | `upstream-full`) with the resulting set
+//!     size. A broker predating the leg field reports `unknown`.
 //!
 //! Exit codes: 0 ok · 2 usage · 3 unresolved / broker unavailable
 //! (3 matches the dispatch domain's unresolved-token exit, #5432).
 
 use fleet_config::Config;
 use fleet_secrets::{
-    BrokerSource, BwsStore, OpSource, Resolver, Scope, SecretError, StoreKind, StoreSelection,
+    BrokerSource, BwsStore, DirectBrokerSource, OpSource, OpStore, OpTokenRunner, Resolver, Scope,
+    SecretError, SecretStore, StoreKind, StoreSelection, dual_put, pending_record_name,
 };
 
 const EXIT_OK: i32 = 0;
@@ -76,8 +90,12 @@ fn usage() -> i32 {
     );
     eprintln!("  list         List the secrets-broker's cached names");
     eprintln!(
-        "  set <name>   Store a secret in Bitwarden; the value is read from stdin, never argv"
+        "  set <name>   Store a secret in one store (Bitwarden by default); the value is read from stdin, never argv"
     );
+    eprintln!(
+        "  put <name>   Dual-write a secret to BOTH stores (Bitwarden + 1Password mirror); value from stdin"
+    );
+    eprintln!("  refresh      Force the local broker to refresh now; report the serving leg");
     eprintln!();
     eprintln!("get and list accept --store <bitwarden|1password> and --vault <vault>");
     EXIT_USAGE
@@ -88,6 +106,8 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
         Some("get") => cmd_get(config, &args[1..]),
         Some("list") => cmd_list(config, &args[1..]),
         Some("set") => cmd_set(config, &args[1..]),
+        Some("put") => cmd_put(config, &args[1..]),
+        Some("refresh") => cmd_refresh(config, &args[1..]),
         _ => usage(),
     }
 }
@@ -105,7 +125,12 @@ starts with `<prefix>.` is used as is.
 --store (bitwarden|1password) and --vault select the store for this
 call, over $FLEET_SECRETS_STORE/$FLEET_SECRETS_VAULT, over `[secrets]
 store`/`vault` in fleet.toml. A vault with no store, or an unknown
-store, is a usage error (exit 2).";
+store, is a usage error (exit 2).
+
+--upstream bypasses the local broker cache and resolves through the
+broker network path and the stores (#13948 S5 §5.4); --no-cache
+bypasses every broker leg and goes straight to the stores. The two
+are mutually exclusive.";
 
 const LIST_USAGE: &str = "\
 Usage: fleet secrets list [--store <store>] [--vault <vault>]
@@ -134,9 +159,54 @@ applies, so a scoped `set` is read back by a scoped `get`.
 
 --store is `bitwarden` (the default) or `1password`; --vault names
 the Bitwarden project to write into, overriding `[secrets]
-bws_project_id` / $FLEET_BWS_PROJECT_ID. The $FLEET_SECRETS_STORE and
-$FLEET_SECRETS_VAULT variables are the flag fallbacks. Writing to
-1password exits 3: no `op` write path exists yet.";
+bws_project_id` / $FLEET_BWS_PROJECT_ID, or the 1Password vault for
+a 1password write. The $FLEET_SECRETS_STORE and $FLEET_SECRETS_VAULT
+variables are the flag fallbacks. For a dual write to both stores
+in one call, use `fleet secrets put`.";
+
+const PUT_USAGE: &str = "\
+Usage: fleet secrets put <name>
+
+Dual-write a secret to BOTH stores in one call (#13948 S5): the
+Bitwarden Secrets project is the primary — its write is the commit
+point — and the 1Password vault is the mirror. The value is read
+from stdin (a single trailing newline is stripped) and never taken
+from argv, printed, or logged.
+
+Each side is stamped at write time with the sync metadata
+(`fleet-sync/1 counterpart=<other-store>:<name> kind=secret
+hash=<anchor>`), so the reconcile can prove both sides hold the
+same write from the stamps alone.
+
+Outcomes are reported by store name, never values:
+
+    put <name>: bitwarden ok, 1password ok
+
+A mirror failure after the primary landed exits 3, reports the
+one-sided state by store name, and leaves a name-only pending
+record (`fleet-sync.pending.<name>`) in the primary for the
+reconcile to close. A primary failure lands nothing and exits 3.
+When either store is not configured on this seat, put exits 3
+naming it — it never falls back to a silent single-store write.
+
+With a prefix configured ($FLEET_SECRETS_PREFIX, else `[secrets]
+prefix` in fleet.toml), the name is written as `<prefix>.<name>`,
+the same mapping `get` and `set` apply.";
+
+const REFRESH_USAGE: &str = "\
+Usage: fleet secrets refresh
+
+Force the local secrets broker to refresh now — through its peer
+leg first, then the upstream store legs — wait for it to settle,
+and report which leg served it with the resulting set size:
+
+    refresh complete: leg=peer secrets=244 last_refresh_unix=1764123456
+
+The leg is `peer`, `upstream-delta`, or `upstream-full` (#13948 S5
+§5.4); a broker predating the leg field reports `unknown`. Output
+carries counts only, never secret names or values. Exit 3 when the
+broker is unreachable, the refresh fails, or it does not settle
+within the wait bound.";
 
 /// The usage a `--help`/`-h` flag anywhere in a leaf verb's arguments
 /// asks for, if any (#5627). Every other fleet leaf verb answers a help
@@ -153,6 +223,8 @@ fn leaf_help_usage(verb: &str, args: &[String]) -> Option<&'static str> {
         "get" => Some(GET_USAGE),
         "list" => Some(LIST_USAGE),
         "set" => Some(SET_USAGE),
+        "put" => Some(PUT_USAGE),
+        "refresh" => Some(REFRESH_USAGE),
         _ => None,
     }
 }
@@ -160,10 +232,15 @@ fn leaf_help_usage(verb: &str, args: &[String]) -> Option<&'static str> {
 /// The `--store` / `--vault` flags of a leaf verb (#10358 S3),
 /// separated from its positional arguments. A flag missing its
 /// value, or an unknown flag, is `Err(())` — a usage error.
+/// `get` additionally accepts `--upstream` and `--no-cache`
+/// (#13948 S5 §5.4), which are mutually exclusive: both together
+/// is a usage error.
 #[derive(Debug)]
 struct StoreFlags {
     store: Option<String>,
     vault: Option<String>,
+    upstream: bool,
+    no_cache: bool,
     positional: Vec<String>,
 }
 
@@ -171,6 +248,8 @@ fn parse_store_flags(args: &[String]) -> Result<StoreFlags, ()> {
     let mut flags = StoreFlags {
         store: None,
         vault: None,
+        upstream: false,
+        no_cache: false,
         positional: Vec::new(),
     };
     let mut i = 0;
@@ -184,10 +263,19 @@ fn parse_store_flags(args: &[String]) -> Result<StoreFlags, ()> {
                 i += 1;
                 flags.vault = Some(args.get(i).ok_or(())?.clone());
             }
+            "--upstream" => {
+                flags.upstream = true;
+            }
+            "--no-cache" => {
+                flags.no_cache = true;
+            }
             other if other.starts_with('-') => return Err(()),
             other => flags.positional.push(other.to_string()),
         }
         i += 1;
+    }
+    if flags.upstream && flags.no_cache {
+        return Err(());
     }
     Ok(flags)
 }
@@ -210,7 +298,9 @@ fn cmd_get(config: &Config, args: &[String]) -> i32 {
     let flags = match parse_store_flags(args) {
         Ok(flags) => flags,
         Err(()) => {
-            eprintln!("usage: fleet secrets get [--store <store>] [--vault <vault>] <name>");
+            eprintln!(
+                "usage: fleet secrets get [--store <store>] [--vault <vault>] [--upstream | --no-cache] <name>"
+            );
             return EXIT_USAGE;
         }
     };
@@ -218,13 +308,24 @@ fn cmd_get(config: &Config, args: &[String]) -> i32 {
     // caller bug (help flags are answered above), never a secret
     // name worth resolving.
     if flags.positional.len() != 1 || flags.positional[0].starts_with('-') {
-        eprintln!("usage: fleet secrets get [--store <store>] [--vault <vault>] <name>");
+        eprintln!(
+            "usage: fleet secrets get [--store <store>] [--vault <vault>] [--upstream | --no-cache] <name>"
+        );
         return EXIT_USAGE;
     }
     let name = &flags.positional[0];
     let selection = match selection_for(config, &flags) {
         Ok(selection) => selection,
         Err(code) => return code,
+    };
+    // #13948 S5 §5.4: explicit cache controls ride the same store
+    // selection — only the broker legs drop out.
+    let bypass = if flags.upstream {
+        fleet_secrets::CacheBypass::Upstream
+    } else if flags.no_cache {
+        fleet_secrets::CacheBypass::NoCache
+    } else {
+        fleet_secrets::CacheBypass::None
     };
     // #10358 S1: a configured prefix maps the name once, before any
     // source sees it; with none configured the scope is the identity.
@@ -235,7 +336,7 @@ fn cmd_get(config: &Config, args: &[String]) -> i32 {
             return EXIT_USAGE;
         }
     };
-    match Resolver::chain_for(config, &selection).resolve_scoped(&scope, name) {
+    match Resolver::chain_for_with_bypass(config, &selection, bypass).resolve_scoped(&scope, name) {
         Ok(value) => print_value(value.expose()),
         Err(e) => {
             eprintln!("fleet secrets: {e}");
@@ -302,14 +403,18 @@ fn parse_set_args(args: &[String]) -> Result<SetArgs, ()> {
 /// Which store a `set` writes to, decided before stdin is read or
 /// any store is contacted. `Err` carries the exit code and a
 /// value-free message: an unknown store is a usage error (exit 2,
-/// #10358 §5), a `1password` write is a clear exit 3 until an `op`
-/// write path exists (#15433), and `--vault` without a store is a
-/// usage error (the D8 rule that a vault needs its store named).
+/// #10358 §5), and `--vault` without a store is a usage error (the
+/// D8 rule that a vault needs its store named). A `1password` write
+/// goes through `OpStore` (#17143 added the `op` write path; before
+/// it, #15433 refused the store outright).
 #[derive(Debug, PartialEq, Eq)]
 enum SetStore {
     /// Bitwarden through `BwsStore`; the vault, when present, is the
     /// project id the write goes into, overriding `bws_project_id`.
     Bitwarden { project: Option<String> },
+    /// 1Password through `OpStore`; the vault, when present, names
+    /// the vault to write into, overriding the configured vault.
+    OnePassword { vault: Option<String> },
 }
 
 fn set_store_choice(store: Option<&str>, vault: Option<&str>) -> Result<SetStore, (i32, String)> {
@@ -328,10 +433,9 @@ fn set_store_choice(store: Option<&str>, vault: Option<&str>) -> Result<SetStore
         Some("bitwarden") => Ok(SetStore::Bitwarden {
             project: vault.map(str::to_string),
         }),
-        Some("1password") => Err((
-            EXIT_UNRESOLVED,
-            "writing to 1password is not supported yet: no `op` write path exists".to_string(),
-        )),
+        Some("1password") => Ok(SetStore::OnePassword {
+            vault: vault.map(str::to_string),
+        }),
         Some(other) => Err((
             EXIT_USAGE,
             format!("unknown secrets store {other:?}: expected \"bitwarden\" or \"1password\""),
@@ -357,6 +461,12 @@ trait SecretWriter {
 }
 
 impl SecretWriter for BwsStore {
+    fn write_secret(&self, name: &str, value: &str) -> Result<(), SecretError> {
+        self.store(name, value)
+    }
+}
+
+impl SecretWriter for OpStore {
     fn write_secret(&self, name: &str, value: &str) -> Result<(), SecretError> {
         self.store(name, value)
     }
@@ -408,7 +518,7 @@ fn cmd_set(config: &Config, args: &[String]) -> i32 {
         .vault
         .as_deref()
         .or_else(|| env_vault.as_deref().filter(|v| !v.is_empty()));
-    let SetStore::Bitwarden { project } = match set_store_choice(store, vault) {
+    let choice = match set_store_choice(store, vault) {
         Ok(choice) => choice,
         Err((code, message)) => {
             eprintln!("fleet secrets: {message}");
@@ -422,26 +532,320 @@ fn cmd_set(config: &Config, args: &[String]) -> i32 {
             return EXIT_USAGE;
         }
     };
-    let writer = match project {
-        Some(project) => BwsStore::new(project),
-        None => match BwsStore::from_config(config) {
-            Some(store) => store,
-            None => {
-                eprintln!(
-                    "fleet secrets: no Bitwarden project is configured for writes: set \
-                     [secrets] bws_project_id or $FLEET_BWS_PROJECT_ID, or pass \
-                     --store bitwarden --vault <project-id>"
-                );
-                return EXIT_UNRESOLVED;
-            }
+    let writer: Box<dyn SecretWriter> = match choice {
+        SetStore::Bitwarden { project } => match project {
+            Some(project) => Box::new(BwsStore::new(project)),
+            None => match BwsStore::from_config(config) {
+                Some(store) => Box::new(store),
+                None => {
+                    eprintln!(
+                        "fleet secrets: no Bitwarden project is configured for writes: set \
+                         [secrets] bws_project_id or $FLEET_BWS_PROJECT_ID, or pass \
+                         --store bitwarden --vault <project-id>"
+                    );
+                    return EXIT_UNRESOLVED;
+                }
+            },
         },
+        SetStore::OnePassword { vault } => {
+            let store = match vault {
+                Some(vault) => OpStore::from_values(
+                    Some(&vault),
+                    None,
+                    Box::new(OpTokenRunner::from_environment()),
+                ),
+                None => OpStore::from_config_or_discovery(config),
+            };
+            match store {
+                Some(store) => Box::new(store),
+                None => {
+                    eprintln!(
+                        "fleet secrets: no 1Password vault is configured for writes: set \
+                         [secrets] op_vault or $FLEET_OP_VAULT, or pass \
+                         --store 1password --vault <vault>"
+                    );
+                    return EXIT_UNRESOLVED;
+                }
+            }
+        }
     };
     let mut raw = String::new();
     if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut raw) {
         eprintln!("fleet secrets: failed reading the value from stdin: {e}");
         return EXIT_UNRESOLVED;
     }
-    run_set_with_writer(&writer, &scope, &parsed.name, stdin_value(&raw))
+    run_set_with_writer(writer.as_ref(), &scope, &parsed.name, stdin_value(&raw))
+}
+
+/// The parsed arguments of `fleet secrets put` (#17143): exactly
+/// one positional name and no flags — a put is dual by definition,
+/// so a `--store` flag would be a lie about what the verb does.
+/// Anything else is a usage error, including a second positional
+/// (the shape a value-on-argv attempt takes).
+fn parse_put_args(args: &[String]) -> Result<String, ()> {
+    let mut name: Option<String> = None;
+    for arg in args {
+        if arg.starts_with('-') || name.is_some() {
+            return Err(());
+        }
+        name = Some(arg.clone());
+    }
+    name.ok_or(())
+}
+
+/// Run a dual-write put through two stores and render its outcome
+/// as one report line (names and store kinds only, never values).
+/// The seam the `put` tests drive with fake stores. Exit codes
+/// match `set`: 0 when the put landed — for `put` that means BOTH
+/// stores — and 3 for a refused name, a failed primary, or a
+/// one-sided outcome.
+fn run_put_with_stores(
+    primary: &dyn SecretStore,
+    mirror: &dyn SecretStore,
+    scope: &Scope,
+    name: &str,
+    value: &str,
+) -> (i32, String) {
+    let full = match scope.to_full(name) {
+        Ok(full) => full,
+        Err(e) => return (EXIT_UNRESOLVED, format!("fleet secrets: {e}")),
+    };
+    match dual_put(primary, mirror, &full, value) {
+        Ok(report) if report.both_landed() => (
+            EXIT_OK,
+            format!(
+                "put {full}: {} ok, {} ok",
+                primary.store_kind(),
+                mirror.store_kind()
+            ),
+        ),
+        Ok(report) => {
+            let (failed_kind, detail) = report
+                .failed
+                .clone()
+                .unwrap_or_else(|| (mirror.store_kind(), "unknown failure".to_string()));
+            let pending = match &report.pending_record {
+                Some(Ok(())) => format!(
+                    "; pending record {} left in {} for the reconcile",
+                    pending_record_name(&full),
+                    primary.store_kind()
+                ),
+                Some(Err(pe)) => format!("; pending record could not be written: {pe}"),
+                None => String::new(),
+            };
+            (
+                EXIT_UNRESOLVED,
+                format!(
+                    "put {full}: {} ok, {failed_kind} FAILED ({detail}){pending}",
+                    primary.store_kind()
+                ),
+            )
+        }
+        Err(e) => (
+            EXIT_UNRESOLVED,
+            format!(
+                "put {full}: {} FAILED ({e}), {} not attempted",
+                primary.store_kind(),
+                mirror.store_kind()
+            ),
+        ),
+    }
+}
+
+fn cmd_put(config: &Config, args: &[String]) -> i32 {
+    if let Some(usage_text) = leaf_help_usage("put", args) {
+        println!("{usage_text}");
+        return EXIT_OK;
+    }
+    let name = match parse_put_args(args) {
+        Ok(name) => name,
+        Err(()) => {
+            eprintln!("usage: fleet secrets put <name>");
+            return EXIT_USAGE;
+        }
+    };
+    let scope = match Scope::from_config(config) {
+        Ok(scope) => scope,
+        Err(e) => {
+            eprintln!("fleet secrets: secrets prefix: {e}");
+            return EXIT_USAGE;
+        }
+    };
+    // Both stores must be configured before stdin is read: a put
+    // that cannot dual-write fails here, naming the missing store,
+    // rather than writing one side silently (#17143).
+    let primary = match BwsStore::from_config(config) {
+        Some(store) => store,
+        None => {
+            eprintln!(
+                "fleet secrets: put needs the primary store: no Bitwarden project is \
+                 configured for writes: set [secrets] bws_project_id or $FLEET_BWS_PROJECT_ID"
+            );
+            return EXIT_UNRESOLVED;
+        }
+    };
+    let mirror = match OpStore::from_config_or_discovery(config) {
+        Some(store) => store,
+        None => {
+            eprintln!(
+                "fleet secrets: put needs the mirror store: no 1Password vault resolves \
+                 on this seat: set [secrets] op_vault or $FLEET_OP_VAULT, or provision \
+                 the seat's 1Password service-account token"
+            );
+            return EXIT_UNRESOLVED;
+        }
+    };
+    let mut raw = String::new();
+    if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut raw) {
+        eprintln!("fleet secrets: failed reading the value from stdin: {e}");
+        return EXIT_UNRESOLVED;
+    }
+    let (code, line) = run_put_with_stores(&primary, &mirror, &scope, &name, stdin_value(&raw));
+    if code == EXIT_OK {
+        println!("{line}");
+    } else {
+        eprintln!("{line}");
+    }
+    code
+}
+
+/// The parsed arguments of `fleet secrets refresh`: none. A
+/// refresh names no secret and takes no flags — anything past a
+/// help flag is a usage error, so a mistyped secret name can never
+/// be mistaken for a refresh.
+fn refresh_args_ok(args: &[String]) -> bool {
+    args.is_empty()
+}
+
+/// How long `refresh` waits for the broker to settle: a full
+/// upstream list lands in seconds (§3: 0.89 s for 244 secrets), so
+/// two minutes is a generous bound, not a hang.
+const REFRESH_DEADLINE_SECS: u64 = 120;
+const REFRESH_POLL_INTERVAL_MS: u64 = 500;
+
+/// The settled refresh `refresh` reports (#13948 S5 §5.4): the
+/// serving leg and the resulting set size. Counts only — never
+/// names or values.
+#[derive(Debug, PartialEq, Eq)]
+struct RefreshReport {
+    leg: String,
+    secrets: u64,
+    last_refresh_unix: Option<u64>,
+}
+
+/// Read a broker `/health` body as a settled report. A non-serving
+/// broker is an error, never a report; a broker predating the S5
+/// leg field reports `unknown` rather than failing, so `refresh`
+/// keeps working across a mixed-fleet rollout.
+fn refresh_report_from_health(body: &serde_json::Value) -> Result<RefreshReport, String> {
+    if body.get("serving").and_then(|v| v.as_bool()) != Some(true) {
+        return Err("broker is not serving".to_string());
+    }
+    Ok(RefreshReport {
+        leg: body
+            .get("last_refresh_leg")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown")
+            .to_string(),
+        secrets: body.get("secrets").and_then(|v| v.as_u64()).unwrap_or(0),
+        last_refresh_unix: body.get("last_refresh_unix").and_then(|v| v.as_u64()),
+    })
+}
+
+/// The broker exchange `refresh` drives: trigger plus health poll.
+/// Two transports, one contract — the direct socket on the laptop
+/// (#6218), the framed session-broker route elsewhere.
+enum RefreshExchange {
+    Direct(fleet_secrets::DirectBrokerSource),
+    Framed(fleet_secrets::BrokerSource),
+}
+
+impl RefreshExchange {
+    fn post_refresh(&self) -> Result<(u16, serde_json::Value), fleet_secrets::SecretError> {
+        match self {
+            RefreshExchange::Direct(d) => d.post_refresh(),
+            RefreshExchange::Framed(f) => f.post_refresh().map(|r| (r.status, r.body)),
+        }
+    }
+
+    fn health(&self) -> Result<(u16, serde_json::Value), fleet_secrets::SecretError> {
+        match self {
+            RefreshExchange::Direct(d) => d.health(),
+            RefreshExchange::Framed(f) => f.health().map(|r| (r.status, r.body)),
+        }
+    }
+}
+
+fn cmd_refresh(config: &Config, args: &[String]) -> i32 {
+    if let Some(usage_text) = leaf_help_usage("refresh", args) {
+        println!("{usage_text}");
+        return EXIT_OK;
+    }
+    if !refresh_args_ok(args) {
+        eprintln!("usage: fleet secrets refresh");
+        return EXIT_USAGE;
+    }
+    // #6218: on the laptop the broker's own socket answers
+    // directly (no session broker exists there); elsewhere the
+    // session-broker source reads the same route.
+    let exchange = match fleet_secrets::DirectBrokerSource::from_config(config) {
+        Some(direct) => RefreshExchange::Direct(direct),
+        None => RefreshExchange::Framed(fleet_secrets::BrokerSource::new(
+            config.broker_socket(),
+            config.secrets_token_file(),
+        )),
+    };
+    match exchange.post_refresh() {
+        Ok((202, _)) => {}
+        Ok((status, _)) => {
+            eprintln!("fleet secrets: broker refused the refresh (status {status})");
+            return EXIT_UNRESOLVED;
+        }
+        Err(e) => {
+            eprintln!("fleet secrets: {e}");
+            return EXIT_UNRESOLVED;
+        }
+    }
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(REFRESH_DEADLINE_SECS);
+    loop {
+        match exchange.health() {
+            Ok((_, body)) => {
+                let refreshing = body
+                    .get("refreshing")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if !refreshing {
+                    return match refresh_report_from_health(&body) {
+                        Ok(report) => {
+                            let unix = report
+                                .last_refresh_unix
+                                .map(|u| u.to_string())
+                                .unwrap_or_else(|| "none".to_string());
+                            println!(
+                                "refresh complete: leg={} secrets={} last_refresh_unix={unix}",
+                                report.leg, report.secrets
+                            );
+                            EXIT_OK
+                        }
+                        Err(detail) => {
+                            eprintln!("fleet secrets: refresh settled but {detail}");
+                            EXIT_UNRESOLVED
+                        }
+                    };
+                }
+            }
+            Err(e) => {
+                eprintln!("fleet secrets: {e}");
+                return EXIT_UNRESOLVED;
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            eprintln!("fleet secrets: refresh did not settle within {REFRESH_DEADLINE_SECS}s");
+            return EXIT_UNRESOLVED;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(REFRESH_POLL_INTERVAL_MS));
+    }
 }
 
 /// The names a scoped `list` prints (#10358 D5): only stored names
@@ -467,6 +871,14 @@ fn cmd_list(config: &Config, args: &[String]) -> i32 {
         }
     };
     if !flags.positional.is_empty() {
+        eprintln!("usage: fleet secrets list [--store <store>] [--vault <vault>]");
+        return EXIT_USAGE;
+    }
+    // Cache controls are a `get` surface (#13948 S5 §5.4): a
+    // broker names listing is already the cache contents, so
+    // `--upstream` / `--no-cache` on `list` is a usage error,
+    // never a silently ignored flag.
+    if flags.upstream || flags.no_cache {
         eprintln!("usage: fleet secrets list [--store <store>] [--vault <vault>]");
         return EXIT_USAGE;
     }
@@ -608,6 +1020,26 @@ mod tests {
     }
 
     #[test]
+    fn get_cache_flags_parse_and_conflict() {
+        // #13948 S5 §5.4: each cache control parses in any
+        // position; both together is a usage error, never a
+        // silent precedence.
+        let flags = parse_store_flags(&args(&["--upstream", "alpha"])).unwrap();
+        assert!(flags.upstream);
+        assert!(!flags.no_cache);
+        assert_eq!(flags.positional, ["alpha"]);
+        let flags = parse_store_flags(&args(&["alpha", "--no-cache"])).unwrap();
+        assert!(flags.no_cache);
+        assert!(!flags.upstream);
+        assert!(parse_store_flags(&args(&["alpha", "--upstream", "--no-cache"])).is_err());
+        assert!(parse_store_flags(&args(&["--upstream", "--no-cache"])).is_err());
+        // Plain calls default to no bypass.
+        let flags = parse_store_flags(&args(&["alpha"])).unwrap();
+        assert!(!flags.upstream);
+        assert!(!flags.no_cache);
+    }
+
+    #[test]
     fn list_help_forms_name_the_list_usage() {
         for form in [args(&["--help"]), args(&["-h"]), args(&["--help", "x"])] {
             assert_eq!(leaf_help_usage("list", &form), Some(LIST_USAGE));
@@ -711,10 +1143,19 @@ mod tests {
                 project: Some("proj-9".to_string())
             }
         );
-        // 1password writes exit 3 with a clear message (#15433).
-        let (code, message) = set_store_choice(Some("1password"), Some("vault")).unwrap_err();
-        assert_eq!(code, EXIT_UNRESOLVED);
-        assert!(message.contains("1password"), "{message}");
+        // 1password + vault: the vault names the write vault
+        // (#17143 — the `op` write path exists now; #15433's refusal
+        // is retired).
+        assert_eq!(
+            set_store_choice(Some("1password"), Some("vault")).unwrap(),
+            SetStore::OnePassword {
+                vault: Some("vault".to_string())
+            }
+        );
+        assert_eq!(
+            set_store_choice(Some("1password"), None).unwrap(),
+            SetStore::OnePassword { vault: None }
+        );
         // Unknown store and vault-without-store are usage errors.
         assert_eq!(
             set_store_choice(Some("vaultwarden"), None).unwrap_err().0,
@@ -723,6 +1164,95 @@ mod tests {
         assert_eq!(
             set_store_choice(None, Some("proj-9")).unwrap_err().0,
             EXIT_USAGE
+        );
+    }
+
+    #[test]
+    fn put_help_forms_name_the_put_usage() {
+        assert_eq!(leaf_help_usage("put", &args(&["--help"])), Some(PUT_USAGE));
+    }
+
+    #[test]
+    fn put_args_take_exactly_one_name_and_no_flags() {
+        assert_eq!(parse_put_args(&args(&["alpha"])).unwrap(), "alpha");
+        for form in [
+            args(&[]),
+            args(&["alpha", "the-value-on-argv"]),
+            args(&["--store", "bitwarden", "alpha"]),
+            args(&["-x"]),
+        ] {
+            assert!(parse_put_args(&form).is_err(), "{form:?}");
+        }
+    }
+
+    /// A scripted SecretStore for the `put` tests: records writes,
+    /// fails on demand.
+    struct ScriptedStore {
+        kind: &'static str,
+        writes: std::cell::RefCell<Vec<String>>,
+        fail: bool,
+    }
+
+    impl ScriptedStore {
+        fn new(kind: &'static str, fail: bool) -> ScriptedStore {
+            ScriptedStore {
+                kind,
+                writes: std::cell::RefCell::new(Vec::new()),
+                fail,
+            }
+        }
+    }
+
+    impl SecretStore for ScriptedStore {
+        fn store_kind(&self) -> &'static str {
+            self.kind
+        }
+        fn write_secret(
+            &self,
+            name: &str,
+            _value: &str,
+            _stamp: Option<&str>,
+        ) -> Result<(), SecretError> {
+            self.writes.borrow_mut().push(name.to_string());
+            if self.fail {
+                return Err(SecretError::Unavailable {
+                    source: "fake",
+                    name: name.to_string(),
+                    detail: "scripted failure".to_string(),
+                });
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn put_reports_both_stores_by_name_and_maps_the_scope() {
+        let primary = ScriptedStore::new("bitwarden", false);
+        let mirror = ScriptedStore::new("1password", false);
+        let scope = Scope::prefixed("42").unwrap();
+        let (code, line) = run_put_with_stores(&primary, &mirror, &scope, "alpha", "fixture-value");
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(line, "put 42.alpha: bitwarden ok, 1password ok");
+        assert_eq!(primary.writes.borrow().as_slice(), ["42.alpha"]);
+        assert_eq!(mirror.writes.borrow().as_slice(), ["42.alpha"]);
+    }
+
+    #[test]
+    fn put_one_sided_outcome_exits_3_and_names_the_failed_store() {
+        let primary = ScriptedStore::new("bitwarden", false);
+        let mirror = ScriptedStore::new("1password", true);
+        let (code, line) =
+            run_put_with_stores(&primary, &mirror, &Scope::none(), "alpha", "fixture-value");
+        assert_eq!(code, EXIT_UNRESOLVED);
+        assert!(line.contains("bitwarden ok"), "{line}");
+        assert!(line.contains("1password FAILED"), "{line}");
+        assert!(
+            line.contains("fleet-sync.pending.alpha"),
+            "the pending record is named: {line}"
+        );
+        assert!(
+            !line.contains("fixture-value"),
+            "no value in the report: {line}"
         );
     }
 
@@ -825,6 +1355,76 @@ mod tests {
         assert_eq!(
             run_set_with_writer(&fake, &Scope::none(), "alpha", "fixture-value"),
             EXIT_UNRESOLVED
+        );
+    }
+
+    #[test]
+    fn refresh_help_forms_name_the_refresh_usage() {
+        for form in [args(&["--help"]), args(&["-h"]), args(&["--help", "stray"])] {
+            assert_eq!(leaf_help_usage("refresh", &form), Some(REFRESH_USAGE));
+        }
+    }
+
+    #[test]
+    fn refresh_takes_no_arguments() {
+        // A refresh names no secret and takes no flags: anything
+        // past a help flag is a usage error, so a mistyped name is
+        // never mistaken for a refresh.
+        assert!(refresh_args_ok(&[]));
+        assert!(!refresh_args_ok(&args(&["some-name"])));
+        assert!(!refresh_args_ok(&args(&["--upstream"])));
+    }
+
+    #[test]
+    fn refresh_report_reads_the_settled_health_body() {
+        // #13948 S5 §5.4: the settled body becomes the report —
+        // leg, set size, watermark — carrying counts only.
+        let body = serde_json::json!({
+            "serving": true,
+            "secrets": 244,
+            "last_refresh_unix": 1764123456,
+            "last_refresh_leg": "peer",
+            "refreshing": false,
+        });
+        assert_eq!(
+            refresh_report_from_health(&body).unwrap(),
+            RefreshReport {
+                leg: "peer".to_string(),
+                secrets: 244,
+                last_refresh_unix: Some(1764123456),
+            }
+        );
+    }
+
+    #[test]
+    fn refresh_report_tolerates_a_predate_leg_broker() {
+        // Mixed-fleet rollout: a broker predating the S5 leg field
+        // reports `unknown` instead of failing the verb.
+        let body = serde_json::json!({
+            "serving": true,
+            "secrets": 10,
+            "last_refresh_unix": null,
+            "refreshing": false,
+        });
+        let report = refresh_report_from_health(&body).unwrap();
+        assert_eq!(report.leg, "unknown");
+        assert_eq!(report.last_refresh_unix, None);
+    }
+
+    #[test]
+    fn refresh_report_refuses_a_non_serving_broker() {
+        // A settled-but-not-serving broker is exit 3, never a
+        // report claiming a leg that did not serve.
+        let body = serde_json::json!({
+            "serving": false,
+            "secrets": 0,
+            "last_refresh_unix": null,
+            "last_refresh_leg": null,
+            "refreshing": false,
+        });
+        assert_eq!(
+            refresh_report_from_health(&body).unwrap_err(),
+            "broker is not serving"
         );
     }
 

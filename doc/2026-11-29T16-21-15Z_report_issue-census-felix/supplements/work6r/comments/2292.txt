@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: exemplary sequencing (steps 0-3 with the spend gate stated up front); complete triage history.
+GAPS: none material.
+FIXES I APPLIED: none needed — status/blocked + queue/blocked are accurate: step 0 (the spend) is deferred by Drewry's recorded 2026-11-16 decision.
+REMAINS: Drewry's call — the step-0 spend stays deferred until he lifts it; step 1 (RTT mesh measurement) has no blocker and can run first when the programme resumes. FOR DREWRY: spend deferral stands until you say otherwise.

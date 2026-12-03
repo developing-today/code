@@ -30,8 +30,9 @@ pkgs/atlas-search/
   fixtures/              parity fixtures and their generators
   test-vectors/          pinned known-answer test vectors
   onnxruntime/           the vendored ONNX Runtime Nix package
-  docs/                  the three package-local design/operations notes
-  tests/                 package-level tests (currently one Python test)
+  docs/                  the four package-local design/operations notes,
+                         plus the book-coverage checker pair
+  tests/                 package-level tests (currently three Python tests)
 ```
 
 ### `crates/` — the four crates
@@ -39,22 +40,35 @@ pkgs/atlas-search/
 The workspace members, declared in the root `Cargo.toml` (edition 2024,
 `rust-version` 1.96, licence MIT OR Apache-2.0):
 
-| Crate                 | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/atlas-core`   | Search semantics as a library: filters and sensitivity ceilings, the FTS and vector branches, RRF fusion, the result envelope, the Turso and local backends, plus staging, classification, the ingest gate, evaluation and trace machinery. It also carries four of the six binaries, auto-discovered from `src/bin/`: `atlas-classify`, `atlas-eval`, `atlas-github-comments` and `atlas-sweep`. See [atlas-core: the engine as a library](../library/atlas-core.md). |
-| `crates/atlas-embed`  | The Snowflake Arctic embedder: dynamically loaded ONNX Runtime plus the model's own Unigram tokenizer. A single `src/lib.rs`, plus the Gate A parity test. See [atlas-embed: embeddings as a library](../library/atlas-embed.md).                                                                                                                                                                                                                                      |
-| `crates/atlas-proto`  | The wire contract shared by the service and its clients: the job-protocol types and `query-parameters-v1.json`, the versioned file the query defaults are derived from. See [atlas-proto: the wire contract](../library/atlas-proto.md).                                                                                                                                                                                                                               |
-| `crates/atlas-search` | The `atlas-search` binary: the CLI, the via-service client and `serve`, in `src/main.rs`, `src/server.rs` (with `src/server/` submodules), `src/service.rs` and `src/fetch_model.rs`, plus the Python-shaped JSON writer (`src/pyjson.rs`) and envelope renderer (`src/render.rs`). One extra binary lives here: `atlas-stage`, from `src/bin/atlas-stage.rs`.                                                                                                         |
+| Crate                 | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crates/atlas-core`   | Search semantics as a library: filters and sensitivity ceilings, the FTS and vector branches, RRF fusion, the result envelope, the Turso and local backends, plus staging, classification, the ingest gate, evaluation and trace machinery. It also carries five of the seven binaries, auto-discovered from `src/bin/`: `atlas-classify`, `atlas-cold-roundtrip-verify`, `atlas-eval`, `atlas-github-comments` and `atlas-sweep`. See [atlas-core: the engine as a library](../library/atlas-core.md). |
+| `crates/atlas-embed`  | The Snowflake Arctic embedder: dynamically loaded ONNX Runtime plus the model's own Unigram tokenizer. A single `src/lib.rs`, plus the Gate A parity test. See [atlas-embed: embeddings as a library](../library/atlas-embed.md).                                                                                                                                                                                                                                                                       |
+| `crates/atlas-proto`  | The wire contract shared by the service and its clients: the job-protocol types and `query-parameters-v1.json`, the versioned file the query defaults are derived from. See [atlas-proto: the wire contract](../library/atlas-proto.md).                                                                                                                                                                                                                                                                |
+| `crates/atlas-search` | The `atlas-search` binary: the CLI, the via-service client and `serve`, in `src/main.rs`, `src/server.rs` (with `src/server/` submodules), `src/service.rs` and `src/fetch_model.rs`, plus the Python-shaped JSON writer (`src/pyjson.rs`) and envelope renderer (`src/render.rs`). One extra binary lives here: `atlas-stage`, from `src/bin/atlas-stage.rs`.                                                                                                                                          |
 
 The full crate inventory is [The crates](../library/crates.md).
 
 ### `worker/` — the Cloudflare Worker
 
-The hosted surface, in TypeScript: `src/index.ts` (routing and the gate),
-`src/mcp.ts` (the MCP endpoint), `src/search.ts` (the one search execution
-path), `src/service.ts` (the client for the laptop service), `src/cache_do.ts`
-(the per-query Durable Object cache), `src/hot_cache.ts` (the D1 hot-cache
-storage layer), `src/key.ts`, `src/space.ts` and `src/body.ts`. Beside the
+The hosted surface, in TypeScript — 25 source files: `src/index.ts` (routing
+and the gate), `src/mcp.ts` (the MCP endpoint), `src/mcp_auth.ts` (the
+`AGENT_TOKENS` identity map, #8625), `src/mcp_policy.ts` (per-agent query
+ceilings), `src/search.ts` (the one search execution path), `src/service.ts`
+(the client for the laptop service), `src/version.ts` (the deployed-commit
+answer for `GET /version`), `src/cache_do.ts` (the per-query Durable Object
+cache), `src/hot_cache.ts` (the D1 hot-cache storage layer), `src/admission.ts`
+(hot-cache admission: heat counters, quotas, the LRU eviction sweep),
+`src/freshness.ts` (the hot-cache freshness evaluator), `src/invalidation.ts`
+(tenant hot-cache invalidation), `src/measurement.ts` (the hot-cache
+measurement report), `src/read_path.ts` (read-path hot-cache integration),
+`src/retained_object.ts` (the retained-object store, #9140) with its families
+`src/recommendation_history.ts`, `src/search_history.ts` and
+`src/hot_snapshot.ts`, its reports `src/audit_report.ts` and
+`src/retention_report.ts`, and the recommendation accumulator
+`src/recommendation_do.ts` with its paging state machine
+`src/recommendation_state.ts`; then `src/key.ts`, `src/space.ts` and
+`src/body.ts`. Beside the
 sources: `test/` (the vitest suite), `migrations/` (the D1 migration
 `0001_hot_cache.sql`), `package.json`, `wrangler.toml` (local development and
 tests) and `cloudflare.config.ts` (the deploy source of truth — the two
@@ -65,8 +79,11 @@ Worker's operator notes. See [The service and the Worker](../concepts/service-an
 
 The offline evaluation programme: `eval3.py` (the Python reference runner),
 `gate5733.py` and its recorded results, the boundary-drift and overlap
-experiments, an `eval/README.md`, and `fixtures/` holding the golden query
-sets (`golden-311.json`, `heldout-nearexact-54.json`). See
+experiments (the overlap experiment also leaves `overlap-results.json`),
+the session-cooccurrence evaluation (`session_cooccurrence.py` with its
+test `test_session_cooccurrence.py`), an `eval/README.md`, and `fixtures/`
+holding the golden query sets (`golden-311.json`,
+`heldout-nearexact-54.json`, `session-cooccurrence.json`). See
 [Evaluation: golden sets and gates](../concepts/evaluation.md).
 
 ### `schema/` — versioned DDL
@@ -82,19 +99,28 @@ tier. See [Data stores and schemas](../reference/data-stores.md).
 
 ### `tools/` — auxiliary tools
 
-One tool: `note_promotion_sweep.py`, the pointer-stub sweep for note
-promotions, with its tests in `tools/tests/`. Note what it is not: it is a
-notes-placement tool that lives in this package, not a corpus-ingest tool.
+Three tools: `atlas_census.py` (aggregate SQLite counts on the Atlas
+laptop), `embed_storage_bench.py` (a deterministic, content-free hydration
+benchmark smoke test) and `note_promotion_sweep.py`, the pointer-stub sweep
+for note promotions — with their tests in `tools/tests/`
+(`test_atlas_census.py`, `test_embed_storage_bench.py`,
+`test_note_promotion_sweep.py`, plus `test_disclosure.py`). Note what the
+sweep is not: it is a notes-placement tool that lives in this package, not
+a corpus-ingest tool.
 
 ### `fixtures/` — parity fixtures
 
 The recorded evidence the parity gates run against: `embed-probes.json`
 (Gate A embedder probes), `core-expectations.json` (Gate B envelopes and SQL
 strings recorded from the Python reference), the miniature fixture corpus
-(`fixture_corpus.sql` + `fixture_spec.json`), `eval-smoke.json`, the
-generators that recorded them (`gen_fixtures.py`, `gen_core_fixtures.py`,
-`make_fixture_db.py`), and `smoke_check.py` — the script the Nix package
-runs as its install check.
+(`fixture_corpus.sql` + `fixture_spec.json`), `eval-smoke.json` and
+`eval-negatives-smoke.json`, the DNS source-retrieval fixture
+(`dns-search-corpus.sql` + `dns-search-spec.json`), the metadata
+version-conformance set (`atlas-metadata-v1.json`), the ID projection rows
+(`id_projection_rows.json`), the generators that recorded them
+(`gen_fixtures.py`, `gen_core_fixtures.py`, `make_fixture_db.py`), and
+`smoke_check.py` — the script the Nix package runs as its install check.
+A `README.md` in the directory records the Gate A provenance.
 
 ### `test-vectors/` — known-answer vectors
 
@@ -105,7 +131,7 @@ and that interop claims for it are forbidden until it is.
 
 ### `onnxruntime/` — the vendored runtime
 
-A small Nix package (`default.nix`, plus a musl patch) vendoring the pinned
+A small Nix package (`default.nix`, plus two patches — `musl-cstdint.patch` and `remove-MATH_NO_EXCEPT-macro.patch`) vendoring the pinned
 ONNX Runtime release in-tree (code#6765, the user's ruling 2026-11-08) rather
 than taking the ambient nixpkgs version: the corpus and the Gate A fixtures
 were embedded and certified under that release, so the library the binary
@@ -115,17 +141,19 @@ loads must be the same one. The main package compiles in
 
 ### `docs/` — package-local notes
 
-Exactly three files: `external-set-enumeration.md` (the external-corpus
+Six files: `external-set-enumeration.md` (the external-corpus
 candidate list, #6023), `memory-integration-design-8567.md` (the memory
-integration decision, #8567) and `owner-inventory-matcher.md` (the Layer 3
-owner-inventory matcher note). The large design archive — including the
-design of record — does **not** live here; it lives in the repository-root
-`doc/` directory.
+integration decision, #8567), `owner-inventory-matcher.md` (the Layer 3
+owner-inventory matcher note) and `repo-docs-connector.md` (the repo-docs
+corpus connector note, #8626), plus the book-coverage checker pair
+`check_book_coverage.py` and its test `test_book_coverage.py`. The large
+design archive — including the design of record — does **not** live here;
+it lives in the repository-root `doc/` directory.
 
 ### `atlas_search.py` — the Python reference
 
 The Python implementation the Rust crates port, kept permanently as the
-eval instrument and parity reference. The in-repo copy is 1,629 lines. (The
+eval instrument and parity reference. The in-repo copy is 1,674 lines. (The
 design of record describes a 1,177-line Python file; that number is true of
 the older hatch-personal copy, not of this one — where a chapter cites "the
 Python reference", it means this file.) Its own header points at a

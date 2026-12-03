@@ -14,47 +14,55 @@
 // them (see the record section 9 gates and section 10 non-goals):
 // - The record names the input `PmWorkView`; that type does not exist.
 //   The input here is the actual MOB-01 export `WorkView`.
-// - `recent` / `cold_backlog` need the issue `updated_at`, which
-//   `WorkView` does not carry: both views return `unavailable` with
-//   `fact_not_sourced` until MOB-01 carries it (follow-up F1).
-// - `needs_triage` needs issue labels, which `WorkView` does not carry:
-//   `unavailable` until MOB-01 carries them (follow-up F2).
-// - `triage` needs Area/Horizon beside Project Status; `WorkView`
-//   carries neither, so a decidable-status row is still `undecided`
-//   with `policy_undefined` (follow-up F3).
+// - `recent` / `cold_backlog` use the `github_updated_at` fact MOB-01
+//   carries (F1 landed): rows with a usable timestamp are in or out,
+//   rows without one are `undecided`, and the view is `unavailable`
+//   only when no row carries the dimension at all.
+// - `needs_triage` uses the `github.labels` fact MOB-01 carries
+//   (F2 landed): rows carrying the verbatim `needs-triage` label
+//   match, rows without it are out, and the view is `unavailable`
+//   only when no row carries the dimension at all.
+// - `triage` uses Project Status, Area and Horizon (F3). An explicit
+//   null Area/Horizon is a read empty value; an omitted field is an
+//   unread/absent fact (D3). Explicit null Project Status is not yet
+//   representable, so that D2 arm remains a follow-up.
 // - `blocking` / `critical_path` wait on MOB-08 relations (record gate
 //   4): every row is `undecided` with `policy_undefined` (F4).
-// - D5 orders by column, then `updated_at` descending; `updated_at` is
-//   not in `WorkView`, so V1 orders by column, then
-//   `(authority_id, work_id)` (F1 covers the missing key).
+// - D5 orders by column, then `github_updated_at` descending (F1),
+//   then `(authority_id, work_id)`; rows without a usable timestamp
+//   sort after dated rows in the same column.
 // - `groupWorkViews` (by `repo` / `project` / `owner`) and
 //   `matchesSavedFilters` (record D1, D4, D6) are slice 2 in this
 //   same module below. `repo` groups by the primary source ref's
 //   `repository_id`, `project` by the project fact value (absent rows
-//   form "No repo" / "No project" groups); `owner` stays a single
-//   "Unknown author" bucket until MOB-01 carries an author fact (F5).
+//   form "No repo" / "No project" groups); `owner` groups by the carried
+//   `github_author` fact, absent rows form "Unknown author" (F5).
 
 // V1 deviations from the record, all named so a later slice can lift
 // them (see the record section 9 gates and section 10 non-goals):
 // - The record names the input `PmWorkView`; that type does not exist.
 //   The input here is the actual MOB-01 export `WorkView`.
-// - `recent` / `cold_backlog` need the issue `updated_at`, which
-//   `WorkView` does not carry: both views return `unavailable` with
-//   `fact_not_sourced` until MOB-01 carries it (follow-up F1).
-// - `needs_triage` needs issue labels, which `WorkView` does not carry:
-//   `unavailable` until MOB-01 carries them (follow-up F2).
-// - `triage` needs Area/Horizon beside Project Status; `WorkView`
-//   carries neither, so a decidable-status row is still `undecided`
-//   with `policy_undefined` (follow-up F3).
+// - `recent` / `cold_backlog` use the `github_updated_at` fact MOB-01
+//   carries (F1 landed): rows with a usable timestamp are in or out,
+//   rows without one are `undecided`, and the view is `unavailable`
+//   only when no row carries the dimension at all.
+// - `needs_triage` uses the `github.labels` fact MOB-01 carries
+//   (F2 landed): rows carrying the verbatim `needs-triage` label
+//   match, rows without it are out, and the view is `unavailable`
+//   only when no row carries the dimension at all.
+// - `triage` uses Project Status, Area and Horizon (F3). An explicit
+//   null Area/Horizon is a read empty value; an omitted field is an
+//   unread/absent fact (D3). Explicit null Project Status is not yet
+//   representable, so that D2 arm remains a follow-up.
 // - `blocking` / `critical_path` wait on MOB-08 relations (record gate
 //   4): every row is `undecided` with `policy_undefined` (F4).
-// - D5 orders by column, then `updated_at` descending; `updated_at` is
-//   not in `WorkView`, so V1 orders by column, then
-//   `(authority_id, work_id)` (F1 covers the missing key).
-// - `groupWorkViews` by `repo`/`project` and `matchesSavedFilters`
-//   are slice 2 below. `owner` grouping stays a single "Unknown author"
-//   bucket: `WorkView` carries no author fact (follow-up F5; the
-//   saved-view `owner` dimension means the GitHub author on main).
+// - D5 orders by column, then `github_updated_at` descending (F1),
+//   then `(authority_id, work_id)`; rows without a usable timestamp
+//   sort after dated rows in the same column.
+// - `groupWorkViews` by `repo`/`project`/`owner` and `matchesSavedFilters`
+//   are slice 2 below. `owner` groups by the carried `github_author` fact
+//   (F5; the saved-view `owner` dimension means the GitHub author);
+//   rows with no author fact form "Unknown author" and never match a filter.
 
 import type { BoardColumn, WorkView } from "./work-projection.ts";
 import { itemMatchesView, type ViewFilters, type ViewItemLike } from "./views.ts";
@@ -92,9 +100,12 @@ export interface WorkKey {
 
 export type MobileFactKey =
   | "project"
+  | "project.area"
+  | "project.horizon"
   | "github"
   | "github.labels"
   | "github.updated_at"
+  | "github_author"
   | "intrinsic_urgency"
   | "claim"
   | "session"
@@ -167,6 +178,60 @@ const compareKeys = (a: WorkKey, b: WorkKey): number =>
           ? 1
           : 0;
 
+/** F1: read the carried github_updated_at as epoch ms, or say why it is unusable. */
+const updatedAtOf = (view: WorkView): { ok: true; ms: number } | { ok: false; state: UndecidedState } => {
+  const fact = view.facts.github_updated_at;
+  if (!fact || !("value" in fact)) {
+    const st = factState(fact);
+    return { ok: false, state: (st === "present" ? "absent" : st) as UndecidedState };
+  }
+  const st = factState(fact);
+  if (st !== "present") return { ok: false, state: st as UndecidedState };
+  const ms = Date.parse(fact.value);
+  if (Number.isNaN(ms)) return { ok: false, state: "invalid" };
+  return { ok: true, ms };
+};
+
+/** F2: read the carried github_labels, or say why they are unusable. */
+const labelsOf = (view: WorkView): { ok: true; labels: string[] } | { ok: false; state: UndecidedState } => {
+  const fact = view.facts.github_labels;
+  if (!fact || !("value" in fact)) {
+    const st = factState(fact);
+    return { ok: false, state: (st === "present" ? "absent" : st) as UndecidedState };
+  }
+  const st = factState(fact);
+  if (st !== "present") return { ok: false, state: st as UndecidedState };
+  if (!Array.isArray(fact.value) || !fact.value.every((l) => typeof l === "string")) {
+    return { ok: false, state: "invalid" };
+  }
+  return { ok: true, labels: fact.value };
+};
+
+/** D5: column order, then updated_at descending (F1), then key. Rows
+ *  without a usable timestamp sort after dated rows in the same column. */
+const orderRefs = (refs: WorkKey[], rank: Map<string, number>, recency: Map<string, number>): void => {
+  refs.sort((a, b) => {
+    const ka = a.authority_id + "|" + a.work_id;
+    const kb = b.authority_id + "|" + b.work_id;
+    const ra = rank.get(ka) ?? 8;
+    const rb = rank.get(kb) ?? 8;
+    if (ra !== rb) return ra - rb;
+    const ta = recency.get(ka) ?? Number.NEGATIVE_INFINITY;
+    const tb = recency.get(kb) ?? Number.NEGATIVE_INFINITY;
+    if (ta !== tb) return tb - ta;
+    return compareKeys(a, b);
+  });
+};
+
+const recencyOf = (views: readonly WorkView[]): Map<string, number> => {
+  const recency = new Map<string, number>();
+  for (const view of views) {
+    const ts = updatedAtOf(view);
+    recency.set(keyOf(view), ts.ok ? ts.ms : Number.NEGATIVE_INFINITY);
+  }
+  return recency;
+};
+
 export function mobileView(views: readonly WorkView[], id: MobileViewId, ctx: ViewContext): MobileViewResult {
   const refs: WorkKey[] = [];
   const undecided: UndecidedRow[] = [];
@@ -199,8 +264,24 @@ export function mobileView(views: readonly WorkView[], id: MobileViewId, ctx: Vi
   }
 
   // Views whose deciding dimension is absent from the V1 read model.
-  if (id === "needs_triage") return { ...unavailable("github.labels"), undecided };
-  if (id === "recent" || id === "cold_backlog") return { ...unavailable("github.updated_at"), undecided };
+  // F2 landed: needs_triage is decided per row below from the carried
+  // github_labels fact. The view is unavailable only when no row
+  // carries the dimension at all (D2 pattern, as for claims).
+  if (id === "needs_triage") {
+    const anyLabels = known.some((v) => labelsOf(v).ok);
+    if (!anyLabels) {
+      return {
+        id,
+        refs,
+        undecided,
+        unavailable: { reason: "fact_not_sourced", fact: "github.labels" },
+        freshness: "absent",
+      };
+    }
+  }
+  // F1 landed: recent/cold_backlog are decided per row below from the
+  // carried github_updated_at fact. The view is unavailable only when no
+  // row carries the dimension at all (D2 pattern, as for claims).
 
   // Claim-gated views need a viewer, and need at least one row that
   // carries live claim data; otherwise the page must say claims are
@@ -212,6 +293,22 @@ export function mobileView(views: readonly WorkView[], id: MobileViewId, ctx: Vi
     const anyClaim = known.some((v) => "value" in v.facts.claim);
     if (!anyClaim) {
       return { id, refs, undecided, unavailable: { reason: "fact_not_sourced", fact: "claim" }, freshness: "absent" };
+    }
+  }
+
+  // F1: recent/cold_backlog need at least one row with a usable
+  // timestamp; otherwise the page must say the dimension is not
+  // connected, never render an empty list.
+  if (id === "recent" || id === "cold_backlog") {
+    const anyTs = known.some((v) => updatedAtOf(v).ok);
+    if (!anyTs) {
+      return {
+        id,
+        refs,
+        undecided,
+        unavailable: { reason: "fact_not_sourced", fact: "github.updated_at" },
+        freshness: "absent",
+      };
     }
   }
 
@@ -241,13 +338,42 @@ export function mobileView(views: readonly WorkView[], id: MobileViewId, ctx: Vi
         break;
       case "triage": {
         const st = factState(view.facts.project);
-        if (st !== "present") {
-          hold("project", st);
+        if (st !== "present" || !("value" in view.facts.project)) {
+          // No confirmed status reading: the record's "null or Todo"
+          // arm cannot be checked, so the row waits on `project` (D3).
+          // A present-but-valueless project state is not a status
+          // reading either. Explicit status-null stays a follow-up:
+          // `project_status` cannot express it yet.
+          hold("project", (st === "present" ? "policy_undefined" : st) as UndecidedState);
+        } else if (view.facts.project.value !== "Todo") {
+          // A decided status other than Todo fails the D2 predicate:
+          // out, not undecided.
         } else {
-          // Project Status is decidable here, but Area/Horizon are not
-          // carried by pm_work_view/v1, so V1 cannot confirm the D2
-          // predicate (follow-up F3).
-          hold("project", "policy_undefined");
+          // Status Todo (decidable). The predicate also needs Area or
+          // Horizon explicitly null: a known null on either side
+          // places the row; both present and set excludes it; an
+          // unread or unusable side holds the row on that fact (D3 —
+          // a stale fact never matches on its last value).
+          const areaNull =
+            factState(view.facts.project_area) === "present" &&
+            "value" in view.facts.project_area &&
+            view.facts.project_area.value === null;
+          const horizonNull =
+            factState(view.facts.project_horizon) === "present" &&
+            "value" in view.facts.project_horizon &&
+            view.facts.project_horizon.value === null;
+          if (areaNull || horizonNull) {
+            refs.push(ref);
+          } else {
+            const ast = factState(view.facts.project_area);
+            const hst = factState(view.facts.project_horizon);
+            if (ast !== "present" || !("value" in view.facts.project_area)) {
+              hold("project.area", (ast === "present" ? "policy_undefined" : ast) as UndecidedState);
+            } else if (hst !== "present" || !("value" in view.facts.project_horizon)) {
+              hold("project.horizon", (hst === "present" ? "policy_undefined" : hst) as UndecidedState);
+            }
+            // else: both present and set — predicate false, row out.
+          }
         }
         break;
       }
@@ -261,7 +387,10 @@ export function mobileView(views: readonly WorkView[], id: MobileViewId, ctx: Vi
         const session = view.facts.session;
         if ("value" in claim && claim.value === "claimed" && claim.lane === ctx.viewer?.lane) {
           refs.push(ref);
-        } else if (!("value" in claim)) {
+        } else if (!("value" in claim) && claim.state !== "unclaimed") {
+          // A read `unclaimed` claim is decidable: the row is out,
+          // never undecided (#16933 reference test). Only an
+          // unsourced or unreadable claim holds the row (D3).
           hold("claim", factState(claim) as UndecidedState);
         } else if ("value" in session) {
           // A verified-bound session exists but the claim does not tie
@@ -277,27 +406,57 @@ export function mobileView(views: readonly WorkView[], id: MobileViewId, ctx: Vi
         const boundVerified = "value" in session;
         if (claimedLive && boundVerified) {
           refs.push(ref);
-        } else if (!("value" in claim)) {
+        } else if (!("value" in claim) && claim.state !== "unclaimed") {
+          // As in `my_work`: a read `unclaimed` claim is decidably
+          // out; only an unsourced or unreadable claim holds (D3).
           hold("claim", factState(claim) as UndecidedState);
-        } else if (!boundVerified) {
+        } else if (!boundVerified && "value" in claim) {
           const st = factState(session);
           hold("session", st === "present" ? "policy_undefined" : (st as UndecidedState));
         }
         break;
       }
+      case "recent":
+      case "cold_backlog": {
+        // F1: decidable now that MOB-01 carries github_updated_at. A row
+        // whose timestamp is missing or unusable is undecided (D3); a
+        // row with a usable timestamp is in or out, never undecided.
+        const ts = updatedAtOf(view);
+        if (!ts.ok) {
+          hold("github.updated_at", ts.state);
+          break;
+        }
+        const nowMs = Date.parse(ctx.now);
+        if (id === "recent") {
+          if (nowMs - ts.ms <= Number(ctx.recent_window_ms)) refs.push(ref);
+        } else if (column === "Backlog" && nowMs - ts.ms > Number(ctx.cold_after_ms)) {
+          refs.push(ref);
+        }
+        break;
+      }
+      case "needs_triage": {
+        // F2: decidable now that MOB-01 carries github_labels. The
+        // record reads the `needs-triage` label verbatim; a row whose
+        // labels are missing or unusable is undecided (D3), a row
+        // without the label is decidably out, never undecided.
+        const ls = labelsOf(view);
+        if (!ls.ok) {
+          hold("github.labels", ls.state);
+          break;
+        }
+        if (ls.labels.includes("needs-triage")) refs.push(ref);
+        break;
+      }
     }
   }
 
-  // D5: column order, then (authority_id, work_id).
+  // D5: column order, then updated_at descending (F1), then key.
   const rank = new Map<string, number>();
   for (const view of known) {
     rank.set(keyOf(view), COLUMN_ORDER[view.projection.column] ?? 8);
   }
-  refs.sort((a, b) => {
-    const ra = rank.get(a.authority_id + "|" + a.work_id) ?? 8;
-    const rb = rank.get(b.authority_id + "|" + b.work_id) ?? 8;
-    return ra - rb || compareKeys(a, b);
-  });
+  const recency = recencyOf(known);
+  orderRefs(refs, rank, recency);
   undecided.sort((a, b) => compareKeys(a.ref, b.ref));
 
   // Freshness is the worst facet state over placed and unplaced rows
@@ -330,14 +489,15 @@ export function mobileView(views: readonly WorkView[], id: MobileViewId, ctx: Vi
 //   Rows with no source ref form a "No repo" group, never merged.
 // - `project` groups by the `project` fact value; rows with no
 //   project fact form a "No project" group, never merged.
-// - `owner` is a single "Unknown author" bucket: `WorkView` carries no
-//   author fact, and the saved-view `owner` dimension means the GitHub
-//   author on main (follow-up F5). A later slice lifts this once
-//   MOB-01 carries the author; the bucket shape stays the same.
-// - `area` / `horizon` / `epic` / `kind` are likewise absent from
-//   `WorkView`: `workViewLike` maps them to `null`, so a saved filter
-//   on one of those dimensions excludes the row (D6), never matches
-//   it on a guessed value.
+// - `owner` groups by the carried `github_author` fact value; rows with
+//   no author fact form the "Unknown author" bucket (F5, #9201 MOB-01
+//   slice 5). The saved-view `owner` dimension means the GitHub author,
+//   and `workViewLike` carries the same value, so one rule serves both.
+// - `area` / `horizon` ride `WorkView` since F3 and `workViewLike`
+//   maps carried values through; absent dimensions stay `null`, so a
+//   saved filter on one of those dimensions excludes the row (D6),
+//   never matches it on a guessed value. `epic` / `kind` are still
+//   absent and map to `null`.
 
 export type GroupBy = "repo" | "project" | "owner";
 
@@ -349,12 +509,6 @@ export interface WorkGroup {
 }
 
 const columnRankOf = (view: WorkView): number => COLUMN_ORDER[view.projection.column] ?? 8;
-
-const compareGroupRefs = (a: WorkKey, b: WorkKey, rank: Map<string, number>): number => {
-  const ra = rank.get(a.authority_id + "|" + a.work_id) ?? 8;
-  const rb = rank.get(b.authority_id + "|" + b.work_id) ?? 8;
-  return ra - rb || compareKeys(a, b);
-};
 
 export function groupWorkViews(views: readonly WorkView[], by: GroupBy): WorkGroup[] {
   // Same input validation as `mobileView`: a repeated work key is a
@@ -374,6 +528,7 @@ export function groupWorkViews(views: readonly WorkView[], by: GroupBy): WorkGro
   for (const view of views) {
     rank.set(keyOf(view), columnRankOf(view));
   }
+  const recency = recencyOf(views);
 
   const buckets = new Map<string, WorkGroup>();
   for (const view of views) {
@@ -391,10 +546,12 @@ export function groupWorkViews(views: readonly WorkView[], by: GroupBy): WorkGro
       key = "project:" + (value ?? "none");
       label = value ?? "No project";
     } else {
-      // F5: no author fact on `WorkView`; one bucket until MOB-01
-      // carries it. The key/label shape is stable for that lift.
-      key = "owner:unknown";
-      label = "Unknown author";
+      // F5 (#9201 MOB-01 slice 5): group by the carried `github_author`
+      // fact; rows with no author fact form the "Unknown author" bucket.
+      const author = view.facts.github_author;
+      const value = "value" in author ? author.value : null;
+      key = "owner:" + (value ?? "unknown");
+      label = value ?? "Unknown author";
     }
     const bucket = buckets.get(key);
     if (bucket) {
@@ -406,7 +563,7 @@ export function groupWorkViews(views: readonly WorkView[], by: GroupBy): WorkGro
 
   const groups = [...buckets.values()];
   for (const group of groups) {
-    group.refs.sort((a, b) => compareGroupRefs(a, b, rank));
+    orderRefs(group.refs, rank, recency);
   }
   groups.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return groups;
@@ -422,13 +579,19 @@ export function workViewLike(view: WorkView): ViewItemLike {
     : view.work.authority_id + "/" + view.work.work_id;
   const github = view.facts.github_state;
   const project = view.facts.project;
+  const author = view.facts.github_author;
+  const area = view.facts.project_area;
+  const horizon = view.facts.project_horizon;
   return {
     ref,
     repo: primary?.repository_id ?? null,
-    area: null,
-    horizon: null,
-    // F5: no author fact on `WorkView` yet; never guess.
-    owner: null,
+    // F3: carried Area/Horizon map through with the same meanings as
+    // the #1276 item fields; absent dimensions stay null so a filter
+    // on them excludes the row, never matches on a guess (D6).
+    area: "value" in area && typeof area.value === "string" ? area.value : null,
+    horizon: "value" in horizon && typeof horizon.value === "string" ? horizon.value : null,
+    // F5 (#9201 MOB-01 slice 5): carried `github_author` fact; absent stays null (D6), never guessed.
+    owner: "value" in author ? author.value : null,
     state: "value" in github ? github.value : null,
     epic: null,
     status: "value" in project ? project.value : null,

@@ -2,13 +2,15 @@
 
 Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/collab.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/tags_ws.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/world_ws.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-worlds/src/world_session/types.rs
 
-`id serve --web` exposes three WebSocket protocols. Their routes are listed in [The web UI: pages and HTTP API](web-ui.md); this chapter is the wire reference for each.
+`id serve --web` exposes five WebSocket routes. Their routes are listed in [The web UI: pages and HTTP API](web-ui.md); this chapter is the wire reference for the first three. The other two are listed here so the table is complete.
 
 | Socket       | Route                                          | Encoding           | Direction             |
 | ------------ | ---------------------------------------------- | ------------------ | --------------------- |
 | Collab       | `/ws/collab/{doc_id}`                          | Binary MessagePack | Both                  |
 | Tags         | `/ws/tags`                                     | JSON text          | Server to client only |
 | World bridge | `/ws/world` (default; from `[interfaces.web]`) | JSON text          | Both                  |
+| Activity stream | `/ws/stream` (`default_home/stream_ui.rs`)  | JSON text; a `snapshot` message first | Both      |
+| Run session  | `/v1/sessions/{id}/socket` (`sessions.rs`; loopback peers only) | JSON text: each event as `{ id, event, data }`; input frames answered as the input endpoint answers | Both |
 
 ## Collab: collaborative editing
 
@@ -113,59 +115,61 @@ Rules that apply to every frame:
 - Frames are JSON text.
 - Each frame is bounded by `MAX_FRAME_BYTES`.
 - The first frame must arrive within the 10 s join timeout (`SessionConfig::default`). A client that connects and sends nothing for 10 s is dropped before it joins.
+- The server sends a WebSocket Ping every 30 s (`WS_PING_INTERVAL` in `world_ws.rs`, #18620). A peer that has not answered a Ping with a Pong one full interval later is treated as gone: the session ends the same way it does on a send failure. Client Pings are still answered with Pongs.
+- Ping/Pong traffic is connection keepalive only: it does **not** count as activity for the session idle timeout (10 minutes, `SessionConfig::idle_timeout`). The idle timeout is a presence rule — a peer that sends no frames for the whole window is reaped even if it answers every Ping.
 - Client frames are the `ClientFrame` type, server frames the `ServerFrame` type, both in `crates/id-worlds/src/world_session/types.rs`, serialised with the serde tag `type` in snake_case.
 
-### Client frames: 43 kinds
+### Client frames: 45 kinds
 
-| Kind                      | Notes                                                                                                                        |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `join`                    | Fields: `capability`, optional `after`, `screen_patches`, `screen_msgpack`, `resume_token`, `agent_profile`, `device_input`. |
-| `info`                    | Session information request.                                                                                                 |
-| `metrics`                 | Metrics request.                                                                                                             |
-| `records`                 | Records request.                                                                                                             |
-| `records_ticket`          | Records ticket request.                                                                                                      |
-| `documents`               | Document list request.                                                                                                       |
-| `document`                | Single document request.                                                                                                     |
-| `download_module`         | Module download.                                                                                                             |
-| `download_module_admin`   | Module download, admin form.                                                                                                 |
-| `event_history_admin`     | Event history, admin form.                                                                                                   |
-| `invite`                  | Carries an `admin_token`.                                                                                                    |
-| `directory`               | Public directory request; no token.                                                                                          |
-| `list_worlds`             | List worlds on the host.                                                                                                     |
-| `create_world`            | Create a world.                                                                                                              |
-| `set_isolation`           | Set a world's isolation state.                                                                                               |
-| `set_cross_world_write`   | Set cross-world write.                                                                                                       |
-| `force_cross_world_write` | Force cross-world write on.                                                                                                  |
-| `set_file_scope`          | Set file scope.                                                                                                              |
-| `compile`                 | Compile a module.                                                                                                            |
-| `update_caps`             | Update capabilities.                                                                                                         |
-| `set_caps_ceiling`        | Set the capability ceiling.                                                                                                  |
-| `set_schedule`            | Set a schedule.                                                                                                              |
-| `cancel_schedule`         | Cancel a schedule.                                                                                                           |
-| `world_state`             | World state request.                                                                                                         |
-| `set_execution_profile`   | Set the execution profile.                                                                                                   |
-| `execution_profile_info`  | Execution profile information request.                                                                                       |
-| `set_presentation_policy` | Set the presentation policy.                                                                                                 |
-| `presentation_policy_info`| Presentation policy request. Needs no token.                                                                                 |
-| `caps`                    | Capability query.                                                                                                            |
-| `chat`                    | Chat post. May carry `screen_revision`, the stale-decision token checked by the policy layer in [The MCP bridge](mcp.md).    |
-| `form_result`             | A submitted form result.                                                                                                     |
-| `attenuate`               | Attenuate a capability.                                                                                                      |
-| `delegate_to_friend`      | Delegate to a friend.                                                                                                        |
-| `input`                   | Program input; the payload travels as `data_hex`.                                                                            |
-| `resize`                  | Terminal/surface resize.                                                                                                     |
-| `paste`                   | Paste input.                                                                                                                 |
-| `screen_subscribe`        | Subscribe to a screen region and/or to event classes.                                                                        |
-| `pointer`                 | Pointer input.                                                                                                               |
-| `hover`                   | Hover input.                                                                                                                 |
-| `install_begin`           | Begin a module install upload.                                                                                               |
-| `install_chunk`           | One install chunk.                                                                                                           |
-| `install_end`             | Finish a module install upload.                                                                                              |
-| `revoke`                  | Revoke a capability.                                                                                                         |
-| `provider_offer`          | Provider offer.                                                                                                              |
-| `provider_reply`          | Provider reply.                                                                                                              |
+| Kind                       | Notes                                                                                                                        |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `join`                     | Fields: `capability`, optional `after`, `screen_patches`, `screen_msgpack`, `resume_token`, `agent_profile`, `device_input`. |
+| `info`                     | Session information request.                                                                                                 |
+| `metrics`                  | Metrics request.                                                                                                             |
+| `records`                  | Records request.                                                                                                             |
+| `records_ticket`           | Records ticket request.                                                                                                      |
+| `documents`                | Document list request.                                                                                                       |
+| `document`                 | Single document request.                                                                                                     |
+| `download_module`          | Module download.                                                                                                             |
+| `download_module_admin`    | Module download, admin form.                                                                                                 |
+| `event_history_admin`      | Event history, admin form.                                                                                                   |
+| `invite`                   | Carries an `admin_token`.                                                                                                    |
+| `directory`                | Public directory request; no token.                                                                                          |
+| `list_worlds`              | List worlds on the host.                                                                                                     |
+| `create_world`             | Create a world.                                                                                                              |
+| `set_isolation`            | Set a world's isolation state.                                                                                               |
+| `set_cross_world_write`    | Set cross-world write.                                                                                                       |
+| `force_cross_world_write`  | Force cross-world write on.                                                                                                  |
+| `set_file_scope`           | Set file scope.                                                                                                              |
+| `compile`                  | Compile a module.                                                                                                            |
+| `update_caps`              | Update capabilities.                                                                                                         |
+| `set_caps_ceiling`         | Set the capability ceiling.                                                                                                  |
+| `set_schedule`             | Set a schedule.                                                                                                              |
+| `cancel_schedule`          | Cancel a schedule.                                                                                                           |
+| `world_state`              | World state request.                                                                                                         |
+| `set_execution_profile`    | Set the execution profile.                                                                                                   |
+| `execution_profile_info`   | Execution profile information request.                                                                                       |
+| `set_presentation_policy`  | Set the presentation policy.                                                                                                 |
+| `presentation_policy_info` | Presentation policy request. Needs no token.                                                                                 |
+| `caps`                     | Capability query.                                                                                                            |
+| `chat`                     | Chat post. May carry `screen_revision`, the stale-decision token checked by the policy layer in [The MCP bridge](mcp.md).    |
+| `form_result`              | A submitted form result.                                                                                                     |
+| `attenuate`                | Attenuate a capability.                                                                                                      |
+| `delegate_to_friend`       | Delegate to a friend.                                                                                                        |
+| `input`                    | Program input; the payload travels as `data_hex`.                                                                            |
+| `resize`                   | Terminal/surface resize.                                                                                                     |
+| `paste`                    | Paste input.                                                                                                                 |
+| `screen_subscribe`         | Subscribe to a screen region and/or to event classes.                                                                        |
+| `pointer`                  | Pointer input.                                                                                                               |
+| `hover`                    | Hover input.                                                                                                                 |
+| `install_begin`            | Begin a module install upload.                                                                                               |
+| `install_chunk`            | One install chunk.                                                                                                           |
+| `install_end`              | Finish a module install upload.                                                                                              |
+| `revoke`                   | Revoke a capability.                                                                                                         |
+| `provider_offer`           | Provider offer.                                                                                                              |
+| `provider_reply`           | Provider reply.                                                                                                              |
 
-### Server frames: 35 kinds
+### Server frames: 36 kinds
 
 | Kind                  | Notes                                                                           |
 | --------------------- | ------------------------------------------------------------------------------- |

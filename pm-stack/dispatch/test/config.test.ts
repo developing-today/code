@@ -96,11 +96,29 @@ describe("fleet config", () => {
       PM_DISPATCH_PLACEMENT_GUARD: "true",
       PM_DISPATCH_PLACEMENT_RECORD: "/nix/bin/placement-record",
       PM_DISPATCH_PLACEMENT_POLICY: "/nix/share/placement-policy.yaml",
+      PM_DISPATCH_PLACEMENT_HARD_STOPS: "/state/hard-stops.json",
       QUOTA_CURRENT_PATH: "/state/quota-current.json",
     });
     expect(configured.placementGuardEnabled).toBe(true);
     expect(configured.placementRecordExecutable).toBe("/nix/bin/placement-record");
     expect(configured.placementPolicyFile).toBe("/nix/share/placement-policy.yaml");
+    expect(configured.placementHardStopsFile).toBe("/state/hard-stops.json");
+    expect(loadConfig({}).placementHardStopsFile).toBe("");
     expect(configured.quotaCurrentFile).toBe("/state/quota-current.json");
+  });
+
+  test("placement default model parses from PM_DISPATCH_PLACEMENT_DEFAULT_MODEL (oracle = parsed ModelRef)", () => {
+    expect(loadConfig({}).placementDefaultModel).toBeNull();
+    expect(loadConfig({ PM_DISPATCH_PLACEMENT_DEFAULT_MODEL: "  " }).placementDefaultModel).toBeNull();
+    expect(loadConfig({ PM_DISPATCH_PLACEMENT_DEFAULT_MODEL: "_muse/claude-sonnet" }).placementDefaultModel).toEqual({
+      providerID: "_muse",
+      id: "claude-sonnet",
+    });
+    expect(() => loadConfig({ PM_DISPATCH_PLACEMENT_DEFAULT_MODEL: "noslash" })).toThrow(
+      'PM_DISPATCH_PLACEMENT_DEFAULT_MODEL "noslash"',
+    );
+    expect(() => loadConfig({ PM_DISPATCH_PLACEMENT_DEFAULT_MODEL: " /claude-sonnet" })).toThrow(
+      "PM_DISPATCH_PLACEMENT_DEFAULT_MODEL",
+    );
   });
 });

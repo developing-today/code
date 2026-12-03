@@ -163,7 +163,7 @@ Tries four rungs **in order** and returns the first that yields work. A rung tha
 1. **Push** — a command addressed to this agent on the bridge (`bridge inbox --commands --take`). This rung outranks everything: a command a person (or central) pushed is work already chosen.
 2. **Queue** — a claim on the one fleet queue (`queue claim` with the agent's lane; the lane defaults from the agent name — known lane families are validated by the queue, and a lane registered to a shared queue worker is honoured). `next` claims with a **4-hour lease** (14400 s, overriding the queue's 45-minute default, which lapses mid-task) and the task's `then` lines name the lease deadline plus the `queue checkpoint` / `queue complete` commands with the claimed worker/lane. A broker refusal that is really a lane verdict (lane bound to another queue, registration did not land) is reported as rung `rejected`, distinct from `down`.
 3. **Shortlist** — the top of this host's local shortlist: entries are re-checked against GitHub before hand-out (an issue closed, assigned or owner-parked since listing is dropped with a named why), then handed out in rank order. **Refill switch:** if the list is at or below low-water with nobody refilling, `next` does not hand out a stale remnant — it returns rung **`refill`** instead, a purpose-switch task (`purpose: "refill-shortlist"`, target 8) whose instructions and `then` lines are the `shortlist fill` / `shortlist add` commands. One run refills; the marker it leaves keeps the rest working.
-4. **Priority** — the highest-priority open issue straight from GitHub. Label queries run soonest-first over the priority label family (`priority/critical`, then `priority/high`, … — the same ordering as the shortlist ranks); candidates are filtered (owner-parked labels — `user/owned`, `user/review`, `user/escalated` class — are kept out), and the winner is **reserved into the shortlist file** as it is handed out, so two seats on one host do not take the same issue.
+4. **Priority** — the highest-priority open issue straight from GitHub. Label queries run soonest-first over the priority label family (`priority/critical`, then `priority/high`, … — the same ordering as the shortlist ranks); candidates are filtered (true holds — `held`, `user/owned`, `do-not-auto-edit` — are kept out; `user/escalated` and `status/blocked` candidates are handed out with decide-and-proceed instructions, and `user/review` is intake, not a stop), and the winner is **reserved into the shortlist file** as it is handed out, so two seats on one host do not take the same issue.
 
 ### Exit codes
 
@@ -193,7 +193,7 @@ fleet agent shortlist status [--low-water N]
 
 Reports the local list `next` draws on: a JSON file on this host, guarded by a lock file (stale after 30 s). Entries are `{repo, issue, title, rank, why, added_at}` plus handed-out records and an optional refill marker. `status` prints the list, its count, `low` (count ≤ low-water — so a list of exactly 3 is already low), and the refill state. Defaults: low-water **3**, target **8**.
 
-Ranks (lower is sooner): `expedite` → 0, `priority/critical` → 1, `now` → 2, `priority/high` → 3, `next` → 4, `priority/normal` → 5, anything else **unranked = 6**. Hand-out order is lowest rank, then oldest `added_at`, then lowest issue number.
+Ranks (lower is sooner): `expedite` → 0, `priority/critical` → 1, `now` → 2, `priority/high` → 3, `next-up` → 4, `next` → 5, `priority/normal` → 6, `priority/low` → 7, anything else **unranked = 8**. The legacy bands rank as their re-judged equivalents: `priority/very-high` → 3 (as high), `priority/medium` → 6 (as normal). Hand-out order — the one intake total order — is lowest rank, then lowest issue number (oldest first: a repo's numbers are issued in creation order).
 
 ### Exit codes
 
@@ -270,7 +270,7 @@ fleet agent shortlist add --issue N --title T [--repo R] [--rank N] [--why TEXT]
 | `--issue`     | `N`      | required                | Issue number to add.                                       |
 | `--title`     | `T`      | required                | Issue title recorded on the entry.                         |
 | `--repo`      | `R`      | `developing-today/code` | Repository the issue belongs to.                           |
-| `--rank`      | `N`      | `6` (unranked)          | Rank for hand-out order (see `status` for the rank table). |
+| `--rank`      | `N`      | `8` (unranked)          | Rank for hand-out order (see `status` for the rank table). |
 | `--why`       | `TEXT`   | —                       | Why this entry was listed.                                 |
 | `--shortlist` | `PATH`   | profile/state default   | Shortlist file path (shared shortlist flag).               |
 

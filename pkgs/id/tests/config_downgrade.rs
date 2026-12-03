@@ -7,7 +7,10 @@
 //! protocol-negotiation state machine and signed transcript vectors.
 //!
 //! How the independence works here: the module under test is included
-//! by path (its crate-root export belongs to slice 9110-02), and the
+//! by path (its crate-root export landed in the crate-wiring slice,
+//! #17999; the module now names the config contract through `crate::`,
+//! which this test crate's root bindings above supply from `id_config`),
+//! and the
 //! reference model below is a second, deliberately plain
 //! implementation of the design rules in
 //! `crosscut/versioned-design.md` ("Failure, recovery, and version
@@ -26,7 +29,7 @@ mod negotiation;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use id_config::{ConfigDocument, FIXED_GATE_IDS};
+use id_config::{ConfigDocument, FIXED_GATE_IDS, ResolvedConfig};
 use negotiation::{
     CapabilityClass, Negotiation, NegotiationError, NegotiationPolicy, PeerOffer, ProtocolVersion,
 };

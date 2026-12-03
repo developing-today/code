@@ -1,0 +1,16 @@
+=== ISSUE 13724 ===
+TITLE: cert: dns verb group — CAA + DANE planning (§6.1)
+STATE: open  ID: 6568788307
+LABELS: priority/normal, epic/fleet-ca-secrets
+ASSIGNEES: 
+BODY:
+Child of #9157 (fleet cert build-out, program #9155). Foundation landed in PR #13720: the fleet-cert crate, bundle format (fleet-cert-manifest/v1), chain validator, and the core create/inspect/list verbs exist; this issue is the remaining verb group.
+
+Scope (spec §6.1): `fleet cert dns plan|apply|verify` — CAA records constraining issuance to the fleet CA set, TLSA/DANE records for issued leaves. plan/verify land first; apply writes live DNS and is production-gated per the #9155 gate map (coordinator comment 7113208709).
+
+--- COMMENTS (last 4) ---
+2026-11-26T08:07:32Z dezren39: `fleet cert dns plan | render | verify` landed on main in #15454 (squash a86d7485).  - **plan** builds an offline change-set (`fleet.pki.dns/v1`) from cert bundles plus a CAA/TLSA policy file. Without a `--current` snaps
+2026-11-26T23:16:53Z developing-today-fleet[bot]: Triage verdict (lane oc-code-03, 2026-11-26): keep open. Since the earlier plan-only verdict, PR #15454 landed the offline dns plan|render|verify verbs and their tests. The remaining  work writes live DNS and remains exp
+2026-11-26T23:56:41Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-02 state=done outcome=triaged task=25066 at=2026-11-27T00:08:00Z --> **Agent note — small_fix triage (lane oc-code-02, task 25066)**  State: assessed — offline plan/
+2026-11-27T01:02:22Z developing-today-fleet[bot]: 🤖 **Agent note** (lane oc-code-02, 2026-11-27, triage task 25508): **keep open for the gated apply slice; no packet.**  Fresh verification (this run): #13724 OPEN, no labels. PR #15454 MERGED 2026-11-26 (offline dns plan
+--- BLOCKED_BY ---

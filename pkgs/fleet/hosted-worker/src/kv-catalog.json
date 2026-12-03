@@ -5,6 +5,7 @@
   "admin_door": "kv-admin",
   "door_namespace_scope": "SELECT scope_kind, shared_scope_id FROM kv_namespaces\n         WHERE registry_id = ?1 AND namespace = ?2",
   "door_namespace_placement": "SELECT jurisdiction, tier FROM kv_namespace_placement\n         WHERE registry_id = ?1 AND namespace = ?2",
+  "door_group_grant": "SELECT group_id FROM kv_grants\n         WHERE database_name = ?1 AND registry_id = ?2 AND namespace = ?3",
   "statements": [
     {
       "name": "cas.receipt_insert",

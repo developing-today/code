@@ -12,3 +12,13 @@ CREATE TABLE IF NOT EXISTS decision_set_events (
 );
 CREATE INDEX IF NOT EXISTS decision_set_events_set_ts ON decision_set_events (set_id, ts);
 CREATE INDEX IF NOT EXISTS decision_set_events_type_ts ON decision_set_events (type, ts);
+-- Question definitions per set (#13491): the set's items/questions
+-- as one sanitized JSON document (src/definitions.ts), published by
+-- the aggregator's sync (PUT /sets/<setId>/definitions) so the edge
+-- can read a set's questions from the Worker while the laptop is
+-- away. One row per set; a publish replaces the document wholesale.
+CREATE TABLE IF NOT EXISTS decision_set_definitions (
+  set_id TEXT PRIMARY KEY,
+  definitions TEXT NOT NULL,
+  stored_at TEXT NOT NULL
+);

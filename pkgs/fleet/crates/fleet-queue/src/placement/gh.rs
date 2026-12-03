@@ -91,6 +91,33 @@ pub(crate) fn first_token(lookups: &[&dyn Fn() -> Option<String>]) -> Option<Str
         .find(|t| !t.is_empty())
 }
 
+/// Whether a token is a GitHub App installation token (GitHub's
+/// server-to-server kind): the current `ghs_` prefix, or the legacy
+/// `v1.` prefix installation tokens carried before it. An
+/// installation token speaks for the App ("integration"), never for
+/// the signed-in user, whatever slot it was found in.
+pub(crate) fn is_app_installation_token(token: &str) -> bool {
+    token.starts_with("ghs_") || token.starts_with("v1.")
+}
+
+/// The first usable *user* token out of an ordered list of lookups.
+/// Like [`first_token`], except an App installation token counts as
+/// a miss, so the chain falls through to a real user credential:
+/// #16824 item 2 — on a seat whose GH_TOKEN slot holds an
+/// installation token, a `dispatch_as: user` surface (fleet-forks)
+/// dispatched with it and GitHub answered 403 "Resource not
+/// accessible by integration", the App not being installed on that
+/// org. With no real user token anywhere in the chain the surface
+/// reports ineligible (no_token_reason) instead of 403ing
+/// mid-dispatch.
+pub(crate) fn pick_user_token(lookups: &[&dyn Fn() -> Option<String>]) -> Option<String> {
+    lookups
+        .iter()
+        .filter_map(|lookup| lookup())
+        .map(|t| t.trim().to_string())
+        .find(|t| !t.is_empty() && !is_app_installation_token(t))
+}
+
 impl RealGh {
     pub(crate) fn new() -> Self {
         // Platform root store, not webpki-roots alone: hosts
@@ -133,7 +160,11 @@ impl Gh for RealGh {
     /// Where the user's token comes from, cheapest first: the
     /// environment, the seat's own `gh` login, then the fleet secrets
     /// chain by name (the same hosts file `fleet gh` reads). The
-    /// value goes into Authorization headers only.
+    /// value goes into Authorization headers only. A lookup that
+    /// yields a GitHub App installation token counts as a miss
+    /// (#16824 item 2 — see pick_user_token): that token is the
+    /// App's, not the user's, and dispatching a `dispatch_as: user`
+    /// surface with it 403s as an "integration".
     fn user_token(&self) -> Option<String> {
         if let Some(known) = self.user.borrow().as_ref() {
             return known.clone();
@@ -161,7 +192,7 @@ impl Gh for RealGh {
                 .ok()?;
             hosts_yml_token(hosts.expose())
         };
-        let found = first_token(&[&from_env, &from_gh, &from_secrets]);
+        let found = pick_user_token(&[&from_env, &from_gh, &from_secrets]);
         *self.user.borrow_mut() = Some(found.clone());
         found
     }

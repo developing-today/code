@@ -1,0 +1,81 @@
+name: fleet hosted-worker tests
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Test verification for pkgs/fleet/hosted-worker and
+# pkgs/fleet/conductor-hosted (#17839).
+#
+# Both fleet hosted Worker packages have suites that no workflow,
+# flake check, justfile recipe, or Nix build ran: hosted-worker's 40
+# test files (its npm test script, completed by #17658) and
+# conductor-hosted's auth/worker suites (bun test). The only workflow
+# touching either package, cf-worker-versions-release.yml, builds
+# and deploys them and health-checks the result — it never runs a
+# test — so the auth, tenancy, doors, queue-parity, stamping, and
+# secrets-door pins could regress with no signal, including on the
+# release path itself. This is the same gap #6095 closed for
+# pkgs/id/hosted-worker; this workflow follows that pattern.
+#
+# Each run step first fails if the package manifest is missing, so a
+# green run can never be a silently skipped suite. Main tier only:
+# not a merge gate.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Nightly instead of on every push to main (Drew, 2026-11-16; see
+    # .github/ci-policy.md "Nightly main CI").
+    - cron: "29 7 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fleet-hosted-worker-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hosted-worker-tests:
+    name: "full (main tier): fleet hosted-worker suite"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+      - name: Run the fleet hosted-worker suite
+        working-directory: pkgs/fleet/hosted-worker
+        run: |
+          if [ ! -f package.json ]; then
+            echo "::error::pkgs/fleet/hosted-worker/package.json is missing — the hosted-worker suite was not run."
+            exit 1
+          fi
+          if [ ! -f test/auth.test.ts ]; then
+            echo "::error::pkgs/fleet/hosted-worker/test/auth.test.ts is missing — the hosted-worker suite was not run."
+            exit 1
+          fi
+          npm test
+
+  conductor-hosted-tests:
+    name: "full (main tier): fleet conductor-hosted suite"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Run the fleet conductor-hosted suite
+        working-directory: pkgs/fleet/conductor-hosted
+        run: |
+          if [ ! -f package.json ]; then
+            echo "::error::pkgs/fleet/conductor-hosted/package.json is missing — the conductor-hosted suite was not run."
+            exit 1
+          fi
+          if [ ! -f test/auth.test.ts ]; then
+            echo "::error::pkgs/fleet/conductor-hosted/test/auth.test.ts is missing — the conductor-hosted suite was not run."
+            exit 1
+          fi
+          bun install
+          bun test

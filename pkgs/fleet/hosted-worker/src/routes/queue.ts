@@ -25,6 +25,7 @@
 // usage refusals at 400, transport failures at 502.
 
 import type { AuthDeps, CallerContext } from "../auth.ts";
+import { readJsonBody } from "../body.ts";
 import { FailClosed } from "../errors.ts";
 import { NO_DEP_PROBE, type QueueStore } from "../queue-store.ts";
 import { executeQueueVerb, QUEUE_VERBS, type QueueEnv } from "../queue.ts";
@@ -38,6 +39,8 @@ import {
 } from "../queue-fallback.ts";
 import type { JsonObject } from "../queue-validate.ts";
 import type { RouteDef } from "../router.ts";
+import { AE_DEFAULT_JWKS_URI, buildExtensionAlertBody } from "../actions-exec.ts";
+import { fetchJwksDefault } from "../jwt.ts";
 
 function storeFrom(deps: AuthDeps): QueueStore {
   if (!deps.queueStore) {
@@ -65,12 +68,7 @@ function json(body: unknown, status = 200): Response {
 }
 
 async function jsonBody(req: Request): Promise<JsonObject> {
-  let parsed: unknown;
-  try {
-    parsed = await req.json();
-  } catch {
-    throw new FailClosed(400, "invalid_body", "request body is not valid JSON");
-  }
+  const parsed: unknown = await readJsonBody(req);
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new FailClosed(400, "invalid_body", "request body must be a JSON object");
   }
@@ -96,6 +94,33 @@ function assertAgentCeiling(me: CallerContext, body: JsonObject): void {
   }
 }
 
+/** The extension alert raise (#18230): on a successful
+ * extend-request the native broker POSTs the alert body to the PM
+ * alerts intake, fire-and-forget — a failed raise never fails the
+ * verb. This door has no waitUntil seam in its handler shape, so
+ * the raise is awaited inside a swallow-everything guard: the
+ * envelope the seat gets is the verb's own, whatever the intake
+ * does. Unconfigured intake = no raise (the deployment follow-up
+ * is recorded on #18230). */
+async function raiseExtensionAlert(deps: AuthDeps, resp: JsonObject): Promise<void> {
+  if (!deps.actionsExecAlerts) return;
+  const body = buildExtensionAlertBody(resp);
+  if (!body) return;
+  try {
+    await fetch(deps.actionsExecAlerts.url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${deps.actionsExecAlerts.token}`,
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    // Fire-and-forget: the raise is telemetry for the human loop;
+    // the verb already answered.
+  }
+}
+
 function verbHandler(verb: string): RouteDef["handler"] {
   return async (req, ctx, deps) => {
     const me = caller(ctx);
@@ -107,7 +132,22 @@ function verbHandler(verb: string): RouteDef["handler"] {
       depProbe: deps.queueDepProbe ?? NO_DEP_PROBE,
       bindingId: me.bindingId,
     };
-    return json(await executeQueueVerb(store, verb, body, env));
+    if (deps.actionsExecStore) {
+      env.actionsExec = {
+        store: deps.actionsExecStore,
+        env: {
+          nowEpoch: env.nowEpoch,
+          jwksUri: deps.actionsExecJwksUri ?? AE_DEFAULT_JWKS_URI,
+          jwksFetcher: fetchJwksDefault,
+          applyKey: deps.actionsExecApplyKey ?? null,
+        },
+      };
+    }
+    const resp = await executeQueueVerb(store, verb, body, env);
+    if (verb === "actions-exec-extend-request" && resp["requested"] === true) {
+      await raiseExtensionAlert(deps, resp);
+    }
+    return json(resp);
   };
 }
 

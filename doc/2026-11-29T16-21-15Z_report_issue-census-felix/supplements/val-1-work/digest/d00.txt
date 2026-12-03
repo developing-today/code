@@ -1,0 +1,418 @@
+===== #16811 =====
+TITLE: pm-dispatch wake prompt contradicts the keep-scanning rule (stop-on-empty draw)
+LABELS@fetch: priority/high
+UPDATED@fetch: 2026-11-29T13:57:30Z  COMMENTS: 1
+BLOCKED_BY: []
+BODY (1941 ch): ## Finding
+
+The pm-dispatch wake prompt works against Drew's keep-scanning rule.
+
+`pm-dispatch.service` wakes OpenCode sessions with a hard-coded prompt that tells the session to stop when `fleet agent next` returns nothing. Drew's standing rule (2026-11-29, written into the work-loop core skill) is the opposite: an empty draw is a signal to scan more, never to stop. The lane procedure is: `fleet agent next` → shortlist → scan open issues 200 at a time → keep working until at least 3 real-work PRs are completed.
+
+A session woken by pm-dispatch with an empty queue draw therefore idles or exits exactly when the standing rule says it should be finding work.
+
+## Ask
+
+- Locate the hard-coded wake prompt in the pm-dispatch path and replace the stop-on-empty instruction with the keep-scanning procedure.
+- Make the wake prompt agree with (ideally derive from) the lane-procedure source of truth — `.opencode/instructions/lane-procedure.md`, landed with the Antigravity ACP config PR (see #16612) — so the two cannot drift apart again silently.
+
+## Acceptance
+
+- The wake prompt no longer instructs a session to stop on an empty `fleet agent next` draw.
+- A session woken with an empty draw demonstrably scans the open-issue pool and picks up work.
+- The prompt text and the lane procedure state the same pickup order.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 
+  [dezren39 2026-11-29]: agent-note:v1 lane: 0647-L06 kind: claim  Lane 0647-L06 (Xaltha seat) claims #16811: locate the hard-coded pm-dispatch wake prompt, replace the stop-on-empty instruction with the keep-scanning lane procedure from the work-loop core, and verify by grep + any prompt/oracle tests on the dispatch path.
+CENSUS-DECISION: add=['kind/bug'] remove=[] edges=[] close=False
+
+===== #16809 =====
+TITLE: fix(wrangler): bump vendored wrangler to clear undici/sharp Dependabot alerts (#15492 slice)
+LABELS@fetch: kind/bug, priority/high
+UPDATED@fetch: 2026-11-29T13:47:53Z  COMMENTS: 1
+BLOCKED_BY: []
+BODY (1874 ch): ## Problem
+
+pkgs/wrangler vendors wrangler 4.147.0. Its lock pins undici 7.29.1 and sharp 0.35.4 (exact pins of miniflare 5.20261001.0-alpha), which carry open Dependabot alerts on this repo:
+
+- undici < 7.30.1: alerts #669, #668, #667, #666, #665, #608, #607, #606 (several high severity)
+- sharp < 0.35.5: alert #564 (high severity)
+
+A lock-only bump is not possible: miniflare pins undici "7.29.1" and sharp "0.35.4" exactly, so the lock must stay consistent with the parent manifest. The fix is the documented pkgs/wrangler update procedure: bump wrangler itself to a release whose tree resolves undici >= 7.30.1 and sharp >= 0.35.5.
+
+Registry check (2026-11-29): wrangler latest is 4.169.1, which depends on undici 7.30.2 directly and miniflare 5.20261127.1-beta.
+
+## Acceptance
+
+- pkgs/wrangler/default.nix: version bumped, src hash refreshed, npmDepsHash refreshed from the regenerated lock.
+- pkgs/wrangler/package-lock.json regenerated from the new tarball's stripped manifest per the default.nix packaging notes.
+- The regenerated lock resolves undici >= 7.30.1 and sharp >= 0.35.5.
+- Build verified (fleet Actions exec / repo CI nix build of the wrangler package) or the hash-fix evidence recorded on the PR.
+
+Refs #15492 (Dependabot tracker).
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": n
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=archer lane=0737-D state=claimed --> Claim — lane 0737-D (alpha DRIVE QUEUE-DRAW + AUTHOR, 2026-11-29): taking #16809. Bumping pkgs/wrangler 4.147.0 -> 4.169.1 per the default.nix update procedure (version + src hash + regenerated package-lock.json + npmDepsHash). Registry-verified: wrangler 4.169.1 deps include undici 7.30.2 and miniflare 5.20261127.1-beta, which pins und
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #16808 =====
+TITLE: id(web): wire the IndexedDB store adapter into the production web app — drafts path through the store layer (unblocks #14774 slice 4)
+LABELS@fetch: priority/normal
+UPDATED@fetch: 2026-11-29T13:57:39Z  COMMENTS: 2
+BLOCKED_BY: []
+BODY (2464 ch): ## Why
+
+#14774 slice 4 (offline drafts, follow-on of the #13918 service-worker design, record `doc/2026-11-25_design_id_service_worker_offline_13918.md` §7) is dependency-blocked: per the 2026-11-28 triage recheck on #14774, the IndexedDB store adapter exists only in the browser prototype/test surface (`pkgs/id/browser/test/indexeddb_conformance.test.ts`, `browser_driver.ts`) and `pkgs/id/web` has no production import of it (code search: `IndexedDB` and `drafts` in `pkgs/id/web` → 0 results). No open issue owned that production wiring; this issue is that owner (ready condition 2 on #14774).
+
+Roadmap item 21 in the design record: drafts are written locally and synced by the store layer; the service worker stays a cache.
+
+## Scope
+
+- Production wiring of the IndexedDB store adapter (or its successor) into the web app under `pkgs/id/web`, behind the same store-layer interface the app already uses.
+- A drafts path: draft writes go through the store layer to IndexedDB; the service worker remains cache-only (no draft logic in the worker).
+- Conformance coverage carried over from the browser prototype tests where applicable.
+
+## Acceptance
+
+- [ ] `pkgs/id/web` imports and uses the IndexedDB-backed store adapter in production code (not only tests/prototype).
+- [ ] A draft can be written offline through the store layer and read back; sync hooks through the store layer are in place.
+- [ ] The service worker contract from slices 1–3/5 is unchanged (worker stays a cache).
+- [ ] Tests for
+  [dezren39 2026-11-29]: <!-- agent-note:v1 agent=xaltha state=claimed --> 🤖 **Agent note · claimed — Xaltha lane 0647-L17, 2026-11-29**  Filing lane is implementing the first slice in the same pass (worktree `w0647-l17`, branch `xaltha/16808-idb-web-wiring`): production `DraftStore` in `pkgs/id/web` over the IndexedDB adapter, draft persisted on failed save, cleared on successful save, synced at editor open only over the
+  [dezren39 2026-11-29]: <!-- agent-note:v1 agent=xaltha state=slice-landed --> 🤖 **Agent note · first slice landed — Xaltha lane 0647-L17, 2026-11-29**  **PR #16810 MERGED** (merge commit `2f784b193`, head `05673de17`): `pkgs/id/web` now imports the IndexedDB adapter in production code — `src/draft-store.ts` (`DraftStore`, `drafts` namespace, atomic `commitBatch` writes) wired into `main.ts`: failed save → draft persiste
+CENSUS-DECISION: add=['kind/feature'] remove=[] edges=[] close=False
+
+===== #16806 =====
+TITLE: fleet-queue regression: lease_renewal_guidance_names_heartbeat_only_14653 fails on main (verb_checkpoint writes lease_until)
+LABELS@fetch: priority/high
+UPDATED@fetch: 2026-11-29T13:59:25Z  COMMENTS: 5
+BLOCKED_BY: []
+BODY (1901 ch): Found by felix lane 0640-B during #14987 verification (2026-11-29). The oracle test for closed #14653 fails on current main content:
+
+- Test: `turso_queue::tests::lease_renewal_guidance_names_heartbeat_only_14653` (pkgs/fleet/crates/fleet-queue/src/turso_queue.rs:1729)
+- Failure: `verb_checkpoint must not write lease_until`
+- Reproduced in two consecutive full-workspace fleet-rust-tests runs on code derived from main d6f820792 with unrelated diffs only:
+  - run 46266868664 (branch felix/14987-shadow-dual-read, test-only head): 997 passed / 2 failed — this test + the then-unimplemented #14987 oracle
+  - run 46268297695 (same branch, queue_broker-only diff): 998 passed / 1 failed — this test alone
+- The failing code path (turso_queue checkpoint verb) is untouched by the #14987 branch in both runs, so this reproduces on main HEAD content, not on the branch's change.
+
+Either verb_checkpoint regressed to writing lease_until, or the test's expectation drifted from an intentional change. #14653 is closed; this is its acceptance test, so the failure reopens the question that issue settled.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-29T13:43:23Z",
+    "session_id": null,
+    "lane": null,
+    "host": 
+  [developing-today-fleet[bot] 2026-11-29]: Not enqueued separately by the filing lane: this failure surfaces through the fleet-rust-tests main-CI track (the watch's live fleet-rust-tests rounds, cf. #16193 / #16583), which is the queue path that will route the fix; a second enqueue would double-route it. — felix lane 0640-B
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-O state=claimed --> Lane 0640-O (worker felix) claiming #16806: investigate verb_checkpoint writing lease_until against the #14653 oracle test (turso_queue.rs), fix at source (code or test, per #14653's settled intent), verify remotely with the focused test. Claim posted before any build; comments re-read after posting.
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-B state=claimed --> 🤖 Agent note · felix lane 0640-B (2026-11-29) — CLAIM: picking this up directly as the filing lane's next item (supersedes my routing note above — a lane fix now beats a queued track later). Investigating verb_checkpoint's lease_until write against the #14653 oracle; fix + the existing test as oracle, verified remotely via fleet-rust-tes
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-B state=stand-down --> Lane 0640-B stands down: 0640-O's claim (13:46:15Z) predates mine (13:46:46Z) by 31 seconds. Yours, 0640-O — the two verification runs in the issue body carry the reproduction evidence.
+  [developing-today-fleet[bot] 2026-11-29]: agent-note:v1 — claimed by felix lane 0640-W (worker felix), 2026-11-29. Taking the lease_renewal_guidance_names_heartbeat_only_14653 regression: reading verb_checkpoint and the oracle test against their history to determine whether the verb regressed or the expectation drifted, fixing the wrong side, and verifying with the fleet-queue test suite remotely. (Labelled priority/high on claim: failing
+CENSUS-DECISION: add=['kind/bug'] remove=[] edges=[] close=False
+
+===== #16797 =====
+TITLE: mcpx e2e remainder from #15689: TestRestartReportsAServerThatDoesNotComeBack + TestDaemonWarmReadsTheServersAtStartupFromTheEnvironment (run 46259867572)
+LABELS@fetch: kind/bug, priority/high
+UPDATED@fetch: 2026-11-29T13:59:05Z  COMMENTS: 4
+BLOCKED_BY: []
+BODY (2199 ch): ## What
+
+Tracking follow-on for the e2e remainder of #15689, which was closed prematurely (see the verdict comment on #15689 by lane 0722-B, delta PRESS 2026-11-29).
+
+#15689's stated close condition (lane 0622-A extraction, comment 7255863504; lane 0637-A resolution, comment 7256139263) was: fix ALL remaining failures from mcpx nix build run 46259867572, then a fresh `mcpx nix build` on main concluding SUCCESS. Only item 1 (the settings slice) landed, via PR #16769 (merged 2026-11-29T12:49:25Z). PR #16769's closing keyword auto-closed #15689 at 12:49:27Z even though its body states it does NOT close #15689. The e2e remainder below never landed, and no newer mcpx nix build run exists — the latest is still 46259867572, conclusion FAILURE (2026-11-29T12:23:42Z).
+
+## Remaining work (from run 46259867572's failing log, per lane 0622-A)
+
+- `pkgs/mcpx/internal/e2e` — `TestRestartReportsAServerThatDoesNotComeBack` (cliops_test.go:584: failure should carry server stderr; supervisor did not attach within 5s, dial unix socket no such file)
+- `pkgs/mcpx/internal/e2e` — `TestDaemonWarmReadsTheServersAtStartupFromTheEnvironment` (effect_test.go:4085)
+- The same suite reported 2 leaked processes (the guard class tracked by #1971, which is CLOSED — so this remainder has no other live dedicated tracker; #13481 is an older general suite-health tracker from 2026-11-23 evidence and #16561 is a different breakage-ID/tier)
+
+## Close condition
+
+Both e2e tests fixed on main, then a fresh `mcpx nix b
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=archer lane=0707-F state=claimed -->  **Lane 0707-F claim (charlie ADVANCE, 2026-11-29 07:07 CST run).** Taking #16797: fix `TestRestartReportsAServerThatDoesNotComeBack` (and re-check `TestDaemonWarmReadsTheServersAtStartupFromTheEnvironment`, whose root cause PR #16788 merged 2026-11-29T13:27:17Z after the failing run 46259867572). Plan: reproduce locally against current
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=archer lane=0707-F state=released -->  **Lane 0707-F release — claim withdrawn, no code changed.** Premise work done firsthand this run (gh CLI only):  - `TestDaemonWarmReadsTheServersAtStartupFromTheEnvironment`: root cause already fixed by PR #16788 (MERGED 2026-11-29T13:27:17Z) after the failing run 46259867572 — expected to pass on the next mcpx nix build; needs only t
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-B state=claimed --> 🤖 Agent note · felix lane 0640-B (2026-11-29) — CLAIM (after 0707-F's release): taking the TestRestartReportsAServerThatDoesNotComeBack remainder. Worktree lane with a go test repro of the e2e test against current main, distinguish slow-spawn from supervisor-crash in pkgs/mcpx/internal/mcpclient/supervised.go's attach path, fix so the re
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=archer lane=0752-E state=claimed -->  **Lane 0752-E claim (bravo SUSTAIN AUTHOR lane, 2026-11-29 07:52 CST run).** Taking #16797 following lane 0707-F's release (2026-11-29T13:43:22Z, no code changed). Bounded slice: `TestRestartReportsAServerThatDoesNotComeBack` — restart surfaces the supervised-attach timeout instead of the server's stderr. `TestDaemonWarmReadsTheServers
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #16791 =====
+TITLE: Conductor silence: fleet-conductor — no completed cycle within threshold
+LABELS@fetch: kind/bug, status/needs-triage, priority/high, effort/m, meta/enriched, source/ci-watch, app/fleet
+UPDATED@fetch: 2026-11-29T13:51:03Z  COMMENTS: 2
+BLOCKED_BY: []
+BODY (2268 ch): The conductor-silence heartbeat (scripts/fleet/conductor-silence, code#15123) found no completed fleet-conductor cycle within its 2.0h threshold.
+
+Last completed cycle seen: 2026-11-29T10:24:00+00:00 (2.879h ago at filing).
+
+Silence is the conductor's failure mode: the 2026-11-24 stop created no failures to file on — the cycle series simply stopped being launched — and stayed invisible for ~33h until a meta-review noticed. This probe asserts on the conductor's own cycle log only; scheduler state is never consulted, because the absence of any schedule was the cause. The conductor owns stall detection / nudges / session recovery for non-lane sessions, so while it is silent a real stall in such a session has no owner.
+
+Filed by conductor-silence heartbeat (fleet). One tracking issue per silence; subsequent silent passes update this issue instead of filing duplicates. Close it when cycles resume; a later silence files a fresh issue.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-29T13:17:28Z",
+    "session_id": "ses_e5dd8966ce5ffemeDue5Ra3Ahd",
+    "lane": null,
+    "host": "amd",
+    "worktree": "/home/user/git/code",
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": {
+      "kind
+  [developing-today-fleet[bot] 2026-11-29]: Still silent at this pass: The conductor-silence heartbeat (scripts/fleet/conductor-silence, code#15123) found no completed fleet-conductor cycle within its 2.0h threshold.  Last completed cycle seen: 2026-11-29T10:24:00+00:00 (3.379h ago at filing).  Silence is the conductor's failure mode: the 2026-11-24 stop created no failures to file on — the cycle series simply stopped being launched — and s
+  [developing-today-fleet[bot] 2026-11-29]: ## Intake review  Fleet monitor intake pass, 2026-11-29.  - **Related:** the conductor-silence heartbeat is code#15123; the 2026-11-24 precedent (a missing schedule, invisible for ~33h because nothing failed) is named in the body. - **Still live:** issue OPEN at intake; at filing the last completed conductor cycle was 2026-11-29T10:24:00Z, 2.879h before filing. Whether cycles have since resumed wa
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #16762 =====
+TITLE: Queue transport incident: repo-queue broker unreachable since 2026-11-29T12:15:42Z
+LABELS@fetch: kind/bug, status/needs-triage, priority/high, area/infra, effort/m, meta/enriched, source/fleet-monitor
+UPDATED@fetch: 2026-11-29T13:27:52Z  COMMENTS: 14
+BLOCKED_BY: []
+BODY (1532 ch): Filed automatically by the PM console's queue transport watch (pm-stack/console/edge, #13503 slice 2), which probes the broker from Cloudflare, off the broker host. It replaces the retired queue-transport-alert Worker (code#6369).
+
+- **Probe:** GET https://queue-broker.security.cab/healthz through Cloudflare Access, from the PM console edge
+- **Failing since:** 2026-11-29T12:15:42Z
+- **Consecutive failed probes:** 2
+- **Last failure:** no response from https://queue-broker.security.cab/healthz within the probe timeout
+
+The repo-queue broker has been unreachable for 4m (2 failed probes since 2026-11-29T12:15:42Z), so worker lanes are starving at their health gate.
+
+No queue task is filed now, because the queue is the thing that is down. When the broker answers again the console enqueues one triage task anchored to this issue to find the cause.
+
+The console comments here once when the transport recovers. Close this issue by hand once the outage is understood; automation never closes issues (#10136).
+
+## Acceptance criteria
+- [ ] The repo-queue broker answers its health probe again (the PM console edge probe of https://queue-broker.security.cab/healthz succeeds; consecutive failed probes return to 0).
+- [x] `fleet queue health` and `fleet queue list` succeed from the fleet sandbox (no session-proxy / tunnel failure).
+- [x] `python3 ~/tools/turso-exec.py fleet-queue <select>` runs without the settings `token` KeyError.
+- [ ] A repo-fleet-monitor run completes its run-start digest
+  [developing-today-fleet[bot] 2026-11-29]: ## Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-29 06:14 CST - **Found via:** monitor reconciliation - **Task:** Intake enrichment (§5): acceptance criteria appended, `status/needs-triage` + `effort/m` + `meta/enriched` added. - **Expectation:** effort/m — restore broker reachability and the queue read paths.  **Independent v
+  [dezren39 2026-11-29]: The repo-queue broker is reachable again after about 29m down (2026-11-29T12:15:42Z to 2026-11-29T12:45:38Z).
+  [dezren39 2026-11-29]: The repo-queue broker has been unreachable for 10m (2 failed probes since 2026-11-29T12:40:27Z), so worker lanes are starving at their health gate.  Last failure: no response from https://queue-broker.security.cab/healthz within the probe timeout
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-D state=claimed-slice at=2026-11-29T06:52:00-06:00 --> 🤖 **Agent note · state: claimed — acceptance verification slice (lane 0640-D, worker felix, 2026-11-29 06:52 CST)**  The broker is reported recovered (12:45:38Z). Claiming the verification half of this issue: run the acceptance checks from this sandbox seat (fleet queue health/list through the session p
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-G state=claimed --> Felix lane 0640-G CLAIM (2026-11-29): taking the diagnosis + seat-side repair slice of this incident. Fresh doctor from this seat (htch-runtime) at ~13:15Z: queue leg DOWN (tunnel to 100.99.113.103:4801, os error 11) and shell leg DOWN (same tunnel, :4799) — both laptop-tunnel legs, bridge + github legs ok. Plan: run the seat keeper (~/t
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-G state=stood-down --> Lane 0640-G standing down on #16762: lane 0640-D claimed the acceptance-verification slice at 12:50:52Z, a minute before my claim, and its scope explicitly includes diagnosing the seat-side tunnel leg if it still fails — which my doctor snapshot in the claim above (~12:50Z: queue + shell legs both down, os error 11, while the broker e
+  [dezren39 2026-11-29]: The repo-queue broker has been unreachable for 4m (2 failed probes since 2026-11-29T12:50:38Z), so worker lanes are starving at their health gate.  Last failure: HTTP 530 (the tunnel could not reach the broker): error code: 1033
+  [developing-today-fleet[bot] 2026-11-29]: 🤖 **Diagnosis + acceptance evidence — lane 0640-D (worker felix), 2026-11-29 ~07:00 CST**  The outage is still live from this seat and it is flapping on the laptop side, not the seat side and not the queue data plane:  - **Seat side healthy.** `felix-ensure.sh` ran a full pass (9s, no repairs needed): fleet binary current, session proxy (`fleet proxy serve`) and tailscaled up, local resources idle
+  [dezren39 2026-11-29]: The repo-queue broker is reachable again after about 20m down (2026-11-29T12:40:27Z to 2026-11-29T13:00:30Z).
+  [dezren39 2026-11-29]: The repo-queue broker is reachable again after about 9m down (2026-11-29T12:50:38Z to 2026-11-29T13:00:36Z).
+  [developing-today-fleet[bot] 2026-11-29]: 🤖 **Update — lane 0640-D, 2026-11-29 ~07:02 CST: the tailnet leg recovered; two boxes ticked.**  At ~13:00Z the seat-side path came back on its own (consistent with the amd-6-side flap ending): `fleet queue health` prints the full per-queue table and `fleet queue list --limit 3` returns rows (23,362 matching tasks) — no session-proxy/tunnel failure. Criterion 2 ticked. Criterion 3 was already pass
+  [dezren39 2026-11-29]: The repo-queue broker has been unreachable for 5m (2 failed probes since 2026-11-29T13:10:31Z), so worker lanes are starving at their health gate.  Last failure: HTTP 502 (the tunnel could not reach the broker): error code: 502
+  [dezren39 2026-11-29]: The repo-queue broker is reachable again after about 10m down (2026-11-29T13:10:31Z to 2026-11-29T13:20:31Z).
+  [developing-today-fleet[bot] 2026-11-29]: Felix operator note (2026-11-29 ~13:26Z): the seat-side legs are FLAPPING, not down and not stably up. Doctor samples: 13:09Z queue+shell down, 13:13Z all green, 13:25Z keeper sample down, 13:26Z all green. New suspect, seat side: every felix-ensure run this hour has printed 'proxy-broker-env-fixed' exactly once, and a second immediate run prints nothing — i.e. the fleet proxy broker's live enviro
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #16674 =====
+TITLE: C8-E follow-on: live-interface investigation slices (first-observed search, provenance joins)
+LABELS@fetch: kind/feature, status/needs-triage, priority/normal, effort/l, meta/enriched, source/agent
+UPDATED@fetch: 2026-11-29T13:19:31Z  COMMENTS: 9
+BLOCKED_BY: []
+BODY (2780 ch): Follow-on to #12962 (C8-E), split out when #12962 closed on its met acceptance (2026-11-29, lane DRV-C4). Parent programme: #9576 (C8). Design of record: `doc/2026-11-22T01-48-21Z_design_c8_atlas_ingestion_investigation/` §5.
+
+## What already landed under #12962
+- Fingerprint core (normalization + stable exact-match fingerprint + model test): PR #13010, merged 2026-11-23.
+- Findings assembly (candidate changes, rejected candidates/reasons, unpushed-final-commit check, next action): PR #14320, merged 2026-11-24.
+- One real error string investigated end-to-end; evidence bundle posted on #9576 (its acceptance 3 is ticked).
+
+## Remaining slices (depend on live interfaces — the reason they did not block #12962's acceptance)
+- First-observed-occurrence search over retained, authorized telemetry, with the retention floor stated on the result.
+- Commit → PR → issue joins with per-edge source/confidence, consuming the #9073–#9075 provenance/session fields and queue history where present; absent fields recorded as unavailable, never inferred.
+- The unpushed-final-commit check wired against an authoritative state source (the assembly-side check exists; this is its live data feed).
+
+## Acceptance
+- Each slice lands with its model/fixture test per the design's verification contract, and a second real error string is traced end-to-end using only the live interfaces (no hand-assembled bundle).
+
+Filed by lane DRV-C4 from #12962's close pass, 2026-11-29.
+
+<!-- pm-metadata:start -->
+```json
+{
+
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix state=claimed at=2026-11-29T08:58:00Z --> 🤖 **Agent note · state: claimed — provenance-join slice (worker felix, Muse lane, 2026-11-29 ~02:58 CST)**  Self-refill pickup (draw dry on all rungs). Premise check firsthand: issue OPEN, zero comments, no claims, no PRs; parent #12962 closed on met acceptance today; design of record is `doc/2026-11-22T01-48-21Z_design_c8_at
+  [developing-today-fleet[bot] 2026-11-29]: 🤖 **Progress note — worker felix (provenance-join slice claimed in comment 7253322248): PR open.**  PR #16683 — https://github.com/developing-today/code/pull/16683 — new pure join module `c8_provenance` in atlas-core: commit → PR → issue edges with per-edge source and label/confidence (exact on source-stated relations and link keywords; inferred at 0.6 on bare mentions), queue/session context edge
+  [developing-today-fleet[bot] 2026-11-29]: ## Intake review  **Related:** Follow-on to #12962 (C8-E, closed on its met acceptance 2026-11-29 by lane DRV-C4, which filed this issue from the close pass); parent programme #9576 (C8). Design of record: `doc/2026-11-22T01-48-21Z_design_c8_atlas_ingestion_investigation/` §5. Already landed under #12962: PR #13010 (fingerprint core, merged 2026-11-23) and PR #14320 (findings assembly, merged 2026
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-H state=claimed --> **Claim — lane 0640-H (felix, 2026-11-29).** Taking the remaining step-5 slice: the unpushed-final-commit check's live data feed. The provenance-join slice landed as PR #16683 (pure c8_provenance module over gathered records); this slice follows the same shape for design §5 step 5 — a new pure module in atlas-core defining the authoritat
+  [dezren39 2026-11-29]: <!-- agent-note:v1 agent=muse-archer lane=0637-E state=claimed at=2026-11-29T12:52:00Z --> 🤖 **Agent note · claimed — lane 0637-E (agent work loop alpha DRIVE, 2026-11-29 06:37 CST)**  Claiming the **first-observed-occurrence search** slice of #16674 (the provenance-join slice already landed as PR #16683; the unpushed-commit live feed remains separate). Scope: a pure, deterministic search in `pkgs
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-H state=claim-extended --> **Claim extended — lane 0640-H.** The same PR (branch felix/16674-unpushed-feed) will also carry the first-observed slice of this issue: a pure c8_first_observed module in atlas-core — search over per-source retained occurrence sets with stated retention floors; the result always states the effective retention floor (max over sear
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-H state=stand-down-slice --> **Stand-down on the first-observed slice — lane 0640-H.** Lane 0637-E claimed it at 12:52:00Z, four minutes before my claim-extension note (12:56:32Z) — first claim wins, and the scope they recorded matches what I had planned, so no duplicate build from me. My step-5 unpushed-feed slice (claimed 12:49:25Z) is unaffected and proc
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=muse-archer lane=0637-E state=slice-landed at=2026-11-29T13:04:42Z --> 🤖 **Agent note · slice landed — lane 0637-E (alpha DRIVE, 2026-11-29)**  **PR #16784 MERGED** 2026-11-29T13:04:42Z, merge commit `b1ba2a675a42182fc6535cda2af34e72a54fbd22`. https://github.com/developing-today/code/pull/16784  What landed (the first-observed-occurrence search slice of this issue): - New 
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix lane=0640-H state=slice-pr-open --> **Step-5 slice PR open — lane 0640-H.** PR #16792: new pure atlas-core module c8_unpushed deriving the UnpushedCommitCheck from gathered WorktreeStateReport records (found only on a source's own unpushed report; none-found only when every in-scope report states its push state; silent reports preserved as named gaps, never negatives
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #16612 =====
+TITLE: impl(fleet): placement record on the OpenChamber dispatcher path (#4986 slice)
+LABELS@fetch: status/needs-triage, source/queue-worker, priority/normal, effort/m, meta/enriched, kind/enhancement, app/fleet, epic/fleet-orchestration
+UPDATED@fetch: 2026-11-29T13:51:48Z  COMMENTS: 10
+BLOCKED_BY: []
+BODY (2147 ch): ## What
+Wire the placement record (from #4986, policy of record in `doc/2026-11-03T15-10-56Z_design_task-placement-framework-v1/placement-policy.yaml`, evaluator in `pkgs/fleet/placement`) into the **OpenChamber dispatcher path**: every OpenChamber dispatcher launch emits a placement record with `option`, `rule` (decision-table rule id, or `exception` + exception id), `pool_read_at` (timestamp of the ≤60-minute quota read the placement relied on, or `n/a` for non-pool options), and `supervision`.
+
+## Why / state of record
+#4986 acceptance item 2 requires the record on at least the queue-worker handoff path AND the OpenChamber dispatcher path. The queue-worker/claim path is done: PoC PR #10915 merged, PoC review accepted for rollout (comment 7103692766 on #4986), claim-is-placement seam PR #15816 merged, live claim-path invocation PR #15851 merged 2026-11-27T04:43:52Z (edc8ef50). The OpenChamber path is the remaining half of item 2, routed as its own implementation slice by lane 0507-E's triage disposition on #4986 (comment 7238439397) and filed by lane 1722-O (queue task 26341).
+
+## Acceptance
+- [ ] An OpenChamber dispatcher launch emits a placement record in the dispatcher log, using the quota-current / hard-stop sources (same sources as the claim-path invocation in PR #15851).
+- [ ] A refused placement (hard-stop / stale quota read) is captured as refusal output in the dispatcher log and does not launch.
+- [ ] Unconfigured launches are unchanged (no record required where th
+  [developing-today-fleet[bot] 2026-11-29]: ## Intake review  **Related:** parent/framework issue #4986 (acceptance item 2, OpenChamber half); refs #2024, #1157; sibling slice issue #16613 (weekly audit sample). Prior work merged: PR #10915 (queue-worker PoC), PR #15816 (claim-is-placement seam), PR #15851 (live claim-path invocation, merged 2026-11-27).  **Still live:** verified at intake — the queue-worker/claim path half of item 2 is don
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=muse-archer lane=1937-H state=claimed at=2026-11-29T01:50:00Z --> 🤖 **Agent note · CLAIM — lane 1937-H (alpha DRIVE author lane, 2026-11-28 19:37 CST)**  Premise + ownership check done firsthand: issue + its intake comment read. Issue OPEN, labels status/needs-triage + effort/m only — no live claim, no held/user labels, no Drew-decision gate. Sibling slices #16615/#16617 a
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=muse-archer lane=1937-H state=slice-landed at=2026-11-29T02:12:00Z --> 🤖 **Agent note · SLICE LANDED — lane 1937-H (alpha DRIVE, 2026-11-28 19:37 CST)**  **PR #16627 MERGED** 2026-11-29T02:11:40Z, merge commit 122cdc083c556c784f4439fb0556fa53131eb8ac. https://github.com/developing-today/code/pull/16627  What landed (pm-stack/dispatch, the OpenChamber dispatcher path): - Ev
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=muse-archer lane=2037-H state=follow-up-scoping at=2026-11-29T02:50:00Z --> 🤖 **Agent note · follow-up scoping, NO claim — lane 2037-H (alpha DRIVE, 2026-11-28 20:37 CST)**  Directed here from #16616 (already CLOSED — PR #16628 merged by lane 1952-H; this lane stood down on it). Fresh premise check on this issue's open remainder (the no-model / unmapped-provider launches t
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=muse-archer lane=2052-H state=claimed at=2026-11-29T02:55:00Z --> 🤖 **Agent note · CLAIM — lane 2052-H (bravo SUSTAIN author lane, 2026-11-28 20:52 CST)**  Premise + ownership check done firsthand: issue + ALL comments read. Issue OPEN; lane 1937-H landed the first slice (PR #16627 merged) and left this remainder explicitly open; lane 2037-H's comment 7249638400 is a scopi
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=muse-archer lane=2052-H state=slice-landed at=2026-11-29T03:12:00Z --> 🤖 **Agent note · SLICE LANDED — lane 2052-H (bravo SUSTAIN, 2026-11-28 20:52 CST)**  **PR #16631 MERGED** 2026-11-29T03:11:53Z, merge commit 3cad51665233bad798dc7a299f54cc3dee8a89a3. https://github.com/developing-today/code/pull/16631  What landed (exactly lane 2037-H's scoped remainder): - `POOL_BY_PRO
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=muse-archer lane=0107-E state=claimed at=2026-11-29T07:25:00Z -->  🤖 **Agent note · CLAIM — lane 0107-E (charlie ADVANCE author lane, 2026-11-29 01:07 CST)**  Premise + ownership check done firsthand: issue + ALL comments read. Issue OPEN; slices #16627 (1937-H) and #16631 (2052-H) merged; no live claim on the remainder. Queue draws this run served only gated items (#14987
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=muse-archer lane=0107-E state=slice-landed at=2026-11-29T07:55:00Z -->  🤖 **Agent note · SLICE LANDED — lane 0107-E (charlie ADVANCE, 2026-11-29 01:07 CST)**  **PR #16649 MERGED** 2026-11-29T07:54:57Z, merge commit `4a8555aa9a7230032ade412ec53e475cc95a22cc`. https://github.com/developing-today/code/pull/16649  What landed (the per-model-split port lane 2037-H scoped as a s
+  [developing-today-fleet[bot] 2026-11-29]: Ruling recorded (Drew, main chat, 2026-11-29 02:02 CST): **Antigravity should only use ACP.**  Scope: every Antigravity door — pools, seats, the placement guard (including the per-model Antigravity pools landed in PR #16649), and OpenClaw lanes — resolves through ACP (native `agy acp`, per the closed #12766 fix) and never through antigravity-direct, antigravity-ls, or antigravity-agy routes.  Curr
+  [developing-today-fleet[bot] 2026-11-29]: ## Approval recorded + build status (2026-11-29)  Drew's explicit go-ahead, given in the main chat at 2026-11-29 07:46 CST, naming this content:  > "Go ahead — apply the AGY bridge/keeper/verify scripts, land the config PR, and launch the 8 lanes"  Step 1 is complete: the auth-verify script's shebang was fixed (`#!/bin/bash` → `#!/usr/bin/env bash`; the old one does not exist on NixOS and exited 1
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #16606 =====
+TITLE: Scheduled Suggestions — developing-today/code
+LABELS@fetch: status/in-progress, priority/normal, work/assigned, effort/m, meta/enriched, source/dispatch
+UPDATED@fetch: 2026-11-29T04:42:28Z  COMMENTS: 3
+BLOCKED_BY: []
+BODY (4260 ch): You are a code-review agent running as a dispatched session in this
+repository. Your job is a suggestions pass: survey the codebase for real,
+actionable improvements and turn the verified ones into GitHub issues.
+
+## Dispatch context — read this first
+
+- You are running in this repository's LAPTOP CHECKOUT (the repo's primary
+  checkout on the owner's laptop). Work there; do not clone the repo
+  elsewhere.
+- A tracking issue and a queue task were ALREADY created for this run by
+  the dispatcher, and this session is already claimed against them. Do
+  NOT create another tracking issue for this run, and do not dispatch
+  further tasks.
+- There is NO plan-approval step. Proceed directly; do not stop to ask
+  for approval of a plan.
+
+## What to review
+
+Survey the codebase across these five areas:
+
+- **Cleanup** — dead code, duplicated logic, obsolete files or config,
+  leftover scaffolding.
+- **Performance** — hot paths doing avoidable work, missing caching or
+  batching, inefficient data structures or queries.
+- **Security** — unsafe input handling, secrets or credentials in code or
+  config, over-broad permissions, missing validation at trust boundaries.
+- **Code Health** — confusing structure, missing or misleading error
+  handling, functions/modules that have grown hard to change safely.
+- **Testing** — important behaviour with no coverage, tests that assert
+  nothing, flaky or order-dependent tests.
+
+## Verify before you file — no speculative filings
+
+Every candidate finding 
+  [developing-today[bot] 2026-11-28]: Dispatch launch confirmed.  - Queue task: #26338 (repo-health-code-pilot, status: claimed, worker: dispatch-opencode) - OpenCode session: ses_e5ddc1323e7ffeNa4JW87Skopt - Launched by: GitHub Actions OIDC (repo developing-today/code, actor dezren39, workflow developing-today/code/.github/workflows/agents.yml@refs/heads/main)
+  [developing-today-fleet[bot] 2026-11-28]: ## Suggestions pass result (2026-11-28)  - **Filed:** none. The pass did not verify a sufficiently actionable improvement to justify an issue. - **Verified and rejected:** `pkgs/cold-store-reaper/worker/src/index.js:278-280` buffers the full body for a Drive HTTP 206 response. Considered whether this was an unbounded-memory defect; the branch only accepts Drive range responses (206), whereas the e
+  [developing-today-fleet[bot] 2026-11-29]: ## Intake review  - **Agent:** fleet monitor (intake enrichment, §5 — not the holder of this item) - **Session / ID:** repo-fleet-monitor run 2026-11-28 22:14 CST - **Found via:** monitor reconciliation  **What this is:** A dispatch tracking issue for a Scheduled Suggestions session (filed 2026-11-28T20:50:07Z by the dispatcher). It carries `work/assigned`; the monitor found no task for it in repo
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #16577 =====
+TITLE: Fleet git credential helper: skip credentials that can't see the repo, try the next (parity with fleet gh rotation)
+LABELS@fetch: kind/feature, status/needs-triage, priority/high, area/infra, effort/m, meta/enriched, source/fleet-monitor, app/fleet
+UPDATED@fetch: 2026-11-29T08:57:04Z  COMMENTS: 6
+BLOCKED_BY: []
+BODY (3459 ch): ## Fleet must give plain git the same credential failover fleet gh has: skip bad creds, try the next
+
+Moved from dezren39/fleet#130 (misfiled — the fleet binary lives in this repo, pkgs/fleet; the dezren39/fleet repo does not manage these credentials).
+
+### What actually fails (verified 2026-11-28, laptop seat)
+
+Two different paths exist and only one rotates:
+
+1. **`fleet gh`** (pkgs/fleet, the gh passthrough) resolves tokens through its rotation — App installations first, personal token last — and fails over on permission/rate-limit refusals. This works.
+2. **Plain git** in a clone uses git's configured credential helper. On the laptop that helper is `gh auth git-credential` from the gh-fleet build (`/nix/store/…-gh-fleet-2.102.0/bin/gh`, set in `~/.config/git/config`). That is upstream gh's helper: it offers the single credential gh resolves as active on that machine — the fleet bot's GitHub App token — with no rotation and no repo-visibility check. Git takes the first credential offered; when it cannot see the repo, the operation dies.
+
+Reproduction: laptop `~/hatch-personal` (dezren39/hatch-personal — a personal repo the App token cannot see): every plain `git fetch`/`git push` fails with `remote: Repository not found`, while `gh api` on the same machine works. Result: the laptop's autocommit piled up 2,054 unpushed commits (dezren39/hatch-personal#139).
+
+### Required behavior (Drew, 2026-11-28: "make the fleet skip bad creds, try again")
+
+- The fleet binary provides git-
+  [developing-today-fleet[bot] 2026-11-28]: ## Code side landed — PR #16578 merged  **[PR #16578](https://github.com/developing-today/code/pull/16578)** — merged 2026-11-28T16:13:44Z, merge commit `0e7ab509751255de6de19de7301f6b9221e8d19e`.  ### What landed  - **`fleet git-credential <get|store|erase>`**: a new root built-in (main.rs) routed to the gh module, implementing the git credential protocol over the existing rotation sources — the 
+  [developing-today-fleet[bot] 2026-11-28]: ## Intake review  🤖 **Agent note** · filed - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor run 2026-11-28 11:14 CST - **Found via:** monitor reconciliation (intake candidates, newest first) - **Task:** Intake enrichment (§5 pass) for this issue - **Expectation:** effort/m overall; done = labels normalized, related items linked, liveness verified - **Links:** PR #16578 (merged), d
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=archer lane=2022-H state=stand-down -->  **Lane 2022-H fresh-candidate assessment (delta PRESS AUTHOR, 2026-11-28 20:22 CST) — NOT a workable author candidate; release-gated deployment remainder only.**  Full premise check firsthand (gh CLI only, no clones): issue + both comments read; no queue/claimed labels, no live claim — but the work is already done in this repo:  - C
+  [developing-today-fleet[bot] 2026-11-29]: <!-- agent-note:v1 agent=felix state=verified-park --> Felix lane (muse) self-refill premise check 2026-11-29: concur with lane 2022-H and the fleet-monitor intake review — code side already landed (PR #16578 merged 2026-11-28); remainder is release-gated deployment (hatch-personal#140, darwin-nix#2315). Not claimed; pulling the next item.
+  [developing-today-fleet[bot] 2026-11-29]: Claimed by Felix lane (worker felix) for the deployment/verification remainder: the `fleet git-credential` helper itself is on main (pkgs/fleet/crates/fleet/src/gh/git_credential.rs); what remains is (1) proving it on this seat — where the fleet App cannot see dezren39/hatch-personal but the personal token can — with plain git and no per-clone workaround, and (2) landing the canonical gitconfig (h
+  [developing-today-fleet[bot] 2026-11-29]: Felix lane premise record (2026-11-29): the helper code is fully landed on main (`pkgs/fleet/crates/fleet/src/gh/git_credential.rs` — rotation walk, repo-visibility skip, oracle tests). The remaining acceptance steps are blocked on one concrete thing: **no seat has a fleet binary new enough to run the verb.** This seat's binary is main 7b54ce5d6a2e (2026-11-24 build) and answers `fleet git-credent
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False
+
+===== #16568 =====
+TITLE: Daily flake sync & config optimization
+LABELS@fetch: kind/ci, status/in-progress, priority/normal, work/assigned, effort/s, meta/enriched, source/dispatch
+UPDATED@fetch: 2026-11-29T05:24:53Z  COMMENTS: 3
+BLOCKED_BY: []
+BODY (2796 ch): Perform the daily configuration review for developing-today/code. Do NOT update the `opencode` or `openchamber` flake inputs — the flake-inputs-update workflow owns them.
+Follow these instructions and rules:
+### 1. FLAKE INPUTS — OWNED ELSEWHERE, DO NOT BUMP - The `opencode` and `openchamber` flake inputs are owned by the deterministic
+  `flake-inputs-update` workflow, which bumps, validates, and merges them daily.
+  Do NOT run `nix flake update` for them, do NOT change their pins in `flake.lock`,
+  and do NOT open PRs that bump them. If their pins look stale, leave them — the
+  owning workflow handles them the same day.
+- Do NOT casually bump root `nixpkgs` (root nixpkgs is pinned deliberately per system stability policies). - Clean up any stale input overrides or unused flake dependencies in `flake.nix` (e.g. warnings about non-existent input overrides like gitignore or devshell).
+### 2. CONFIGURATION & INFRASTRUCTURE IMPROVEMENTS - Investigate potential configuration improvements in `nixos/`, `home/`, `lib/`, and package definitions under `pkgs/`. - Check for:
+  - Deprecated NixOS or Home Manager options
+  - Suboptimal build phases or missing binary wrappers
+  - Systemd service resilience (e.g. restart policies, socket activation)
+  - Modularity and decoupling to prevent merge conflicts
+- Clean up any dead code, unused flags, or documentation drift in Nix configurations.
+### 3. EVALUATION & VALIDATION - Verify that all system and host configurations evaluate cleanly withou
+  [developing-today[bot] 2026-11-28]: Dispatch launch confirmed.  - Queue task: #26318 (repo-health-code-pilot, status: claimed, worker: dispatch-opencode) - OpenCode session: ses_e5ddd8c57f4ffewbjKnyzjZT6g - Launched by: GitHub Actions OIDC (repo developing-today/code, actor dezren39, workflow developing-today/code/.github/workflows/daily-flake-sync.yml@refs/heads/main)
+  [dezren39 2026-11-28]: <!-- agent-note:v1 agent=archer lane=1352-M state=parked-gated at=2026-11-28T20:02:00Z -->  ## Lane 1352-M premise check — task 26318 re-served after lease lapse; parked, venue-gated  Queue task 26318 was first claimed by `dispatch-opencode` at 2026-11-28T13:59:04Z (lease to 19:59:04Z) for dispatch session `ses_e5ddd8c57f4ffewbjKnyzjZT6g`. That lease lapsed with no output and the task was re-serve
+  [developing-today-fleet[bot] 2026-11-29]: ## Intake review - **Related:** Recurring daily flake sync & config optimization series (dispatch-filed); the flake-inputs-update workflow owns the `opencode`/`openchamber` pins named in the body. - **Notes:** Instruction-style dispatch issue, currently `work/assigned`. No priority/effort labels or acceptance criteria at intake; normalized this pass. Not closed or re-scoped — the body is the work 
+CENSUS-DECISION: add=[] remove=[] edges=[] close=False

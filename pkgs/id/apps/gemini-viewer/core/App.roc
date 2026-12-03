@@ -1,0 +1,1467 @@
+import lib.Ui
+import lib.Line
+import lib.RocJson
+
+## Gemini Protocol Viewer with Gemtext Parser, TLS SHA-256 TOFU Pinning & Full Status Handling.
+##
+## - Parses full Gemtext: `#`/`##`/`###` headings, `=> url [label]` links, `* ` list items,
+##   `> ` block quotes, ```` ``` ```` preformatted toggle blocks, and text paragraphs.
+## - Maintains a TLS TOFU SHA-256 certificate trust store (`host:port -> sha256`):
+##   `first_use`, `matched`, and loud halt on `tofu_mismatch` (`halted: true`).
+## - Handles all Gemini status families:
+##   10 (input), 11 (sensitive input — masked with `*`, zero cleartext echo),
+##   20 (success + Gemtext), 30/31 (redirect with strict loop cap of 5 -> `too_many_redirects`),
+##   40..49 (temporary failure, empty body), 50..59 (permanent failure, empty body),
+##   60..69 (client cert required, empty body).
+
+GemBlock : {
+    kind : Str,
+    level : U64,
+    text : Str,
+    url : Str,
+    alt : Str,
+}
+
+GemLink : {
+    index : U64,
+    url : Str,
+    label : Str,
+}
+
+TofuPin : {
+    host_port : Str,
+    fingerprint : Str,
+}
+
+Model : {
+    current_url : Str,
+    status_code : U64,
+    status_category : Str,
+    status_meta : Str,
+    raw_body : Str,
+    has_empty_body : Bool,
+    blocks : List(GemBlock),
+    links : List(GemLink),
+    tofu_pins : List(TofuPin),
+    tofu_status : Str,
+    halted : Bool,
+    last_error : Str,
+    redirect_hops : U64,
+    input_masked : Bool,
+    display_echo : Str,
+    history : List(Str),
+    steps : U64,
+    last_msg : Str,
+}
+
+App := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+
+    stdio_program : {
+        init : U64 -> Model,
+        update : Model, Str -> Model,
+        view : Model -> Str,
+    }
+    stdio_program = {
+        init: init,
+        update: |m, line| update(m, 1, line),
+        view: stdio_view,
+    }
+}
+
+max_redirects : U64
+max_redirects = 5
+
+default_capsule_url : Str
+default_capsule_url = "gemini://capsule.local:1965/"
+
+default_capsule_fp : Str
+default_capsule_fp = "sha256:capsule-local-v1"
+
+sample_root_gemtext : Str
+sample_root_gemtext = Str.join_with(
+    [
+        "# ID Gemini Capsule",
+        "Welcome to the multi-platform Gemini viewer.",
+        "## Protocol Features",
+        "### Security & Syntax",
+        "* Full Gemtext block parsing",
+        "* TLS SHA-256 TOFU pinning",
+        "> Privacy-preserving capsule browsing with zero ANSI escapes.",
+        "```roc",
+        "status = 20 # text/gemini",
+        "```",
+        "=> gemini://capsule.local:1965/about About this Capsule",
+        "=> gemini://capsule.local:1965/redirect Redirect Demo",
+        "=> gemini://capsule.local:1965/input Search Prompt (Status 10)",
+        "=> gemini://capsule.local:1965/secret Passphrase Prompt (Status 11)",
+        "=> gemini://capsule.local:1965/missing Missing Page (Status 51)",
+    ],
+    "\n",
+)
+
+sample_about_gemtext : Str
+sample_about_gemtext = Str.join_with(
+    [
+        "# About ID Gemini Capsule",
+        "Pure Roc Gemtext state machine with strict TOFU verification.",
+        "=> gemini://capsule.local:1965/ Back to Home",
+    ],
+    "\n",
+)
+
+sample_redirect_target_gemtext : Str
+sample_redirect_target_gemtext = Str.join_with(
+    [
+        "# Redirect Destination",
+        "You arrived via a 30 Temporary Redirect (1 hop).",
+        "=> gemini://capsule.local:1965/ Back to Home",
+    ],
+    "\n",
+)
+
+init : U64 -> Model
+init = |_seed| {
+    parsed = parse_gemtext(sample_root_gemtext)
+    {
+        current_url: default_capsule_url,
+        status_code: 20,
+        status_category: "success",
+        status_meta: "text/gemini",
+        raw_body: sample_root_gemtext,
+        has_empty_body: Bool.False,
+        blocks: parsed.blocks,
+        links: parsed.links,
+        tofu_pins: [{ host_port: "capsule.local:1965", fingerprint: default_capsule_fp }],
+        tofu_status: "first_use",
+        halted: Bool.False,
+        last_error: "",
+        redirect_hops: 0,
+        input_masked: Bool.False,
+        display_echo: "",
+        history: [],
+        steps: 0,
+        last_msg: "READY 20 text/gemini url=${default_capsule_url}",
+    }
+}
+
+wants : Model -> Str
+wants = |_model| "{}"
+
+update : Model, U64, Str -> Model
+update = |model, _pid, raw_ev| {
+    split = split_command_and_rest(raw_ev)
+    if split.cmd == "" {
+        model
+    } else {
+        match split.cmd {
+            "open" => cmd_open(model, split.rest)
+            "pin" => cmd_pin(model, split.rest)
+            "verify_tofu" => cmd_verify_tofu(model, split.rest)
+            "redirect" => cmd_redirect(model, split.rest)
+            "status" => cmd_status(model, split.rest)
+            "input" => cmd_input(model, split.rest)
+            "parse" => cmd_parse(model, split.rest)
+            "follow" => cmd_follow(model, split.rest)
+            "back" => cmd_back(model)
+            "quit" => with_msg(model, "BYE")
+            _ => with_msg(model, "OK ev=${Line.format_line(split.cmd)}")
+        }
+    }
+}
+
+# --- TOFU Certificate Trust Store ---
+
+check_tofu : List(TofuPin), Str, Str -> { status : Str, pins : List(TofuPin), expected : Str }
+check_tofu = |pins, host_port, fp| {
+    existing = find_tofu_pin(pins, host_port)
+    if existing == "" {
+        {
+            status: "first_use",
+            pins: List.append(pins, { host_port: host_port, fingerprint: fp }),
+            expected: fp,
+        }
+    } else if existing == fp {
+        {
+            status: "matched",
+            pins: pins,
+            expected: existing,
+        }
+    } else {
+        # Mismatch: NEVER overwrite existing pin!
+        {
+            status: "tofu_mismatch",
+            pins: pins,
+            expected: existing,
+        }
+    }
+}
+
+find_tofu_pin : List(TofuPin), Str -> Str
+find_tofu_pin = |pins, host_port| {
+    List.fold(pins, "", |found, p| if found != "" { found } else if p.host_port == host_port { p.fingerprint } else { "" })
+}
+
+upsert_tofu_pin : List(TofuPin), Str, Str -> List(TofuPin)
+upsert_tofu_pin = |pins, host_port, fp| {
+    if List.any(pins, |p| p.host_port == host_port) {
+        List.map(pins, |p| if p.host_port == host_port { { host_port: host_port, fingerprint: fp } } else { p })
+    } else {
+        List.append(pins, { host_port: host_port, fingerprint: fp })
+    }
+}
+
+cmd_pin : Model, Str -> Model
+cmd_pin = |model, rest| {
+    tokens = split_spaces(Str.to_utf8(Line.sanitize(rest)))
+    hp = bytes_to_str(List.get(tokens, 0) ?? [])
+    fp = bytes_to_str(List.get(tokens, 1) ?? [])
+    if hp == "" or fp == "" {
+        with_msg(model, "ERR pin requires <host:port> <fp>")
+    } else {
+        next_pins = upsert_tofu_pin(model.tofu_pins, hp, fp)
+        {
+            current_url: model.current_url,
+            status_code: model.status_code,
+            status_category: model.status_category,
+            status_meta: model.status_meta,
+            raw_body: model.raw_body,
+            has_empty_body: model.has_empty_body,
+            blocks: model.blocks,
+            links: model.links,
+            tofu_pins: next_pins,
+            tofu_status: "pinned",
+            halted: Bool.False,
+            last_error: "",
+            redirect_hops: model.redirect_hops,
+            input_masked: model.input_masked,
+            display_echo: model.display_echo,
+            history: model.history,
+            steps: model.steps + 1,
+            last_msg: "TOFU_PINNED host=${hp} fp=${fp}",
+        }
+    }
+}
+
+cmd_verify_tofu : Model, Str -> Model
+cmd_verify_tofu = |model, rest| {
+    tokens = split_spaces(Str.to_utf8(Line.sanitize(rest)))
+    hp = bytes_to_str(List.get(tokens, 0) ?? [])
+    fp = bytes_to_str(List.get(tokens, 1) ?? [])
+    if hp == "" or fp == "" {
+        with_msg(model, "ERR verify_tofu requires <host:port> <fp>")
+    } else {
+        res = check_tofu(model.tofu_pins, hp, fp)
+        if res.status == "tofu_mismatch" {
+            {
+                current_url: model.current_url,
+                status_code: model.status_code,
+                status_category: model.status_category,
+                status_meta: model.status_meta,
+                raw_body: "",
+                has_empty_body: Bool.True,
+                blocks: [],
+                links: [],
+                tofu_pins: res.pins,
+                tofu_status: "tofu_mismatch",
+                halted: Bool.True,
+                last_error: "tofu_mismatch",
+                redirect_hops: model.redirect_hops,
+                input_masked: model.input_masked,
+                display_echo: model.display_echo,
+                history: model.history,
+                steps: model.steps + 1,
+                last_msg: "HALT: tofu_mismatch host=${hp} expected=${res.expected} actual=${fp}",
+            }
+        } else {
+            {
+                current_url: model.current_url,
+                status_code: model.status_code,
+                status_category: model.status_category,
+                status_meta: model.status_meta,
+                raw_body: model.raw_body,
+                has_empty_body: model.has_empty_body,
+                blocks: model.blocks,
+                links: model.links,
+                tofu_pins: res.pins,
+                tofu_status: res.status,
+                halted: Bool.False,
+                last_error: "",
+                redirect_hops: model.redirect_hops,
+                input_masked: model.input_masked,
+                display_echo: model.display_echo,
+                history: model.history,
+                steps: model.steps + 1,
+                last_msg: "TOFU ${res.status} host=${hp} fp=${fp}",
+            }
+        }
+    }
+}
+
+# --- Open, Redirect, Status, Input, Parse, Follow, Back ---
+
+cmd_open : Model, Str -> Model
+cmd_open = |model, rest| {
+    tokens = split_spaces(Str.to_utf8(Line.sanitize(rest)))
+    raw_url = bytes_to_str(List.get(tokens, 0) ?? [])
+    opt_fp = bytes_to_str(List.get(tokens, 1) ?? [])
+    url = if raw_url == "" { default_capsule_url } else { normalize_gemini_url(raw_url) }
+    hp = extract_host_port(url)
+    eff_fp = if opt_fp != "" {
+        opt_fp
+    } else if hp == "capsule.local:1965" {
+        default_capsule_fp
+    } else {
+        "sha256:auto-${hp}"
+    }
+    tofu = check_tofu(model.tofu_pins, hp, eff_fp)
+    if tofu.status == "tofu_mismatch" {
+        {
+            current_url: url,
+            status_code: 0,
+            status_category: "halted",
+            status_meta: "tofu_mismatch",
+            raw_body: "",
+            has_empty_body: Bool.True,
+            blocks: [],
+            links: [],
+            tofu_pins: tofu.pins,
+            tofu_status: "tofu_mismatch",
+            halted: Bool.True,
+            last_error: "tofu_mismatch",
+            redirect_hops: 0,
+            input_masked: Bool.False,
+            display_echo: "",
+            history: model.history,
+            steps: model.steps + 1,
+            last_msg: "HALT: tofu_mismatch host=${hp} expected=${tofu.expected} actual=${eff_fp}",
+        }
+    } else {
+        open_trusted_url(model, url, tofu.pins, tofu.status, Bool.True)
+    }
+}
+
+open_trusted_url : Model, Str, List(TofuPin), Str, Bool -> Model
+open_trusted_url = |model, url, pins, tofu_st, push_hist| {
+    next_hist = if push_hist and model.current_url != "" and model.current_url != url {
+        List.append(model.history, model.current_url)
+    } else {
+        model.history
+    }
+    path = extract_url_path(url)
+    if path == "/loop" {
+        # Simulated redirect loop exceeding max_redirects (5)
+        {
+            current_url: url,
+            status_code: 30,
+            status_category: "redirect",
+            status_meta: url,
+            raw_body: "",
+            has_empty_body: Bool.True,
+            blocks: [],
+            links: [],
+            tofu_pins: pins,
+            tofu_status: tofu_st,
+            halted: Bool.True,
+            last_error: "too_many_redirects",
+            redirect_hops: max_redirects + 1,
+            input_masked: Bool.False,
+            display_echo: "",
+            history: next_hist,
+            steps: model.steps + 1,
+            last_msg: "ABORT: too_many_redirects (limit=5)",
+        }
+    } else if path == "/redirect" {
+        target = "gemini://${extract_host_port(url)}/target"
+        parsed = parse_gemtext(sample_redirect_target_gemtext)
+        {
+            current_url: target,
+            status_code: 20,
+            status_category: "success",
+            status_meta: "text/gemini",
+            raw_body: sample_redirect_target_gemtext,
+            has_empty_body: Bool.False,
+            blocks: parsed.blocks,
+            links: parsed.links,
+            tofu_pins: pins,
+            tofu_status: tofu_st,
+            halted: Bool.False,
+            last_error: "",
+            redirect_hops: 1,
+            input_masked: Bool.False,
+            display_echo: "",
+            history: next_hist,
+            steps: model.steps + 1,
+            last_msg: "OPENED 20 (via 30 hops=1) url=${target}",
+        }
+    } else if path == "/input" {
+        apply_status_transition(model, url, 10, "Enter search query", "", pins, tofu_st, next_hist, 0)
+    } else if path == "/secret" {
+        apply_status_transition(model, url, 11, "Enter passphrase", "", pins, tofu_st, next_hist, 0)
+    } else if path == "/temp-fail" {
+        apply_status_transition(model, url, 40, "Temporary failure", "", pins, tofu_st, next_hist, 0)
+    } else if path == "/missing" {
+        apply_status_transition(model, url, 51, "Not found", "", pins, tofu_st, next_hist, 0)
+    } else if path == "/cert-required" {
+        apply_status_transition(model, url, 60, "Client certificate required", "", pins, tofu_st, next_hist, 0)
+    } else if path == "/about" {
+        apply_status_transition(model, url, 20, "text/gemini", sample_about_gemtext, pins, tofu_st, next_hist, 0)
+    } else if path == "/target" {
+        apply_status_transition(model, url, 20, "text/gemini", sample_redirect_target_gemtext, pins, tofu_st, next_hist, 0)
+    } else if path == "/" or path == "" {
+        apply_status_transition(model, url, 20, "text/gemini", sample_root_gemtext, pins, tofu_st, next_hist, 0)
+    } else {
+        body = "# Capsule Page ${path}\nLoaded ${url}\n=> ${default_capsule_url} Home"
+        apply_status_transition(model, url, 20, "text/gemini", body, pins, tofu_st, next_hist, 0)
+    }
+}
+
+cmd_redirect : Model, Str -> Model
+cmd_redirect = |model, raw_target| {
+    target = trim_str(Line.sanitize(raw_target))
+    eff_target = if target == "" { model.current_url } else { normalize_gemini_url(target) }
+    next_hops = model.redirect_hops + 1
+    if next_hops > max_redirects {
+        {
+            current_url: eff_target,
+            status_code: 30,
+            status_category: "redirect",
+            status_meta: eff_target,
+            raw_body: "",
+            has_empty_body: Bool.True,
+            blocks: [],
+            links: [],
+            tofu_pins: model.tofu_pins,
+            tofu_status: model.tofu_status,
+            halted: Bool.True,
+            last_error: "too_many_redirects",
+            redirect_hops: next_hops,
+            input_masked: Bool.False,
+            display_echo: "",
+            history: model.history,
+            steps: model.steps + 1,
+            last_msg: "ABORT: too_many_redirects (hops=${U64.to_str(next_hops)} > 5)",
+        }
+    } else {
+        {
+            current_url: eff_target,
+            status_code: 30,
+            status_category: "redirect",
+            status_meta: eff_target,
+            raw_body: "",
+            has_empty_body: Bool.True,
+            blocks: [],
+            links: [],
+            tofu_pins: model.tofu_pins,
+            tofu_status: model.tofu_status,
+            halted: Bool.False,
+            last_error: "",
+            redirect_hops: next_hops,
+            input_masked: Bool.False,
+            display_echo: "",
+            history: model.history,
+            steps: model.steps + 1,
+            last_msg: "REDIRECT hop=${U64.to_str(next_hops)}/5 -> ${eff_target}",
+        }
+    }
+}
+
+cmd_status : Model, Str -> Model
+cmd_status = |model, rest| {
+    sub = split_command_and_rest(rest)
+    code = parse_u64_or(sub.cmd, 0)
+    meta = trim_str(Line.sanitize(sub.rest))
+    eff_meta = if meta != "" { meta } else { default_meta_for_status(code) }
+    if code == 30 or code == 31 {
+        next_hops = model.redirect_hops + 1
+        if next_hops > max_redirects {
+            {
+                current_url: model.current_url,
+                status_code: code,
+                status_category: "redirect",
+                status_meta: eff_meta,
+                raw_body: "",
+                has_empty_body: Bool.True,
+                blocks: [],
+                links: [],
+                tofu_pins: model.tofu_pins,
+                tofu_status: model.tofu_status,
+                halted: Bool.True,
+                last_error: "too_many_redirects",
+                redirect_hops: next_hops,
+                input_masked: Bool.False,
+                display_echo: "",
+                history: model.history,
+                steps: model.steps + 1,
+                last_msg: "ABORT: too_many_redirects (hops=${U64.to_str(next_hops)} > 5)",
+            }
+        } else {
+            apply_status_transition(model, model.current_url, code, eff_meta, "", model.tofu_pins, model.tofu_status, model.history, next_hops)
+        }
+    } else if code >= 20 and code <= 29 {
+        body = if model.raw_body == "" { sample_root_gemtext } else { model.raw_body }
+        apply_status_transition(model, model.current_url, code, eff_meta, body, model.tofu_pins, model.tofu_status, model.history, 0)
+    } else if code >= 10 and code <= 69 {
+        # Non-2x Gemini statuses MUST have an empty body!
+        apply_status_transition(model, model.current_url, code, eff_meta, "", model.tofu_pins, model.tofu_status, model.history, 0)
+    } else {
+        with_msg(model, "ERR invalid_gemini_status=${sub.cmd}")
+    }
+}
+
+apply_status_transition : Model, Str, U64, Str, Str, List(TofuPin), Str, List(Str), U64 -> Model
+apply_status_transition = |model, url, code, meta, body, pins, tofu_st, hist, hops| {
+    cat = status_category_for(code)
+    is_success = code >= 20 and code <= 29
+    parsed = if is_success { parse_gemtext(body) } else { { blocks: [], links: [] } }
+    {
+        current_url: url,
+        status_code: code,
+        status_category: cat,
+        status_meta: meta,
+        raw_body: if is_success { body } else { "" },
+        has_empty_body: !is_success,
+        blocks: parsed.blocks,
+        links: parsed.links,
+        tofu_pins: pins,
+        tofu_status: tofu_st,
+        halted: Bool.False,
+        last_error: "",
+        redirect_hops: hops,
+        input_masked: Bool.False,
+        display_echo: "",
+        history: hist,
+        steps: model.steps + 1,
+        last_msg: "STATUS ${U64.to_str(code)} (${cat}) ${meta}",
+    }
+}
+
+cmd_input : Model, Str -> Model
+cmd_input = |model, raw_input| {
+    clean = trim_str(Line.sanitize(raw_input))
+    if model.status_code == 11 {
+        # Status 11 sensitive input: mask every character with `*`, NEVER store or echo cleartext!
+        char_len = utf8_char_count(Str.to_utf8(clean))
+        stars_n = if char_len == 0 { 0 } else { char_len }
+        masked = Str.join_with(List.repeat("*", stars_n), "")
+        {
+            current_url: model.current_url,
+            status_code: model.status_code,
+            status_category: "sensitive_input",
+            status_meta: model.status_meta,
+            raw_body: "",
+            has_empty_body: Bool.True,
+            blocks: [],
+            links: [],
+            tofu_pins: model.tofu_pins,
+            tofu_status: model.tofu_status,
+            halted: Bool.False,
+            last_error: "",
+            redirect_hops: model.redirect_hops,
+            input_masked: Bool.True,
+            display_echo: masked,
+            history: model.history,
+            steps: model.steps + 1,
+            last_msg: "INPUT_MASKED ${masked}",
+        }
+    } else {
+        {
+            current_url: model.current_url,
+            status_code: model.status_code,
+            status_category: model.status_category,
+            status_meta: model.status_meta,
+            raw_body: model.raw_body,
+            has_empty_body: model.has_empty_body,
+            blocks: model.blocks,
+            links: model.links,
+            tofu_pins: model.tofu_pins,
+            tofu_status: model.tofu_status,
+            halted: Bool.False,
+            last_error: "",
+            redirect_hops: model.redirect_hops,
+            input_masked: Bool.False,
+            display_echo: clean,
+            history: model.history,
+            steps: model.steps + 1,
+            last_msg: "INPUT ${clean}",
+        }
+    }
+}
+
+cmd_parse : Model, Str -> Model
+cmd_parse = |model, raw_gemtext| {
+    expanded = unescape_newlines(raw_gemtext)
+    parsed = parse_gemtext(expanded)
+    {
+        current_url: model.current_url,
+        status_code: 20,
+        status_category: "success",
+        status_meta: "text/gemini",
+        raw_body: expanded,
+        has_empty_body: Bool.False,
+        blocks: parsed.blocks,
+        links: parsed.links,
+        tofu_pins: model.tofu_pins,
+        tofu_status: model.tofu_status,
+        halted: Bool.False,
+        last_error: "",
+        redirect_hops: 0,
+        input_masked: Bool.False,
+        display_echo: "",
+        history: model.history,
+        steps: model.steps + 1,
+        last_msg: "PARSED blocks=${U64.to_str(List.len(parsed.blocks))} links=${U64.to_str(List.len(parsed.links))}",
+    }
+}
+
+cmd_follow : Model, Str -> Model
+cmd_follow = |model, raw_idx| {
+    idx = parse_u64_or(trim_str(Line.sanitize(raw_idx)), 0)
+    if idx < 1 or idx > List.len(model.links) {
+        with_msg(model, "ERR invalid_link_index=${U64.to_str(idx)}")
+    } else {
+        match List.get(model.links, idx - 1) {
+            Err(_) => with_msg(model, "ERR invalid_link_index=${U64.to_str(idx)}")
+            Ok(lnk) => cmd_open(model, lnk.url)
+        }
+    }
+}
+
+cmd_back : Model -> Model
+cmd_back = |model| {
+    hlen = List.len(model.history)
+    if hlen == 0 {
+        with_msg(model, "BACK: history empty")
+    } else {
+        prev = List.get(model.history, hlen - 1) ?? default_capsule_url
+        rest_hist = List.sublist(model.history, { start: 0, len: hlen - 1 })
+        m_trim = {
+            current_url: model.current_url,
+            status_code: model.status_code,
+            status_category: model.status_category,
+            status_meta: model.status_meta,
+            raw_body: model.raw_body,
+            has_empty_body: model.has_empty_body,
+            blocks: model.blocks,
+            links: model.links,
+            tofu_pins: model.tofu_pins,
+            tofu_status: model.tofu_status,
+            halted: Bool.False,
+            last_error: "",
+            redirect_hops: 0,
+            input_masked: Bool.False,
+            display_echo: "",
+            history: rest_hist,
+            steps: model.steps,
+            last_msg: model.last_msg,
+        }
+        open_trusted_url(m_trim, prev, model.tofu_pins, model.tofu_status, Bool.False)
+    }
+}
+
+with_msg : Model, Str -> Model
+with_msg = |model, msg| {
+    current_url: model.current_url,
+    status_code: model.status_code,
+    status_category: model.status_category,
+    status_meta: model.status_meta,
+    raw_body: model.raw_body,
+    has_empty_body: model.has_empty_body,
+    blocks: model.blocks,
+    links: model.links,
+    tofu_pins: model.tofu_pins,
+    tofu_status: model.tofu_status,
+    halted: model.halted,
+    last_error: model.last_error,
+    redirect_hops: model.redirect_hops,
+    input_masked: model.input_masked,
+    display_echo: model.display_echo,
+    history: model.history,
+    steps: model.steps + 1,
+    last_msg: msg,
+}
+
+status_category_for : U64 -> Str
+status_category_for = |code| {
+    if code == 11 {
+        "sensitive_input"
+    } else if code >= 10 and code <= 19 {
+        "input"
+    } else if code >= 20 and code <= 29 {
+        "success"
+    } else if code >= 30 and code <= 39 {
+        "redirect"
+    } else if code >= 40 and code <= 49 {
+        "temporary_failure"
+    } else if code >= 50 and code <= 59 {
+        "permanent_failure"
+    } else if code >= 60 and code <= 69 {
+        "client_cert_required"
+    } else {
+        "unknown"
+    }
+}
+
+default_meta_for_status : U64 -> Str
+default_meta_for_status = |code| match code {
+    10 => "Input required"
+    11 => "Sensitive input required"
+    20 => "text/gemini"
+    30 => default_capsule_url
+    31 => default_capsule_url
+    40 => "Temporary failure"
+    51 => "Not found"
+    60 => "Client certificate required"
+    _ => status_category_for(code)
+}
+
+# --- Full Gemtext Parser ---
+
+GemParseAcc : {
+    blocks : List(GemBlock),
+    links : List(GemLink),
+    in_pre : Bool,
+    pre_alt : Str,
+    pre_lines : List(Str),
+}
+
+parse_gemtext : Str -> { blocks : List(GemBlock), links : List(GemLink) }
+parse_gemtext = |raw| {
+    lines = Line.split_newlines_bytes(Str.to_utf8(raw))
+    init_acc : GemParseAcc
+    init_acc = { blocks: [], links: [], in_pre: Bool.False, pre_alt: "", pre_lines: [] }
+    res = parse_gem_lines(lines, 0, List.len(lines), init_acc)
+    final_blocks = if res.in_pre {
+        List.append(res.blocks, {
+            kind: "preformatted",
+            level: 0,
+            text: Str.join_with(res.pre_lines, "\n"),
+            url: "",
+            alt: res.pre_alt,
+        })
+    } else {
+        res.blocks
+    }
+    { blocks: final_blocks, links: res.links }
+}
+
+parse_gem_lines : List(List(U8)), U64, U64, GemParseAcc -> GemParseAcc
+parse_gem_lines = |lines, idx, len, acc| {
+    if idx >= len {
+        acc
+    } else {
+        lb = List.get(lines, idx) ?? []
+        if bytes_starts_with(lb, [96, 96, 96]) {
+            # Toggle preformatted block ```
+            if acc.in_pre {
+                blk : GemBlock
+                blk = {
+                    kind: "preformatted",
+                    level: 0,
+                    text: Str.join_with(acc.pre_lines, "\n"),
+                    url: "",
+                    alt: acc.pre_alt,
+                }
+                parse_gem_lines(lines, idx + 1, len, {
+                    blocks: List.append(acc.blocks, blk),
+                    links: acc.links,
+                    in_pre: Bool.False,
+                    pre_alt: "",
+                    pre_lines: [],
+                })
+            } else {
+                alt_b = List.sublist(lb, { start: 3, len: List.len(lb) - 3 })
+                alt_s = trim_str(Line.sanitize(bytes_to_str(alt_b)))
+                parse_gem_lines(lines, idx + 1, len, {
+                    blocks: acc.blocks,
+                    links: acc.links,
+                    in_pre: Bool.True,
+                    pre_alt: alt_s,
+                    pre_lines: [],
+                })
+            }
+        } else if acc.in_pre {
+            clean_pre = Line.sanitize(bytes_to_str(lb))
+            parse_gem_lines(lines, idx + 1, len, {
+                blocks: acc.blocks,
+                links: acc.links,
+                in_pre: Bool.True,
+                pre_alt: acc.pre_alt,
+                pre_lines: List.append(acc.pre_lines, clean_pre),
+            })
+        } else if bytes_starts_with(lb, [35, 35, 35]) {
+            txt = trim_str(Line.sanitize(bytes_to_str(List.sublist(lb, { start: 3, len: List.len(lb) - 3 }))))
+            parse_gem_lines(lines, idx + 1, len, append_block(acc, { kind: "heading", level: 3, text: txt, url: "", alt: "" }))
+        } else if bytes_starts_with(lb, [35, 35]) {
+            txt = trim_str(Line.sanitize(bytes_to_str(List.sublist(lb, { start: 2, len: List.len(lb) - 2 }))))
+            parse_gem_lines(lines, idx + 1, len, append_block(acc, { kind: "heading", level: 2, text: txt, url: "", alt: "" }))
+        } else if bytes_starts_with(lb, [35]) {
+            txt = trim_str(Line.sanitize(bytes_to_str(List.sublist(lb, { start: 1, len: List.len(lb) - 1 }))))
+            parse_gem_lines(lines, idx + 1, len, append_block(acc, { kind: "heading", level: 1, text: txt, url: "", alt: "" }))
+        } else if bytes_starts_with(lb, [61, 62]) {
+            # Link line: => url [label]
+            rest_b = trim_ascii_bytes(List.sublist(lb, { start: 2, len: List.len(lb) - 2 }))
+            rlen = List.len(rest_b)
+            if rlen == 0 {
+                parse_gem_lines(lines, idx + 1, len, acc)
+            } else {
+                sp = find_space_or_tab(rest_b, 0, rlen)
+                url_s = Line.sanitize(bytes_to_str(List.sublist(rest_b, { start: 0, len: sp })))
+                lbl_start = skip_space_or_tab(rest_b, sp, rlen)
+                lbl_raw = if lbl_start < rlen {
+                    trim_str(Line.sanitize(bytes_to_str(List.sublist(rest_b, { start: lbl_start, len: rlen - lbl_start }))))
+                } else {
+                    ""
+                }
+                lbl_s = if lbl_raw == "" { url_s } else { lbl_raw }
+                next_idx = List.len(acc.links) + 1
+                lnk : GemLink
+                lnk = { index: next_idx, url: url_s, label: lbl_s }
+                blk : GemBlock
+                blk = { kind: "link", level: next_idx, text: lbl_s, url: url_s, alt: "" }
+                parse_gem_lines(lines, idx + 1, len, {
+                    blocks: List.append(acc.blocks, blk),
+                    links: List.append(acc.links, lnk),
+                    in_pre: acc.in_pre,
+                    pre_alt: acc.pre_alt,
+                    pre_lines: acc.pre_lines,
+                })
+            }
+        } else if bytes_starts_with(lb, [42, 32]) {
+            txt = trim_str(Line.sanitize(bytes_to_str(List.sublist(lb, { start: 2, len: List.len(lb) - 2 }))))
+            parse_gem_lines(lines, idx + 1, len, append_block(acc, { kind: "list_item", level: 0, text: txt, url: "", alt: "" }))
+        } else if bytes_starts_with(lb, [62]) {
+            txt = trim_str(Line.sanitize(bytes_to_str(List.sublist(lb, { start: 1, len: List.len(lb) - 1 }))))
+            parse_gem_lines(lines, idx + 1, len, append_block(acc, { kind: "quote", level: 0, text: txt, url: "", alt: "" }))
+        } else {
+            txt = Line.sanitize(bytes_to_str(lb))
+            if trim_str(txt) == "" {
+                parse_gem_lines(lines, idx + 1, len, acc)
+            } else {
+                parse_gem_lines(lines, idx + 1, len, append_block(acc, { kind: "text", level: 0, text: txt, url: "", alt: "" }))
+            }
+        }
+    }
+}
+
+append_block : GemParseAcc, GemBlock -> GemParseAcc
+append_block = |acc, blk| {
+    blocks: List.append(acc.blocks, blk),
+    links: acc.links,
+    in_pre: acc.in_pre,
+    pre_alt: acc.pre_alt,
+    pre_lines: acc.pre_lines,
+}
+
+# --- URL Parsing Helpers ---
+
+normalize_gemini_url : Str -> Str
+normalize_gemini_url = |raw| {
+    clean = trim_str(Line.sanitize(raw))
+    if Str.starts_with(clean, "gemini://") {
+        clean
+    } else if Str.starts_with(clean, "/") {
+        "gemini://capsule.local:1965${clean}"
+    } else {
+        "gemini://${clean}"
+    }
+}
+
+extract_host_port : Str -> Str
+extract_host_port = |url| {
+    bytes = Str.to_utf8(url)
+    len = List.len(bytes)
+    start = if bytes_starts_with(bytes, [103, 101, 109, 105, 110, 105, 58, 47, 47]) { 9 } else { 0 }
+    slash = find_byte_from(bytes, 47, start, len)
+    auth = List.sublist(bytes, { start: start, len: slash - start })
+    if List.is_empty(auth) {
+        "capsule.local:1965"
+    } else {
+        colon = find_byte_from(auth, 58, 0, List.len(auth))
+        if colon < List.len(auth) {
+            bytes_to_str(auth)
+        } else {
+            "${bytes_to_str(auth)}:1965"
+        }
+    }
+}
+
+extract_url_path : Str -> Str
+extract_url_path = |url| {
+    bytes = Str.to_utf8(url)
+    len = List.len(bytes)
+    start = if bytes_starts_with(bytes, [103, 101, 109, 105, 110, 105, 58, 47, 47]) { 9 } else { 0 }
+    slash = find_byte_from(bytes, 47, start, len)
+    if slash >= len {
+        "/"
+    } else {
+        bytes_to_str(List.sublist(bytes, { start: slash, len: len - slash }))
+    }
+}
+
+# --- Views (Semantic JSON v1 & Escape-Free Stdio) ---
+
+view : Model -> Str
+view = |model| layout(model, 80, 24)
+
+layout : Model, U64, U64 -> Str
+layout = |model, _width, _height| {
+    block_nodes = if model.halted {
+        [Ui.alert("error", "HALTED: ${model.last_error} (${model.last_msg})")]
+    } else if model.has_empty_body {
+        [Ui.alert("info", "Status ${U64.to_str(model.status_code)} (${model.status_category}): ${model.status_meta}")]
+    } else {
+        List.map(model.blocks, |blk| match blk.kind {
+            "heading" => Ui.heading(blk.level.to_u8_wrap(), blk.text)
+            "link" => Ui.link_action(blk.url, "[${U64.to_str(blk.level)}] ${blk.text}", "follow ${U64.to_str(blk.level)}")
+            "list_item" => Ui.item_text("* ${blk.text}")
+            "quote" => Ui.note("> ${blk.text}")
+            "preformatted" => Ui.panel("Preformatted (${blk.alt})", [Ui.text(blk.text)])
+            _ => Ui.text(blk.text)
+        })
+    }
+
+    input_nodes = if model.display_echo != "" {
+        [Ui.text("input_echo=${model.display_echo} masked=${bool_to_str(model.input_masked)}")]
+    } else {
+        []
+    }
+
+    doc = Ui.doc(
+        "Gemini Viewer (${model.current_url})",
+        Ui.document([
+            Ui.page("Gemini Viewer", List.concat(
+                [
+                    Ui.heading(1, "Gemini Protocol Viewer"),
+                    Ui.status_bar_text(
+                        "Gemini",
+                        "status=${U64.to_str(model.status_code)} (${model.status_category}) tofu=${model.tofu_status} halted=${bool_to_str(model.halted)} hops=${U64.to_str(model.redirect_hops)}",
+                    ),
+                    Ui.section("Capsule (${model.current_url})", block_nodes),
+                ],
+                List.concat(input_nodes, [Ui.note(model.last_msg)]),
+            )),
+        ]),
+        [
+            Ui.action("open_home", "open ${default_capsule_url}", "Home"),
+            Ui.action("follow_1", "follow 1", "Follow [1]"),
+            Ui.action("back", "back", "Back"),
+        ],
+    )
+    Ui.render_json(doc)
+}
+
+stdio_view : Model -> Str
+stdio_view = |model| {
+    header = [
+        "GEMINI url=${model.current_url} status=${U64.to_str(model.status_code)} category=${model.status_category} tofu=${model.tofu_status} halted=${bool_to_str(model.halted)} hops=${U64.to_str(model.redirect_hops)}",
+        model.last_msg,
+    ]
+    body = if model.halted {
+        ["HALTED error=${model.last_error}"]
+    } else if model.has_empty_body {
+        echo_line = if model.display_echo != "" {
+            ["INPUT_ECHO masked=${bool_to_str(model.input_masked)} value=${model.display_echo}"]
+        } else {
+            []
+        }
+        List.concat(["EMPTY_BODY status=${U64.to_str(model.status_code)} meta=${model.status_meta}"], echo_line)
+    } else {
+        List.fold(model.blocks, [], |acc, blk| match blk.kind {
+            "heading" => {
+                hashes = Str.join_with(List.repeat("#", blk.level), "")
+                List.append(acc, "${hashes} ${blk.text}")
+            }
+            "link" => List.append(acc, "[${U64.to_str(blk.level)}] => ${blk.url} (${blk.text})")
+            "list_item" => List.append(acc, "* ${blk.text}")
+            "quote" => List.append(acc, "> ${blk.text}")
+            "preformatted" => {
+                pre_lns = List.map(Line.split_newlines_bytes(Str.to_utf8(blk.text)), bytes_to_str)
+                List.concat(List.append(acc, "```${blk.alt}"), List.append(pre_lns, "```"))
+            }
+            _ => List.append(acc, blk.text)
+        })
+    }
+    Line.format_lines(List.concat(header, body))
+}
+
+records : Model -> Str
+records = |model| {
+    blocks_json = List.map(model.blocks, |blk| {
+        RocJson.Object([
+            { key: "kind", value: RocJson.String(blk.kind) },
+            { key: "level", value: RocJson.Number(U64.to_str(blk.level)) },
+            { key: "text", value: RocJson.String(blk.text) },
+            { key: "url", value: RocJson.String(blk.url) },
+            { key: "alt", value: RocJson.String(blk.alt) },
+        ])
+    })
+    pins_json = List.map(model.tofu_pins, |p| {
+        RocJson.Object([
+            { key: "host_port", value: RocJson.String(p.host_port) },
+            { key: "fingerprint", value: RocJson.String(p.fingerprint) },
+        ])
+    })
+    encode_json_safe(
+        RocJson.Object([
+            { key: "app_id", value: RocJson.String("gemini-viewer") },
+            { key: "url", value: RocJson.String(model.current_url) },
+            { key: "status", value: RocJson.Number(U64.to_str(model.status_code)) },
+            { key: "category", value: RocJson.String(model.status_category) },
+            { key: "meta", value: RocJson.String(model.status_meta) },
+            { key: "has_empty_body", value: RocJson.Bool(model.has_empty_body) },
+            { key: "tofu_status", value: RocJson.String(model.tofu_status) },
+            { key: "tofu_pins", value: RocJson.Array(pins_json) },
+            { key: "halted", value: RocJson.Bool(model.halted) },
+            { key: "last_error", value: RocJson.String(model.last_error) },
+            { key: "redirect_hops", value: RocJson.Number(U64.to_str(model.redirect_hops)) },
+            { key: "masked", value: RocJson.Bool(model.input_masked) },
+            { key: "display_echo", value: RocJson.String(model.display_echo) },
+            { key: "blocks", value: RocJson.Array(blocks_json) },
+            { key: "link_count", value: RocJson.Number(U64.to_str(List.len(model.links))) },
+            { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+            { key: "last_msg", value: RocJson.String(model.last_msg) },
+        ]),
+    )
+}
+
+snapshot : Model -> Str
+snapshot = |model| {
+    pins_json = List.map(model.tofu_pins, |p| {
+        RocJson.Object([
+            { key: "host_port", value: RocJson.String(p.host_port) },
+            { key: "fingerprint", value: RocJson.String(p.fingerprint) },
+        ])
+    })
+    hist_json = List.map(model.history, |h| RocJson.String(h))
+    encode_json_safe(
+        RocJson.Object([
+            { key: "v", value: RocJson.Number("1") },
+            { key: "app", value: RocJson.String("gemini-viewer") },
+            { key: "current_url", value: RocJson.String(model.current_url) },
+            { key: "status_code", value: RocJson.Number(U64.to_str(model.status_code)) },
+            { key: "status_category", value: RocJson.String(model.status_category) },
+            { key: "status_meta", value: RocJson.String(model.status_meta) },
+            { key: "raw_body", value: RocJson.String(model.raw_body) },
+            { key: "has_empty_body", value: RocJson.Bool(model.has_empty_body) },
+            { key: "tofu_pins", value: RocJson.Array(pins_json) },
+            { key: "tofu_status", value: RocJson.String(model.tofu_status) },
+            { key: "halted", value: RocJson.Bool(model.halted) },
+            { key: "last_error", value: RocJson.String(model.last_error) },
+            { key: "redirect_hops", value: RocJson.Number(U64.to_str(model.redirect_hops)) },
+            { key: "input_masked", value: RocJson.Bool(model.input_masked) },
+            { key: "display_echo", value: RocJson.String(model.display_echo) },
+            { key: "history", value: RocJson.Array(hist_json) },
+            { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+            { key: "last_msg", value: RocJson.String(model.last_msg) },
+        ]),
+    )
+}
+
+restore : Str -> Model
+restore = |raw| {
+    match RocJson.decode(raw) {
+        Err(_) => init(0)
+        Ok(obj) => {
+            app_tag = json_str_or(obj, "app", "")
+            url = json_str_or(obj, "current_url", "")
+            if app_tag != "gemini-viewer" or url == "" {
+                init(0)
+            } else {
+                has_empty = json_bool_or(obj, "has_empty_body", Bool.False)
+                raw_body = json_str_or(obj, "raw_body", "")
+                parsed = if has_empty { { blocks: [], links: [] } } else { parse_gemtext(raw_body) }
+                {
+                    current_url: url,
+                    status_code: json_u64_or(obj, "status_code", 20),
+                    status_category: json_str_or(obj, "status_category", "success"),
+                    status_meta: json_str_or(obj, "status_meta", "text/gemini"),
+                    raw_body: raw_body,
+                    has_empty_body: has_empty,
+                    blocks: parsed.blocks,
+                    links: parsed.links,
+                    tofu_pins: decode_tofu_pins(obj),
+                    tofu_status: json_str_or(obj, "tofu_status", "first_use"),
+                    halted: json_bool_or(obj, "halted", Bool.False),
+                    last_error: json_str_or(obj, "last_error", ""),
+                    redirect_hops: json_u64_or(obj, "redirect_hops", 0),
+                    input_masked: json_bool_or(obj, "input_masked", Bool.False),
+                    display_echo: json_str_or(obj, "display_echo", ""),
+                    history: json_str_list_or(obj, "history"),
+                    steps: json_u64_or(obj, "steps", 0),
+                    last_msg: json_str_or(obj, "last_msg", "READY"),
+                }
+            }
+        }
+    }
+}
+
+decode_tofu_pins : RocJson -> List(TofuPin)
+decode_tofu_pins = |obj| match RocJson.get(obj, "tofu_pins") {
+    Ok(arr) => match RocJson.as_array(arr) {
+        Ok(items) => List.fold(items, [], |acc, it| {
+            hp = json_str_or(it, "host_port", "")
+            fp = json_str_or(it, "fingerprint", "")
+            if hp == "" or fp == "" { acc } else { List.append(acc, { host_port: hp, fingerprint: fp }) }
+        })
+        Err(_) => []
+    }
+    Err(_) => []
+}
+
+# --- Wasm32-Safe Byte & JSON Helpers ---
+
+split_command_and_rest : Str -> { cmd : Str, rest : Str }
+split_command_and_rest = |raw| {
+    bytes = Str.to_utf8(raw)
+    len = List.len(bytes)
+    start = skip_leading_ws(bytes, 0, len)
+    if start >= len {
+        { cmd: "", rest: "" }
+    } else {
+        sp = find_cmd_end(bytes, start, len)
+        cmd_raw = List.sublist(bytes, { start: start, len: sp - start })
+        cmd_clean = if List.len(cmd_raw) > 0 and byte_at(cmd_raw, 0) == 47 {
+            List.sublist(cmd_raw, { start: 1, len: List.len(cmd_raw) - 1 })
+        } else {
+            cmd_raw
+        }
+        rest_start = if sp < len and (byte_at(bytes, sp) == 32 or byte_at(bytes, sp) == 9) { sp + 1 } else { sp }
+        rest_bytes = if rest_start >= len {
+            []
+        } else {
+            List.sublist(bytes, { start: rest_start, len: len - rest_start })
+        }
+        {
+            cmd: bytes_to_str(lowercase_bytes(cmd_clean)),
+            rest: bytes_to_str(rest_bytes),
+        }
+    }
+}
+
+skip_leading_ws : List(U8), U64, U64 -> U64
+skip_leading_ws = |bytes, idx, len| {
+    if idx >= len {
+        len
+    } else {
+        b = byte_at(bytes, idx)
+        if b == 32 or b == 9 or b == 10 or b == 13 { skip_leading_ws(bytes, idx + 1, len) } else { idx }
+    }
+}
+
+find_cmd_end : List(U8), U64, U64 -> U64
+find_cmd_end = |bytes, idx, len| {
+    if idx >= len {
+        len
+    } else {
+        b = byte_at(bytes, idx)
+        if b == 32 or b == 9 or b == 10 or b == 13 { idx } else { find_cmd_end(bytes, idx + 1, len) }
+    }
+}
+
+find_space_or_tab : List(U8), U64, U64 -> U64
+find_space_or_tab = |bytes, idx, len| {
+    if idx >= len {
+        len
+    } else {
+        b = byte_at(bytes, idx)
+        if b == 32 or b == 9 { idx } else { find_space_or_tab(bytes, idx + 1, len) }
+    }
+}
+
+skip_space_or_tab : List(U8), U64, U64 -> U64
+skip_space_or_tab = |bytes, idx, len| {
+    if idx >= len {
+        len
+    } else {
+        b = byte_at(bytes, idx)
+        if b == 32 or b == 9 { skip_space_or_tab(bytes, idx + 1, len) } else { idx }
+    }
+}
+
+split_spaces : List(U8) -> List(List(U8))
+split_spaces = |bytes| split_spaces_loop(bytes, 0, List.len(bytes), [])
+
+split_spaces_loop : List(U8), U64, U64, List(List(U8)) -> List(List(U8))
+split_spaces_loop = |bytes, idx, len, acc| {
+    s = skip_space_or_tab(bytes, idx, len)
+    if s >= len {
+        acc
+    } else {
+        e = find_space_or_tab(bytes, s, len)
+        tok = List.sublist(bytes, { start: s, len: e - s })
+        split_spaces_loop(bytes, e, len, List.append(acc, tok))
+    }
+}
+
+unescape_newlines : Str -> Str
+unescape_newlines = |raw| {
+    bytes = Str.to_utf8(raw)
+    bytes_to_str(unescape_nl_loop(bytes, 0, List.len(bytes), []))
+}
+
+unescape_nl_loop : List(U8), U64, U64, List(U8) -> List(U8)
+unescape_nl_loop = |bytes, idx, len, acc| {
+    if idx >= len {
+        acc
+    } else {
+        b = byte_at(bytes, idx)
+        if b == 92 and idx + 1 < len and byte_at(bytes, idx + 1) == 110 {
+            unescape_nl_loop(bytes, idx + 2, len, List.append(acc, 10))
+        } else {
+            unescape_nl_loop(bytes, idx + 1, len, List.append(acc, b))
+        }
+    }
+}
+
+find_byte_from : List(U8), U8, U64, U64 -> U64
+find_byte_from = |bytes, needle, idx, len| {
+    if idx >= len {
+        len
+    } else if byte_at(bytes, idx) == needle {
+        idx
+    } else {
+        find_byte_from(bytes, needle, idx + 1, len)
+    }
+}
+
+bytes_starts_with : List(U8), List(U8) -> Bool
+bytes_starts_with = |hay, prefix| {
+    plen = List.len(prefix)
+    if List.len(hay) < plen { Bool.False } else { bytes_match_at(hay, prefix, 0, plen) }
+}
+
+bytes_match_at : List(U8), List(U8), U64, U64 -> Bool
+bytes_match_at = |hay, prefix, idx, plen| {
+    if idx >= plen {
+        Bool.True
+    } else if byte_at(hay, idx) == byte_at(prefix, idx) {
+        bytes_match_at(hay, prefix, idx + 1, plen)
+    } else {
+        Bool.False
+    }
+}
+
+trim_str : Str -> Str
+trim_str = |s| bytes_to_str(trim_ascii_bytes(Str.to_utf8(s)))
+
+trim_ascii_bytes : List(U8) -> List(U8)
+trim_ascii_bytes = |bytes| {
+    len = List.len(bytes)
+    start = skip_leading_ws(bytes, 0, len)
+    end = trim_end_idx(bytes, len)
+    if start >= end { [] } else { List.sublist(bytes, { start: start, len: end - start }) }
+}
+
+trim_end_idx : List(U8), U64 -> U64
+trim_end_idx = |bytes, end| {
+    if end == 0 {
+        0
+    } else {
+        b = byte_at(bytes, end - 1)
+        if b == 32 or b == 9 or b == 10 or b == 13 { trim_end_idx(bytes, end - 1) } else { end }
+    }
+}
+
+lowercase_bytes : List(U8) -> List(U8)
+lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+
+utf8_char_count : List(U8) -> U64
+utf8_char_count = |bytes| List.count_if(bytes, |b| b < 128 or b >= 192)
+
+bool_to_str : Bool -> Str
+bool_to_str = |b| if b { "true" } else { "false" }
+
+encode_json_safe : RocJson -> Str
+encode_json_safe = |val| match RocJson.encode(val) {
+    Ok(s) => s
+    Err(_) => "{}"
+}
+
+json_str_or : RocJson, Str, Str -> Str
+json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(s) => s
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_bool_or : RocJson, Str, Bool -> Bool
+json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_bool(v) {
+        Ok(b) => b
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_u64_or : RocJson, Str, U64 -> U64
+json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(s) => parse_u64_or(s, fallback)
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_str_list_or : RocJson, Str -> List(Str)
+json_str_list_or = |obj, key| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_array(v) {
+        Ok(items) => List.fold(items, [], |acc, it| match RocJson.as_string(it) {
+            Ok(s) => List.append(acc, s)
+            Err(_) => acc
+        })
+        Err(_) => []
+    }
+    Err(_) => []
+}
+
+parse_u64_or : Str, U64 -> U64
+parse_u64_or = |s, fallback| {
+    bytes = Str.to_utf8(s)
+    len = List.len(bytes)
+    if len == 0 { fallback } else { parse_u64_loop(bytes, 0, len, 0, fallback) }
+}
+
+parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
+parse_u64_loop = |bytes, idx, len, acc, fallback| {
+    if idx >= len {
+        acc
+    } else {
+        b = byte_at(bytes, idx)
+        if b >= 48 and b <= 57 {
+            parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
+        } else {
+            fallback
+        }
+    }
+}
+
+byte_at : List(U8), U64 -> U8
+byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+
+bytes_to_str : List(U8) -> Str
+bytes_to_str = |bytes| match Str.from_utf8(bytes) {
+    Ok(s) => s
+    Err(_) => ""
+}
+
+# --- Inline expect tests ---
+
+# 1. Full Gemtext parsing: #/##/### headings, => links, * list items, > quotes, ``` pre blocks, text paragraphs
+expect {
+    m0 = init(0)
+    h1 = List.any(m0.blocks, |b| b.kind == "heading" and b.level == 1)
+    h2 = List.any(m0.blocks, |b| b.kind == "heading" and b.level == 2)
+    h3 = List.any(m0.blocks, |b| b.kind == "heading" and b.level == 3)
+    lnk = List.any(m0.blocks, |b| b.kind == "link")
+    li = List.any(m0.blocks, |b| b.kind == "list_item")
+    qt = List.any(m0.blocks, |b| b.kind == "quote")
+    pre = List.any(m0.blocks, |b| b.kind == "preformatted" and b.alt == "roc")
+    txt = List.any(m0.blocks, |b| b.kind == "text")
+    h1 and h2 and h3 and lnk and li and qt and pre and txt
+    and List.len(m0.links) >= 5
+    and Str.contains(view(m0), "\"kind\":\"semantic\"")
+    and !Line.has_escape(stdio_view(m0))
+    and wants(m0) == "{}"
+}
+
+# 2. TLS TOFU SHA-256 pinning: first_use -> matched -> loud tofu_mismatch halt without overwriting pin
+expect {
+    m0 = init(0)
+    m1 = update(m0, 1, "verify_tofu peer.example:1965 sha256:aaa111")
+    m2 = update(m1, 1, "verify_tofu peer.example:1965 sha256:aaa111")
+    m3 = update(m2, 1, "verify_tofu peer.example:1965 sha256:rotated999")
+    m1.tofu_status == "first_use"
+    and !m1.halted
+    and m2.tofu_status == "matched"
+    and !m2.halted
+    and m3.tofu_status == "tofu_mismatch"
+    and m3.halted
+    and m3.last_error == "tofu_mismatch"
+    and find_tofu_pin(m3.tofu_pins, "peer.example:1965") == "sha256:aaa111"
+}
+
+# 3. Complete Gemini status handling: 10, 11 (masked, ZERO cleartext!), 20, 30, 40, 51, 60
+expect {
+    m0 = init(0)
+    s10 = update(m0, 1, "status 10 Enter query")
+    s10_in = update(s10, 1, "input hello-query")
+    s11 = update(m0, 1, "status 11 Enter passphrase")
+    s11_in = update(s11, 1, "input ultra-secret-passphrase")
+    s40 = update(m0, 1, "status 40 Temp fail")
+    s51 = update(m0, 1, "status 51 Not found")
+    s60 = update(m0, 1, "status 60 Cert required")
+
+    s10.status_code == 10
+    and s10.has_empty_body
+    and s10_in.display_echo == "hello-query"
+    and !s10_in.input_masked
+    and s11.status_code == 11
+    and s11.status_category == "sensitive_input"
+    and s11.has_empty_body
+    and s11_in.input_masked
+    and !Str.contains(s11_in.display_echo, "ultra-secret-passphrase")
+    and !Str.contains(stdio_view(s11_in), "ultra-secret-passphrase")
+    and !Str.contains(view(s11_in), "ultra-secret-passphrase")
+    and !Str.contains(records(s11_in), "ultra-secret-passphrase")
+    and !Str.contains(snapshot(s11_in), "ultra-secret-passphrase")
+    and Str.starts_with(s11_in.display_echo, "***")
+    and s40.status_code == 40 and s40.has_empty_body
+    and s51.status_code == 51 and s51.has_empty_body
+    and s60.status_code == 60 and s60.has_empty_body
+}
+
+# 4. Redirect loop cap: 5 hops allowed, 6th hop aborts with `too_many_redirects` (and /loop aborts)
+expect {
+    m0 = init(0)
+    r1 = update(m0, 1, "redirect gemini://capsule.local:1965/r1")
+    r2 = update(r1, 1, "redirect gemini://capsule.local:1965/r2")
+    r3 = update(r2, 1, "redirect gemini://capsule.local:1965/r3")
+    r4 = update(r3, 1, "redirect gemini://capsule.local:1965/r4")
+    r5 = update(r4, 1, "redirect gemini://capsule.local:1965/r5")
+    r6 = update(r5, 1, "redirect gemini://capsule.local:1965/r6")
+    loop_res = update(m0, 1, "open gemini://capsule.local:1965/loop")
+    r5.redirect_hops == 5
+    and !r5.halted
+    and r6.halted
+    and r6.last_error == "too_many_redirects"
+    and loop_res.halted
+    and loop_res.last_error == "too_many_redirects"
+}
+
+# 5. Direct Gemtext parse + follow + back + zero ESC
+expect {
+    raw_g = "# Title\n## Sub\n### Leaf\n=> gemini://capsule.local:1965/about About\n* item1\n> quote1\n```txt\nline1\n```\nParagraph"
+    m1 = update(init(0), 1, "parse ${raw_g}")
+    m2 = update(m1, 1, "follow 1")
+    m3 = update(m2, 1, "back")
+    List.len(m1.blocks) == 8
+    and m2.current_url == "gemini://capsule.local:1965/about"
+    and m3.current_url == default_capsule_url
+    and !Line.has_escape(stdio_view(m1))
+}
+
+# 6. Snapshot / restore round-trip and total malformed restore
+expect {
+    m1 = update(update(init(0), 1, "pin peer.example:1965 sha256:pin123"), 1, "follow 1")
+    rt = restore(snapshot(m1))
+    bad = restore("<<<not-json>>>")
+    snapshot(rt) == snapshot(m1)
+    and records(rt) == records(m1)
+    and view(rt) == view(m1)
+    and bad.current_url == default_capsule_url
+}

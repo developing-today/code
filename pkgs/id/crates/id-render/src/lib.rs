@@ -95,6 +95,7 @@ pub mod gui_table;
 pub mod lower;
 pub mod lower_gui;
 pub mod lower_native;
+pub mod lower_semantic;
 pub mod native_table;
 mod parse;
 pub mod tooling;

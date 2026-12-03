@@ -45,7 +45,10 @@ apksigner sign --ks "$keystore" --ks-type pkcs12 --ks-key-alias pmconsole \
   --ks-pass "file:$password_file" \
   --out "$out" "$in"
 
-got="$(apksigner verify --print-certs "$out" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')"
+# apksigner names the line for the signer since build-tools 37
+# ("V2 Signer: certificate SHA-256 digest:"); before that it was
+# "Signer #1 certificate SHA-256 digest:". Accept either.
+got="$(apksigner verify --print-certs "$out" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1 | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')"
 want="$(tr -d '[:space:]' <"$here/signing-fingerprint.txt")"
 if [ "$got" != "$want" ]; then
   rm -f "$out"

@@ -773,6 +773,10 @@ pub fn start_run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // A run gets its own process group so the timeout path can kill
+    // its whole tree, not just the direct child (#15142).
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command.spawn()?;
 
     // A child that exits without reading its input closes the pipe; that
@@ -845,6 +849,7 @@ impl StartedRun {
             match tokio::time::timeout(timeout, child.wait()).await {
                 Ok(status) => Ok::<_, std::io::Error>((status?, false)),
                 Err(_elapsed) => {
+                    kill_run_tree(&child);
                     child.kill().await?;
                     Ok((child.wait().await?, true))
                 }
@@ -891,6 +896,30 @@ impl StartedRun {
         Ok(())
     }
 }
+
+/// Kill a timed-out run's whole process tree, not just its direct
+/// child: descendants inherit the run's output pipes, so while any of
+/// them lives the stream pumps see no EOF and the run does not end —
+/// a 200 ms timeout on `sleep 30` measured the full 30 s (#15142).
+/// The child was spawned as a process-group leader, so its pid names
+/// the group. Best-effort: the caller kills the direct child
+/// separately, and a group that already exited is not an error here.
+#[cfg(unix)]
+fn kill_run_tree(child: &tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        // SAFETY: a negative pid targets the child's own process
+        // group; the pid came from the child this run spawned, and
+        // the call carries no pointer or lifetime requirements.
+        unsafe {
+            libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+        }
+    }
+}
+
+/// Non-Unix runs have no process-group kill; the direct-child kill
+/// in the timeout path is the whole mechanism there.
+#[cfg(not(unix))]
+fn kill_run_tree(_child: &tokio::process::Child) {}
 
 /// Aborts its tasks when dropped.
 struct AbortOnDrop(Vec<tokio::task::AbortHandle>);

@@ -14,9 +14,11 @@
 //! drill never needs the serving host and never mutates the source world.
 //! `id host drill` is the operator surface. Every attempt appends one
 //! typed [`DrillRecord`] to [`DRILL_RECORD_FILE_NAME`] beside the data
-//! root, readable locally first; scheduling cadence and the
-//! missing-success alarm stay follow-ups on #13744, as does cross-host
-//! adoption (a drill restores into scratch outside every data root, so the
+//! root, readable locally first. [`drill_status`] is the missing-success
+//! alarm over that record (slice 2): a world with no passing drill inside
+//! the allowed age is stale, and `id host drill-status` fails on it.
+//! Scheduling the drill itself and cross-host adoption stay follow-ups on
+//! #13744 (a drill restores into scratch outside every data root, so the
 //! import collision question does not arise here).
 
 use std::path::{Path, PathBuf};
@@ -192,15 +194,123 @@ pub fn read_drill_records(root: &Path) -> Result<Vec<DrillRecord>> {
     Ok(records)
 }
 
+/// How long a world may go without a passing drill before the
+/// missing-success alarm fires, unless the operator says otherwise: one
+/// week. A drill that passed exactly this long ago still counts.
+pub const DEFAULT_DRILL_MAX_AGE_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// One world's standing against the missing-success alarm (#13744).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrillFreshness {
+    /// The world.
+    pub world: String,
+    /// When its newest passing drill finished, if it ever passed.
+    pub last_pass_at_secs: Option<u64>,
+    /// When its newest drill attempt of any outcome finished.
+    pub last_attempt_at_secs: Option<u64>,
+    /// The outcome of that newest attempt.
+    pub last_attempt_outcome: Option<DrillOutcome>,
+    /// The allowed age of the newest pass, in seconds.
+    pub max_age_secs: u64,
+    /// Whether a pass falls inside `max_age_secs` of the check time.
+    /// False is the alarm: never passed, or the last pass is too old.
+    pub fresh: bool,
+}
+
+/// Judge `world` against the missing-success alarm at `now_secs`.
+///
+/// Only passes in `records` count toward freshness; a newer failure does
+/// not hide an older pass that is still inside the window, and it is
+/// reported as the last attempt so the operator still sees it. Records
+/// are judged by their timestamps, not their order in the file.
+#[must_use]
+pub fn drill_freshness(
+    records: &[DrillRecord],
+    world: &str,
+    now_secs: u64,
+    max_age_secs: u64,
+) -> DrillFreshness {
+    let mine = records.iter().filter(|record| record.world == world);
+    let last_pass_at_secs = mine
+        .clone()
+        .filter(|record| record.outcome == DrillOutcome::Pass)
+        .map(|record| record.at_secs)
+        .max();
+    let last_attempt = mine.max_by_key(|record| record.at_secs);
+    let fresh = last_pass_at_secs.is_some_and(|at| now_secs.saturating_sub(at) <= max_age_secs);
+    DrillFreshness {
+        world: world.to_owned(),
+        last_pass_at_secs,
+        last_attempt_at_secs: last_attempt.map(|record| record.at_secs),
+        last_attempt_outcome: last_attempt.map(|record| record.outcome),
+        max_age_secs,
+        fresh,
+    }
+}
+
+/// The missing-success alarm for the data root `root`.
+///
+/// One [`DrillFreshness`] per world, sorted by name. With `world`, only that
+/// world; without, every world the host file records, whatever its
+/// lifecycle state, since an archived world's backup matters as much as
+/// a live one's. Reads only the host file and [`DRILL_RECORD_FILE_NAME`].
+///
+/// # Errors
+///
+/// Fails when the host file or the drill record cannot be read, and for a
+/// `world` the host file does not record.
+pub fn drill_status(
+    root: &Path,
+    world: Option<&str>,
+    now_secs: u64,
+    max_age_secs: u64,
+) -> Result<Vec<DrillFreshness>> {
+    let file = HostFile::read_or_rebuild(root)
+        .with_context(|| format!("reading data root {}", root.display()))?;
+    let worlds: Vec<&str> = match world {
+        Some(name) => {
+            if !file.worlds.contains_key(name) {
+                bail!("no world {name:?} in data root {}", root.display());
+            }
+            vec![name]
+        }
+        None => file.worlds.keys().map(String::as_str).collect(),
+    };
+    let records = read_drill_records(root)?;
+    Ok(worlds
+        .into_iter()
+        .map(|name| drill_freshness(&records, name, now_secs, max_age_secs))
+        .collect())
+}
+
 /// Append `record` to the data root's drill record file.
 ///
 /// # Errors
 ///
 /// Fails on any filesystem error; the record is lost then.
 fn append_drill_record(root: &Path, record: &DrillRecord) -> Result<PathBuf> {
+    append_drill_record_with_parent_sync(root, record, |dir| std::fs::File::open(dir)?.sync_all())
+}
+
+/// [`append_drill_record`] with the parent-directory sync step supplied
+/// by the caller, so a test can inject the post-create sync failure that
+/// must be reported instead of acknowledged as durable. Appends to an
+/// existing file are durable once the file data is synced, but a freshly
+/// created drill record file is a new directory entry in the data root:
+/// without a parent sync after creation, a crash can lose the whole file
+/// even though the append reported success — and [`read_drill_records`]
+/// treats the missing file as an empty record set, so the drill would
+/// disappear (and a missing recent success is the alarm's input). The
+/// creation path therefore syncs the parent and propagates a failure.
+fn append_drill_record_with_parent_sync(
+    root: &Path,
+    record: &DrillRecord,
+    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<PathBuf> {
     let path = drill_record_path(root);
     let mut line = serde_json::to_string(record).context("serializing drill record")?;
     line.push('\n');
+    let created = !path.exists();
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -212,6 +322,15 @@ fn append_drill_record(root: &Path, record: &DrillRecord) -> Result<PathBuf> {
         .with_context(|| format!("appending to {}", path.display()))?;
     file.sync_all()
         .with_context(|| format!("fsync {}", path.display()))?;
+    if created {
+        sync_parent(root).with_context(|| {
+            format!(
+                "fsync {} (after create; the new file at {} is not durable)",
+                root.display(),
+                path.display()
+            )
+        })?;
+    }
     Ok(path)
 }
 
@@ -450,5 +569,198 @@ mod tests {
         assert_eq!(records[0].at_secs, 1);
         assert_eq!(records[0].outcome, DrillOutcome::Pass);
         assert_eq!(records[1].outcome, DrillOutcome::Fail);
+    }
+
+    fn drill_record(at_secs: u64) -> DrillRecord {
+        DrillRecord {
+            at_secs,
+            world: "w".to_owned(),
+            outcome: DrillOutcome::Pass,
+            stage: "compare".to_owned(),
+            source: None,
+            restored: None,
+            journal_identical: true,
+            mismatches: Vec::new(),
+            export_entries: Some(3),
+            error: None,
+        }
+    }
+
+    // Oracle (#16708): creating .drills.jsonl is a new directory entry
+    // in the data root and needs a parent-directory sync after the file
+    // sync; appending to an existing file does not (the file-data sync
+    // already covers it).
+    #[test]
+    fn drill_record_append_syncs_the_parent_only_when_it_creates_the_file() {
+        let root = tempfile::TempDir::new().unwrap();
+        let path = drill_record_path(root.path());
+
+        let syncs = std::cell::Cell::new(0_u32);
+        append_drill_record_with_parent_sync(root.path(), &drill_record(1), |synced_dir| {
+            assert_eq!(synced_dir, root.path());
+            assert!(path.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        append_drill_record_with_parent_sync(root.path(), &drill_record(2), |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            syncs.get(),
+            1,
+            "append to an existing file must not re-sync"
+        );
+
+        assert_eq!(read_drill_records(root.path()).unwrap().len(), 2);
+    }
+
+    // Oracle (#16708): a parent-directory sync failure on first creation
+    // is returned to the caller as an error, not acknowledged as a
+    // durable record.
+    #[test]
+    fn a_drill_record_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let root = tempfile::TempDir::new().unwrap();
+        let error = append_drill_record_with_parent_sync(root.path(), &drill_record(1), |_| {
+            Err(std::io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not durable"),
+            "creation sync failure must propagate, got {error:#}"
+        );
+    }
+
+    fn record_for(world: &str, at_secs: u64, outcome: DrillOutcome) -> DrillRecord {
+        DrillRecord {
+            world: world.to_owned(),
+            outcome,
+            ..drill_record(at_secs)
+        }
+    }
+
+    // Oracle (#13744 slice 2): no record at all is the alarm, not a pass.
+    #[test]
+    fn a_world_that_never_drilled_is_stale() {
+        let status = drill_freshness(&[], "w", 1_000, 100);
+        assert!(!status.fresh);
+        assert_eq!(status.last_pass_at_secs, None);
+        assert_eq!(status.last_attempt_at_secs, None);
+        assert_eq!(status.last_attempt_outcome, None);
+    }
+
+    // Oracle (#13744 slice 2): a pass counts until exactly max_age has
+    // passed, and is stale one second later.
+    #[test]
+    fn a_pass_is_fresh_through_the_window_and_stale_after_it() {
+        let records = [record_for("w", 900, DrillOutcome::Pass)];
+        assert!(drill_freshness(&records, "w", 1_000, 100).fresh);
+        assert!(!drill_freshness(&records, "w", 1_001, 100).fresh);
+        // A record from the future (clock skew) is not stale.
+        assert!(drill_freshness(&records, "w", 800, 100).fresh);
+    }
+
+    // Oracle (#13744 slice 2): only passes keep a world fresh; a newer
+    // failure is reported as the last attempt without hiding the pass,
+    // failures alone never satisfy the alarm, and other worlds' records
+    // do not count. File order does not matter.
+    #[test]
+    fn only_this_worlds_passes_keep_it_fresh() {
+        let records = [
+            record_for("w", 990, DrillOutcome::Fail),
+            record_for("w", 950, DrillOutcome::Pass),
+            record_for("other", 999, DrillOutcome::Pass),
+        ];
+        let status = drill_freshness(&records, "w", 1_000, 100);
+        assert!(status.fresh);
+        assert_eq!(status.last_pass_at_secs, Some(950));
+        assert_eq!(status.last_attempt_at_secs, Some(990));
+        assert_eq!(status.last_attempt_outcome, Some(DrillOutcome::Fail));
+
+        let failures_only = [record_for("w", 999, DrillOutcome::Fail)];
+        let status = drill_freshness(&failures_only, "w", 1_000, 100);
+        assert!(!status.fresh);
+        assert_eq!(status.last_attempt_outcome, Some(DrillOutcome::Fail));
+
+        assert!(!drill_freshness(&records, "third", 1_000, 100).fresh);
+    }
+
+    /// Every file under `dir` with its bytes, sorted by path, leaving out
+    /// the empty journal lock any open creates beside the journal.
+    fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(at) = stack.pop() {
+            for entry in std::fs::read_dir(&at).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    stack.push(entry.path());
+                } else if !entry.file_name().to_string_lossy().ends_with(".lock") {
+                    out.push((entry.path(), std::fs::read(entry.path()).unwrap()));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    // A world whose journal does not replay fails the drill at its first
+    // stage: the attempt is recorded as a failure naming the stage, the
+    // caller gets an error, and the damaged world is left byte for byte as
+    // it was, so a failed drill never makes a bad backup worse.
+    #[tokio::test]
+    async fn a_drill_of_a_damaged_world_is_recorded_as_failed_and_touches_nothing() {
+        use crate::world::WorldScopes;
+
+        let root = tempfile::TempDir::new().unwrap();
+        let dir = root.path().join("w");
+        let (service, _) = open_world(
+            &dir,
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        let (_, ann) = service
+            .world()
+            .issue("ann", WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().chat(ann, "hello").await.unwrap();
+        service.world().shutdown().await.unwrap();
+        let journal = dir.join(JOURNAL_FILE);
+        let mut bytes = b"not a journal entry\n".to_vec();
+        bytes.extend(std::fs::read(&journal).unwrap());
+        std::fs::write(&journal, &bytes).unwrap();
+        let world_before = tree(&dir);
+
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let error = run_restore_drill(root.path(), "w", &key, 1_700_000_002)
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("failed at stage open-source"),
+            "{error:#}"
+        );
+
+        let records = read_drill_records(root.path()).unwrap();
+        assert_eq!(records.len(), 1, "{records:?}");
+        let record = &records[0];
+        assert_eq!(record.outcome, DrillOutcome::Fail);
+        assert_eq!(record.stage, "open-source");
+        assert_eq!(record.at_secs, 1_700_000_002);
+        assert_eq!(record.source, None);
+        assert_eq!(record.restored, None);
+        assert_eq!(record.export_entries, None);
+        assert!(!record.journal_identical);
+        assert!(record.error.is_some());
+
+        assert_eq!(tree(&dir), world_before);
     }
 }

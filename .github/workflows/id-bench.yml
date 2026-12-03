@@ -72,6 +72,24 @@ jobs:
       - name: Test the compare script
         run: .github/scripts/id-bench-compare.test.sh
 
+      # The benchmark runners' Python fixture oracles (#17808):
+      # test_cloud_preflight.py (#10187/#9133 preflight + validator
+      # contracts) and test_local_runner.py (local runner + validator,
+      # --fixture-only contract) were run by no workflow. Both are
+      # fixture-only (no provider calls). Each file is asserted to
+      # exist first, so a green run cannot be a silently skipped
+      # suite; any failure fails the job.
+      - name: Test benchmark Python fixture oracles
+        run: |
+          for f in pkgs/id/benchmarks/tests/test_cloud_preflight.py pkgs/id/benchmarks/tests/test_local_runner.py; do
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing suite file $f - the benchmark Python fixture oracles were not run."
+              exit 1
+            fi
+          done
+          python3 pkgs/id/benchmarks/tests/test_cloud_preflight.py
+          python3 pkgs/id/benchmarks/tests/test_local_runner.py --fixture-only
+
       # The benchmark crate is a standalone workspace; its adapter and
       # workload-oracle integration targets are not reached by pkgs/id's
       # default-member test checks.

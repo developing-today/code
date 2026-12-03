@@ -5,6 +5,10 @@
 //! statement this crate builds is a SELECT, and the token it holds
 //! is read-only by construction of the resolution chain.
 //!
+//! The one write-shaped item here is `write_batch_request`, a pure
+//! builder for the publish pass's request body (#6228 phase 5): this
+//! module never sends it, and the read-only token could not commit it.
+//!
 //! The read-only property rests on the chain's sources, not on
 //! the Turso Platform API: that API's mint endpoint ignores
 //! read-only request bodies (verified 2026-10-31 — it returns
@@ -88,6 +92,40 @@ fn hrana_val(v: &Json) -> Value {
     }
 }
 
+/// The hrana `/v2/pipeline` body that commits `stmts` atomically
+/// (#6228 phase 5, design §3): one `batch` request whose first step is
+/// `BEGIN IMMEDIATE`, each later step runs only if the step before it
+/// succeeded, `COMMIT` runs only if every statement did, and
+/// `ROLLBACK` runs only if the commit didn't. A plain run of `execute`
+/// requests is not atomic — a failed statement does not stop the ones
+/// after it — so a publish pass sends this shape, the same one the
+/// libsql clients use for a write batch. Pure: building it touches no
+/// network, and this backend's read-only token never sends it.
+pub fn write_batch_request(stmts: &[Stmt]) -> Json {
+    let exec = |sql: &str, args: &[Value]| json!({"sql": sql, "args": args.iter().map(hrana_arg).collect::<Vec<_>>()});
+    let mut steps: Vec<Json> = vec![json!({"stmt": exec("BEGIN IMMEDIATE", &[])})];
+    for s in stmts {
+        let prev = steps.len() - 1;
+        steps.push(json!({
+            "stmt": exec(&s.sql, &s.args),
+            "condition": {"type": "ok", "step": prev},
+        }));
+    }
+    let commit = steps.len();
+    steps.push(json!({
+        "stmt": exec("COMMIT", &[]),
+        "condition": {"type": "ok", "step": commit - 1},
+    }));
+    steps.push(json!({
+        "stmt": exec("ROLLBACK", &[]),
+        "condition": {"type": "not", "cond": {"type": "ok", "step": commit}},
+    }));
+    json!({"requests": [
+        {"type": "batch", "batch": {"steps": steps}},
+        {"type": "close"},
+    ]})
+}
+
 /// The query-vector JSON the Python builds with
 /// `json.dumps([float(x) for x in qvec])`.
 pub fn qvec_json(qvec: &[f32]) -> String {
@@ -102,6 +140,25 @@ pub fn qvec_json(qvec: &[f32]) -> String {
 /// tests replay recorded fixtures through a fake.
 pub trait PipelineTransport {
     fn pipeline(&self, stmts: &[Stmt]) -> Result<Vec<Vec<Row>>>;
+
+    /// Execute a pipeline and return optional per-result row meters. The
+    /// default preserves compatibility with transports without meters.
+    fn pipeline_metered(
+        &self,
+        stmts: &[Stmt],
+    ) -> Result<(Vec<Vec<Row>>, Vec<Option<StatementUsage>>)> {
+        let rows = self.pipeline(stmts)?;
+        let usage = vec![None; rows.len()];
+        Ok((rows, usage))
+    }
+}
+
+/// Per-statement Turso scan/write counters. Missing or malformed counters
+/// remain unknown rather than being reported as zero.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StatementUsage {
+    pub rows_read: Option<u64>,
+    pub rows_written: Option<u64>,
 }
 
 pub struct HttpTransport {
@@ -123,10 +180,8 @@ impl HttpTransport {
             token,
         }
     }
-}
 
-impl PipelineTransport for HttpTransport {
-    fn pipeline(&self, stmts: &[Stmt]) -> Result<Vec<Vec<Row>>> {
+    fn pipeline_response(&self, stmts: &[Stmt]) -> Result<Json> {
         let mut requests: Vec<Json> = stmts
             .iter()
             .map(|s| {
@@ -160,57 +215,84 @@ impl PipelineTransport for HttpTransport {
                 "turso backend: HTTP {status}: {snippet}"
             )));
         }
-        let out: Json = serde_json::from_str(&text)
-            .map_err(|e| Error::backend(format!("turso backend: bad JSON: {e}")))?;
-        let mut results = Vec::new();
-        for res in out
-            .get("results")
+        serde_json::from_str(&text)
+            .map_err(|e| Error::backend(format!("turso backend: bad JSON: {e}")))
+    }
+}
+
+impl PipelineTransport for HttpTransport {
+    fn pipeline(&self, stmts: &[Stmt]) -> Result<Vec<Vec<Row>>> {
+        let out = self.pipeline_response(stmts)?;
+        Ok(parse_pipeline_response(&out)?.0)
+    }
+
+    fn pipeline_metered(
+        &self,
+        stmts: &[Stmt],
+    ) -> Result<(Vec<Vec<Row>>, Vec<Option<StatementUsage>>)> {
+        let out = self.pipeline_response(stmts)?;
+        parse_pipeline_response(&out)
+    }
+}
+
+fn parse_pipeline_response(out: &Json) -> Result<(Vec<Vec<Row>>, Vec<Option<StatementUsage>>)> {
+    let mut results = Vec::new();
+    let mut usage = Vec::new();
+    for res in out
+        .get("results")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if res.get("type").and_then(Json::as_str) == Some("error") {
+            let msg = res
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(Json::as_str)
+                .unwrap_or("");
+            return Err(Error::fatal(format!("turso backend: SQL error: {msg}")));
+        }
+        let Some(result) = res
+            .get("response")
+            .and_then(|r| r.get("result"))
+            .filter(|r| !r.is_null())
+        else {
+            continue;
+        };
+        let rows_read = result.get("rows_read").and_then(Json::as_u64);
+        let rows_written = result.get("rows_written").and_then(Json::as_u64);
+        let meter = (result.get("rows_read").is_some() || result.get("rows_written").is_some())
+            .then_some(StatementUsage {
+                rows_read,
+                rows_written,
+            });
+        let cols: Vec<String> = result
+            .get("cols")
             .and_then(Json::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if res.get("type").and_then(Json::as_str) == Some("error") {
-                let msg = res
-                    .get("error")
-                    .and_then(|e| e.get("message"))
-                    .and_then(Json::as_str)
-                    .unwrap_or("");
-                return Err(Error::fatal(format!("turso backend: SQL error: {msg}")));
-            }
-            let Some(result) = res
-                .get("response")
-                .and_then(|r| r.get("result"))
-                .filter(|r| !r.is_null())
-            else {
-                continue;
-            };
-            let cols: Vec<String> = result
-                .get("cols")
-                .and_then(Json::as_array)
-                .map(|cs| {
-                    cs.iter()
-                        .filter_map(|c| c.get("name").and_then(Json::as_str).map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let mut rows = Vec::new();
-            if let Some(raw_rows) = result.get("rows").and_then(Json::as_array) {
-                for raw in raw_rows {
-                    let mut pairs = Vec::new();
-                    if let Some(cells) = raw.as_array() {
-                        for (i, cell) in cells.iter().enumerate() {
-                            if let Some(name) = cols.get(i) {
-                                pairs.push((name.clone(), hrana_val(cell)));
-                            }
+            .map(|cs| {
+                cs.iter()
+                    .filter_map(|c| c.get("name").and_then(Json::as_str).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut rows = Vec::new();
+        if let Some(raw_rows) = result.get("rows").and_then(Json::as_array) {
+            for raw in raw_rows {
+                let mut pairs = Vec::new();
+                if let Some(cells) = raw.as_array() {
+                    for (i, cell) in cells.iter().enumerate() {
+                        if let Some(name) = cols.get(i) {
+                            pairs.push((name.clone(), hrana_val(cell)));
                         }
                     }
-                    rows.push(Row::new(pairs));
                 }
+                rows.push(Row::new(pairs));
             }
-            results.push(rows);
         }
-        Ok(results)
+        results.push(rows);
+        usage.push(meter);
     }
+    Ok((results, usage))
 }
 
 // ------------------------------------------------------------- token ----
@@ -709,7 +791,11 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
                             .collect();
                     }
                 }
-                pools.vector = self.index_branch(filters, qj, q.pool, q.vector_backend)?;
+                // #5774: shard_top_k / global_top_k bind the
+                // monolith's single-shard vector pool (see
+                // BranchQuery::vector_pool_limit).
+                pools.vector =
+                    self.index_branch(filters, qj, q.vector_pool_limit(), q.vector_backend)?;
             }
             // Scan (and FTS-only): both branch statements in ONE
             // pipeline call, results consumed in statement order.
@@ -753,6 +839,13 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
                 }
             }
         }
+        // #5774: the scan statement's LIMIT is `pool`, shared with
+        // the FTS statement in the same pipeline call; the vector
+        // rows arrive distance-ordered, so truncating here keeps
+        // exactly the top-`vector_pool_limit` prefix — the same
+        // hits a LIMIT at that value would have returned. (The
+        // index arm above already fetched at the limit.)
+        pools.vector.truncate(q.vector_pool_limit());
         Ok(pools)
     }
 
@@ -831,6 +924,79 @@ impl<T: PipelineTransport> SearchBackend for TursoBackend<T> {
 mod tests {
     use super::*;
 
+    /// Scan stub for the #5774 top-k wiring tests: manifest absent,
+    /// FTS returns 4 rows, the vector scan returns 5 distance-ordered
+    /// rows. Anything else is a test bug.
+    struct ScanStub;
+
+    impl PipelineTransport for ScanStub {
+        fn pipeline(&self, stmts: &[Stmt]) -> Result<Vec<Vec<Row>>> {
+            let mut out = Vec::new();
+            for s in stmts {
+                if s.sql.contains("sqlite_master") || s.sql.contains("classification_manifest") {
+                    out.push(Vec::new());
+                } else if s.sql.contains("chunks_fts MATCH") {
+                    out.push(
+                        (1..=4)
+                            .map(|i| {
+                                Row::new(vec![("cid".to_string(), Value::Integer(i))])
+                            })
+                            .collect(),
+                    );
+                } else if s.sql.contains("vector_distance_cos") {
+                    out.push(
+                        (1..=5)
+                            .map(|i| {
+                                Row::new(vec![
+                                    ("cid".to_string(), Value::Integer(i)),
+                                    ("dist".to_string(), Value::Float(i as f64 / 10.0)),
+                                ])
+                            })
+                            .collect(),
+                    );
+                } else {
+                    panic!("unexpected SQL in scan stub: {}", s.sql);
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// Oracle: the #5774 knob inventory applied to the monolith —
+    /// `shard_top_k` / `global_top_k` shrink the turso vector pool
+    /// (the top hits, in distance order) while the FTS pool, which
+    /// the knobs do not govern on any backend, keeps `pool` rows.
+    #[test]
+    fn branch_pools_topk_knobs_bind_turso_vector_pool_only() {
+        let be = TursoBackend::with_transport(ScanStub, "chunk_vec");
+        let filters =
+            Filters::new(vec![], vec![], vec![], vec![], "personal", None, None).unwrap();
+        let q = |shard_top_k, global_top_k| BranchQuery {
+            query_text: None,
+            match_expr: Some("\"backup\"".to_string()),
+            query_vector: Some(vec![0.5, 0.25]),
+            pool: 100,
+            shard_top_k,
+            global_top_k,
+            vector_backend: VectorBackend::Scan,
+        };
+        let pools = be.branch_pools(&q(100, 100), &filters).unwrap();
+        assert_eq!(pools.vector.len(), 5, "defaults: full vector pool");
+        assert_eq!(pools.fts.len(), 4, "defaults: full FTS pool");
+
+        let pools = be.branch_pools(&q(2, 100), &filters).unwrap();
+        assert_eq!(
+            pools.vector.iter().map(|h| h.chunk_id).collect::<Vec<_>>(),
+            vec![1, 2],
+            "shard_top_k=2 keeps the two nearest vector hits"
+        );
+        assert_eq!(pools.fts.len(), 4, "shard_top_k does not bind FTS");
+
+        let pools = be.branch_pools(&q(100, 3), &filters).unwrap();
+        assert_eq!(pools.vector.len(), 3, "global_top_k=3 caps the pool");
+        assert_eq!(pools.fts.len(), 4, "global_top_k does not bind FTS");
+    }
+
     #[test]
     fn depths_fixed_and_fill() {
         assert_eq!(index_depths(100, VectorBackend::IndexFixed), vec![100]);
@@ -861,6 +1027,68 @@ mod tests {
             Value::text("x")
         );
         assert_eq!(hrana_val(&Json::Null), Value::Null);
+    }
+
+    #[test]
+    fn pipeline_response_captures_optional_per_statement_usage() {
+        let response = json!({
+            "results": [
+                {"type":"ok","response":{"type":"execute","result":{
+                    "cols":[{"name":"n"}],
+                    "rows":[[{"type":"integer","value":"1"}]],
+                    "rows_read":17,
+                    "rows_written":3
+                }}},
+                {"type":"ok","response":{"type":"execute","result":null}},
+                {"type":"ok","response":{"type":"execute","result":{
+                    "cols":[],"rows":[],"rows_read":"unknown"
+                }}}
+            ]
+        });
+
+        let (rows, usage) = parse_pipeline_response(&response).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0][0].get("n"), Some(&Value::Integer(1)));
+        assert_eq!(usage.len(), 2);
+        assert_eq!(
+            usage[0],
+            Some(StatementUsage {
+                rows_read: Some(17),
+                rows_written: Some(3)
+            })
+        );
+        assert_eq!(
+            usage[1],
+            Some(StatementUsage {
+                rows_read: None,
+                rows_written: None
+            })
+        );
+    }
+
+    #[test]
+    fn pipeline_transport_default_reports_unknown_usage_not_zero() {
+        let transport = ManifestStub {
+            present: false,
+            rows: Vec::new(),
+            fail_rows: false,
+        };
+        let (rows, usage) = transport
+            .pipeline_metered(&[Stmt::new("SELECT count(*) FROM sqlite_master", vec![])])
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(usage, vec![None]);
+    }
+
+    #[test]
+    fn pipeline_usage_error_result_stays_a_query_error() {
+        let response = json!({
+            "results": [{
+                "type": "error",
+                "error": {"message": "fixture SQL failure"}
+            }]
+        });
+        assert!(parse_pipeline_response(&response).is_err());
     }
 
     /// Stub pipeline serving a canned manifest surface: presence

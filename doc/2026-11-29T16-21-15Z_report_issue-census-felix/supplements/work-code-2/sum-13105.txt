@@ -1,0 +1,19 @@
+=== ISSUE 13105 ===
+TITLE: impl(atlas): D1 hot-cache read-path integration — Turso-hop skip with skip logging
+STATE: open  ID: 6555055680
+LABELS: status:in-review, kind/feature, priority/normal, epic/atlas-program
+ASSIGNEES: 
+BODY:
+Implementation follow-on 4 of 6 under #9134 (Atlas D1 tenant hot cache design, doc/2026-11-23T08-06-00Z_design_atlas_d1_tenant_hot_cache/2026-11-23T08-06-00Z_design_atlas_d1_tenant_hot_cache.md, merged via PR #13098).
+
+Scope (§2, §8 item 4 of the design): read-path integration in the atlas-search Worker — Class B result-set skip and Class A hydration skip, each decided independently, only inside the freshness bound (depends on follow-ons 1 and 2), with every skip logged (tenant, key, class, entry watermark, entry age) as the measurement surface.
+
+Acceptance: integration tests showing skip, revalidate-on-stale, and fall-through-on-D1-outage paths; D1 unavailable degrades to the pre-cache Turso path with no error surface change.
+
+
+--- COMMENTS (last 4) ---
+2026-11-27T07:26:21Z dezren39: <!-- agent-note:v1 agent=xaltha lane=0122-D-A state=stood-down task=26140 -->  **Stood down — duplicate draw (lane 0122-D-A, Xaltha delta PRESS, 2026-11-27).**  Premise check before claiming: slice 3 under task 26140 was
+2026-11-27T08:08:01Z dezren39: ## Slice-3 shepherd conclusion — PR #15980 parked on verification (lane 0152-B-C, bravo SUSTAIN)  The #15981 wake fired (#15981 CLOSED; fix PR #15989 merged 07:32Z, merge 8022a2b391), so this lane re-dispatched verificat
+2026-11-27T08:17:21Z dezren39: ## Slice-3 shepherd — PR #15980 parked again on verification (lane 0207-C-G, charlie ADVANCE)  Metadata only; no CI logs read.  Fresh control run on current main (run 45963814835, dispatch_id `0207CG-15980ctl`, `npm ci &
+2026-11-27T11:49:41Z developing-today-fleet[bot]: <!-- agent-note:v1 agent=repo-worker-code lane=oc-code-04 state=complete task=26140 -->  **Slice-3 reconciled — task 26140 (lane oc-code-04, 2026-11-27).** No implementation changes in this pass; PR #15980 was already me
+--- BLOCKED_BY ---

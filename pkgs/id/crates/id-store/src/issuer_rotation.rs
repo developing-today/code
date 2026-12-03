@@ -817,6 +817,8 @@ impl std::error::Error for SignError {}
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use proptest::test_runner::Config as ProptestConfig;
+
     use crate::issuer_rotation::{author_id, issuer_id};
 
     fn gen0_key() -> SigningKey {
@@ -1498,9 +1500,20 @@ mod tests {
     // so signer and receiver never disagree. Key seeds are drawn from
     // a small set so self-rotations and reused keys occur often.
     proptest::proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+        // #15142: 64 cases, not the 256 default — each case pays a
+        // sign + verify bundle per rotation in a debug build
+        // (measured 22.9s at 256 cases in isolation, run 46325434537);
+        // the workspace's crypto-heavy proptests use 64 for this reason.
+        // Chains are capped at 4 rotations (2..5 keys), not 6: the case
+        // re-folds after every rotation, so the sign + verify bundle is
+        // paid quadratically in chain length, and a 4-rotation chain
+        // exercises the same transition, reuse and self-rotation paths
+        // as a 6-rotation one (measured 9.897s at 2..7 in isolation,
+        // run 46452215176).
         #[test]
         fn every_signed_routine_rotation_is_accepted_by_the_fold(
-            seeds in proptest::collection::vec(0u8..4, 2..7),
+            seeds in proptest::collection::vec(0u8..4, 2..5),
         ) {
             let keys: Vec<SigningKey> = seeds
                 .iter()

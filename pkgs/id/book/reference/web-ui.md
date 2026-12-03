@@ -2,7 +2,7 @@
 
 Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/routes.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/security.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/assets.rs, https://github.com/developing-today/code/blob/main/pkgs/id/web/package.json
 
-The web UI is served by `id serve --web`. It lives in the `id-web` crate (`crates/id-web`) with a Bun + TypeScript frontend in `pkgs/id/web`. The main router has **54 distinct paths and 58 method bindings**. A second, program-only router has **10 paths**. Both are constructed in `crates/id-web/src/lib.rs` and `routes.rs`:
+The web UI is served by `id serve --web`. It lives in the `id-web` crate (`crates/id-web`) with a Bun + TypeScript frontend in `pkgs/id/web`. The main router has **66 distinct paths and 70 method bindings**. A second, program-only router has **14 paths**. Both are constructed in `crates/id-web/src/lib.rs` and `routes.rs`. The main-router total counts the served configuration — a world socket declared and the runs surface merged (see "Runs, sessions and app presentation" below); without the runs surface the main router has 57 paths and 61 bindings:
 
 | Constructor             | Surface                                                                                                                                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -30,20 +30,22 @@ Body limits: a router-wide default body limit applies, and `/api/upload` overrid
 
 Full HTML pages in the main router:
 
-| Method | Path                                      | Purpose                                                                                                                       |
-| ------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/`                                       | Index / home: world list, globally-tagged documents, and a global-chat iframe.                                                |
-| GET    | `/.well-known/id-transport-advertisement` | The transport advertisement document.                                                                                         |
-| GET    | `/files`                                  | File browser page.                                                                                                            |
-| GET    | `/world`                                  | World page: the adapter surface for the hosted world. The path is the default; `AppState.web_route` parameterises it per app. |
-| GET    | `/settings`                               | Settings page.                                                                                                                |
-| GET    | `/peers`                                  | Discovered peers page.                                                                                                        |
-| GET    | `/blocks`                                 | Operator block-list page.                                                                                                     |
-| GET    | `/groups`                                 | Groups page.                                                                                                                  |
-| GET    | `/edit/{*name}`                           | Editor/viewer for a file **by name** (wildcard).                                                                              |
-| GET    | `/hash/{hash}`                            | Redirect from a content hash to its named file.                                                                               |
-| GET    | `/view/{*name}`                           | Read-only view of a file by name.                                                                                             |
-| GET    | `/blob/{hash}`                            | Raw blob bytes with a `Content-Type`.                                                                                         |
+| Method    | Path                                      | Purpose                                                                                                                       |
+| --------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| GET       | `/`                                       | Index / home: world list, globally-tagged documents, and a global-chat iframe.                                                |
+| GET       | `/.well-known/id-transport-advertisement` | The transport advertisement document.                                                                                         |
+| GET       | `/files`                                  | File browser page.                                                                                                            |
+| GET       | `/world`                                  | World page: the adapter surface for the hosted world. The path is the default; `AppState.web_route` parameterises it per app. |
+| GET       | `/settings`                               | Settings page.                                                                                                                |
+| GET       | `/peers`                                  | Discovered peers page.                                                                                                        |
+| GET       | `/blocks`                                 | Operator block-list page.                                                                                                     |
+| GET, POST | `/talk/threads`                           | A group's thread resolutions and change proposals, and a form that sends a step (#7849).                                      |
+| POST      | `/talk/threads/accept`                    | The threads page's accept form: revises the proposal's note with the typed content, citing the proposal (#7849).              |
+| GET       | `/groups`                                 | Groups page.                                                                                                                  |
+| GET       | `/edit/{*name}`                           | Editor/viewer for a file **by name** (wildcard).                                                                              |
+| GET       | `/hash/{hash}`                            | Redirect from a content hash to its named file.                                                                               |
+| GET       | `/view/{*name}`                           | Read-only view of a file by name.                                                                                             |
+| GET       | `/blob/{hash}`                            | Raw blob bytes with a `Content-Type`.                                                                                         |
 
 ### Correct route spellings (WEB-1)
 
@@ -57,38 +59,47 @@ The editor and view routes take a **name**, not a hash, and the name is a wildca
 
 ## HTTP API and partials
 
-| Method            | Path                     | Purpose                                                                                                                                                                                         |
-| ----------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET               | `/api/files`             | File list, as an HTML partial for SPA navigation.                                                                                                                                               |
-| GET               | `/api/home/feed`         | Home feed partial.                                                                                                                                                                              |
-| GET               | `/api/peers`             | Peers partial.                                                                                                                                                                                  |
-| GET, POST         | `/api/blocks`            | List blocks / create a block.                                                                                                                                                                   |
-| POST              | `/api/blocks/remove`     | Remove a block.                                                                                                                                                                                 |
-| POST              | `/api/save`              | Save editor content to the blob store.                                                                                                                                                          |
-| POST              | `/api/new`               | Create a new named file.                                                                                                                                                                        |
-| POST              | `/api/rename`            | Rename, with optional archive of the original or replaced file.                                                                                                                                 |
-| POST              | `/api/copy`              | Copy a name to a new name.                                                                                                                                                                      |
-| POST              | `/api/files/send`        | Server-side send of file references to another server.                                                                                                                                          |
-| POST              | `/api/download`          | Download file content.                                                                                                                                                                          |
-| POST              | `/api/delete`            | Soft-delete a file.                                                                                                                                                                             |
-| POST              | `/api/restore`           | Restore a soft-deleted file. Returns `404` when the file is missing and `409` when it is not deleted.                                                                                           |
-| POST              | `/api/hard-delete`       | Permanently delete a file.                                                                                                                                                                      |
-| POST              | `/api/upload`            | Image upload, multipart, with the route-scoped body limit.                                                                                                                                      |
-| GET               | `/api/images`            | Image listing, paged, with a cursor clamped to the result set.                                                                                                                                  |
-| GET, POST, DELETE | `/api/tags`              | Get, set or delete tags. DELETE modes: exact match, `all: true`, and `all_values: true`. Binary values travel as `value_b64`. The tag wire protocol is in [WebSocket protocols](websockets.md). |
-| GET               | `/api/tags/search`       | Structured tag search: `q` and `ns` parameters; `key:`, `:value`, `key:value`, quoted and bare terms, ANDed.                                                                                    |
-| POST              | `/api/identity/register` | Register a web client identity. Bounded by `ID_WEB_MAX_IDENTITIES`; see [Configuration and environment](configuration.md).                                                                      |
-| GET               | `/api/identity/me`       | The current identity.                                                                                                                                                                           |
-| POST              | `/api/identity/name`     | Update the identity display name.                                                                                                                                                               |
-| POST              | `/api/seitan/invite`     | Seitan admission: create an invite.                                                                                                                                                             |
-| POST              | `/api/seitan/admit`      | Seitan admission: admit with an invite.                                                                                                                                                         |
-| GET               | `/assets/{*path}`        | Embedded static assets; see "Assets" below.                                                                                                                                                     |
+| Method            | Path                       | Purpose                                                                                                                                                                                                           |
+| ----------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET               | `/api/files`               | File list, as an HTML partial for SPA navigation.                                                                                                                                                                 |
+| GET               | `/api/home/feed`           | Home feed partial.                                                                                                                                                                                                |
+| GET               | `/api/peers`               | Peers partial.                                                                                                                                                                                                    |
+| GET, POST         | `/api/blocks`              | List blocks / create a block.                                                                                                                                                                                     |
+| POST              | `/api/blocks/remove`       | Remove a block.                                                                                                                                                                                                   |
+| GET, POST         | `/api/talk/threads`        | A group's thread lines as `id talk threads` prints them; POST `{group, line}` signs the step the line names. 403 when this node is not a member (#7849).                                                          |
+| POST              | `/api/talk/threads/accept` | Accept a proposal: `{group, proposal, media_type?, content}` revises its note on the proposal's base, citing it, as `id talk accept` does. 403 for a non-member, 404 for a proposal this node cannot see (#7849). |
+| POST              | `/api/save`                | Save editor content to the blob store.                                                                                                                                                                            |
+| POST              | `/api/new`                 | Create a new named file.                                                                                                                                                                                          |
+| POST              | `/api/rename`              | Rename, with optional archive of the original or replaced file.                                                                                                                                                   |
+| POST              | `/api/copy`                | Copy a name to a new name.                                                                                                                                                                                        |
+| POST              | `/api/files/send`          | Server-side send of file references to another server.                                                                                                                                                            |
+| POST              | `/api/download`            | Download file content.                                                                                                                                                                                            |
+| POST              | `/api/delete`              | Soft-delete a file.                                                                                                                                                                                               |
+| POST              | `/api/restore`             | Restore a soft-deleted file. Returns `404` when the file is missing and `409` when it is not deleted.                                                                                                             |
+| POST              | `/api/hard-delete`         | Permanently delete a file.                                                                                                                                                                                        |
+| POST              | `/api/upload`              | Image upload, multipart, with the route-scoped body limit.                                                                                                                                                        |
+| GET               | `/api/images`              | Image listing, paged, with a cursor clamped to the result set.                                                                                                                                                    |
+| GET, POST, DELETE | `/api/tags`                | Get, set or delete tags. DELETE modes: exact match, `all: true`, and `all_values: true`. Binary values travel as `value_b64`. The tag wire protocol is in [WebSocket protocols](websockets.md).                   |
+| GET               | `/api/tags/search`         | Structured tag search: `q` and `ns` parameters; `key:`, `:value`, `key:value`, quoted and bare terms, ANDed.                                                                                                      |
+| POST              | `/api/identity/register`   | Register a web client identity. Bounded by `ID_WEB_MAX_IDENTITIES`; see [Configuration and environment](configuration.md).                                                                                        |
+| GET               | `/api/identity/me`         | The current identity.                                                                                                                                                                                             |
+| POST              | `/api/identity/name`       | Update the identity display name.                                                                                                                                                                                 |
+| POST              | `/api/seitan/invite`       | Seitan admission: create an invite.                                                                                                                                                                               |
+| POST              | `/api/seitan/admit`        | Seitan admission: admit with an invite.                                                                                                                                                                           |
+| GET               | `/sw.js`                   | The offline-shell service worker (#13918), served at root scope.                                                                                                                                                  |
+| GET               | `/assets/{*path}`          | Embedded static assets; see "Assets" below.                                                                                                                                                                       |
 
 The delete pair is a web-layer construction: `/api/delete` and `/api/restore` implement soft delete on top of the FileOps hard delete described in [Data stores and schemas](data-stores.md).
 
+## Offline drafts in the editor
+
+A failed save no longer loses the edited document. The frontend's draft store (`pkgs/id/web/src/draft-store.ts`, #14774 slice 4, wired as the production store by #16808) keeps one draft per document name in the browser's IndexedDB — database `id-web`, namespace `drafts` — through the request-batch adapter in `pkgs/id/browser` (port contract v2, #10213/#9082), which was prototype-only until this wiring landed. A draft is a JSON record: the document name, the hash of the server version it was written against, the ProseMirror document, and the last local write time. Every write is a single batch commit under a fresh operation ID, so a retried write dedupes by ID rather than duplicating.
+
+The store layer owns sync: at editor open, a draft may be pushed through the normal `/api/save` path only when the server version it was written against is still the current version; otherwise the draft conflicts — it is kept and logged, never silently overwritten over a newer server document. A push that meets the save path's rate limit (429) is retried (#14774). Drafts are fire-and-forget by contract: a draft failure (the adapter can be unavailable, for example in private mode or when the open is blocked) never fails or blocks a real save. The service worker stays a cache and never sees a draft (#13918 §7).
+
 ## World bridge HTTP routes
 
-These 9 paths are merged into the main router always. The WebSocket socket path comes from `[interfaces.web]` in the app's `app.toml` and defaults to `/ws/world`; see [Configuration and environment](configuration.md).
+The 10 HTTP paths in this table are merged into the main router always. The WebSocket socket path comes from `[interfaces.web]` in the app's `app.toml` and defaults to `/ws/world`; the socket itself is merged only when the app declares one — an app that declares no live channel still serves the 10 HTTP paths. See [Configuration and environment](configuration.md).
 
 | Method    | Path                         | Purpose                                                                                                                         |
 | --------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -100,7 +111,12 @@ These 9 paths are merged into the main router always. The WebSocket socket path 
 | POST      | `/explore/login`             | Explorer login: an admin token is exchanged for the `id_explore` session cookie, scoped to path `/explore`.                     |
 | POST      | `/explore/act`               | Explorer directory action.                                                                                                      |
 | GET       | `/invite`                    | Invite landing page.                                                                                                            |
+| POST      | `/id/session/{id}`           | HTTPS fallback carrier (#5811 §3.2, #8215, #18618): batched client-to-server session frames, the same frames as the WebSocket bridge. The body is length-prefixed frames, or JSON (one frame object, an array, or `{"frames": [...]}`) with an `application/json` content type. The session is held on the server under `{id}` — the first POST spawns it, later POSTs feed it — and the response is `{"frames": [...], "session": id, "ended": bool}` with the server frames the batch produced. |
+| GET       | `/id/session/{id}/stream`    | HTTPS fallback carrier (#18618): the held session's server-to-client frames as SSE, each event's `id` the frame's sequence in the session. A reconnect sends `Last-Event-ID` and resumes after that sequence; a keepalive comment goes out about every 15 seconds. Unknown or retired session IDs answer `404`. |
+| DELETE    | `/id/session/{id}`           | HTTPS fallback carrier (#18618): the leave — ends the held session the way closing a WebSocket does. Unknown session IDs answer `404`. A held session also ends on the session idle timeout or when the world ends it; a POST to an ended ID starts a fresh session under the same ID. |
 | WS        | `/ws/world` (default socket) | World session bridge; the frame protocol is in [WebSocket protocols](websockets.md).                                            |
+
+The three admin routes — `POST /api/world/invite`, `GET /api/world/host-view`, and `GET /api/world/metrics` — take the world admin secret, and all three accept it the same way (#18622): in the `x-world-admin-token` header, or as `Authorization: Bearer <secret>`. The dedicated header is the original spelling and is kept as an alias; either form alone is sufficient on every admin route. The `/api/world/*` and `/id/session/*` routes also have a machine-readable description: the OpenAPI document at `contract/world-openapi.v1.json`, beside the shell contract, guarded by a drift test in `world_ws.rs` that fails when a route changes without the document changing.
 
 ## Program gallery routes
 
@@ -116,6 +132,22 @@ These 7 paths are merged into the main router always. Every one of them answers 
 | GET    | `/api/gallery/collections/{operator}/{name}` | One collection.                                                                                                 |
 | GET    | `/api/gallery/transparency`                  | Removals, refusals and reinstatements, plus the admission posture. Paging: `?after=` and `?limit=`.             |
 
+## Runs, sessions and app presentation
+
+This surface is merged into the main router whenever the running executable can be found (`runs::RunsConfig::current_exe`), which is the case for a served binary. `POST /v1/runs` runs one subcommand of this binary with argv parity, for loopback clients only (#10392 §6.1, #14224); the session and presentation routes are merged into the same sub-router (`runs.rs`, `sessions.rs`, `presentation.rs`).
+
+| Method | Path                                  | Purpose                                                                |
+| ------ | ------------------------------------- | ---------------------------------------------------------------------- |
+| POST   | `/v1/runs`                            | Run one subcommand of this binary with argv parity (loopback only).    |
+| GET    | `/v1/apps/{app}/manifest`             | The app's manifest (§4.5).                                             |
+| POST   | `/v1/sessions`                        | Create a session.                                                      |
+| POST   | `/v1/sessions/{id}/input`             | Send input to a session.                                               |
+| GET    | `/v1/sessions/{id}/events`            | A session's events.                                                    |
+| GET    | `/v1/sessions/{id}/socket`            | A session's socket.                                                    |
+| GET    | `/v1/apps/{app}/assets/{*path}`       | App presentation assets.                                               |
+| GET    | `/v1/apps/{app}/bundle`               | The app's presentation bundle.                                         |
+| GET    | `/v1/apps/{app}/bundle.html`          | The app's presentation bundle as HTML.                                 |
+
 ## WebSocket routes
 
 | Path                  | Protocol                                                |
@@ -127,11 +159,12 @@ Both protocols are specified in full in [WebSocket protocols](websockets.md).
 
 ## The program-only router
 
-`create_program_router` serves one listener pinned to one world. It has 10 paths:
+`create_program_router` serves one listener pinned to one world. It has 14 paths:
 
 - `GET /` — the program page.
+- `GET /sw.js` — the offline-shell service worker, root scope.
 - `GET /assets/{*path}` — embedded static assets.
-- The full world bridge surface above (8 HTTP paths plus the world socket), bound at that world's socket.
+- The full world bridge surface above (10 HTTP paths plus the world socket), bound at that world's socket.
 
 A publication mount serves exactly this router under a mounted prefix.
 

@@ -98,13 +98,18 @@ const argvOf = (content: string): string[] =>
     .map((line) => line.slice("arg: ".length));
 
 describe("plugin.binArgs (MCPX_PLUGIN_BIN_ARGS)", () => {
+  // Every case spawns the real executable through runBin; the first
+  // spawn in the file pays the cold start, which bun's 5s default does
+  // not cover under the nightly stress suite's parallel load (#17221:
+  // the unset case timed out at 5000.01ms while its siblings ran in
+  // ~5ms). Same remedy as plugin/core/ops.test.ts: an explicit 30s.
   test("unset: the executable sees only the tool's own argv", async () => {
     const content = await discoverWithEnv({
       MCPX_PLUGIN_BACKEND: "cli",
       MCPX_PLUGIN_BIN: stubPath,
     });
     expect(argvOf(content)).toEqual(["ls"]);
-  });
+  }, 30_000);
 
   test("whitespace form: each word is prepended in order ahead of the tool's argv", async () => {
     const content = await discoverWithEnv({
@@ -113,7 +118,7 @@ describe("plugin.binArgs (MCPX_PLUGIN_BIN_ARGS)", () => {
       MCPX_PLUGIN_BIN_ARGS: "--config /tmp/mcpx-stub-config --verbose",
     });
     expect(argvOf(content)).toEqual(["--config", "/tmp/mcpx-stub-config", "--verbose", "ls"]);
-  });
+  }, 30_000);
 
   test("JSON form: an argument containing a space arrives as one argv element", async () => {
     const content = await discoverWithEnv({
@@ -122,7 +127,7 @@ describe("plugin.binArgs (MCPX_PLUGIN_BIN_ARGS)", () => {
       MCPX_PLUGIN_BIN_ARGS: '["--greeting", "hello world"]',
     });
     expect(argvOf(content)).toEqual(["--greeting", "hello world", "ls"]);
-  });
+  }, 30_000);
 
   test("a different value yields that value's arguments instead — the setting alone decides", async () => {
     const content = await discoverWithEnv({
@@ -131,5 +136,5 @@ describe("plugin.binArgs (MCPX_PLUGIN_BIN_ARGS)", () => {
       MCPX_PLUGIN_BIN_ARGS: "--other",
     });
     expect(argvOf(content)).toEqual(["--other", "ls"]);
-  });
+  }, 30_000);
 });

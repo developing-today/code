@@ -808,7 +808,10 @@ mod tests {
         let (replica, cursor) = serve_replica(restored, Box::new(Counter { count: 0 })).unwrap();
         assert!(replica.is_read_only());
         assert_eq!(cursor.sequence, writer_sequence);
-        assert_eq!(cursor.entries, 4);
+        // Six journal entries: the header, the issued capability, and
+        // each input's append stamp ahead of its committed event
+        // (#13938 item 1).
+        assert_eq!(cursor.entries, 6);
         let (replica_sequence, replica_records) = replica.records();
         assert_eq!(replica_sequence, writer_sequence);
         assert_eq!(*replica_records, *writer_records);

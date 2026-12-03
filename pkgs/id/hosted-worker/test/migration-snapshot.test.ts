@@ -171,6 +171,11 @@ test("import, stage, then activate after the switch: the target serves the sourc
   const early = await step(dst, "activate", "m-1", 2);
   assert.equal(early.body.error, "target_blobs_missing", "blob bytes must be copied first");
 
+  // A key holding the wrong bytes is not a copied blob (#5523).
+  for (const key of src.bucket.objects.keys()) dst.bucket.objects.set(key, new TextEncoder().encode("wrong"));
+  const corrupt = await step(dst, "activate", "m-1", 2);
+  assert.equal(corrupt.body.error, "target_blobs_unverified", "blob bytes must match their hash and size");
+
   for (const [key, value] of src.bucket.objects) dst.bucket.objects.set(key, value);
   const active = await step(dst, "activate", "m-1", 2);
   assert.equal(active.status, 200, JSON.stringify(active.body));

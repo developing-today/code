@@ -16,6 +16,7 @@ pub mod cursor;
 pub mod delegation;
 pub mod delete_policy;
 pub mod deletion;
+pub mod federated_delete;
 pub mod feed_cursor;
 pub mod navigation;
 pub mod navigation_wire;
@@ -27,6 +28,7 @@ pub mod social_paging;
 pub mod space_binding;
 pub mod term;
 pub mod version;
+pub mod view;
 
 /// Name of this module root, for registry/coverage tooling.
 pub const ROOT_NAME: &str = "graph";

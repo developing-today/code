@@ -550,7 +550,7 @@ describe("intake: what the owner says, routed", () => {
     ]);
     const packet = notePacket(REPO, CFG.queue, 557, "do the latency work first", "expedite", NOW);
     expect(w.packets).toEqual([packet]);
-    expect(packet.priority).toBe(10);
+    expect(packet.priority).toBe(15);
     expect(packet.dedupe_key).toBe(`repo-health:v1:triage:${REPO}:issue:557`); // the issue's one task
     expect(packet.title).toBe(`Owner's note on ${REPO}#557: do the latency work first`);
     queueWouldTake(packet);
@@ -715,7 +715,7 @@ describe("intake: what the owner says, routed", () => {
     const none = world(filing(1));
     await none.plan.intake({ kind: "bug", text: "x", rank: "none" });
     expect((none.calls[0].body as { labels: string[] }).labels).toEqual(["kind/bug", "source/human", "owner/intake"]);
-    expect((none.packets[0] as { priority: number }).priority).toBe(30);
+    expect((none.packets[0] as { priority: number }).priority).toBe(40);
     const high = world(filing(2));
     await high.plan.intake({ kind: "note", text: "x", rank: "priority/critical" });
     expect((high.calls[0].body as { labels: string[] }).labels).toEqual([
