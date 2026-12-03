@@ -3,7 +3,7 @@
 - Slice: #19364 (lane 1322-I, delta PRESS 2026-12-03, programme-slices)
 - Tracker: #9208 — design(pm-orchestration): typed dependencies, notes, journal & field authority
 - Baseline: triage of 2026-12-02 (queue task 26650, comment at 2026-12-02T19:54:07Z)
-- Reads: firsthand GraphQL reads this lane, 2026-12-03 ~19:37–20:35Z (tracker body + all 27 comments; native sub-issue roster with state + updated_at per child)
+- Reads: firsthand GraphQL reads this lane, 2026-12-03 ~19:37–19:47Z (tracker body + all 27 comments; native sub-issue roster with state + updated_at per child)
 
 ## Headline
 
