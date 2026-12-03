@@ -277,13 +277,14 @@ The table-level `UNIQUE (door, provider_sub)` spans **all** rows, active and his
 
 ## Test vectors
 
-`pkgs/id/test-vectors/` contains exactly 3 files. They are conformance fixtures, not stores.
+`pkgs/id/test-vectors/` contains exactly 4 files. They are conformance fixtures, not stores.
 
 | File                              | Schema / content                                                                                                                                                                                                                                                                                                                                                                                 |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `schema.json`                     | A JSON Schema (draft 2020-12) titled "ID/Atlas shared conformance test vectors", with `schema_version` const `1`. `port_kind` is one of `record_store`, `blob_store`, `event_log`, `world_store`, `object_bucket`, `message_stream`, `request_transport`. Operations are `negotiate`, `append`, `read`, `ack`. Negotiation outcomes are `granted`, `unsupported_capability`, `version_mismatch`. |
 | `atlas-content-hash-v1.json`      | `"schema": "atlas-content-hash-compatibility-v1"`. It records the Atlas `chunks.content_hash` field as `producer_unavailable` with empty vectors, and states the interop claim verbatim: "forbidden: do not equate Atlas chunks.content_hash with any ID ContentId profile".                                                                                                                     |
 | `legacy-artifact-signatures.json` | `"schema": "id-atlas-signed-artifact-profiles/v1"`. It pins the legacy `id-artifact-serde-json` signed-bytes definition, the SHA-256 hash rule and the Ed25519 signature rule, using a test-only Ed25519 key (seed = 32 × `0x07`). The file itself warns that this key is never a production key.                                                                                                |
+| `vfs-location-v1.json`            | `"profile": "atlas.vfs-location/v1"`. The golden vectors for the VFS location-record profile v1 (#14177): named records whose typed `LocationView` projections the `id-core` `vfs_location` reading is checked against. The file's own note says expectations are regenerated only by hand review against the profile note.                                                                                                                  |
 
 ## `id compact`: event-store compaction
 

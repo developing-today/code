@@ -125,14 +125,13 @@ The same file calls `id::cli::normalize_args(std::env::args_os())` at line 202, 
 
 The documented quick-start in the `src/lib.rs` header is the embedding form for the store: `open_store(false).await?`, then `store.as_store().blobs().add_bytes(…)` and `store.as_store().tags().set(…)`. All three entry points — `open_store`, `StoreType`, and `load_or_create_keypair` — reach the consumer through the facade's re-exports from `id_store::store`.
 
-A world example comes from the facade's own game-post path. `pkgs/id/src/boards.rs:1592-1594` compiles and runs a guest package through the facade's `id::sandbox` re-export of `id_worlds::sandbox`:
+A world example comes from the facade's own game-post path. `pkgs/id/src/boards.rs:1597-1600` compiles and runs a guest package through the facade's `id::sandbox` re-export of `id_worlds::sandbox`:
 
 ```rust
-let sandbox = crate::sandbox::Sandbox::compile(package_bytes,
-    crate::sandbox::SandboxLimits::default())?;
-let mut instance = sandbox.instantiate(0)?;
-let genesis_bytes = instance.snapshot()?;
-instance.restore(&genesis_bytes)?;
+let sandbox = crate::sandbox::Sandbox::compile(
+    package_bytes,
+    crate::sandbox::SandboxLimits::default(),
+)?;
 ```
 
-The integration test `pkgs/id/tests/first_app_poc.rs:33-45` composes three crates through facade paths in one import block — `id::{chain::{sign, ChainExt, Event}, documents::{DocumentRef, DOCUMENT_KIND}, event_store::{EventStore, Ingest}, idset::…, tag_claims::{TagOp, SET_KIND}, waiting::…}` — and builds the counted did-it view from `id-events` and `id-store` parts with no new protocol code. In total, `use id::` occurs 165 times under `pkgs/id/tests/`, which is the strongest evidence that the re-export list above is the real public API.
+The integration test `pkgs/id/tests/first_app_poc.rs:33-45` composes three crates through facade paths in one import block — `id::{chain::{sign, ChainExt, Event}, documents::{DocumentRef, DOCUMENT_KIND}, event_store::{EventStore, Ingest}, idset::…, tag_claims::{TagOp, SET_KIND}, waiting::…}` — and builds the counted did-it view from `id-events` and `id-store` parts with no new protocol code. In total, `use id::` occurs 223 times under `pkgs/id/tests/`, which is the strongest evidence that the re-export list above is the real public API.

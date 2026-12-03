@@ -22,10 +22,12 @@
 //! `conformance.rs` (#10191) and `store_adapter_profiles.rs`
 //! (#10174). This leg proves the harness and the profile
 //! declarations; exercising the real redb adapter is the named
-//! follow-on in #18872. Slice 2 (a corrupted journal record / blob
-//! byte must fail the proof) and slice 3 (wiring the leg as the
-//! admission check at the #18871 binding point) are sequenced on
-//! the issue, in that order.
+//! follow-on in #18872. Slice 2 (the corruption cases: a flipped
+//! blob byte and a tampered journal record must each fail the
+//! proof) is included below; slice 3 (the admission wire: the set
+//! of profiles the #18871 binding point admits is exactly the
+//! set this leg proves, and an unknown profile is refused at
+//! admission) closes the file.
 //!
 //! Profile coverage is keyed to the binding point #18871 landed:
 //! a namespace definition may bind only a profile named in
@@ -42,7 +44,10 @@ mod port_adapter;
 
 use std::collections::{BTreeMap, HashSet};
 
-use id_core::namespace_definition::KNOWN_STORE_PROFILES;
+use id_core::namespace_definition::{
+    CoreKind, KNOWN_STORE_PROFILES, LocalRegistry, NamespaceDefinition, NamespaceError,
+    NamespaceId, RegistryId, Token,
+};
 use id_core::port::{Port, PortError};
 use port_adapter::{CommitAmbiguity, CommitOutcome, StoreProfile, redb_profile, turso_profile};
 
@@ -520,7 +525,7 @@ fn rebuild_leg_covers_every_bindable_rust_profile() {
     // leg above; `indexeddb` is browser-owned (TypeScript suite),
     // as in conformance.rs's capability-report test.
     let mut covered: Vec<&str> = Vec::new();
-    for profile_id in KNOWN_STORE_PROFILES {
+    for &profile_id in KNOWN_STORE_PROFILES {
         match profile_id {
             "redb" => {
                 assert_eq!(redb_profile().descriptor().resource_id, "redb");
@@ -580,5 +585,129 @@ fn rebuild_fails_when_a_journal_blob_is_missing() {
             address,
             seq: 0,
         })
+    );
+}
+
+#[test]
+fn rebuild_fails_when_a_blob_byte_is_flipped() {
+    // Slice 2, corruption case 1: a byte flipped inside a stored
+    // blob. The blob is still present under the address the
+    // journal names, but its bytes no longer hash to that
+    // address — the rebuild must fail the proof as CorruptBlob,
+    // naming the epoch, for every declared profile.
+    for profile in [redb_profile(), turso_profile()] {
+        let mut adapter = SimulatedAdapter::new(profile);
+        adapter
+            .commit("op-1", &[put("groups", "g1", b"alpha")], false)
+            .unwrap();
+        adapter
+            .commit("op-2", &[put("groups", "g2", b"beta")], false)
+            .unwrap();
+        let address = digest(b"beta");
+        let stored = adapter.blobs.blobs.get_mut(&address).unwrap();
+        stored[0] ^= 0xff;
+        assert_eq!(
+            rebuild(&adapter.journal, &adapter.blobs),
+            Err(RebuildError::CorruptBlob {
+                address,
+                seq: 1,
+            })
+        );
+    }
+}
+
+#[test]
+fn rebuild_proof_fails_when_a_journal_record_is_tampered() {
+    // Slice 2, corruption case 2: a journal record rewritten to
+    // name a different (present, well-formed) blob. The rebuild
+    // itself runs — the tampered journal is internally
+    // consistent — but the rebuilt state diverges from the live
+    // state, so the proof (rebuilt == live == model, digest
+    // included) fails. That divergence is exactly what the proof
+    // exists to catch.
+    let mut adapter = SimulatedAdapter::new(redb_profile());
+    let mut model = ReferenceModel::default();
+    let writes = [put("groups", "g1", b"alpha"), put("tags", "t1", b"red")];
+    adapter.commit("op-1", &writes, true).unwrap();
+    model.apply("op-1", &writes);
+    assert_rebuild_proof(&adapter, &model, "before tamper");
+
+    // Repoint the journal's first write at the second write's
+    // blob: `g1` now rebuilds as `red` instead of `alpha`.
+    let other = adapter.journal.entries[0].writes[1].value.clone();
+    adapter.journal.entries[0].writes[0].value = other;
+    let rebuilt = rebuild(&adapter.journal, &adapter.blobs).unwrap();
+    assert_ne!(
+        rebuilt, adapter.live,
+        "tampered journal must not rebuild to the live state"
+    );
+    assert_ne!(
+        state_digest(&rebuilt, adapter.journal.epoch()),
+        state_digest(&adapter.live, adapter.journal.epoch()),
+        "tampered journal must not rebuild to the live digest"
+    );
+}
+
+/// A namespace definition binding `profile`, well-formed in
+/// every other field, for the admission tests.
+fn definition_binding(profile: &str) -> NamespaceDefinition {
+    let token = |field: &'static str, text: &str| Token::new(field, text).unwrap();
+    NamespaceDefinition {
+        namespace: NamespaceId::new("conformance").unwrap(),
+        core: CoreKind::Array,
+        handler: token("handler", "core"),
+        encoding_profile: token("encoding_profile", "encoding"),
+        read_policy: token("read_policy", "read"),
+        write_policy: token("write_policy", "write"),
+        shorthand_policy: token("shorthand_policy", "shorthand"),
+        schema_version: 1,
+        store_profile: token("store_profile", profile),
+    }
+}
+
+#[test]
+fn admission_at_the_binding_point_accepts_exactly_the_proven_profiles() {
+    // Slice 3, the admission wire. The binding point #18871
+    // landed is `LocalRegistry::define`, which runs
+    // `check_store_profile` before filing a definition. This
+    // test wires the rebuild leg to that point: every profile
+    // admission accepts is a profile this suite proves (the two
+    // Rust profiles run the leg above; `indexeddb` is the one
+    // browser-owned profile, proven by the TypeScript suite), and
+    // a profile admission refuses is refused here, at define
+    // time — rejected at admission, not at first use, per the
+    // issue's acceptance sketch.
+    let mut registry = LocalRegistry::new(RegistryId::server("conformance").unwrap());
+    for profile_id in KNOWN_STORE_PROFILES {
+        registry
+            .define(definition_binding(profile_id))
+            .unwrap_or_else(|error| {
+                panic!("admission refused known profile {profile_id}: {error:?}")
+            });
+        // The admitted profile is filed under its binding.
+        let filed = registry
+            .resolve(&NamespaceId::new("conformance").unwrap())
+            .unwrap();
+        assert_eq!(filed.store_profile.as_str(), *profile_id);
+        // Fresh registry per profile: the namespace name is the
+        // same in every iteration.
+        registry = LocalRegistry::new(RegistryId::server("conformance").unwrap());
+    }
+
+    // An engine nobody declared is refused at admission, with
+    // the typed error, before any definition is filed.
+    let refused = registry.define(definition_binding("not-a-profile"));
+    assert!(
+        matches!(
+            refused,
+            Err(NamespaceError::UnknownStoreProfile { ref profile }) if profile == "not-a-profile"
+        ),
+        "unknown profile must be refused at admission, got {refused:?}"
+    );
+    assert!(
+        registry
+            .resolve(&NamespaceId::new("conformance").unwrap())
+            .is_err(),
+        "a refused definition must not be filed"
     );
 }
