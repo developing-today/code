@@ -121,4 +121,5 @@
   - [Purity levels: what an app may depend on, and what a re-run needs](research/research-purity.md)
   - [Shared worlds before ID: history and prior art](research/research-history.md)
   - [Apps: kinds not yet built, a starter library, and fantasy consoles](research/research-apps.md)
+  - [Platforms: components, specializations, and capability composition](research/research-platforms.md)
   - [Maintaining and publishing the ID book](research/landing.md)
