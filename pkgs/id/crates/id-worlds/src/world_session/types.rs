@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
 use crate::directory_auth::Signed;
+use crate::multi_transport::{CarrierKind, WorldJoinPolicy};
 use crate::world::{
     CapabilityBounds, FileScope, Isolation, MetricsSnapshot, SessionId, WorldEvent, WorldHandle,
     WorldMetrics, WorldPolicy, WorldSnapshot,
@@ -119,6 +120,16 @@ pub struct SessionConfig {
     /// receives the store directly; D1-040 decision 7). Falls back to
     /// the world service's own blob store when `None`.
     pub documents_store: Option<Store>,
+    /// The carrier this session arrives on, when the transport declares
+    /// one (#18621). Paired with `join_policy`, it gates `join` frames:
+    /// transports that cannot name their carrier (in-memory tests, the
+    /// WebSocket front door) leave it `None` and are not gated.
+    pub carrier: Option<CarrierKind>,
+    /// The world's declared minimum-carrier join policy (#18621). When
+    /// both this and `carrier` are set, a `join` below the minimum tier
+    /// is refused with the policy's named reason, or admitted read-only
+    /// when the policy allows read-only joins below the minimum.
+    pub join_policy: Option<WorldJoinPolicy>,
 }
 
 impl Default for SessionConfig {
@@ -127,6 +138,8 @@ impl Default for SessionConfig {
             join_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_mins(10),
             documents_store: None,
+            carrier: None,
+            join_policy: None,
         }
     }
 }

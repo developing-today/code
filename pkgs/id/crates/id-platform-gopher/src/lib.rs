@@ -108,6 +108,12 @@ impl GopherRegistry {
         if normalized.is_empty() {
             let mut menu = String::new();
             let _ = write!(menu, "iid Gopher Platform\tfake\t(NULL)\t0\r\n");
+            // #18621 surface declaration, visible before a client opens
+            // any app: this platform is a separate, non-world surface.
+            let _ = write!(
+                menu,
+                "iStandalone app surface - not a world session: apps here run outside any world, with no world authority, history, or journal.\tfake\t(NULL)\t0\r\n"
+            );
             let _ = write!(
                 menu,
                 "0About id Gopher Platform\t/doc/1\t{clean_host}\t{port}\r\n"
@@ -497,6 +503,20 @@ mod tests {
         let apps_menu = populated.dispatch_selector("/apps", "127.0.0.1", 7070);
         assert_strict_gopher_menu(&apps_menu);
         assert!(apps_menu.contains("1chess\t/apps/chess\t127.0.0.1\t7070\r\n"));
+    }
+
+    #[test]
+    fn root_menu_declares_standalone_non_world_surface() {
+        // Oracle: #18621 acceptance — the Gopher root, visible before a
+        // client opens any app, declares this platform a separate,
+        // non-world surface.
+        let reg = GopherRegistry::new();
+        let root = reg.dispatch_selector("", "127.0.0.1", 7070);
+        assert!(
+            root.contains("not a world session"),
+            "root menu must declare the non-world surface: {root:?}"
+        );
+        assert!(root.contains("no world authority, history, or journal"));
     }
 
     #[test]
