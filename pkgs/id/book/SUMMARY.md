@@ -121,6 +121,7 @@
   - [Purity levels: what an app may depend on, and what a re-run needs](research/research-purity.md)
   - [Shared worlds before ID: history and prior art](research/research-history.md)
   - [Apps: kinds not yet built, a starter library, and fantasy consoles](research/research-apps.md)
+  - [Starter-library catalogue: the living conformance record](research/starter-catalogue.md)
   - [Data: store pluralism, graph access patterns, and namespaces](research/research-data.md)
   - [Graph access, live query, and OCAP: who may ask the graph what](research/research-graph-access.md)
   - [Gap areas: versioning, governance, abuse, accessibility, discovery, backup, deprecation](research/research-gaps.md)
