@@ -156,6 +156,24 @@ For a claimed queue-work implementation task, record the claiming lane's
 option under `rule: "exception"` with an `exception_id` citing #8187; the
 claim itself is the placement.
 
+## Machine pool on automatic queue claims (#2179)
+
+The automatic `repo-queue claim` path can consume the machine registry reader
+before it contacts the queue broker. Configure `FLEET_MACHINE_PLACEMENT_REGISTRY`
+and `FLEET_MACHINE_ID` together on every eligible worker host; the reader
+binary is `fleet-machine-placement` on `PATH`, or the executable named by
+`FLEET_MACHINE_PLACEMENT_BIN`. The client invokes it with `--select --json
+--require queue_worker`. Only the registry-selected machine proceeds to the
+automatic queue claim. An unavailable or invalid reader fails closed before a
+claim; a non-selected host returns the normal no-work status. Explicit by-id
+claims and session transfers keep their named claim path.
+
+When the machine gate and `FLEET_PLACEMENT_POLICY` emission are enabled, the
+queue-worker placement record carries the selected registry id in `machine`
+and the reader's health view and tier in `machine_view`. With both identity
+settings unset, existing queue-claim behavior and placement records remain
+unchanged.
+
 ## Not in this PoC (the rollout this PoC is reviewed for)
 
 - Wiring into the live fleet queue client or the OpenChamber dispatcher
