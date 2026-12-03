@@ -153,8 +153,9 @@ pub trait Store {
     fn insert_account(&mut self, account: AccountRecord) -> Result<(), StoreError>;
 }
 
-/// In-memory [`Store`] enforcing the migration's constraints. Used
-/// by tests, by callers that rebuild the registry from another
+/// In-memory [`Store`] enforcing the migration's constraints.
+///
+/// Used by tests, by callers that rebuild the registry from another
 /// durable record, and as the read view of the Postgres store
 /// (`postgres` feature), whose writes it vets before they reach the
 /// database.
