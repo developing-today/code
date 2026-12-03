@@ -183,7 +183,6 @@ fn sandbox_engine() -> Result<Engine> {
 /// calls reach the fuel-slice check at least this often; short calls
 /// below `INITIAL_GUEST_YIELD_FUEL` finish without a permit queue round trip.
 const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_micros(250);
-const INITIAL_GUEST_YIELD_FUEL: u64 = 2_500_000;
 const GUEST_YIELD_FUEL_PER_TURN: u64 = 250_000;
 
 /// Advance the epoch of `engine`, and of every other live sandbox
@@ -231,19 +230,18 @@ fn lock_turn(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Arm `store`'s quantum boundaries: once the call holding a permit
-/// in `turn` spends a minimum fuel slice, it offers the permit back
-/// to a waiter the grant rule puts first. Short guest calls finish
-/// uninterrupted; long calls resume with their state and fuel intact.
+/// Arm `store`'s quantum boundaries. Keys with known short updates
+/// get a warm-up budget; unknown and long calls offer their permit
+/// at each small slice. The guest's state and fuel are untouched.
 fn arm_quanta<T: Send + 'static>(store: &mut Store<T>, turn: GuestTurn, fuel_limit: u64) {
     store.set_epoch_deadline(1);
     store.epoch_deadline_callback(move |context| {
         if let Some(permit) = lock_turn(&turn).as_mut() {
             let spent = fuel_limit.saturating_sub(context.get_fuel().unwrap_or(fuel_limit));
-            permit.yield_turn_after_fuel(
+            permit.yield_turn_adaptively(
                 spent,
-                INITIAL_GUEST_YIELD_FUEL,
                 GUEST_YIELD_FUEL_PER_TURN,
+                crate::guest_burn::SHORT_GUEST_CALL_FUEL,
             );
         }
         Ok(wasmtime::UpdateDeadline::Continue(1))
@@ -983,13 +981,22 @@ impl WorldInstance {
     /// configured for creator-principal charging and carries no
     /// recorded creator. The call does not run and nothing is
     /// charged; see [`crate::account_charge`].
-    fn run_guest_call<T>(&mut self, call: impl FnOnce(&mut Self) -> T) -> Result<T> {
+    fn run_guest_call<T>(
+        &mut self,
+        call_kind: GuestCall,
+        call: impl FnOnce(&mut Self) -> T,
+    ) -> Result<T> {
         let account = self.resolve_guest_charge()?;
         let budget = std::sync::Arc::clone(&self.burn_budget);
         let key = self.charge_key.clone();
         let allowance = self.limits.fuel;
         let admitted = |instance: &mut Self| {
-            let permit = budget.acquire_charged(&key, &account, allowance);
+            let permit = budget.acquire_charged_with_classification(
+                &key,
+                &account,
+                allowance,
+                call_kind == GuestCall::Update,
+            );
             // Held where the call's quantum boundaries can yield it.
             *lock_turn(&instance.active_permit) = Some(permit);
             call(instance)
@@ -1079,7 +1086,9 @@ impl WorldInstance {
         // The world's participant limit keeps IDs far below i32::MAX; clamp
         // defensively so a hostile caller can never wrap the guest argument.
         let participant = i32::try_from(participant).unwrap_or(i32::MAX);
-        let result = self.run_guest_call(|instance| instance.update_inner(participant, event))?;
+        let result = self.run_guest_call(GuestCall::Update, |instance| {
+            instance.update_inner(participant, event)
+        })?;
         self.settle(GuestCall::Update);
         if result.is_err() {
             self.poisoned = true;
@@ -1120,7 +1129,7 @@ impl WorldInstance {
             !self.poisoned,
             "world guest is poisoned after a previous failure"
         );
-        let result = self.run_guest_call(|instance| instance.view_inner())?;
+        let result = self.run_guest_call(GuestCall::View, |instance| instance.view_inner())?;
         self.settle(GuestCall::View);
         // A trapped view does not poison the instance: rendering never changes
         // the model, so the next event retries against intact state (F11.17).
@@ -1155,8 +1164,9 @@ impl WorldInstance {
         let Some(layout) = self.layout.clone() else {
             return self.view();
         };
-        let result =
-            self.run_guest_call(|instance| instance.layout_inner(&layout, width, height))?;
+        let result = self.run_guest_call(GuestCall::Layout, |instance| {
+            instance.layout_inner(&layout, width, height)
+        })?;
         self.settle(GuestCall::Layout);
         // As with `view`, a trapped layout does not poison the instance.
         result
@@ -1197,7 +1207,9 @@ impl WorldInstance {
         let Some(records) = self.records.clone() else {
             return Ok(None);
         };
-        let result = self.run_guest_call(|instance| instance.records_inner(&records))?;
+        let result = self.run_guest_call(GuestCall::Records, |instance| {
+            instance.records_inner(&records)
+        })?;
         self.settle(GuestCall::Records);
         if result.is_err() {
             self.poisoned = true;
@@ -1227,7 +1239,9 @@ impl WorldInstance {
         let Some(wants) = self.wants.clone() else {
             return Ok(None);
         };
-        let result = self.run_guest_call(|instance| instance.wants_inner(&wants))?;
+        let result = self.run_guest_call(GuestCall::Wants, |instance| {
+            instance.wants_inner(&wants)
+        })?;
         self.settle(GuestCall::Wants);
         if result.is_err() {
             self.poisoned = true;
@@ -1258,7 +1272,9 @@ impl WorldInstance {
         let Some(snapshot) = self.snapshot.clone() else {
             return Ok(None);
         };
-        let result = self.run_guest_call(|instance| instance.snapshot_inner(&snapshot))?;
+        let result = self.run_guest_call(GuestCall::Snapshot, |instance| {
+            instance.snapshot_inner(&snapshot)
+        })?;
         self.settle(GuestCall::Snapshot);
         if result.is_err() {
             self.poisoned = true;
@@ -1292,7 +1308,9 @@ impl WorldInstance {
             anyhow::bail!("guest exports no `plaza_restore`");
         };
         self.check_message_size(snapshot)?;
-        let result = self.run_guest_call(|instance| instance.restore_inner(&restore, snapshot))?;
+        let result = self.run_guest_call(GuestCall::Restore, |instance| {
+            instance.restore_inner(&restore, snapshot)
+        })?;
         self.settle(GuestCall::Restore);
         if result.is_err() {
             self.poisoned = true;

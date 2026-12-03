@@ -86,6 +86,19 @@ use std::time::{Duration, Instant};
 /// stay ordered behind the light ones.
 const ATTAINED_HALF_LIFE: Duration = Duration::from_secs(1);
 
+/// Guest updates below this spend have completed as short calls in
+/// the reference workload; once a key exceeds it, keep slicing that
+/// key's later calls.
+pub(crate) const SHORT_GUEST_CALL_FUEL: u64 = 2_500_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CallClass {
+    #[default]
+    Unknown,
+    Short,
+    Long,
+}
+
 /// Default concurrency bound for the shared budget. Use one quarter of
 /// the logical CPUs, rounded down and clamped to one, for guest calls;
 /// the remaining capacity serves async actors, input drivers, journal
@@ -145,6 +158,9 @@ struct KeyCharge {
     waits: u64,
     settled_fuel: u64,
     yields: u64,
+    /// Sticky classification from completed guest updates. A long
+    /// update opts the key into turn slicing for later updates.
+    call_class: CallClass,
     /// Decayed attained service (fuel) as of `attained_at`.
     attained: f64,
     attained_at: Option<Instant>,
@@ -356,6 +372,18 @@ impl GuestBurnBudget {
         account: &str,
         fuel_allowance: u64,
     ) -> GuestBurnPermit {
+        self.acquire_charged_with_classification(key, account, fuel_allowance, false)
+    }
+
+    /// Admit one guest call, optionally using and recording its
+    /// per-key short/long update classification.
+    pub fn acquire_charged_with_classification(
+        self: &Arc<Self>,
+        key: &str,
+        account: &str,
+        fuel_allowance: u64,
+        classify_call: bool,
+    ) -> GuestBurnPermit {
         let mut state = self.lock_state();
         if state.waiters.is_empty()
             && state.in_flight < self.max_concurrent
@@ -371,11 +399,18 @@ impl GuestBurnBudget {
             Self::admit(&mut state, key, account);
             self.notify_next(&state, Instant::now());
         }
+        let call_class = if classify_call {
+            state.key_mut(key).call_class
+        } else {
+            CallClass::Unknown
+        };
         GuestBurnPermit {
             budget: Arc::clone(self),
             key: key.to_owned(),
             account: account.to_owned(),
             fuel_allowance,
+            classify_call,
+            call_class,
             charged: 0,
             settled: false,
         }
@@ -484,12 +519,25 @@ impl GuestBurnBudget {
         charge.admitted += 1;
     }
 
-    fn release(&self, key: &str, account: &str, fuel_charged: u64) {
+    fn release(
+        &self,
+        key: &str,
+        account: &str,
+        fuel_charged: u64,
+        completed_call_fuel: Option<u64>,
+    ) {
         let mut state = self.lock_state();
         state.in_flight = state.in_flight.saturating_sub(1);
         let charge = state.key_mut(key);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel_charged, Instant::now());
+        if let Some(fuel) = completed_call_fuel {
+            if fuel >= SHORT_GUEST_CALL_FUEL {
+                state.key_mut(key).call_class = CallClass::Long;
+            } else if state.key_mut(key).call_class != CallClass::Long {
+                state.key_mut(key).call_class = CallClass::Short;
+            }
+        }
         let charge = state.account_mut(account);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel_charged, Instant::now());
@@ -543,6 +591,8 @@ pub struct GuestBurnPermit {
     key: String,
     account: String,
     fuel_allowance: u64,
+    classify_call: bool,
+    call_class: CallClass,
     /// Fuel already settled at earlier turn boundaries
     /// ([`Self::yield_turn`]); the final settlement charges the rest.
     charged: u64,
@@ -568,6 +618,7 @@ impl GuestBurnPermit {
             &self.key,
             &self.account,
             fuel_spent.saturating_sub(self.charged),
+            self.classify_call.then_some(fuel_spent),
         );
         self.settled = true;
     }
@@ -584,22 +635,24 @@ impl GuestBurnPermit {
         self.budget.yield_turn(&self.key, &self.account, fuel)
     }
 
-    /// Let a call reach `initial_fuel` before its first turn transfer,
-    /// then use `turn_fuel` between later transfers. Short calls can
-    /// finish without queue round trips; long calls still share turns.
-    pub fn yield_turn_after_fuel(
+    /// Apply the observed per-key policy at a quantum boundary. A
+    /// short key gets a warm-up budget before its first long call is
+    /// reclassified; unknown and long keys use the small turn slice.
+    pub fn yield_turn_adaptively(
         &mut self,
         fuel_spent: u64,
-        initial_fuel: u64,
         turn_fuel: u64,
+        short_call_warmup_fuel: u64,
     ) -> bool {
-        let minimum_fuel = if self.charged == 0 {
-            initial_fuel
-        } else {
-            turn_fuel
+        let minimum_fuel = match self.call_class {
+            CallClass::Short => short_call_warmup_fuel,
+            CallClass::Unknown | CallClass::Long => turn_fuel,
         };
         if fuel_spent.saturating_sub(self.charged) < minimum_fuel {
             return false;
+        }
+        if self.call_class == CallClass::Short {
+            self.call_class = CallClass::Long;
         }
         self.yield_turn(fuel_spent)
     }
@@ -612,6 +665,7 @@ impl Drop for GuestBurnPermit {
                 &self.key,
                 &self.account,
                 self.fuel_allowance.saturating_sub(self.charged),
+                self.classify_call.then_some(self.fuel_allowance),
             );
         }
     }
@@ -747,19 +801,31 @@ mod tests {
     }
 
     #[test]
-    fn guest_burn_yield_uses_a_warmup_then_short_turns() {
+    fn guest_burn_update_classification_adapts_warmup_and_turns() {
         let budget = Arc::new(GuestBurnBudget::new(1));
-        let mut permit = budget.acquire("spinner", 10_000);
-        assert!(!permit.yield_turn_after_fuel(2_499, 2_500, 250));
-        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 0);
-        assert!(!permit.yield_turn_after_fuel(2_500, 2_500, 250));
-        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 2_500);
-        assert!(!permit.yield_turn_after_fuel(2_749, 2_500, 250));
-        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 2_500);
-        assert!(!permit.yield_turn_after_fuel(2_750, 2_500, 250));
-        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 2_750);
-        permit.settle(3_000);
-        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 3_000);
+        let first =
+            budget.acquire_charged_with_classification("spinner", "account", 10_000_000, true);
+        assert_eq!(first.call_class, CallClass::Unknown);
+        first.settle(2_000_000);
+        assert_eq!(budget.lock_state().keys["spinner"].call_class, CallClass::Short);
+
+        let mut short =
+            budget.acquire_charged_with_classification("spinner", "account", 10_000_000, true);
+        assert_eq!(short.call_class, CallClass::Short);
+        assert!(!short.yield_turn_adaptively(2_499_999, 250_000, SHORT_GUEST_CALL_FUEL));
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 2_000_000);
+        assert!(!short.yield_turn_adaptively(SHORT_GUEST_CALL_FUEL, 250_000, SHORT_GUEST_CALL_FUEL));
+        assert_eq!(short.call_class, CallClass::Long);
+        short.settle(3_000_000);
+        assert_eq!(budget.lock_state().keys["spinner"].call_class, CallClass::Long);
+
+        let mut long =
+            budget.acquire_charged_with_classification("spinner", "account", 10_000_000, true);
+        assert_eq!(long.call_class, CallClass::Long);
+        assert!(!long.yield_turn_adaptively(250_000, 250_000, SHORT_GUEST_CALL_FUEL));
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 5_250_000);
+        long.settle(500_000);
+        assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 5_500_000);
     }
 
     #[test]
@@ -775,7 +841,7 @@ mod tests {
         });
         wait_until(|| budget.waiting() == 1);
         let spinner = thread::spawn(move || {
-            let gave_way = spinner.yield_turn_after_fuel(5_000, 5_000, 250);
+            let gave_way = spinner.yield_turn_adaptively(5_000, 250, SHORT_GUEST_CALL_FUEL);
             spinner.settle(9_000);
             gave_way
         });
