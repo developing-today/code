@@ -22,6 +22,7 @@ pub mod cap_diff;
 pub mod cap_notice;
 pub mod ceiling_audit;
 pub mod composition_purity;
+pub mod creation_cap;
 pub mod declaration;
 pub mod governance;
 pub mod http_fetch_url;
