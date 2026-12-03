@@ -181,6 +181,8 @@ type Options struct {
 	// caller's per-command default switched it on (#1868 point 4):
 	// the Deno-only notice is suppressed for a defaulted check.
 	TypeCheckDefaulted bool `json:"typecheckDefaulted,omitempty"`
+	// Compile is off, auto or always; empty takes the daemon's setting.
+	Compile string `json:"compile,omitempty"`
 	// Imports is off, report or prepare; empty takes the daemon's default.
 	Imports string `json:"imports,omitempty"`
 	// ImportsOnDynamic is warn, fail or ignore; empty takes the daemon's.
@@ -713,6 +715,7 @@ type Source interface {
 type Limits struct {
 	Timeout     time.Duration
 	Runtime     string
+	Compile     string
 	Permissions string
 	// Interpreter is the configured script.interpreter command line.
 	Interpreter string
@@ -755,6 +758,7 @@ func DefaultLimits() Limits {
 	return Limits{
 		Timeout:         defaults.ExecTimeout,
 		Runtime:         "auto",
+		Compile:         "off",
 		Permissions:     defaults.Permissions,
 		CaptureConsole:  defaults.CaptureConsole,
 		Delivery:        defaults.ExecDelivery,
@@ -1024,6 +1028,7 @@ func (s *Service) Run(ctx context.Context, req Request, sink Sink) (*Result, err
 		Permissions:            firstNonEmpty(opts.Permissions, s.Limits.Permissions),
 		CaptureConsole:         capture,
 		TypeCheck:              firstNonEmpty(opts.TypeCheck, s.Limits.Typecheck),
+		Compile:                firstNonEmpty(opts.Compile, s.Limits.Compile),
 		TypeCheckOnError:       firstNonEmpty(opts.TypeCheckOnError, s.Limits.TypeCheckOnError),
 		TypeCheckOnUnsupported: firstNonEmpty(opts.TypeCheckOnUnsupported, s.Limits.TypeCheckOnUnsupported),
 		CheckJs:                checkJs,

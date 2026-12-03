@@ -954,7 +954,10 @@ impl WorldService {
             let limits = runtime.sandbox;
             let compile_bytes = wasm.clone();
             let program = tokio::task::spawn_blocking(move || {
-                crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)
+                let mut guest =
+                    crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)?;
+                crate::world_store::admit_guest_under(&mut guest, &runtime);
+                anyhow::Ok(guest)
             })
             .await
             .map_err(|_| InstallError::InvalidModule)?
@@ -1118,7 +1121,10 @@ impl WorldService {
         let limits = runtime.sandbox;
         let compile_bytes = wasm.clone();
         let program = tokio::task::spawn_blocking(move || {
-            crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)
+            let mut guest =
+                crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)?;
+            crate::world_store::admit_guest_under(&mut guest, &runtime);
+            anyhow::Ok(guest)
         })
         .await
         .map_err(|_| InstallError::InvalidModule)?

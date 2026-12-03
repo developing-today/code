@@ -36,6 +36,7 @@
 //! | `capabilities.request` | Gated (parse): the one entry rule. Vocabulary deliberately ungated: capability names are an open vocabulary; the gate guarantees only the exact-match shape (non-blank, unpadded, distinct). |
 //! | `resources.files` | Gated (parse): the one entry rule plus folder confinement: non-empty, relative, every component a plain name, no empty/`.`/`..` segment (`is_confined_relative_path`); glob segments are ordinary names. Empty `files = []` is deliberately legal (required disposition 2): the section is optional and packages nothing, and no consumer in this crate reads the list as a defect. |
 //! | `curator` | Carried only (#18845): an optional table of `namespace`, `kinds` and `quota`, unknown fields rejected. Its values are checked against the curator's kinds by `id_platform_gemini::curator::CuratorDeclaration`, not here. |
+//! | `bridge` | Carried only (#18845): an optional table of `namespace`, `kinds`, `quota`, `channels` and `capture_ttl_seconds`, unknown fields rejected. Its values are checked against the bridge's kinds and the IRC channel-name rules by `id_bridge_irc::bridge::BridgeDeclaration`, not here. |
 //! | Unknown fields, any level | Gated (parse): `deny_unknown_fields` on every struct; missing required fields fail the TOML parse. |
 //! | Root read (discovery) | Gated: a root that cannot be canonicalized or read, missing included, is one named error entry naming the root, and zero apps; a readable empty root is zero apps and zero errors, so the three states stay distinguishable. |
 //! | Entry filtering (discovery) | Immediate children only, no recursion. Non-directories and folders without `app.toml` are skipped silently, deliberately: not every folder is an app. An entry that errors while iterating is a named error, not a silent skip. |
@@ -131,6 +132,30 @@ pub struct AppManifest {
     /// carries it.
     #[serde(default)]
     pub curator: Option<Curator>,
+    /// Optional bridge declaration (`[bridge]`, #18845): the channel
+    /// source set and creation grant a bridge app asks for. Validated by
+    /// `id_bridge_irc::bridge::BridgeDeclaration`; the parser only
+    /// carries it.
+    #[serde(default)]
+    pub bridge: Option<Bridge>,
+}
+
+/// Bridge declaration (`[bridge]` in `app.toml`, #18845): the namespace
+/// bridged messages land in, the kinds the bridge files, its quota, the
+/// channels it reads from and posts to, and how long captures are kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bridge {
+    /// The namespace bridged objects land in.
+    pub namespace: String,
+    /// The object and link kinds the bridge files.
+    pub kinds: Vec<String>,
+    /// Most creations the bridge asks for under one grant.
+    pub quota: u64,
+    /// The channels the bridge reads from and posts to.
+    pub channels: Vec<String>,
+    /// How long a capture is kept, in seconds.
+    pub capture_ttl_seconds: u64,
 }
 
 /// Curator declaration (`[curator]` in `app.toml`, #18845): the one
@@ -970,6 +995,36 @@ route = "/tic-tac-toe"
         let source = fs::read_to_string(path).unwrap();
         let manifest = parse_app_manifest(&source, "gemini-viewer").unwrap();
         assert!(manifest.curator.is_some());
+    }
+
+    #[test]
+    fn parses_and_carries_bridge_section() {
+        let source = format!(
+            "{MANIFEST}\n[bridge]\nnamespace = \"irc/messages\"\nkinds = [\"irc-message\", \"irc-reply\"]\nquota = 64\nchannels = [\"#id\"]\ncapture_ttl_seconds = 600\n"
+        );
+        let bridge = parse_app_manifest(&source, "tic-tac-toe")
+            .unwrap()
+            .bridge
+            .unwrap();
+        assert_eq!(bridge.namespace, "irc/messages");
+        assert_eq!(bridge.kinds, ["irc-message", "irc-reply"]);
+        assert_eq!(bridge.quota, 64);
+        assert_eq!(bridge.channels, ["#id"]);
+        assert_eq!(bridge.capture_ttl_seconds, 600);
+        assert_eq!(
+            parse_app_manifest(MANIFEST, "tic-tac-toe").unwrap().bridge,
+            None
+        );
+        let unknown = format!("{source}network = \"example-net\"\n");
+        assert!(parse_app_manifest(&unknown, "tic-tac-toe").is_err());
+    }
+
+    #[test]
+    fn checked_in_irc_manifest_declares_its_bridge() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/irc/app.toml");
+        let source = fs::read_to_string(path).unwrap();
+        let manifest = parse_app_manifest(&source, "irc").unwrap();
+        assert!(manifest.bridge.is_some());
     }
 
     #[test]
