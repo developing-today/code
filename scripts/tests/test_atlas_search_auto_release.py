@@ -19,6 +19,7 @@ class AtlasAutoReleaseContract(unittest.TestCase):
         worker_config = (ROOT / "pkgs/atlas-search/worker/cloudflare.config.ts").read_text()
         wrangler_config = (ROOT / "pkgs/atlas-search/worker/wrangler.toml").read_text()
         shared_gate = (ROOT / ".github/scripts/cf-worker-version-release.sh").read_text()
+        deploy_recorder = (ROOT / "pkgs/atlas-search/worker/scripts/record-deploy.mjs").read_text()
         registry = (ROOT / "pm-stack/platform/workers.json").read_text()
 
         self.assertIn('branches: [main]', workflow)
@@ -29,7 +30,7 @@ class AtlasAutoReleaseContract(unittest.TestCase):
         self.assertIn('--health-url https://atlas-search.developing-today.workers.dev/version', workflow)
         self.assertIn('d1 migrations apply atlas-hot-cache --remote', workflow)
         self.assertIn('record-deploy.mjs', workflow)
-        self.assertIn('atlas_versions', workflow)
+        self.assertIn('atlas_versions', deploy_recorder)
         self.assertIn('scripts/record-deploy.test.mjs', workflow)
         self.assertIn('"workflow": "atlas-search-worker-deploy.yml"', registry)
         self.assertIn('HOT_CACHE_DATABASE_ID', worker_config)
