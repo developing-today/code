@@ -587,6 +587,46 @@ pub enum Authority {
     Signed(String),
 }
 
+impl Authority {
+    /// The governance actions the process admin token carries: every
+    /// recognized action except `SUCCEED`. The governance design record
+    /// (`pkgs/id/book/design/governance-capabilities.md`, #18842) says
+    /// succession is granted explicitly or not at all, so an operator
+    /// token does not carry it implicitly.
+    pub const OPERATOR_GOVERNANCE: id_caps::governance::GovernanceScopes =
+        id_caps::governance::GovernanceScopes::MODERATION
+            .union(id_caps::governance::GovernanceScopes::ADMIT)
+            .union(id_caps::governance::GovernanceScopes::EXPEL)
+            .union(id_caps::governance::GovernanceScopes::DELEGATE);
+
+    /// The governance actions this authority may take in a world with
+    /// this directory (#18842). The admin token carries
+    /// [`Self::OPERATOR_GOVERNANCE`]. A signed key carries the
+    /// transitional moderator preset
+    /// ([`GovernanceScopes::MODERATION`](id_caps::governance::GovernanceScopes::MODERATION))
+    /// when the directory marks its account a moderator, and nothing
+    /// otherwise.
+    #[must_use]
+    pub fn governance_scopes(
+        &self,
+        directory: &crate::directory::Directory,
+    ) -> id_caps::governance::GovernanceScopes {
+        match self {
+            Self::Admin => Self::OPERATOR_GOVERNANCE,
+            Self::Signed(key) => {
+                if directory
+                    .account_for_key(key)
+                    .is_some_and(|account| directory.is_moderator(&account))
+                {
+                    id_caps::governance::GovernanceScopes::MODERATION
+                } else {
+                    id_caps::governance::GovernanceScopes::EMPTY
+                }
+            }
+        }
+    }
+}
+
 /// Which side of a region-seam handoff a [`HandoffTransferState`] records
 /// (#3870, design #2818).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

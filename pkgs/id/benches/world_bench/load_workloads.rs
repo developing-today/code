@@ -620,6 +620,7 @@ struct HotWorldSustainedConfig {
     senders: usize,
     inputs_per_second: usize,
     duration_secs: u64,
+    ack_mode: JournalAckMode,
 }
 
 impl HotWorldSustainedConfig {
@@ -629,6 +630,7 @@ impl HotWorldSustainedConfig {
             senders: mw_env("ID_BENCH_HWS_SENDERS", 8),
             inputs_per_second: mw_env("ID_BENCH_HWS_INPUTS_PER_SECOND", 20),
             duration_secs: mw_env("ID_BENCH_HWS_DURATION_SECS", 30) as u64,
+            ack_mode: hws_journal_ack_mode(),
         }
     }
 
@@ -638,6 +640,7 @@ impl HotWorldSustainedConfig {
             senders: 4,
             inputs_per_second: 20,
             duration_secs: 1,
+            ack_mode: hws_journal_ack_mode(),
         }
     }
 
@@ -667,6 +670,17 @@ fn sustained_stream_hash(mut hash: u64, event: &WorldEvent) -> u64 {
 
 const SUSTAINED_HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
+/// The hot world's journal ack mode: `ID_BENCH_HWS_JOURNAL_ACK_MODE`
+/// (`batched` default, `sync`, `async`). The chapter's cliff-1 plan
+/// measures journal append throughput on the batched path, so the
+/// default is batched rather than the production `sync`.
+fn hws_journal_ack_mode() -> JournalAckMode {
+    match std::env::var("ID_BENCH_HWS_JOURNAL_ACK_MODE") {
+        Ok(value) if !value.trim().is_empty() => parse_journal_ack_mode(&value),
+        _ => JournalAckMode::Batched,
+    }
+}
+
 /// What the `hot_world_sustained` target learned from its one session,
 /// read back by the bench driver after the run: the world's own
 /// journal-append histogram (the batched append path's cost over the
@@ -683,6 +697,8 @@ struct SustainedOutcome {
 /// one sustained input delivered to all members.
 struct SustainedTarget {
     runtime: tokio::runtime::Runtime,
+    dir: PathBuf,
+    ack_mode: JournalAckMode,
     members: usize,
     senders: usize,
     interval: Duration,
@@ -707,31 +723,61 @@ impl loadgen::Target<SustainedSession> for SustainedTarget {
     ) -> Result<SustainedSession, loadgen::OpError> {
         let members = self.members;
         let senders = self.senders;
+        let ack_mode = self.ack_mode;
+        let path = self.dir.join("hot-world-sustained.jsonl");
+        let _ = std::fs::remove_file(&path);
         self.runtime.block_on(async move {
-            let mut core = WorldCore::new("bench-hot-world", WorldLimits::default())
+            // A journaled world (#18847 cliff 1): every chat input is
+            // appended through the world's own journal in the selected
+            // ack mode before it is acknowledged, so the profile line's
+            // journal-append histogram measures the real append path
+            // rather than an unjournaled in-memory world.
+            let (journal, recovered) =
+                FileJournal::open_with_ack_mode(&path, "bench-hot-world", ack_mode)
+                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+            // A fresh journal holds only its `Created` header.
+            if !recovered
+                .iter()
+                .all(|entry| matches!(entry, JournalEntry::Created { .. }))
+            {
+                return Err(loadgen::OpError::Failed(
+                    "hot_world_sustained: journal was not fresh".to_owned(),
+                ));
+            }
+            let limits = WorldLimits {
+                journal_ack_mode: ack_mode,
+                ..WorldLimits::default()
+            };
+            let core = WorldCore::new("bench-hot-world", limits)
                 .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+            let handle = WorldHandle::spawn_durable(
+                core,
+                Box::<EmptyWorldProgram>::default(),
+                Some(Box::new(journal)),
+            );
             // Rotate inputs across the senders: the per-participant
             // chat rate limit (50 messages / 10 s window) would
             // otherwise refuse a sustained stream from one sender
             // partway through. The rotation is sized so the default
             // rate keeps every sender under the cap; the sender count
-            // is recorded in the profile line.
+            // is recorded in the profile line. The capabilities are
+            // issued through the actor, so they are journaled too.
             let mut tokens = Vec::new();
             for sender in 0..senders {
                 let sender_name = format!("bench-hws-{sender}");
-                let (_participant, token) = core
-                    .issue_capability(
-                        &sender_name,
+                let (_participant, token) = handle
+                    .issue_bounded(
+                        sender_name,
                         WorldScopes::JOIN.union(WorldScopes::CHAT),
                         CapabilityBounds {
                             expires_at: None,
                             uses: None,
                         },
                     )
+                    .await
                     .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
                 tokens.push(token);
             }
-            let handle = WorldHandle::spawn(core);
             let receivers: Vec<_> = (0..members).map(|_| handle.subscribe()).collect();
             Ok(SustainedSession {
                 handle,
@@ -802,7 +848,7 @@ impl loadgen::Target<SustainedSession> for SustainedTarget {
     }
 }
 
-pub fn bench_hot_world_sustained(quick: bool) -> Result<()> {
+pub fn bench_hot_world_sustained(dir: &Path, quick: bool) -> Result<()> {
     let config = if quick {
         HotWorldSustainedConfig::quick()
     } else {
@@ -814,6 +860,8 @@ pub fn bench_hot_world_sustained(quick: bool) -> Result<()> {
         .build()?;
     let mut target = SustainedTarget {
         runtime,
+        dir: dir.to_path_buf(),
+        ack_mode: config.ack_mode,
         members: config.members,
         senders: config.senders,
         interval: Duration::from_secs_f64(1.0 / config.inputs_per_second as f64),
@@ -849,9 +897,10 @@ pub fn bench_hot_world_sustained(quick: bool) -> Result<()> {
         .all(|hash| *hash == outcome.acked_hash);
     let journal = &outcome.journal_append_latency;
     println!(
-        "profile hot_world_sustained members={} senders={} inputs={} fanout_p50_us={} fanout_p95_us={} fanout_p99_us={} journal_appends={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} appends_per_sec={:.1} requested={} attained={} errors={} hash_equal={}",
+        "profile hot_world_sustained members={} senders={} journal_ack_mode={} inputs={} fanout_p50_us={} fanout_p95_us={} fanout_p99_us={} journal_appends={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} appends_per_sec={:.1} requested={} attained={} errors={} hash_equal={}",
         config.members,
         config.senders,
+        journal_ack_mode_name(config.ack_mode),
         stats.count,
         stats.percentile_us(500).unwrap_or(0),
         stats.percentile_us(950).unwrap_or(0),

@@ -9310,17 +9310,23 @@ mod tests {
 
     struct OversizedFallbackScreen;
 
+    impl OversizedFallbackScreen {
+        /// A valid guest `screen` document (rows, no styles) for a full
+        /// 120x50 grid. The document itself is about 6 KB, inside the
+        /// default 8192-byte presentation limit, but its normalized
+        /// cell-per-glyph serialization is hundreds of KB, so only the
+        /// post-serialization bound in `ViewAt`'s fallback can refuse it
+        /// (#19407, the cropped-screen leg of #942).
+        fn fallback_document() -> String {
+            let rows: Vec<String> = (0..50).map(|_| "x".repeat(120)).collect();
+            serde_json::json!({"kind": "screen", "version": 1, "width": 120, "height": 50, "rows": rows})
+                .to_string()
+        }
+    }
+
     impl WorldProgram for OversizedFallbackScreen {
         fn view(&mut self, _viewer: &Participant) -> Result<Option<String>> {
-            // A full 120x50 screen whose cropped serialization is far beyond
-            // the presentation limit (6000 populated cells).
-            let cell =
-                serde_json::json!({"symbol": "x", "fg": 1, "bg": 2, "bold": true, "columns": 1});
-            let cells: Vec<_> = std::iter::repeat_n(cell, 120 * 50).collect();
-            Ok(Some(
-                serde_json::json!({"kind": "screen", "version": 1, "width": 120, "height": 50, "cells": cells})
-                    .to_string(),
-            ))
+            Ok(Some(Self::fallback_document()))
         }
 
         fn layout(
@@ -9336,6 +9342,28 @@ mod tests {
 
     #[tokio::test]
     async fn an_over_limit_cropped_fallback_screen_is_bounded_by_presentation_bytes() {
+        // The fixture must take the cropped-screen branch, not the
+        // raw-text one: it parses as a valid screen, fits the limit as
+        // written, and only its cropped serialization is over the limit.
+        let limit = WorldLimits::default().presentation_bytes;
+        let document = OversizedFallbackScreen::fallback_document();
+        assert!(
+            document.len() <= limit,
+            "the fallback document itself fits the limit ({} bytes)",
+            document.len()
+        );
+        let Ok(Some(crate::world_presentation::WorldSurface::Screen(surface))) =
+            crate::world_presentation::parse_surface(&document)
+        else {
+            panic!("the fallback document must parse as a valid screen");
+        };
+        let cropped = serde_json::to_string(&surface.fit(120, 50)).unwrap();
+        assert!(
+            cropped.len() > limit,
+            "the cropped serialization is over the limit ({} bytes)",
+            cropped.len()
+        );
+
         let mut core = WorldCore::new("oversized-fallback-screen", WorldLimits::default()).unwrap();
         let (_, token) = join(&mut core, "ann");
         let mut actor = WorldActor::for_test(core, Box::new(OversizedFallbackScreen), None);
@@ -11697,6 +11725,47 @@ mod isolation_tests {
             stranger: account(&mut core, "Stranger"),
             core,
         }
+    }
+
+    #[test]
+    fn authority_governance_scopes_follow_the_design_record() {
+        use id_caps::governance::GovernanceScopes;
+        let staff = staffed();
+        let directory = staff.core.directory();
+
+        let operator = Authority::Admin.governance_scopes(directory);
+        assert_eq!(operator, Authority::OPERATOR_GOVERNANCE);
+        assert!(operator.contains(GovernanceScopes::MODERATION));
+        assert!(operator.contains(GovernanceScopes::ADMIT.union(GovernanceScopes::EXPEL)));
+        assert!(
+            !operator.is_successor(),
+            "succession is granted explicitly, never carried by the operator token"
+        );
+
+        for who in [&staff.moderator, &staff.admin] {
+            let held = Authority::Signed(who.clone()).governance_scopes(directory);
+            assert_eq!(held, GovernanceScopes::MODERATION, "{who}");
+            assert!(held.contains(GovernanceScopes::CLOSE_REPORT));
+            assert!(!held.contains(GovernanceScopes::EXPEL));
+            assert!(!held.is_successor());
+        }
+        for who in [
+            &staff.member,
+            &staff.writer,
+            &staff.manager,
+            &staff.stranger,
+        ] {
+            assert_eq!(
+                Authority::Signed(who.clone()).governance_scopes(directory),
+                GovernanceScopes::EMPTY,
+                "{who}"
+            );
+        }
+        assert_eq!(
+            Authority::Signed("00".repeat(32)).governance_scopes(directory),
+            GovernanceScopes::EMPTY,
+            "an unknown key holds nothing"
+        );
     }
 
     #[tokio::test]
