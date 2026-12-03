@@ -36,7 +36,7 @@ pub const INTENT_VERSION: u32 = 1;
 
 /// One submitted intent (§3). It is submitted against the view of tick
 /// `tick - 1` and is effective for `tick` only.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IntentDoc {
     /// Must be [`INTENT_VERSION`].
@@ -141,7 +141,7 @@ pub enum Superseded {
 }
 
 /// A submitted intent that lost its slot.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SupersededIntent {
     /// Its action.
     pub action: serde_json::Value,
@@ -150,7 +150,7 @@ pub struct SupersededIntent {
 }
 
 /// One entity's effective intent for a tick.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EffectiveIntent {
     /// The entity.
     pub entity: String,
@@ -164,7 +164,7 @@ pub struct EffectiveIntent {
 }
 
 /// The intents half of a tick's replay record (§6).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntentTick {
     /// The tick.
     pub tick_id: u64,
@@ -224,7 +224,7 @@ impl IntentResolver {
         document: &[u8],
     ) -> Result<(), IntentRefusal> {
         let doc: IntentDoc =
-            serde_json::from_slice(document).map_err(|_| IntentRefusal::Malformed)?;
+            serde_json::from_slice(document).map_err(|_undecodable| IntentRefusal::Malformed)?;
         self.submit_doc(channel, submitter, doc)
     }
 
