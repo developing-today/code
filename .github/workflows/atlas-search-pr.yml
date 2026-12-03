@@ -31,6 +31,15 @@ jobs:
     name: "basic: atlas-search Rust checks"
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # atlas-core alone links about 57 test and bin targets against
+    # lancedb; with full debug info they leave the runner under the
+    # sweep guardrail's 10% free-space floor, so chats_cli's run
+    # pauses with guardrail/src-space (run 47224088317). Line tables
+    # keep backtraces readable at a fraction of the size.
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
 
@@ -61,7 +70,9 @@ jobs:
         run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-search --all-targets --features lancedb
 
       - name: Test atlas-core
-        run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --all-targets --features lancedb
+        run: |
+          df -h /
+          cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --all-targets --features lancedb
 
       - name: Test atlas-proto
         run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-proto --all-targets
