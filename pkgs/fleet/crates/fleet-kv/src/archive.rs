@@ -28,8 +28,11 @@ use std::collections::BTreeMap;
 
 use rusqlite::{OptionalExtension, params};
 
-use crate::blob::{KvBlobRefV1, Partition};
-use crate::central::{self, CentralError, DEFAULT_BLOB_THRESHOLD, Pipeline, Statement, Value};
+use crate::blob::{self, KvBlobRefV1, Partition};
+use crate::blob_read::ArchiveBlobReader;
+use crate::central::{
+    self, Address, CentralError, DEFAULT_BLOB_THRESHOLD, Pipeline, Statement, Value,
+};
 use crate::sweep::{BlobPlane, SweepError, host_incarnation, upload_value};
 use crate::sync::{Lookup, lookup};
 use crate::{Identity, KvError, LocalStore, signed, sql, unsigned};
@@ -41,9 +44,11 @@ pub const CHECKPOINT_TARGET_MS: i64 = 15 * 60 * 1000;
 /// could not upload it (no upload door, or no blob placement).
 pub const PROTECTION_UNAVAILABLE: &str = "protection_unavailable_needs_phase3";
 
-/// What restore reports for an archived blob reference: the bytes are
-/// published and rooted, and reading them back needs the read door to mint
-/// a capability from an archive reference (not built yet).
+/// What restore reports for an archived blob reference when it runs
+/// with no read door: the bytes are published and rooted, and reading
+/// them back needs the door to mint a capability from the archive
+/// reference (#18773). A restore that runs with a door but is refused
+/// reports the refusal's own code instead (see [`Restored::blob_refused`]).
 pub const BLOB_RESTORE_PENDING: &str = "archive_blob_restore_needs_read_door";
 
 /// Version 8 records each partition's last successful checkpoint.
@@ -124,6 +129,13 @@ pub struct ArchivedKey {
     pub key: String,
     pub version: u64,
     pub state: ArchivedState,
+    /// The scope the key's blob was uploaded under (the archive row's
+    /// `blob_scope_id`): set only for [`ArchivedState::Blob`] rows the
+    /// archive read back. A checkpoint's own keys carry `None`; the
+    /// values were computed for their insert, not read back.
+    pub blob_scope_id: Option<String>,
+    /// The registry of that scope (the row's `blob_registry_id`).
+    pub blob_registry_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -225,10 +237,21 @@ pub(crate) const CHECKPOINT_READ: &str = "SELECT checkpoint_at_ms FROM kv_archiv
                   WHERE owner_user_id = ?1 AND context_id = ?2 AND partition_id = ?3";
 
 pub(crate) const ARCHIVE_READ: &str = "SELECT namespace, key, version, state, value,
-                      blob_jurisdiction, blob_tier, blob_content_id, blob_bytes_len, blob_locator
+                      blob_jurisdiction, blob_tier, blob_content_id, blob_bytes_len, blob_locator,
+                      blob_scope_id, blob_registry_id
                   FROM kv_archive
                   WHERE owner_user_id = ?1 AND context_id = ?2 AND partition_id = ?3
                   ORDER BY namespace, key";
+
+/// The one archived blob reference under a scope, for the read door's
+/// archive capability mint (#18773): the door runs this under the
+/// caller's scope check and derives the reference from the row, so a
+/// caller who merely holds a digest gets nothing. `state = 'blob'`
+/// rows are the only ones with reference columns (the table's CHECK).
+pub(crate) const ARCHIVE_BLOB_REFERENCE: &str = "SELECT blob_jurisdiction, blob_tier, blob_content_id, blob_bytes_len, blob_locator
+                  FROM kv_archive
+                  WHERE blob_scope_id = ?1 AND blob_registry_id = ?2
+                    AND namespace = ?3 AND key = ?4 AND state = 'blob'";
 
 struct Dirty {
     namespace: String,
@@ -409,6 +432,8 @@ pub fn checkpoint_with_blobs(
             key: dirty.key,
             version: dirty.version,
             state,
+            blob_scope_id: None,
+            blob_registry_id: None,
         });
     }
     let checkpoint = Checkpoint {
@@ -548,11 +573,22 @@ pub fn fetch(
             }),
             _ => ArchivedState::Unprotected,
         };
+        let (blob_scope_id, blob_registry_id) =
+            if matches!(state, ArchivedState::Blob(_)) && row.len() >= 12 {
+                (
+                    Some(central::string(&row[10])),
+                    Some(central::string(&row[11])),
+                )
+            } else {
+                (None, None)
+            };
         keys.push(ArchivedKey {
             namespace: central::string(&row[0]),
             key: central::string(&row[1]),
             version: central::unsigned(&row[2]),
             state,
+            blob_scope_id,
+            blob_registry_id,
         });
     }
     Ok(Some(Checkpoint { keys, at_ms }))
@@ -567,19 +603,47 @@ pub struct Restored {
     pub kept_local: Vec<(String, String)>,
     /// The archive holds no bytes for these (`protection_unavailable_needs_phase3`).
     pub unprotected: Vec<(String, String)>,
-    /// The archive holds a published, rooted blob reference for these; this
-    /// restore does not read it back yet (`archive_blob_restore_needs_read_door`).
+    /// The archive holds a published, rooted blob reference for these,
+    /// and this restore ran with no read door
+    /// (`archive_blob_restore_needs_read_door`).
     pub blob_pending: Vec<(String, String)>,
+    /// The archive holds a blob reference for these and a read door
+    /// was supplied, but the key was not adopted: the door refused
+    /// the capability, or the streamed bytes failed verification
+    /// against the reference. Each entry is (namespace, key, reason
+    /// code) — the refusal's own code, not the generic pending code.
+    pub blob_refused: Vec<(String, String, String)>,
     /// When the restored checkpoint was taken.
     pub checkpoint_at_ms: i64,
 }
 
-/// Restores `identity`'s archived checkpoint into `store`. Refuses with
-/// `archive_not_found` when the partition has none.
+/// Restores `identity`'s archived checkpoint into `store`, with no
+/// blob read door: archived blob references are reported as
+/// [`Restored::blob_pending`]. See [`restore_with_blobs`].
 pub fn restore(
     store: &LocalStore,
     identity: &Identity<'_>,
     primary: &dyn Pipeline,
+) -> Result<Restored, ArchiveError> {
+    restore_with_blobs(store, identity, primary, None)
+}
+
+/// Restores `identity`'s archived checkpoint into `store`. Refuses with
+/// `archive_not_found` when the partition has none.
+///
+/// With `blobs`, a key archived as a blob reference is read back
+/// through the door (#18773): the door is asked under the archive
+/// row's own scope, the streamed bytes are verified against the
+/// reference's length and digest, and only then adopted as a new
+/// local write through [`LocalStore::set`], whose own staging makes
+/// a large value a working file, not an inline row. A refusal or a
+/// verification failure adopts nothing and is reported in
+/// [`Restored::blob_refused`] with its reason.
+pub fn restore_with_blobs(
+    store: &LocalStore,
+    identity: &Identity<'_>,
+    primary: &dyn Pipeline,
+    blobs: Option<&dyn ArchiveBlobReader>,
 ) -> Result<Restored, ArchiveError> {
     let Some(checkpoint) = fetch(primary, identity)? else {
         return Err(ArchiveError::Malformed("archive_not_found"));
@@ -605,9 +669,48 @@ pub fn restore(
             ArchivedState::Tombstone => {
                 store.delete(identity, &archived.namespace, &archived.key)?;
             }
-            ArchivedState::Blob(_) => {
-                restored.blob_pending.push(pair);
-                continue;
+            ArchivedState::Blob(reference) => {
+                let Some(reader) = blobs else {
+                    restored.blob_pending.push(pair);
+                    continue;
+                };
+                let (Some(scope_id), Some(registry_id)) =
+                    (&archived.blob_scope_id, &archived.blob_registry_id)
+                else {
+                    restored.blob_refused.push((
+                        pair.0,
+                        pair.1,
+                        "archive_blob_reference_unscoped".to_string(),
+                    ));
+                    continue;
+                };
+                // The door is asked under the archive row's own
+                // scope, and it derives the reference from that row:
+                // this address names the row, never a live head.
+                let address = Address {
+                    scope_id: scope_id.clone(),
+                    registry_id: registry_id.clone(),
+                    namespace: archived.namespace.clone(),
+                    key: archived.key.clone(),
+                };
+                let read: Result<Vec<u8>, String> = (|| {
+                    let mut stream = reader
+                        .open_archive(&address, &reference)
+                        .map_err(|error| error.code().to_string())?;
+                    let mut bytes = Vec::new();
+                    blob::verify_copy(&reference, &mut stream, &mut bytes)
+                        .map_err(|error| error.code().to_string())?;
+                    Ok(bytes)
+                })();
+                match read {
+                    Ok(bytes) => {
+                        store.set(identity, &archived.namespace, &archived.key, &bytes)?;
+                    }
+                    Err(code) => {
+                        restored.blob_refused.push((pair.0, pair.1, code));
+                        continue;
+                    }
+                }
             }
             ArchivedState::Unprotected => unreachable!("handled above"),
         }
@@ -902,6 +1005,98 @@ mod tests {
         assert!(!roots.content_ids.contains(&digest));
         let pass = crate::blob_central::gc_pass(&primary, &eu(), 40, 0).unwrap();
         assert_eq!(pass.deleted.len(), 1);
+    }
+
+    /// The read door for archive references, as the hosted worker
+    /// runs it: it is asked under the archive row's own scope and
+    /// serves the bytes it holds for the reference.
+    struct ArchiveDoor {
+        bytes: Vec<u8>,
+    }
+
+    impl ArchiveBlobReader for ArchiveDoor {
+        fn open_archive(
+            &self,
+            address: &Address,
+            _reference: &KvBlobRefV1,
+        ) -> central::Result<Box<dyn std::io::Read>> {
+            // The address is the archive row's, not a live head's:
+            // the placed namespace's shared scope, its registry, and
+            // the archived namespace and key.
+            assert_eq!(address.scope_id, "fleet-placed");
+            assert_eq!(address.registry_id, central::REGISTRY_ID);
+            assert_eq!(address.namespace, "placed");
+            assert_eq!(address.key, "big");
+            Ok(Box::new(std::io::Cursor::new(self.bytes.clone())))
+        }
+    }
+
+    #[test]
+    fn central_archive_restore_reads_blob_references_back_through_the_door() {
+        let primary = placed_primary();
+        let door = Door {
+            primary: &primary,
+            skip_publish: false,
+        };
+        let plane = BlobPlane { uploader: &door };
+        let store = LocalStore::in_memory().unwrap();
+        pull_namespaces(&store, &primary).unwrap();
+        store.set(&me(), "placed", "big", b"too large").unwrap();
+        store.set(&me(), "placed", "tiny", b"ok").unwrap();
+        checkpoint_with_blobs(&store, &me(), &primary, Some(&plane), 10).unwrap();
+
+        // Byte for byte through the door: the reference is adopted.
+        let fresh = LocalStore::in_memory().unwrap();
+        let reader = ArchiveDoor {
+            bytes: b"too large".to_vec(),
+        };
+        let restored = restore_with_blobs(&fresh, &me(), &primary, Some(&reader)).unwrap();
+        assert!(restored.blob_pending.is_empty());
+        assert!(restored.blob_refused.is_empty());
+        assert_eq!(restored.adopted.len(), 2);
+        let mut out = Vec::new();
+        fresh.get_to(&me(), "placed", "big", &mut out).unwrap();
+        assert_eq!(out, b"too large");
+
+        // Bytes that fail verification against the reference are
+        // refused, not adopted; the inline key still restores.
+        let fresh = LocalStore::in_memory().unwrap();
+        let liar = ArchiveDoor {
+            bytes: b"too small".to_vec(),
+        };
+        let restored = restore_with_blobs(&fresh, &me(), &primary, Some(&liar)).unwrap();
+        assert_eq!(restored.adopted.len(), 1);
+        assert_eq!(
+            restored.blob_refused,
+            [(
+                "placed".to_string(),
+                "big".to_string(),
+                "blob_digest_mismatch".to_string()
+            )]
+        );
+
+        // A door that refuses the capability: refused with its code.
+        struct Refusing;
+        impl ArchiveBlobReader for Refusing {
+            fn open_archive(
+                &self,
+                _address: &Address,
+                _reference: &KvBlobRefV1,
+            ) -> central::Result<Box<dyn std::io::Read>> {
+                Err(CentralError::NotConfigured("no door".into()))
+            }
+        }
+        let fresh = LocalStore::in_memory().unwrap();
+        let restored = restore_with_blobs(&fresh, &me(), &primary, Some(&Refusing)).unwrap();
+        assert_eq!(restored.adopted.len(), 1);
+        assert_eq!(
+            restored.blob_refused,
+            [(
+                "placed".to_string(),
+                "big".to_string(),
+                "central_not_configured".to_string()
+            )]
+        );
     }
 
     #[test]
