@@ -523,7 +523,7 @@ pub struct FunctionArtifact {
 /// that wants a new interface publishes a new expectation first (a
 /// versioned mapping change, #5967); only then can a candidate carrying the
 /// new hash activate.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionBinding {
     /// Binding name in the per-user function mapping (#5967).
     pub function: String,
@@ -547,7 +547,7 @@ impl FunctionBinding {
 /// discarded and the previously published version keeps running, with
 /// nothing about the live world changed. Each variant carries what the
 /// publisher needs to see exactly what diverged.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum ActivationRefusal {
     /// The candidate was compiled for another binding name.
     #[error(

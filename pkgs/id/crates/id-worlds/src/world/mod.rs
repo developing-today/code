@@ -86,27 +86,25 @@ pub use id_caps::portal::{PortalGrantState, PortalGrants, PortalRefusal};
 pub use journal::{
     CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP, JOURNAL_VERSION_BLOB,
     JOURNAL_VERSION_CHAT_REFUSAL, JOURNAL_VERSION_CHECKPOINT_PARTS,
-    JOURNAL_VERSION_EXECUTION_PROFILE,
-    JOURNAL_VERSION_HTTP_FETCH_CAPTURE, JOURNAL_VERSION_HTTP_FETCH_SOURCES,
-    JOURNAL_VERSION_INSTALL_POLICY,
-    JOURNAL_VERSION_JOIN_TIMES, JOURNAL_VERSION_KV,
-    JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MIRROR_RECEIPT, JOURNAL_VERSION_NOTIFY,
-    JOURNAL_VERSION_OPEN_PRESENCE, JOURNAL_VERSION_PORTALS, JOURNAL_VERSION_PRESENTATION_POLICY,
-    JOURNAL_VERSION_PROGRAM_BUNDLE, JOURNAL_VERSION_PROGRAM_UPGRADE,
-    JOURNAL_VERSION_REGION_HANDOFF, JOURNAL_VERSION_SAFETY_RECORDS,
-    JOURNAL_VERSION_SCHEDULE_RECURRENCE, JOURNAL_VERSION_SIGNED_PLAY,
-    JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET,
+    JOURNAL_VERSION_EXECUTION_PROFILE, JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
+    JOURNAL_VERSION_HTTP_FETCH_SOURCES, JOURNAL_VERSION_INSTALL_POLICY, JOURNAL_VERSION_JOIN_TIMES,
+    JOURNAL_VERSION_KV, JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MIRROR_RECEIPT,
+    JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE, JOURNAL_VERSION_PORTALS,
+    JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
+    JOURNAL_VERSION_PROGRAM_UPGRADE, JOURNAL_VERSION_REGION_HANDOFF,
+    JOURNAL_VERSION_SAFETY_RECORDS, JOURNAL_VERSION_SCHEDULE_RECURRENCE,
+    JOURNAL_VERSION_SIGNED_PLAY, JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET,
     JOURNAL_VERSION_WRITE_LEASE, JournalAckMode, JournalAdminHistory, JournalEntry,
     JournalSignedMove, JournalSnapshot, JournalSnapshotSource, MAX_JOURNAL_VERSION, TrustBasis,
     TrustDecision, WorldJournal, journal_version_required_by,
+};
+pub use metrics::{
+    HistogramSnapshot, MetricsSnapshot, RegionWrites, WorldMetrics, WriteLocalitySnapshot,
 };
 pub use native_handoff::{
     HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,
     NativeTransportError, bind_native_endpoint, initiate_native_handoff, native_socket_path,
     serve_native_peer,
-};
-pub use metrics::{
-    HistogramSnapshot, MetricsSnapshot, RegionWrites, WorldMetrics, WriteLocalitySnapshot,
 };
 pub(crate) use provider_broker::{BeginRequest, ProviderBroker};
 pub use replica::{
@@ -587,6 +585,46 @@ pub enum Authority {
     Admin,
     /// A signed request made with this public key, as lower-case hex.
     Signed(String),
+}
+
+impl Authority {
+    /// The governance actions the process admin token carries: every
+    /// recognized action except `SUCCEED`. The governance design record
+    /// (`pkgs/id/book/design/governance-capabilities.md`, #18842) says
+    /// succession is granted explicitly or not at all, so an operator
+    /// token does not carry it implicitly.
+    pub const OPERATOR_GOVERNANCE: id_caps::governance::GovernanceScopes =
+        id_caps::governance::GovernanceScopes::MODERATION
+            .union(id_caps::governance::GovernanceScopes::ADMIT)
+            .union(id_caps::governance::GovernanceScopes::EXPEL)
+            .union(id_caps::governance::GovernanceScopes::DELEGATE);
+
+    /// The governance actions this authority may take in a world with
+    /// this directory (#18842). The admin token carries
+    /// [`Self::OPERATOR_GOVERNANCE`]. A signed key carries the
+    /// transitional moderator preset
+    /// ([`GovernanceScopes::MODERATION`](id_caps::governance::GovernanceScopes::MODERATION))
+    /// when the directory marks its account a moderator, and nothing
+    /// otherwise.
+    #[must_use]
+    pub fn governance_scopes(
+        &self,
+        directory: &crate::directory::Directory,
+    ) -> id_caps::governance::GovernanceScopes {
+        match self {
+            Self::Admin => Self::OPERATOR_GOVERNANCE,
+            Self::Signed(key) => {
+                if directory
+                    .account_for_key(key)
+                    .is_some_and(|account| directory.is_moderator(&account))
+                {
+                    id_caps::governance::GovernanceScopes::MODERATION
+                } else {
+                    id_caps::governance::GovernanceScopes::EMPTY
+                }
+            }
+        }
+    }
 }
 
 /// Which side of a region-seam handoff a [`HandoffTransferState`] records

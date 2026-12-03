@@ -1249,7 +1249,10 @@ def render_report(
         lines.append("")
     standing_any = [(r, i) for r in results for i in r.get("standing_issues", [])]
     if standing_any:
-        lines += ["## Standing bot dashboards — kept open by their bot, no triage packet", ""]
+        lines += [
+            "## Standing bot dashboards — kept open by their bot, no triage packet",
+            "",
+        ]
         for r, i in standing_any:
             lines.append(f"- {r['repo']}#{i['number']} — {i.get('title', '')}")
         lines.append("")

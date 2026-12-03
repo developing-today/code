@@ -72,9 +72,9 @@ class CorrelateTests(unittest.TestCase):
                 [
                     "# Pool change-event ledger",
                     "## 2026-11-20T09:00Z — no-change — first read",
-                    "- Pools before: {\"workhorse\": {\"remaining_pct\": 62}}",
+                    '- Pools before: {"workhorse": {"remaining_pct": 62}}',
                     "## 2026-11-20T11:00Z — no-change — second read",
-                    "- Pools before: {\"workhorse\": {\"remaining_pct\": 57}}",
+                    '- Pools before: {"workhorse": {"remaining_pct": 57}}',
                 ]
             ),
         )
@@ -84,9 +84,7 @@ class CorrelateTests(unittest.TestCase):
     def test_single_change_between_observations_is_review_candidate(self):
         # Oracle: exactly one dated config change falls between the two
         # fixture snapshots, so the prior snapshot can be surfaced for review.
-        report = self.run_correlate(
-            [change(pr=13838, date="2026-11-20T10:00:00Z")]
-        )
+        report = self.run_correlate([change(pr=13838, date="2026-11-20T10:00:00Z")])
         self.assertEqual(report["unique_interval_count"], 1)
         candidate = report["unique_interval_candidates"][0]
         self.assertEqual(candidate["change"]["pr"], 13838)
@@ -283,7 +281,9 @@ class CheckTests(unittest.TestCase):
 
     def test_markdown_ledger_change_matches_prs_with_before_snapshots(self):
         self.ledger = os.path.join(self.tmp.name, "ledger.md")
-        write(self.changes, json.dumps(changes_doc([change(pr=13838), change(pr=13784)])))
+        write(
+            self.changes, json.dumps(changes_doc([change(pr=13838), change(pr=13784)]))
+        )
         write(
             self.ledger,
             "\n".join(

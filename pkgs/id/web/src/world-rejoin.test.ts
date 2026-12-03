@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { installVerifiedWorldReleaseMock, restoreWorldReleaseMock } from "./world-test-connect";
+import { installVerifiedWorldReleaseMock, restoreWorldReleaseMock, TEST_RELEASE_IDENTITY } from "./world-test-connect";
+import * as worldHttp from "./world-http";
+import type { VerifiedWorldRelease } from "./world-http";
 
 /**
  * #1461 regression tests: the world page's rejoin path.
@@ -117,12 +119,19 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     q<HTMLButtonElement>("[data-world-join]").click();
     expect(FakeSocket.all).toHaveLength(0);
     await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
+    expect(q("[data-world-release-summary]").textContent).toContain("This tab has not accepted this publisher key.");
+    expect(q("[data-world-release-summary]").textContent).toContain("Publisher key: 3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f");
+    expect(q<HTMLButtonElement>("[data-world-connect-once]").textContent).toBe("Accept publisher and connect once");
     q<HTMLButtonElement>("[data-world-connect-once]").click();
+    expect(sessionStorage.getItem(`id-world-accepted-publisher:${window.location.host}:default`)).toBe(
+      "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+    );
     await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
     const first = FakeSocket.all[0];
     first.open();
     expect(first.sent("join")).toHaveLength(1);
     expect(first.sent("join")[0]?.expected_module_hash).toBe("ab".repeat(32));
+    expect(first.sent("join")[0]?.expected_release_identity).toBe(TEST_RELEASE_IDENTITY);
 
     // Rejoin. The click retires socket 1, creates socket 2; socket 1's
     // close event lands afterwards, asynchronously. A verified release
@@ -130,6 +139,8 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     q<HTMLButtonElement>("[data-world-join]").click();
     expect(FakeSocket.all).toHaveLength(1);
     await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
+    expect(q("[data-world-release-summary]").textContent).toContain("This publisher key was accepted in this tab.");
+    expect(q<HTMLButtonElement>("[data-world-connect-once]").textContent).toBe("Connect once");
     q<HTMLButtonElement>("[data-world-connect-once]").click();
     await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
     const second = FakeSocket.all[1];
@@ -141,6 +152,7 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     // ...and the current socket joins exactly once, on itself.
     expect(second.sent("join")).toHaveLength(1);
     expect(second.sent("join")[0]?.expected_module_hash).toBe("ab".repeat(32));
+    expect(second.sent("join")[0]?.expected_release_identity).toBe(TEST_RELEASE_IDENTITY);
     expect(first.sent("join")).toHaveLength(1);
 
     second.deliver({
@@ -167,6 +179,62 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     // sockets created - the ghost would have been a third.
     await sleep(700);
     expect(FakeSocket.all).toHaveLength(2);
+  });
+
+  it("requires explicit publisher acceptance when the signer key changes", async () => {
+    FakeSocket.all.length = 0;
+    sessionStorage.setItem(`id-world-accepted-publisher:${window.location.host}:default`, "ff".repeat(32));
+    q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
+    q<HTMLButtonElement>("[data-world-join]").click();
+
+    await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
+    expect(q("[data-world-release-summary]").textContent).toContain("The publisher key changed");
+    expect(q<HTMLButtonElement>("[data-world-connect-once]").textContent).toBe("Accept publisher and connect once");
+    expect(FakeSocket.all).toHaveLength(0);
+
+    q<HTMLButtonElement>("[data-world-connect-decline]").click();
+    expect(FakeSocket.all).toHaveLength(0);
+    sessionStorage.setItem(
+      `id-world-accepted-publisher:${window.location.host}:default`,
+      "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+    );
+  });
+
+  it("requests new consent when the signed declaration changes but the module hash does not", async () => {
+    FakeSocket.all.length = 0;
+    const first: VerifiedWorldRelease = {
+      moduleHash: "ab".repeat(32),
+      releaseIdentity: TEST_RELEASE_IDENTITY,
+      publisher: "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+      messageSet: ["chat.read"],
+      tableVersion: 3,
+    };
+    const changed: VerifiedWorldRelease = {
+      ...first,
+      releaseIdentity: "cd".repeat(32),
+      messageSet: ["chat.write"],
+    };
+    let resolutions = 0;
+    const resolver = vi
+      .spyOn(worldHttp, "resolveCurrentWorldRelease")
+      .mockImplementation(async () => (resolutions++ === 0 ? first : changed));
+    try {
+      q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
+      q<HTMLButtonElement>("[data-world-join]").click();
+      await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
+      q<HTMLButtonElement>("[data-world-connect-once]").click();
+
+      // The first click consented to the initial declaration. Preflight then
+      // returned a new signed manifest over identical bytes; the old consent
+      // must be discarded before any WebSocket is constructed.
+      await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
+      expect(resolutions).toBe(2);
+      expect(q("[data-world-release-summary]").textContent).toContain("message set: chat.write");
+      expect(FakeSocket.all).toHaveLength(0);
+      q<HTMLButtonElement>("[data-world-connect-decline]").click();
+    } finally {
+      resolver.mockRestore();
+    }
   });
 
   it("holds the join socket until a verified release is explicitly accepted", async () => {

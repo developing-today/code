@@ -129,8 +129,7 @@ pub fn world_http_routes() -> axum::Router<WorldWebState> {
         )
         .route(
             "/id/session/{id}",
-            axum::routing::post(https_session_post_handler)
-                .delete(https_session_delete_handler),
+            axum::routing::post(https_session_post_handler).delete(https_session_delete_handler),
         )
         .route(
             "/id/session/{id}/stream",
@@ -861,20 +860,13 @@ async fn handler(State(state): State<WorldWebState>, ws: WebSocketUpgrade) -> Re
 /// by the path — only by the session's own rules.
 const WS_PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
-async fn run_ws_session(
-    hub: &WorldHub,
-    socket: WebSocket,
-    ping_interval: std::time::Duration,
-) {
+async fn run_ws_session(hub: &WorldHub, socket: WebSocket, ping_interval: std::time::Duration) {
     let (sender, receiver) = socket.split();
     let mut io = WsIo {
         sender,
         receiver,
         pending: std::collections::VecDeque::new(),
-        ping: tokio::time::interval_at(
-            tokio::time::Instant::now() + ping_interval,
-            ping_interval,
-        ),
+        ping: tokio::time::interval_at(tokio::time::Instant::now() + ping_interval, ping_interval),
         awaiting_pong: false,
     };
     run_session(hub, &mut io).await;
@@ -1500,9 +1492,15 @@ mod tests {
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(value["worlds"][0]["world_id"], "world-a");
         assert_eq!(value["worlds"][0]["current"][0]["class"], "device.location");
-        assert_eq!(value["worlds"][0]["current"][0]["message"], "Use this device's location.");
+        assert_eq!(
+            value["worlds"][0]["current"][0]["message"],
+            "Use this device's location."
+        );
         assert_eq!(value["worlds"][0]["history"][0]["kind"], "accept");
-        assert_eq!(value["worlds"][0]["history"][0]["at"], "2026-11-25T08:00:00Z");
+        assert_eq!(
+            value["worlds"][0]["history"][0]["at"],
+            "2026-11-25T08:00:00Z"
+        );
     }
 
     #[tokio::test]
@@ -1735,12 +1733,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn signed_release_preflight_downloads_exact_bundle_then_joins_with_its_hash() {
+    async fn signed_release_preflight_binds_join_to_manifest_not_only_module_bytes() {
         use ed25519_dalek::SigningKey;
-        use iroh_blobs::store::mem::MemStore;
         use id_worlds::program_bundle::{
             CapabilityReleaseInputs, ProgramSpec, export_with_capability_release,
+            release_manifest_identity,
         };
+        use iroh_blobs::store::mem::MemStore;
         use std::collections::BTreeSet;
 
         let world = lobby();
@@ -1774,11 +1773,15 @@ mod tests {
             .await
             .unwrap();
         let (_, capability) = world
-            .issue("verified-guest".to_owned(), id_worlds::world::WorldScopes::GUEST)
+            .issue(
+                "verified-guest".to_owned(),
+                id_worlds::world::WorldScopes::GUEST,
+            )
             .await
             .unwrap();
+        let hub = WorldHub::single(service);
         let router = world_routes().with_state(WorldWebState {
-            hub: Some(WorldHub::single(service)),
+            hub: Some(hub.clone()),
             cookie_secure: false,
             https_sessions: HeldHttpsSessions::default(),
         });
@@ -1822,15 +1825,82 @@ mod tests {
             .unwrap();
         assert_eq!(&module_bytes[..], wasm);
 
-        // The release hash read above is the exact value sent to the actor;
-        // its atomic join check binds this proof to the current module.
+        let first_release_identity = release_manifest_identity(
+            build["release_manifest"].as_str().unwrap(),
+        );
+        let changed_bundle = export_with_capability_release(
+            wasm.to_vec(),
+            ProgramSpec {
+                name: "counter",
+                version: 2,
+                licence: None,
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            CapabilityReleaseInputs {
+                requested: BTreeSet::from(["chat.history".to_owned()]),
+                optional: BTreeSet::new(),
+            },
+            &signer,
+        )
+        .unwrap();
+        assert_eq!(changed_bundle.manifest().content_hash, module_hash);
+        let changed_release_identity = release_manifest_identity(&changed_bundle.record().manifest);
+        assert_ne!(first_release_identity, changed_release_identity);
+        let update_result = hub
+            .lease(Some("lobby"), None)
+            .await
+            .unwrap()
+            .service()
+            .update_bundle(Some("admin"), &changed_bundle.to_bytes(), 8, true)
+            .await
+            .unwrap();
+        assert!(matches!(update_result, id_worlds::program_update::BundleUpdate::Applied { .. }));
+
+        // The payload hash did not change, but its signed capability
+        // declaration did. Admission must bind both release components.
         let address = serve(router).await;
+        let (participants_before, _) = world.host_view().await.unwrap();
+        let mut stale = connect(
+            address,
+            serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+                "expected_module_hash": module_hash,
+                "expected_release_identity": first_release_identity,
+            }),
+        )
+        .await;
+        let refused = next_frame(&mut stale).await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        stale.close(None).await;
+        let (participants_after, _) = world.host_view().await.unwrap();
+        assert_eq!(participants_after.participants, participants_before.participants);
+
+        let mut missing = connect(
+            address,
+            serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+                "expected_module_hash": module_hash,
+            }),
+        )
+        .await;
+        let refused = next_frame(&mut missing).await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        missing.close(None).await;
+
         let mut client = connect(
             address,
             serde_json::json!({
                 "type": "join",
                 "capability": capability.expose(),
                 "expected_module_hash": module_hash,
+                "expected_release_identity": changed_release_identity,
             }),
         )
         .await;
@@ -2451,7 +2521,10 @@ mod tests {
         let world = lobby();
         let router = app(Some(world.clone()), Some("admin"));
         let (_, capability) = world
-            .issue("https-guest".to_owned(), id_worlds::world::WorldScopes::GUEST)
+            .issue(
+                "https-guest".to_owned(),
+                id_worlds::world::WorldScopes::GUEST,
+            )
             .await
             .unwrap();
 
@@ -2467,7 +2540,9 @@ mod tests {
         .await;
         let frames = joined["frames"].as_array().unwrap();
         assert!(
-            frames.iter().any(|frame| frame.as_str().is_some_and(|f| f.contains("\"snapshot\""))),
+            frames
+                .iter()
+                .any(|frame| frame.as_str().is_some_and(|f| f.contains("\"snapshot\""))),
             "join must answer a snapshot: {joined}"
         );
         assert_eq!(joined["ended"], false);
@@ -2492,7 +2567,8 @@ mod tests {
         );
 
         // The SSE stream replays the session's frames with ids.
-        let replayed = collect_sse(get_stream(&router, "held.test", None).await, "hello-held").await;
+        let replayed =
+            collect_sse(get_stream(&router, "held.test", None).await, "hello-held").await;
         assert!(replayed.contains("id:"), "SSE events carry ids: {replayed}");
         let last_id: u64 = replayed
             .lines()
@@ -2510,8 +2586,11 @@ mod tests {
             Body::from(chat2),
         )
         .await;
-        let resumed =
-            collect_sse(get_stream(&router, "held.test", Some(last_id)).await, "second-held").await;
+        let resumed = collect_sse(
+            get_stream(&router, "held.test", Some(last_id)).await,
+            "second-held",
+        )
+        .await;
         assert!(
             !resumed.contains("hello-held"),
             "resume must not replay frames at or before Last-Event-ID: {resumed}"
@@ -2569,7 +2648,10 @@ mod tests {
         let world = lobby();
         let router = app(Some(world.clone()), Some("admin"));
         let (_, capability) = world
-            .issue("bulk-guest".to_owned(), id_worlds::world::WorldScopes::GUEST)
+            .issue(
+                "bulk-guest".to_owned(),
+                id_worlds::world::WorldScopes::GUEST,
+            )
             .await
             .unwrap();
         post_session(
@@ -2803,10 +2885,7 @@ mod tests {
                 // Server keepalive (#18620): answer the ping and keep
                 // waiting for a world frame.
                 Ok(ClientMessage::Ping(payload)) => {
-                    client
-                        .send(ClientMessage::Pong(payload))
-                        .await
-                        .unwrap();
+                    client.send(ClientMessage::Pong(payload)).await.unwrap();
                 }
                 Ok(ClientMessage::Pong(_)) => {}
                 Ok(other) => panic!("unexpected frame: {other:?}"),
@@ -3627,7 +3706,10 @@ mod tests {
         let documented: std::collections::BTreeSet<&str> =
             paths.keys().map(String::as_str).collect();
         let wanted: std::collections::BTreeSet<&str> = expected.keys().copied().collect();
-        assert_eq!(documented, wanted, "openapi paths drifted from the route inventory");
+        assert_eq!(
+            documented, wanted,
+            "openapi paths drifted from the route inventory"
+        );
         for (path, methods) in &expected {
             let item = paths[*path].as_object().expect("path item object");
             let documented_methods: std::collections::BTreeSet<&str> =

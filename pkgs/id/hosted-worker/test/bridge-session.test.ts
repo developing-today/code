@@ -581,9 +581,7 @@ test("a duplicated key in a Head frame is refused and names the key", () => {
   // #16360: a bridge frame is frontier evidence, so the hosted leg
   // takes the duplicate-key refusal too (#6520) — a duplicated
   // `next_seq` must not collapse last-wins into the announced head.
-  const dup = new TextEncoder().encode(
-    '[{"author":"abc","next_seq":5,"next_seq":9000,"head":null}]',
-  );
+  const dup = new TextEncoder().encode('[{"author":"abc","next_seq":5,"next_seq":9000,"head":null}]');
   assert.throws(() => parseJson(dup), /duplicate JSON object key "next_seq"/);
 
   // A duplicate at any depth is refused, naming that key.
@@ -591,8 +589,6 @@ test("a duplicated key in a Head frame is refused and names the key", () => {
   assert.throws(() => parseJson(nested), /duplicate JSON object key "b"/);
 
   // The same frame with each key written once parses as before.
-  const clean = new TextEncoder().encode(
-    '[{"author":"abc","next_seq":5,"head":null}]',
-  );
+  const clean = new TextEncoder().encode('[{"author":"abc","next_seq":5,"head":null}]');
   assert.deepEqual(parseJson(clean), [{ author: "abc", next_seq: 5, head: null }]);
 });

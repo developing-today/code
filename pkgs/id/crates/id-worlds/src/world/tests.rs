@@ -11699,6 +11699,47 @@ mod isolation_tests {
         }
     }
 
+    #[test]
+    fn authority_governance_scopes_follow_the_design_record() {
+        use id_caps::governance::GovernanceScopes;
+        let staff = staffed();
+        let directory = staff.core.directory();
+
+        let operator = Authority::Admin.governance_scopes(directory);
+        assert_eq!(operator, Authority::OPERATOR_GOVERNANCE);
+        assert!(operator.contains(GovernanceScopes::MODERATION));
+        assert!(operator.contains(GovernanceScopes::ADMIT.union(GovernanceScopes::EXPEL)));
+        assert!(
+            !operator.is_successor(),
+            "succession is granted explicitly, never carried by the operator token"
+        );
+
+        for who in [&staff.moderator, &staff.admin] {
+            let held = Authority::Signed(who.clone()).governance_scopes(directory);
+            assert_eq!(held, GovernanceScopes::MODERATION, "{who}");
+            assert!(held.contains(GovernanceScopes::CLOSE_REPORT));
+            assert!(!held.contains(GovernanceScopes::EXPEL));
+            assert!(!held.is_successor());
+        }
+        for who in [
+            &staff.member,
+            &staff.writer,
+            &staff.manager,
+            &staff.stranger,
+        ] {
+            assert_eq!(
+                Authority::Signed(who.clone()).governance_scopes(directory),
+                GovernanceScopes::EMPTY,
+                "{who}"
+            );
+        }
+        assert_eq!(
+            Authority::Signed("00".repeat(32)).governance_scopes(directory),
+            GovernanceScopes::EMPTY,
+            "an unknown key holds nothing"
+        );
+    }
+
     #[tokio::test]
     async fn worlds_start_isolated() {
         assert_eq!(Isolation::default(), Isolation::Isolated);
@@ -14054,10 +14095,7 @@ mod schedule_tests {
         // so the URL may be fetched (and captured) afresh.
         let clock: Arc<ManualClock> = Arc::new(ManualClock::new(EPOCH_MS));
         let mut limits = WorldLimits::default();
-        limits.http_fetch_hosts = ["example.com"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        limits.http_fetch_hosts = ["example.com"].into_iter().map(str::to_owned).collect();
         let mut core = WorldCore::new_with_clock("w", limits, clock.clone()).unwrap();
         let with_lifetime = |entry: &str, lifetime: u64| crate::world_caps::HttpFetchSource {
             entry: entry.to_owned(),
@@ -14102,11 +14140,7 @@ mod schedule_tests {
         core.set_http_fetch_sources(Some(vec![with_lifetime("example.com", 30_000)]))
             .unwrap();
         assert!(core.check_http_fetch("https://example.com/a").is_ok());
-        core.record_http_fetch_capture(
-            "https://example.com/a",
-            clock.now_ms(),
-            Some(30_000),
-        );
+        core.record_http_fetch_capture("https://example.com/a", clock.now_ms(), Some(30_000));
         clock.advance(30_001);
         let error = core.check_http_fetch("https://example.com/a").unwrap_err();
         assert!(
@@ -14419,7 +14453,10 @@ mod schedule_tests {
         assert_eq!(restored.core.kv["a"], "1");
         assert!(restored.core.blobs.is_empty());
         assert_eq!(restored.core.http_fetch_captures.len(), 1);
-        assert_eq!(restored.core.http_fetch_captures[0].url, server.url("/hello"));
+        assert_eq!(
+            restored.core.http_fetch_captures[0].url,
+            server.url("/hello")
+        );
     }
 
     /// An actor for `notify` tests, on `http_fetch_actor`'s
@@ -18152,10 +18189,7 @@ mod safety_records_journal_tests {
 
     #[test]
     fn restore_refuses_safety_records_under_an_older_header() {
-        let entries = [
-            header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),
-            report_entry(),
-        ];
+        let entries = [header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE), report_entry()];
         assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
         let entries = [
             header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),

@@ -29,7 +29,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use atlas_core::types::BranchPools;
 use atlas_core::{
     BranchPoolExecutor, BranchQuery, DisclosureContext, Error as CoreError, Filters,
-    JsonlFeedbackSink, JsonlTraceSink, Manifest, QueryEmbedder, QueryEmbedStore, SearchBackend,
+    JsonlFeedbackSink, JsonlTraceSink, Manifest, QueryEmbedStore, QueryEmbedder, SearchBackend,
     SearchMode as CoreSearchMode, SearchOptions, Sensitivity as CoreSensitivity, TraceContext,
     VectorBackend as CoreVectorBackend, builtin_manifest, chunk_classification, feedback_for,
     load_feedback_dir, record_feedback, run_get_chunk_with_context,

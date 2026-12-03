@@ -454,8 +454,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
               ref: b.links[0]?.ref ?? b.id,
               title: b.title,
               url:
-                b.kaneoUrl ??
-                (b.links[0] ? `https://github.com/${b.links[0].ref.replace("#", "/issues/")}` : "/board"),
+                b.kaneoUrl ?? (b.links[0] ? `https://github.com/${b.links[0].ref.replace("#", "/issues/")}` : "/board"),
               text: `${b.title} is ${b.status} on the board (${b.repo}).`,
               updatedAt: b.updatedAt ?? null,
             })),

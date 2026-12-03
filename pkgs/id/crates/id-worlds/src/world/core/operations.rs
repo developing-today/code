@@ -1285,9 +1285,9 @@ impl WorldCore {
         .unwrap_or(u64::MAX);
         self.chat_abuse.prune_idle_endpoints(now_ms);
         self.chat_abuse.prune_counters(now_ms, 60 * 60 * 1_000);
-        if let Err(refusal) = self
-            .chat_abuse
-            .check_frame(chat_endpoint(participant_id), true, now_ms)
+        if let Err(refusal) =
+            self.chat_abuse
+                .check_frame(chat_endpoint(participant_id), true, now_ms)
         {
             let refusal = crate::abuse::RefusalError::from(refusal);
             self.note_chat_refusal(participant_id, &refusal);

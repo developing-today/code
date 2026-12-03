@@ -138,10 +138,7 @@ test("the organisation token comes from the scoped Fleet OIDC lookup", () => {
     .filter(Boolean);
   const holders = tracked.filter((f) => readFileSync(join(ROOT, f), "utf8").includes(TURSO_ORG_TOKEN_SECRET));
   expect(holders.sort()).toEqual(
-    [
-      `.github/workflows/${TURSO_ADMIN_WORKFLOW}`,
-      "pm-stack/console/src/turso-admin.ts",
-    ].sort(),
+    [`.github/workflows/${TURSO_ADMIN_WORKFLOW}`, "pm-stack/console/src/turso-admin.ts"].sort(),
   );
   // The console names it (documentation of the split) but never reads a secret value.
   const consoleSrc = tracked

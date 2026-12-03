@@ -21,12 +21,7 @@
 // POST /api/actions; the route hands this module the Access-derived
 // author and its own store handle.
 
-import {
-  validateNewAction,
-  type DashActionKind,
-  type DashActionPayload,
-  type DashActionVerb,
-} from "./actions.ts";
+import { validateNewAction, type DashActionKind, type DashActionPayload, type DashActionVerb } from "./actions.ts";
 import type { AskSourceRow } from "./ask.ts";
 import { esc } from "./esc.ts";
 import type { DashAuthor } from "./model.ts";

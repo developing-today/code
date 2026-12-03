@@ -721,10 +721,23 @@ fn seal(
                 .to_bytes(),
         ),
         module_signature: encode_hex(&author.sign(&module_signing_message(&payload)).to_bytes()),
-        release_proof_signature: manifest.payload_sha256.as_ref().map(|payload_sha256| {
-            let digest = parse_hex::<32>(payload_sha256).expect("computed SHA-256 is valid hex");
-            encode_hex(&author.sign(&release_proof_signing_message(&manifest_bytes, &digest)).to_bytes())
-        }),
+        release_proof_signature: manifest
+            .payload_sha256
+            .as_ref()
+            .map(|payload_sha256| {
+                parse_hex::<32>(payload_sha256)
+                    .map(|digest| {
+                        encode_hex(
+                            &author
+                                .sign(&release_proof_signing_message(&manifest_bytes, &digest))
+                                .to_bytes(),
+                        )
+                    })
+                    .ok_or_else(|| {
+                        BundleError::Manifest("the payload SHA-256 is not valid hex".to_owned())
+                    })
+            })
+            .transpose()?,
     };
     Ok(ProgramBundle {
         manifest,
@@ -798,6 +811,14 @@ fn release_proof_signing_message(manifest_bytes: &[u8], payload_sha256: &[u8; 32
     message.extend_from_slice(manifest_bytes);
     message.extend_from_slice(payload_sha256);
     message
+}
+
+/// Identify the exact signed manifest bytes that describe a release.
+/// The executable payload hash alone is insufficient because a new signed
+/// capability declaration can describe the same module bytes.
+#[must_use]
+pub fn release_manifest_identity(manifest: &str) -> String {
+    encode_hex(Sha256::digest(manifest.as_bytes()).as_slice())
 }
 
 fn bundle_signing_message(manifest_bytes: &[u8], payload: &[u8]) -> Vec<u8> {
@@ -1234,7 +1255,10 @@ mod tests {
         stated.level = Some(&level);
         let bundle = export(PAYLOAD.to_vec(), stated, &alice()).unwrap();
         assert_eq!(bundle.manifest().level, Some(level));
-        assert_eq!(bundle.record().verify().unwrap().level, bundle.manifest().level);
+        assert_eq!(
+            bundle.record().verify().unwrap().level,
+            bundle.manifest().level
+        );
     }
 
     #[test]
@@ -1261,7 +1285,8 @@ mod tests {
         let err = check_declared_level(&manifest, &scan(&["kv.get"], true), registry).unwrap_err();
         assert_eq!(err.check(), "declared_level");
         assert!(
-            err.to_string().contains(id_caps::app_level::DECLARED_LEVEL_UNCOVERED),
+            err.to_string()
+                .contains(id_caps::app_level::DECLARED_LEVEL_UNCOVERED),
             "{err}"
         );
         assert!(err.to_string().contains("journal"), "{err}");
@@ -1279,7 +1304,10 @@ mod tests {
         ));
         let err = check_declared_level(
             &manifest,
-            &scan(&["kv.get", id_caps::world_caps::UNKNOWN_CAP_USAGE_KEY], false),
+            &scan(
+                &["kv.get", id_caps::world_caps::UNKNOWN_CAP_USAGE_KEY],
+                false,
+            ),
             registry,
         )
         .unwrap_err();
@@ -1382,7 +1410,10 @@ mod tests {
             id_caps::cap_class::CAP_CLASS_TABLE_VERSION
         );
         assert!(declaration.requested.contains(&"chat.say".to_owned()));
-        assert_eq!(declaration.platform_bound.len(), id_caps::world_caps::PROVIDER_REGISTRY.catalog_names().len());
+        assert_eq!(
+            declaration.platform_bound.len(),
+            id_caps::world_caps::PROVIDER_REGISTRY.catalog_names().len()
+        );
         assert_eq!(
             declaration.message_set,
             vec![

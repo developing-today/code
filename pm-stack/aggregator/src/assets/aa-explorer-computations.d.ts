@@ -32,7 +32,11 @@ export function applyInequalityFilters<T extends { key: string }>(
 export function logEdges(values: Array<number | null | undefined>, count: number): number[];
 export function normalizeBandFractions(value: unknown): number[] | null;
 export function uniformBandFractions(count: number): number[];
-export function scoreEdges<T extends { score?: number | null }>(rows: T[], count: number, bandFractions?: number[] | null): number[];
+export function scoreEdges<T extends { score?: number | null }>(
+  rows: T[],
+  count: number,
+  bandFractions?: number[] | null,
+): number[];
 export function bandIndex(value: number, edges: number[]): number;
 export function splitScoreBand<T extends { score?: number | null }>(
   rows: T[],

@@ -230,9 +230,7 @@ export class AskService {
       observedAt: read.observedAt,
       items: matched.map(({ row }) => ({
         text: row.text,
-        citations: [
-          { ref: row.ref, title: row.title, url: row.url, observedAt: read.observedAt, freshness },
-        ],
+        citations: [{ ref: row.ref, title: row.title, url: row.url, observedAt: read.observedAt, freshness }],
       })),
     };
   }

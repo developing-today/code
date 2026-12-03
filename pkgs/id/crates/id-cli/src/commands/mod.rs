@@ -70,6 +70,7 @@ pub mod key;
 pub mod keyset;
 pub mod keyset_recovery;
 pub mod list;
+pub mod login;
 #[cfg(feature = "sandbox")]
 pub mod match_audit;
 pub mod mcp;
@@ -108,6 +109,7 @@ pub use id::cmd_id;
 pub use key::cmd_key;
 pub use keyset::cmd_keyset;
 pub use list::{cmd_list, cmd_list_remote};
+pub use login::cmd_login;
 #[cfg(feature = "sandbox")]
 pub use match_audit::cmd_match_audit;
 pub use mcp::cmd_mcp;

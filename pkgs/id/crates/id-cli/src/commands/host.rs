@@ -458,13 +458,9 @@ async fn drill_act(root: &std::path::Path, world: &str, json: bool) -> Result<()
 /// removing anything, so a printed report means the tombstone stands.
 async fn delete_world_act(root: &std::path::Path, world: &str, json: bool) -> Result<()> {
     let key = host_key(root).await?;
-    let deletion = id_worlds::host_drill::delete_world(
-        root,
-        world,
-        &key,
-        id_worlds::host_drill::now_secs(),
-    )
-    .await?;
+    let deletion =
+        id_worlds::host_drill::delete_world(root, world, &key, id_worlds::host_drill::now_secs())
+            .await?;
     if json {
         println!(
             "{}",

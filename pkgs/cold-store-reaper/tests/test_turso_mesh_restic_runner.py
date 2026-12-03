@@ -161,6 +161,37 @@ class RunnerAcceptance(RunnerFixture):
             self.assertEqual(argv[argv.index(flag) + 1], value)
         self.assertIn("--prune", argv)
 
+    def test_successful_run_removes_staging_files_for_the_next_cycle(self):
+        report = self.run_runner()
+        self.assertEqual(report, {db: "ok" for db in mod.CLASS_A_DATABASES})
+        self.assertTrue(self.work.is_dir())
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_two_cycles_reuse_each_database_path_for_restic_retention(self):
+        first = self.run_runner()
+        self.assertEqual(first, {db: "ok" for db in mod.CLASS_A_DATABASES})
+        second = self.run_runner()
+        self.assertEqual(second, {db: "ok" for db in mod.CLASS_A_DATABASES})
+
+        backups = [entry for entry in self.entries() if "backup" in entry["argv"]]
+        self.assertEqual(len(backups), 6)
+        paths_by_db = {}
+        for entry in backups:
+            argv = entry["argv"]
+            db_tag = next(arg[3:] for arg in argv if arg.startswith("db="))
+            stage = argv[argv.index("backup") + 1]
+            paths_by_db.setdefault(db_tag, []).append(stage)
+        self.assertEqual(set(paths_by_db), set(mod.CLASS_A_DATABASES))
+        for paths in paths_by_db.values():
+            self.assertEqual(len(paths), 2)
+            self.assertEqual(paths[0], paths[1])
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_failed_export_also_removes_its_staging_files(self):
+        report = self.run_runner(extra_env={"FAKE_EXPORT_FAIL": "atlas"})
+        self.assertTrue(report["atlas"].startswith("failed:"))
+        self.assertEqual(list(self.work.iterdir()), [])
+
     def test_custom_password_env_reaches_restic_as_restic_password(self):
         # Review finding 1: a custom --password-env NAME must reach the
         # restic child as RESTIC_PASSWORD, the interface restic reads.
