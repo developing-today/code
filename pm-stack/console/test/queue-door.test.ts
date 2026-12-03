@@ -169,9 +169,9 @@ describe("the edge queue door", () => {
         if (typeof row[key] === "string") row[key] = JSON.parse(row[key] as string);
       }
       if (typeof row.manual_only === "number") row.manual_only = row.manual_only === 1;
-      // A fresh enqueue has no native session to resume; the hosted TaskRow does not model this column.
+      // The shared engine adds native-only lifecycle columns that the hosted
+      // Durable Object row does not model. Compare the projection it owns.
       expect(row.resume_session_id).toBeNull();
-      // The native schema carries lifecycle columns the hosted TaskRow does not model.
       for (const key of [
         "resume_session_id",
         "labels",
@@ -185,6 +185,7 @@ describe("the edge queue door", () => {
         "resolved_at",
       ]) {
         delete row[key];
+        delete expectedRow[key];
       }
       expect(row).toEqual(expectedRow);
       expect(db.query("SELECT blocked_deps, ready_condition FROM tasks").get()).toEqual({
