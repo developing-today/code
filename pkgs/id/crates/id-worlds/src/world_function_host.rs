@@ -311,11 +311,21 @@ fn scheduled_invocations(
     tick_id: u64,
 ) -> Vec<FunctionInvocation> {
     invocations.sort_by(|left, right| (&left.user, &left.name).cmp(&(&right.user, &right.name)));
-    if !invocations.is_empty() {
-        let start = (tick_id % invocations.len() as u64) as usize;
-        invocations.rotate_left(start);
-    }
+    let start = rotation_start(tick_id, invocations.len());
+    invocations.rotate_left(start);
     invocations
+}
+
+/// Where tick `tick_id`'s rotation starts in a sorted binding set of `len`
+/// entries: `tick_id mod len`, or 0 for an empty set.
+pub(crate) fn rotation_start(tick_id: u64, len: usize) -> usize {
+    let Ok(len64) = u64::try_from(len) else {
+        return 0;
+    };
+    if len64 == 0 {
+        return 0;
+    }
+    usize::try_from(tick_id % len64).unwrap_or(0)
 }
 
 /// One function version the host holds: its artifact's module and seed,
@@ -1177,10 +1187,11 @@ pub struct BindingCheckpoint {
     pub recoveries: Vec<Recovery>,
 }
 
-/// A [`FunctionHost`]'s durable state (design #5964 §3.2, §4): the
-/// registry, the per-tick budgets and every binding's held versions, last
-/// good states and logs. Taken at a tick boundary; module bytes are
-/// resolved by hash when it is restored.
+/// A [`FunctionHost`]'s durable state (design #5964 §3.2, §4).
+///
+/// It holds the registry, the per-tick budgets and every binding's held
+/// versions, last good states and logs. It is taken at a tick boundary;
+/// module bytes are resolved by hash when it is restored.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionHostCheckpoint {
     /// The per-user mapping's publish/swap state.
@@ -1440,7 +1451,7 @@ fn hand_over(
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::world::ModuleProvenance;
     use crate::world_compile::{ActivationRefusal, FunctionInterface, FunctionShape};
@@ -1457,7 +1468,7 @@ mod tests {
         named_interface(NAME, state_schema)
     }
 
-    fn named_interface(name: &str, state_schema: &str) -> FunctionInterface {
+    pub(crate) fn named_interface(name: &str, state_schema: &str) -> FunctionInterface {
         FunctionInterface::new(
             name.to_owned(),
             FunctionShape {
@@ -1471,7 +1482,7 @@ mod tests {
 
     /// How a counter guest misbehaves, if at all.
     #[derive(Clone, Copy)]
-    enum Fault {
+    pub(crate) enum Fault {
         Healthy,
         InitTraps,
         RestoreTraps,
@@ -1488,7 +1499,7 @@ mod tests {
     /// little-endian `u32` at address 16, init stores the seed, every
     /// update adds `step`, the view is the 4-byte counter, and
     /// snapshot/restore move the 4-byte counter.
-    fn counter(step: u32, fault: Fault) -> Vec<u8> {
+    pub(crate) fn counter(step: u32, fault: Fault) -> Vec<u8> {
         let init_fault = if matches!(fault, Fault::InitTraps) {
             "unreachable"
         } else {
@@ -1551,7 +1562,7 @@ mod tests {
     }
 
     /// A candidate artifact under `interface`, built without the compiler.
-    fn artifact(interface: FunctionInterface, module: Vec<u8>) -> FunctionArtifact {
+    pub(crate) fn artifact(interface: FunctionInterface, module: Vec<u8>) -> FunctionArtifact {
         FunctionArtifact {
             function: interface.function().to_owned(),
             module_hash: crate::world_cache::artifact_hash(&module),

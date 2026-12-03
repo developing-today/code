@@ -56,7 +56,10 @@
 //!   identical to the acknowledged stream's hash. Sizes are
 //!   parameterizable via `ID_BENCH_HWS_MEMBERS`, `ID_BENCH_HWS_SENDERS`,
 //!   `ID_BENCH_HWS_INPUTS_PER_SECOND`, and `ID_BENCH_HWS_DURATION_SECS`;
-//!   `--quick` runs 4 members for 1 s.
+//!   `--quick` runs 4 members for 1 s. The world is journaled through a
+//!   `FileJournal` in the bench directory, in the ack mode named by
+//!   `ID_BENCH_HWS_JOURNAL_ACK_MODE` (`batched` default, `sync`,
+//!   `async`), and the mode is printed as `journal_ack_mode=`.
 //! - `many_worlds` — 1,000 durable idle worlds plus 100 leased worlds at
 //!   20 counter inputs/s each; report command latency percentiles and verify
 //!   recent checkpoints plus records/sequence across idle eviction and reopen.
@@ -204,12 +207,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use id::bench_ack_mode::{journal_ack_mode_name, mw_journal_ack_mode};
+use id::bench_ack_mode::{journal_ack_mode_name, mw_journal_ack_mode, parse_journal_ack_mode};
 use id::guest_burn::GuestBurnBudget;
 use id::sandbox::{GuestCall, Sandbox, SandboxLimits};
 use id::world::{
-    CapabilityBounds, JoinCapability, JournalEntry, Participant, RestoredWorld, WorldCore,
-    WorldEvent, WorldEventKind, WorldHandle, WorldJournal, WorldLimits, WorldProgram, WorldScopes,
+    CapabilityBounds, EmptyWorldProgram, JoinCapability, JournalAckMode, JournalEntry, Participant,
+    RestoredWorld, WorldCore, WorldEvent, WorldEventKind, WorldHandle, WorldJournal, WorldLimits,
+    WorldProgram, WorldScopes,
 };
 use id::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
 use id::world_limits::RuntimeLimits;
@@ -2429,7 +2433,7 @@ fn main() -> Result<()> {
         );
     }
     if run("hot_world_sustained") {
-        bench_hot_world_sustained(quick)?;
+        bench_hot_world_sustained(&dir, quick)?;
     }
     if run("session_roundtrip") {
         let runtime = tokio::runtime::Builder::new_multi_thread()
