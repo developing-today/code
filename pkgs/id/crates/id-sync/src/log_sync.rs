@@ -835,6 +835,8 @@ mod tests {
 
     use super::*;
     use id_core::sync_method::{Estimate, LogAndRange, LogSyncOnly};
+    use id_core::id_shape::HashProfile;
+    use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
     use id_core::waiting::WaitingLimits;
     use id_events::event_store::EventStore;
     use id_events::pull_policy::{PullGate, PullPolicy};
@@ -1999,6 +2001,89 @@ mod tests {
             before,
             "the padded operation never reaches the ingest worker"
         );
+    }
+
+    /// A valid signed sync carrier must pass the receiver's admission pipeline before the
+    /// underlying chain event reaches the store. The envelope signer is the presenting peer;
+    /// the chain event may have a different author.
+    #[tokio::test]
+    async fn test_signed_log_sync_carrier_is_admitted_before_ingest() {
+        let topic = group(23);
+        let author = key(23);
+        let event = chain_of(&author, 1, topic).remove(0);
+        let header = event.bytes.clone();
+
+        let relay_key = ed25519_dalek::SigningKey::from_bytes(&[24; 32]);
+        let body = Body {
+            domain: crate::admission::SYNC_DOMAIN.to_owned(),
+            context: topic.to_string(),
+            subject: None,
+            graph: None,
+            predecessor: None,
+            signer_id: "relay-24".to_owned(),
+            key: relay_key.verifying_key().to_bytes(),
+            suite: SUITE_ED25519.to_owned(),
+            payload_id: PayloadId::of(HashProfile::RawBlake3_256, &header).unwrap(),
+            payload_length: u64::try_from(header.len()).unwrap(),
+        };
+        let carrier = Envelope::sign(body, header.clone(), &relay_key)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+
+        let have = {
+            let mut heights = p2panda_core::logs::LogHeights::new();
+            heights
+                .entry(author.verifying_key())
+                .or_default()
+                .insert(ChainLog, 1);
+            postcard::to_allocvec(&LogSyncMessage::<ChainLog>::Have(heights)).unwrap()
+        };
+        let presync = postcard::to_allocvec(&LogSyncMessage::<ChainLog>::PreSync {
+            total_operations: 1,
+            total_bytes: u32::try_from(header.len()).unwrap(),
+        })
+        .unwrap();
+        let operation = postcard::to_allocvec(&LogSyncMessage::<ChainLog>::Operation((
+            header,
+            Some(carrier),
+        )))
+        .unwrap();
+
+        let (_dir, store) = open();
+        let before = applied(&store, &[&author], 0);
+        let (server, _router, mut results) = responder(&store).await;
+        let client = endpoint().await;
+        let conn = connect(&client, loopback(&server), SYNC_ALPN)
+            .await
+            .unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        send_message(
+            &mut send,
+            &Request {
+                topic,
+                method: SyncMethod::Log,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(next_message::<Answer>(&mut recv).await.unwrap(), Answer::Agree(SyncMethod::Log));
+        for frame in [&have, &presync, &operation] {
+            write_frame(&mut send, frame).await.unwrap();
+        }
+        send.finish().unwrap();
+        while let Ok(Some(_frame)) = read_frame(&mut recv).await {}
+        let outcome = results.recv().await.unwrap().unwrap();
+        conn.close(0_u32.into(), b"done");
+
+        assert_eq!(outcome.received.accepted, 1, "the admission commit accepted the event");
+        assert_eq!(outcome.received.refused, 0);
+        assert_eq!(
+            applied(&store, &[&author], 0),
+            vec![Some(event.bytes)],
+            "the chain author is verified independently of the relay envelope signer"
+        );
+        assert_eq!(before, vec![None]);
     }
 
     proptest! {
