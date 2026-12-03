@@ -48,15 +48,21 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
+use id_core::admission_gate::AdmissionContext;
 use id_core::connectivity::connect;
 use id_core::frames::{read_frame, write_frame};
+use id_core::hash_profile::HashProfile;
+use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_core::sync_method::{Answer, Request, SyncMethod, SyncStats, SyncSupport, choose};
 use id_core::time::unix_ms;
 use id_events::event_store::sync::RangeStore;
 use id_events::event_store::{BlockLookup, Ingest};
 use id_events::pull_policy::PullGate;
+use id_store::admission::OperationId;
 use id_store::chain::ChainExt;
 use id_store::store_traits::{ChainLog, EventStoreBackend, SharedEventStore};
+
+use crate::admission::{SYNC_DOMAIN, SyncAdmission, SyncAdmissionOutcome};
 
 /// The ALPN for sync sessions. Range sync joins as a method of the same session, and the
 /// first frame of every session is the [`Request`]: one session shape on this ALPN.
@@ -180,6 +186,101 @@ pub struct Outcome {
     pub metrics: LogSyncMetrics,
 }
 
+/// Resolves the trusted admission context for an authenticated Iroh peer and sync topic.
+/// Implementations must derive identity and tenant scope from local policy; never from an
+/// envelope supplied by the peer.
+pub trait SyncAdmissionContextResolver: Send + Sync {
+    /// Returns the context to bind to carriers received from `peer` on `topic`.
+    fn resolve(&self, peer: EndpointId, topic: Hash) -> Result<AdmissionContext, String>;
+}
+
+impl<F> SyncAdmissionContextResolver for F
+where
+    F: Fn(EndpointId, Hash) -> Result<AdmissionContext, String> + Send + Sync,
+{
+    fn resolve(&self, peer: EndpointId, topic: Hash) -> Result<AdmissionContext, String> {
+        self(peer, topic)
+    }
+}
+
+/// Per-session identity and admission policy for signed LogSync carriers.
+///
+/// The local signing key signs outgoing carrier envelopes. Incoming contexts are resolved from
+/// the authenticated Iroh peer ID and topic, then `SyncAdmission` runs the fixed gate, replay
+/// ledger, hooks, commit-time reauthorization and store commit. `SyncProtocol::new` and
+/// [`sync_with`] retain the legacy raw-operation transport for explicit compatibility; new
+/// admitted sessions use [`SyncProtocol::with_admission`] and [`sync_with_admission`].
+#[derive(Clone)]
+pub struct SyncAdmissionConfig {
+    admission: Arc<SyncAdmission>,
+    signing_key: Arc<ed25519_dalek::SigningKey>,
+    local_context: AdmissionContext,
+    context_resolver: Arc<dyn SyncAdmissionContextResolver>,
+}
+
+impl std::fmt::Debug for SyncAdmissionConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SyncAdmissionConfig")
+            .field("local_principal", &self.local_context.principal())
+            .field("tenant_scope", &self.local_context.tenant_scope())
+            .finish_non_exhaustive()
+    }
+}
+
+impl SyncAdmissionConfig {
+    /// Creates the explicit signed-carrier session configuration.
+    #[must_use]
+    pub fn new(
+        admission: Arc<SyncAdmission>,
+        signing_key: ed25519_dalek::SigningKey,
+        local_context: AdmissionContext,
+        context_resolver: Arc<dyn SyncAdmissionContextResolver>,
+    ) -> Self {
+        Self {
+            admission,
+            signing_key: Arc::new(signing_key),
+            local_context,
+            context_resolver,
+        }
+    }
+
+    fn resolve_context(
+        &self,
+        peer: EndpointId,
+        topic: Hash,
+    ) -> Result<AdmissionContext, SyncError> {
+        self.context_resolver
+            .resolve(peer, topic)
+            .map_err(SyncError::Frame)
+    }
+
+    fn sign_carrier(&self, payload: &[u8]) -> Result<Envelope, SyncError> {
+        let body = Body {
+            domain: SYNC_DOMAIN.to_owned(),
+            context: self.local_context.tenant_scope().to_owned(),
+            subject: None,
+            graph: None,
+            predecessor: None,
+            signer_id: self.local_context.principal().to_owned(),
+            key: self.signing_key.verifying_key().to_bytes(),
+            suite: SUITE_ED25519.to_owned(),
+            payload_id: PayloadId::of(HashProfile::RawBlake3_256, payload)
+                .map_err(|error| SyncError::Frame(error.to_string()))?,
+            payload_length: u64::try_from(payload.len())
+                .map_err(|error| SyncError::Frame(error.to_string()))?,
+        };
+        Envelope::sign(body, payload.to_vec(), &self.signing_key)
+            .map_err(|error| SyncError::Frame(error.to_string()))
+    }
+}
+
+#[derive(Clone)]
+struct AdmissionSession {
+    config: Arc<SyncAdmissionConfig>,
+    inbound_context: AdmissionContext,
+}
+
 /// Serves sync sessions on [`SYNC_ALPN`]. Register it with
 /// `Router::builder(..).accept(SYNC_ALPN, SyncProtocol::new(store, support, gate))`.
 #[derive(Clone, Debug)]
@@ -187,10 +288,13 @@ pub struct SyncProtocol<S> {
     store: SharedEventStore<S>,
     support: Arc<dyn SyncSupport>,
     gate: PullGate,
+    admission: Option<Arc<SyncAdmissionConfig>>,
 }
 
 impl<S> SyncProtocol<S> {
     /// Serves `store`, running the methods that `support` allows, to the peers `gate` admits.
+    /// This is the raw-header compatibility mode. New retained-data sessions should use
+    /// [`Self::with_admission`], which carries and validates signed envelopes.
     #[must_use]
     pub fn new(
         store: SharedEventStore<S>,
@@ -201,6 +305,23 @@ impl<S> SyncProtocol<S> {
             store,
             support: Arc::new(support),
             gate,
+            admission: None,
+        }
+    }
+
+    /// Serves `store` with signed LogSync carrier admission enabled.
+    #[must_use]
+    pub fn with_admission(
+        store: SharedEventStore<S>,
+        support: impl SyncSupport + 'static,
+        gate: PullGate,
+        admission: Arc<SyncAdmissionConfig>,
+    ) -> Self {
+        Self {
+            store,
+            support: Arc::new(support),
+            gate,
+            admission: Some(admission),
         }
     }
 }
@@ -216,8 +337,9 @@ where
             let store = self.store.clone();
             let support = Arc::clone(&self.support);
             let gate = self.gate.clone();
+            let admission = self.admission.clone();
             sessions.spawn(async move {
-                if let Err(error) = answer(
+                if let Err(error) = answer_inner(
                     &store,
                     support.as_ref(),
                     &gate,
@@ -225,6 +347,7 @@ where
                     send,
                     recv,
                     SESSION_DEADLINE,
+                    admission,
                 )
                 .await
                 {
@@ -239,6 +362,9 @@ where
 
 /// Syncs `topic` with `peer`, within `deadline`. The method is chosen from `stats` by [`choose`].
 /// The session runs only if the responder agrees to that method.
+///
+/// This is the raw-header compatibility mode. New retained-data sessions should use
+/// [`sync_with_admission`].
 ///
 /// # Errors
 ///
@@ -255,11 +381,59 @@ pub async fn sync_with<S: EventStoreBackend>(
 where
     SharedEventStore<S>: RangeStore,
 {
+    sync_with_inner(endpoint, peer, store, topic, stats, deadline, None).await
+}
+
+/// Syncs `topic` with `peer`, signing outgoing LogSync operations and admitting incoming signed
+/// carriers through `admission`.
+pub async fn sync_with_admission<S: EventStoreBackend>(
+    endpoint: &Endpoint,
+    peer: impl Into<EndpointAddr>,
+    store: &SharedEventStore<S>,
+    topic: Hash,
+    stats: &impl SyncStats,
+    deadline: Duration,
+    admission: Arc<SyncAdmissionConfig>,
+) -> Result<Outcome, SyncError>
+where
+    SharedEventStore<S>: RangeStore,
+{
+    sync_with_inner(
+        endpoint,
+        peer,
+        store,
+        topic,
+        stats,
+        deadline,
+        Some(admission),
+    )
+    .await
+}
+
+async fn sync_with_inner<S: EventStoreBackend>(
+    endpoint: &Endpoint,
+    peer: impl Into<EndpointAddr>,
+    store: &SharedEventStore<S>,
+    topic: Hash,
+    stats: &impl SyncStats,
+    deadline: Duration,
+    admission: Option<Arc<SyncAdmissionConfig>>,
+) -> Result<Outcome, SyncError>
+where
+    SharedEventStore<S>: RangeStore,
+{
     let method = choose(stats);
     let session = async {
         let conn = connect(endpoint, peer, SYNC_ALPN)
             .await
             .map_err(|error| SyncError::Connect(format!("{error:#}")))?;
+        let admission_session = match (method, admission) {
+            (SyncMethod::Log, Some(config)) => Some(AdmissionSession {
+                inbound_context: config.resolve_context(conn.remote_id(), topic)?,
+                config,
+            }),
+            _ => None,
+        };
         let (mut send, mut recv) = conn
             .open_bi()
             .await
@@ -275,7 +449,7 @@ where
             }
             Answer::Refuse => return Err(SyncError::Refused(method)),
         }
-        let outcome = run_agreed(store, topic, method, send, recv, true).await?;
+        let outcome = run_agreed(store, topic, method, send, recv, true, admission_session).await?;
         conn.close(0_u32.into(), b"done");
         Ok(outcome)
     };
@@ -304,6 +478,22 @@ pub async fn answer<S: EventStoreBackend>(
     mut send: SendStream,
     mut recv: RecvStream,
     deadline: Duration,
+) -> Result<Outcome, SyncError>
+where
+    SharedEventStore<S>: RangeStore,
+{
+    answer_inner(store, support, gate, peer, send, recv, deadline, None).await
+}
+
+async fn answer_inner<S: EventStoreBackend>(
+    store: &SharedEventStore<S>,
+    support: &dyn SyncSupport,
+    gate: &PullGate,
+    peer: EndpointId,
+    mut send: SendStream,
+    mut recv: RecvStream,
+    deadline: Duration,
+    admission: Option<Arc<SyncAdmissionConfig>>,
 ) -> Result<Outcome, SyncError>
 where
     SharedEventStore<S>: RangeStore,
@@ -341,8 +531,24 @@ where
             finish_stream(&mut send, &mut recv).await;
             return Err(SyncError::Refused(request.method));
         }
+        let admission_session = match (request.method, admission) {
+            (SyncMethod::Log, Some(config)) => Some(AdmissionSession {
+                inbound_context: config.resolve_context(peer, request.topic)?,
+                config,
+            }),
+            _ => None,
+        };
         send_message(&mut send, &Answer::Agree(request.method)).await?;
-        run_agreed(store, request.topic, request.method, send, recv, false).await
+        run_agreed(
+            store,
+            request.topic,
+            request.method,
+            send,
+            recv,
+            false,
+            admission_session,
+        )
+        .await
     };
     match timeout(deadline, session).await {
         Ok(result) => result,
@@ -365,6 +571,7 @@ async fn run_agreed<S: EventStoreBackend>(
     send: SendStream,
     recv: RecvStream,
     initiator: bool,
+    admission: Option<AdmissionSession>,
 ) -> Result<Outcome, SyncError>
 where
     SharedEventStore<S>: RangeStore,
@@ -372,7 +579,7 @@ where
     match method {
         SyncMethod::Log => {
             let mut frames = Frames::new(send, recv);
-            let outcome = run_log_sync(store, topic, &mut frames).await?;
+            let outcome = run_log_sync(store, topic, &mut frames, admission).await?;
             frames.finish().await;
             Ok(outcome)
         }
@@ -480,6 +687,7 @@ async fn run_log_sync<S: EventStoreBackend>(
     store: &SharedEventStore<S>,
     topic: Hash,
     frames: &mut Frames,
+    admission: Option<AdmissionSession>,
 ) -> Result<Outcome, SyncError> {
     let logs = store
         .resolve(&topic)
@@ -498,6 +706,7 @@ async fn run_log_sync<S: EventStoreBackend>(
         let store = store.clone();
         tokio::task::spawn_blocking(move || ingest_arrivals(&store, arrivals_rx))
     };
+    let admitted_tally = Arc::new(Mutex::new(Tally::default()));
 
     let inbound = stream::unfold(&mut frames.inbound, |rx| async move {
         let item = rx.recv().await?;
@@ -505,33 +714,98 @@ async fn run_log_sync<S: EventStoreBackend>(
     });
     let mut inbound = Box::pin(inbound.then(|frame| {
         let arrivals = &arrivals_tx;
+        let admission = admission.clone();
+        let admitted_tally = Arc::clone(&admitted_tally);
+        let store = store.clone();
         async move {
             let frame = frame.map_err(SyncError::Stream)?;
             let message: LogSyncMessage<ChainLog> = decode_full_message(&frame)?;
-            if let LogSyncMessage::Operation((header, body)) = &message {
-                // Events carry no body here, and a body is not stored, so a body is refused.
-                let arrival = if body.is_some() {
-                    Arrival::Refused
-                } else {
-                    Arrival::Header(header.clone())
-                };
-                arrivals
-                    .send(arrival)
-                    .await
-                    .map_err(|_closed| SyncError::Store("the ingest worker stopped".to_owned()))?;
-            }
+            let message = match message {
+                LogSyncMessage::Operation((header, body)) => {
+                    if let Some(session) = &admission {
+                        let carrier_bytes = body.as_deref().ok_or_else(|| {
+                            SyncError::Frame(
+                                "an unsigned LogSync operation arrived in an admitted session"
+                                    .to_owned(),
+                            )
+                        })?;
+                        let envelope = Envelope::decode(carrier_bytes)
+                            .map_err(|error| SyncError::Frame(error.to_string()))?;
+                        if envelope.payload != header {
+                            return Err(SyncError::Frame(
+                                "the signed carrier payload does not match the LogSync header"
+                                    .to_owned(),
+                            ));
+                        }
+                        let operation_id = sync_operation_id(&envelope)?;
+                        let config = Arc::clone(&session.config);
+                        let context = session.inbound_context.clone();
+                        let store_for_admission = store.clone();
+                        let outcome = tokio::task::spawn_blocking(move || {
+                            config.admission.admit_shared(
+                                &store_for_admission,
+                                operation_id,
+                                &envelope,
+                                &context,
+                                unix_ms(),
+                            )
+                        })
+                        .await
+                        .map_err(|error| SyncError::Store(error.to_string()))?
+                        .map_err(|error| SyncError::Frame(error.to_string()))?;
+                        {
+                            let mut tally = admitted_tally.lock().map_err(|_poisoned| {
+                                SyncError::Store("the admission tally is poisoned".to_owned())
+                            })?;
+                            match outcome {
+                                SyncAdmissionOutcome::Committed { ingest, .. } => {
+                                    tally.record(&ingest);
+                                }
+                                SyncAdmissionOutcome::AlreadyCommitted { .. } => {
+                                    tally.duplicates += 1;
+                                }
+                            }
+                        }
+                        LogSyncMessage::Operation((header, None))
+                    } else {
+                        // Legacy compatibility mode has no admission context; operation bodies
+                        // are refused instead of being treated as stored event bodies.
+                        let arrival = if body.is_some() {
+                            Arrival::Refused
+                        } else {
+                            Arrival::Header(header.clone())
+                        };
+                        arrivals.send(arrival).await.map_err(|_closed| {
+                            SyncError::Store("the ingest worker stopped".to_owned())
+                        })?;
+                        LogSyncMessage::Operation((header, body))
+                    }
+                }
+                message => message,
+            };
             Ok::<_, SyncError>(message)
         }
     }));
     let mut outbound = Box::pin(sink::unfold(
-        &mut frames.send,
-        |send, message: LogSyncMessage<ChainLog>| async move {
+        (&mut frames.send, admission.clone()),
+        |(send, admission), message: LogSyncMessage<ChainLog>| async move {
+            let message = match (&admission, message) {
+                (Some(session), LogSyncMessage::Operation((header, _body))) => {
+                    let carrier = session
+                        .config
+                        .sign_carrier(&header)?
+                        .canonical_bytes()
+                        .map_err(|error| SyncError::Frame(error.to_string()))?;
+                    LogSyncMessage::Operation((header, Some(carrier)))
+                }
+                (_admission, message) => message,
+            };
             let bytes = postcard::to_allocvec(&message)
                 .map_err(|error| SyncError::Frame(error.to_string()))?;
             write_frame(&mut *send, &bytes)
                 .await
                 .map_err(|error| SyncError::Stream(format!("{error:#}")))?;
-            Ok::<_, SyncError>(send)
+            Ok::<_, SyncError>(((send, admission), ()))
         },
     ));
 
@@ -543,7 +817,14 @@ async fn run_log_sync<S: EventStoreBackend>(
         .await
         .map_err(|error| SyncError::Store(error.to_string()))?;
     // A store error ends the worker, and the stream then fails too. The store's error is the cause.
-    let tally = stored?;
+    let stored_tally = stored?;
+    let tally = match admission {
+        Some(_) => admitted_tally
+            .lock()
+            .map_err(|_poisoned| SyncError::Store("the admission tally is poisoned".to_owned()))?
+            .to_owned(),
+        None => stored_tally,
+    };
     let (_dedup, metrics) = result.map_err(|error| SyncError::LogSync(error.to_string()))?;
     Ok(Outcome {
         method: SyncMethod::Log,
@@ -593,6 +874,15 @@ fn ingest_arrivals<S: EventStoreBackend>(
         }
     }
     Ok(tally)
+}
+
+/// Stable per-envelope operation identity for retries of the same signed carrier.
+fn sync_operation_id(envelope: &Envelope) -> Result<OperationId, SyncError> {
+    let canonical = envelope
+        .canonical_bytes()
+        .map_err(|error| SyncError::Frame(error.to_string()))?;
+    OperationId::new(format!("log-sync-{}", blake3::hash(&canonical).to_hex()))
+        .map_err(|error| SyncError::Frame(error.to_string()))
 }
 
 /// Collects one batch of arrivals, starting from `first`. The batch holds at most
@@ -834,12 +1124,20 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use id_core::sync_method::{Estimate, LogAndRange, LogSyncOnly};
+    use crate::federation::slices::b02_key_revocation::RevocationRegistry;
+    use id_core::admission_gate::{
+        AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy, ScopeBindingAuthorizer,
+        StaticSignerDirectory,
+    };
     use id_core::id_shape::HashProfile;
     use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+    use id_core::sync_method::{Estimate, LogAndRange, LogSyncOnly};
     use id_core::waiting::WaitingLimits;
     use id_events::event_store::EventStore;
     use id_events::pull_policy::{PullGate, PullPolicy};
+    use id_store::admission::{
+        AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, Reauthorizer,
+    };
     use id_store::chain::{Event, sign};
     use iroh_base::SecretKey;
 
@@ -952,6 +1250,60 @@ mod tests {
             .unwrap()
     }
 
+    struct AllowReauthorizer;
+
+    impl Reauthorizer for AllowReauthorizer {
+        fn policy_epoch(&self) -> u64 {
+            0
+        }
+
+        fn reauthorize(
+            &self,
+            _receipt: &AdmissionReceipt,
+            _context: &AdmissionContext,
+        ) -> Result<(), AdmissionRejection> {
+            Ok(())
+        }
+    }
+
+    fn admitted_config(remote: EndpointId, topic: Hash) -> Arc<SyncAdmissionConfig> {
+        let relay_key = ed25519_dalek::SigningKey::from_bytes(&[24; 32]);
+        let mut directory = StaticSignerDirectory::new();
+        directory.register("relay-24", relay_key.verifying_key().to_bytes());
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting([SYNC_DOMAIN.to_owned()]),
+            directory,
+            ScopeBindingAuthorizer,
+        );
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            Arc::new(AllowReauthorizer),
+            Arc::new(MemoryOperationLedger::new()),
+            Arc::new(MemoryOutboxJournal::new()),
+        );
+        let admission = Arc::new(SyncAdmission::new(
+            pipeline,
+            Arc::new(Mutex::new(RevocationRegistry::new())),
+        ));
+        let local_context =
+            AdmissionContext::new("local-25", topic.to_string(), "admission:write").unwrap();
+        let remote_context =
+            AdmissionContext::new("relay-24", topic.to_string(), "admission:write").unwrap();
+        let context_resolver = Arc::new(move |peer, requested_topic| {
+            if peer == remote && requested_topic == topic {
+                Ok(remote_context.clone())
+            } else {
+                Err("no admission context for this authenticated peer and topic".to_owned())
+            }
+        });
+        Arc::new(SyncAdmissionConfig::new(
+            admission,
+            ed25519_dalek::SigningKey::from_bytes(&[25; 32]),
+            local_context,
+            context_resolver,
+        ))
+    }
+
     /// `ep`'s address on its loopback sockets, so a peer dials it without a relay or discovery.
     fn loopback(ep: &Endpoint) -> EndpointAddr {
         EndpointAddr::from_parts(
@@ -973,6 +1325,7 @@ mod tests {
         store: SharedEventStore,
         support: Arc<dyn SyncSupport>,
         gate: PullGate,
+        admission: Option<Arc<SyncAdmissionConfig>>,
         results: mpsc::UnboundedSender<Result<Outcome, SyncError>>,
         deadline: Duration,
     }
@@ -980,7 +1333,7 @@ mod tests {
     impl ProtocolHandler for Capture {
         async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
             while let Ok((send, recv)) = conn.accept_bi().await {
-                let result = answer(
+                let result = answer_inner(
                     &self.store,
                     self.support.as_ref(),
                     &self.gate,
@@ -988,6 +1341,7 @@ mod tests {
                     send,
                     recv,
                     self.deadline,
+                    self.admission.clone(),
                 )
                 .await;
                 let _ = self.results.send(result);
@@ -1025,6 +1379,7 @@ mod tests {
             store: store.clone(),
             support: Arc::new(LogSyncOnly),
             gate: testing::open_gate(),
+            admission: None,
             results,
             deadline,
         };
@@ -1049,6 +1404,7 @@ mod tests {
             store: store.clone(),
             support: Arc::new(LogSyncOnly),
             gate,
+            admission: None,
             results,
             deadline: DEADLINE,
         };
@@ -1073,6 +1429,31 @@ mod tests {
             store: store.clone(),
             support,
             gate: testing::open_gate(),
+            admission: None,
+            results,
+            deadline: DEADLINE,
+        };
+        let router = Router::builder(ep.clone())
+            .accept(SYNC_ALPN, handler)
+            .spawn();
+        (ep, router, rx)
+    }
+
+    async fn responder_admitted(
+        store: &SharedEventStore,
+        admission: Arc<SyncAdmissionConfig>,
+    ) -> (
+        Endpoint,
+        Router,
+        mpsc::UnboundedReceiver<Result<Outcome, SyncError>>,
+    ) {
+        let ep = endpoint().await;
+        let (results, rx) = mpsc::unbounded_channel();
+        let handler = Capture {
+            store: store.clone(),
+            support: Arc::new(LogSyncOnly),
+            gate: testing::open_gate(),
+            admission: Some(admission),
             results,
             deadline: DEADLINE,
         };
@@ -2052,8 +2433,9 @@ mod tests {
 
         let (_dir, store) = open();
         let before = applied(&store, &[&author], 0);
-        let (server, _router, mut results) = responder(&store).await;
-        let client = endpoint().await;
+        let client = endpoint_as(iroh_base::SecretKey::from_bytes(&[24; 32])).await;
+        let admission = admitted_config(client.id(), topic);
+        let (server, _router, mut results) = responder_admitted(&store, admission).await;
         let conn = connect(&client, loopback(&server), SYNC_ALPN)
             .await
             .unwrap();
@@ -2067,7 +2449,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(next_message::<Answer>(&mut recv).await.unwrap(), Answer::Agree(SyncMethod::Log));
+        assert_eq!(
+            next_message::<Answer>(&mut recv).await.unwrap(),
+            Answer::Agree(SyncMethod::Log)
+        );
         for frame in [&have, &presync, &operation] {
             write_frame(&mut send, frame).await.unwrap();
         }
@@ -2076,7 +2461,10 @@ mod tests {
         let outcome = results.recv().await.unwrap().unwrap();
         conn.close(0_u32.into(), b"done");
 
-        assert_eq!(outcome.received.accepted, 1, "the admission commit accepted the event");
+        assert_eq!(
+            outcome.received.accepted, 1,
+            "the admission commit accepted the event"
+        );
         assert_eq!(outcome.received.refused, 0);
         assert_eq!(
             applied(&store, &[&author], 0),
@@ -2084,6 +2472,69 @@ mod tests {
             "the chain author is verified independently of the relay envelope signer"
         );
         assert_eq!(before, vec![None]);
+    }
+
+    #[tokio::test]
+    async fn test_unsigned_log_sync_operation_is_rejected_before_ingest() {
+        let topic = group(25);
+        let author = key(25);
+        let event = chain_of(&author, 1, topic).remove(0);
+        let header = event.bytes.clone();
+        let have = {
+            let mut heights = p2panda_core::logs::LogHeights::new();
+            heights
+                .entry(author.verifying_key())
+                .or_default()
+                .insert(ChainLog, 1);
+            postcard::to_allocvec(&LogSyncMessage::<ChainLog>::Have(heights)).unwrap()
+        };
+        let presync = postcard::to_allocvec(&LogSyncMessage::<ChainLog>::PreSync {
+            total_operations: 1,
+            total_bytes: u32::try_from(header.len()).unwrap(),
+        })
+        .unwrap();
+        let operation =
+            postcard::to_allocvec(&LogSyncMessage::<ChainLog>::Operation((header, None))).unwrap();
+
+        let (_dir, store) = open();
+        let before = applied(&store, &[&author], 0);
+        let client = endpoint_as(iroh_base::SecretKey::from_bytes(&[24; 32])).await;
+        let admission = admitted_config(client.id(), topic);
+        let (server, _router, mut results) = responder_admitted(&store, admission).await;
+        let conn = connect(&client, loopback(&server), SYNC_ALPN)
+            .await
+            .unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        send_message(
+            &mut send,
+            &Request {
+                topic,
+                method: SyncMethod::Log,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            next_message::<Answer>(&mut recv).await.unwrap(),
+            Answer::Agree(SyncMethod::Log)
+        );
+        for frame in [&have, &presync, &operation] {
+            write_frame(&mut send, frame).await.unwrap();
+        }
+        send.finish().unwrap();
+        while let Ok(Some(_frame)) = read_frame(&mut recv).await {}
+        let result = results.recv().await.unwrap();
+        conn.close(0_u32.into(), b"done");
+
+        assert!(
+            result.is_err(),
+            "the admitted receiver refuses unsigned operations"
+        );
+        assert_eq!(
+            applied(&store, &[&author], 0),
+            before,
+            "the unsigned operation never reaches the event store"
+        );
     }
 
     proptest! {
