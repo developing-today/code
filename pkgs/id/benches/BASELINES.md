@@ -923,3 +923,34 @@ closes #557's latency criterion or a reference-machine confirmation
 run is still wanted is recorded on the issue; the number itself is
 this venue's, stated with its machine class like every other
 non-reference record in this file.
+
+## #557 reference-laptop confirmation (2026-12-03)
+
+Machine class: reference laptop — Framework Laptop 13, AMD Ryzen 7 7840U
+(16 logical CPUs), NixOS 26.11, Linux 6.18.60, rustc 1.99.0 and
+cargo 1.99.0. The benchmark's temporary world roots were on the home
+volume, not the `/tmp` tmpfs. Before the second full-size run, system
+load averages were 1.54 / 2.20 / 3.75 on 16 logical CPUs; five-second
+`vmstat` samples showed 68–76% CPU idle, and 95 GiB memory available.
+The bench binary was already built and no compiler was running during
+either measured run.
+
+The `world_bench` target was built under `fleet-build-lock`. The produced
+binary was then run twice, also under the lock, with
+`--only many_worlds`. Each run used the full configuration: 1,000 idle
+worlds, 100 active worlds, 20 events/s, 10 seconds, and 20,000 scheduled
+commands. The profile and result lines were:
+
+```text
+profile many_worlds journal_appends=20200 journal_append_mean_us=7479 journal_append_p50_us=10000 journal_append_p95_us=10000 journal_append_p99_us=50000 commands=20300 command_mean_us=7483 command_p50_us=10000 command_p95_us=10000 command_p99_us=50000 queue_depth_max=0 checkpoints_during_load=0
+bench many_worlds unit=ms_per_command median=8.498 min=4.877 reps=1 p50_ms=8.498 p95_ms=10.916 p99_ms=11.601 wake_p50_ms=0.996 wake_p95_ms=1.692 wake_p99_ms=1.794 input_ack_p50_ms=7.684 input_ack_p95_ms=9.955 input_ack_p99_ms=10.278 target_p99_ms=50 target_met=true idle_worlds=1000 active_worlds=100 events_per_second=20 duration_secs=10 commands=20000 load_elapsed_secs=10.010 completed_events_per_second=1997.9 checkpoint_triggers=100 checkpoints=100 evicted=100 reopened=100 max_open_worlds=256 max_sessions=1024
+profile many_worlds journal_appends=20200 journal_append_mean_us=7527 journal_append_p50_us=10000 journal_append_p95_us=10000 journal_append_p99_us=50000 commands=20300 command_mean_us=7533 command_p50_us=10000 command_p95_us=10000 command_p99_us=50000 queue_depth_max=0 checkpoints_during_load=0
+bench many_worlds unit=ms_per_command median=8.549 min=4.727 reps=1 p50_ms=8.549 p95_ms=11.029 p99_ms=11.904 wake_p50_ms=1.003 wake_p95_ms=1.690 wake_p99_ms=1.797 input_ack_p50_ms=7.722 input_ack_p95_ms=9.982 input_ack_p99_ms=10.840 target_p99_ms=50 target_met=true idle_worlds=1000 active_worlds=100 events_per_second=20 duration_secs=10 commands=20000 load_elapsed_secs=10.010 completed_events_per_second=1998.0 checkpoint_triggers=100 checkpoints=100 evicted=100 reopened=100 max_open_worlds=256 max_sessions=1024
+```
+
+Both reference-laptop runs meet the p99 target: 11.601 ms and 11.904 ms
+against 50 ms. Each completed all 20,000 scheduled inputs and passed the
+checkpoint, eviction, and reopen assertions for all 100 active worlds.
+This is the reference-machine confirmation requested after the 2026-11-30
+fleet-runner result; #557's latency criterion is now met on the reference
+laptop.
