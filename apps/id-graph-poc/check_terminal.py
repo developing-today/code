@@ -9,10 +9,14 @@ renderer obligations and slice 4's label sanitising.
 """
 
 import base64
+import io
+import json
 import struct
 import sys
+import threading
 import unicodedata
 import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -241,6 +245,100 @@ def the_edit_shows_up():
     expect("edited title shown", "Retrieval practice, revised" in after, True)
 
 
+class FrameServer:
+    """A stand-in id-web: answers `POST /api/d5/frame` like the real route."""
+
+    def __init__(self, frames):
+        self.frames = frames  # focus -> frame
+        self.requests = []
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                owner.requests.append((self.path, body))
+                if self.path == "/moved/api/d5/frame":
+                    self.send_response(302)
+                    self.send_header("Location", "/api/d5/frame")
+                    self.end_headers()
+                    return
+                frame = owner.frames.get(body.get("focus"))
+                if self.path != "/api/d5/frame" or frame is None:
+                    status, reply = 404, {"ok": False, "error": "focus_unavailable"}
+                elif frame == "garbage":
+                    status, reply = 200, {"ok": True, "frame": {"nodes": "x"}}
+                else:
+                    status, reply = 200, {"ok": True, "frame": frame, "floor": []}
+                data = json.dumps(reply).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def run(argv):
+    out, err = io.StringIO(), io.StringIO()
+    saved, sys.stderr = sys.stderr, err
+    try:
+        code = terminal.main(["terminal.py", *argv], stdin=io.StringIO(), stdout=out)
+    finally:
+        sys.stderr = saved
+    return code, out.getvalue(), err.getvalue()
+
+
+def server_frame_draws_like_the_local_one():
+    """--server draws the frame id-web builds, as the local floor would."""
+    app = core_app.demo_graph()
+    frame = app.frame(VIEWER, dict(core_app.THREAD_QUERY, focus=FOCUS))
+    hostile = json.loads(json.dumps(frame))
+    hostile["nodes"][0]["label"] = "ok\x1b]52;c;cGF3bmVk\x07\nline two"
+    server = FrameServer({FOCUS: frame, "evil": hostile, "junk": "garbage"})
+    try:
+        code, out, _ = run(["--server", server.url + "/", "--focus", FOCUS, "--viewer", VIEWER])
+        expect("server frame exit", code, 0)
+        expect("server frame is the local lines", out, view({}).output())
+        expect(
+            "server asked once, at the frame route, with focus and viewer",
+            server.requests,
+            [("/api/d5/frame", {"focus": FOCUS, "viewer": VIEWER})],
+        )
+        code, out, _ = run(["--server", server.url, "--focus", "evil"])
+        expect("hostile server frame exit", code, 0)
+        expect("viewer left to the server when not given", server.requests[-1][1], {"focus": "evil"})
+        for bad in ("\x1b", "\x07"):
+            if bad in out:
+                FAILURES.append(f"server label: {bad!r} reached the terminal")
+        for argv, want in (
+            (["--server", server.url, "--focus", "nope"], "focus_unavailable"),
+            (["--server", server.url, "--focus", "junk"], "frame_malformed"),
+            (["--server", server.url + "/moved", "--focus", FOCUS], "http_302"),
+            (["--server", "file:///etc/passwd", "--focus", FOCUS], "server_url_not_http"),
+            (["--server", "http://127.0.0.1:1", "--focus", FOCUS], "server_unreachable"),
+        ):
+            code, out, err = run(argv)
+            expect(f"{want} exit", code, 1)
+            expect(f"{want} draws nothing", out, "")
+            expect(f"{want} named", err.strip(), f"no frame from the server: {want}")
+        expect("a redirect is not followed", server.requests[-1][0], "/moved/api/d5/frame")
+    finally:
+        server.close()
+    for argv in (["--server", "http://x"], ["--focus", FOCUS], ["--viewer", VIEWER]):
+        code, _, _ = run(argv)
+        expect(f"usage for {argv}", code, 2)
+
+
 def main():
     for check in (
         surfaces,
@@ -252,6 +350,7 @@ def main():
         teardown_restores,
         clicks_hit_what_was_drawn,
         the_edit_shows_up,
+        server_frame_draws_like_the_local_one,
     ):
         try:
             check()

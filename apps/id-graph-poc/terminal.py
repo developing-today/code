@@ -20,15 +20,24 @@ sanitising are D5's reference code (`kitty_reference.py`,
 `conformance_reference.py`), called rather than re-implemented.
 
   python3 -I apps/id-graph-poc/terminal.py [--profile NAME] [--cols N] [--rows N]
+      [--server URL --focus ID [--viewer NAME]]
+
+With --server it draws the frame an id-web server builds over its real graph
+(`POST /api/d5/frame`, the route the /apps/graph page reads) instead of the
+demo graph, so the terminal and the page show the same model.
 
 With no --profile it probes the terminal (`probe.py`, slice 3d) and draws on
 the surface its answers allow; a pipe gets plain lines and no probe bytes.
 A --profile names one of D5 slice 3's profiles in place of the probe.
 """
 
+import json
 import os
 import struct
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 import zlib
 from pathlib import Path
 
@@ -43,7 +52,13 @@ import kitty_reference as kitty  # noqa: E402
 import web_reference as d5web  # noqa: E402
 
 ESC = "\x1b"
-USAGE = "usage: terminal.py [--profile NAME] [--cols N] [--rows N]"
+USAGE = (
+    "usage: terminal.py [--profile NAME] [--cols N] [--rows N]"
+    " [--server URL --focus ID [--viewer NAME]]"
+)
+FRAME_ROUTE = "/api/d5/frame"
+FRAME_TIMEOUT_S = 10
+FRAME_MAX_BYTES = 8 << 20
 SYNC_BEGIN, SYNC_END = f"{ESC}[?2026h", f"{ESC}[?2026l"
 NODE_RADIUS = 6
 FOCUS_RADIUS = 8
@@ -201,17 +216,111 @@ def thread_view(app, viewer, focus, profile, cols=100, rows=30):
     return TerminalView(frame, profile, cols, rows)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A frame comes from the server asked, never from where it points."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect())
+
+
+class FrameFetchError(Exception):
+    """The server did not give a frame; `code` says why."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def server_frame(server, focus, viewer=None, opener=_OPENER.open):
+    """The D5 frame an id-web server builds for one focus.
+
+    Only http and https servers are asked. A refusal comes back as the
+    server's own stable code; anything that is not a frame is refused here.
+    """
+    parts = urllib.parse.urlsplit(server)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise FrameFetchError("server_url_not_http")
+    body = {"focus": focus}
+    if viewer is not None:
+        body["viewer"] = viewer
+    request = urllib.request.Request(
+        server.rstrip("/") + FRAME_ROUTE,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with opener(request, timeout=FRAME_TIMEOUT_S) as response:
+            raw = response.read(FRAME_MAX_BYTES + 1)
+    except urllib.error.HTTPError as error:
+        raw = error.read(FRAME_MAX_BYTES + 1)
+        try:
+            code = json.loads(raw).get("error")
+        except (ValueError, AttributeError):
+            code = None
+        raise FrameFetchError(
+            code if isinstance(code, str) else f"http_{error.code}"
+        ) from None
+    except (urllib.error.URLError, OSError):
+        raise FrameFetchError("server_unreachable") from None
+    if len(raw) > FRAME_MAX_BYTES:
+        raise FrameFetchError("frame_too_large")
+    try:
+        reply = json.loads(raw)
+    except ValueError:
+        raise FrameFetchError("frame_not_json") from None
+    if not isinstance(reply, dict):
+        raise FrameFetchError("frame_malformed")
+    frame = reply.get("frame")
+    if (
+        reply.get("ok") is not True
+        or not isinstance(frame, dict)
+        or not isinstance(frame.get("nodes"), list)
+        or not isinstance(frame.get("edges"), list)
+        or not all(
+            isinstance(n, dict) and isinstance(n.get("label"), str)
+            for n in frame["nodes"]
+        )
+    ):
+        raise FrameFetchError("frame_malformed")
+    return frame
+
+
 def main(argv, stdin=None, stdout=None):
     stdin = sys.stdin if stdin is None else stdin
     stdout = sys.stdout if stdout is None else stdout
     args = argv[1:]
-    options = {"--profile": None, "--cols": None, "--rows": None}
+    options = {
+        "--profile": None,
+        "--cols": None,
+        "--rows": None,
+        "--server": None,
+        "--focus": None,
+        "--viewer": None,
+    }
     while args:
         key = args.pop(0)
         if key not in options or not args:
             print(USAGE, file=sys.stderr)
             return 2
         options[key] = args.pop(0)
+    if (options["--server"] is None) != (options["--focus"] is None) or (
+        options["--viewer"] is not None and options["--server"] is None
+    ):
+        print(USAGE, file=sys.stderr)
+        return 2
+    frame = None
+    if options["--server"] is not None:
+        try:
+            frame = server_frame(
+                options["--server"], options["--focus"], options["--viewer"]
+            )
+        except FrameFetchError as error:
+            print(f"no frame from the server: {error.code}", file=sys.stderr)
+            return 1
     name = options["--profile"]
     if name is not None and name not in kitty.PROFILES:
         known = ", ".join(kitty.PROFILES)
@@ -232,14 +341,11 @@ def main(argv, stdin=None, stdout=None):
             size = None
         if size and size.columns > 0 and size.lines > 0:
             cols, rows = size.columns, size.lines
-    view = thread_view(
-        core_app.demo_graph(),
-        "ana",
-        "n-retrieval",
-        profile,
-        int(options["--cols"] or cols),
-        int(options["--rows"] or rows),
-    )
+    cols, rows = int(options["--cols"] or cols), int(options["--rows"] or rows)
+    if frame is not None:
+        view = TerminalView(frame, profile, cols, rows)
+    else:
+        view = thread_view(core_app.demo_graph(), "ana", "n-retrieval", profile, cols, rows)
     stdout.write(view.output())
     stdout.flush()
     if view.surface != "lines":
