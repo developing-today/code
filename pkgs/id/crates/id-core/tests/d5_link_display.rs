@@ -1,7 +1,7 @@
 //! Conformance of the Rust D5 frame builder with the design's reference
 //! fixtures (`view_reference.py`): golden frames, floor lines, determinism,
 //! the interaction contract and query refusals.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::PathBuf;
 

@@ -860,7 +860,7 @@ pub fn build_frame(graph: &Graph, viewer: &str, query: &QueryIn) -> Result<Frame
 
     let mut incident: HashMap<&str, Vec<(&ViewEdge, &str, Direction)>> = HashMap::new();
     for edge in &view.edges {
-        if !drawn(edge) || !(passes(&edge.source_node) && passes(&edge.target_node)) {
+        if !(drawn(edge) && passes(&edge.source_node) && passes(&edge.target_node)) {
             continue;
         }
         incident
@@ -1081,7 +1081,7 @@ pub fn sanitise(text: &str) -> String {
 
 /// The list/tree lines of slice 1 over labels as they are.
 pub fn tree_lines(frame: &Frame) -> Vec<String> {
-    tree_lines_with(frame, |label| label.to_owned())
+    tree_lines_with(frame, str::to_owned)
 }
 
 /// The floor (slice 1 §6 with slice 4's sanitising): what every renderer
