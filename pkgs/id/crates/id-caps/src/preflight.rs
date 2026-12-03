@@ -416,7 +416,7 @@ mod tests {
     /// starter manifests declare no required platform components.
     fn starter_declared(app_dir: &std::path::Path) -> DeclaredSide {
         let text = std::fs::read_to_string(app_dir.join("app.toml")).unwrap();
-        let manifest: toml::Value = text.parse().unwrap();
+        let manifest: toml::Value = toml::from_str(&text).unwrap();
         let permissions = manifest
             .get("platforms")
             .and_then(|platforms| platforms.get("permissions"))
