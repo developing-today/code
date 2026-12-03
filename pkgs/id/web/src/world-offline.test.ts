@@ -281,6 +281,9 @@ describe("world page offline read model (#10927)", () => {
 
     serviceWorker.notify({ type: "client.notify", head: 5, content: "must not be trusted or rendered" });
     await vi.waitFor(() => expect(FakeSocket.all.length).toBeGreaterThan(1));
+    // The resync reuses this live session's one-time choice rather than
+    // asking again: the notice stays hidden.
+    expect(q("[data-world-connect-notice]").hidden).toBe(true);
     const resumed = FakeSocket.all.at(-1) as FakeSocket;
     resumed.open();
     expect(resumed.sent("join")[0]).toMatchObject({ after: null });

@@ -1360,7 +1360,12 @@ function initWorld(): void {
     });
   });
 
-  joinButton.addEventListener("click", () => {
+  // `freshChoice` is true for a button press: a new user initiated
+  // connection asks for the capability notice again. A notification
+  // resync (#10930) is a reconnect within the same live session, so it
+  // reuses that session's one-time choice for the same capability and
+  // world; connect() still holds at the notice when there is none.
+  const rejoin = (freshChoice: boolean) => {
     hostViewGeneration += 1;
     hostMode = false;
     chatForm.hidden = false;
@@ -1383,9 +1388,10 @@ function initWorld(): void {
     intentionalClose = false;
     // A button press is a new user initiated connection. The previous
     // one-time choice only covers its own live session and reconnects.
-    connectConsent = null;
+    if (freshChoice) connectConsent = null;
     connect();
-  });
+  };
+  joinButton.addEventListener("click", () => rejoin(true));
 
   // #10930: the service worker forwards a notification click as a
   // hint-only message. Sequence numbers do not prove journal identity:
@@ -1406,7 +1412,7 @@ function initWorld(): void {
     cursor = 0;
     dropResumeUnit();
     notificationResyncPending = true;
-    joinButton.click();
+    rejoin(false);
   });
 
   chatForm.addEventListener("submit", (event) => {
