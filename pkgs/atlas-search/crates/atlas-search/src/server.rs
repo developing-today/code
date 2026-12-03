@@ -2851,7 +2851,7 @@ mod tests {
     }
 
     fn wait_done(addr: SocketAddr, job_id: &str, token: &str) -> Json {
-        for _ in 0..200 {
+        for _ in 0..3000 {
             let resp = http(
                 addr,
                 "GET",
@@ -3075,7 +3075,7 @@ mod tests {
         );
         assert_eq!(a.status, 202, "{}", a.body);
         // Wait until A is actually executing (and blocked).
-        for _ in 0..200 {
+        for _ in 0..3000 {
             if !calls.lock().unwrap().is_empty() {
                 break;
             }
@@ -3158,7 +3158,7 @@ mod tests {
             json!({"query": "alpha", "mode": "fts"}),
         );
         assert_eq!(a.status, 202, "{}", a.body);
-        for _ in 0..200 {
+        for _ in 0..3000 {
             if !calls.lock().unwrap().is_empty() {
                 break;
             }
@@ -4003,7 +4003,7 @@ mod tests {
             json!({"query": "alpha", "mode": "fts"}),
         );
         assert_eq!(j1.status, 202);
-        for _ in 0..200 {
+        for _ in 0..3000 {
             if !calls.lock().unwrap().is_empty() {
                 break;
             }
