@@ -155,6 +155,16 @@ pub struct BundleManifest {
     /// manifest. An operator's own tags are a separate overlay (v3 G2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub categories: Vec<String>,
+    /// The `http.fetch` sources this program declares it may fetch
+    /// from (#18746), signed with the manifest: host entries in the
+    /// operator allowlist's exact-match form, each with an optional
+    /// capture lifetime. A fetch is admitted only when a declared
+    /// source and the operator allowlist both admit it, so the
+    /// declaration narrows — never widens — what an operator grants.
+    /// Absent (the default) means the program declares no set and the
+    /// allowlist alone decides, as before #18746.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub http_fetch_sources: Vec<crate::world_caps::HttpFetchSource>,
 }
 
 impl BundleManifest {
@@ -513,6 +523,7 @@ fn seal(
         licence: spec.licence.map(str::to_owned),
         description: spec.description.map(str::to_owned),
         categories: spec.categories.iter().map(|c| (*c).to_owned()).collect(),
+        http_fetch_sources: Vec::new(),
     };
     check_manifest(&manifest)?;
     check_payload(&payload)?;
@@ -627,6 +638,7 @@ fn check_manifest(manifest: &BundleManifest) -> Result<VerifyingKey, BundleError
         )));
     }
     check_discovery(manifest).map_err(BundleError::Manifest)?;
+    check_http_fetch_sources(manifest).map_err(BundleError::Manifest)?;
     if manifest.abi != AbiDescriptor::plaza_v1() {
         return Err(BundleError::Abi(format!(
             "the payload targets {} v{}; this build hosts {PLAZA_ABI_FAMILY} v{PLAZA_ABI_VERSION}",
@@ -691,6 +703,30 @@ fn check_discovery(manifest: &BundleManifest) -> Result<(), String> {
         if manifest.categories[..index].contains(category) {
             return Err(format!("category {category:?} is repeated"));
         }
+    }
+    Ok(())
+}
+
+/// The declared `http.fetch` source set's bounds (#18746): at most
+/// [`MAX_HTTP_FETCH_SOURCES`](crate::world_caps::MAX_HTTP_FETCH_SOURCES)
+/// sources, each a valid entry in the allowlist's exact-match form,
+/// and no two entries that canonicalize to the same spelling.
+fn check_http_fetch_sources(manifest: &BundleManifest) -> Result<(), String> {
+    if manifest.http_fetch_sources.len() > crate::world_caps::MAX_HTTP_FETCH_SOURCES {
+        return Err(format!(
+            "{} http fetch sources; the limit is {}",
+            manifest.http_fetch_sources.len(),
+            crate::world_caps::MAX_HTTP_FETCH_SOURCES
+        ));
+    }
+    let mut canonical: Vec<String> = Vec::new();
+    for (index, source) in manifest.http_fetch_sources.iter().enumerate() {
+        let entry = crate::world_caps::validate_http_fetch_entry(&source.entry)
+            .map_err(|reason| format!("http fetch source {index}: {reason}"))?;
+        if canonical.contains(&entry) {
+            return Err(format!("http fetch source {entry:?} is repeated"));
+        }
+        canonical.push(entry);
     }
     Ok(())
 }
@@ -800,6 +836,56 @@ mod tests {
         push_segment(&mut out, manifest);
         out.extend_from_slice(&bytes[range.end..]);
         out
+    }
+
+    #[test]
+    fn manifest_http_fetch_sources_are_checked_and_back_compatible() {
+        // Oracle (#18746): a manifest may declare fetch sources;
+        // each must be a valid exact-match entry, duplicates after
+        // canonicalization are refused, and a manifest written
+        // before the field existed reads back with no declaration.
+        let mut manifest = original().manifest().clone();
+        assert!(manifest.http_fetch_sources.is_empty());
+        let legacy = serde_json::to_value(&manifest).unwrap();
+        assert!(
+            legacy.get("http_fetch_sources").is_none(),
+            "an empty declaration is not serialised"
+        );
+        let restored: BundleManifest = serde_json::from_value(legacy).unwrap();
+        assert_eq!(restored, manifest);
+
+        manifest.http_fetch_sources = vec![
+            crate::world_caps::HttpFetchSource {
+                entry: "api.example.com:8443".to_owned(),
+                capture_lifetime_ms: Some(30_000),
+            },
+            crate::world_caps::HttpFetchSource {
+                entry: "example.com".to_owned(),
+                capture_lifetime_ms: None,
+            },
+        ];
+        assert!(check_manifest(&manifest).is_ok());
+        let round_tripped: BundleManifest =
+            serde_json::from_value(serde_json::to_value(&manifest).unwrap()).unwrap();
+        assert_eq!(round_tripped, manifest);
+
+        manifest
+            .http_fetch_sources
+            .push(crate::world_caps::HttpFetchSource {
+                entry: "EXAMPLE.com.".to_owned(),
+                capture_lifetime_ms: None,
+            });
+        assert_eq!(
+            check_manifest(&manifest).unwrap_err().check(),
+            "manifest",
+            "a source repeated under another spelling is refused"
+        );
+        manifest.http_fetch_sources[2].entry = "https://example.com/".to_owned();
+        assert_eq!(
+            check_manifest(&manifest).unwrap_err().check(),
+            "manifest",
+            "a url is not a source entry"
+        );
     }
 
     #[test]

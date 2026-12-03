@@ -47,6 +47,7 @@ import type {
   NoteRow,
   StackRow,
   ReprioritizeSyncRow,
+  ResolutionBackfillResult,
   QueueStore,
   TaskPageFilter,
   TaskRow,
@@ -63,7 +64,11 @@ import {
   REPRIORITIZE_SYNC_INSERT_COLS,
   encodeReprioritizeSyncValue,
   readReprioritizeSync,
+  RESOLUTION_BACKFILL_UPDATES,
+  RESOLUTION_CENSUS_SQL,
+  RESOLUTION_RESOLVED_SQL,
   TASK_COLS,
+  TASK_EXTENSION_TEXT_COLS,
   TASK_INSERT_COLS,
   encodeNoteLinkValue,
   STACK_COLS,
@@ -235,6 +240,16 @@ export class D1QueueStore implements QueueStore {
           sql: "ALTER TABLE tasks ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}'",
           args: [],
         });
+      }
+      // The #18274 store extension (resume_session_id + the
+      // resolution family), same additive pattern.
+      for (const col of TASK_EXTENSION_TEXT_COLS) {
+        if (!cols.rows.some((c) => c["name"] === col)) {
+          await this.client.execute({
+            sql: `ALTER TABLE tasks ADD COLUMN ${col} TEXT`,
+            args: [],
+          });
+        }
       }
     })();
     return this.schemaReady;
@@ -800,6 +815,30 @@ export class D1QueueStore implements QueueStore {
     const { rows } = await this.exec(`SELECT ${REPRIORITIZE_SYNC_COLS} FROM reprioritize_sync_outbox WHERE id = ?`, id);
     if (rows.length === 0) failWhere("insertReprioritizeSync lost the inserted row");
     return readReprioritizeSync(rows[0] as Record<string, unknown>);
+  }
+
+  async resolutionBackfill(): Promise<ResolutionBackfillResult> {
+    const count = async (sql: string): Promise<number> => {
+      const { rows } = await this.exec(sql);
+      const n = rows[0]?.["n"];
+      return typeof n === "number" ? n : typeof n === "bigint" ? Number(n) : 0;
+    };
+    const census = await count(RESOLUTION_CENSUS_SQL);
+    const counts: number[] = [];
+    for (const sql of RESOLUTION_BACKFILL_UPDATES) {
+      const res = await this.exec(sql);
+      counts.push(res.affectedRowCount);
+    }
+    const [verified, alreadySolved, duplicates] = counts as [number, number, number];
+    const resolved = await count(RESOLUTION_RESOLVED_SQL);
+    return {
+      census,
+      proved: verified + alreadySolved + duplicates,
+      verified,
+      already_solved: alreadySolved,
+      duplicates,
+      unresolved: census - resolved,
+    };
   }
 
 

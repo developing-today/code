@@ -164,6 +164,11 @@ function actionRecordProblem(value: unknown): string | null {
   if (value.clientToken !== undefined && !isNonEmptyString(value.clientToken)) {
     return "clientToken must be a non-empty string when present";
   }
+  // Pre-origin audit rows remain readable; a present origin must carry
+  // all three correlation IDs (#18559).
+  if (value.origin !== undefined && !validateOrigin(value.origin)) {
+    return "origin must have non-empty sessionId, turnId, and proposalId when present";
+  }
   // Historical payloads are intentionally only required to be records;
   // individual verbs tolerate older payload shapes at their consumers.
   return null;
@@ -212,6 +217,32 @@ export interface DashActionPayload {
   viewId?: string;
 }
 
+/** #18559 (#1255 v1 slice 2): where a confirmed action came from, when
+ *  it was confirmed from a conversational proposal. Carries only the
+ *  correlation IDs — never the raw transcript — so an auditor can move
+ *  from the action to the turn's cited source references. */
+export interface DashActionOrigin {
+  /** Conversation session ID (browser-owned, #1255 design). */
+  sessionId: string;
+  /** The turn that produced the proposal. */
+  turnId: string;
+  /** The proposal that was confirmed. */
+  proposalId: string;
+}
+
+export function validateOrigin(value: unknown): DashActionOrigin | null {
+  if (typeof value !== "object" || value === null) return null;
+  const o = value as Record<string, unknown>;
+  for (const key of ["sessionId", "turnId", "proposalId"] as const) {
+    if (!isNonEmptyString(o[key]) || (o[key] as string).length > 200) return null;
+  }
+  return {
+    sessionId: o.sessionId as string,
+    turnId: o.turnId as string,
+    proposalId: o.proposalId as string,
+  };
+}
+
 export interface DashAction {
   id: string;
   /** Per-form-render dedupe key; unique across the store. */
@@ -239,6 +270,8 @@ export interface DashAction {
   supersedes?: string;
   /** Existing answer action this rejected attempt duplicates. */
   duplicateOf?: string;
+  /** #18559: conversational origin, when confirmed from an /ask proposal. */
+  origin?: DashActionOrigin;
 }
 
 export interface ActionsFile {
@@ -257,6 +290,8 @@ export interface NewAction {
   payload: DashActionPayload;
   author: DashAuthor;
   supersedes?: string;
+  /** #18559: conversational origin, when confirmed from an /ask proposal. */
+  origin?: DashActionOrigin;
 }
 
 /** The question slots an answer action claims. Survey and option answers
@@ -465,6 +500,16 @@ export function validateNewAction(body: unknown): { ok: true; value: NewAction }
     sessionSource = b.sessionSource as NewAction["sessionSource"];
   }
   const supersedes = cleanText(b.supersedes, 200);
+  // #18559: a conversational origin is optional, but when present it
+  // must carry all three correlation IDs.
+  let origin: DashActionOrigin | undefined;
+  if (b.origin !== undefined) {
+    const parsed = validateOrigin(b.origin);
+    if (!parsed) {
+      return { ok: false, error: "origin must have non-empty sessionId, turnId, and proposalId" };
+    }
+    origin = parsed;
+  }
 
   // Per-verb required payload — the boundary rules the consumers rely on.
   if (verb === "snooze" && payload.until === undefined) {
@@ -544,6 +589,7 @@ export function validateNewAction(body: unknown): { ok: true; value: NewAction }
       payload,
       author,
       ...(supersedes ? { supersedes } : {}),
+      ...(origin ? { origin } : {}),
     },
   };
 }
@@ -799,6 +845,7 @@ export class ActionsStore {
       createdAt: new Date().toISOString(),
       state: duplicate ? "rejected" : "new",
       ...(input.supersedes ? { supersedes: input.supersedes } : {}),
+      ...(input.origin ? { origin: input.origin } : {}),
       ...(duplicate
         ? {
             duplicateOf: duplicate.id,

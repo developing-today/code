@@ -6,9 +6,9 @@ name: cf-worker versions release
 # github-ci Worker also has an automatic main-push workflow; both paths
 # use .github/scripts/cf-worker-version-release.sh.
 # fleet-hosted, cold-store-rehydrator, fleet-git-rehost, and
-# cf-container-hello also run this workflow through worker-scoped
-# main-push wrappers; other shared-workflow Workers remain manual until
-# their U6 slices add scoped triggers.
+# cf-container-hello and lab-ops-hub also run this workflow through
+# worker-scoped main-push wrappers; other shared-workflow Workers remain
+# manual until their U6 slices add scoped triggers.
 #
 # Other workers already have bespoke release workflows (message-bridge,
 # voice-line, muse-agent-handoff, desktop-commander, pm-console-edge,
@@ -199,6 +199,17 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+
+      - name: Set up Python for lab-ops-hub tests
+        if: steps.secrets.outputs.ready == 'true' && inputs.worker == 'lab-ops-hub'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install lab-ops-hub test dependency
+        if: steps.secrets.outputs.ready == 'true' && inputs.worker == 'lab-ops-hub'
+        working-directory: pkgs/lab-ops-hub
+        run: python -m pip install -r container/requirements.txt
       - name: Resolve the Worker table row
         id: row
         if: steps.secrets.outputs.ready == 'true'
@@ -229,7 +240,7 @@ jobs:
               health_marker="fleet-git-rehost"
               version_url="https://git.security.cab/version" ;;
             lab-ops-hub)
-              dir="pkgs/lab-ops-hub"; build=""
+              dir="pkgs/lab-ops-hub"; build="npm test"
               health_url="https://lab-ops-hub.developing-today.workers.dev/api/health"
               health_marker="lab-ops-hub"
               version_url="https://lab-ops-hub.developing-today.workers.dev/version" ;;
@@ -276,13 +287,19 @@ jobs:
           if [ -x ./node_modules/.bin/wrangler ]; then
             wrangler_bin="$PWD/node_modules/.bin/wrangler"
           else
-            # fleet-git-rehost pins no Wrangler of its own; use the
-            # estate's currently pinned release through this runner wrapper.
+            # Workers that pin no Wrangler of their own (fleet-git-rehost,
+            # cf-container-hello) use the estate's currently pinned release
+            # through this runner wrapper. The pin must stay at or above
+            # 4.166.0: earlier releases fail `wrangler versions deploy` on
+            # the first not-found read of a just-uploaded version
+            # (cloudflare/workers-sdk #17081), which is exactly the read
+            # the staged release performs seconds after `versions upload`
+            # — the cf-container-hello staging refusal in #18428.
             wrangler_bin="$RUNNER_TEMP/wrangler"
             cat > "$wrangler_bin" <<'WRANGLER'
           #!/usr/bin/env bash
           set -euo pipefail
-          exec npx --yes wrangler@4.163.0 "$@"
+          exec npx --yes wrangler@4.169.1 "$@"
           WRANGLER
             chmod +x "$wrangler_bin"
           fi
@@ -308,6 +325,7 @@ jobs:
           python3 scripts/tests/test_cold_store_auto_release.py
           python3 scripts/tests/test_fleet_git_rehost_auto_release.py
           python3 scripts/tests/test_cf_container_hello_auto_release.py
+          python3 scripts/tests/test_lab_ops_hub_auto_release.py
           python3 scripts/tests/test_developing_today_backup_auto_release.py
       - name: Upload, deploy, and health-gate the version
         id: deploy

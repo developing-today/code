@@ -39,11 +39,15 @@ import { recordSearch, validSession } from "./search_history";
 import { recordArchivedAnswer, type ArchiveSink } from "./query_archive";
 import { CEILING, CONTEXT, EMBED_MODEL } from "./space";
 import { versionAnswer } from "./version";
+import { WatermarkCoordinator } from "./watermark_do";
 
-export { QueryCache };
+export { QueryCache, WatermarkCoordinator };
 
 export interface Env {
   QUERY_CACHE: DurableObjectNamespace;
+  /** Corpus watermark coordinating DO (#18630, design §5.1): keeps
+   * the highest corpus_watermark the service has reported. */
+  WATERMARK: DurableObjectNamespace;
   /** D1 tenant hot cache binding (#9134 §5, #13100); optional so a
    * deploy without the database provisioned still typechecks and
    * runs the pre-cache path. */
@@ -70,6 +74,11 @@ export interface Env {
    * blank when the deploy was unstamped, in which case /version
    * answers "unknown". */
   VERSION?: string;
+  /** Cloudflare version metadata for this deploy (G4, #18610),
+   * bound as CF_VERSION_METADATA in wrangler.toml /
+   * cloudflare.config.ts; /version reports its id and tag beside
+   * the stamped commit. Absent on deploys without the binding. */
+  CF_VERSION_METADATA?: { id: string; tag?: string };
   SERVICE_BASE: string;
   SERVICE_TOKEN: string;
   ACCESS_CLIENT_ID: string;

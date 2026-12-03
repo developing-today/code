@@ -575,6 +575,7 @@ test("the claim guard quarantines a stored packet that no longer validates (#544
     claim_model: null,
     claim_variant: null,
     claim_session_id: null,
+    resume_session_id: null,
     progress: {},
     result: {},
     last_error: null,
@@ -591,6 +592,13 @@ test("the claim guard quarantines a stored packet that no longer validates (#544
     dep_next_recheck_at: null,
     dep_blocked_until: null,
     dep_recheck_seconds: null,
+    resolution: null,
+    resolution_category: null,
+    resolution_substatus: null,
+    resolution_reason: null,
+    resolution_ref: null,
+    resolved_by: null,
+    resolved_at: null,
   });
   const res = await claim(store, nativeEnv(), {});
   assert.equal(res["row"], null);
@@ -1612,6 +1620,201 @@ test("manual-only-update: bound worker path, terminal refusal, usage errors (#18
   });
   assert.equal(missing["ok"], false);
   assert.ok(String(missing["error"]).includes("does not exist"), String(missing["error"]));
+});
+
+// ---------------------------------------------------------------------------
+// Resume update + resolution backfill (#18274, slice of #18230):
+// the door ports of the native verb_resume_update
+// (turso_queue/lifecycle.rs, #9178 §1) and
+// verb_resolution_backfill (turso_queue/admin.rs, #14170 Q2),
+// over the store column extension (resume_session_id + the
+// resolution columns). Oracles mirror the native contracts: the
+// §1 authorization paths in order, refusal logged as
+// resume_update_refused, change logged as resume_updated, no-op
+// reports changed:false, and the backfill proves only the three
+// recorded classes, idempotently.
+// ---------------------------------------------------------------------------
+
+test("resume-update: creator sets and clears the hint, audit event carries the path (#18274)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7730));
+  const seeded = (enq["row"] as JsonObject)["id"] as number;
+  const seededRow = await store.getTask(seeded);
+  const created = await store.insertTask({
+    ...seededRow!,
+    id: undefined as unknown as number,
+    dedupe_key: "repo-health:v1:fix:developing-today/code:issue:7730-b",
+  });
+  const id = created.id;
+  await store.appendEvent("alice", id, "enqueued", {}, iso(clock));
+  const res = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id,
+    worker: "alice",
+    resume_session_id: "  sess-123  ",
+  });
+  assert.equal(res["ok"], true, JSON.stringify(res));
+  assert.equal(res["changed"], true);
+  assert.equal((res["row"] as JsonObject)["resume_session_id"], "sess-123");
+  const events = await store.eventsForTask(id);
+  const updated = events.filter((e) => e.kind === "resume_updated");
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0]!.detail["authorized_via"], "creator");
+  assert.equal(updated[0]!.detail["prior"], null);
+  assert.equal(updated[0]!.detail["new"], "sess-123");
+  assert.equal(updated[0]!.detail["via"], "resume_update");
+
+  const again = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id,
+    worker: "alice",
+    resume_session_id: "sess-123",
+  });
+  assert.equal(again["ok"], true);
+  assert.equal(again["changed"], false);
+
+  const cleared = await verb(store, hostedEnv(), "resume-update", { task_id: id, worker: "alice", clear: true });
+  assert.equal(cleared["ok"], true, JSON.stringify(cleared));
+  assert.equal(cleared["changed"], true);
+  assert.equal((cleared["row"] as JsonObject)["resume_session_id"], null);
+});
+
+test("resume-update: refusal is logged and changes nothing; operator without reason refuses (#18274)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7731));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  const refused = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id,
+    worker: "mallory",
+    resume_session_id: "sess-x",
+  });
+  assert.equal(refused["ok"], false, JSON.stringify(refused));
+  assert.equal(refused["exit"], 2);
+  assert.ok(String(refused["error"]).includes("resume hint may only be changed by its creator"), String(refused["error"]));
+  const noReason = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id,
+    worker: "op",
+    resume_session_id: "sess-x",
+    operator: true,
+  });
+  assert.equal(noReason["ok"], false);
+  const events = await store.eventsForTask(id);
+  assert.equal(events.filter((e) => e.kind === "resume_update_refused").length, 2);
+  assert.equal(events.filter((e) => e.kind === "resume_updated").length, 0);
+  assert.equal((await store.getTask(id))?.resume_session_id, null);
+});
+
+test("resume-update: operator with reason, terminal refusal, usage errors (#18274)", async () => {
+  const { store } = setup();
+  const enq = await enqueue(store, nativeEnv(), fixPacket(7732));
+  const id = (enq["row"] as JsonObject)["id"] as number;
+  const set = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id,
+    worker: "op",
+    resume_session_id: "sess-op",
+    operator: true,
+    reason: "repoint at the live session",
+  });
+  assert.equal(set["ok"], true, JSON.stringify(set));
+  assert.equal(set["changed"], true);
+  const updated = (await store.eventsForTask(id)).filter((e) => e.kind === "resume_updated");
+  assert.equal(updated[0]!.detail["authorized_via"], "operator");
+
+  await store.updateTask(id, { status: "done" });
+  const terminal = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id,
+    worker: "op",
+    resume_session_id: null,
+    operator: true,
+    reason: "x",
+  });
+  assert.equal(terminal["ok"], false);
+  assert.ok(String(terminal["error"]).includes("is terminal (done)"), String(terminal["error"]));
+
+  const enq2 = await enqueue(store, nativeEnv(), fixPacket(7733));
+  const id2 = (enq2["row"] as JsonObject)["id"] as number;
+  const nothing = await verb(store, hostedEnv(), "resume-update", { task_id: id2, worker: "op" });
+  assert.equal(nothing["ok"], false);
+  assert.ok(String(nothing["error"]).includes("nothing to do"), String(nothing["error"]));
+  const empty = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id2,
+    worker: "op",
+    resume_session_id: "   ",
+  });
+  assert.equal(empty["ok"], false);
+  assert.ok(String(empty["error"]).includes("must be a non-empty string"), String(empty["error"]));
+  const badType = await verb(store, hostedEnv(), "resume-update", {
+    task_id: id2,
+    worker: "op",
+    resume_session_id: 42,
+  });
+  assert.equal(badType["ok"], false);
+  assert.ok(String(badType["error"]).includes("must be a string or null"), String(badType["error"]));
+  const missing = await verb(store, hostedEnv(), "resume-update", {
+    task_id: 99999,
+    worker: "op",
+    resume_session_id: "sess-1",
+  });
+  assert.equal(missing["ok"], false);
+  assert.ok(String(missing["error"]).includes("does not exist"), String(missing["error"]));
+});
+
+test("resolution-backfill: proves the three recorded classes and is idempotent (#18274)", async () => {
+  const { store } = setup();
+  const base = async (n: number) => {
+    const enq = await enqueue(store, nativeEnv(), fixPacket(7740 + n));
+    return (enq["row"] as JsonObject)["id"] as number;
+  };
+  const verifiedId = await base(1);
+  await store.updateTask(verifiedId, {
+    status: "done",
+    worker_id: "worker-a",
+    completed_at: iso(clock),
+    result: { disposition: { verdict: "merged_verified" } },
+  });
+  const solvedId = await base(2);
+  await store.updateTask(solvedId, { status: "done", result: { triage_outcome: "already_solved" } });
+  const survivorId = await base(3);
+  const dupeId = await base(4);
+  const dupeKey = (await store.getTask(dupeId))?.dedupe_key;
+  await store.updateTask(survivorId, { dedupe_key: dupeKey });
+  await store.updateTask(dupeId, {
+    status: "cancelled",
+    result: { cancel_reason: "duplicate of the surviving task (dedupe)" },
+  });
+  const ambiguousId = await base(5);
+  await store.updateTask(ambiguousId, { status: "failed", result: {} });
+  const liveId = await base(6);
+  await store.updateTask(liveId, { result: { disposition: { verdict: "closed_verified" } } });
+
+  const res = await verb(store, hostedEnv(), "resolution-backfill", {});
+  assert.equal(res["ok"], true, JSON.stringify(res));
+  const row = res["row"] as JsonObject;
+  assert.equal(row["census"], 4);
+  assert.equal(row["verified"], 1);
+  assert.equal(row["already_solved"], 1);
+  assert.equal(row["duplicates"], 1);
+  assert.equal(row["proved"], 3);
+  assert.equal(row["unresolved"], 1);
+
+  const verified = await store.getTask(verifiedId);
+  assert.equal(verified?.resolution, "done");
+  assert.equal(verified?.resolution_category, "success");
+  assert.equal(verified?.resolution_substatus, "verified");
+  assert.equal(verified?.resolved_by, "worker-a");
+  assert.equal(verified?.resolved_at, iso(clock));
+  const solved = await store.getTask(solvedId);
+  assert.equal(solved?.resolution, "already_solved");
+  assert.equal(solved?.resolution_substatus, "premise_already_met");
+  const dupe = await store.getTask(dupeId);
+  assert.equal(dupe?.resolution, "duplicate");
+  assert.equal(dupe?.resolution_category, "redirection");
+  assert.equal(dupe?.resolution_ref, `task:${survivorId}`);
+  assert.equal((await store.getTask(ambiguousId))?.resolution, null);
+  assert.equal((await store.getTask(liveId))?.resolution, null);
+
+  const again = await verb(store, hostedEnv(), "resolution-backfill", {});
+  const row2 = again["row"] as JsonObject;
+  assert.equal(row2["proved"], 0);
+  assert.equal(row2["unresolved"], 1);
 });
 
 // ---------------------------------------------------------------------------

@@ -297,10 +297,9 @@ fn default_bool(name: &str) -> bool {
         .expect("query-parameters-v1.json is missing a boolean default")
 }
 
-fn default_query_hint() -> Option<String> {
-    query_defaults()["query_class_hint"]
-        .as_str()
-        .map(str::to_string)
+fn default_query_hint() -> Option<QueryClassHint> {
+    serde_json::from_value(query_defaults()["query_class_hint"].clone())
+        .expect("query-parameters-v1.json has an invalid query_class_hint default")
 }
 
 fn default_variant() -> QueryVariant {
@@ -363,7 +362,7 @@ pub struct SearchParametersV1 {
     #[serde(default = "default_spell_enabled")]
     pub spell_enabled: bool,
     #[serde(default = "default_query_hint")]
-    pub query_class_hint: Option<String>,
+    pub query_class_hint: Option<QueryClassHint>,
     #[serde(default = "default_variant")]
     pub variant: QueryVariant,
     #[serde(default = "default_raw")]
@@ -479,6 +478,58 @@ impl RawMode {
             RawMode::Off => "off",
             RawMode::Ungrouped => "ungrouped",
             RawMode::Branches => "branches",
+        }
+    }
+}
+
+/// The query classes a caller may hint at with `query_class_hint`
+/// (#5774): forcing one of these is the "hint override" knob — it
+/// names the class the classifier would otherwise call. The hint is
+/// a closed enum, not a free-form string, so the CLI flag, the raw
+/// JSON field and the cache-key material all share exactly these
+/// four spellings; any other value is rejected at parse time on
+/// every surface instead of reaching validation as an arbitrary
+/// string. The stage that would consume the hint is not implemented
+/// yet, so `validate` still rejects any set hint — now with the
+/// guarantee that the value is one of these four.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QueryClassHint {
+    Code,
+    Docs,
+    Error,
+    Concept,
+}
+
+impl QueryClassHint {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            QueryClassHint::Code => "code",
+            QueryClassHint::Docs => "docs",
+            QueryClassHint::Error => "error",
+            QueryClassHint::Concept => "concept",
+        }
+    }
+}
+
+impl std::fmt::Display for QueryClassHint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for QueryClassHint {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "code" => Ok(QueryClassHint::Code),
+            "docs" => Ok(QueryClassHint::Docs),
+            "error" => Ok(QueryClassHint::Error),
+            "concept" => Ok(QueryClassHint::Concept),
+            _ => Err(format!(
+                "invalid query_class_hint {value:?} (expected one of: code, docs, error, concept)"
+            )),
         }
     }
 }
@@ -615,7 +666,7 @@ impl SearchParametersV1 {
             self.rrf_k,
             self.planner_enabled,
             self.spell_enabled,
-            self.query_class_hint.as_deref().unwrap_or(""),
+            self.query_class_hint.map(|hint| hint.as_str()).unwrap_or(""),
             self.variant,
             self.raw,
             self.no_cache,
@@ -1164,6 +1215,50 @@ mod tests {
         assert_eq!(wire["vector_multiplier"], 0.5);
         assert_eq!(wire["raw"], true);
         assert!(wire.get("parameters").is_none());
+    }
+
+    /// Oracle: #5774's knob inventory — the query-class hint is a
+    /// closed enum (code / docs / error / concept) with identical
+    /// spellings on the JSON wire, the CLI flag and the cache-key
+    /// material; any other value fails at parse time, and a set
+    /// hint still fails validation until the stage lands.
+    #[test]
+    fn query_class_hint_is_a_closed_enum() {
+        use std::str::FromStr;
+
+        for (wire, hint) in [
+            ("code", QueryClassHint::Code),
+            ("docs", QueryClassHint::Docs),
+            ("error", QueryClassHint::Error),
+            ("concept", QueryClassHint::Concept),
+        ] {
+            assert_eq!(QueryClassHint::from_str(wire).unwrap(), hint);
+            assert_eq!(hint.as_str(), wire);
+            let req: SearchRequest =
+                serde_json::from_str(&format!(r#"{{"query":"x","query_class_hint":"{wire}"}}"#))
+                    .unwrap();
+            assert_eq!(req.parameters.query_class_hint, Some(hint));
+            let wire_value = serde_json::to_value(&req).unwrap();
+            assert_eq!(wire_value["query_class_hint"], wire);
+            // A set hint is key material under its enum spelling.
+            assert!(req
+                .parameters
+                .canonical_key_material(0, false, false)
+                .contains(&format!("hint={wire}")));
+            // The consuming stage is not implemented yet.
+            assert_eq!(
+                req.parameters.validate(0).unwrap_err(),
+                "query_class_hint is not implemented yet"
+            );
+        }
+        // Free-form values no longer parse on either surface.
+        assert!(QueryClassHint::from_str("banana").is_err());
+        assert!(
+            serde_json::from_str::<SearchRequest>(r#"{"query":"x","query_class_hint":"banana"}"#)
+                .is_err()
+        );
+        // The shipped default stays unset.
+        assert_eq!(SearchParametersV1::default().query_class_hint, None);
     }
 
     /// Oracle: design section 2's candidate-depth maximum — the

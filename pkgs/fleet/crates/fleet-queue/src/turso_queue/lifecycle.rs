@@ -5000,6 +5000,142 @@ mod task_resolution_tests {
         get_task(t, id).unwrap().expect("task row")
     }
 
+    fn triage_packet(number: i64) -> Value {
+        let mut packet = packet(number);
+        packet["dedupe_key"] = json!(format!(
+            "repo-health:v1:triage:developing-today/code:issue:{number}"
+        ));
+        packet["payload"]["kind"] = json!("triage");
+        packet["payload"]["timebox_minutes"] = json!(20);
+        packet
+    }
+
+    fn enqueue_claim_triage(t: &TursoBackend, number: i64) -> i64 {
+        let enq = verb_enqueue(t, &json!({"queue": QUEUE, "packet": triage_packet(number)}));
+        assert_eq!(enq["ok"], true, "{enq}");
+        let id = enq["row"]["id"].as_i64().expect("triage task id");
+        let claimed = verb_claim(
+            t,
+            &json!({
+                "worker": "resolution-worker", "queue": QUEUE, "task_id": id,
+                "lane": "resolution-test", "session_id": "ses_resolution",
+                "model_provider": "anthropic", "model_id": "claude-haiku-5-5",
+                "model_variant": "default"
+            }),
+        );
+        assert_eq!(claimed["ok"], true, "{claimed}");
+        id
+    }
+
+    fn task_count(t: &TursoBackend) -> i64 {
+        t.query_objs("SELECT COUNT(*) AS n FROM tasks", &[], &[])
+            .unwrap()[0]["n"]
+            .as_i64()
+            .expect("task count")
+    }
+
+    fn task_events(t: &TursoBackend, task_id: i64, kind: &str) -> Vec<Value> {
+        t.query_objs(
+            "SELECT id, task_id, kind, detail FROM events WHERE task_id = ? AND kind = ? ORDER BY id",
+            &[Arg::Int(task_id), Arg::Text(kind.to_string())],
+            &[],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn triage_completion_follow_on_routes_to_cross_queue_identity_holder_10627() {
+        // Oracle: the task count is unchanged and the completion
+        // identifies the existing live holder for the same
+        // (repo, issue, kind-family) identity.
+        let (t, _) = fake_backend();
+        let issue = 17627;
+        let triage_id = enqueue_claim_triage(&t, issue);
+        let mut fix = packet(issue);
+        fix["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:deadbeef"
+        ));
+        let holder = verb_enqueue(
+            &t,
+            &json!({"queue": "repo-health-opencode-pilot", "packet": fix}),
+        );
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let before = task_count(&t);
+
+        let complete = verb_complete(
+            &t,
+            &json!({
+                "task_id": triage_id, "worker": "resolution-worker",
+                "result": {"triage_outcome": "follow_on"}
+            }),
+        );
+
+        assert_eq!(complete["ok"], true, "{complete}");
+        assert_eq!(
+            complete["follow_on_task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
+        assert_eq!(
+            complete["work_identity_collision"]["task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
+        assert_eq!(
+            complete["work_identity_collision"]["identity"],
+            json!(format!("developing-today/code#{issue}:fix")),
+            "{complete}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
+        assert_eq!(row(&t, holder_id)["status"], "queued");
+        let routed = task_events(&t, triage_id, "triage_follow_on_collision");
+        assert_eq!(routed.len(), 1, "{routed:?}");
+        let detail: Value = serde_json::from_str(routed[0]["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["follow_on_task_id"], json!(holder_id));
+    }
+
+    #[test]
+    fn triage_completion_follow_on_creates_row_without_identity_holder_10627() {
+        // Oracle: without a live holder, completion increases the
+        // task count by one and links the new small_fix row.
+        let (t, _) = fake_backend();
+        let issue = 17628;
+        let triage_id = enqueue_claim_triage(&t, issue);
+        let before = task_count(&t);
+
+        let complete = verb_complete(
+            &t,
+            &json!({
+                "task_id": triage_id, "worker": "resolution-worker",
+                "result": {"triage_outcome": "follow_on"}
+            }),
+        );
+
+        assert_eq!(complete["ok"], true, "{complete}");
+        let follow_on_id = complete["follow_on_task_id"]
+            .as_i64()
+            .expect("follow-on id");
+        assert_eq!(task_count(&t), before + 1, "one follow-on row was inserted");
+        let follow_on = row(&t, follow_on_id);
+        assert_eq!(follow_on["queue"], QUEUE);
+        assert_eq!(follow_on["status"], "queued");
+        assert_eq!(follow_on["payload"]["kind"], "small_fix");
+        assert_eq!(
+            follow_on["payload"]["triage_follow_on"]["from_task"],
+            json!(triage_id)
+        );
+        assert!(
+            complete.get("work_identity_collision").is_none(),
+            "{complete}"
+        );
+        assert_eq!(task_events(&t, follow_on_id, "enqueued").len(), 1);
+        assert_eq!(
+            task_events(&t, triage_id, "triage_follow_on_enqueued").len(),
+            1
+        );
+    }
+
     #[test]
     fn cancel_requires_a_resolution_and_disposition_stamps_verified_done() {
         let (t, _) = fake_backend();

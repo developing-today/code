@@ -945,10 +945,24 @@ impl BrokerSource {
         path: &str,
         name: &str,
     ) -> Result<Response, SecretError> {
+        self.request_with_body(method, path, name, None)
+    }
+
+    /// One framed request carrying a JSON body (#18693): the S5
+    /// put escalation is the first body-carrying framed request;
+    /// the value inside the body rides the same framed, token-named
+    /// exchange as every other broker call and is never logged.
+    fn request_with_body(
+        &self,
+        method: &str,
+        path: &str,
+        name: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<Response, SecretError> {
         let request = Request {
             method: method.to_string(),
             path: path.to_string(),
-            body: None,
+            body,
             port: Some(fleet_config::PORT_SECRETS_BROKER),
             token_file: Some(self.token_file.to_string_lossy().into_owned()),
             trip: None,
@@ -1005,6 +1019,22 @@ impl BrokerSource {
     /// pseudo-name is the verb.
     pub fn post_refresh(&self) -> Result<Response, SecretError> {
         self.request_with_method("POST", "/refresh", "refresh")
+    }
+
+    /// Escalate a dual-write put to the broker (#18693, #13948 S5
+    /// §5.5): `POST /put` with `{name, value}` — the value travels
+    /// in the framed request body only. The broker (the dual-store
+    /// writer seat) commits the primary, writes the mirror, and
+    /// answers the name-only outcome the caller renders; a 401
+    /// means the broker refused before either store was touched.
+    pub fn post_put(&self, name: &str, value: &str) -> Result<Response, SecretError> {
+        validate_name(name)?;
+        self.request_with_body(
+            "POST",
+            "/put",
+            name,
+            Some(serde_json::json!({"name": name, "value": value})),
+        )
     }
 
     /// The broker's health record (`GET /health`), unauthenticated
@@ -1164,6 +1194,20 @@ impl DirectBrokerSource {
         path: &str,
         name: &str,
     ) -> Result<(u16, serde_json::Value), SecretError> {
+        self.exchange_with_body(method, path, name, None)
+    }
+
+    /// One raw exchange carrying a JSON body (#18693): the S5 put
+    /// escalation is the first body-carrying direct request; the
+    /// value inside the body rides the broker socket only and is
+    /// never logged.
+    fn exchange_with_body(
+        &self,
+        method: &str,
+        path: &str,
+        name: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<(u16, serde_json::Value), SecretError> {
         use std::io::{Read, Write};
         let unavailable = |detail: String| SecretError::Unavailable {
             source: "secrets-broker",
@@ -1194,8 +1238,17 @@ impl DirectBrokerSource {
         // #14188: the caller's FLEET_CTX_* record as X-Fleet-Ctx-*
         // headers (empty when there is no context).
         let ctx_headers = fleet_config::ctx::Ctx::from_env().header_lines();
+        let body_bytes = body.map(|b| b.to_string()).unwrap_or_default();
+        let body_headers = if body.is_some() {
+            format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body_bytes.len()
+            )
+        } else {
+            String::new()
+        };
         let req = format!(
-            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {}\r\n{ctx_headers}Connection: close\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nX-Agent-Token: {}\r\n{ctx_headers}{body_headers}Connection: close\r\n\r\n{body_bytes}",
             token.trim()
         );
         stream
@@ -1250,6 +1303,26 @@ impl DirectBrokerSource {
     /// the pseudo-name is the verb.
     pub fn post_refresh(&self) -> Result<(u16, serde_json::Value), SecretError> {
         self.exchange("POST", "/refresh", "refresh")
+    }
+
+    /// Escalate a dual-write put to the broker (#18693, #13948 S5
+    /// §5.5): `POST /put` with `{name, value}` — the value travels
+    /// in the request body only. The broker (the dual-store writer
+    /// seat) commits the primary, writes the mirror, and answers
+    /// the name-only outcome the caller renders; a 401 means the
+    /// broker refused before either store was touched.
+    pub fn post_put(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<(u16, serde_json::Value), SecretError> {
+        validate_name(name)?;
+        self.exchange_with_body(
+            "POST",
+            "/put",
+            name,
+            Some(&serde_json::json!({"name": name, "value": value})),
+        )
     }
 
     /// The broker's health record (`GET /health`), unauthenticated

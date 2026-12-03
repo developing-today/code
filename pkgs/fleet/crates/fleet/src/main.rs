@@ -1146,7 +1146,8 @@ fn run_domain_with_initializer(
                 return kv::run(args);
             }
             // Design #10405 D1, slice S1: fleet itself as a stdio MCP
-            // server over this invocation's effective domain set.
+            // server over this invocation's effective domain set; its
+            // default mode registers into mcpx (#10393 D1, slice S1).
             #[cfg(feature = "mcp-serve")]
             if d.name == "mcp" {
                 let tools = mcp::tools_for(
@@ -1154,7 +1155,12 @@ fn run_domain_with_initializer(
                         .iter()
                         .filter(|domain| surface.domain_state(domain) == CapState::Available),
                 );
-                return mcp::run(args, tools, invoked_as);
+                return mcp::run(
+                    args,
+                    tools,
+                    invoked_as,
+                    surface.config.mcpx.endpoint.as_deref(),
+                );
             }
             // code#15430 (design #10391 §4.1): the id domain runs
             // for real — session key lifecycle + stamping. Slice 2
