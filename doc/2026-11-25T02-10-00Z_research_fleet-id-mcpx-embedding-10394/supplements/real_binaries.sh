@@ -44,13 +44,26 @@ build() {
   return 1
 }
 
-id_out=$(build id ".#packages.$system.id" ".#packages.$system.id-cli" "./pkgs/id#packages.$system.default")
-mcpx_out=$(build mcpx ".#packages.$system.mcpx" "./pkgs/mcpx#packages.$system.default")
-id_bin="$id_out/bin/id"
-mcpx_bin="$mcpx_out/bin/mcpx"
-for bin in "$id_bin" "$mcpx_bin"; do
-  [ -x "$bin" ] || { echo "missing $bin; bin/ holds: $(ls "$(dirname "$bin")")" >&2; exit 1; }
-done
+id_bin=
+id_status=not-built
+if [ "${SKIP_ID:-0}" = 1 ]; then
+  id_status=skipped-by-request
+elif id_out=$(build id ".#packages.$system.id" ".#packages.$system.id-cli" "./pkgs/id#packages.$system.default"); then
+  id_bin="$id_out/bin/id"
+  [ -x "$id_bin" ] || { echo "missing $id_bin; bin/ holds: $(ls "$(dirname "$id_bin")")" >&2; exit 1; }
+  id_status=built
+else
+  id_status=build-failed
+fi
+
+mcpx_bin=
+mcpx_status=build-failed
+if mcpx_out=$(build mcpx ".#packages.$system.mcpx" "./pkgs/mcpx#packages.$system.default"); then
+  mcpx_bin="$mcpx_out/bin/mcpx"
+  [ -x "$mcpx_bin" ] || { echo "missing $mcpx_bin; bin/ holds: $(ls "$(dirname "$mcpx_bin")")" >&2; exit 1; }
+  mcpx_status=built
+fi
+[ -n "$id_bin$mcpx_bin" ] || { echo "neither id nor mcpx binary could be built" >&2; exit 1; }
 hyperfine=$(nix build --no-link --print-out-paths nixpkgs#hyperfine | tail -n1)/bin/hyperfine
 
 # percentile FILE P: the P-th percentile (nearest rank) of one number per line.
@@ -81,20 +94,22 @@ size_row() {
 # The mcpx daemon, started on a private socket with an empty config so
 # no MCP servers are spawned: the figure is the daemon's own HTTP path.
 sock="$work/mcpx.sock"
-printf '{}\n' >"$work/mcpx.json"
-export MCPX_SOCKET="$sock" MCPX_CONFIG="$work/mcpx.json"
-export XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$work/run" XDG_CACHE_HOME="$work/cache"
-mkdir -p "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$XDG_CACHE_HOME"
-"$mcpx_bin" daemon --config "$work/mcpx.json" >"$work/daemon.log" 2>&1 &
-daemon_pid=$!
-for _ in $(seq 1 100); do
-  [ -S "$sock" ] && curl -fsS --unix-socket "$sock" http://mcpx/v1/health >/dev/null 2>&1 && break
-  sleep 0.1
-done
-if ! curl -fsS --unix-socket "$sock" http://mcpx/v1/health >/dev/null; then
-  echo "mcpx daemon did not answer on $sock; log follows" >&2
-  cat "$work/daemon.log" >&2
-  exit 1
+if [ -n "$mcpx_bin" ]; then
+  printf '{}\n' >"$work/mcpx.json"
+  export MCPX_SOCKET="$sock" MCPX_CONFIG="$work/mcpx.json"
+  export XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$work/run" XDG_CACHE_HOME="$work/cache"
+  mkdir -p "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$XDG_CACHE_HOME"
+  "$mcpx_bin" daemon --config "$work/mcpx.json" >"$work/daemon.log" 2>&1 &
+  daemon_pid=$!
+  for _ in $(seq 1 100); do
+    [ -S "$sock" ] && curl -fsS --unix-socket "$sock" http://mcpx/v1/health >/dev/null 2>&1 && break
+    sleep 0.1
+  done
+  if ! curl -fsS --unix-socket "$sock" http://mcpx/v1/health >/dev/null; then
+    echo "mcpx daemon did not answer on $sock; log follows" >&2
+    cat "$work/daemon.log" >&2
+    exit 1
+  fi
 fi
 
 socket_row() {
@@ -111,14 +126,34 @@ echo "## Real binaries ($system, $(nproc) CPUs)"
 echo
 echo "| Boundary | p50 | p95 |"
 echo "|---|---|---|"
-exec_row id "$id_bin"
-exec_row mcpx "$mcpx_bin"
-socket_row /v1/health
-socket_row /v1/status
+if [ -n "$id_bin" ]; then
+  exec_row id "$id_bin"
+else
+  printf '| exec `id --version` | not measured (%s) | — |\n' "$id_status"
+fi
+if [ -n "$mcpx_bin" ]; then
+  exec_row mcpx "$mcpx_bin"
+else
+  printf '| exec `mcpx --version` | not measured (%s) | — |\n' "$mcpx_status"
+fi
+if [ -n "$mcpx_bin" ]; then
+  socket_row /v1/health
+  socket_row /v1/status
+else
+  printf '| mcpx daemon socket | not measured (%s) | — |\n' "$mcpx_status"
+fi
 echo
 echo "| Binary | As built | Stripped |"
 echo "|---|---|---|"
-size_row id "$id_bin"
-size_row mcpx "$mcpx_bin"
+if [ -n "$id_bin" ]; then
+  size_row id "$id_bin"
+else
+  printf '| id | not measured (%s) | — |\n' "$id_status"
+fi
+if [ -n "$mcpx_bin" ]; then
+  size_row mcpx "$mcpx_bin"
+else
+  printf '| mcpx | not measured (%s) | — |\n' "$mcpx_status"
+fi
 echo
 echo "runs per exec row: $runs; requests per socket row: $((calls - 100)) after 100 warm-up"
