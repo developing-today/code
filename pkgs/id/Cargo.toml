@@ -296,9 +296,19 @@ serde_bytes = "0.11"
 # Decodes the Keybase vector constants as published (P6.1 known-answer test). Dev only; already in the lock.
 base64 = "0.23"
 
+# The world-discovery testnet test (#18519) names the endpoint-discovery
+# crate directly for its AddrIndex; the implementation under test is in
+# id-sync behind the same `dht` feature. Dev only.
+iroh-mainline-endpoint-discovery = "0.2"
+
 # The DHT testnet test needs the `dht` feature (P7.3).
 [[test]]
 name = "dht_testnet"
+required-features = ["dht"]
+
+# The world-discovery registry test (#18519) needs the `dht` feature.
+[[test]]
+name = "world_dht_testnet"
 required-features = ["dht"]
 
 # =============================================================================

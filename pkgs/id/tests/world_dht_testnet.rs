@@ -1,0 +1,85 @@
+//! World discovery over a local Mainline testnet (#18519): the
+//! announcement registry from `world_dht` running on a real
+//! `iroh-mainline-endpoint-discovery` `Publisher` whose Mainline node is
+//! bootstrapped on a local `n0-mainline` testnet. No public DHT and no
+//! public address-index server is contacted: the index names an
+//! unreachable local server, so the publisher's background task can
+//! never publish — the test's oracle is the registry itself (which
+//! infohashes the publisher holds), which is exactly the state the
+//! acceptance criteria pin: public opted-in worlds are registered,
+//! private worlds are refused, opt-outs are removed.
+//!
+//! The live resolve leg (a second node turning the announcement back
+//! into this endpoint's ID through a real address-index server) needs a
+//! running `udp-addr-index` server, which #18519 puts out of scope; it
+//! is covered by the discovery crate's own test suite, and
+//! `WorldResolver` is a typed wrapper over it.
+//! Run with `cargo test --features dht --test world_dht_testnet`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeSet;
+
+use id::dht::DhtPolicy;
+use id::world_dht::{WorldAnnouncer, world_infohash};
+use iroh_base::SecretKey;
+use iroh_mainline_endpoint_discovery::AddrIndex;
+use n0_mainline::{Dht, Testnet};
+
+/// A world announcer on a testnet-bootstrapped Mainline node, with the
+/// address index pointed at a dead local server (see the module docs).
+async fn testnet_announcer(testnet: &Testnet) -> WorldAnnouncer {
+    let mut builder = Dht::builder();
+    builder.bootstrap(&testnet.bootstrap);
+    let dht = builder.build().unwrap();
+    let index = AddrIndex::udp(dht.clone(), "127.0.0.1:9".parse().unwrap())
+        .await
+        .unwrap();
+    WorldAnnouncer::new(SecretKey::generate(), dht, index)
+}
+
+#[tokio::test]
+async fn public_world_is_announced_and_private_world_is_refused() {
+    let testnet = Testnet::new(3).await.unwrap();
+    let mut announcer = testnet_announcer(&testnet).await;
+
+    let policy = DhtPolicy::from_worlds(["world-a", "secret-world"]);
+    let report = announcer.sync(&policy, &BTreeSet::new(), |world| world != "secret-world");
+
+    assert_eq!(report.added, ["world-a"]);
+    assert_eq!(report.refused.len(), 1);
+    assert_eq!(report.refused[0].0, "secret-world");
+    // The publisher holds exactly the public world's infohash.
+    assert_eq!(
+        announcer.announced_infohashes(),
+        vec![world_infohash("world-a")]
+    );
+    assert_eq!(
+        announcer.endpoint_id(),
+        announcer.sink().id(),
+        "the announcer publishes its own endpoint identity"
+    );
+}
+
+#[tokio::test]
+async fn opt_out_and_turning_private_stop_the_announcement() {
+    let testnet = Testnet::new(3).await.unwrap();
+    let mut announcer = testnet_announcer(&testnet).await;
+
+    let policy = DhtPolicy::from_worlds(["world-a", "world-b"]);
+    announcer.sync(&policy, &BTreeSet::new(), |_| true);
+    assert_eq!(announcer.announced_infohashes().len(), 2);
+
+    // world-a turns private: the next pass removes it, world-b stays.
+    let report = announcer.sync(&policy, &BTreeSet::new(), |world| world != "world-a");
+    assert_eq!(report.removed, ["world-a"]);
+    assert_eq!(
+        announcer.announced_infohashes(),
+        vec![world_infohash("world-b")]
+    );
+
+    // Opting out entirely (policy off) removes the rest.
+    let report = announcer.sync(&DhtPolicy::Off, &BTreeSet::new(), |_| true);
+    assert_eq!(report.removed, ["world-b"]);
+    assert!(announcer.announced_infohashes().is_empty());
+}
