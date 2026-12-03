@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/developing-today/code/pkgs/mcpx/internal/elicit"
 )
 
 func TestElicitationAnswerLocallyUsesConfiguredProviderForSafeForm(t *testing.T) {
@@ -114,6 +116,70 @@ func TestElicitationAnswerLocallyFallsBackWhenModelAnswerViolatesSchema(t *testi
 	result, _ := out.(map[string]any)
 	if result["action"] != "cancel" || calls.Load() != 1 {
 		t.Fatalf("oracle: invalid model output must not be relayed; result=%v model calls=%d", result, calls.Load())
+	}
+}
+
+func TestElicitationAnswerLocallyFallsBackToBrokerWhenProviderFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "provider unavailable", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	r, broker := audienceRig(t)
+	r.consumer = ConsumerPolicy{
+		ElicitationAnswerLocally: true,
+		ModelProvider:            "openai",
+		ModelBaseURL:             srv.URL,
+		ModelDefault:             "openai/test-model",
+	}
+	if err := broker.NoteAnswerer("agent"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct {
+		out any
+		err error
+	}, 1)
+	go func() {
+		out, err := r.answerServer(context.Background(), "demo", "key", "elicitation/create", json.RawMessage(
+			`{"mode":"form","message":"Which repository?","requestedSchema":{"type":"object","properties":{"repo":{"type":"string"}},"required":["repo"]}}`))
+		done <- struct {
+			out any
+			err error
+		}{out: out, err: err}
+	}()
+	var questionID string
+	for i := 0; i < 200 && questionID == ""; i++ {
+		pending, err := broker.Pending(elicit.Filter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pending) > 0 {
+			questionID = pending[0].ID
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if questionID == "" {
+		t.Fatal("provider failure should fall back to the existing agent broker route")
+	}
+	if err := broker.Respond(elicit.Answer{
+		ID: questionID, Action: elicit.Accept, By: "agent",
+		Content: json.RawMessage(`{"repo":"broker-answer"}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("answerServer after broker fallback: %v", got.err)
+	}
+	result, _ := got.out.(map[string]any)
+	if result["action"] != "accept" {
+		t.Fatalf("broker answer action = %v, want accept", result)
+	}
+	var content map[string]any
+	if err := json.Unmarshal(result["content"].(json.RawMessage), &content); err != nil {
+		t.Fatalf("broker content: %v", err)
+	}
+	if content["repo"] != "broker-answer" {
+		t.Fatalf("content = %v, want broker answer", content)
 	}
 }
 

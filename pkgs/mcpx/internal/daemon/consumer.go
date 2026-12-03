@@ -177,6 +177,7 @@ func consumerPolicyFrom(set *settings.Set) ConsumerPolicy {
 	p.ModelBudget = set.Int("model.budget")
 	p.ModelTimeout = set.Duration("model.timeout")
 	p.SamplingAnswerLocally = set.Bool("sampling.answerLocally")
+	p.ElicitationAnswerLocally = set.Bool("elicitation.answerLocally")
 	return p
 }
 
