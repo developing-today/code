@@ -55,8 +55,12 @@
 //     the central tenancy DB). The E6 store adapter (#12799's line)
 //     is where a Turso-over-HTTP handle plugs in; the machine does
 //     not care which side of the seam it is on.
-//   - The Turso management API is the TenantDatabaseProvider
-//     interface. The platform credential that a production provider
+//   - The platform's database API (Turso's management API for the
+//     older backends; the Cloudflare D1 API for backend d1, the
+//     #15538 target) is the TenantDatabaseProvider interface. A d1
+//     row records its D1 database id in `database_id` (migration
+//     0003) and no endpoint or credential at all: the Worker binding
+//     is the credential boundary. The platform credential that a production provider
 //     would hold never leaves the Worker and is referenced by name
 //     only; with no provider configured, provisioning and database
 //     drops fail closed rather than pretending.
@@ -77,6 +81,7 @@ import { FailClosed, parseBindingId, parseJurisdiction, type Jurisdiction } from
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { issueCredential, revokeCredential, type TenantTokenIssuer } from "./credentials.ts";
 import { linkDoor, listIdentityLinks, unlinkDoor, type DoorProof } from "./identity-link.ts";
+import { cloudflareD1ProviderFromEnv } from "./d1-provider.ts";
 
 export const TENANT_STATES = [
   "requested",
@@ -115,8 +120,18 @@ export interface OpsActor {
 
 export interface TenantDatabaseHandle {
   dbId: string;
-  dbUrl: string;
+  /** The Turso endpoint. A D1 database has none: the Worker binding
+   * is how a tenant path reaches it (#15538), so a D1 provider
+   * leaves this unset and the row records no URL. */
+  dbUrl?: string;
 }
+
+/** The backends a tenant row may name. `d1` is the target under
+ * the owner ruling of 2026-11-26 (#15538: one D1 database per
+ * tenant); the rest stay accepted for rows and callers that name
+ * them. */
+export const TENANT_BACKENDS = ["turso", "redb", "k8s_tiered", "d1"] as const;
+export type TenantBackend = (typeof TENANT_BACKENDS)[number];
 
 /** A provider failure. `retryable` distinguishes a transient
  * provider fault (retry with the same request id) from a permanent
@@ -132,8 +147,8 @@ export class ProviderError extends Error {
   }
 }
 
-/** The platform's database provider (the Turso management API in
- * production). Every operation is idempotent, because the state
+/** The platform's database provider (the Turso management API, or
+ * the Cloudflare D1 API for backend d1). Every operation is idempotent, because the state
  * machine retries: createDatabase under a request id that already
  * has a database returns THAT database; dropDatabase of a missing
  * database is a no-op success. */
@@ -142,6 +157,10 @@ export interface TenantDatabaseProvider {
     requestId: string;
     tenantId: string;
     jurisdiction: Jurisdiction;
+    /** Which kind of database to create. The provider for a d1
+     * tenant creates a D1 database through the platform's account
+     * API; that credential never leaves the provider. */
+    backend: TenantBackend;
   }): Promise<TenantDatabaseHandle>;
   /** The database created under an intent, if one exists. This is
    * the adoption lookup: after a crash or a lost response, the
@@ -180,6 +199,13 @@ interface DOState {
 }
 interface Env {
   TENANT_DB_PROVIDER?: TenantDatabaseProvider;
+  /** The Cloudflare account the D1 provider creates tenant databases
+   * in (a plain var). With the token below it builds the D1 provider
+   * when no TENANT_DB_PROVIDER is injected (d1-provider.ts). */
+  D1_PROVISIONING_ACCOUNT_ID?: string;
+  /** The account-level API token, a Worker secret referenced by name
+   * only. Held by the tenancy plane alone (#15538). */
+  D1_PROVISIONING_API_TOKEN?: string;
   TENANT_DELETION_COOLING_OFF_MS?: string;
   TENANCY_DB?: TenancyDatabase;
   /** The E4 token signer (§7: the only seam that handles the
@@ -193,6 +219,8 @@ interface TenantRow {
   participant_kind: string;
   turso_db_id: string | null;
   turso_db_url: string | null;
+  /** The D1 database id (migration 0003). Set only on d1 rows. */
+  database_id: string | null;
   jurisdiction: string;
   backend: string;
   state: TenantState;
@@ -208,6 +236,21 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+/** The columns a created database is recorded in. A d1 row records
+ * the D1 database id in `database_id` and nothing else: there is no
+ * endpoint and no per-tenant credential to keep (#15538). Every
+ * other backend keeps the Turso columns it always used. */
+function databaseColumns(row: TenantRow, handle: TenantDatabaseHandle): Record<string, unknown> {
+  if (row.backend === "d1") return { database_id: handle.dbId };
+  return { turso_db_id: handle.dbId, turso_db_url: handle.dbUrl ?? null };
+}
+
+/** The database a row names, whichever column holds it. Deletion
+ * drops exactly this. */
+function storedDatabaseId(row: TenantRow): string | null {
+  return row.backend === "d1" ? (row.database_id ?? null) : row.turso_db_id;
+}
+
 function rowView(row: TenantRow): Record<string, unknown> {
   return {
     tenant_id: row.tenant_id,
@@ -217,6 +260,7 @@ function rowView(row: TenantRow): Record<string, unknown> {
     backend: row.backend,
     turso_db_id: row.turso_db_id,
     turso_db_url: row.turso_db_url,
+    database_id: row.database_id ?? null,
     schema_version: row.schema_version,
     created_at: row.created_at,
     deleted_at: row.deleted_at,
@@ -390,7 +434,7 @@ export class TenantOpsDO {
   }
 
   private provider(step: string): TenantDatabaseProvider {
-    const provider = this.env.TENANT_DB_PROVIDER;
+    const provider = this.env.TENANT_DB_PROVIDER ?? cloudflareD1ProviderFromEnv(this.env);
     if (!provider) {
       throw new FailClosed(
         503,
@@ -488,8 +532,8 @@ export class TenantOpsDO {
       throw new FailClosed(400, "invalid_body", `participantKind must be one of ${PARTICIPANT_KINDS.join(" | ")}`);
     }
     const backend = body.backend ?? "turso";
-    if (backend !== "turso" && backend !== "redb" && backend !== "k8s_tiered") {
-      throw new FailClosed(400, "invalid_body", "backend must be one of turso | redb | k8s_tiered");
+    if (!(TENANT_BACKENDS as readonly unknown[]).includes(backend)) {
+      throw new FailClosed(400, "invalid_body", `backend must be one of ${TENANT_BACKENDS.join(" | ")}`);
     }
     // Intent first: the row, carrying the deterministic request
     // id's inputs (tenant, jurisdiction), exists before any
@@ -544,18 +588,23 @@ export class TenantOpsDO {
       });
     }
     const requestId = provisioningRequestId(row.tenant_id);
-    const intent = { requestId, tenantId: row.tenant_id, jurisdiction: row.jurisdiction as Jurisdiction };
+    const intent = {
+      requestId,
+      tenantId: row.tenant_id,
+      jurisdiction: row.jurisdiction as Jurisdiction,
+      backend: row.backend as TenantBackend,
+    };
 
     const adopted = await provider.findDatabase(requestId);
     if (adopted !== null) {
-      row = this.setState(row, "db_ready", { turso_db_id: adopted.dbId, turso_db_url: adopted.dbUrl });
+      row = this.setState(row, "db_ready", databaseColumns(row, adopted));
       this.journal(at, "db_ready", "db_creating", "db_ready", actor, { adopted: true });
       return json(rowView(row));
     }
     for (let attempt = 1; attempt <= MAX_CREATE_ATTEMPTS; attempt++) {
       try {
         const handle = await provider.createDatabase(intent);
-        row = this.setState(row, "db_ready", { turso_db_id: handle.dbId, turso_db_url: handle.dbUrl });
+        row = this.setState(row, "db_ready", databaseColumns(row, handle));
         this.journal(at, "db_ready", "db_creating", "db_ready", actor, { attempt });
         return json(rowView(row));
       } catch (e) {
@@ -565,7 +614,7 @@ export class TenantOpsDO {
         // deciding anything.
         const landed = await provider.findDatabase(requestId);
         if (landed !== null) {
-          row = this.setState(row, "db_ready", { turso_db_id: landed.dbId, turso_db_url: landed.dbUrl });
+          row = this.setState(row, "db_ready", databaseColumns(row, landed));
           this.journal(at, "db_ready", "db_creating", "db_ready", actor, { adopted: true, attempt });
           return json(rowView(row));
         }
@@ -736,9 +785,10 @@ export class TenantOpsDO {
     }
     // Phase 2: the drop. Only the platform credential may drop a
     // database, and it acts through the provider seam.
-    if (row.turso_db_id !== null) {
+    const dbId = storedDatabaseId(row);
+    if (dbId !== null) {
       const provider = this.provider("deletion");
-      await provider.dropDatabase(row.turso_db_id);
+      await provider.dropDatabase(dbId);
     }
     row = this.setState(row, "deleted", { deleted_at: at });
     this.journal(at, "deleted", "deleting", "deleted", actor, { phase: "dropped" });
@@ -848,9 +898,7 @@ export class TenantOpsDO {
     if (typeof credentialId !== "string" || credentialId === "") {
       throw new FailClosed(400, "invalid_body", "credentialId must be a non-empty string");
     }
-    const rows = this.sql()
-      .exec("SELECT tenant_id FROM credential WHERE credential_id = ?", credentialId)
-      .toArray();
+    const rows = this.sql().exec("SELECT tenant_id FROM credential WHERE credential_id = ?", credentialId).toArray();
     if (rows.length === 0 || rows[0].tenant_id !== this.tenantId) {
       throw new FailClosed(404, "credential_not_found", "no credential with that id exists for this tenant");
     }

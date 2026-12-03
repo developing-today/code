@@ -8,6 +8,8 @@
 // identity_link tables, the SSO relying-party design record
 // (doc/2026-11-24T04-50-00Z_design_sso-relying-party-9086) section
 // 4.3 — migration 0002 adds them and bumps schema_version to 2.
+// Migration 0003 (#15538) adds tenant_db.database_id for D1 tenants
+// and bumps schema_version to 3.
 //
 // The suite applies every migration under ../tenancy/migrations to
 // an in-memory SQLite database (the tenancy DB is a Turso/SQLite
@@ -150,6 +152,7 @@ const EXPECTED_SCHEMA: Record<string, string[]> = {
     "schema_version",
     "created_at",
     "deleted_at",
+    "database_id",
   ],
 };
 
@@ -191,7 +194,7 @@ test("migrations apply cleanly and create exactly the schema-of-record tables", 
   const row = db.prepare("SELECT value FROM meta WHERE name = 'schema_version'").get() as {
     value: string;
   };
-  assert.equal(row.value, "2");
+  assert.equal(row.value, "3");
 });
 
 test("schema matches the section 2.1 baseline (plus the H2 link tables) column for column", () => {
@@ -304,10 +307,7 @@ test("central registry creates an account idempotently and writes its first acti
   });
   assert.equal(first.accountId, ACCOUNT);
   assert.deepEqual(retry, first, "a repeated verified subject resolves to its existing account without overwriting it");
-  assert.equal(
-    (db.prepare("SELECT COUNT(*) AS n FROM account").get() as { n: number }).n,
-    1,
-  );
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM account").get() as { n: number }).n, 1);
 
   const binding = await registry.createInitialBinding({
     bindingId: BINDING_A,
@@ -328,10 +328,7 @@ test("central registry creates an account idempotently and writes its first acti
     /account already has an active binding/,
     "the central writer refuses a second active binding without creating it",
   );
-  assert.equal(
-    (db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n,
-    1,
-  );
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n, 1);
 });
 
 test("central registry refuses an initial binding for a suspended account", async () => {
@@ -346,13 +343,15 @@ test("central registry refuses an initial binding for a suspended account", asyn
   });
   db.prepare("UPDATE account SET state = 'suspended' WHERE account_id = ?").run(account.accountId);
   await assert.rejects(
-    registry.createInitialBinding({ bindingId: BINDING_A, accountId: account.accountId, irohId: "iroh-key", boundAt: NOW }),
+    registry.createInitialBinding({
+      bindingId: BINDING_A,
+      accountId: account.accountId,
+      irohId: "iroh-key",
+      boundAt: NOW,
+    }),
     /active central account/,
   );
-  assert.equal(
-    (db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n,
-    0,
-  );
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n, 0);
 });
 
 test("closed vocabularies and foreign keys are enforced", () => {

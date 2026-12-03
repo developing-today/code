@@ -309,9 +309,24 @@ impl WorldCore {
         &mut self,
         sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
     ) -> Result<()> {
+        self.http_fetch_sources = Self::canonical_http_fetch_sources(sources)?;
+        Ok(())
+    }
+
+    /// Validate and canonicalize a declared `http.fetch` source set
+    /// (#18746) without storing it: the form
+    /// [`set_http_fetch_sources`](Self::set_http_fetch_sources) stores,
+    /// so a caller can tell whether a new declaration changes the
+    /// stored one before journaling it (#18887).
+    ///
+    /// # Errors
+    ///
+    /// As [`set_http_fetch_sources`](Self::set_http_fetch_sources).
+    pub(crate) fn canonical_http_fetch_sources(
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    ) -> Result<Option<Vec<crate::world_caps::HttpFetchSource>>> {
         let Some(mut sources) = sources else {
-            self.http_fetch_sources = None;
-            return Ok(());
+            return Ok(None);
         };
         ensure!(
             sources.len() <= crate::world_caps::MAX_HTTP_FETCH_SOURCES,
@@ -322,8 +337,7 @@ impl WorldCore {
         for source in &mut sources {
             source.entry = crate::world_caps::validate_http_fetch_entry(&source.entry)?;
         }
-        self.http_fetch_sources = Some(sources);
-        Ok(())
+        Ok(Some(sources))
     }
 
     /// Whether an `http.fetch` of `url` may be attempted (#1062),

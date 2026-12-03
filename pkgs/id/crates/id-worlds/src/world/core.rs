@@ -1097,6 +1097,10 @@ impl WorldCore {
                         .context("invalid presentation policy in journal")?;
                     core.presentation = policy;
                 }
+                JournalEntry::HttpFetchSources { sources } => {
+                    core.set_http_fetch_sources(sources)
+                        .context("invalid http fetch source set in journal")?;
+                }
                 JournalEntry::TemplateRolesSet { roles } => {
                     let mut names = BTreeSet::new();
                     ensure!(
@@ -2075,6 +2079,15 @@ impl WorldCore {
         if self.presentation != id_core::presentation_policy::PresentationPolicy::default() {
             entries.push(JournalEntry::PresentationPolicy {
                 policy: self.presentation.clone(),
+            });
+        }
+        // The declared `http.fetch` source set (#18887) rides along like
+        // the presentation policy: without it compaction would drop the
+        // declaration and the world would fetch beyond what the app
+        // declared. No declaration writes nothing.
+        if let Some(sources) = &self.http_fetch_sources {
+            entries.push(JournalEntry::HttpFetchSources {
+                sources: Some(sources.clone()),
             });
         }
         if !self.template_roles.is_empty() {
