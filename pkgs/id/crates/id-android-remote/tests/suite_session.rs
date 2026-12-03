@@ -4,8 +4,9 @@
 //! The committed session (`contract/sessions/android.jsonl`) is
 //! recorded from the app's actual join and view path: this test joins
 //! a loopback world host through `join_world_session` — the same call
-//! the Android bridge makes — relays one tap through `send_tap`, and
-//! reads the answering view through `next_view`. The session's frames
+//! the Android bridge makes — relays one tap on the board's centre
+//! cell through `send_tap`, and reads the answering view, which shows
+//! the move, through `next_view`. The session's frames
 //! are the bridge's own recording of that run (with the join
 //! capability redacted; it is a secret), never a hand-written
 //! transcript. The test asserts the recording is byte-identical to
@@ -121,11 +122,18 @@ async fn record_live_session() -> String {
     .await
     .expect("Android bridge joins before the deadline")
     .expect("the capability-authorized Iroh session succeeds");
-    session.send_tap(1, 1, 100).await.expect("tap relayed to the host");
-    tokio::time::timeout(TIMEOUT, session.next_view())
+    // Column 4 of row 0 is the board's centre cell in tic-tac-toe's
+    // view, so the tap is a move and the answering view shows it
+    // (#18751): a tap must visibly change the live host view.
+    session.send_tap(4, 0, 100).await.expect("tap relayed to the host");
+    let answered = tokio::time::timeout(TIMEOUT, session.next_view())
         .await
         .expect("the host answers the tap before the deadline")
         .expect("the answering view is contract-valid");
+    assert_eq!(
+        answered.data, "----X----  plays=1 next=O",
+        "the tapped cell is played on the live host"
+    );
     let recorded = session.recorded_session_jsonl();
     router.shutdown().await.unwrap();
     recorded
