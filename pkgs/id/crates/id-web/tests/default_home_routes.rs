@@ -3325,6 +3325,148 @@ async fn d5_frame_shows_collections_as_nests_without_leaking_members() {
 }
 
 #[tokio::test]
+async fn core_graph_typed_links_show_in_frames_backlinks_and_bundles() {
+    let (router, _dir) = make_router().await;
+    let backlinks = |viewer: &str| {
+        let uri = format!("/api/core-graph/backlinks?id=pub-item&viewer={viewer}");
+        let router = router.clone();
+        async move {
+            let (s, _, body) = get_req(&router, &uri).await;
+            (s, serde_json::from_slice::<Value>(&body).unwrap())
+        }
+    };
+    let link = |body: Value| post_json(&router, "/api/core-graph/link", body);
+
+    // Bob replies to the public item from his public note, and quotes it
+    // from his private document.
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/object",
+        json!({
+            "id": "bob-reply",
+            "title": "Reply",
+            "body": "REPLY",
+            "owner": "bob",
+            "object_policy": "public",
+            "managers": ["bob"]
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, j, _) = link(json!({
+        "id": "l-reply", "verb": "reply", "source": "bob-reply", "target": "pub-item", "actor": "bob"
+    }))
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let (s, j, _) = link(json!({
+        "id": "l-quote", "verb": "quote", "source": "priv-doc", "target": "pub-item", "actor": "bob"
+    }))
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+
+    // Refusals: no actor, someone who can't change the source (bob's
+    // private document; a public object is open to anyone's edits), a verb
+    // the core graph does not keep here, a missing source, a taken id.
+    for (body, status, code) in [
+        (
+            json!({ "id": "l-x", "verb": "reply", "source": "bob-reply", "target": "pub-item" }),
+            StatusCode::BAD_REQUEST,
+            "actor_required",
+        ),
+        (
+            json!({ "id": "l-x", "verb": "reply", "source": "priv-doc", "target": "pub-item", "actor": "mallory" }),
+            StatusCode::FORBIDDEN,
+            "write_forbidden",
+        ),
+        (
+            json!({ "id": "l-x", "verb": "nest", "source": "bob-reply", "target": "pub-item", "actor": "bob" }),
+            StatusCode::BAD_REQUEST,
+            "verb_not_kept",
+        ),
+        (
+            json!({ "id": "l-x", "verb": "reply", "source": "no-such", "target": "pub-item", "actor": "bob" }),
+            StatusCode::NOT_FOUND,
+            "source_not_found",
+        ),
+        (
+            json!({ "id": "l-reply", "verb": "mention", "source": "bob-reply", "target": "pub-item", "actor": "bob" }),
+            StatusCode::CONFLICT,
+            "id_taken",
+        ),
+    ] {
+        let (s, j, _) = link(body).await;
+        assert_eq!(s, status, "{j}");
+        assert_eq!(j["error"], code);
+    }
+
+    // What links here: the outsider sees the public reply but not that a
+    // private document quotes the item; bob sees both.
+    let link_ids = |j: &Value| -> Vec<String> {
+        j["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (s, j) = backlinks("outsider").await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    let ids = link_ids(&j);
+    assert!(ids.contains(&"l-reply".to_owned()), "{j}");
+    assert!(!ids.contains(&"l-quote".to_owned()), "{j}");
+    assert!(!j.to_string().contains("priv-doc"), "{j}");
+    let (_, j) = backlinks("bob").await;
+    let ids = link_ids(&j);
+    assert!(ids.contains(&"l-reply".to_owned()) && ids.contains(&"l-quote".to_owned()));
+
+    // The reply is drawn in the outsider's frame as a conversation edge.
+    let (s, f, _) = post_json(
+        &router,
+        "/api/d5/frame",
+        json!({ "focus": "pub-item", "viewer": "outsider" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{f}");
+    let edges = f["frame"]["edges"].as_array().unwrap();
+    assert!(
+        edges
+            .iter()
+            .any(|e| e["verb"] == "reply" && e["source"] == "bob-reply"),
+        "{f}"
+    );
+    assert!(!f.to_string().contains("priv-doc"), "{f}");
+
+    // Carried in a bundle and taken in elsewhere, the reply stays a reply.
+    let (s, export, _) = post_json(
+        &router,
+        "/api/d5/export",
+        json!({ "focus": "bob-reply", "viewer": "bob" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{export}");
+    let (into, _into_dir) = make_router().await;
+    let (s, j, _) = post_json(
+        &into,
+        "/api/d5/import",
+        json!({ "bundle_b64": export["bundle_b64"], "actor": "carol" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert!(
+        j["links_kept"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l == "l-reply"),
+        "{j}"
+    );
+    let (s, _, body) = get_req(&into, "/api/core-graph/backlinks?id=pub-item&viewer=carol").await;
+    assert_eq!(s, StatusCode::OK);
+    let j: Value = serde_json::from_slice(&body).unwrap();
+    assert!(link_ids(&j).contains(&"l-reply".to_owned()), "{j}");
+}
+
+#[tokio::test]
 async fn d5_import_takes_a_bundle_in_as_the_importers_private_copy() {
     let (from, _from_dir) = make_router().await;
     let (into, _into_dir) = make_router().await;
