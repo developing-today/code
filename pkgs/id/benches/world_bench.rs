@@ -1666,6 +1666,35 @@ fn record_roundtrip_cells(samples: Option<Vec<f64>>, cells: &mut Vec<MatrixCell>
     ));
 }
 
+/// Mint a join capability for the bench hub's default world via the
+/// invite route, using the hub admin token the bench configured.
+/// One raw HTTP/1.1 POST; the response JSON's `capability` field is
+/// the join credential the session's first frame must carry.
+#[cfg(feature = "web")]
+async fn mint_invite_capability(addr: std::net::SocketAddr) -> Result<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let body = r#"{"display_name":"bench-roundtrip"}"#;
+    let request = format!(
+        "POST /api/world/invite HTTP/1.1\r\nhost: {addr}\r\ncontent-type: application/json\r\nx-world-admin-token: bench-roundtrip\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = tokio::net::TcpStream::connect(addr).await?;
+    stream.write_all(request.as_bytes()).await?;
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await?;
+    let text = String::from_utf8(response).context("invite response is not UTF-8")?;
+    let body = text
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body)
+        .context("invite response has no body")?;
+    let value: serde_json::Value =
+        serde_json::from_str(body).context("invite response is not JSON")?;
+    value["capability"]
+        .as_str()
+        .map(str::to_owned)
+        .context("invite response carries no capability")
+}
+
 /// The WebSocket transport adapter for `session_roundtrip` (#18726):
 /// serve the real world bridge (`id-web`'s `world_routes()` over a
 /// hub on the bench's durable opener) on an ephemeral loopback port,
@@ -1708,12 +1737,17 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
 
     let mut samples = Vec::new();
     for rep in 0..reps {
+        // A join needs an invite-minted capability: POST the invite
+        // route with the hub's admin token (the same route a browser
+        // client uses), over a raw HTTP/1.1 request — the bench has
+        // no HTTP client dependency and needs none for one call.
+        let capability = mint_invite_capability(addr).await?;
         let (mut socket, _) =
             tokio_tungstenite::connect_async(format!("ws://{addr}/ws/world")).await?;
         let join_start = Instant::now();
         socket
             .send(Message::Text(
-                r#"{"type":"join","display_name":"bench-roundtrip"}"#.into(),
+                format!(r#"{{"type":"join","capability":"{capability}"}}"#).into(),
             ))
             .await?;
         // The join is answered by the session snapshot; other frame
@@ -1723,11 +1757,10 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
                 .next()
                 .await
                 .context("socket closed before the join snapshot")??;
-            if let Message::Text(text) = message {
-                eprintln!("bench-rt join frame: {}", &text[..text.len().min(200)]);
-                if text.contains("\"snapshot\"") {
-                    break;
-                }
+            if let Message::Text(text) = message
+                && text.contains("\"snapshot\"")
+            {
+                break;
             }
         }
         if rep == 0 {
@@ -1751,13 +1784,11 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
                     .next()
                     .await
                     .context("socket closed during a round trip")??;
-                if let Message::Text(frame) = message {
-                    if round == 0 && rep == 0 {
-                        eprintln!("bench-rt round frame: {}", &frame[..frame.len().min(200)]);
-                    }
-                    if frame.contains("\"event\"") && frame.contains(&text) {
-                        break;
-                    }
+                if let Message::Text(frame) = message
+                    && frame.contains("\"event\"")
+                    && frame.contains(&text)
+                {
+                    break;
                 }
             }
             samples.push(start.elapsed().as_micros() as f64);
