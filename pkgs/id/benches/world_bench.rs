@@ -200,9 +200,9 @@ mod stress_output;
 mod stress;
 
 // The results.jsonl writer (split from this file, #1411).
-#[path = "world_bench/results_jsonl.rs"]
-mod results_jsonl;
-use results_jsonl::write_results_jsonl;
+#[path = "world_bench/matrix_jsonl.rs"]
+mod matrix_jsonl;
+use matrix_jsonl::write_results_jsonl;
 
 /// The fixed seed of every bench run on the core: a bench run must
 /// be replayable from its spec (#5891, determinism before realism).
