@@ -118,8 +118,10 @@ use id_currency_registry::{
 use serde::{Deserialize, Serialize};
 
 use crate::chain::{ChainError, Event};
+mod anchored;
 mod convert;
 
+pub use anchored::{AnchoredRefusal, GatewayAnchoredFinding, GatewayAnchoredReport};
 pub use convert::{
     ConversionLegRef, ConversionLegRole, ConversionOutcome, ConversionPresentation,
     ConversionReceipt, ConversionRecord, ConversionResponse, GatewayConversionControl,
@@ -3292,6 +3294,177 @@ mod tests {
         assert!(
             error.contains("not durable") && error.contains("injected directory sync failure"),
             "creation sync failure must propagate, got {error}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The deployment config naming the fixture currency's fee account,
+    /// the one account the gateway does not derive for the anchored check.
+    fn anchored_fee_config<B: LedgerBackend, I: IntentStore>(
+        fx: &Fixture<B, I>,
+        key: &[u8; 32],
+    ) -> crate::currency::anchored_root::AccountMap {
+        let record = fx.svc.registry_record(key).expect("record");
+        let fee = id_currency_registry::account_spec(
+            record.ledger_id,
+            AccountKind::Fee,
+            id_currency_registry::PLATFORM_OWNER_ID,
+            "",
+        )
+        .id;
+        crate::currency::anchored_root::AccountMap::from([(
+            fee,
+            crate::currency::anchored_root::LedgerIdentity::Named([0xfe; 32]),
+        )])
+    }
+
+    /// #10070 item 2: the gateway computes the anchored snapshot from its
+    /// own posted intents and the ledger. The executed graph holders and
+    /// the normalized ledger accounts give the same root, the mint offset
+    /// balances, and the body carries the ledger fields.
+    #[test]
+    fn the_gateway_builds_the_anchored_snapshot_from_its_executed_objects() {
+        use crate::currency::snapshot::{FrontierEntry, TokenSnapshot, balance_root};
+
+        let mut fx = fixture_with(InMemoryLedger::default(), InMemoryIntentStore::new());
+        let (_register, currency, definition) = registered(&mut fx);
+        let key = *currency.compact_hash().as_bytes();
+        let (_receipt, issue) = issue_to_alice(&mut fx, &currency, &definition, 2, 100, 1);
+        transfer_alice_to_bob(&mut fx, &currency, 3, 30, 0, None).expect("transfer posts");
+        let named = anchored_fee_config(&fx, &key);
+
+        let report = fx.svc.anchored_report(&key, &named).expect("report runs");
+        assert!(report.is_clean(), "{report:?}");
+        let alice = issuer_id(&fx.alice.account_key);
+        let bob = issuer_id(&fx.bob.account_key);
+        let expected = balance_root(&currency.compact_hash(), &[(alice, 70), (bob, 30)]);
+        assert_eq!(report.roots.balance_root, expected);
+        assert_eq!(report.roots.ledger.ledger_accounts_root, expected);
+        assert_eq!(
+            report.roots.ledger.mint_source_net,
+            num_bigint::BigInt::from(-100)
+        );
+        let issuer = issuer_id(&fx.issuer.account_key);
+        let authors: Vec<(crate::currency::IssuerId, u64)> = report
+            .frontier
+            .iter()
+            .map(|entry| (entry.author, entry.seq))
+            .collect();
+        let mut want = vec![(issuer, 1), (alice, 0)];
+        want.sort_unstable();
+        assert_eq!(
+            authors, want,
+            "the frontier names each author's executed head"
+        );
+        assert!(report.frontier.contains(&FrontierEntry {
+            author: issuer,
+            seq: 1,
+            head: issue.id,
+        }));
+
+        let snapshot = fx
+            .svc
+            .anchored_snapshot(&key, &named, 7)
+            .expect("a clean check builds the snapshot");
+        assert_eq!(snapshot.currency, currency.compact_hash());
+        assert_eq!((snapshot.issued, snapshot.burned), (100, 0));
+        assert_eq!(snapshot.balance_root, expected);
+        assert_eq!(snapshot.ledger_pos, Some(7));
+        assert_eq!(snapshot.ledger_accounts_root, Some(expected));
+        let body = snapshot.body().expect("valid body");
+        assert_eq!(TokenSnapshot::from_body(&body).expect("decodes"), snapshot);
+    }
+
+    /// The fee account is deployment config: unnamed, it is the root
+    /// check's unmapped-account finding and no snapshot is built. Config
+    /// naming a holder account under another identity does not move it,
+    /// because the derived entry wins.
+    #[test]
+    fn the_anchored_snapshot_needs_the_fee_account_named_and_keeps_derived_holders() {
+        use crate::currency::anchored_root::{
+            AccountMap, AnchoredFinding, AnchoredSnapshotError, LedgerIdentity,
+        };
+
+        let mut fx = fixture_with(InMemoryLedger::default(), InMemoryIntentStore::new());
+        let (_register, currency, definition) = registered(&mut fx);
+        let key = *currency.compact_hash().as_bytes();
+        issue_to_alice(&mut fx, &currency, &definition, 2, 100, 1);
+        let record = fx.svc.registry_record(&key).expect("record");
+        let fee = id_currency_registry::account_spec(
+            record.ledger_id,
+            AccountKind::Fee,
+            id_currency_registry::PLATFORM_OWNER_ID,
+            "",
+        )
+        .id;
+
+        let refusal = fx
+            .svc
+            .anchored_snapshot(&key, &AccountMap::new(), 7)
+            .expect_err("an unnamed fee account refuses");
+        assert!(
+            matches!(
+                &refusal,
+                AnchoredRefusal::Roots(AnchoredSnapshotError::Findings(findings))
+                    if findings == &[AnchoredFinding::UnmappedAccount { account: fee }]
+            ),
+            "{refusal:?}"
+        );
+
+        let alice_account = id_currency_registry::account_spec(
+            record.ledger_id,
+            AccountKind::Holder,
+            &fx.alice.account,
+            "",
+        )
+        .id;
+        let mut named = anchored_fee_config(&fx, &key);
+        named.insert(alice_account, LedgerIdentity::Named([0xaa; 32]));
+        let map = fx.svc.anchored_account_map(&key).expect("map");
+        assert_eq!(
+            map.get(&alice_account),
+            Some(&LedgerIdentity::Holder(issuer_id(&fx.alice.account_key)))
+        );
+        let report = fx.svc.anchored_report(&key, &named).expect("report runs");
+        assert!(report.is_clean(), "{report:?}");
+    }
+
+    /// After a restart the in-memory graph log is empty: every earlier
+    /// posted intent's graph object is missing, and the gateway refuses
+    /// the snapshot instead of building one over an empty graph side.
+    #[test]
+    fn a_restarted_gateway_refuses_the_anchored_snapshot_without_its_graph_objects() {
+        let dir = temp_store_dir("anchored-restart");
+        let mut fx = fixture_with(
+            InMemoryLedger::default(),
+            FileIntentStore::open(dir.clone()).expect("store opens"),
+        );
+        let (_register, currency, definition) = registered(&mut fx);
+        let key = *currency.compact_hash().as_bytes();
+        issue_to_alice(&mut fx, &currency, &definition, 2, 100, 1);
+        let named = anchored_fee_config(&fx, &key);
+        assert!(fx.svc.anchored_snapshot(&key, &named, 7).is_ok());
+
+        let backend = fx.svc.into_backend();
+        let restarted = GatewayService::open(
+            backend,
+            ed25519_dalek::SigningKey::from_bytes(&[250; 32]),
+            FileIntentStore::open(dir.clone()).expect("store reopens"),
+        )
+        .expect("service reopens");
+        let refusal = restarted
+            .anchored_snapshot(&key, &named, 7)
+            .expect_err("missing graph objects refuse");
+        assert!(
+            matches!(
+                &refusal,
+                AnchoredRefusal::Gateway(findings)
+                    if matches!(
+                        findings.as_slice(),
+                        [GatewayAnchoredFinding::MissingGraphObject { .. }]
+                    )
+            ),
+            "{refusal:?}"
         );
         let _ = fs::remove_dir_all(&dir);
     }
