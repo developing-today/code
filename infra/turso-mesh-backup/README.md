@@ -23,9 +23,10 @@ then invokes `export-turso.sh` with the named Turso platform token. The
 existing repair, dedupe, vector-index and truncation checks run before
 the repaired SQL dump and verified SQLite file are handed back to the
 Restic runner; this mode does not call `cold-store put-backup`. The
-runner creates a private per-database stage and removes it after Restic
-finishes, including on failure, so repeated weekly cycles do not reuse
-or accumulate prior dump files.
+runner locks and reuses one stable stage path per database so Restic
+retention groups snapshots by the database's source path. It removes
+the stage after each Restic run, including on failure, so later cycles
+neither upload stale artifacts nor accumulate prior dump files.
 
 The service `EnvironmentFile` is local-only and must be mode 0600. It
 contains the R2 URL, `RESTIC_PASSWORD`, R2 access-key variables and
