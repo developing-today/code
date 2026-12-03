@@ -1877,6 +1877,7 @@ mod tests {
     fn phase2_optional_client_certificate_logs_pairing_and_keeps_token_auth() {
         use crate::broker_tls::BrokerTlsServer;
         use crate::uds_http::RequestTransport;
+        use super::phase2_pairing_log_line;
         use rcgen::{
             BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair,
             SanType,
@@ -1905,7 +1906,7 @@ mod tests {
             "100.99.113.50".parse::<IpAddr>().unwrap(),
         ));
         let client_leaf = client_params
-            .signed_by(&client_key, &root, &root_key)
+            .signed_by(&client_key, &root)
             .unwrap();
         let client_chain_pem = format!("{}{}", client_leaf.pem(), root.pem());
         let expected_fingerprint: [u8; 32] = Sha256::digest(client_leaf.der().as_ref()).into();
@@ -1913,9 +1914,10 @@ mod tests {
 
         let server_cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let server = Arc::new(
-            BrokerTlsServer::from_pem(
+            BrokerTlsServer::from_pem_with_client_roots(
                 server_cert.cert.pem().as_bytes(),
                 server_cert.signing_key.serialize_pem().as_bytes(),
+                root.pem().as_bytes(),
             )
             .unwrap(),
         );
@@ -1975,7 +1977,7 @@ mod tests {
             )
         });
 
-        let send_request = |token: &str| {
+        let send_request = |client_config: Arc<rustls::ClientConfig>, token: &str| {
             let stream = TcpStream::connect(address).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(5)))
@@ -1999,7 +2001,29 @@ mod tests {
             response
         };
 
-        let accepted = send_request("secrets-token");
+        let mut anonymous_roots = rustls::RootCertStore::empty();
+        anonymous_roots
+            .add(server_cert.cert.der().clone())
+            .unwrap();
+        let anonymous_config = Arc::new(
+            rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(anonymous_roots)
+            .with_no_client_auth(),
+        );
+        let anonymous = send_request(anonymous_config, "secrets-token");
+        assert!(anonymous.starts_with("HTTP/1.1 200"), "{anonymous}");
+        let anonymous_transport = transport_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(anonymous_transport.client_cert_fingerprint, None);
+        let anonymous_log = logs_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("TLS request should emit a Phase 2 identity log");
+        assert!(anonymous_log.contains("cert_sha256=none"), "{anonymous_log}");
+
+        let accepted = send_request(Arc::clone(&client_config), "secrets-token");
         assert!(accepted.starts_with("HTTP/1.1 200"), "{accepted}");
         let accepted_transport = transport_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(
@@ -2020,7 +2044,7 @@ mod tests {
         assert!(accepted_log.contains(&token_hash), "{accepted_log}");
         assert!(!accepted_log.contains("secrets-token"), "{accepted_log}");
 
-        let refused = send_request("wrong-token");
+        let refused = send_request(client_config, "wrong-token");
         assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
         let refused_log = logs_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(refused_log.contains(&cert_hash), "{refused_log}");

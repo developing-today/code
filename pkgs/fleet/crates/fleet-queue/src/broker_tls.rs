@@ -252,7 +252,7 @@ mod server {
             Self::from_pem_with_roots(cert_chain_pem, key_pem, None)
         }
 
-        #[cfg(feature = "queue-broker")]
+        #[cfg(any(feature = "queue-broker", feature = "secrets-broker"))]
         pub fn from_pem_with_client_roots(
             cert_chain_pem: &[u8],
             key_pem: &[u8],
