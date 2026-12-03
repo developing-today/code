@@ -54,6 +54,12 @@ pub enum StoreError {
     DuplicateAccountSlot,
     /// This `(ledger, account, role)` grant already exists.
     DuplicateGrant,
+    /// A durable store's backend failed or refused a write that the
+    /// store's own verdict accepted (for the Postgres store: a lost
+    /// connection, or another writer behind the single-writer
+    /// gateway's back). Nothing was recorded in the store's view;
+    /// reopen it to reload what the backend holds.
+    Backend(String),
 }
 
 impl fmt::Display for StoreError {
@@ -82,6 +88,7 @@ impl fmt::Display for StoreError {
                 )
             }
             Self::DuplicateGrant => write!(f, "this issuer grant already exists"),
+            Self::Backend(detail) => write!(f, "registry store backend failed: {detail}"),
         }
     }
 }
@@ -146,9 +153,12 @@ pub trait Store {
     fn insert_account(&mut self, account: AccountRecord) -> Result<(), StoreError>;
 }
 
-/// In-memory [`Store`] enforcing the migration's constraints. Used
-/// by tests and by any caller prototyping against the semantics
-/// before the Postgres-backed store lands behind the same seam.
+/// In-memory [`Store`] enforcing the migration's constraints.
+///
+/// Used by tests, by callers that rebuild the registry from another
+/// durable record, and as the read view of the Postgres store
+/// (`postgres` feature), whose writes it vets before they reach the
+/// database.
 #[derive(Debug, Default)]
 pub struct InMemoryStore {
     allocations: BTreeMap<u32, Allocation>,
@@ -166,11 +176,87 @@ impl InMemoryStore {
     }
 }
 
-impl Store for InMemoryStore {
-    fn insert_allocation(&mut self, allocation: Allocation) -> Result<(), StoreError> {
+impl InMemoryStore {
+    /// The [`Store::insert_allocation`] verdict, without the write.
+    pub(crate) fn check_allocation(&self, allocation: &Allocation) -> Result<(), StoreError> {
         if self.allocations.contains_key(&allocation.ledger_id) {
             return Err(StoreError::AlreadyAllocated(allocation.ledger_id));
         }
+        Ok(())
+    }
+
+    /// The [`Store::insert_currency`] verdict, without the write.
+    pub(crate) fn check_currency(&self, record: &CurrencyRecord) -> Result<(), StoreError> {
+        match self.allocations.get(&record.ledger_id) {
+            None => return Err(StoreError::UnknownLedger(record.ledger_id)),
+            Some(allocation) if allocation.kind != LedgerKind::Currency => {
+                return Err(StoreError::LedgerNotCurrency(record.ledger_id));
+            }
+            Some(_) => {}
+        }
+        if self.currencies_by_id.contains_key(&record.currency_id) {
+            return Err(StoreError::DuplicateCurrencyId(record.currency_id.clone()));
+        }
+        if self.symbol_taken(&record.issuer_id, &record.symbol) {
+            return Err(StoreError::DuplicateSymbol {
+                issuer_id: record.issuer_id.clone(),
+                symbol: record.symbol.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// The [`Store::set_currency_status`] verdict, without the write.
+    pub(crate) fn check_currency_status(&self, ledger_id: u32) -> Result<(), StoreError> {
+        if self.currencies_by_ledger.contains_key(&ledger_id) {
+            Ok(())
+        } else {
+            Err(StoreError::UnknownLedger(ledger_id))
+        }
+    }
+
+    /// The [`Store::insert_grant`] verdict, without the write.
+    pub(crate) fn check_grant(&self, grant: &IssuerGrant) -> Result<(), StoreError> {
+        if self.currency_by_ledger(grant.ledger_id).is_none() {
+            return Err(StoreError::UnknownLedger(grant.ledger_id));
+        }
+        if self.grants.iter().any(|g| {
+            g.ledger_id == grant.ledger_id
+                && g.account_id == grant.account_id
+                && g.role == grant.role
+        }) {
+            return Err(StoreError::DuplicateGrant);
+        }
+        Ok(())
+    }
+
+    /// The [`Store::insert_account`] verdict, without the write.
+    pub(crate) fn check_account(&self, account: &AccountRecord) -> Result<(), StoreError> {
+        if self.currency_by_ledger(account.ledger_id).is_none() {
+            return Err(StoreError::UnknownLedger(account.ledger_id));
+        }
+        if self
+            .accounts
+            .iter()
+            .any(|a| a.account_id == account.account_id)
+        {
+            return Err(StoreError::DuplicateAccountId(account.account_id.clone()));
+        }
+        if self.accounts.iter().any(|a| {
+            a.ledger_id == account.ledger_id
+                && a.owner_id == account.owner_id
+                && a.kind == account.kind
+                && a.salt == account.salt
+        }) {
+            return Err(StoreError::DuplicateAccountSlot);
+        }
+        Ok(())
+    }
+}
+
+impl Store for InMemoryStore {
+    fn insert_allocation(&mut self, allocation: Allocation) -> Result<(), StoreError> {
+        self.check_allocation(&allocation)?;
         self.allocations.insert(allocation.ledger_id, allocation);
         Ok(())
     }
@@ -188,22 +274,7 @@ impl Store for InMemoryStore {
     }
 
     fn insert_currency(&mut self, record: CurrencyRecord) -> Result<(), StoreError> {
-        match self.allocations.get(&record.ledger_id) {
-            None => return Err(StoreError::UnknownLedger(record.ledger_id)),
-            Some(allocation) if allocation.kind != LedgerKind::Currency => {
-                return Err(StoreError::LedgerNotCurrency(record.ledger_id));
-            }
-            Some(_) => {}
-        }
-        if self.currencies_by_id.contains_key(&record.currency_id) {
-            return Err(StoreError::DuplicateCurrencyId(record.currency_id));
-        }
-        if self.symbol_taken(&record.issuer_id, &record.symbol) {
-            return Err(StoreError::DuplicateSymbol {
-                issuer_id: record.issuer_id,
-                symbol: record.symbol,
-            });
-        }
+        self.check_currency(&record)?;
         self.currencies_by_ledger
             .insert(record.ledger_id, record.currency_id.clone());
         self.currencies_by_id
@@ -216,6 +287,7 @@ impl Store for InMemoryStore {
         ledger_id: u32,
         status: CurrencyStatus,
     ) -> Result<(), StoreError> {
+        self.check_currency_status(ledger_id)?;
         let currency_id = self
             .currencies_by_ledger
             .get(&ledger_id)
@@ -244,16 +316,7 @@ impl Store for InMemoryStore {
     }
 
     fn insert_grant(&mut self, grant: IssuerGrant) -> Result<(), StoreError> {
-        if self.currency_by_ledger(grant.ledger_id).is_none() {
-            return Err(StoreError::UnknownLedger(grant.ledger_id));
-        }
-        if self.grants.iter().any(|g| {
-            g.ledger_id == grant.ledger_id
-                && g.account_id == grant.account_id
-                && g.role == grant.role
-        }) {
-            return Err(StoreError::DuplicateGrant);
-        }
+        self.check_grant(&grant)?;
         self.grants.push(grant);
         Ok(())
     }
@@ -267,24 +330,7 @@ impl Store for InMemoryStore {
     }
 
     fn insert_account(&mut self, account: AccountRecord) -> Result<(), StoreError> {
-        if self.currency_by_ledger(account.ledger_id).is_none() {
-            return Err(StoreError::UnknownLedger(account.ledger_id));
-        }
-        if self
-            .accounts
-            .iter()
-            .any(|a| a.account_id == account.account_id)
-        {
-            return Err(StoreError::DuplicateAccountId(account.account_id));
-        }
-        if self.accounts.iter().any(|a| {
-            a.ledger_id == account.ledger_id
-                && a.owner_id == account.owner_id
-                && a.kind == account.kind
-                && a.salt == account.salt
-        }) {
-            return Err(StoreError::DuplicateAccountSlot);
-        }
+        self.check_account(&account)?;
         self.accounts.push(account);
         Ok(())
     }
