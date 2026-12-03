@@ -383,7 +383,6 @@ mod tests {
                     content_hash: [5; 32],
                 },
                 ..announced(1, Visibility::Unlisted, None).announcement
-            facts_hash: None,
             },
         )
         .unwrap();
