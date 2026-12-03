@@ -394,7 +394,8 @@ impl View {
                 unknown_verbs += 1;
                 continue;
             }
-            let (Some(source), Some(target)) = (node_of.get(&link.source), node_of.get(&link.target))
+            let (Some(source), Some(target)) =
+                (node_of.get(&link.source), node_of.get(&link.target))
             else {
                 continue;
             };
@@ -450,7 +451,7 @@ impl View {
     }
 
     /// The object a node displays: its first chain head.
-    fn shown(&self, node: &str) -> &str {
+    fn shown<'a>(&'a self, node: &'a str) -> &'a str {
         self.heads
             .get(node)
             .and_then(|heads| heads.first())
@@ -531,10 +532,14 @@ impl Query {
             .ok()
             .filter(|budget| (1..=MAX_BUDGET).contains(budget))
             .ok_or(FrameError::BudgetOutOfRange)?;
-        let mut verbs: Vec<String> = query.verbs.clone().unwrap_or_else(|| {
-            DRAWN_VERBS.iter().map(|verb| (*verb).to_owned()).collect()
-        });
-        if verbs.iter().any(|verb| !DRAWN_VERBS.contains(&verb.as_str())) {
+        let mut verbs: Vec<String> = query
+            .verbs
+            .clone()
+            .unwrap_or_else(|| DRAWN_VERBS.iter().map(|verb| (*verb).to_owned()).collect());
+        if verbs
+            .iter()
+            .any(|verb| !DRAWN_VERBS.contains(&verb.as_str()))
+        {
             return Err(FrameError::VerbNotDrawable);
         }
         verbs.sort_by_key(|verb| verb_rank(verb));
@@ -771,7 +776,10 @@ fn nest_descendants(view: &View, container: &str) -> BTreeSet<String> {
     let mut frontier = vec![container.to_owned()];
     while let Some(parent) = frontier.pop() {
         for edge in &view.edges {
-            if edge.verb == "nest" && edge.target_node == parent && inside.insert(edge.source_node.clone()) {
+            if edge.verb == "nest"
+                && edge.target_node == parent
+                && inside.insert(edge.source_node.clone())
+            {
                 frontier.push(edge.source_node.clone());
             }
         }
@@ -826,7 +834,10 @@ pub fn build_frame(graph: &Graph, viewer: &str, query: &QueryIn) -> Result<Frame
         if node == focus {
             return true;
         }
-        if allowed.as_ref().is_some_and(|allowed| !allowed.contains(node)) {
+        if allowed
+            .as_ref()
+            .is_some_and(|allowed| !allowed.contains(node))
+        {
             return false;
         }
         let Some(shown) = graph.object(view.shown(node)) else {
@@ -912,7 +923,10 @@ pub fn build_frame(graph: &Graph, viewer: &str, query: &QueryIn) -> Result<Frame
                 }),
             );
             children.insert(other.clone(), Vec::new());
-            children.entry(node.clone()).or_default().push(other.clone());
+            children
+                .entry(node.clone())
+                .or_default()
+                .push(other.clone());
             queue.push(other);
         }
     }
@@ -1013,9 +1027,12 @@ pub fn build_frame(graph: &Graph, viewer: &str, query: &QueryIn) -> Result<Frame
             source: edge.source_node.clone(),
             target: edge.target_node.clone(),
             author: edge.author.clone(),
-            dim: hop.get(&edge.source_node).copied().unwrap_or(0).max(
-                hop.get(&edge.target_node).copied().unwrap_or(0),
-            ) > BRIGHT_HOPS,
+            dim: hop
+                .get(&edge.source_node)
+                .copied()
+                .unwrap_or(0)
+                .max(hop.get(&edge.target_node).copied().unwrap_or(0))
+                > BRIGHT_HOPS,
         })
         .collect();
 
@@ -1052,7 +1069,13 @@ pub const fn is_unsafe_label_char(ch: char) -> bool {
 /// Make a label safe to print: unsafe characters become U+FFFD.
 pub fn sanitise(text: &str) -> String {
     text.chars()
-        .map(|ch| if is_unsafe_label_char(ch) { '\u{FFFD}' } else { ch })
+        .map(|ch| {
+            if is_unsafe_label_char(ch) {
+                '\u{FFFD}'
+            } else {
+                ch
+            }
+        })
         .collect()
 }
 
@@ -1078,8 +1101,11 @@ pub fn no_tty_output(frame: &Frame) -> String {
 }
 
 fn tree_lines_with(frame: &Frame, clean: impl Fn(&str) -> String) -> Vec<String> {
-    let by_id: HashMap<&str, &FrameNode> =
-        frame.nodes.iter().map(|node| (node.id.as_str(), node)).collect();
+    let by_id: HashMap<&str, &FrameNode> = frame
+        .nodes
+        .iter()
+        .map(|node| (node.id.as_str(), node))
+        .collect();
     let mut kids: HashMap<&str, Vec<&FrameNode>> = HashMap::new();
     for node in &frame.nodes {
         if let Some(parent) = &node.parent {
@@ -1143,7 +1169,11 @@ fn tree_lines_with(frame: &Frame, clean: impl Fn(&str) -> String) -> Vec<String>
     if !extra.is_empty() {
         lines.push("also linked:".to_owned());
         for edge in extra {
-            let label = |id: &str| by_id.get(id).map_or_else(String::new, |node| clean(&node.label));
+            let label = |id: &str| {
+                by_id
+                    .get(id)
+                    .map_or_else(String::new, |node| clean(&node.label))
+            };
             lines.push(format!(
                 "  {} -{}-> {}",
                 label(&edge.source),
@@ -1274,7 +1304,12 @@ impl Answer {
 }
 
 /// Answer an intent on a frame (record §5).
-pub fn respond(graph: &Graph, frame: &Frame, intent: Intent, target: &str) -> Result<Answer, FrameError> {
+pub fn respond(
+    graph: &Graph,
+    frame: &Frame,
+    intent: Intent,
+    target: &str,
+) -> Result<Answer, FrameError> {
     match intent {
         Intent::Identify => {
             let node = frame.node(target).ok_or(FrameError::TargetNotInFrame)?;
@@ -1338,8 +1373,16 @@ pub fn respond(graph: &Graph, frame: &Frame, intent: Intent, target: &str) -> Re
             let node = frame.node(target).ok_or(FrameError::TargetNotInFrame)?;
             let edited = node.badges.iter().any(|badge| badge == "edited");
             Ok(Answer::Navigate {
-                object: if edited { node.id.clone() } else { node.shows.clone() },
-                uri_shape: if edited { UriShape::Head } else { UriShape::Obj },
+                object: if edited {
+                    node.id.clone()
+                } else {
+                    node.shows.clone()
+                },
+                uri_shape: if edited {
+                    UriShape::Head
+                } else {
+                    UriShape::Obj
+                },
             })
         }
         Intent::InspectLink => {

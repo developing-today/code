@@ -11,10 +11,13 @@ use id_core::graph::link_display::{
 };
 use serde_json::{Value, json};
 
-const FIXTURES: &str = "../../../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures";
+const FIXTURES: &str =
+    "../../../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures";
 
 fn fixture(name: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FIXTURES).join(name);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(FIXTURES)
+        .join(name);
     std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
 }
 
@@ -34,17 +37,27 @@ fn cases() -> Vec<(&'static str, &'static str, QueryIn)> {
         ("notes-replies-first", "ana", query(notes())),
         ("notes-owner-sees-private", "bo", query(notes())),
         ("notes-budget-cut", "ana", query(budget)),
-        ("notes-edited-and-linked-link", "anon", query(json!({"focus": "n-sleep", "radius": 2}))),
+        (
+            "notes-edited-and-linked-link",
+            "anon",
+            query(json!({"focus": "n-sleep", "radius": 2})),
+        ),
         (
             "notes-time-window",
             "ana",
             query(json!({"focus": "n-spaced", "since": "2026-11-04T00:00:00Z"})),
         ),
-        ("programme-epic", "anon", query(json!({"focus": "e-13880", "radius": 1}))),
+        (
+            "programme-epic",
+            "anon",
+            query(json!({"focus": "e-13880", "radius": 1})),
+        ),
         (
             "programme-within-epic",
             "anon",
-            query(json!({"focus": "d-5", "verbs": ["mention", "embed", "reply"], "within": "e-13880"})),
+            query(
+                json!({"focus": "d-5", "verbs": ["mention", "embed", "reply"], "within": "e-13880"}),
+            ),
         ),
         (
             "programme-author-filter",
@@ -67,7 +80,17 @@ fn summary(frame: &Frame) -> Value {
     let nodes: Vec<Value> = frame
         .nodes
         .iter()
-        .map(|n| json!([n.id, n.shows, n.ring, n.angle, n.role.name(), n.badges, n.more]))
+        .map(|n| {
+            json!([
+                n.id,
+                n.shows,
+                n.ring,
+                n.angle,
+                n.role.name(),
+                n.badges,
+                n.more
+            ])
+        })
         .collect();
     let edges: Vec<&str> = frame.edges.iter().map(|e| e.id.as_str()).collect();
     json!({
@@ -86,11 +109,24 @@ fn frames_match_expected_json() {
     let graph = graph();
     let expected = json_fixture("expected.json");
     let cases = cases();
-    assert_eq!(expected.as_object().unwrap().len(), cases.len(), "case count");
+    assert_eq!(
+        expected.as_object().unwrap().len(),
+        cases.len(),
+        "case count"
+    );
     for (name, viewer, query) in &cases {
-        let frame = build_frame(&graph, viewer, query).unwrap_or_else(|err| panic!("{name}: {err}"));
-        assert_eq!(summary(&frame), expected[*name], "{name} differs from expected.json");
-        assert_eq!(invariants(&graph, &frame), Vec::<String>::new(), "{name} invariants");
+        let frame =
+            build_frame(&graph, viewer, query).unwrap_or_else(|err| panic!("{name}: {err}"));
+        assert_eq!(
+            summary(&frame),
+            expected[*name],
+            "{name} differs from expected.json"
+        );
+        assert_eq!(
+            invariants(&graph, &frame),
+            Vec::<String>::new(),
+            "{name} invariants"
+        );
     }
 }
 
@@ -105,7 +141,10 @@ fn floor_lines_match_golden() {
             assert_eq!(floor_lines(&frame), want, "{name} floor");
         }
         let out = no_tty_output(&frame);
-        assert!(!out.contains('\u{1b}'), "{name}: escape byte in no-TTY output");
+        assert!(
+            !out.contains('\u{1b}'),
+            "{name}: escape byte in no-TTY output"
+        );
     }
 }
 
@@ -138,7 +177,11 @@ fn interaction_contract_holds() {
             }
             other => panic!("focus on {} answered {other:?}", node.id),
         }
-        assert!(!respond(&graph, &frame, Intent::Open, &node.id).unwrap().frame_changes());
+        assert!(
+            !respond(&graph, &frame, Intent::Open, &node.id)
+                .unwrap()
+                .frame_changes()
+        );
         match respond(&graph, &frame, Intent::Identify, &node.id).unwrap() {
             Answer::Identify { show, .. } => assert!(show.claim_untrusted),
             other => panic!("identify on {} answered {other:?}", node.id),
@@ -155,7 +198,10 @@ fn interaction_contract_holds() {
     assert_eq!(edited.node("n-forget").unwrap().shows, "n-forget-v2");
     assert_eq!(
         respond(&graph, &edited, Intent::Open, "n-forget").unwrap(),
-        Answer::Navigate { object: "n-forget".to_owned(), uri_shape: UriShape::Head }
+        Answer::Navigate {
+            object: "n-forget".to_owned(),
+            uri_shape: UriShape::Head
+        }
     );
     assert_eq!(Intent::parse("inspect-link"), Some(Intent::InspectLink));
     assert_eq!(Intent::parse("delete"), None);
@@ -169,10 +215,22 @@ fn bad_queries_are_refused_with_their_codes() {
         assert_eq!(err.code(), "focus_unavailable", "{focus}");
     }
     for (q, code) in [
-        (json!({"focus": "n-spaced", "radius": 5}), "radius_out_of_range"),
-        (json!({"focus": "n-spaced", "budget": 0}), "budget_out_of_range"),
-        (json!({"focus": "n-spaced", "verbs": ["supersede"]}), "verb_not_drawable"),
-        (json!({"focus": "x-elsewhere", "within": "e-13880"}), "focus_outside_within"),
+        (
+            json!({"focus": "n-spaced", "radius": 5}),
+            "radius_out_of_range",
+        ),
+        (
+            json!({"focus": "n-spaced", "budget": 0}),
+            "budget_out_of_range",
+        ),
+        (
+            json!({"focus": "n-spaced", "verbs": ["supersede"]}),
+            "verb_not_drawable",
+        ),
+        (
+            json!({"focus": "x-elsewhere", "within": "e-13880"}),
+            "focus_outside_within",
+        ),
     ] {
         let err = build_frame(&graph, "anon", &query(q.clone())).unwrap_err();
         assert_eq!(err.code(), code, "{q}");
@@ -202,5 +260,9 @@ fn hostile_labels_are_sanitised_on_the_floor() {
         assert!(!out.contains(bad), "{bad:?} reached the floor");
     }
     assert!(out.contains("evil\u{fffd}]52;c;aGk="), "{out}");
-    assert!(tree_lines(&frame).iter().any(|line| line.contains('\u{1b}')));
+    assert!(
+        tree_lines(&frame)
+            .iter()
+            .any(|line| line.contains('\u{1b}'))
+    );
 }
