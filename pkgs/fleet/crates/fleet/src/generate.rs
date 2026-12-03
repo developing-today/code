@@ -30,14 +30,16 @@
 //! narrow seams so tests can inject deterministic or failing fixtures;
 //! no production path constructs one of those fixtures.
 //!
-//! Out of scope here (later slices): password, passphrase and token
-//! algorithms, encodings, key pairs and formats, CLI or MCP
-//! registration, persistence and provider writes. The existing
+//! The first API-only ASCII password sampler is included here; later
+//! slices add passphrases, Unicode and token algorithms, encodings,
+//! key pairs and formats, CLI or MCP registration, persistence and
+//! provider writes. The existing
 //! `fleet secrets get/list` resolver is untouched, and the module is
 //! linked only into builds with the `generate` feature (full).
 
 use std::fmt;
 
+use num_bigint::BigUint;
 use zeroize::Zeroizing;
 
 /// The contract version this module implements. A request naming any
@@ -50,6 +52,9 @@ pub const MAX_RANDOM_BYTES: usize = 4096;
 
 /// Length of an [`ArtifactId`], in bytes.
 pub const ARTIFACT_ID_LEN: usize = 16;
+
+/// The largest password length accepted by the first ASCII policy.
+pub const MAX_PASSWORD_LENGTH: usize = 256;
 
 /// A stable opaque identity for one generated object.
 ///
@@ -111,9 +116,7 @@ impl Classification {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Algorithm {
-    /// `len` uniformly random bytes from the entropy source. The one
-    /// primitive this slice ships, so the contract can be exercised
-    /// end to end without choosing any password or key algorithm.
+    /// `len` uniformly random bytes from the entropy source.
     RandomBytes { len: usize },
     /// An ASCII password sampled from a validated policy.
     AsciiPassword { len: usize },
@@ -141,7 +144,6 @@ impl Algorithm {
         match (self, format) {
             (Algorithm::RandomBytes { .. }, Format::Raw) => true,
             (Algorithm::AsciiPassword { .. }, Format::Ascii) => true,
-            _ => false,
         }
     }
 }
@@ -212,9 +214,13 @@ impl GenerateRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CharacterClass {
+    /// ASCII uppercase letters `A` through `Z`.
     Uppercase,
+    /// ASCII lowercase letters `a` through `z`.
     Lowercase,
+    /// ASCII digits `0` through `9`.
     Digit,
+    /// ASCII punctuation characters.
     Symbol,
 }
 
@@ -241,13 +247,19 @@ impl CharacterClass {
 /// Constraints for an API-only ASCII password request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PasswordPolicy {
+    /// Requested output length, in ASCII bytes.
     pub length: usize,
+    /// A set of distinct visible non-space ASCII characters.
     pub alphabet: Vec<u8>,
+    /// Character classes that each output must contain at least once.
     pub required_classes: Vec<CharacterClass>,
+    /// Printable ASCII characters removed from the alphabet.
     pub excluded: Vec<u8>,
 }
 
 impl Default for PasswordPolicy {
+    /// The conservative default: 32 characters from visible non-space
+    /// ASCII, with no required class or exclusions.
     fn default() -> Self {
         PasswordPolicy {
             length: 32,
@@ -256,6 +268,212 @@ impl Default for PasswordPolicy {
             excluded: Vec::new(),
         }
     }
+}
+
+struct PreparedPasswordPolicy {
+    length: usize,
+    alphabet: Vec<u8>,
+    character_classes: Vec<u8>,
+    required_mask: u8,
+    /// `completions[remaining][missing]` is the exact number of valid
+    /// suffixes of that length that satisfy the still-missing classes.
+    completions: Vec<Vec<BigUint>>,
+}
+
+impl PreparedPasswordPolicy {
+    fn new(policy: &PasswordPolicy) -> Result<Self, GenerateError> {
+        if policy.length == 0 || policy.length > MAX_PASSWORD_LENGTH {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "password length is outside the supported range",
+            ));
+        }
+
+        let mut seen = [false; 128];
+        for byte in &policy.alphabet {
+            if !(b'!'..=b'~').contains(byte) {
+                return Err(GenerateError::InvalidRequest(
+                    "password alphabet must contain visible non-space ASCII only",
+                ));
+            }
+            if seen[*byte as usize] {
+                return Err(GenerateError::InvalidRequest(
+                    "password alphabet contains duplicate characters",
+                ));
+            }
+            seen[*byte as usize] = true;
+        }
+        if policy.alphabet.is_empty() {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "password alphabet is empty",
+            ));
+        }
+
+        let mut excluded = [false; 128];
+        for byte in &policy.excluded {
+            if !(b' '..=b'~').contains(byte) {
+                return Err(GenerateError::InvalidRequest(
+                    "excluded characters must be printable ASCII",
+                ));
+            }
+            excluded[*byte as usize] = true;
+        }
+        let alphabet: Vec<u8> = policy
+            .alphabet
+            .iter()
+            .copied()
+            .filter(|byte| !excluded[*byte as usize])
+            .collect();
+        if alphabet.is_empty() {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "exclusions remove every password character",
+            ));
+        }
+
+        let mut required_mask = 0;
+        for class in &policy.required_classes {
+            required_mask |= class.bit();
+        }
+        let character_classes: Vec<u8> = alphabet
+            .iter()
+            .map(|byte| {
+                let mut mask = 0;
+                for class in [
+                    CharacterClass::Uppercase,
+                    CharacterClass::Lowercase,
+                    CharacterClass::Digit,
+                    CharacterClass::Symbol,
+                ] {
+                    if class.contains(*byte) {
+                        mask |= class.bit();
+                    }
+                }
+                mask
+            })
+            .collect();
+
+        let present_mask = character_classes
+            .iter()
+            .fold(0, |mask, classes| mask | *classes);
+        if required_mask & !present_mask != 0 {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "required class is absent from the password alphabet",
+            ));
+        }
+
+        let mut completions = vec![vec![BigUint::from(0u8); 16]; policy.length + 1];
+        completions[0][0] = BigUint::from(1u8);
+        for remaining in 1..=policy.length {
+            for missing in 0u8..16 {
+                let total =
+                    character_classes
+                        .iter()
+                        .fold(BigUint::from(0u8), |mut total, classes| {
+                            let next_missing = missing & !*classes;
+                            total += &completions[remaining - 1][next_missing as usize];
+                            total
+                        });
+                completions[remaining][missing as usize] = total;
+            }
+        }
+
+        if completions[policy.length][required_mask as usize] == BigUint::from(0u8) {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "password constraints have no valid output",
+            ));
+        }
+
+        Ok(PreparedPasswordPolicy {
+            length: policy.length,
+            alphabet,
+            character_classes,
+            required_mask,
+            completions,
+        })
+    }
+
+    fn unrank(&self, mut rank: BigUint) -> Result<Zeroizing<Vec<u8>>, GenerateError> {
+        let total = &self.completions[self.length][self.required_mask as usize];
+        if &rank >= total {
+            return Err(GenerateError::InvalidRequest(
+                "password sample rank is outside the valid output space",
+            ));
+        }
+
+        let mut result = Zeroizing::new(Vec::with_capacity(self.length));
+        let mut missing = self.required_mask;
+        for position in 0..self.length {
+            let remaining = self.length - position - 1;
+            let mut selected = None;
+            for (byte, classes) in self.alphabet.iter().zip(&self.character_classes) {
+                let next_missing = missing & !*classes;
+                let count = &self.completions[remaining][next_missing as usize];
+                if &rank < count {
+                    selected = Some((*byte, next_missing));
+                    break;
+                }
+                rank -= count;
+            }
+            let Some((byte, next_missing)) = selected else {
+                return Err(GenerateError::IntegrityFailure(
+                    "password sample rank did not map to a valid output",
+                ));
+            };
+            result.push(byte);
+            missing = next_missing;
+        }
+        if missing != 0 {
+            return Err(GenerateError::IntegrityFailure(
+                "password output does not satisfy its required classes",
+            ));
+        }
+        Ok(result)
+    }
+}
+
+fn uniform_below(
+    upper: &BigUint,
+    entropy: &mut dyn EntropySource,
+) -> Result<BigUint, GenerateError> {
+    if upper == &BigUint::from(0u8) {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "password constraints have no valid output",
+        ));
+    }
+    if upper == &BigUint::from(1u8) {
+        return Ok(BigUint::from(0u8));
+    }
+
+    let bits = upper.bits();
+    let byte_len = ((bits + 7) / 8) as usize;
+    let excess_bits = (byte_len * 8) as u64 - bits;
+    loop {
+        let mut bytes = vec![0u8; byte_len];
+        entropy
+            .fill(&mut bytes)
+            .map_err(|_| GenerateError::EntropyUnavailable)?;
+        if excess_bits != 0 {
+            let mask = (1u8 << (8 - excess_bits)) - 1;
+            if let Some(last) = bytes.last_mut() {
+                *last &= mask;
+            }
+        }
+        let candidate = BigUint::from_bytes_le(&bytes);
+        if &candidate < upper {
+            return Ok(candidate);
+        }
+    }
+}
+
+fn sample_password(
+    policy: &PasswordPolicy,
+    entropy: &mut dyn EntropySource,
+) -> Result<Zeroizing<Vec<u8>>, GenerateError> {
+    // All policy validation and completion counting happens before the
+    // first entropy draw, so an impossible request consumes none.
+    let prepared = PreparedPasswordPolicy::new(policy)?;
+    let total = &prepared.completions[prepared.length][prepared.required_mask as usize];
+    let rank = uniform_below(total, entropy)?;
+    prepared.unrank(rank)
 }
 
 /// Why generation or materialization refused. Every variant carries a
@@ -504,6 +722,11 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
                     "ASCII password request fields do not match its policy",
                 ));
             }
+            if len == 0 || len > MAX_PASSWORD_LENGTH {
+                return Err(GenerateError::PolicyUnsatisfiable(
+                    "password length is outside the supported range",
+                ));
+            }
         }
     }
     if let Some(signer) = signer {
@@ -541,9 +764,13 @@ pub fn generate(
             bytes
         }
         Algorithm::AsciiPassword { .. } => {
-            return Err(GenerateError::PolicyUnsatisfiable(
-                "ASCII password sampler not implemented",
-            ));
+            let policy = request
+                .password_policy
+                .as_ref()
+                .ok_or(GenerateError::InvalidRequest(
+                    "ASCII password request has no policy",
+                ))?;
+            sample_password(policy, entropy)?
         }
     };
     let len = bytes.len();
@@ -635,6 +862,18 @@ mod tests {
                 *b = self.next;
                 self.next = self.next.wrapping_add(1);
             }
+            Ok(())
+        }
+    }
+
+    struct ZeroEntropy {
+        draws: usize,
+    }
+
+    impl EntropySource for ZeroEntropy {
+        fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError> {
+            self.draws += 1;
+            buf.fill(0);
             Ok(())
         }
     }
@@ -945,13 +1184,171 @@ mod tests {
     /// generated character sequence, not post-generation decoration.
     #[test]
     fn constrained_ascii_password_satisfies_required_classes() {
-        let mut policy = PasswordPolicy::default();
-        policy.length = 8;
-        policy.required_classes = vec![CharacterClass::Uppercase, CharacterClass::Digit];
+        let policy = PasswordPolicy {
+            length: 8,
+            alphabet: b"Aa0!bB".to_vec(),
+            required_classes: vec![CharacterClass::Uppercase, CharacterClass::Digit],
+            excluded: b"!b".to_vec(),
+        };
         let mut e = CountingEntropy::new(0);
         let a = generate(&GenerateRequest::ascii_password(policy), &mut e, None).unwrap();
         let password = a.secret().unwrap().expose();
         assert!(password.iter().any(u8::is_ascii_uppercase));
         assert!(password.iter().any(u8::is_ascii_digit));
+        assert!(password.iter().all(|byte| b"Aa0!bB".contains(byte)));
+        assert!(password.iter().all(|byte| !b"!b".contains(byte)));
+    }
+
+    /// Oracle: enumerate the complete reduced policy space, then show
+    /// every integer rank maps to one distinct valid output.
+    #[test]
+    fn reduced_password_space_unranks_every_valid_output_once() {
+        use std::collections::BTreeSet;
+
+        let policy = PasswordPolicy {
+            length: 2,
+            alphabet: vec![b'A', b'0', b'a', b'!'],
+            required_classes: vec![CharacterClass::Uppercase, CharacterClass::Digit],
+            excluded: vec![b'!'],
+        };
+        let prepared = PreparedPasswordPolicy::new(&policy).unwrap();
+        let count = prepared.completions[2][prepared.required_mask as usize]
+            .to_string()
+            .parse::<usize>()
+            .unwrap();
+        let unranked: BTreeSet<Vec<u8>> = (0..count)
+            .map(|rank| prepared.unrank(BigUint::from(rank)).unwrap().to_vec())
+            .collect();
+
+        let mut expected = BTreeSet::new();
+        for first in &policy.alphabet {
+            for second in &policy.alphabet {
+                let output = vec![*first, *second];
+                if policy.excluded.contains(first) || policy.excluded.contains(second) {
+                    continue;
+                }
+                if policy
+                    .required_classes
+                    .iter()
+                    .all(|class| output.iter().any(|byte| class.contains(*byte)))
+                {
+                    expected.insert(output);
+                }
+            }
+        }
+        assert_eq!(count, expected.len(), "DP count matches enumeration oracle");
+        assert_eq!(unranked, expected, "each valid output has exactly one rank");
+    }
+
+    /// Oracle: every malformed or impossible password policy is rejected
+    /// before the injected entropy source is called.
+    #[test]
+    fn invalid_password_policies_draw_no_entropy() {
+        let impossible = PasswordPolicy {
+            length: 4,
+            alphabet: b"abc".to_vec(),
+            required_classes: vec![CharacterClass::Digit],
+            excluded: Vec::new(),
+        };
+        let empty_after_exclusion = PasswordPolicy {
+            length: 4,
+            alphabet: b"ab".to_vec(),
+            required_classes: Vec::new(),
+            excluded: b"ab".to_vec(),
+        };
+        let empty_alphabet = PasswordPolicy {
+            length: 4,
+            alphabet: Vec::new(),
+            required_classes: Vec::new(),
+            excluded: Vec::new(),
+        };
+        for policy in [impossible, empty_after_exclusion, empty_alphabet] {
+            let mut entropy = CountingEntropy::new(0);
+            let result = generate(&GenerateRequest::ascii_password(policy), &mut entropy, None);
+            assert!(result.is_err());
+            assert_eq!(entropy.draws, 0, "refused policy drew entropy");
+        }
+
+        let duplicate_alphabet = PasswordPolicy {
+            length: 4,
+            alphabet: b"aba".to_vec(),
+            required_classes: Vec::new(),
+            excluded: Vec::new(),
+        };
+        let mut entropy = CountingEntropy::new(0);
+        assert!(generate(
+            &GenerateRequest::ascii_password(duplicate_alphabet),
+            &mut entropy,
+            None
+        )
+        .is_err());
+        assert_eq!(entropy.draws, 0, "duplicate alphabet drew entropy");
+
+        let public_request = GenerateRequest {
+            classification: Classification::Public,
+            ..GenerateRequest::ascii_password(PasswordPolicy::default())
+        };
+        let mut entropy = CountingEntropy::new(0);
+        assert!(generate(&public_request, &mut entropy, None).is_err());
+        assert_eq!(entropy.draws, 0, "public password request drew entropy");
+    }
+
+    /// Oracle: the generated API preserves the GEN-01 secret-material
+    /// redaction and receipt contract for the new password algorithm.
+    #[test]
+    fn ascii_password_is_secret_and_redacted() {
+        let mut entropy = ZeroEntropy { draws: 0 };
+        let artifact = generate(
+            &GenerateRequest::ascii_password(PasswordPolicy::default()),
+            &mut entropy,
+            None,
+        )
+        .unwrap();
+        let password = artifact.secret().unwrap().expose().to_vec();
+        let debug = format!("{artifact:?}");
+        let receipt = artifact.receipt().to_string();
+        assert_eq!(artifact.classification(), Classification::Secret);
+        assert_no_material(&debug, &password);
+        assert_no_material(&receipt, &password);
+        assert_eq!(entropy.draws, 2, "one rank draw and one artifact ID draw");
+    }
+
+    #[test]
+    fn password_entropy_failure_returns_no_artifact() {
+        let mut entropy = FailingEntropy { draws: 0 };
+        let result = generate(
+            &GenerateRequest::ascii_password(PasswordPolicy::default()),
+            &mut entropy,
+            None,
+        );
+        assert!(matches!(result, Err(GenerateError::EntropyUnavailable)));
+        assert_eq!(entropy.draws, 1);
+    }
+
+    /// PBT oracle: for all supported lengths and class masks, generated
+    /// bytes remain in the alphabet, satisfy requested classes, and have
+    /// the requested length.
+    proptest::proptest! {
+        #[test]
+        fn password_outputs_obey_generated_policy(length in 4usize..64, mask in 0u8..16) {
+            let mut policy = PasswordPolicy::default();
+            policy.length = length;
+            policy.required_classes = [
+                CharacterClass::Uppercase,
+                CharacterClass::Lowercase,
+                CharacterClass::Digit,
+                CharacterClass::Symbol,
+            ].into_iter().enumerate()
+                .filter_map(|(bit, class)| ((mask & (1 << bit)) != 0).then_some(class))
+                .collect();
+            let mut entropy = ZeroEntropy { draws: 0 };
+            let artifact = generate(&GenerateRequest::ascii_password(policy.clone()), &mut entropy, None).unwrap();
+            let password = artifact.secret().unwrap().expose();
+            prop_assert_eq!(password.len(), length);
+            prop_assert!(password.iter().all(|byte| policy.alphabet.contains(byte)));
+            for class in &policy.required_classes {
+                prop_assert!(password.iter().any(|byte| class.contains(*byte)));
+            }
+        }
     }
 }

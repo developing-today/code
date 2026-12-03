@@ -1268,6 +1268,7 @@ dependencies = [
  "getrandom 0.4.3",
  "iroh",
  "libc",
+ "num-bigint",
  "postcard",
  "proptest",
  "rusqlite",
