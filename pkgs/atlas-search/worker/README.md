@@ -191,6 +191,21 @@ is the reviewed step that moves a class to `live-cold`; it answers 409
 `not_earned` until the class's two latest scheduled reports agree, and 404
 for an unknown class.
 
+Query archive (#9099 §4, slice G3; `src/query_archive.ts`,
+`migrations/0006_query_archive_class.sql`): migration 0006 adds the
+`query-archive` class to the envelope tables — family `search_history`,
+no time window (answers are kept, with compaction), starting in
+`dry-run` like every class. Every answered search (session or not) is
+archived best-effort when the class is enabled, a `RETAINED` binding
+exists and an `ARCHIVE_SINK` cold-tier store is provisioned: one
+`atlas-query-archive/v1` line in the day's
+`atlas-query-archive-YYYY-MM-DD.jsonl.zst` file, plus one index row
+whose payload holds only `query_id`, the text/parameters/served-set
+hashes, `ts` and the `versions` digest, and whose `inputs_ref` points
+at the archived answer. Query text appears in an archived answer only
+when the class allows it. `readArchivedAnswer` round-trips an answer
+from its index row and verifies the hashes agree.
+
 ## Secrets (names only; set with `wrangler secret put`)
 
 `GATE_TOKEN`, `SERVICE_TOKEN` (the service's `cf-worker` client

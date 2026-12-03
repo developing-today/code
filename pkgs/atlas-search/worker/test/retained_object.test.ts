@@ -90,7 +90,11 @@ describe("retention classes", () => {
       const base = DEFAULT_CLASSES[name];
       expect(code(() => checkClass(base))).toBeUndefined();
       for (const more of [0, 1, 1000]) {
-        expect(code(() => checkClass({ ...base, windowMs: base.windowMs + more }))).toBeUndefined();
+        // query-archive's default is no window (#9099 §4.2): a finite
+        // window narrows it, so only the +0 leg is at the default.
+        if (name !== "query-archive" || more === 0) {
+          expect(code(() => checkClass({ ...base, windowMs: base.windowMs + more }))).toBeUndefined();
+        }
         expect(code(() => checkClass({ ...base, keepNewest: base.keepNewest + more }))).toBeUndefined();
       }
     }
@@ -155,7 +159,8 @@ describe("envelope", () => {
     for (const family of FAMILIES) {
       for (const name of CLASS_NAMES) {
         const outcome = code(() => checkDraft({ ...draft("o", family), class: name }));
-        const fits = name === "snapshot-audit" || name === HOME[family];
+        const fits =
+          name === "snapshot-audit" || name === HOME[family] || (family === "search_history" && name === "query-archive");
         expect(outcome, `${family} in ${name}`).toBe(fits ? undefined : "family_class_mismatch");
       }
     }
