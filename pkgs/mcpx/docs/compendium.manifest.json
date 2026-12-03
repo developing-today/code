@@ -1107,7 +1107,7 @@
       "chapter": null,
       "role": "not-compendium",
       "lines": 3,
-      "note": "docs-history change fragment for the DOC-01 README front-door form correction; consumed by the docs-history tooling, not a compendium page"
+      "note": "docs-history change fragment for #18198 (README front-door forms in docs-check Check 8); consumed by the docs-history tooling, not a compendium page"
     },
     {
       "path": "docs/index.md",
