@@ -23,3 +23,5 @@ jq -e '. == {"buildContext":{"isPreview":false}}' .cloudflare/output/v1/config.j
 jq -e '.name == "pkarr"' .cloudflare/output/v1/workers/default/worker.config.json > /dev/null; echo GATE2_RC=$?
 echo "--- v1 config.json ---"; cat .cloudflare/output/v1/config.json
 echo "--- v1 worker.config.json (head) ---"; head -c 400 .cloudflare/output/v1/workers/default/worker.config.json; echo
+echo "=== corrected gate1 (buildContext field) ==="
+jq -e '.buildContext == {"isPreview":false}' .cloudflare/output/v1/config.json > /dev/null; echo GATE1B_RC=$?
