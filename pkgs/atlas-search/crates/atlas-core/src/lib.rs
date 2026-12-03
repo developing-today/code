@@ -48,6 +48,7 @@ pub mod c8_provenance;
 pub mod c8_unpushed;
 pub mod catalog;
 pub mod chatgpt;
+pub mod ci_history;
 pub mod classification;
 pub mod classify;
 pub mod claude_code;
