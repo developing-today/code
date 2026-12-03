@@ -66,23 +66,23 @@ What ID should avoid is equally consistent: query languages whose power is unbou
 
 ## Ideas for the inventory
 
-Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0492 to IDEA-0499.
+Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0508 to IDEA-0515.
 
 | ID        | Idea                                                                                                                              |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| IDEA-0492 | Make capability-filtered reads the only read path: every graph query executes under a declared scope, filtered at the index layer (the Zanzibar lesson); an unscoped read is a type error. |
-| IDEA-0493 | Live queries as journaled subscriptions: a subscription is a declared query + capability scope + journal cursor, delivering incremental diffs and resuming after disconnect; it is the foundation Track F's IDEA-0486 stands on. |
-| IDEA-0494 | The petname rule for graph references: no query, subscription or grant resolves a bare global name; names resolve in the querier's petname book and the resolution is journaled with the query. |
-| IDEA-0495 | Meadowcap as the reference model for namespace grants: area-scoped, delegatable, expiring namespace capabilities in `id-caps`, checked against published test vectors. |
-| IDEA-0496 | An OCapN/Goblins interop spike: a Goblins peer as an ID guest through an explicit bridge that maps foreign references to declared, scan-visible capability uses. |
-| IDEA-0497 | Three honest query tiers — triple pattern, scoped traversal, text+vector — each declaring its capability cost to the used-capability scan, so a query's reach is part of an app's certified surface. |
-| IDEA-0498 | Differential projection maintenance: the VFS projector maintains views incrementally over the journal (the Materialize lesson), and subscriptions ride the same diff machinery instead of a second engine. |
-| IDEA-0499 | Query budgets as capability uses: every graph query carries a declared budget (rows scanned, fan-out, time) enforced by the host and journaled, so a runaway query is a visible capability event, not a hang. |
+| IDEA-0508 | Make capability-filtered reads the only read path: every graph query executes under a declared scope, filtered at the index layer (the Zanzibar lesson); an unscoped read is a type error. |
+| IDEA-0509 | Live queries as journaled subscriptions: a subscription is a declared query + capability scope + journal cursor, delivering incremental diffs and resuming after disconnect; it is the foundation Track F's IDEA-0486 stands on. |
+| IDEA-0510 | The petname rule for graph references: no query, subscription or grant resolves a bare global name; names resolve in the querier's petname book and the resolution is journaled with the query. |
+| IDEA-0511 | Meadowcap as the reference model for namespace grants: area-scoped, delegatable, expiring namespace capabilities in `id-caps`, checked against published test vectors. |
+| IDEA-0512 | An OCapN/Goblins interop spike: a Goblins peer as an ID guest through an explicit bridge that maps foreign references to declared, scan-visible capability uses. |
+| IDEA-0513 | Three honest query tiers — triple pattern, scoped traversal, text+vector — each declaring its capability cost to the used-capability scan, so a query's reach is part of an app's certified surface. |
+| IDEA-0514 | Differential projection maintenance: the VFS projector maintains views incrementally over the journal (the Materialize lesson), and subscriptions ride the same diff machinery instead of a second engine. |
+| IDEA-0515 | Query budgets as capability uses: every graph query carries a declared budget (rows scanned, fan-out, time) enforced by the host and journaled, so a runaway query is a visible capability event, not a hang. |
 
 ## Candidate issues
 
 Checked against open issues on 2026-12-03 (the #18437 programme's own tracker and the id graph/store titles; no open issue covers journaled subscriptions, Meadowcap-style namespace grants, or the petname rule as stated). Recorded here for Phase 2 filing, per the track protocol; this lane files none directly so Phase 2 can dedupe against the other tracks' candidates.
 
-1. **Journaled live-query subscriptions** (IDEA-0493): subscription objects in `id-store` — declared query, scope, journal cursor, diff delivery, resume — with the disconnected-replica acceptance cases from `research-graph.md` as fixtures.
-2. **Namespace grants checked against Meadowcap** (IDEA-0495): an `id-caps` encoding of area-scoped namespace delegation with expiry, plus a conformance test set derived from the Willow specification.
-3. **The petname rule, stated and enforced in the query path** (IDEA-0494): queries resolve names only through the querier's petname book; the resolution is recorded in the journal entry the query produces.
+1. **Journaled live-query subscriptions** (IDEA-0509): subscription objects in `id-store` — declared query, scope, journal cursor, diff delivery, resume — with the disconnected-replica acceptance cases from `research-graph.md` as fixtures.
+2. **Namespace grants checked against Meadowcap** (IDEA-0511): an `id-caps` encoding of area-scoped namespace delegation with expiry, plus a conformance test set derived from the Willow specification.
+3. **The petname rule, stated and enforced in the query path** (IDEA-0510): queries resolve names only through the querier's petname book; the resolution is recorded in the journal entry the query produces.
