@@ -16,7 +16,7 @@ adds its section (or extends it) without rewording settled sections.
 | 3. Muse conversations + data                                                                 | item 3                                                                   | S3 (this slice, task 22931) | LANDED here                  |
 | 4. OpenCode sessions + data (incl. thinking-traces decision)                                 | item 4                                                                   | S4 (lane 7)                 | LANDED here                  |
 | 5. ID objects                                                                                | item 5                                                                   | S5 (lane 7)                 | LANDED here                  |
-| 6. Inventory-pass extras (notes/zettel, Reports Space, ask-ledger, quota/burn, laptop state) | item 6                                                                   | S6                          | PLACEHOLDER — not this slice |
+| 6. Inventory-pass extras (notes/zettel, Reports Space, ask-ledger, quota/burn, laptop state) | item 6                                                                   | S6 (lane 7)                 | LANDED here                  |
 | 7. Continuous-update design + connector filings index                                        | acceptance items 2–3                                                     | S7                          | PLACEHOLDER — not this slice |
 
 Corpus anchor (last verified census, NOT a live count): **18,325 sessions /
@@ -613,12 +613,40 @@ is not this connector.
 
 ### Group 6 — Inventory-pass extras (S6)
 
-Owner: S6. Scope per #9097 item 6: notes/zettel, Fleet Reports Space records,
-ask-ledger logs, quota/burn records, laptop state stores; related open
-connectors #8622 (memory-lancedb), #8626 (memory/notes/docs/research), #9576
-(reports & pages). "Anything missed gets its own connector issue" — S6 lists
-the disposition of each candidate from research §2.7 (Gmail paused 2026-11-22,
-Drive, Slack allowlist, CI runs, non-Atlas Turso DBs).
+Verified 2026-12-03 against `origin/main` in developing-today/code and
+the live issue states (S6 slice, lane 7). No slice edits outside this
+section. #9097 item 6 asks for a hunt for sources the first five groups
+missed. Each candidate gets one disposition: **covered** (a connector
+exists or another group owns it), **connector needed** (S7 files the
+issue), **decision needed** (Drew decides before any connector), or
+**not a source**.
+
+| Candidate                                               | Disposition      | Where it stands                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Notes / zettel vaults                                   | covered          | Zettelkasten connector `atlas-core/src/notes.rs`, PR #14594 (merged, #8626). Manual runs; the §3b sweep shape (file mtime as `updated_at`) applies unchanged.                                                                                                                                                          |
+| Research reports in the repo                            | covered          | `atlas-core/src/reports.rs`, PR #14872 (merged, #8626). Repo docs: `repo_docs.rs`, PR #14652 (merged).                                                                                                                                                                                                                 |
+| Fleet Reports Space records and PM-stack report pages   | connector needed | The reporting design names the Space's 17 streams (`recordReport` plus a fallback JSONL), and `pkgs/reports-index/` is a derived index over the report records, not a store. The ingest itself is C8, #9576 (OPEN, `status/blocked`). S7 links #9576 as this source's connector issue rather than filing a second one. |
+| Ask-ledger                                              | not a source     | `atlas-ask-ledger` is a Turso database of ask exports, queries and usage counters, with 20 rows at the 2026-11-23 migration audit. It records Atlas's own use, so ingesting it would feed Atlas its own queries. Workstream G (#9099) already owns query history as data.                                              |
+| Quota and burn records                                  | covered by §1b   | They live in the `fleet-platform` PM store (quota family, PM-stack data-stores chapter), which §1b inventories. They belong to the #6019 statistics class: stage period rollups, never raw counter rows.                                                                                                               |
+| Laptop state stores (lane and plan JSON files, ledgers) | not a source     | Small operational state files beside the agents' stores. Live state is read live, never from a corpus (#9101, item 1), and their decisions already reach Atlas through the sessions and issues that made them.                                                                                                         |
+| Gmail                                                   | decision needed  | No connector. The 2026-11-23 research records Drew's 2026-11-22 order pausing Gmail background reads. Any mail ingest needs that order lifted and a tier decision first.                                                                                                                                               |
+| Google Drive and Docs                                   | decision needed  | Not in #9097's list and no design on record. Drew's own documents are private by default, so whether they enter the corpus, and at which tier, is Drew's call before a connector.                                                                                                                                      |
+| Slack                                                   | connector needed | The #6019 chat-logs class already defines it: hourly sweep over the export delta, a channel allowlist approved per channel by a human, bot and heartbeat posts excluded. No connector issue exists.                                                                                                                    |
+| CI run history                                          | connector needed | Statistics class: per-day rollups by workflow, and failure summaries that link the run, which feed C8's error-driven boosts (#9576). Never raw logs.                                                                                                                                                                   |
+| Other Turso databases in the estate (50 on 2026-11-23)  | covered or none  | Queue and PM stores are §1; ID databases are §5; Atlas's own shards are the corpus itself. The PM-stack data-stores chapter names every other database and its role. This slice did not open those databases; a later pass that finds conversation or decision text in one gives it its own row.                       |
+
+**Also found: a Claude export adapter.** `atlas-core/src/claude_export.rs`
+(added 2026-11-29, #14162) stages a Claude data export's
+`conversations.json`. It postdates §3a's 2026-11-28 code check, which
+found no Claude-session reader. §3a's export-drop sweep can use this
+adapter, so the S7 connector issue for chats should cite it.
+
+- **Owner issue:** #9097. The three "connector needed" rows and the
+  OpenCode and ID connectors from §4 and §5 are S7's filings index.
+  The two "decision needed" rows go to Drew in #9091's open-questions
+  batch, not to a connector issue.
+
+---
 
 ### Group 7 — Continuous-update design + connector filings index (S7)
 
