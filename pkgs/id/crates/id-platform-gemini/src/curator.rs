@@ -1,5 +1,6 @@
-//! The gemini-viewer curator: filing what the viewer fetches as citable
-//! graph objects (#18845 slice 2, IDEA-0487 and IDEA-0489; source chapter
+//! The gemini-viewer curator: filing fetched pages as citable objects.
+//!
+//! This is #18845 slice 2 (IDEA-0487 and IDEA-0489; source chapter
 //! `pkgs/id/book/research/research-apps.md`, "Object- and link-creating
 //! apps (curators)").
 //!
@@ -208,7 +209,9 @@ fn clean(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
-/// Read a Gemtext page's title and links. Lines inside a preformatted
+/// Read a Gemtext page's title and links.
+///
+/// Lines inside a preformatted
 /// block (between ```` ``` ```` toggle lines) are content, not structure,
 /// so a `=>` or `#` there is neither a link nor a heading. Control
 /// characters are dropped from what is kept.
@@ -304,7 +307,7 @@ impl Filing {
     /// The quota-exhaustion event that stopped filing, if the quota is
     /// what stopped it.
     #[must_use]
-    pub fn quota_exhausted(&self) -> Option<&QuotaExhausted> {
+    pub const fn quota_exhausted(&self) -> Option<&QuotaExhausted> {
         match &self.stopped {
             Some(CreationDenial::QuotaExhausted(event)) => Some(event),
             _ => None,
