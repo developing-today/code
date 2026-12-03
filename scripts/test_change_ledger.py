@@ -90,8 +90,8 @@ class CorrelateTests(unittest.TestCase):
         self.assertEqual(report["unique_interval_count"], 1)
         candidate = report["unique_interval_candidates"][0]
         self.assertEqual(candidate["change"]["pr"], 13838)
-        self.assertEqual(candidate["before_line"], 3)
-        self.assertEqual(candidate["after_line"], 5)
+        self.assertEqual(candidate["before_line"], 2)
+        self.assertEqual(candidate["after_line"], 4)
         self.assertEqual(
             candidate["before_snapshot"]["markdown"],
             '{"workhorse": {"remaining_pct": 62}}',
