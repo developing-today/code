@@ -5,7 +5,8 @@
 # Command line (all options required):
 #   cf-worker-version-release.sh --worker NAME --commit SHA --health-url URL \
 #     --wrangler-bin PATH --curl-bin PATH --github-output PATH \
-#     [--secrets-file PATH] [--version-checker PATH] [--attempts N] [--delay-seconds N]
+#     [--secrets-file PATH] [--version-checker PATH] [--version-id UUID]
+#     [--attempts N] [--delay-seconds N]
 #
 # Defaults: --attempts 20, --delay-seconds 6. Unknown, duplicate,
 # missing, or malformed arguments exit 2 before any subprocess, network
@@ -19,7 +20,8 @@ usage() {
   cat >&2 <<'EOF'
 usage: cf-worker-version-release.sh --worker NAME --commit SHA --health-url URL \
   --wrangler-bin PATH --curl-bin PATH --github-output PATH \
-  [--secrets-file PATH] [--version-checker PATH] [--attempts N] [--delay-seconds N]
+  [--secrets-file PATH] [--version-checker PATH] [--version-id UUID] \
+  [--attempts N] [--delay-seconds N]
 EOF
 }
 
@@ -37,6 +39,7 @@ curl_bin=""
 github_output=""
 secrets_file=""
 version_checker=""
+version_id=""
 attempts="20"
 delay_seconds="6"
 seen_worker=false
@@ -47,6 +50,7 @@ seen_curl_bin=false
 seen_github_output=false
 seen_secrets_file=false
 seen_version_checker=false
+seen_version_id=false
 seen_attempts=false
 seen_delay=false
 
@@ -56,7 +60,7 @@ while (($#)); do
     usage_error "--opt=value is not supported: $option"
   fi
   case "$option" in
-  --worker | --commit | --health-url | --wrangler-bin | --curl-bin | --github-output | --secrets-file | --version-checker | --attempts | --delay-seconds)
+  --worker | --commit | --health-url | --wrangler-bin | --curl-bin | --github-output | --secrets-file | --version-checker | --version-id | --attempts | --delay-seconds)
     if (($# < 2)); then
       usage_error "missing value for $option"
     fi
@@ -102,6 +106,11 @@ while (($#)); do
       version_checker="$value"
       seen_version_checker=true
       ;;
+    --version-id)
+      [[ $seen_version_id == false ]] || usage_error "duplicate --version-id"
+      version_id="$value"
+      seen_version_id=true
+      ;;
     --attempts)
       [[ $seen_attempts == false ]] || usage_error "duplicate --attempts"
       attempts="$value"
@@ -142,6 +151,9 @@ if [[ $seen_version_checker == true ]]; then
 fi
 
 version_pattern='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
+if [[ $seen_version_id == true && ! $version_id =~ ^$version_pattern$ ]]; then
+  usage_error "--version-id must be a full Worker version UUID"
+fi
 # The serving version comes from the active deployment, not from
 # `deployments list`, whose first id is the oldest listed deployment and
 # may predate a Durable Object migration the Worker has since applied.
@@ -163,20 +175,24 @@ if [[ ! $previous =~ ^$version_pattern$ ]]; then
   exit 1
 fi
 
-upload_args=(versions upload
-  --tag "gha-${commit:0:12}"
-  --message "GHA deploy $commit"
-  --var "VERSION:$commit")
-if [[ $seen_secrets_file == true ]]; then
-  upload_args+=(--secrets-file "$secrets_file")
+if [[ $seen_version_id == true ]]; then
+  candidate="$version_id"
+else
+  upload_args=(versions upload
+    --tag "gha-${commit:0:12}"
+    --message "GHA deploy $commit"
+    --var "VERSION:$commit")
+  if [[ $seen_secrets_file == true ]]; then
+    upload_args+=(--secrets-file "$secrets_file")
+  fi
+  upload_output="$("$wrangler_bin" "${upload_args[@]}" 2>/dev/null)" || {
+    echo "$worker: version upload failed; the serving deployment is unchanged" >&2
+    exit 1
+  }
+  candidate="$(printf '%s\n' "$upload_output" | grep -oE "$version_pattern" | tail -n 1 || true)"
 fi
-upload_output="$("$wrangler_bin" "${upload_args[@]}" 2>/dev/null)" || {
-  echo "$worker: version upload failed; the serving deployment is unchanged" >&2
-  exit 1
-}
-candidate="$(printf '%s\n' "$upload_output" | grep -oE "$version_pattern" | tail -n 1 || true)"
 if [[ -z $candidate ]]; then
-  echo "$worker: version upload returned no version id; the serving deployment is unchanged" >&2
+  echo "$worker: candidate version has no version id; the serving deployment is unchanged" >&2
   exit 1
 fi
 

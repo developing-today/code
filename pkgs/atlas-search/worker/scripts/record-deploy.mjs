@@ -13,12 +13,14 @@
  *   node scripts/record-deploy.mjs --version-id <id> --commit <sha>
  *     --event upload|promotion|rollback [--tag <tag>]
  *     [--rollback-of <version-id>] [--at-ms <unix-ms>]
+ *     [--wrangler-bin <path>]
  * --rollback-of is required for --event rollback and rejected
  * otherwise. The insert runs through `wrangler d1 execute` against
  * the atlas-hot-cache database (the Worker's HOT_CACHE D1, whose
  * migrations include 0007_atlas_versions.sql).
  */
 import { createHash } from "node:crypto";
+import { accessSync, constants } from "node:fs";
 import { execFileSync } from "node:child_process";
 
 const WORKER_NAME = "atlas-search";
@@ -29,14 +31,23 @@ function usageError(message) {
   console.error(`record-deploy: ${message}`);
   console.error(
     "usage: node scripts/record-deploy.mjs --version-id <id> --commit <sha> " +
-      "--event upload|promotion|rollback [--tag <tag>] [--rollback-of <version-id>] [--at-ms <unix-ms>]",
+      "--event upload|promotion|rollback [--tag <tag>] [--rollback-of <version-id>] " +
+      "[--at-ms <unix-ms>] [--wrangler-bin <path>]",
   );
   process.exit(2);
 }
 
 function parseArgs(argv) {
   const args = {};
-  const known = new Set(["--version-id", "--commit", "--event", "--tag", "--rollback-of", "--at-ms"]);
+  const known = new Set([
+    "--version-id",
+    "--commit",
+    "--event",
+    "--tag",
+    "--rollback-of",
+    "--at-ms",
+    "--wrangler-bin",
+  ]);
   for (let i = 0; i < argv.length; i += 2) {
     const flag = argv[i];
     const value = argv[i + 1];
@@ -68,6 +79,14 @@ const tag = args["--tag"] === undefined ? null : token(args["--tag"], "--tag");
 const rollbackOf = args["--rollback-of"] === undefined ? null : token(args["--rollback-of"], "--rollback-of");
 if (event === "rollback" && rollbackOf === null) usageError("--event rollback requires --rollback-of");
 if (event !== "rollback" && rollbackOf !== null) usageError("--rollback-of is only for --event rollback");
+const wranglerBin = args["--wrangler-bin"] ?? "bunx";
+if (args["--wrangler-bin"] !== undefined) {
+  try {
+    accessSync(wranglerBin, constants.X_OK);
+  } catch {
+    usageError("--wrangler-bin must name an executable file");
+  }
+}
 const atMs = args["--at-ms"] === undefined ? Date.now() : Number(args["--at-ms"]);
 if (!Number.isInteger(atMs) || atMs <= 0) usageError("--at-ms must be a positive integer (unix ms)");
 
@@ -77,7 +96,9 @@ const sql =
   "INSERT INTO atlas_versions (kind, name, version, digest, applied_at_ms, source) VALUES " +
   `('worker', '${WORKER_NAME}', '${versionId}', '${digest}', ${atMs}, '${source.replaceAll("'", "''")}');`;
 
-execFileSync("bunx", ["wrangler", "d1", "execute", DATABASE, "--remote", "--command", sql], {
-  stdio: "inherit",
-});
+execFileSync(
+  wranglerBin,
+  [...(wranglerBin === "bunx" ? ["wrangler"] : []), "d1", "execute", DATABASE, "--remote", "--command", sql],
+  { stdio: "inherit" },
+);
 console.log(`recorded ${event} of ${WORKER_NAME} version ${versionId} (commit ${commit}) in atlas_versions`);

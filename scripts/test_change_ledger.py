@@ -199,6 +199,93 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(report["exit_code"], 0)
         self.assertEqual(len(report["outside_window_events"]), 1)
 
+    def test_markdown_ledger_change_matches_prs_with_before_snapshots(self):
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        write(self.changes, json.dumps(changes_doc([change(pr=13838), change(pr=13784)])))
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "",
+                    "## 2026-11-20T01:00Z — change — rebalance pool",
+                    "- Pools before (fresh quota read 01:00Z): workhorse weekly 62%",
+                    "- Change: PR #13838",
+                    "- Rationale: move work to the pool with headroom",
+                    "- Expected effect: increase workhorse burn before reset",
+                    "- Review-by: 2026-11-21",
+                    "- Outcome (appended later): measured as expected",
+                    "",
+                    "## 2026-11-20T02:00Z — change — rebalance second pool",
+                    "- Hub snapshot (quota-current.json generatedAt 02:00Z): codex 48%",
+                    "- Change: https://github.com/developing-today/code/pull/13784",
+                    "- Rationale: keep the reserve drawable",
+                    "- Expected effect: avoid crossing the weekly cap",
+                    "- Review-by: 2026-11-21",
+                ]
+            )
+            + "\n",
+        )
+
+        report = self.run_check()
+
+        self.assertEqual(report["matched"], 2)
+        self.assertEqual(report["unmatched"], [])
+        self.assertEqual(report["defects"], [])
+        self.assertEqual(report["exit_code"], 0)
+
+    def test_markdown_ledger_missing_snapshot_is_a_defect(self):
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        write(self.changes, json.dumps(changes_doc([change(pr=13838)])))
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "",
+                    "## 2026-11-20T01:00Z — change — rebalance pool",
+                    "- Change: PR #13838",
+                    "- Rationale: move work to the pool with headroom",
+                    "- Expected effect: increase workhorse burn before reset",
+                    "- Review-by: 2026-11-21",
+                ]
+            )
+            + "\n",
+        )
+
+        report = self.run_check()
+
+        self.assertEqual(report["exit_code"], 1)
+        self.assertTrue(
+            any(d["kind"] == "missing_before_snapshot" for d in report["defects"])
+        )
+
+    def test_markdown_no_change_does_not_match_a_mentioned_prior_pr(self):
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        write(self.changes, json.dumps(changes_doc([change(pr=13838)])))
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "",
+                    "## 2026-11-20T01:00Z — no-change — thresholds checked",
+                    "- Pools before: workhorse weekly 62% (reset 2026-11-25)",
+                    "- Change: none; prior run discussed PR #13838",
+                    "- Rationale: no config change was warranted",
+                    "- Expected effect: keep current route balance",
+                    "- Review-by: 2026-11-21",
+                ]
+            )
+            + "\n",
+        )
+
+        report = self.run_check()
+
+        self.assertEqual(report["matched"], 0)
+        self.assertEqual(len(report["unmatched"]), 1)
+        self.assertEqual(report["defects"], [])
+
     def test_sha_change_matches_full_sha_reference(self):
         sha = "cc2708031280a69437749b640f36c8bf14383c16"
         write(self.changes, json.dumps(changes_doc([change(sha=sha)])))
