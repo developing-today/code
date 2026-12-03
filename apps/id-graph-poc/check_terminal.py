@@ -122,7 +122,9 @@ def picture_is_the_projection():
         expect(f"chunk {index} control keys", "a" in keys, index == 0)
     first = kitty.parse_command(commands[0])[0]
     expect("placed under the text", first.get("z"), "-1")
-    expect("placed over the pane", (first.get("c"), first.get("r")), (str(COLS), str(ROWS)))
+    expect(
+        "placed over the pane", (first.get("c"), first.get("r")), (str(COLS), str(ROWS))
+    )
     width, height, pixels = decode_png(payload)
     cw, ch = profile["cell_pixels"]
     expect("picture size", (width, height), (COLS * cw, ROWS * ch))
@@ -184,12 +186,21 @@ def hostile_titles_are_sanitised():
                 if unicodedata.category(ch) in ("Cc", "Zl", "Zp"):
                     FAILURES.append(f"{name}: control {ord(ch):#x} in a label")
     lines = view({}, app=app).output()
-    expect("a hostile label does not break a floor line", lines.count("\n"), len(view({}, app=app).floor()))
+    expect(
+        "a hostile label does not break a floor line",
+        lines.count("\n"),
+        len(view({}, app=app).floor()),
+    )
 
 
 def teardown_restores():
     """Every mode turned on is turned off, newest first, and the image freed."""
-    for name in ("kitty", "graphics-no-motion", "graphics-no-mouse", "tmux-without-passthrough"):
+    for name in (
+        "kitty",
+        "graphics-no-motion",
+        "graphics-no-mouse",
+        "tmux-without-passthrough",
+    ):
         profile = kitty.PROFILES[name][0]
         v = view(profile)
         out, down = v.output(), v.teardown()
@@ -232,14 +243,18 @@ def clicks_hit_what_was_drawn():
     keyboard = view(kitty.PROFILES["graphics-no-mouse"][0])
     node = keyboard.frame["nodes"][0]
     col, row = kitty.cell_of(keyboard.points[node["id"]], keyboard.profile)
-    expect("keyboard-only ignores reports", keyboard.target(f"{ESC}[<0;{col};{row}M"), None)
+    expect(
+        "keyboard-only ignores reports", keyboard.target(f"{ESC}[<0;{col};{row}M"), None
+    )
 
 
 def the_edit_shows_up():
     """The terminal draws the live graph: an edit changes the next frame."""
     app = core_app.demo_graph()
     before = view({}, app=app).output()
-    app.edit(FOCUS, "n-retrieval-2", "2026-12-01T11:00:00Z", "Retrieval practice, revised")
+    app.edit(
+        FOCUS, "n-retrieval-2", "2026-12-01T11:00:00Z", "Retrieval practice, revised"
+    )
     after = view({}, app=app).output()
     expect("edit changes the frame", before != after, True)
     expect("edited title shown", "Retrieval practice, revised" in after, True)
@@ -306,7 +321,9 @@ def server_frame_draws_like_the_local_one():
     hostile["nodes"][0]["label"] = "ok\x1b]52;c;cGF3bmVk\x07\nline two"
     server = FrameServer({FOCUS: frame, "evil": hostile, "junk": "garbage"})
     try:
-        code, out, _ = run(["--server", server.url + "/", "--focus", FOCUS, "--viewer", VIEWER])
+        code, out, _ = run(
+            ["--server", server.url + "/", "--focus", FOCUS, "--viewer", VIEWER]
+        )
         expect("server frame exit", code, 0)
         expect("server frame is the local lines", out, view({}).output())
         expect(
@@ -316,7 +333,11 @@ def server_frame_draws_like_the_local_one():
         )
         code, out, _ = run(["--server", server.url, "--focus", "evil"])
         expect("hostile server frame exit", code, 0)
-        expect("viewer left to the server when not given", server.requests[-1][1], {"focus": "evil"})
+        expect(
+            "viewer left to the server when not given",
+            server.requests[-1][1],
+            {"focus": "evil"},
+        )
         for bad in ("\x1b", "\x07"):
             if bad in out:
                 FAILURES.append(f"server label: {bad!r} reached the terminal")
@@ -324,14 +345,22 @@ def server_frame_draws_like_the_local_one():
             (["--server", server.url, "--focus", "nope"], "focus_unavailable"),
             (["--server", server.url, "--focus", "junk"], "frame_malformed"),
             (["--server", server.url + "/moved", "--focus", FOCUS], "http_302"),
-            (["--server", "file:///etc/passwd", "--focus", FOCUS], "server_url_not_http"),
-            (["--server", "http://127.0.0.1:1", "--focus", FOCUS], "server_unreachable"),
+            (
+                ["--server", "file:///etc/passwd", "--focus", FOCUS],
+                "server_url_not_http",
+            ),
+            (
+                ["--server", "http://127.0.0.1:1", "--focus", FOCUS],
+                "server_unreachable",
+            ),
         ):
             code, out, err = run(argv)
             expect(f"{want} exit", code, 1)
             expect(f"{want} draws nothing", out, "")
             expect(f"{want} named", err.strip(), f"no frame from the server: {want}")
-        expect("a redirect is not followed", server.requests[-1][0], "/moved/api/d5/frame")
+        expect(
+            "a redirect is not followed", server.requests[-1][0], "/moved/api/d5/frame"
+        )
     finally:
         server.close()
     for argv in (["--server", "http://x"], ["--focus", FOCUS], ["--viewer", VIEWER]):

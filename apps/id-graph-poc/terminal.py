@@ -345,7 +345,9 @@ def main(argv, stdin=None, stdout=None):
     if frame is not None:
         view = TerminalView(frame, profile, cols, rows)
     else:
-        view = thread_view(core_app.demo_graph(), "ana", "n-retrieval", profile, cols, rows)
+        view = thread_view(
+            core_app.demo_graph(), "ana", "n-retrieval", profile, cols, rows
+        )
     stdout.write(view.output())
     stdout.flush()
     if view.surface != "lines":
