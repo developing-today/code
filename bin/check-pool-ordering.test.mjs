@@ -914,14 +914,18 @@ function audit18656Config() {
     },
     pools: {
       'beam-plan': { targets: ['beam/beam-model'], selection: 'ordered' },
-      'deepseek-flash-plan': { targets: ['deepseek/deepseek-flash'], selection: 'ordered' },
+      // The pool keeps the audit's name; its leaf rides a fictional
+      // subscription door ("deepseek-sub") because the real deepseek
+      // provider is metered, and funds leaves are excluded from pool
+      // order by design (check-opencode-metered-providers.mjs).
+      'deepseek-flash-plan': { targets: ['deepseek-sub/deepseek-flash'], selection: 'ordered' },
       'argon-plan': { targets: ['argon/argon-model'], selection: 'ordered' },
       'opus-plan': { targets: ['_claude/claude-opus-4'], selection: 'ordered' },
     },
   });
   config.provider.beam = { models: { 'beam-model': { variants: { low: {}, high: {} } } } };
   config.provider.argon = { models: { 'argon-model': { variants: { low: {}, high: {} } } } };
-  config.provider.deepseek.models['deepseek-flash'] = { variants: { low: {}, high: {} } };
+  config.provider['deepseek-sub'] = { models: { 'deepseek-flash': { variants: { low: {}, high: {} } } } };
   config.provider._claude.models['claude-opus-4'] = { variants: { low: {}, high: {} } };
   return config;
 }
@@ -929,7 +933,7 @@ function audit18656Config() {
 function audit18656QuotaCurrent(overrides = {}) {
   const rows = {
     deepseek: {
-      providerId: 'deepseek',
+      providerId: 'deepseek-sub',
       state: 'ok',
       measuredAt: '2026-12-02T23:30:45.812Z',
       windows: [{ name: 'weekly', resetsAt: '2026-12-02T23:44:41.320Z' }],
