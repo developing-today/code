@@ -360,7 +360,11 @@ pub struct HookedLeg {
 /// The `class@host` keys of hooked legs that are `hook-silent`: no
 /// nudge-started run for more than [`HOOK_SILENT_SLOTS`] slots, while runs
 /// since then still accepted items (the cursor advances without the hook).
-pub fn hook_silent_legs(state_dir: &Path, legs: &[HookedLeg], now_unix: u64) -> Result<Vec<String>> {
+pub fn hook_silent_legs(
+    state_dir: &Path,
+    legs: &[HookedLeg],
+    now_unix: u64,
+) -> Result<Vec<String>> {
     let sweep = load_state(state_dir)?;
     let nudges = load_nudge_state(state_dir)?;
     let mut silent = Vec::new();
@@ -399,10 +403,8 @@ mod tests {
     const HOST: &str = "amd";
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "atlas-sweep-nudge-{}-{tag}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("atlas-sweep-nudge-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         dir
@@ -489,8 +491,11 @@ mod tests {
     fn drain_coalesces_a_burst_into_one_run_and_defers_within_the_window() {
         let dir = temp_dir("burst");
         for i in 0..5 {
-            write_nudge(&dir, &Nudge::new(CLASS, HOST, "s", &format!("ses_{i}"), 100 + i))
-                .expect("nudge");
+            write_nudge(
+                &dir,
+                &Nudge::new(CLASS, HOST, "s", &format!("ses_{i}"), 100 + i),
+            )
+            .expect("nudge");
         }
         write_nudge(
             &dir,
@@ -509,8 +514,7 @@ mod tests {
 
         // A nudge 30 seconds after the run waits; past the window it runs.
         write_nudge(&dir, &Nudge::new(CLASS, HOST, "s", "ses_9", 220)).expect("nudge");
-        let deferred = drain(&dir, 230, &[], |_, _, _| unreachable!("deferred"))
-            .expect("drain");
+        let deferred = drain(&dir, 230, &[], |_, _, _| unreachable!("deferred")).expect("drain");
         assert_eq!(deferred.pairs[0].action, PairAction::Deferred);
         assert_eq!(pending_nudges(&dir).expect("pending").0.len(), 1);
         let later = drain(&dir, 200 + COALESCE_SECONDS, &[], |_, _, _| {
@@ -540,8 +544,8 @@ mod tests {
         let held =
             crate::sweep::SweepLock::acquire(&dir, CLASS, HOST, "other", 1_000).expect("lock");
         assert!(held.is_some());
-        let skipped = drain(&dir, 1_000, &[], |_, _, _| leg_run(&dir, &[], 1_000, "r2"))
-            .expect("drain");
+        let skipped =
+            drain(&dir, 1_000, &[], |_, _, _| leg_run(&dir, &[], 1_000, "r2")).expect("drain");
         assert_eq!(
             skipped.pairs[0].action,
             PairAction::Ran {
@@ -606,7 +610,9 @@ mod tests {
                         hook(&o.id, o.at);
                         hook(&o.id, o.at + 1);
                     }
-                    _ => hook(&o.id, o.at),
+                    _ => {
+                        hook(&o.id, o.at);
+                    }
                 }
             }
             let outcome = drain(&dir, t, &[], |_, _, _| {
@@ -660,17 +666,28 @@ mod tests {
             },
         ];
         write_nudge(&dir, &Nudge::new(CLASS, HOST, "s", "a", 10)).expect("nudge");
-        drain(&dir, 100, &[], |_, _, _| leg_run(&dir, &objects, 100, "n-100")).expect("drain");
+        drain(&dir, 100, &[], |_, _, _| {
+            leg_run(&dir, &objects, 100, "n-100")
+        })
+        .expect("drain");
         let legs = [HookedLeg {
             class: CLASS,
             host: HOST.to_string(),
             slot_seconds: 900,
         }];
         // Within three slots of the nudge-started run: fine.
-        assert!(hook_silent_legs(&dir, &legs, 2_000).expect("hooks").is_empty());
+        assert!(
+            hook_silent_legs(&dir, &legs, 2_000)
+                .expect("hooks")
+                .is_empty()
+        );
         // Past three slots but nothing new accepted: quiet, not silent.
         leg_run(&dir, &objects, 3_000, "s-3000").expect("schedule");
-        assert!(hook_silent_legs(&dir, &legs, 5_000).expect("hooks").is_empty());
+        assert!(
+            hook_silent_legs(&dir, &legs, 5_000)
+                .expect("hooks")
+                .is_empty()
+        );
         // A schedule run accepts new items while the hook stays quiet.
         leg_run(&dir, &objects, 21_600, "s-21600").expect("schedule");
         assert_eq!(
@@ -684,7 +701,11 @@ mod tests {
         })
         .expect("drain");
         assert_eq!(outcome.runs(), 1);
-        assert!(hook_silent_legs(&dir, &legs, 21_700).expect("hooks").is_empty());
+        assert!(
+            hook_silent_legs(&dir, &legs, 21_700)
+                .expect("hooks")
+                .is_empty()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
