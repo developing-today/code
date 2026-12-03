@@ -146,6 +146,7 @@ var EffectProbes = map[string]string{
 	"proto.samplingSessionPerMinute":     "TestSamplingSessionPerMinuteRefusesASessionsSecondSampling",
 	"proto.elicitationPerMinute":         "TestElicitationPerMinuteRefusesAServersSecondQuestion",
 	"sampling.answerLocally":             "TestSamplingAnswerLocallyAnswersAnUpstreamFromTheEnvironment",
+	"elicitation.answerLocally":          "TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment",
 	"model.provider":                     "TestModelProviderSelectsTheBackendFromTheEnvironment",
 	"model.baseURL":                      "TestModelBaseURLPointsTheProviderAtAnEndpointFromTheEnvironment",
 	"model.default":                      "TestModelDefaultNamesTheModelFromTheEnvironment",
