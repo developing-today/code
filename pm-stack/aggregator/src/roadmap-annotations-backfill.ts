@@ -1,5 +1,4 @@
-import type { RoadmapAnnotation } from "./roadmap-annotations.ts";
-import { validRoadmapDate } from "./roadmap-annotations.ts";
+import { validRoadmapDate, type RoadmapAnnotation } from "./roadmap-annotations.ts";
 import { isObjectRef } from "./comments.ts";
 
 export interface RoadmapAnnotationsRemote {
@@ -44,16 +43,22 @@ export function parseRoadmapAnnotationsBackfillFile(value: unknown): {
     }
     const row = candidate as Record<string, unknown>;
     const author = row.author;
+    const authorRecord = typeof author === "object" && author !== null && !Array.isArray(author)
+      ? author as Record<string, unknown>
+      : null;
+    const authorId = authorRecord?.id;
+    const authorLabel = authorRecord?.label;
+    const authorSessionId = authorRecord?.sessionId;
     if (
       typeof row.id !== "string" || row.id.trim() === "" ||
       !isObjectRef(row.stableRef) ||
       (row.kind !== "decision" && row.kind !== "outcome" && row.kind !== "context") ||
       !validRoadmapDate(row.date) ||
-      typeof author !== "object" || author === null || Array.isArray(author) ||
-      !["drew", "muse", "agent"].includes(String((author as Record<string, unknown>).kind)) ||
-      typeof (author as Record<string, unknown>).id !== "string" || (author as Record<string, unknown>).id.trim() === "" ||
-      typeof (author as Record<string, unknown>).label !== "string" || (author as Record<string, unknown>).label.trim() === "" ||
-      ((author as Record<string, unknown>).sessionId !== undefined && typeof (author as Record<string, unknown>).sessionId !== "string") ||
+      !authorRecord ||
+      !["drew", "muse", "agent"].includes(String(authorRecord.kind)) ||
+      typeof authorId !== "string" || authorId.trim() === "" ||
+      typeof authorLabel !== "string" || authorLabel.trim() === "" ||
+      (authorSessionId !== undefined && typeof authorSessionId !== "string") ||
       typeof row.body !== "string" || row.body.trim() === "" || row.body.length > 20_000 ||
       typeof row.createdAt !== "string" || !Number.isFinite(Date.parse(row.createdAt))
     ) {
@@ -64,8 +69,8 @@ export function parseRoadmapAnnotationsBackfillFile(value: unknown): {
     return {
       id: row.id,
       stableRef: row.stableRef,
-      kind: row.kind,
-      date: row.date,
+      kind: row.kind as RoadmapAnnotation["kind"],
+      date: row.date as string,
       author: author as RoadmapAnnotation["author"],
       body: row.body,
       createdAt: new Date(row.createdAt).toISOString(),
