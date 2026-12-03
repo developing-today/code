@@ -55,6 +55,7 @@ export type GrantPageResponse = { worlds: GrantPageWorld[] };
 
 export type VerifiedWorldRelease = {
   moduleHash: string;
+  releaseIdentity: string;
   publisher: string;
   messageSet: string[];
   tableVersion: number;
@@ -251,6 +252,9 @@ export async function verifyCurrentReleasePayload(payload: unknown, moduleBytes:
     return fail("capability message set is malformed or unsupported");
   }
   const manifestBytes = new TextEncoder().encode(build.release_manifest);
+  const releaseIdentity = hexText(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", copyArrayBuffer(manifestBytes))),
+  );
   try {
     const publicKey = await crypto.subtle.importKey(
       "raw",
@@ -271,6 +275,7 @@ export async function verifyCurrentReleasePayload(payload: unknown, moduleBytes:
   }
   return {
     moduleHash,
+    releaseIdentity,
     publisher: author,
     messageSet: messageSet.slice() as string[],
     tableVersion: declaration.table_version,

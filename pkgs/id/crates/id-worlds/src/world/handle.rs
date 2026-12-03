@@ -1377,7 +1377,7 @@ impl WorldHandle {
 
     /// Resolve the participant authorized by a join capability.
     pub async fn participant_id(&self, token: JoinCapability) -> Result<u64> {
-        self.participant_id_inner(token, None, false).await
+        self.participant_id_inner(token, None, None, false).await
     }
 
     /// Resolve a join capability while requiring the active module to match
@@ -1387,8 +1387,9 @@ impl WorldHandle {
         &self,
         token: JoinCapability,
         expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
     ) -> Result<u64> {
-        self.participant_id_inner(token, expected_module_hash, true)
+        self.participant_id_inner(token, expected_module_hash, expected_release_identity, true)
             .await
     }
 
@@ -1396,6 +1397,7 @@ impl WorldHandle {
         &self,
         token: JoinCapability,
         expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
         require_expected_module: bool,
     ) -> Result<u64> {
         let (reply, response) = oneshot::channel();
@@ -1403,6 +1405,7 @@ impl WorldHandle {
             .send(WorldCommand::ParticipantId {
                 token,
                 expected_module_hash,
+                expected_release_identity,
                 require_expected_module,
                 reply,
             })
@@ -1936,7 +1939,7 @@ impl WorldHandle {
 
     /// Read a world snapshot.
     pub async fn snapshot(&self, token: JoinCapability) -> Result<WorldSnapshot> {
-        self.snapshot_inner(token, None, false).await
+        self.snapshot_inner(token, None, None, false).await
     }
 
     /// Take a join snapshot only if the active module still matches the
@@ -1946,14 +1949,17 @@ impl WorldHandle {
         &self,
         token: JoinCapability,
         expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
     ) -> Result<WorldSnapshot> {
-        self.snapshot_inner(token, expected_module_hash, true).await
+        self.snapshot_inner(token, expected_module_hash, expected_release_identity, true)
+            .await
     }
 
     async fn snapshot_inner(
         &self,
         token: JoinCapability,
         expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
         require_expected_module: bool,
     ) -> Result<WorldSnapshot> {
         let (reply, response) = oneshot::channel();
@@ -1961,6 +1967,7 @@ impl WorldHandle {
             .send(WorldCommand::Snapshot {
                 token,
                 expected_module_hash,
+                expected_release_identity,
                 require_expected_module,
                 reply,
             })

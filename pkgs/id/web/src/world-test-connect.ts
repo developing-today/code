@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 /** Fixed, signed release used only by browser tests; production never imports this file. */
 const TEST_MODULE_HASH = "ab".repeat(32);
 const TEST_MODULE_BASE64 = "Zml4dHVyZSB3b3JsZCBtb2R1bGUgYnl0ZXM=";
@@ -34,6 +36,7 @@ const TEST_MANIFEST = JSON.stringify({
     message_set: TEST_MESSAGE_SET,
   },
 });
+export const TEST_RELEASE_IDENTITY = createHash("sha256").update(TEST_MANIFEST).digest("hex");
 const TEST_RELEASE_SIGNATURE =
   "a593c753b73b02762fd1c84dc54e2f98bd36cda468cf678211e509e30c3f08f081943cb5368d917fee96b00304872c188fc5321c2892b35dbd438d699ef96c07";
 

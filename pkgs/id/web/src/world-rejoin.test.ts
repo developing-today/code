@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { installVerifiedWorldReleaseMock, restoreWorldReleaseMock } from "./world-test-connect";
+import { installVerifiedWorldReleaseMock, restoreWorldReleaseMock, TEST_RELEASE_IDENTITY } from "./world-test-connect";
 
 /**
  * #1461 regression tests: the world page's rejoin path.
@@ -129,6 +129,7 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     first.open();
     expect(first.sent("join")).toHaveLength(1);
     expect(first.sent("join")[0]?.expected_module_hash).toBe("ab".repeat(32));
+    expect(first.sent("join")[0]?.expected_release_identity).toBe(TEST_RELEASE_IDENTITY);
 
     // Rejoin. The click retires socket 1, creates socket 2; socket 1's
     // close event lands afterwards, asynchronously. A verified release
@@ -149,6 +150,7 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     // ...and the current socket joins exactly once, on itself.
     expect(second.sent("join")).toHaveLength(1);
     expect(second.sent("join")[0]?.expected_module_hash).toBe("ab".repeat(32));
+    expect(second.sent("join")[0]?.expected_release_identity).toBe(TEST_RELEASE_IDENTITY);
     expect(first.sent("join")).toHaveLength(1);
 
     second.deliver({

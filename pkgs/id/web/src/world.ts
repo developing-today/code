@@ -199,7 +199,13 @@ function initWorld(): void {
   const storageKey = `id-world-capability:${window.location.host}`;
   capability.value = sessionStorage.getItem(storageKey) ?? "";
   let socket: WebSocket | null = null;
-  let connectConsent: { token: string; world: string | null; moduleHash: string; publisher: string } | null = null;
+  let connectConsent: {
+    token: string;
+    world: string | null;
+    moduleHash: string;
+    releaseIdentity: string;
+    publisher: string;
+  } | null = null;
   let pendingRelease: VerifiedWorldRelease | null = null;
   let connectGeneration = 0;
   capability.addEventListener("input", () => {
@@ -1018,6 +1024,7 @@ function initWorld(): void {
       connectConsent?.token !== token ||
       connectConsent.world !== world ||
       connectConsent.moduleHash !== release.moduleHash ||
+      connectConsent.releaseIdentity !== release.releaseIdentity ||
       connectConsent.publisher !== release.publisher
     ) {
       connectConsent = null;
@@ -1099,6 +1106,7 @@ function initWorld(): void {
           type: "join",
           capability: token,
           expected_module_hash: release.moduleHash,
+          expected_release_identity: release.releaseIdentity,
           after: freshResnapshot ? null : cursor || null,
           world: selectedWorld(),
           screen_patches: true,
@@ -1157,6 +1165,7 @@ function initWorld(): void {
       token: capability.value.trim(),
       world,
       moduleHash: pendingRelease.moduleHash,
+      releaseIdentity: pendingRelease.releaseIdentity,
       publisher: pendingRelease.publisher,
     };
     void connect();

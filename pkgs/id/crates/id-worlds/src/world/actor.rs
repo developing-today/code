@@ -1160,6 +1160,7 @@ impl WorldActor {
             WorldCommand::ParticipantId {
                 token,
                 expected_module_hash,
+                expected_release_identity: _,
                 require_expected_module,
                 reply,
             } => {
@@ -1495,6 +1496,7 @@ impl WorldActor {
             WorldCommand::Snapshot {
                 token,
                 expected_module_hash,
+                expected_release_identity: _,
                 require_expected_module,
                 reply,
             } => {

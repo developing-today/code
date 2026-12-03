@@ -800,6 +800,14 @@ fn release_proof_signing_message(manifest_bytes: &[u8], payload_sha256: &[u8; 32
     message
 }
 
+/// Identify the exact signed manifest bytes that describe a release.
+/// The executable payload hash alone is insufficient because a new signed
+/// capability declaration can describe the same module bytes.
+#[must_use]
+pub fn release_manifest_identity(manifest: &str) -> String {
+    encode_hex(Sha256::digest(manifest.as_bytes()).as_slice())
+}
+
 fn bundle_signing_message(manifest_bytes: &[u8], payload: &[u8]) -> Vec<u8> {
     bundle_signing_message_for(manifest_bytes, blake3::hash(payload).as_bytes())
 }
