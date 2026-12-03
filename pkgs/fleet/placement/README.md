@@ -183,10 +183,11 @@ suppresses record emission instead of guessing.
 For a pool-drawn option with no current monthly quota observation, a runtime
 may explicitly set `FLEET_PLACEMENT_B4_POOL_ID` and
 `FLEET_PLACEMENT_B4_REASON` while leaving `FLEET_PLACEMENT_QUOTA_CURRENT`
-unset. The emitted record carries `pool_read_unobtainable`, the pool id, and
-the read timestamp, and logs the stated reason. It records B4 reliance; it
-does not invent a quota percentage. Use a quota-current read whenever the
-gatherer exposes a fresh monthly observation for the pool.
+unset. The answers pass `pool_read_unobtainable` and a read timestamp; the
+record marks `b4_unknown_read_relied_on` and logs the stated reason. The option
+in the policy names the pool being relied on. It does not invent a quota
+percentage. Use a quota-current read whenever the gatherer exposes a fresh
+monthly observation for the pool.
 
 ## Not in this PoC (the rollout this PoC is reviewed for)
 
