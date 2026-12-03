@@ -521,7 +521,7 @@ pub struct Query {
 
 impl Query {
     fn normalise(query: &QueryIn) -> Result<Self, FrameError> {
-        let radius = query.radius.unwrap_or(i64::from(DEFAULT_RADIUS));
+        let radius = query.radius.unwrap_or_else(|| i64::from(DEFAULT_RADIUS));
         let radius = u32::try_from(radius)
             .ok()
             .filter(|radius| *radius <= MAX_RADIUS)
