@@ -6,7 +6,9 @@
 //! cross the network (the authorization URL, the token request body,
 //! the ID Token checks). This module holds the state between the two
 //! legs on the server and leaves the network itself to an
-//! [`OidcProvider`] the deployment supplies:
+//! [`OidcProvider`] the deployment supplies
+//! ([`crate::oidc_http::HttpOidcProvider`] is the HTTPS one, built from
+//! the provider's discovery document):
 //!
 //! * Start makes a fresh PKCE verifier, `state` and `nonce`, keeps the
 //!   verifier and nonce under `state`, and answers with the URL to send
@@ -96,7 +98,8 @@ impl OidcConfig {
     }
 }
 
-fn secure_url(url: &str) -> bool {
+/// Whether `url` is `https`, or `http` on a loopback host.
+pub(crate) fn secure_url(url: &str) -> bool {
     if let Some(rest) = url.strip_prefix("https://") {
         return !rest.is_empty();
     }
