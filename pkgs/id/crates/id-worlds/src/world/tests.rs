@@ -9312,13 +9312,26 @@ mod tests {
 
     impl WorldProgram for OversizedFallbackScreen {
         fn view(&mut self, _viewer: &Participant) -> Result<Option<String>> {
-            // A full 120x50 screen whose cropped serialization is far beyond
-            // the presentation limit (6000 populated cells).
-            let cell =
-                serde_json::json!({"symbol": "x", "fg": 1, "bg": 2, "bold": true, "columns": 1});
-            let cells: Vec<_> = std::iter::repeat_n(cell, 120 * 50).collect();
+            // A valid screen in the wire format parse_surface accepts
+            // (#19404): `rows`/`styles`, not the `cells` payload an earlier
+            // fixture used -- that payload never parsed as a screen, so the
+            // test exercised the raw-text fallback and proved nothing about
+            // the cropped-screen bound. This payload is deliberately
+            // within presentation_bytes as written (~6.2 KB of row text),
+            // while its normalized cropped serialization -- one JSON
+            // object per cell, 120x50 of them -- is far beyond the limit.
+            // Only the post-serialization check on the cropped screen can
+            // refuse it: were that check removed, the view would be
+            // delivered and this test would fail.
+            let row = "x".repeat(120);
+            let rows: Vec<String> = std::iter::repeat_n(row, 50).collect();
+            let styles: Vec<_> = std::iter::repeat_n(
+                vec![serde_json::json!({"x": 0, "length": 120, "fg": 1, "bg": 2, "bold": true})],
+                50,
+            )
+            .collect();
             Ok(Some(
-                serde_json::json!({"kind": "screen", "version": 1, "width": 120, "height": 50, "cells": cells})
+                serde_json::json!({"kind": "screen", "version": 1, "width": 120, "height": 50, "rows": rows, "styles": styles})
                     .to_string(),
             ))
         }
