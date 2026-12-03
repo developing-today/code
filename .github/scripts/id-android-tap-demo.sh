@@ -220,6 +220,20 @@ drive() {
     adb exec-out screencap -p >"$out/connect-failed.png" || true
     adb logcat -d >"$out/logcat.txt" || true
     echo "id-android-tap-demo: the app did not show the live view" >&2
+    # Put the why in the job log too: the screen's text, the app's own
+    # log lines and the host's last lines (the capability is masked).
+    echo "--- screen text" >&2
+    python3 -I -c '
+import sys, xml.etree.ElementTree as ET
+for node in ET.parse(sys.argv[1]).getroot().iter("node"):
+    text = node.get("text") or node.get("content-desc") or ""
+    if text:
+        print(" ", node.get("class", "").rsplit(".", 1)[-1], repr(text[:300]))
+' "$out/ui-dump.xml" >&2 || true
+    echo "--- app log" >&2
+    grep -iE 'IdRemote|id_android|org\.developingtoday|panic|AndroidRuntime' "$out/logcat.txt" | tail -60 >&2 || true
+    echo "--- host log" >&2
+    tail -40 "$host_log" >&2 || true
     exit 1
   fi
 
