@@ -124,6 +124,14 @@ pub struct BranchPools {
     /// Empty for monolith-served pools (no shard provenance) and
     /// for candidates from unattributed shards.
     pub candidate_corpora: std::collections::HashMap<i64, String>,
+    /// The corpus watermark (#18630, design #9092 section 5.1) the
+    /// fan-out read from the attached stage registry: the monotonic
+    /// count of chunk-landing promotions, carried into the response
+    /// envelope as `versions.corpus_watermark`. `None` when no
+    /// stage registry is attached (monolith-served pools, local
+    /// runs) — absence is not an observation, and the envelope
+    /// reports null rather than an invented value.
+    pub corpus_watermark: Option<i64>,
 }
 
 /// The branch inputs, mirroring `run_search`'s per-mode state.
