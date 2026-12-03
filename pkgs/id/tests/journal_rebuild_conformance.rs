@@ -670,6 +670,8 @@ fn rebuild_proof_fails_when_a_journal_record_is_tampered() {
 // handle's memory: what is proven is what is on disk.
 // ----------------------------------------------------------------
 
+use redb::{ReadableDatabase as _, ReadableTable as _};
+
 const REDB_JOURNAL: redb::TableDefinition<u64, &[u8]> = redb::TableDefinition::new("journal");
 const REDB_BLOBS: redb::TableDefinition<&str, &[u8]> = redb::TableDefinition::new("blobs");
 const REDB_LIVE: redb::TableDefinition<&str, &[u8]> = redb::TableDefinition::new("live");
