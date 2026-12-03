@@ -92,7 +92,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "d5663bbc3944e254b8ce2e8e82c8d3ffa6f20927"
+      "lastDeployedCommit": "35d32e1d0656c6d0133cbb63de752960aa044dcd"
     },
     {
       "name": "github-ci",
@@ -105,7 +105,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "97f662680da5d3d51a2f47ff0244ead3b74e5318"
+      "lastDeployedCommit": "35d32e1d0656c6d0133cbb63de752960aa044dcd"
     },
     {
       "name": "voice-line",
@@ -144,7 +144,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "bb7c4c56e20768390d62f60410ae2dac3576e588"
+      "lastDeployedCommit": "35d32e1d0656c6d0133cbb63de752960aa044dcd"
     },
     {
       "name": "fleet-hosted",
@@ -179,11 +179,11 @@
       "path": "pkgs/atlas-search/worker",
       "does": "The search surface across the Atlas databases, with each query kept in a Durable Object.",
       "state": "in service",
-      "deploy": "by hand",
-      "workflow": null,
+      "deploy": "actions",
+      "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
-      "next": "Stays deployed by hand on purpose: the Atlas project is a named exception to the Cloudflare-first move (issue 14866), so its deploys belong to the Atlas programme, not the shared versions release.",
-      "lastDeployedCommit": null
+      "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
+      "lastDeployedCommit": "f1f8b77dc8d8953e14607ef4ed50ab6b90db9a63"
     },
     {
       "name": "d1-gateway",
@@ -222,7 +222,7 @@
       "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
-      "lastDeployedCommit": "97f662680da5d3d51a2f47ff0244ead3b74e5318"
+      "lastDeployedCommit": "35d32e1d0656c6d0133cbb63de752960aa044dcd"
     },
     {
       "name": "fleet-git-rehost",
@@ -245,9 +245,9 @@
       "does": "Publishes and resolves signed pkarr records over HTTP and DNS-over-HTTPS for the id system.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "pkarr-worker-deploy.yml",
+      "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
-      "next": "Already deployed from Actions, in two confirmed steps (upload, then promote), so a run that succeeded is not always a deploy. Listed here with its last run.",
+      "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
       "lastDeployedCommit": null
     },
     {

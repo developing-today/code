@@ -227,8 +227,8 @@ deploy procedure itself is in the operations part of this book.
   source of truth and must be kept in step with `wrangler.toml`.
 - **Bindings (names only).** A Durable Object binding `QUERY_CACHE` (class
   `QueryCache`, SQLite-backed), a D1 binding `HOT_CACHE` (database name
-  `atlas-hot-cache`; the committed database id is a local placeholder,
-  replaced with the real id when the database is created at deploy time),
+  `atlas-hot-cache`; the provisioned database id is committed in both
+  Worker configs and its migrations run before release),
   and the plain variables `SERVICE_BASE` (the tunnel hostname the Worker
   calls the laptop service on) and `HOT_CACHE_ENABLED` (committed value
   `"false"`).
