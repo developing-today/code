@@ -310,7 +310,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://cf-container-hello.developing-today.workers.dev",
       "next": "A debugging aid: taken down once the lab hub's containers start reliably, or listed with the rest.",
-      "lastDeployedCommit": "60ba8c72eae04ae7f1ebaced25d0fa7fc56513c6"
+      "lastDeployedCommit": "306408f8e367764ea1897babcc5b60dade08d132"
     }
   ]
 }

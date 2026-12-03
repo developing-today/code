@@ -48,6 +48,10 @@ jobs:
         run: |
           test -f scripts/tests/test_record_worker_deploy.py
           python3 -m unittest discover -s scripts/tests -p 'test_record_worker_deploy.py' -v
+      - name: Run op-bws-reconcile coordination tests (#17142)
+        run: |
+          test -f scripts/fleet/op-bws-reconcile/test_op_bws_reconcile.py
+          python3 -m unittest discover -s scripts/fleet/op-bws-reconcile -p 'test_op_bws_reconcile.py' -v
       - name: Run worker preflight contract tests (#4862)
         run: python3 -m unittest discover -s scripts/tests -p 'test_worker_preflight.py' -v
       - name: Run Dependabot npm target regression tests (#14164)
