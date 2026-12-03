@@ -1,7 +1,7 @@
 ---
 created: 2026-12-02
 last-modified: 2026-12-03
-revision: 5
+revision: 6
 ---
 
 # Atlas v1 design-set ledger (#9091)
@@ -59,15 +59,17 @@ By acceptance box:
   G, H and I are done. F is measurement-only by design.
 - **Box 3, implementation issues:** every designed workstream has them.
   I's slices are native children of #9101 (#18936, #18938 to #18942).
-- **Box 4, open questions:** proto §K's starred questions are not yet
-  batched to Drew in one place. With the last design (§I) landed, the
-  batch can now carry each design's recommendation. §E's gated decisions
-  (its design's §7) join the batch.
+- **Box 4, open questions:** batched to Drew in one place: the
+  [Drew batch](../2026-12-03T08-15-00Z_questions_atlas_v1_drew_batch_9091/note.md)
+  holds proto §K's two starred questions, §E's gated switches and the one
+  conditional question from §A, each with options, the owning design's
+  recommendation and the default in effect. The other §K questions have
+  owners recorded in their designs. The box closes as Drew answers.
 - **Box 5:** this ledger is the running checklist. Update it as each
   workstream lands.
 
-Next: the box 4 batch of proto §K's starred questions, each with its
-design's recommendation, and the box 1 reviewer pass over the full set.
+Next: Drew's answers to the batch, and the box 1 reviewer pass over the
+full set.
 
 ## Change log
 
@@ -82,3 +84,5 @@ design's recommendation, and the box 1 reviewer pass over the full set.
   as #18759 to #18768; only §I is still missing a design.
 - r5 (2026-12-03): §I designed (worker search instructions, #9101), slices
   filed as #18936 and #18938 to #18942; every workstream now has a design.
+- r6 (2026-12-03): box 4's questions batched to Drew with options and
+  recommendations.
