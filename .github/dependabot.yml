@@ -132,9 +132,22 @@ updates:
     groups:
       npm-atlas-search-worker:
         patterns: ["*"]
+  # The id e2e suite runs Playwright against nixpkgs' playwright-driver
+  # browsers, so @playwright/test must stay on the nixpkgs driver version
+  # (1.63.0 today). A bump past it looks for browser revisions the Nix
+  # link farm doesn't have and fails every e2e spec (#13843). Move it
+  # with the flake's nixpkgs, not on its own.
+  - package-ecosystem: "bun"
+    directory: "/pkgs/id/e2e"
+    schedule:
+      interval: "weekly"
+    groups:
+      bun:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "@playwright/test"
   - package-ecosystem: "bun"
     directories:
-      - "/pkgs/id/e2e"
       - "/pkgs/id/web"
       - "/pkgs/mcpx/plugin/opencode"
       - "/pm-stack/aggregator"
