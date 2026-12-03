@@ -19,6 +19,7 @@ import {
 import baseSql from "../migrations/0003_retained_objects.sql?raw";
 import retirementSql from "../migrations/0004_retained_objects_retirement.sql?raw";
 import modesSql from "../migrations/0005_retention_modes_and_reports.sql?raw";
+import archiveSql from "../migrations/0006_query_archive_class.sql?raw";
 
 const db = (env as unknown as { HOT_CACHE: D1Database }).HOT_CACHE;
 const HOUR = 3_600_000;
@@ -28,7 +29,7 @@ let clock = T0;
 const store = new RetainedObjectStore(db, () => clock);
 
 beforeAll(async () => {
-  const statements = [baseSql, retirementSql, modesSql]
+  const statements = [baseSql, retirementSql, modesSql, archiveSql]
     .join(";\n")
     .split("\n")
     .filter((line) => !line.trim().startsWith("--"))
