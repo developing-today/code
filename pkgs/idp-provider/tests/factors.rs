@@ -605,3 +605,62 @@ async fn policies_the_account_cannot_complete_are_refused() {
     let resp = factors_set(&h, "idp_account_session=nope", local, "any-passkey").await;
     assert_eq!(resp.status(), reqwest::StatusCode::UNAUTHORIZED);
 }
+
+/// A passkey account login (`/account/passkeys/login`): the final
+/// response.
+async fn passkey_account_login(
+    h: &Harness,
+    auth: &mut WebauthnAuthenticator<SoftPasskey>,
+) -> reqwest::Response {
+    let begin: serde_json::Value = h
+        .client
+        .post(format!("{}/account/passkeys/login/begin", h.base))
+        .form(&[("account_id", "drew")])
+        .send()
+        .await
+        .expect("login begin")
+        .json()
+        .await
+        .expect("login begin json");
+    let rcr: RequestChallengeResponse =
+        serde_json::from_value(begin["request_challenge"].clone()).expect("rcr");
+    let assertion = auth
+        .do_authentication(Url::parse(ISSUER).expect("origin"), rcr)
+        .expect("authenticator assertion");
+    h.client
+        .post(format!("{}/account/passkeys/login/finish", h.base))
+        .form(&[
+            ("handle", begin["handle"].as_str().expect("handle")),
+            (
+                "credential",
+                &serde_json::to_string(&assertion).expect("assertion json"),
+            ),
+        ])
+        .send()
+        .await
+        .expect("login finish")
+}
+
+#[tokio::test]
+async fn a_passkey_alone_opens_no_account_session_under_a_policy() {
+    let h = harness().await;
+    let mut key = WebauthnAuthenticator::new(SoftPasskey::new(true));
+    register_passkey(&h, &mut key).await;
+
+    // No policy: a passkey account login opens a session, as before.
+    let open = passkey_account_login(&h, &mut key).await;
+    assert_eq!(open.status(), reqwest::StatusCode::OK);
+    assert!(open.headers().get(reqwest::header::SET_COOKIE).is_some());
+
+    // With a policy, the same login is refused and sets no cookie.
+    set_policy(&h, "provider:devtoday-local:drew", "any-passkey");
+    let refused = passkey_account_login(&h, &mut key).await;
+    assert_eq!(refused.status(), reqwest::StatusCode::FORBIDDEN);
+    assert!(refused.headers().get(reqwest::header::SET_COOKIE).is_none());
+    assert!(audit_events(&h).contains(&"factor_policy_requires_second_factor".to_string()));
+
+    // The two-factor sign-in still opens the account session.
+    let full = two_factor_sign_in(&h, &mut key).await;
+    assert_eq!(full.status(), reqwest::StatusCode::FOUND);
+    assert!(full.headers().get(reqwest::header::SET_COOKIE).is_some());
+}
