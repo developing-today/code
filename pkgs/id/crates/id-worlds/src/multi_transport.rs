@@ -191,6 +191,63 @@ pub fn verify_store_and_forward_receipt(
     Ok(())
 }
 
+/// Access granted to a world join under a [`WorldJoinPolicy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinAccess {
+    /// The carrier meets the world's minimum tier: full session access,
+    /// bounded only by the join capability's own scopes.
+    Full,
+    /// The carrier is below the world's minimum tier but the world allows
+    /// read-only joins from it: the session may observe, and every mutating
+    /// frame is refused.
+    ReadOnly,
+}
+
+/// A world's declared carrier policy for joins (#18621): the minimum
+/// carrier security tier a join must arrive on, and whether joins below
+/// that tier may still read.
+///
+/// Until this policy existed, [`CarrierKind::security_tier`] and
+/// [`AsymmetricRoutePolicy`] were exercised only by demo routes, so a
+/// world could not require a minimum carrier tier for its joins. The
+/// session layer ([`crate::world_session`]) evaluates this policy against
+/// the transport's declared carrier when a `join` frame arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldJoinPolicy {
+    /// Minimum carrier a full (mutating) join must arrive on.
+    pub min_join_carrier: CarrierKind,
+    /// Whether a join arriving on a carrier below `min_join_carrier` may
+    /// proceed read-only instead of being refused outright.
+    pub allow_read_only_below_min: bool,
+}
+
+impl WorldJoinPolicy {
+    /// Authorize one join arriving on `carrier`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransportError::CarrierDowngrade`] — whose message names
+    /// the required and proposed carriers and tiers — when the carrier is
+    /// below the minimum and read-only joins are not allowed below it.
+    pub fn authorize_join(&self, carrier: CarrierKind) -> Result<JoinAccess, TransportError> {
+        let min_tier = self.min_join_carrier.security_tier();
+        let tier = carrier.security_tier();
+        if tier >= min_tier {
+            return Ok(JoinAccess::Full);
+        }
+        if self.allow_read_only_below_min {
+            return Ok(JoinAccess::ReadOnly);
+        }
+        Err(TransportError::CarrierDowngrade {
+            required: self.min_join_carrier,
+            required_tier: min_tier,
+            proposed: carrier,
+            proposed_tier: tier,
+        })
+    }
+}
+
 /// Supported external chat proxy bridge networks (#13926 / #13929 §4.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -275,5 +332,56 @@ mod tests {
             verify_store_and_forward_receipt(&env, &policy, &revoked),
             Err(TransportError::CapabilityRevoked(_))
         ));
+    }
+
+    #[test]
+    fn join_policy_refuses_below_minimum_tier_with_a_named_reason() {
+        // Oracle: #18621 acceptance — a join over a lower tier than the
+        // world's declared minimum is refused, and the refusal names the
+        // required carrier/tier and the proposed carrier/tier.
+        let policy = WorldJoinPolicy {
+            min_join_carrier: CarrierKind::Https,
+            allow_read_only_below_min: false,
+        };
+        let error = policy.authorize_join(CarrierKind::Telnet).unwrap_err();
+        assert!(matches!(
+            error,
+            TransportError::CarrierDowngrade {
+                required: CarrierKind::Https,
+                required_tier: 2,
+                proposed: CarrierKind::Telnet,
+                proposed_tier: 0,
+            }
+        ));
+        let reason = error.to_string();
+        assert!(reason.contains("Https"), "{reason}");
+        assert!(reason.contains("Telnet"), "{reason}");
+    }
+
+    #[test]
+    fn join_policy_grants_full_at_or_above_minimum_and_read_only_below_when_allowed() {
+        // Oracle: #18621 acceptance — at/above the minimum the join is
+        // full; below it, a world that allows read-only joins below the
+        // minimum grants read-only access instead of refusing.
+        let policy = WorldJoinPolicy {
+            min_join_carrier: CarrierKind::Https,
+            allow_read_only_below_min: true,
+        };
+        assert_eq!(
+            policy.authorize_join(CarrierKind::Https),
+            Ok(JoinAccess::Full)
+        );
+        assert_eq!(
+            policy.authorize_join(CarrierKind::IrohQuic),
+            Ok(JoinAccess::Full)
+        );
+        assert_eq!(
+            policy.authorize_join(CarrierKind::Gopher),
+            Ok(JoinAccess::ReadOnly)
+        );
+        assert_eq!(
+            policy.authorize_join(CarrierKind::SneakernetBundle),
+            Ok(JoinAccess::ReadOnly)
+        );
     }
 }

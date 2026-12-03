@@ -1363,6 +1363,73 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// #8546: the active-install query reports exactly the provenance the
+    /// install recorded — nothing before an install, `Artifact` for a raw
+    /// upload, the bundle record for a sideloaded bundle — and an adopted
+    /// (restored) module, whose install the service never observed,
+    /// honestly reports none.
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn active_install_query_reports_the_recorded_provenance() {
+        use crate::program_bundle::{ProgramSpec, export};
+        use iroh_blobs::store::mem::MemStore;
+
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let hash = module_hash(&wasm);
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let service = WorldService::new(world, Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into());
+
+        assert_eq!(service.active_module_provenance().await, None);
+        assert_eq!(service.active_bundle_provenance().await, None);
+
+        service
+            .install_wasm(Some("admin"), wasm.clone(), 1, &hash)
+            .await
+            .expect("raw install");
+        assert_eq!(
+            service.active_module_provenance().await,
+            Some(crate::world::ModuleProvenance::Artifact)
+        );
+        assert_eq!(service.active_bundle_provenance().await, None);
+
+        let author = SigningKey::from_bytes(&[43; 32]);
+        let bundle = export(
+            wasm.clone(),
+            ProgramSpec {
+                name: "counter",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+            },
+            &author,
+        )
+        .unwrap();
+        let trusted = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        )
+        .with_blob_store(MemStore::new().into())
+        .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
+        trusted
+            .install_bundle(Some("admin"), &bundle.to_bytes(), 5)
+            .await
+            .expect("bundle install");
+        assert_eq!(
+            trusted.active_module_provenance().await,
+            Some(crate::world::ModuleProvenance::Bundle(bundle.provenance()))
+        );
+        assert_eq!(
+            trusted.active_bundle_provenance().await,
+            Some(bundle.provenance())
+        );
+
+        service.adopt_module(wasm).await.unwrap();
+        assert_eq!(service.active_module_provenance().await, None);
+        assert_eq!(service.active_bundle_provenance().await, None);
+    }
+
     #[tokio::test]
     async fn schedule_and_world_state_frames_round_trip_and_hide_the_seed() {
         let svc = service(Some("admin"));
@@ -1802,6 +1869,8 @@ mod tests {
                 join_timeout: Duration::from_millis(50),
                 idle_timeout: Duration::from_mins(10),
                 documents_store: None,
+                carrier: None,
+                join_policy: None,
             },
         );
         let frame = peer.next().await.unwrap();
@@ -1809,6 +1878,75 @@ mod tests {
         assert!(frame["message"].as_str().unwrap().contains("timed out"));
         assert!(peer.next().await.is_none());
         peer.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn join_below_world_minimum_carrier_tier_is_refused_with_named_reason() {
+        // Oracle: #18621 acceptance — a world declaring a minimum carrier
+        // tier refuses a join arriving on a lower tier, naming the reason,
+        // and the refused join never reaches the world (no snapshot).
+        use crate::multi_transport::{CarrierKind, WorldJoinPolicy};
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let mut peer = Peer::connect(
+            WorldService::new(world, None),
+            SessionConfig {
+                carrier: Some(CarrierKind::Telnet),
+                join_policy: Some(WorldJoinPolicy {
+                    min_join_carrier: CarrierKind::Https,
+                    allow_read_only_below_min: false,
+                }),
+                ..SessionConfig::default()
+            },
+        );
+        peer.say(serde_json::json!({
+            "type": "join",
+            "capability": capability.expose(),
+        }))
+        .await;
+        let frame = peer.next().await.unwrap();
+        assert_eq!(frame["type"], "error");
+        let message = frame["message"].as_str().unwrap();
+        assert!(message.contains("carrier downgrade refused"), "{message}");
+        assert!(message.contains("Https"), "{message}");
+        assert!(message.contains("Telnet"), "{message}");
+        assert!(peer.next().await.is_none());
+        peer.task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn join_below_minimum_with_read_only_allowance_observes_but_cannot_mutate() {
+        // Oracle: #18621 acceptance — with a read-only allowance below the
+        // minimum, the join succeeds (snapshot arrives) but a mutating
+        // frame is refused with a named read-only reason.
+        use crate::multi_transport::{CarrierKind, WorldJoinPolicy};
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let mut peer = Peer::connect(
+            WorldService::new(world, None),
+            SessionConfig {
+                carrier: Some(CarrierKind::Telnet),
+                join_policy: Some(WorldJoinPolicy {
+                    min_join_carrier: CarrierKind::Https,
+                    allow_read_only_below_min: true,
+                }),
+                ..SessionConfig::default()
+            },
+        );
+        peer.say(serde_json::json!({
+            "type": "join",
+            "capability": capability.expose(),
+        }))
+        .await;
+        assert_eq!(peer.next().await.unwrap()["type"], "snapshot");
+        peer.say(serde_json::json!({"type": "chat", "text": "hi"}))
+            .await;
+        let frame = peer.next().await.unwrap();
+        assert_eq!(frame["type"], "error");
+        let message = frame["message"].as_str().unwrap();
+        assert!(message.contains("read-only carrier session"), "{message}");
+        assert!(message.contains("chat"), "{message}");
+        peer.close().await;
     }
 
     #[tokio::test]
@@ -1822,6 +1960,8 @@ mod tests {
             join_timeout: Duration::from_secs(1),
             idle_timeout: Duration::from_mins(10),
             documents_store: None,
+            carrier: None,
+            join_policy: None,
         };
 
         tokio::time::timeout(
@@ -1851,6 +1991,8 @@ mod tests {
             join_timeout: Duration::from_secs(5),
             idle_timeout: Duration::from_millis(500),
             documents_store: None,
+            carrier: None,
+            join_policy: None,
         };
         let mut silent = Peer::connect_hub(hub.clone(), config);
         silent
@@ -1911,6 +2053,8 @@ mod tests {
             join_timeout: Duration::from_secs(5),
             idle_timeout: Duration::from_millis(150),
             documents_store: None,
+            carrier: None,
+            join_policy: None,
         };
         let mut peer = Peer::connect_hub(hub, config);
         peer.say(serde_json::json!({"type":"join","capability": capability,"world":"arena"}))

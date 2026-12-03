@@ -177,6 +177,7 @@ import {
 import { json, jsonCompact, html, serviceWorkerResponse } from "./server-respond.ts";
 import { paginateSearchResults, parseSearchPagination, SEARCH_DEFAULT_LIMIT } from "./search-view.ts";
 import { AskService, renderAsk, type AskSource } from "./ask.ts";
+import { renderProposal, validateAskProposal } from "./ask-proposals.ts";
 import { questionsHtml, PWA_MANIFEST } from "./server-pages.ts";
 import {
   boardContext,
@@ -211,6 +212,7 @@ import {
   handleSpacesTimelineRead,
   handleReportWriteRoutes,
   handleIdentityRoutes,
+  handleAskWriteRoutes,
   handleWriteRoutes,
 } from "./server-write-routes.ts";
 import {
@@ -537,6 +539,13 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
   // action route families — server-write-routes.ts (#13052).
   const writeResponse = await handleWriteRoutes(req, url, path, remoteAddress);
   if (writeResponse) return writeResponse;
+
+  // #18559: the /ask proposal confirm route — same write gates as the
+  // action routes, with target resolution through the ask readers.
+  const askWriteResponse = await handleAskWriteRoutes(req, path, remoteAddress, {
+    findRow: (sourceName, ref) => askService().findRow(sourceName, ref),
+  });
+  if (askWriteResponse) return askWriteResponse;
 
   if (path === "/api/events.json") {
     // #1739/#3323: the same source-native stream and filters as /events.
@@ -1501,6 +1510,28 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
       url.searchParams.get("source") ?? svc.sourceNames()[0] ?? "",
     );
     return json(response, response.kind === "refusal" ? 400 : 200);
+  }
+
+  if (req.method === "POST" && path === "/api/ask/proposals") {
+    // #18559 (#1255 v1 slice 2): validate one typed action proposal
+    // against a fresh read of its cited source and render its
+    // confirmation section. This route submits NOTHING — no action
+    // store handle is used here; only the proposal's explicit confirm
+    // (POST /api/ask/confirm, server-write-routes.ts) can send the
+    // single DashAction, through the same gates as POST /api/actions.
+    try {
+      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const svc = askService();
+      const citations = Array.isArray(body?.citations) ? body.citations : [];
+      const citedRef = citations.find((c): c is string => typeof c === "string" && c.trim() !== "")?.trim();
+      const row = citedRef ? await svc.findRow(typeof body.source === "string" ? body.source : "", citedRef) : null;
+      const validated = validateAskProposal(body, row);
+      if (!validated.ok) return json({ error: validated.error }, 400);
+      if (!row) return json({ error: "the cited target could not be resolved" }, 400);
+      return json({ proposal: validated.proposal, html: renderProposal(validated.proposal, row) });
+    } catch (err) {
+      return json({ error: `invalid proposal: ${err instanceof Error ? err.message : err}` }, 400);
+    }
   }
 
   if (path === "/api/comments/queue.json") {

@@ -115,6 +115,8 @@ Rules that apply to every frame:
 - Frames are JSON text.
 - Each frame is bounded by `MAX_FRAME_BYTES`.
 - The first frame must arrive within the 10 s join timeout (`SessionConfig::default`). A client that connects and sends nothing for 10 s is dropped before it joins.
+- The server sends a WebSocket Ping every 30 s (`WS_PING_INTERVAL` in `world_ws.rs`, #18620). A peer that has not answered a Ping with a Pong one full interval later is treated as gone: the session ends the same way it does on a send failure. Client Pings are still answered with Pongs.
+- Ping/Pong traffic is connection keepalive only: it does **not** count as activity for the session idle timeout (10 minutes, `SessionConfig::idle_timeout`). The idle timeout is a presence rule — a peer that sends no frames for the whole window is reaped even if it answers every Ping.
 - Client frames are the `ClientFrame` type, server frames the `ServerFrame` type, both in `crates/id-worlds/src/world_session/types.rs`, serialised with the serde tag `type` in snake_case.
 
 ### Client frames: 45 kinds

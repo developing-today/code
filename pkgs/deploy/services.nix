@@ -434,20 +434,56 @@
   # ~/.local/state/pm-projector (mode 600, rendered from the pm-stack
   # SOPS file; credentials carried BY NAME there) and the tunnel token
   # file rendered by the pm-kaneo deploy flow. These definitions are
-  # registration only. The pm-aggregator target now declares its
-  # machine-local working directory and EnvironmentFile paths, but its
-  # remaining Environment parity and the Home Manager unit-ownership
+  # registration only. The pm-aggregator target declares its machine-local
+  # working directory, EnvironmentFile paths, and explicit Environment
+  # parity; process-wrapper semantics and the Home Manager unit-ownership
   # handoff still precede activation through the deploy CLI.
   pm-aggregator = {
     package = pmAggregator;
     entryPoint = "bin/pm-aggregator";
     args = [ ];
+    # Keep every explicit Environment entry in sync with the active
+    # NixOS unit; the target regression test compares the two maps.
     environment = {
       PM_AGG_PORT = "4870"; # services.pm-stack.aggregatorPort default
       PM_PROJECTOR_URL = "http://127.0.0.1:7801";
+      PM_CORE_PROJECTOR_DATABASE_URL = "file:/home/user/.local/state/pm-projector/projector.db";
       # The package bundles kaneo-projects.json; the module pins the
       # reader at the bundled copy the same way.
       PM_KANEO_PROJECTS_FILE = "${pmAggregator}/libexec/pm-aggregator/kaneo-projects.json";
+      PM_AGG_COVERAGE_SNAPSHOT_FILE = "/home/user/.local/state/pm-aggregator/coverage-snapshot.json";
+      PM_AGG_ROADMAP_ANNOTATIONS_FILE = "/home/user/.local/state/pm-aggregator/roadmap-annotations.json";
+      PM_AGG_EVENTS_FILE = "/home/user/.local/state/pm-aggregator/events.json";
+      PM_AGG_VIEWS_FILE = "/home/user/.local/state/pm-aggregator/views.json";
+      PM_AGG_FRESHNESS_FILE = "/home/user/.local/state/pm-aggregator/freshness.json";
+      PM_AGG_FRESHNESS_PORT = "4871";
+      PM_AGG_ACTIVITY_FILE = "/home/user/.local/state/pm-aggregator/activity-ingestion.json";
+      PM_AGG_STORE_BACKEND = "turso";
+      PM_AGG_STORE_WRITER = "pm-aggregator.service";
+      CLOUDFLARE_ACCOUNT_ID = "234b866b99ce2b142d7963d8d139cbfa";
+      PM_AGG_D1_DATABASE_ID = "57d15925-b0b8-4466-a92c-c200a6af4c45";
+      QUOTA_CURRENT_PATH = "/home/user/.local/state/pm-aggregator/quota-current.json";
+      QUOTA_HEARTBEAT_PATH = "/home/user/.local/state/pm-aggregator/quota-gatherer-heartbeat.json";
+      QUOTA_GATHERER_STATE_PATH = "/home/user/.local/state/pm-aggregator/quota-gatherer-state.json";
+      QUOTA_SNAPSHOTS_DIR = "/home/user/.local/state/pm-aggregator/snapshots";
+      POOL_STATE_PATH = "/home/user/.local/state/opencode-claimant/pool-state.json";
+      QUOTA_VIEW_PATH = "/home/user/hatch-personal/workspace/goals/stewardship-commission-recurring-review-and-dispatch/hidden_files/visibility/quota-view.md";
+      QUOTA_REGISTRY_PATH = "/home/user/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/provider-quota-registry.md";
+      ORCHESTRATION_PATH = "/home/user/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/orchestration.json";
+      DNS_REGISTER_PATH = "/home/user/hatch-personal/workspace/goals/stand-up-lab-cluster-talm-talos-cozystack-postgres-rustfs/files/dns-domain-register.md";
+      AA_OPENCODE_CONFIG_PATH = "/home/user/git/code/.opencode/opencode.jsonc";
+      CHARGE_CANDIDATES_PATH = "/home/user/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/charges-candidates.json";
+      CHARGES_SURFACED_STATE_PATH = "/home/user/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/charges-surfaced-state.json";
+      CLAUDE_LAUNCH_RECORDS_PATH = "/home/user/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/claude-launch-records.jsonl";
+      USAGE_SNAPSHOT_OUTBOX_PATH = "/home/user/.local/state/pm-aggregator/usage-snapshot-outbox.jsonl";
+      SANDBOX_OPENCODE_URL = "http://127.0.0.1:13420";
+      OPENCODE_SERVER_URL = "http://127.0.0.1:13420";
+      OPENCODE_SESSION_SOURCE = "opencode-laptop";
+      OPENCODE_SERVER_PASSWORD_FILE = "/home/user/.local/state/pm-aggregator/opencode-server-password";
+      PM_AGG_FRESHNESS_URL = "http://127.0.0.1:4871/publish";
+      BWS_BIN = "/run/current-system/sw/bin/bws";
+      BWS_ACCESS_TOKEN_FILE = "/home/user/.config/bws/access-token";
+      PM_AGG_DIGESTS_DIR = "/home/user/.local/state/pm-aggregator/digests";
     };
     workingDirectory = "/home/user/.local/state/pm-aggregator";
     environmentFiles = [

@@ -44,6 +44,8 @@ API (JSON):
   POST /files/delegated/{begin,write,commit}
                                       -> existing atomic transfer steps
                                       authorized by that scoped capability
+  POST /files/copy-delegated       -> source daemon streams chunks directly
+                                      to a configured destination peer.
 
 Job stdout/stderr spool to ~/.local/state/laptop-agent/jobs/<id>/ so a
 daemon restart does not lose results: job metadata is persisted next to
@@ -94,6 +96,8 @@ import base64
 import binascii
 import hashlib
 import hmac
+import http.client
+import ipaddress
 import json
 import math
 import os
@@ -577,6 +581,80 @@ def _files_sha_prefix(path, count: int) -> str:
             h.update(block)
             remaining -= len(block)
     return h.hexdigest()
+
+
+def _files_direct_endpoint(value):
+    """Accept only a direct numeric tailnet endpoint (loopback is test-only)."""
+    if not isinstance(value, str) or not value:
+        return None, "destination_url required"
+    try:
+        parsed = urlparse(value)
+        host = parsed.hostname
+        port = parsed.port
+        address = ipaddress.ip_address(host) if host else None
+    except (ValueError, TypeError):
+        return None, "destination_url must use a numeric tailnet address"
+    if (
+        parsed.scheme not in ("http", "https")
+        or host is None
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None, "destination_url must be a plain http(s) base URL without credentials or path"
+    tailnet = (
+        isinstance(address, ipaddress.IPv4Address)
+        and address in ipaddress.ip_network("100.64.0.0/10")
+    ) or (
+        isinstance(address, ipaddress.IPv6Address)
+        and address in ipaddress.ip_network("fd7a:115c:a1e0::/48")
+    )
+    test_loopback = address is not None and address.is_loopback and os.environ.get(
+        "LAPTOP_AGENT_TEST_ALLOW_DIRECT_LOOPBACK"
+    ) == "1"
+    if not tailnet and not test_loopback:
+        return None, "destination_url must be a tailnet address"
+    default_port = 443 if parsed.scheme == "https" else 80
+    return (parsed.scheme, host, port or default_port), None
+
+
+def _files_direct_post(destination_url, route, body):
+    """Post one bounded capability-authorized chunk directly to a peer.
+
+    This deliberately uses http.client, not urllib: process-wide HTTP proxy
+    environment variables must never turn a daemon-to-daemon transfer back
+    into a caller/proxy relay.
+    """
+    endpoint, error = _files_direct_endpoint(destination_url)
+    if error:
+        return None, error
+    scheme, host, port = endpoint
+    conn = (
+        http.client.HTTPSConnection(host, port, timeout=60)
+        if scheme == "https"
+        else http.client.HTTPConnection(host, port, timeout=60)
+    )
+    try:
+        encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        conn.request("POST", route, body=encoded, headers={"Content-Type": "application/json"})
+        response = conn.getresponse()
+        raw = response.read(1 << 20)
+        try:
+            reply = json.loads(raw) if raw else {}
+        except (ValueError, TypeError):
+            return None, "destination returned malformed JSON"
+        if response.status != 200:
+            return None, f"destination {route} returned HTTP {response.status}"
+        if not isinstance(reply, dict) or reply.get("error"):
+            reason = reply.get("error") if isinstance(reply, dict) else "invalid response"
+            return None, f"destination {route}: {reason}"
+        return reply, None
+    except (OSError, http.client.HTTPException) as e:
+        return None, f"destination {route} transport failed: {e}"
+    finally:
+        conn.close()
 
 
 def _fsync_dir(path: Path):
@@ -2189,6 +2267,7 @@ class Handler(BaseHTTPRequestHandler):
             "/files/delegated/begin": self._files_delegated_begin,
             "/files/delegated/write": self._files_delegated_write,
             "/files/delegated/commit": self._files_delegated_commit,
+            "/files/copy-delegated": self._files_copy_delegated,
             "/files/stat": self._files_stat,
             "/files/begin": self._files_begin,
             "/files/write": self._files_write,
@@ -2457,6 +2536,105 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as e:
             return {"error": f"abort {temp}: {e}"}
         return {"ok": True}
+
+    def _files_copy_delegated(self, body):
+        """Stream one local source file directly to a peer using its cap.
+
+        The caller supplies metadata and a destination-minted capability;
+        this daemon reads the bytes and sends them directly to the peer.
+        """
+        source = body.get("source")
+        err = _files_validate(source)
+        if err:
+            return {"error": err if err != "path required" else "source required"}
+        path = body.get("path")
+        err = _files_validate(path)
+        if err:
+            return {"error": err}
+        sha256 = body.get("sha256")
+        if (
+            not isinstance(sha256, str)
+            or len(sha256) != 64
+            or any(ch not in "0123456789abcdef" for ch in sha256)
+        ):
+            return {"error": "sha256 must be 64 lowercase hexadecimal characters"}
+        size = body.get("size")
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            return {"error": "size must be a non-negative integer"}
+        mode = body.get("mode")
+        if not _files_mode_ok(mode):
+            return {"error": "mode must be an integer in 0..0o7777"}
+        capability = body.get("capability")
+        if not isinstance(capability, str) or not capability:
+            return {"error": "destination capability required"}
+        destination_url = body.get("destination_url")
+        _, endpoint_error = _files_direct_endpoint(destination_url)
+        if endpoint_error:
+            return {"error": endpoint_error}
+
+        try:
+            st = os.stat(source)
+        except FileNotFoundError:
+            return {"error": f"no such source file: {source}"}
+        except OSError as e:
+            return {"error": f"stat {source}: {e}"}
+        if not os.path.isfile(source):
+            return {"error": f"source is not a regular file: {source}"}
+        if st.st_size != size:
+            return {"error": f"source size changed: expected {size}, found {st.st_size}"}
+        try:
+            actual_sha = _files_sha_file(Path(source))
+        except OSError as e:
+            return {"error": f"hash {source}: {e}"}
+        if actual_sha != sha256:
+            return {"error": f"source hash changed: expected {sha256}, found {actual_sha}"}
+
+        scope = {
+            "capability": capability,
+            "path": path,
+            "sha256": sha256,
+            "size": size,
+            "mode": mode,
+        }
+        _, error = _files_direct_post(destination_url, "/files/delegated/begin", scope)
+        if error:
+            return {"error": error}
+        streamed_sha = hashlib.sha256()
+        sent = 0
+        try:
+            with open(source, "rb") as f:
+                while True:
+                    chunk = f.read(FILES_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    write = dict(
+                        scope,
+                        offset=sent,
+                        data_b64=base64.b64encode(chunk).decode("ascii"),
+                    )
+                    reply, error = _files_direct_post(
+                        destination_url, "/files/delegated/write", write
+                    )
+                    if error:
+                        return {"error": error}
+                    accepted = reply.get("size")
+                    if not isinstance(accepted, int) or accepted < sent + len(chunk):
+                        return {"error": "destination did not durably accept the delegated chunk"}
+                    streamed_sha.update(chunk)
+                    sent += len(chunk)
+        except OSError as e:
+            return {"error": f"read {source}: {e}"}
+        if sent != size or streamed_sha.hexdigest() != sha256:
+            return {"error": "source changed during delegated transfer; destination was not committed"}
+
+        committed, error = _files_direct_post(
+            destination_url, "/files/delegated/commit", scope
+        )
+        if error:
+            return {"error": error}
+        if committed.get("size") != size or committed.get("sha256") != sha256:
+            return {"error": "destination commit did not match the requested size and sha256"}
+        return {"size": size, "sha256": sha256}
 
     def _files_copy(self, body):
         # Server side of the delegated direct-path copy (#14219). The

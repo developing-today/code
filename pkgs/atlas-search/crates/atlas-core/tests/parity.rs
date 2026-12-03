@@ -248,8 +248,17 @@ fn local_search_envelopes_match_python() {
     for case in exp["search_cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let (opts, f) = case_request(name);
-        let got =
+        let mut got =
             run_search(&be, &embedder, &f, &opts).unwrap_or_else(|e| panic!("case {name}: {e}"));
+        // The Python oracle predates the query-as-data design
+        // (#18607, section 6.3): every Rust envelope now also
+        // carries the additive `versions` short form, which the
+        // recorded Python envelopes cannot contain. Additive keys
+        // are invisible to readers under the section C doctrine,
+        // so the parity diff ignores it.
+        got.as_object_mut()
+            .expect("envelope is an object")
+            .remove("versions");
         assert_eq!(
             got,
             case["envelope"],
