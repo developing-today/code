@@ -12,7 +12,7 @@ use id_core::graph::link_display::{
 use serde_json::{Value, json};
 
 const FIXTURES: &str =
-    "../../../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures";
+    "../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures";
 
 fn fixture(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
