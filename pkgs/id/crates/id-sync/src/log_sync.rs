@@ -775,22 +775,40 @@ async fn run_log_sync<S: EventStoreBackend>(
                                     .to_owned(),
                             ));
                         }
+                        let event_id = id_store::chain::decode(&envelope.payload)
+                            .map_err(|error| SyncError::Frame(error.to_string()))?
+                            .id;
                         let operation_id = sync_operation_id(&envelope)?;
                         let config = Arc::clone(&session.config);
                         let context = session.inbound_context.clone();
                         let store_for_admission = store.clone();
                         let outcome = tokio::task::spawn_blocking(move || {
-                            config.admission.admit_shared(
-                                &store_for_admission,
-                                operation_id,
-                                &envelope,
-                                &context,
-                                unix_ms(),
-                            )
+                            let outcome = config
+                                .admission
+                                .admit_shared(
+                                    &store_for_admission,
+                                    operation_id,
+                                    &envelope,
+                                    &context,
+                                    unix_ms(),
+                                )
+                                .map_err(|error| SyncError::Frame(error.to_string()))?;
+                            if matches!(&outcome, SyncAdmissionOutcome::AlreadyCommitted { .. }) {
+                                let readback = store_for_admission
+                                    .read(|event_store| Ok(event_store.event_by_id(&event_id)))
+                                    .map_err(|error| SyncError::Store(error.to_string()))?
+                                    .map_err(|error| SyncError::Store(error.to_string()))?;
+                                if readback.is_none() {
+                                    return Err(SyncError::Store(
+                                        "the admission ledger reports a committed carrier, but its event is absent from the store"
+                                            .to_owned(),
+                                    ));
+                                }
+                            }
+                            Ok::<_, SyncError>(outcome)
                         })
                         .await
-                        .map_err(|error| SyncError::Store(error.to_string()))?
-                        .map_err(|error| SyncError::Frame(error.to_string()))?;
+                        .map_err(|error| SyncError::Store(error.to_string()))??;
                         {
                             let mut tally = admitted_tally.lock().map_err(|_poisoned| {
                                 SyncError::Store("the admission tally is poisoned".to_owned())
@@ -800,22 +818,6 @@ async fn run_log_sync<S: EventStoreBackend>(
                                     tally.record(&ingest);
                                 }
                                 SyncAdmissionOutcome::AlreadyCommitted { .. } => {
-                                    let event = id_store::chain::decode(&envelope.payload)
-                                        .map_err(|error| {
-                                            SyncError::Frame(error.to_string())
-                                        })?;
-                                    let readback = store
-                                        .read(|event_store| {
-                                            Ok(event_store.event_by_id(&event.id))
-                                        })
-                                        .map_err(|error| SyncError::Store(error.to_string()))?
-                                        .map_err(|error| SyncError::Store(error.to_string()))?;
-                                    if readback.is_none() {
-                                        return Err(SyncError::Store(
-                                            "the admission ledger reports a committed carrier, but its event is absent from the store"
-                                                .to_owned(),
-                                        ));
-                                    }
                                     tally.duplicates += 1;
                                 }
                             }
