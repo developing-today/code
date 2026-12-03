@@ -258,21 +258,13 @@ pub struct WorldCore {
     pub(crate) replica_mode: bool,
 }
 
-/// The abuse-evaluator policy for world chat: the historical caps
-/// (`CHAT_RATE_BURST` lines per `CHAT_RATE_WINDOW`) expressed as a
-/// token bucket — same burst, same sustained rate.
+/// The abuse-evaluator policy for world chat, seeded from the world's
+/// abuse terms (#18853). The default terms are the historical caps
+/// (`CHAT_RATE_BURST` lines per `CHAT_RATE_WINDOW`) as a token bucket —
+/// same burst, same sustained rate — so behaviour is unchanged until a
+/// carrier for per-world terms lands.
 fn chat_abuse_policy() -> crate::abuse::AbusePolicy {
-    let limits = crate::abuse::BucketLimits {
-        frames_per_sec: u64::from(CHAT_RATE_BURST) / CHAT_RATE_WINDOW.as_secs().max(1),
-        frame_burst: u64::from(CHAT_RATE_BURST),
-        bytes_per_sec: 0,
-        byte_burst: 0,
-    };
-    crate::abuse::AbusePolicy {
-        authorized: limits,
-        pre_authorization: limits,
-        max_connections_per_peer: usize::MAX,
-    }
+    id_caps::abuse_terms::AbuseTerms::default().chat_policy()
 }
 
 /// The evaluator endpoint key for one chat participant: the participant
@@ -1102,6 +1094,10 @@ impl WorldCore {
                         .validate()
                         .context("invalid presentation policy in journal")?;
                     core.presentation = policy;
+                }
+                JournalEntry::HttpFetchSources { sources } => {
+                    core.set_http_fetch_sources(sources)
+                        .context("invalid http fetch source set in journal")?;
                 }
                 JournalEntry::TemplateRolesSet { roles } => {
                     let mut names = BTreeSet::new();
@@ -2117,6 +2113,15 @@ impl WorldCore {
         if self.presentation != id_core::presentation_policy::PresentationPolicy::default() {
             entries.push(JournalEntry::PresentationPolicy {
                 policy: self.presentation.clone(),
+            });
+        }
+        // The declared `http.fetch` source set (#18887) rides along like
+        // the presentation policy: without it compaction would drop the
+        // declaration and the world would fetch beyond what the app
+        // declared. No declaration writes nothing.
+        if let Some(sources) = &self.http_fetch_sources {
+            entries.push(JournalEntry::HttpFetchSources {
+                sources: Some(sources.clone()),
             });
         }
         if !self.template_roles.is_empty() {

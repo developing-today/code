@@ -183,6 +183,16 @@ impl QueryEmbedStore {
         &self.dir
     }
 
+    /// Whether the store already carries a record for one
+    /// `(query_text_hash, model)` key, read fresh from disk
+    /// (not the process registry): the asynchronous fill
+    /// (section 3.2, [`crate::query_embed_fill`]) asks before
+    /// spending an embedding on a key an earlier pass — or
+    /// another process — already filled.
+    pub fn already_stored(&self, query_text_hash: &str, model: &str) -> bool {
+        scan_known_keys(&self.dir).contains(&(query_text_hash.to_string(), model.to_string()))
+    }
+
     /// Persist the query vector for one executed search, or
     /// record the retention gate's refusal. Fail-closed: any
     /// sink failure is `Err`, which the caller treats as a

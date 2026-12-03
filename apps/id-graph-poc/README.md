@@ -102,9 +102,10 @@ slices.
 
 `web_app.py out.html` writes one self-contained page. It walks the frames a
 viewer can reach from the focus (breadth first, at most 32), embeds them as
-JSON with `<`, `>` and `&` escaped, and inlines `web_renderer.js`.
+JSON with `<`, `>` and `&` escaped, and inlines `d5_graph_renderer.js`
+(kept in id-web, which serves the same renderer live at `/apps/graph`).
 
-`web_renderer.js` ports D5's `project`, `hit`, keyboard order and floor lines
+`d5_graph_renderer.js` ports D5's `project`, `hit`, keyboard order and floor lines
 from `web_reference.py` and `view_reference.py` and draws SVG with
 `textContent` only. Click opens a node or inspects a link, double click or
 `f` refocuses, arrow keys move through D5's keyboard order and announce in a

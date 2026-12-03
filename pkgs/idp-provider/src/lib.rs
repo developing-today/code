@@ -456,6 +456,15 @@ pub fn build_app_with_saml_metadata(
             "/account/profile/repoint",
             axum::routing::post(merge::profile_repoint),
         )
+        .route("/account/factors", get(factors::factors_get))
+        .route(
+            "/account/factors/set",
+            axum::routing::post(factors::factors_set),
+        )
+        .route(
+            "/account/factors/clear",
+            axum::routing::post(factors::factors_clear),
+        )
         .route(
             "/factor/passkey/begin",
             axum::routing::post(factors::passkey_step_begin),

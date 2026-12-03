@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Done checks for the core app's interactive web page, slice 3c of #14037.
 
-Exit 0 when every check passes. Needs `node` on PATH: the renderer in
-web_renderer.js is run under Node and held to D5's Python references
+Exit 0 when every check passes. Needs `node` on PATH: the shared renderer
+(d5_graph_renderer.js in id-web) is run under Node and held to D5's Python
+references
 (web_reference.py for projection, hit test and keyboard order;
 view_reference.py for the list/tree floor), then mounted on a small fake
 DOM to check that the gestures reach D5's intents.

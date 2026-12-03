@@ -1943,6 +1943,23 @@ impl WorldActor {
                 // readable without a capability (#5970 §5).
                 let _ = reply.send(self.core.presentation.clone());
             }
+            WorldCommand::SetHttpFetchSources { sources, reply } => {
+                let audit_parameters = serde_json::json!({
+                    "declared": sources.is_some(),
+                    "sources": sources.as_ref().map_or(0, Vec::len),
+                });
+                let result = self.set_http_fetch_sources(sources);
+                self.audit_admin_result(
+                    "host",
+                    "SetHttpFetchSources",
+                    audit_parameters,
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
+            WorldCommand::HttpFetchSourcesInfo { reply } => {
+                let _ = reply.send(self.core.http_fetch_sources.clone());
+            }
             WorldCommand::ManifestState { reply } => {
                 let state = (self.core.active_seed, self.core.schedule_times());
                 // No audit record, for the same reason as Metrics below:
