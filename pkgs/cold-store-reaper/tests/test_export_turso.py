@@ -160,6 +160,47 @@ class TestExportTursoArgv(unittest.TestCase):
         # behaviour unchanged: the export was filed with cold-store
         self.assertIn("put-backup", (self.capture / "cold-store.log").read_text())
 
+    def test_single_database_mode_writes_runner_artifacts_without_cold_store(self):
+        root = self.capture.parent
+        dump_out = root / "mesh.sql"
+        sqlite_out = root / "mesh.db"
+        env = {
+            **self.env,
+            "STUB_DB_LIST": (
+                '{"databases":[{"Name":"db1","Hostname":"db1.example.test"},'
+                '{"Name":"db2","Hostname":"db2.example.test"}]}'
+            ),
+            "TURSO_EXPORT_ONLY": "db2",
+            "TURSO_EXPORT_SQL_OUT": str(dump_out),
+            "TURSO_EXPORT_SQLITE_OUT": str(sqlite_out),
+        }
+
+        result = self.run_script(env=env)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(dump_out.is_file())
+        self.assertTrue(sqlite_out.is_file())
+        self.assertEqual(dump_out.read_text().splitlines()[-1], "COMMIT;")
+        import sqlite3
+
+        with sqlite3.connect(sqlite_out) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM t").fetchone()[0], 1)
+        # Only db2 reaches the token and dump endpoints.
+        argv_logs = [p.read_text() for p in sorted(self.capture.glob("argv-*.log"))]
+        self.assertEqual(len(argv_logs), 3)
+        self.assertTrue(any("/databases/db2/auth/tokens" in line for line in argv_logs[1].splitlines()))
+        self.assertTrue(any("db2.example.test/dump" in line for line in argv_logs[2].splitlines()))
+        self.assertFalse((self.capture / "cold-store.log").exists())
+
+    def test_incomplete_single_database_output_contract_fails_before_network(self):
+        env = {**self.env, "TURSO_EXPORT_ONLY": "db1"}
+
+        result = self.run_script(env=env)
+
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("TURSO_EXPORT_SQL_OUT and TURSO_EXPORT_SQLITE_OUT", result.stderr)
+        self.assertFalse((self.capture / "count").exists())
+
     def dump_argv_lines(self):
         for argv_log in sorted(self.capture.glob("argv-*.log")):
             lines = argv_log.read_text().splitlines()

@@ -161,6 +161,17 @@ class RunnerAcceptance(RunnerFixture):
             self.assertEqual(argv[argv.index(flag) + 1], value)
         self.assertIn("--prune", argv)
 
+    def test_successful_run_removes_staging_files_for_the_next_cycle(self):
+        report = self.run_runner()
+        self.assertEqual(report, {db: "ok" for db in mod.CLASS_A_DATABASES})
+        self.assertTrue(self.work.is_dir())
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_failed_export_also_removes_its_staging_files(self):
+        report = self.run_runner(extra_env={"FAKE_EXPORT_FAIL": "atlas"})
+        self.assertTrue(report["atlas"].startswith("failed:"))
+        self.assertEqual(list(self.work.iterdir()), [])
+
     def test_custom_password_env_reaches_restic_as_restic_password(self):
         # Review finding 1: a custom --password-env NAME must reach the
         # restic child as RESTIC_PASSWORD, the interface restic reads.
