@@ -2253,6 +2253,7 @@ mod tests {
                     licence: None,
                     description: None,
                     categories: &[],
+                    http_fetch_sources: &[],
                 },
                 author,
             )
@@ -2434,6 +2435,7 @@ mod tests {
                     licence: None,
                     description: None,
                     categories: &[],
+                    http_fetch_sources: &[],
                 },
                 &author,
             )

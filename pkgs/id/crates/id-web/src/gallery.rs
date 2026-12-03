@@ -386,6 +386,7 @@ mod tests {
                 licence: None,
                 description: Some(description),
                 categories,
+                http_fetch_sources: &[],
             },
             &SigningKey::from_bytes(&[7; 32]),
         )

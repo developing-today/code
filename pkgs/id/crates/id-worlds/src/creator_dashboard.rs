@@ -522,6 +522,7 @@ mod tests {
                 licence: None,
                 description,
                 categories,
+                http_fetch_sources: &[],
             },
             by,
         )
