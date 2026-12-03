@@ -916,9 +916,12 @@ fn session_obj(d: &ChunkDetail) -> Json {
     );
     s.insert(
         "sensitivity".into(),
-        d.eff_sensitivity
-            .as_ref()
-            .map_or(Json::Null, |v| Json::String(v.clone())),
+        d.eff_sensitivity.as_ref().map_or(Json::Null, |v| {
+            Json::String(
+                Sensitivity::from_published_name(v)
+                    .map_or_else(|| v.clone(), |rung| rung.canonical_name().to_owned()),
+            )
+        }),
     );
     Json::Object(s)
 }
