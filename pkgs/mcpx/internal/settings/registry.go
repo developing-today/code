@@ -419,7 +419,7 @@ func scriptSettings() []Setting {
 			Scope: ScopeClient,
 			Enum:  []string{"off", "auto", "always"},
 			Name:  "Script compilation",
-			Short: "compile a TypeScript script to JavaScript before execution",
+			Short: "compile a TypeScript script to JavaScript before execution: off, auto or always",
 			Long: "off keeps the selected runtime's direct path. always bundles " +
 				"before execution. auto keeps runtimes with native TypeScript " +
 				"support on the direct path and compiles only when Node reports " +
