@@ -138,6 +138,99 @@ pub struct StagingUnit {
     pub embedding_model: String,
 }
 
+/// The failure code the stale-census check reports (#18768,
+/// design #9097 section 5): the runbook name a failed check points
+/// at, so an operator (or the drain sweep's report) can name the
+/// remedy from the failure alone.
+pub const CENSUS_STALE_CODE: &str = "runbook/census-stale";
+
+/// How old the newest census row may be, in seconds, before a leg
+/// that advanced after it makes the census stale: 7 days (#18768).
+pub const CENSUS_STALE_AFTER_SECS: i64 = 7 * 86_400;
+
+/// One shard's census counts (#18768): sessions and messages are
+/// `items` rows of those kinds in the shard's staging DB; chunks
+/// are its `chunks_raw` rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ShardCounts {
+    pub sessions: i64,
+    pub messages: i64,
+    pub chunks: i64,
+}
+
+/// What wrote a census row (#18768).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CensusKind {
+    /// Written by [`Registry::promote`] in the watermark transaction.
+    Promote,
+    /// Written by a manual recount ([`Registry::record_manual_census`]).
+    Manual,
+}
+
+impl CensusKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            CensusKind::Promote => "promote",
+            CensusKind::Manual => "manual",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<CensusKind> {
+        match s {
+            "promote" => Some(CensusKind::Promote),
+            "manual" => Some(CensusKind::Manual),
+            _ => None,
+        }
+    }
+}
+
+/// One census row (#18768): a measurement of the served corpus at
+/// a moment in time. `per_shard` maps each merged unit (shard) id
+/// to its counts; `sessions` / `messages` / `chunks` are the corpus
+/// totals across those shards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CensusRow {
+    pub id: i64,
+    pub corpus_watermark: i64,
+    pub measured_at: String,
+    pub kind: CensusKind,
+    pub sessions: i64,
+    pub messages: i64,
+    pub chunks: i64,
+    pub per_shard: std::collections::BTreeMap<String, ShardCounts>,
+}
+
+impl CensusRow {
+    /// The row's corpus totals as a [`ShardCounts`].
+    pub fn totals(&self) -> ShardCounts {
+        ShardCounts {
+            sessions: self.sessions,
+            messages: self.messages,
+            chunks: self.chunks,
+        }
+    }
+}
+
+/// One leg's last source-cursor advance, as the stale-census check
+/// consumes it (#18768): the leg's name and the ISO-8601 UTC time
+/// its cursor last advanced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegAdvance {
+    pub leg: String,
+    pub advanced_at: String,
+}
+
+/// A publish pair for the stale-census check's repeated-counts leg
+/// (#18768): the previous publish's counts and when it happened,
+/// and the counts the new publish is about to report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepeatedPublish {
+    pub previous: ShardCounts,
+    pub previous_published_at: String,
+    pub current: ShardCounts,
+    pub published_at: String,
+}
+
 /// Immutable audit record written as part of a successful promotion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeManifest {
@@ -1060,6 +1153,167 @@ impl Registry {
         corpus_watermark_value(&self.conn)
     }
 
+    /// The newest census row (#18768), if the corpus has ever been
+    /// measured — by a promotion or by a manual recount.
+    pub fn latest_census(&self) -> Result<Option<CensusRow>> {
+        let rows = self.census_rows()?;
+        Ok(rows.into_iter().next_back())
+    }
+
+    /// Every census row (#18768), oldest first.
+    pub fn census_rows(&self) -> Result<Vec<CensusRow>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, corpus_watermark, measured_at, kind, sessions, messages, chunks, per_shard \
+                 FROM corpus_census ORDER BY id",
+            )
+            .map_err(|e| Error::backend(format!("registry: listing census rows: {e}")))?;
+        let rows = stmt
+            .query_map([], row_to_census)
+            .map_err(|e| Error::backend(format!("registry: listing census rows: {e}")))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| {
+                Error::backend(format!("registry: listing census rows: {e}"))
+            })?);
+        }
+        Ok(out)
+    }
+
+    /// A manual recount (#18768, runbook step 11): measure the
+    /// served corpus now — every merged unit's sessions, messages
+    /// and chunks — and write the measurement as a `kind = 'manual'`
+    /// census row at the current watermark. This is the reset the
+    /// stale-census check names: after it, the newest census row is
+    /// this measurement, so cursor advances from before it no longer
+    /// make the census stale.
+    pub fn record_manual_census(&self, now: &str) -> Result<CensusRow> {
+        let per_shard = self.measure_corpus_counts(None)?;
+        let totals = census_totals(&per_shard);
+        let watermark = self.corpus_watermark()?;
+        self.conn
+            .execute(
+                "INSERT INTO corpus_census (corpus_watermark, measured_at, kind, sessions, messages, chunks, per_shard) \
+                 VALUES (?1, ?2, 'manual', ?3, ?4, ?5, ?6)",
+                params![
+                    watermark,
+                    now,
+                    totals.sessions,
+                    totals.messages,
+                    totals.chunks,
+                    census_per_shard_json(&per_shard)
+                ],
+            )
+            .map_err(|e| Error::backend(format!("registry: writing manual census row: {e}")))?;
+        self.latest_census()?.ok_or_else(|| {
+            Error::backend("registry: manual census row missing after insert".to_string())
+        })
+    }
+
+    /// The stale-census check (#18768, design #9097 section 5; the
+    /// drain sweep's report step runs this). Fails with an error
+    /// carrying [`CENSUS_STALE_CODE`] when:
+    ///
+    /// * any leg's source cursor advanced after the newest census
+    ///   row was measured and that row is older than 7 days at
+    ///   `now` (or no census row exists at all while a leg has
+    ///   advanced — an unmeasured corpus cannot be fresh); or
+    /// * `publish` names a publish whose counts repeat the previous
+    ///   publish's counts and no census row newer than that previous
+    ///   publish exists — a repeated number with no re-measurement
+    ///   behind it is a frozen count, not a steady state.
+    ///
+    /// `leg_advances` is the caller's record of when each leg's
+    /// source cursor last advanced (leg name, ISO-8601 UTC time);
+    /// legs that have never advanced are simply absent.
+    pub fn check_census_freshness(
+        &self,
+        now: &str,
+        leg_advances: &[LegAdvance],
+        publish: Option<&RepeatedPublish>,
+    ) -> Result<()> {
+        let now_epoch = parse_iso8601_utc(now).ok_or_else(|| {
+            Error::fatal(format!(
+                "registry: census check: unparseable timestamp {now:?} (want ISO-8601 UTC)"
+            ))
+        })?;
+        let rows = self.census_rows()?;
+        let latest = rows.last();
+        if let Some(advance) = leg_advances.iter().max_by(|a, b| a.advanced_at.cmp(&b.advanced_at))
+        {
+            let advance_epoch = parse_iso8601_utc(&advance.advanced_at).ok_or_else(|| {
+                Error::fatal(format!(
+                    "registry: census check: unparseable cursor-advance timestamp {:?} for leg {}",
+                    advance.advanced_at, advance.leg
+                ))
+            })?;
+            match latest {
+                None => {
+                    return Err(Error::fatal(format!(
+                        "{CENSUS_STALE_CODE}: leg {} advanced at {} but no census row exists — the corpus has never been measured; run the recount runbook (its step 11 writes a kind=manual census row)",
+                        advance.leg, advance.advanced_at
+                    )));
+                }
+                Some(row) => {
+                    let measured_epoch = parse_iso8601_utc(&row.measured_at).ok_or_else(|| {
+                        Error::fatal(format!(
+                            "registry: census check: unparseable census measured_at {:?}",
+                            row.measured_at
+                        ))
+                    })?;
+                    if advance_epoch > measured_epoch
+                        && now_epoch - measured_epoch > CENSUS_STALE_AFTER_SECS
+                    {
+                        return Err(Error::fatal(format!(
+                            "{CENSUS_STALE_CODE}: leg {} advanced at {} after the newest census row (measured {}, watermark {}) and that row is older than 7 days at {now}; run the recount runbook (its step 11 writes a kind=manual census row)",
+                            advance.leg, advance.advanced_at, row.measured_at, row.corpus_watermark
+                        )));
+                    }
+                }
+            }
+        }
+        if let Some(publish) = publish
+            && publish.current == publish.previous
+        {
+            let newer = rows.iter().any(|row| row.measured_at > publish.previous_published_at);
+            if !newer {
+                return Err(Error::fatal(format!(
+                    "{CENSUS_STALE_CODE}: the publish at {} repeats the previous publish's counts ({} sessions / {} messages / {} chunks, previous publish {}) with no newer census row; a repeated number with no re-measurement behind it is a frozen count — run the recount runbook",
+                    publish.published_at,
+                    publish.current.sessions,
+                    publish.current.messages,
+                    publish.current.chunks,
+                    publish.previous_published_at
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Measure the served corpus: per merged unit (shard), the
+    /// sessions / messages / chunks its staging DB holds. `extra`,
+    /// when given, is a unit whose promotion is in flight — counted
+    /// as served even though its registry row has not moved to
+    /// `merged` yet, so a promotion's census row describes the
+    /// corpus *after* that promotion.
+    fn measure_corpus_counts(
+        &self,
+        extra: Option<&StagingUnit>,
+    ) -> Result<std::collections::BTreeMap<String, ShardCounts>> {
+        let mut units = self.units_in_state(UnitState::Merged)?;
+        if let Some(extra) = extra
+            && !units.iter().any(|u| u.unit_id == extra.unit_id)
+        {
+            units.push(extra.clone());
+        }
+        let mut out = std::collections::BTreeMap::new();
+        for unit in &units {
+            out.insert(unit.unit_id.clone(), count_shard(&unit.db_uri)?);
+        }
+        Ok(out)
+    }
+
     /// Return the durable promotion record for a unit, if it has been promoted.
     pub fn merge_manifest(&self, unit_id: &str) -> Result<Option<MergeManifest>> {
         self.conn.query_row(
@@ -1108,7 +1362,12 @@ impl Registry {
     /// 3. the corpus watermark (#18630, design #9092 section 5.1)
     ///    increments by one in that same transaction — this promotion
     ///    lands new chunks in the served corpus, and the watermark is
-    ///    the serving path's monotonic record of that fact.
+    ///    the serving path's monotonic record of that fact;
+    /// 4. a census row (#18768, design #9097 section 5) is written in
+    ///    that same transaction, measuring the served corpus the
+    ///    promotion leaves behind (per-shard sessions / messages /
+    ///    chunks plus totals), so a published corpus number always
+    ///    carries the time it was measured.
     ///
     /// The archive is written before the registry transition commits;
     /// if that commit fails the unit stays active and the promotion
@@ -1131,6 +1390,13 @@ impl Registry {
         assert_unit_embedding_model(&unit)?;
         let staged = build_merge_manifest(&unit, now)?;
         branch_staging_db_as_archive(&unit)?;
+        // E10 (#18768, design #9097 section 5): measure the corpus
+        // this promotion leaves behind — every already-merged unit
+        // plus this one — before the transaction opens, so the
+        // census row the transaction writes describes the corpus
+        // after the promotion, not before it.
+        let census_per_shard = self.measure_corpus_counts(Some(&unit))?;
+        let census_sums = census_totals(&census_per_shard);
         let tx = self.conn.unchecked_transaction().map_err(|e| {
             Error::backend(format!("registry: beginning promotion for {unit_id}: {e}"))
         })?;
@@ -1154,6 +1420,38 @@ impl Registry {
         .map_err(|e| {
             Error::backend(format!(
                 "registry: incrementing corpus watermark for {unit_id}: {e}"
+            ))
+        })?;
+        // E10 (#18768, design #9097 section 5): the census row for
+        // this promotion, in the same transaction as the watermark
+        // bump above — a published corpus number is always a census
+        // row, so it always carries the time it was measured. The
+        // watermark value recorded is the post-increment value read
+        // back inside this transaction.
+        let new_watermark: i64 = tx
+            .query_row("SELECT value FROM corpus_watermark WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .map_err(|e| {
+                Error::backend(format!(
+                    "registry: reading incremented corpus watermark for {unit_id}: {e}"
+                ))
+            })?;
+        tx.execute(
+            "INSERT INTO corpus_census (corpus_watermark, measured_at, kind, sessions, messages, chunks, per_shard) \
+             VALUES (?1, ?2, 'promote', ?3, ?4, ?5, ?6)",
+            params![
+                new_watermark,
+                now,
+                census_sums.sessions,
+                census_sums.messages,
+                census_sums.chunks,
+                census_per_shard_json(&census_per_shard)
+            ],
+        )
+        .map_err(|e| {
+            Error::backend(format!(
+                "registry: writing census row for {unit_id}: {e}"
             ))
         })?;
         let changed = tx.execute(
@@ -1476,6 +1774,29 @@ fn ensure_registry(conn: &Connection) -> Result<()> {
          )",
     )
     .map_err(|e| Error::backend(format!("registry: creating corpus_watermark table: {e}")))?;
+    // E10 migration (#18768, design #9097 section 5): the corpus
+    // census. One row per measurement of the served corpus — written
+    // by `promote` in the same transaction as the watermark bump
+    // (kind = 'promote'), or by a manual recount through
+    // `Registry::record_manual_census` (kind = 'manual'). A published
+    // corpus number is always one of these rows, so it always
+    // carries the time it was measured. `per_shard` is a JSON object
+    // mapping each merged unit (shard) id to its
+    // {sessions, messages, chunks} counts; the three INTEGER columns
+    // are the corpus totals.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS corpus_census (
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           corpus_watermark INTEGER NOT NULL,
+           measured_at TEXT NOT NULL,
+           kind TEXT NOT NULL CHECK (kind IN ('promote', 'manual')),
+           sessions INTEGER NOT NULL,
+           messages INTEGER NOT NULL,
+           chunks INTEGER NOT NULL,
+           per_shard TEXT NOT NULL
+         )",
+    )
+    .map_err(|e| Error::backend(format!("registry: creating corpus_census table: {e}")))?;
     Ok(())
 }
 
@@ -1526,6 +1847,132 @@ pub fn corpus_watermark_value(conn: &Connection) -> Result<i64> {
         .optional()
         .map_err(|e| Error::backend(format!("registry: reading corpus watermark: {e}")))?;
     Ok(value.unwrap_or(0))
+}
+
+/// Count one shard (a merged unit's staging DB) for a census row
+/// (#18768): items of kind `session` and `message`, and every
+/// `chunks_raw` row. The staging DB is per-unit, so whole-database
+/// counts are that unit's counts.
+fn count_shard(db_uri: &str) -> Result<ShardCounts> {
+    let conn = open(Path::new(db_uri))?;
+    let count = |sql: &str| -> Result<i64> {
+        conn.query_row(sql, [], |r| r.get(0))
+            .map_err(|e| Error::backend(format!("census: counting {db_uri}: {e}")))
+    };
+    Ok(ShardCounts {
+        sessions: count("SELECT COUNT(*) FROM items WHERE kind = 'session'")?,
+        messages: count("SELECT COUNT(*) FROM items WHERE kind = 'message'")?,
+        chunks: count("SELECT COUNT(*) FROM chunks_raw")?,
+    })
+}
+
+/// Sum per-shard census counts into corpus totals (#18768).
+fn census_totals(per_shard: &std::collections::BTreeMap<String, ShardCounts>) -> ShardCounts {
+    per_shard.values().fold(ShardCounts::default(), |acc, c| ShardCounts {
+        sessions: acc.sessions + c.sessions,
+        messages: acc.messages + c.messages,
+        chunks: acc.chunks + c.chunks,
+    })
+}
+
+/// Encode per-shard census counts as the JSON object the
+/// `corpus_census.per_shard` column stores (#18768).
+fn census_per_shard_json(per_shard: &std::collections::BTreeMap<String, ShardCounts>) -> String {
+    let map: serde_json::Map<String, serde_json::Value> = per_shard
+        .iter()
+        .map(|(unit, c)| {
+            (
+                unit.clone(),
+                serde_json::json!({
+                    "sessions": c.sessions,
+                    "messages": c.messages,
+                    "chunks": c.chunks,
+                }),
+            )
+        })
+        .collect();
+    serde_json::Value::Object(map).to_string()
+}
+
+fn row_to_census(row: &rusqlite::Row<'_>) -> rusqlite::Result<CensusRow> {
+    let kind_s: String = row.get(3)?;
+    let kind = CensusKind::parse(&kind_s).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            3,
+            rusqlite::types::Type::Text,
+            format!("unknown census kind {kind_s:?}").into(),
+        )
+    })?;
+    let per_shard_s: String = row.get(7)?;
+    let parsed: serde_json::Value = serde_json::from_str(&per_shard_s).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(
+            7,
+            rusqlite::types::Type::Text,
+            format!("unparseable census per_shard JSON: {e}").into(),
+        )
+    })?;
+    let mut per_shard = std::collections::BTreeMap::new();
+    if let Some(object) = parsed.as_object() {
+        for (unit, counts) in object {
+            let get = |key: &str| counts.get(key).and_then(serde_json::Value::as_i64).unwrap_or(0);
+            per_shard.insert(
+                unit.clone(),
+                ShardCounts {
+                    sessions: get("sessions"),
+                    messages: get("messages"),
+                    chunks: get("chunks"),
+                },
+            );
+        }
+    }
+    Ok(CensusRow {
+        id: row.get(0)?,
+        corpus_watermark: row.get(1)?,
+        measured_at: row.get(2)?,
+        kind,
+        sessions: row.get(4)?,
+        messages: row.get(5)?,
+        chunks: row.get(6)?,
+        per_shard,
+    })
+}
+
+/// Parse an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SS`, optional
+/// fractional seconds, `Z` or `+00:00` suffix) into epoch seconds.
+/// Returns `None` for anything else — census timestamps are written
+/// by this module's callers in that shape, and a shape this parser
+/// cannot read must fail the check loudly rather than compare as
+/// strings. Days-from-civil is Howard Hinnant's algorithm, the same
+/// one `classify.rs` uses.
+fn parse_iso8601_utc(s: &str) -> Option<i64> {
+    let s = s.strip_suffix('Z').or_else(|| s.strip_suffix("+00:00")).unwrap_or(s);
+    let (date, time) = s.split_once('T')?;
+    let mut d = date.split('-');
+    let year: i64 = d.next()?.parse().ok()?;
+    let month: i64 = d.next()?.parse().ok()?;
+    let day: i64 = d.next()?.parse().ok()?;
+    if d.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (time, _fraction) = match time.split_once('.') {
+        Some((t, f)) if f.chars().all(|c| c.is_ascii_digit()) && !f.is_empty() => (t, f),
+        _ => (time, ""),
+    };
+    let mut t = time.split(':');
+    let hour: i64 = t.next()?.parse().ok()?;
+    let minute: i64 = t.next()?.parse().ok()?;
+    let second: i64 = t.next()?.parse().ok()?;
+    if t.next().is_some() || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
 pub(crate) fn open(path: &Path) -> Result<Connection> {
@@ -1673,6 +2120,214 @@ mod tests {
         // Durable: a fresh Registry over the same file reads 2.
         let reopened = Registry::open(&reg_path).expect("reopen registry");
         assert_eq!(reopened.corpus_watermark().expect("watermark read"), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn stage_census_unit(dir: &Path, reg: &Registry, unit_id: &str, sessions: i64, messages: i64) {
+        let db = provision_unit(dir, reg, unit_id);
+        stamp_embedding_model(&db, EMBEDDING_MODEL_ID);
+        let conn = Connection::open(&db).expect("open staged unit");
+        let mut item_id = 0i64;
+        for (kind, n) in [("session", sessions), ("message", messages)] {
+            for i in 0..n {
+                conn.execute(
+                    "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES (?1, ?2, ?3, 'internal', 'now')",
+                    params![unit_id, kind, format!("{kind} {i}")],
+                )
+                .expect("stage census item");
+                item_id = conn.last_insert_rowid();
+                conn.execute(
+                    "INSERT INTO chunks_raw (item_id, idx, text, content_hash, created_at) VALUES (?1, 0, 'chunk', 'hash', 'now')",
+                    params![item_id],
+                )
+                .expect("stage census chunk");
+            }
+        }
+        let _ = item_id;
+    }
+
+    /// Oracle: the #18768 acceptance criterion 1 (design #9097
+    /// section 5). Each promotion writes a census row in the same
+    /// transaction as the watermark bump: the row carries the
+    /// post-increment watermark, the promotion's timestamp, and the
+    /// per-shard sessions / messages / chunks of the corpus the
+    /// promotion leaves behind (the second row counts both shards).
+    /// A refused promotion writes no census row.
+    #[test]
+    fn promote_writes_a_census_row_with_the_watermark_bump() {
+        let dir =
+            std::env::temp_dir().join(format!("atlas-stage-unit-{}-census", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reg = Registry::in_memory().expect("registry");
+
+        stage_census_unit(&dir, &reg, "unit-one", 1, 2);
+        reg.promote("unit-one", "2026-12-03T00:00:00Z")
+            .expect("first promote");
+        let rows = reg.census_rows().expect("census rows");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, CensusKind::Promote);
+        assert_eq!(rows[0].corpus_watermark, 1);
+        assert_eq!(rows[0].measured_at, "2026-12-03T00:00:00Z");
+        assert_eq!(
+            rows[0].totals(),
+            ShardCounts { sessions: 1, messages: 2, chunks: 3 }
+        );
+        assert_eq!(
+            rows[0].per_shard["unit-one"],
+            ShardCounts { sessions: 1, messages: 2, chunks: 3 }
+        );
+
+        stage_census_unit(&dir, &reg, "unit-two", 2, 0);
+        reg.promote("unit-two", "2026-12-03T01:00:00Z")
+            .expect("second promote");
+        let rows = reg.census_rows().expect("census rows");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].corpus_watermark, 2);
+        assert_eq!(
+            rows[1].totals(),
+            ShardCounts { sessions: 3, messages: 2, chunks: 5 }
+        );
+        assert_eq!(rows[1].per_shard.len(), 2);
+
+        // A refused promotion (non-mandated model) writes no row.
+        let db = provision_unit(&dir, &reg, "unit-refused");
+        stamp_embedding_model(&db, "some-other-model");
+        Connection::open(&db)
+            .expect("open staged unit")
+            .execute(
+                "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES ('unit-refused', 'session', 'payload', 'internal', 'now')",
+                [],
+            )
+            .expect("stage test item");
+        assert!(reg.promote("unit-refused", "2026-12-03T02:00:00Z").is_err());
+        assert_eq!(reg.census_rows().expect("census rows").len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: the #18768 acceptance criterion 2, both legs. The
+    /// stale-census check fails with `runbook/census-stale` when a
+    /// leg's cursor advanced after the newest census row and that
+    /// row is older than 7 days; it also fails when a publish
+    /// repeats the previous publish's counts with no newer census
+    /// row. Inside 7 days, and for a publish backed by a newer
+    /// census, it passes.
+    #[test]
+    fn census_freshness_check_fails_on_stale_and_repeated_counts() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-stage-unit-{}-census-stale",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reg = Registry::in_memory().expect("registry");
+        stage_census_unit(&dir, &reg, "unit-one", 1, 1);
+        reg.promote("unit-one", "2026-12-01T00:00:00Z")
+            .expect("promote");
+        let advance = vec![LegAdvance {
+            leg: "queue".to_string(),
+            advanced_at: "2026-12-02T00:00:00Z".to_string(),
+        }];
+
+        // Cursor advanced after the census, but the row is < 7 days
+        // old: fresh.
+        reg.check_census_freshness("2026-12-07T00:00:00Z", &advance, None)
+            .expect("census under 7 days old is fresh");
+        // Same advance, row now older than 7 days: stale.
+        let err = reg
+            .check_census_freshness("2026-12-09T00:00:01Z", &advance, None)
+            .expect_err("census older than 7 days with a later advance is stale");
+        assert!(
+            err.to_string().contains(CENSUS_STALE_CODE),
+            "unexpected error: {err}"
+        );
+        // A cursor that advanced *before* the census never makes it
+        // stale, however old the row is.
+        let old_advance = vec![LegAdvance {
+            leg: "queue".to_string(),
+            advanced_at: "2026-11-30T00:00:00Z".to_string(),
+        }];
+        reg.check_census_freshness("2026-12-20T00:00:00Z", &old_advance, None)
+            .expect("advance before the census is covered by it");
+
+        // Repeated publish counts with no newer census: stale.
+        let totals = reg
+            .latest_census()
+            .expect("census read")
+            .expect("census row")
+            .totals();
+        let publish = RepeatedPublish {
+            previous: totals,
+            previous_published_at: "2026-12-02T00:00:00Z".to_string(),
+            current: totals,
+            published_at: "2026-12-03T00:00:00Z".to_string(),
+        };
+        let err = reg
+            .check_census_freshness("2026-12-03T00:00:00Z", &[], Some(&publish))
+            .expect_err("repeated counts with no newer census are stale");
+        assert!(
+            err.to_string().contains(CENSUS_STALE_CODE),
+            "unexpected error: {err}"
+        );
+        // Changed counts are not a repeat: the leg passes.
+        let changed = RepeatedPublish {
+            current: ShardCounts { sessions: 9, ..totals },
+            ..publish.clone()
+        };
+        reg.check_census_freshness("2026-12-03T00:00:00Z", &[], Some(&changed))
+            .expect("changed counts are not a repeat");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: the #18768 acceptance criterion 3. A manual recount
+    /// writes a `kind = 'manual'` census row that clears the
+    /// stale-census check: a leg advance that made the promote-time
+    /// census stale no longer fails once the recount — measured
+    /// after that advance — is the newest row, and a repeated
+    /// publish backed by the recount passes too.
+    #[test]
+    fn manual_census_row_clears_the_stale_check() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-stage-unit-{}-census-manual",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reg = Registry::in_memory().expect("registry");
+        stage_census_unit(&dir, &reg, "unit-one", 1, 1);
+        reg.promote("unit-one", "2026-12-01T00:00:00Z")
+            .expect("promote");
+        let advance = vec![LegAdvance {
+            leg: "queue".to_string(),
+            advanced_at: "2026-12-02T00:00:00Z".to_string(),
+        }];
+        assert!(
+            reg.check_census_freshness("2026-12-09T00:00:01Z", &advance, None)
+                .is_err()
+        );
+
+        let manual = reg
+            .record_manual_census("2026-12-09T01:00:00Z")
+            .expect("manual census");
+        assert_eq!(manual.kind, CensusKind::Manual);
+        assert_eq!(manual.corpus_watermark, 1);
+        assert_eq!(
+            manual.totals(),
+            ShardCounts { sessions: 1, messages: 1, chunks: 2 }
+        );
+        reg.check_census_freshness("2026-12-09T02:00:00Z", &advance, None)
+            .expect("manual census clears the stale leg advance");
+
+        // And a repeated publish whose previous publish predates
+        // the manual recount is backed by a newer census: it passes.
+        let publish = RepeatedPublish {
+            previous: manual.totals(),
+            previous_published_at: "2026-12-05T00:00:00Z".to_string(),
+            current: manual.totals(),
+            published_at: "2026-12-09T03:00:00Z".to_string(),
+        };
+        reg.check_census_freshness("2026-12-09T03:00:00Z", &[], Some(&publish))
+            .expect("manual census backs the repeated publish");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
