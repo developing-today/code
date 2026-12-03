@@ -129,10 +129,12 @@ impl<T: PipelineTransport> TursoRecordBackend<T> {
                 vec![arg_text(COUNTER_ROW)],
             ))
             .map_err(|_| unavailable())?;
-        match result.rows.first().as_deref() {
+        match result.rows.first() {
             None => Ok(0),
-            Some([SqlValue::Integer(value)]) => Ok(*value),
-            Some(_) => Err(StoreError::Corrupt("recommendation counter row shape")),
+            Some(row) => match row.as_slice() {
+                [SqlValue::Integer(value)] => Ok(*value),
+                _ => Err(StoreError::Corrupt("recommendation counter row shape")),
+            },
         }
     }
 }
