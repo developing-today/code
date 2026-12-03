@@ -57,6 +57,8 @@ pub mod location_index;
 pub mod location_policy;
 pub mod login_authorizer;
 pub mod login_binding;
+mod login_client;
+pub use login_client::LoginHttpClient;
 pub mod login_wire;
 pub mod media;
 pub mod name_candidates;
