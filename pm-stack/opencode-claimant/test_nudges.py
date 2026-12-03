@@ -6,9 +6,8 @@ Run:  python3 -m unittest pm-stack/opencode-claimant/test_nudges.py
 The oracle is #1338's nudge rule text, carried into #1187 as its
 next slice:
 
-- nudge at most twice per stall episode (message injection
-  through the verified transport), then escalate to the fleet as
-  a stuck-holder case;
+- one delivered nudge per confirmed-stall episode, then escalate
+  on the next confirmed stalled round;
 - only CONFIRMED stalls actuate (babysitter.py's verdict +
   confirmed flag); a suspect is data, not a trigger;
 - unbound sessions are observed, never driven (babysitter.py's
@@ -224,13 +223,13 @@ class TestPlan(unittest.TestCase):
         )
 
     def test_spent_budget_plans_escalation(self):
-        prior = {"ses_stuck": {"nudges_sent": 2, "escalated": False}}
+        prior = {"ses_stuck": {"nudges_sent": 1, "escalated": False}}
         actions = nudges.plan_actions(record(verdicts={"ses_stuck": stalled()}), prior)
         self.assertEqual(len(actions), 1)
         self.assertEqual(actions[0]["kind"], "escalate")
 
     def test_escalated_episode_plans_nothing(self):
-        prior = {"ses_stuck": {"nudges_sent": 2, "escalated": True}}
+        prior = {"ses_stuck": {"nudges_sent": 1, "escalated": True}}
         actions = nudges.plan_actions(record(verdicts={"ses_stuck": stalled()}), prior)
         self.assertEqual(actions, [])
 
@@ -329,26 +328,25 @@ class TestNudgeStep(unittest.TestCase):
             self.assertEqual(state["sessions"]["ses_stuck"]["nudges_sent"], 1)
             self.assertEqual(state["sessions"]["ses_stuck"]["escalated"], False)
 
-    def test_episode_walks_nudge_nudge_escalate_then_stops(self):
+    def test_episode_walks_nudge_escalate_then_stops(self):
         fx = FakeEffects()
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp)
             rec = record(verdicts={"ses_stuck": stalled()})
             self._step(fx, rec, state_dir)
-            self._step(fx, rec, state_dir)
-            out3 = self._step(fx, rec, state_dir)
-            self.assertEqual(len(fx.sent), 2)
+            out2 = self._step(fx, rec, state_dir)
+            self.assertEqual(len(fx.sent), 1)
             self.assertEqual(len(fx.notes), 1)
             note = fx.notes[0]
             self.assertEqual(note["task_id"], 101)
             self.assertEqual(note["session_id"], "ses_stuck")
             self.assertEqual(note["repo"], "developing-today/code")
             self.assertEqual(note["issue_number"], 4242)
-            self.assertEqual(note["nudges_sent"], 2)
-            self.assertEqual(out3["actions"][0]["detail"], "noted")
-            out4 = self._step(fx, rec, state_dir)
-            self.assertEqual(out4["actions"], [])
-            self.assertEqual(len(fx.sent), 2)
+            self.assertEqual(note["nudges_sent"], 1)
+            self.assertEqual(out2["actions"][0]["detail"], "noted")
+            out3 = self._step(fx, rec, state_dir)
+            self.assertEqual(out3["actions"], [])
+            self.assertEqual(len(fx.sent), 1)
             self.assertEqual(len(fx.notes), 1)
 
     def test_failed_send_consumes_no_budget(self):
