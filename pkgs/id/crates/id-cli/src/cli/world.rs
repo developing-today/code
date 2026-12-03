@@ -1243,6 +1243,11 @@ pub enum WorldCommand {
     /// Inspect or copy a durable world's journal file (F11.12 journal
     /// format management). Local only; no host is contacted.
     Journal(WorldJournalArgs),
+    /// Discover, apply or follow updates to a durable world's installed
+    /// program bundle (#8546). Local only: the world is opened offline
+    /// for one owner act, and no host or registry is contacted.
+    #[cfg(feature = "sandbox")]
+    Program(WorldProgramArgs),
     /// Publish a signed world announcement to pkarr relays (#10706).
     ///
     /// Signs with the world key in `--key-file` (an owner-only file,
@@ -1304,6 +1309,77 @@ pub struct WorldLookupArgs {
     /// developing-today relay.
     #[arg(long = "relay")]
     pub relays: Vec<String>,
+}
+
+/// The arguments of `id world program`: an owner act on a durable
+/// world's installed program bundle (#8546).
+#[derive(Args, Debug)]
+pub struct WorldProgramArgs {
+    #[command(subcommand)]
+    pub action: ProgramCommand,
+}
+
+/// How a bundle install follows later versions of its program.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgramPolicyArg {
+    /// Exactly the installed content hash; nothing changes without a new
+    /// install.
+    Pinned,
+    /// Discover later versions on the install's own (author, name) line.
+    Tracking,
+}
+
+/// What `id world program` does to a durable world's installed bundle.
+#[derive(Subcommand, Debug)]
+pub enum ProgramCommand {
+    /// List which of the given bundle files are later releases of the
+    /// world's installed program line. Changes nothing.
+    Updates {
+        /// Directory of the world (the one holding `journal.jsonl`).
+        dir: PathBuf,
+        /// A program bundle file to check (repeatable).
+        #[arg(long = "bundle", value_name = "FILE")]
+        bundles: Vec<PathBuf>,
+        /// Print one JSON object instead of text lines.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Update the world's installed program to a later release from a
+    /// bundle file. The running state carries into the new version. An
+    /// update outside the envelope (a new ABI, wider capabilities) only
+    /// applies with `--approve`; without it nothing changes.
+    Update {
+        /// Directory of the world (the one holding `journal.jsonl`).
+        dir: PathBuf,
+        /// The program bundle file of the later release.
+        #[arg(long = "bundle", value_name = "FILE")]
+        bundle: PathBuf,
+        /// An author key (64 hex characters) whose bundles the world
+        /// trusts (repeatable). With none, the world keeps no trust list.
+        #[arg(long = "trust-key", value_name = "HEX")]
+        trust_keys: Vec<String>,
+        /// Deterministic seed supplied to the program's initializer.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Approve an update that falls outside the envelope.
+        #[arg(long)]
+        approve: bool,
+        /// Print one JSON object instead of text lines.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set how the world's bundle install follows later versions. The
+    /// change is journaled and survives a restart.
+    Policy {
+        /// Directory of the world (the one holding `journal.jsonl`).
+        dir: PathBuf,
+        /// The policy to set.
+        #[arg(value_enum)]
+        policy: ProgramPolicyArg,
+        /// Print one JSON object instead of text lines.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// The arguments of `id world journal`: a subcommand over a world
