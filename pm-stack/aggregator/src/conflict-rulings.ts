@@ -71,9 +71,7 @@ function quoted(values: readonly string[]): string {
   return values.map((v) => `"${v}"`).join(" or ");
 }
 
-export function validateRulingInput(
-  body: unknown,
-): { ok: true; value: RulingInput } | { ok: false; error: string } {
+export function validateRulingInput(body: unknown): { ok: true; value: RulingInput } | { ok: false; error: string } {
   if (typeof body !== "object" || body === null) return { ok: false, error: "body must be an object" };
   const b = body as Record<string, unknown>;
   if (!isRulingClassId(b.classId))

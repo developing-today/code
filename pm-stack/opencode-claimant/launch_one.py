@@ -383,6 +383,68 @@ def route_for(row):
     return "opencode-route", "workhorse"
 
 
+# --- Routing policy as config (#1187 criterion 4) ----------------------
+#
+# .opencode/instructions/routing-policy.md is the policy: Workhorse is
+# the default route; the Specialist/Summit class (the #1187 design's
+# Frontier tier) is reached only by a fresh launch with the reason
+# recorded — "a launch whose reason is not recorded is not a policy
+# escalation". ROUTE_TIERS is that policy as data: route leaf -> tier
+# class. A leaf missing from the table is "unclassified": recorded as
+# such in the ledger entry, never silently read as the default.
+ROUTE_TIERS = {
+    "workhorse": "workhorse",
+    "fast": "fast",
+    "specialist": "frontier",
+    "summit": "frontier",
+    "frontier": "frontier",
+}
+
+# Packet/progress keys that carry a recorded escalation reason, read in
+# route_for's precedence (progress, then packet).
+ESCALATION_REASON_KEYS = ("escalation_reason", "route_reason")
+
+
+def escalation_reason_for(row):
+    """The recorded escalation reason for the row's route, else None:
+    a top-level escalation_reason/route_reason string on progress or
+    packet, or the reason carried on a dict-shaped route record."""
+    for source in (row.get("progress") or {}, packet_for(row)):
+        for key in ESCALATION_REASON_KEYS:
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        route = source.get("route")
+        if isinstance(route, dict):
+            for key in ESCALATION_REASON_KEYS + ("reason",):
+                value = route.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    return None
+
+
+def routing_decision(row):
+    """The launch's routing ledger entry (#1187 criterion 4): the
+    route route_for picked, its tier class from ROUTE_TIERS, and — for
+    a frontier-tier route — the recorded escalation reason, with
+    escalation_reason_recorded False when none was recorded (the
+    weekly report's flag; null for non-frontier tiers, where no reason
+    is owed). Workhorse-first is the observed default because route_for
+    falls back to workhorse and this entry makes every deviation from
+    it visible in the launch record."""
+    prov, mdl = route_for(row)
+    tier = ROUTE_TIERS.get(mdl, "unclassified")
+    reason = escalation_reason_for(row) if tier == "frontier" else None
+    return {
+        "route": f"{prov}/{mdl}",
+        "tier": tier,
+        "escalation_reason": reason,
+        "escalation_reason_recorded": (reason is not None)
+        if tier == "frontier"
+        else None,
+    }
+
+
 def exhausted(row):
     return (row.get("attempts") or 0) >= (row.get("max_attempts") or 0)
 
@@ -873,6 +935,7 @@ def launch(queue_name, task_id):
         "repo": repo,
         "directory": directory,
         "route": f"{prov}/{mdl}",
+        "routing": routing_decision(row),
         "worker_id": worker_id,
         "source_status": status,
         "ok": prompt_ok,
@@ -1002,6 +1065,7 @@ def preflight(queue_name, task_id):
         "repo": repo,
         "directory": REPOS[queue_name][1],
         "route": route_for(row),
+        "routing": routing_decision(row),
         "cap_room": cap_room if cap_room != -1 else None,
         "mode": mode,
         "blockers": blockers,

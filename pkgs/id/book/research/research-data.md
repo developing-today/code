@@ -45,13 +45,13 @@ The world journal records entries, not table mutations; blobs are content-addres
 
 ### Namespaces exist as a registry, not yet as a policy
 
-`id-store` has a `namespace_registry.rs`, and the admission pipeline already returns namespaced, non-authoritative annotations that must stay inside the returning hook's own registered namespace. So namespaces already scope *annotation authority*. They do not yet scope *storage*: nothing in the registry says which store profile, retention, or replication shape a namespace lives under. That is the cheapest high-leverage extension this track found (IDEA-0492).
+`id-store` has a `namespace_registry.rs`, and the admission pipeline already returns namespaced, non-authoritative annotations that must stay inside the returning hook's own registered namespace. So namespaces already scope _annotation authority_. They do not yet scope _storage_: nothing in the registry says which store profile, retention, or replication shape a namespace lives under. That is the cheapest high-leverage extension this track found (IDEA-0492).
 
 ## The candidate stores, one by one
 
 ### Redpanda / Kafka-class logs
 
-A durable, partitioned event log with consumer groups. **Steal:** the consumer-group offset model for fan-out readers of the envelope stream — ID's Atlas sweep legs already think in cursors. **Avoid:** adopting a log broker as a second event truth beside the journal. A broker is a transport and fan-out shape (Track E's territory); the moment journal entries are *only* in the broker, the rebuild property dies. Verdict: evaluate as a hosted fan-out projection of the journal, never as its home (IDEA-0496).
+A durable, partitioned event log with consumer groups. **Steal:** the consumer-group offset model for fan-out readers of the envelope stream — ID's Atlas sweep legs already think in cursors. **Avoid:** adopting a log broker as a second event truth beside the journal. A broker is a transport and fan-out shape (Track E's territory); the moment journal entries are _only_ in the broker, the rebuild property dies. Verdict: evaluate as a hosted fan-out projection of the journal, never as its home (IDEA-0496).
 
 ### NATS / JetStream
 
@@ -59,7 +59,7 @@ Subject-based messaging with an embedded, single-binary streaming leg (JetStream
 
 ### Parquet / columnar
 
-Columnar files plus a table format (Iceberg/Delta-class) give cheap analytical scans and a natural export shape. **Steal:** Parquet as the *export and measurement* format — the measurement chapters already argue from exported rows, and a columnar snapshot of a namespace is the honest way to let outsiders verify scale claims. **Avoid:** any columnar store in the write path; worlds are row-and-journal shaped. Verdict: a snapshot exporter per namespace, rebuildable from the journal, is a small and safe slice (IDEA-0495).
+Columnar files plus a table format (Iceberg/Delta-class) give cheap analytical scans and a natural export shape. **Steal:** Parquet as the _export and measurement_ format — the measurement chapters already argue from exported rows, and a columnar snapshot of a namespace is the honest way to let outsiders verify scale claims. **Avoid:** any columnar store in the write path; worlds are row-and-journal shaped. Verdict: a snapshot exporter per namespace, rebuildable from the journal, is a small and safe slice (IDEA-0495).
 
 ### S3 / object storage
 
@@ -67,15 +67,15 @@ Content-addressed blobs map onto object storage one-to-one: the hash is the key,
 
 ### Graph databases and GraphBLAS
 
-Dedicated graph engines (Kuzu/LadybugDB — embeddable, Cypher-speaking) optimise traversal-heavy queries; GraphBLAS reframes traversal as sparse-matrix algebra (BFS as matrix-vector multiply), which is how the largest graph analytics actually run. **Steal:** the GraphBLAS framing for the *measurement* question — which of ID's graph shapes (note links, backlinks, federation reachability) are traversal-bound and would benefit from a matrix kernel behind the existing boundary. **Avoid:** a second query language exposed to apps; Cypher/GQL at the app surface would fork IDEA-0003's boundary. Verdict: one bounded experiment — the note-link/backlink projection recomputed as a sparse-matrix product, compared against `graph_index.rs` on the measurement harness (IDEA-0497).
+Dedicated graph engines (Kuzu/LadybugDB — embeddable, Cypher-speaking) optimise traversal-heavy queries; GraphBLAS reframes traversal as sparse-matrix algebra (BFS as matrix-vector multiply), which is how the largest graph analytics actually run. **Steal:** the GraphBLAS framing for the _measurement_ question — which of ID's graph shapes (note links, backlinks, federation reachability) are traversal-bound and would benefit from a matrix kernel behind the existing boundary. **Avoid:** a second query language exposed to apps; Cypher/GQL at the app surface would fork IDEA-0003's boundary. Verdict: one bounded experiment — the note-link/backlink projection recomputed as a sparse-matrix product, compared against `graph_index.rs` on the measurement harness (IDEA-0497).
 
 ### Falcor (and the GraphQL-adjacent lesson)
 
-Netflix's Falcor is not a store; it is a *graph access pattern*: one virtual JSON graph, path-based reads, a router that batches and dedupes behind it, and aggressive normalisation of responses into the client's cache. **Steal:** the path-set request shape for graph reads across hosts — a client asks for paths, the host resolves each against its own stores, and partial failure is per-path, which matches ID's "what a disconnected node can say about the graph" problem exactly. **Avoid:** Falcor itself (unmaintained upstream) and any client-side cache coherence promises stronger than "the journal sequence tells you if you are stale". Verdict: adopt the pattern in the graph-access design, not the library (IDEA-0498).
+Netflix's Falcor is not a store; it is a _graph access pattern_: one virtual JSON graph, path-based reads, a router that batches and dedupes behind it, and aggressive normalisation of responses into the client's cache. **Steal:** the path-set request shape for graph reads across hosts — a client asks for paths, the host resolves each against its own stores, and partial failure is per-path, which matches ID's "what a disconnected node can say about the graph" problem exactly. **Avoid:** Falcor itself (unmaintained upstream) and any client-side cache coherence promises stronger than "the journal sequence tells you if you are stale". Verdict: adopt the pattern in the graph-access design, not the library (IDEA-0498).
 
 ### Content-addressed blobs beyond worlds
 
-Blobs are content-addressed inside world journals today. The generalisation — every media/document byte in ID addressed by hash, with the graph holding only references — is the pattern IPFS and atproto both validate at scale, and `id-import-atproto` already imports one such corpus. The gap is a *cross-namespace* blob store with a GC rule tied to journal reachability (`graph_gc.rs` exists for the graph; the blob analogue is the missing half, IDEA-0499).
+Blobs are content-addressed inside world journals today. The generalisation — every media/document byte in ID addressed by hash, with the graph holding only references — is the pattern IPFS and atproto both validate at scale, and `id-import-atproto` already imports one such corpus. The gap is a _cross-namespace_ blob store with a GC rule tied to journal reachability (`graph_gc.rs` exists for the graph; the blob analogue is the missing half, IDEA-0499).
 
 ## Namespaces as the declaration point
 

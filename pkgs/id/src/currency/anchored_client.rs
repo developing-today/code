@@ -22,10 +22,16 @@
 //! `convert` executes against a rate authorisation the caller presents; the
 //! gateway answers with the conversion's terms and every ledger leg.
 //!
-//! Not yet covered here: `supply`, `snapshot` and `accept_payment` for the
-//! anchored binding.
+//! `accept_payment` checks a payment the payer presents against the ledger:
+//! the graph object must verify, and a ledger transfer stamped with it must
+//! credit this account's holder account with exactly its amount (§4, anchored
+//! binding: the §3 join for one object replaces the fold check).
+//!
+//! Not yet covered here: `supply` and `snapshot` for the anchored binding.
 
 use std::collections::BTreeMap;
+
+use id_currency_registry::{AccountKind, account_spec};
 
 use p2panda_core::{Hash, SeqNum, SigningKey};
 
@@ -34,16 +40,17 @@ use crate::currency::gateway::{
     Convert, CurrencyOp, CurrencyRequest, GatewayError, Issue, RegisterCurrency, Transfer,
     sign_request,
 };
-use crate::currency::gateway_poc::{Receipt, SignedReceipt, verify_receipt};
+use crate::currency::gateway_poc::{GraphLog, Receipt, SignedReceipt, verify_receipt};
 use crate::currency::gateway_service::{
     ConversionPresentation, ConversionResponse, GatewayService, IntentStore, ServiceError,
 };
 use crate::currency::graph::{
-    CurrencyBinding, CurrencyDefinition, CurrencyId, SupplyCap, TokenError, TokenIssue,
-    TokenTransfer, sign_definition, sign_issue, sign_transfer,
+    CurrencyBinding, CurrencyDefinition, CurrencyId, RECEIPT_KIND, SupplyCap, TRANSFER_KIND,
+    TokenError, TokenIssue, TokenReceipt, TokenTransfer, sign_definition, sign_issue, sign_receipt,
+    sign_transfer,
 };
-use crate::currency::{IssuerId, issuer_id};
-use crate::currency_poc::ledger::LedgerBackend;
+use crate::currency::{IssuerId, author_id, issuer_id};
+use crate::currency_poc::ledger::{AccountBalance, LedgerBackend, Transfer as LedgerTransfer};
 use crate::directory_auth::Signed;
 use crate::hosted_binding::hex_encode;
 
@@ -90,6 +97,19 @@ pub trait GatewayTransport {
         now: u64,
         presented: &ConversionPresentation,
     ) -> Result<ConversionResponse, ServiceError>;
+
+    /// The ledger a currency is anchored to, if the gateway knows it.
+    fn ledger_of(&self, currency: &[u8; 32]) -> Option<u32>;
+
+    /// Every ledger transfer stamped with `stamp` in its `user_data_128`.
+    fn stamped_transfers(&self, stamp: u128) -> Vec<LedgerTransfer>;
+
+    /// The issuing account a currency's registration names, if the gateway
+    /// knows the currency.
+    fn issuer_of(&self, currency: &[u8; 32]) -> Option<String>;
+
+    /// A ledger account's posted totals, if the ledger holds the account.
+    fn account_totals(&self, account: u128) -> Option<AccountBalance>;
 }
 
 impl<B: LedgerBackend, I: IntentStore> GatewayTransport for GatewayService<B, I> {
@@ -124,6 +144,24 @@ impl<B: LedgerBackend, I: IntentStore> GatewayTransport for GatewayService<B, I>
     ) -> Result<ConversionResponse, ServiceError> {
         self.handle_convert(signed, body, now, presented)
     }
+
+    fn ledger_of(&self, currency: &[u8; 32]) -> Option<u32> {
+        self.registry_record(currency)
+            .map(|record| record.ledger_id)
+    }
+
+    fn stamped_transfers(&self, stamp: u128) -> Vec<LedgerTransfer> {
+        self.backend().transfers_with_user_data_128(stamp)
+    }
+
+    fn issuer_of(&self, currency: &[u8; 32]) -> Option<String> {
+        self.registry_record(currency)
+            .map(|record| record.issuer_id)
+    }
+
+    fn account_totals(&self, account: u128) -> Option<AccountBalance> {
+        self.backend().account_balance(account)
+    }
 }
 
 /// Why an anchored call failed.
@@ -152,6 +190,9 @@ pub enum AnchoredError {
     /// The account chain cannot take another event.
     #[error("the account chain is full")]
     ChainFull,
+    /// A presented payment's graph object does not verify.
+    #[error(transparent)]
+    Chain(#[from] crate::chain::ChainError),
 }
 
 /// One mutating request and the graph object it presents, kept so a retry
@@ -176,12 +217,54 @@ pub struct AnchoredResult {
     pub graph_object: Hash,
 }
 
+/// A payment acknowledged by [`AnchoredCurrencyClient::accept_payment`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnchoredPayment {
+    /// Event ID of the acknowledged transfer.
+    pub payment: Hash,
+    /// Event ID of the receipt this client signed for it.
+    pub receipt: Hash,
+    /// The effect the receipt records.
+    pub effect: String,
+}
+
+/// A currency's supply as the ledger records it (spec §4 `supply`, anchored
+/// binding): what the issuer account has minted, what the burn account has
+/// retired, and the difference still held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnchoredSupply {
+    /// Net units the issuer account has minted.
+    pub issued: u128,
+    /// Units the burn account has retired.
+    pub burned: u128,
+    /// `issued - burned`.
+    pub supply: u128,
+}
+
+/// Why [`AnchoredCurrencyClient::accept_payment`] did not act on a payment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaymentRefusal {
+    /// The object is not a transfer, or its body does not decode.
+    NotATransfer,
+    /// The transfer is in another currency, to another holder, under the
+    /// minimum, or its memo does not match.
+    NoMatch,
+    /// No ledger transfer stamped with this object credits this holder with
+    /// its amount from its author.
+    NotOnLedger,
+    /// This client already signed a receipt for the payment.
+    AlreadyReceipted,
+    /// The app declined to take an effect.
+    Declined,
+}
+
 /// An app-facing client for ledger-anchored currencies over a gateway.
 pub struct AnchoredCurrencyClient {
     device_key: ed25519_dalek::SigningKey,
     account_key: SigningKey,
     gateway_key: ed25519_dalek::VerifyingKey,
     chain: Vec<Event>,
+    bodies: BTreeMap<Hash, Vec<u8>>,
     records: BTreeMap<Hash, AnchoredRecord>,
     attempts: u64,
 }
@@ -201,6 +284,7 @@ impl AnchoredCurrencyClient {
             account_key,
             gateway_key,
             chain: Vec::new(),
+            bodies: BTreeMap::new(),
             records: BTreeMap::new(),
             attempts: 0,
         }
@@ -226,13 +310,171 @@ impl AnchoredCurrencyClient {
     /// Restore a persisted record, and the graph object it carries into the
     /// account chain.
     pub fn restore(&mut self, record: AnchoredRecord) {
-        if let Some((event, _)) = &record.graph
-            && !self.chain.iter().any(|held| held.id == event.id)
-        {
-            self.chain.push(event.clone());
-            self.chain.sort_by_key(|event| event.header.seq_num);
+        if let Some((event, body)) = &record.graph {
+            self.restore_event(event.clone(), body.clone());
         }
         self.records.insert(record.id, record);
+    }
+
+    /// Restore one of the account's own chain events and its body, such as a
+    /// payment receipt, which no request record carries.
+    pub fn restore_event(&mut self, event: Event, body: Vec<u8>) {
+        if !self.chain.iter().any(|held| held.id == event.id) {
+            self.bodies.insert(event.id, body);
+            self.chain.push(event);
+            self.chain.sort_by_key(|event| event.header.seq_num);
+        }
+    }
+
+    /// The body this client holds for one of its own chain events.
+    #[must_use]
+    pub fn body(&self, event: &Hash) -> Option<&[u8]> {
+        self.bodies.get(event).map(Vec::as_slice)
+    }
+
+    /// Acknowledge a payment the payer presents (spec §4 `accept_payment`,
+    /// anchored binding). The graph object must verify; it must be a transfer
+    /// in `currency` to this account of at least `min_amount`, whose memo
+    /// contains `memo_contains` when given; and a ledger transfer stamped with
+    /// it must move exactly its amount from its author's holder account to
+    /// this one. Then `effect` is offered the payment, and when it returns the
+    /// effect it took, the client signs a `token.receipt` naming it. A payment
+    /// this client already receipted is refused, so presenting it twice never
+    /// fires an effect twice. Receipts move no funds.
+    ///
+    /// # Errors
+    ///
+    /// A presented object that does not verify, or a receipt that cannot be
+    /// signed (an empty effect). A payment that verifies but does not qualify
+    /// is `Ok(Err(refusal))`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_payment<F>(
+        &mut self,
+        gateway: &impl GatewayTransport,
+        payment: (&Event, &[u8]),
+        currency: &CurrencyId,
+        min_amount: u128,
+        memo_contains: Option<&str>,
+        effect: F,
+    ) -> Result<Result<AnchoredPayment, PaymentRefusal>, AnchoredError>
+    where
+        F: FnOnce(Hash, &TokenTransfer) -> Option<String>,
+    {
+        let (event, body) = payment;
+        let event = crate::chain::decode(&event.bytes)?;
+        if event.header.extensions.kind != TRANSFER_KIND
+            || event.header.payload_hash != Some(Hash::digest(body))
+        {
+            return Ok(Err(PaymentRefusal::NotATransfer));
+        }
+        let Ok(transfer) = TokenTransfer::from_body(body) else {
+            return Ok(Err(PaymentRefusal::NotATransfer));
+        };
+        let me = issuer_id(&self.account_key);
+        let qualifies = transfer.currency == currency.compact_hash()
+            && transfer.to == me
+            && transfer.amount >= min_amount
+            && memo_contains.is_none_or(|needle| {
+                transfer
+                    .memo
+                    .as_deref()
+                    .is_some_and(|memo| memo.contains(needle))
+            });
+        if !qualifies {
+            return Ok(Err(PaymentRefusal::NoMatch));
+        }
+        if self.receipted(&event.id) {
+            return Ok(Err(PaymentRefusal::AlreadyReceipted));
+        }
+        let Some(ledger) = gateway.ledger_of(currency.compact_hash().as_bytes()) else {
+            return Ok(Err(PaymentRefusal::NotOnLedger));
+        };
+        let from = account_spec(
+            ledger,
+            AccountKind::Holder,
+            &hex_encode(&author_id(&event)),
+            "",
+        )
+        .id;
+        let to = account_spec(ledger, AccountKind::Holder, &self.account(), "").id;
+        let posted = gateway
+            .stamped_transfers(GraphLog::stamp_of(&event))
+            .iter()
+            .any(|leg| {
+                leg.ledger == ledger
+                    && leg.debit_account_id == from
+                    && leg.credit_account_id == to
+                    && leg.amount == transfer.amount
+            });
+        if !posted {
+            return Ok(Err(PaymentRefusal::NotOnLedger));
+        }
+        let Some(taken) = effect(event.id, &transfer) else {
+            return Ok(Err(PaymentRefusal::Declined));
+        };
+        let receipt = TokenReceipt {
+            payment: event.id,
+            effect: taken,
+            memo: None,
+        };
+        let receipt_body = receipt.body()?;
+        let (seq, backlink) = self.next_position()?;
+        let signed = sign_receipt(&self.account_key, seq, backlink, &receipt, vec![])?;
+        let receipt_id = signed.id;
+        self.bodies.insert(receipt_id, receipt_body);
+        self.chain.push(signed);
+        Ok(Ok(AnchoredPayment {
+            payment: event.id,
+            receipt: receipt_id,
+            effect: receipt.effect,
+        }))
+    }
+
+    /// A currency's supply read from the ledger (spec §4 `supply`, anchored
+    /// binding). The issuer account's net debits are what it minted; the
+    /// burn account's net credits are what was retired. Unlike the graph
+    /// client's fold, this is the authoritative figure for an anchored
+    /// currency. `None` when the gateway does not know the currency.
+    #[must_use]
+    pub fn supply(
+        &self,
+        gateway: &impl GatewayTransport,
+        currency: &CurrencyId,
+    ) -> Option<AnchoredSupply> {
+        let key = currency.compact_hash();
+        let ledger = gateway.ledger_of(key.as_bytes())?;
+        let issuer = gateway.issuer_of(key.as_bytes())?;
+        let net = |kind, owner: &str, minted: bool| {
+            gateway
+                .account_totals(account_spec(ledger, kind, owner, "").id)
+                .map_or(0, |totals| {
+                    if minted {
+                        totals.debits_posted.saturating_sub(totals.credits_posted)
+                    } else {
+                        totals.credits_posted.saturating_sub(totals.debits_posted)
+                    }
+                })
+        };
+        let issued = net(AccountKind::Issuer, &issuer, true);
+        let burned = net(
+            AccountKind::Burn,
+            id_currency_registry::PLATFORM_OWNER_ID,
+            false,
+        );
+        Some(AnchoredSupply {
+            issued,
+            burned,
+            supply: issued.saturating_sub(burned),
+        })
+    }
+
+    /// Whether this client's chain holds a receipt for `payment`.
+    fn receipted(&self, payment: &Hash) -> bool {
+        self.chain
+            .iter()
+            .filter(|event| event.header.extensions.kind == RECEIPT_KIND)
+            .filter_map(|event| TokenReceipt::from_body(self.bodies.get(&event.id)?).ok())
+            .any(|receipt| receipt.payment == *payment)
     }
 
     /// Register a currency at the gateway and bind its signed definition to
@@ -472,6 +714,7 @@ impl AnchoredCurrencyClient {
 
     /// Bind a freshly signed graph object to its record and the chain.
     fn keep(&mut self, id: Hash, event: Event, body: Vec<u8>) {
+        self.bodies.insert(event.id, body.clone());
         self.chain.push(event.clone());
         if let Some(record) = self.records.get_mut(&id) {
             record.graph = Some((event, body));
@@ -656,6 +899,218 @@ mod tests {
             ),
             Err(AnchoredError::IdempotencyConflict)
         ));
+    }
+
+    /// The payment event and body Alice's chain holds for `paid`.
+    fn presented(payer: &AnchoredCurrencyClient, paid: Hash) -> (Event, Vec<u8>) {
+        let event = payer
+            .chain()
+            .iter()
+            .find(|event| event.id == paid)
+            .cloned()
+            .expect("payer holds the event");
+        let body = payer.body(&paid).expect("payer holds the body").to_vec();
+        (event, body)
+    }
+
+    #[test]
+    fn a_posted_payment_is_receipted_once_and_others_are_refused() {
+        let mut svc = service();
+        let mut issuer = client(&mut svc, 1, 11);
+        let mut alice = client(&mut svc, 2, 22);
+        let mut bob = client(&mut svc, 3, 33);
+        let currency = issuer
+            .define_currency(&mut svc, id("define"), "Coins", "C", 0, 1_000, NOW)
+            .unwrap();
+        let other = issuer
+            .define_currency(&mut svc, id("define other"), "Other", "O", 0, 1_000, NOW)
+            .unwrap();
+        issuer
+            .issue(
+                &mut svc,
+                id("issue"),
+                &currency,
+                account_id(22),
+                100,
+                None,
+                NOW,
+            )
+            .unwrap();
+        let paid = alice
+            .pay(
+                &mut svc,
+                id("pay"),
+                &currency,
+                account_id(33),
+                30,
+                Some("order 7".into()),
+                NOW,
+            )
+            .unwrap()
+            .graph_object;
+        let (event, body) = presented(&alice, paid);
+
+        // The wrong currency, too small an amount or a missing memo never match.
+        let mut fired = 0;
+        for (want, min, memo) in [
+            (&other, 30, None),
+            (&currency, 31, None),
+            (&currency, 30, Some("order 8")),
+        ] {
+            let refused = bob
+                .accept_payment(&svc, (&event, &body), want, min, memo, |_, _| {
+                    fired += 1;
+                    Some("shipped".into())
+                })
+                .unwrap();
+            assert_eq!(refused.unwrap_err(), PaymentRefusal::NoMatch);
+        }
+        // A payment to someone else is not this client's to acknowledge.
+        let refused = issuer
+            .accept_payment(&svc, (&event, &body), &currency, 1, None, |_, _| {
+                Some("shipped".into())
+            })
+            .unwrap();
+        assert_eq!(refused.unwrap_err(), PaymentRefusal::NoMatch);
+        // The payee may decline; nothing is signed then.
+        let declined = bob
+            .accept_payment(&svc, (&event, &body), &currency, 30, None, |_, _| None)
+            .unwrap();
+        assert_eq!(declined.unwrap_err(), PaymentRefusal::Declined);
+        assert_eq!(bob.chain().len(), 0);
+
+        let accepted = bob
+            .accept_payment(
+                &svc,
+                (&event, &body),
+                &currency,
+                30,
+                Some("order 7"),
+                |payment, transfer| {
+                    fired += 1;
+                    assert_eq!(payment, paid);
+                    assert_eq!(transfer.amount, 30);
+                    Some("shipped order 7".into())
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(accepted.payment, paid);
+        assert_eq!(accepted.effect, "shipped order 7");
+        assert_eq!(bob.chain().len(), 1);
+        assert_eq!(bob.chain()[0].id, accepted.receipt);
+        assert_eq!(fired, 1);
+
+        // Presenting it again fires nothing.
+        let again = bob
+            .accept_payment(&svc, (&event, &body), &currency, 30, None, |_, _| {
+                fired += 1;
+                Some("shipped twice".into())
+            })
+            .unwrap();
+        assert_eq!(again.unwrap_err(), PaymentRefusal::AlreadyReceipted);
+        assert_eq!(fired, 1);
+        assert_eq!(bob.chain().len(), 1);
+    }
+
+    #[test]
+    fn a_payment_the_ledger_refused_is_not_acknowledged() {
+        let mut svc = service();
+        let mut issuer = client(&mut svc, 1, 11);
+        let mut alice = client(&mut svc, 2, 22);
+        let mut bob = client(&mut svc, 3, 33);
+        let currency = issuer
+            .define_currency(&mut svc, id("define"), "Coins", "C", 0, 1_000, NOW)
+            .unwrap();
+        issuer
+            .issue(
+                &mut svc,
+                id("issue"),
+                &currency,
+                account_id(22),
+                10,
+                None,
+                NOW,
+            )
+            .unwrap();
+        // Alice signs a payment the ledger refuses as an overdraft.
+        assert!(
+            alice
+                .pay(
+                    &mut svc,
+                    id("too much"),
+                    &currency,
+                    account_id(33),
+                    50,
+                    None,
+                    NOW
+                )
+                .is_err()
+        );
+        let unposted = alice.chain()[0].id;
+        let (event, body) = presented(&alice, unposted);
+        let refused = bob
+            .accept_payment(&svc, (&event, &body), &currency, 50, None, |_, _| {
+                Some("shipped".into())
+            })
+            .unwrap();
+        assert_eq!(refused.unwrap_err(), PaymentRefusal::NotOnLedger);
+        assert_eq!(bob.chain().len(), 0);
+    }
+
+    #[test]
+    fn supply_is_read_from_the_ledger_and_unmoved_by_transfers() {
+        let mut svc = service();
+        let mut issuer = client(&mut svc, 1, 11);
+        let mut alice = client(&mut svc, 2, 22);
+        let currency = issuer
+            .define_currency(&mut svc, id("define"), "Coins", "C", 0, 1_000, NOW)
+            .unwrap();
+        let none = AnchoredSupply {
+            issued: 0,
+            burned: 0,
+            supply: 0,
+        };
+        assert_eq!(issuer.supply(&svc, &currency), Some(none));
+        for (label, to, amount) in [("one", 22, 100), ("two", 33, 25)] {
+            issuer
+                .issue(
+                    &mut svc,
+                    id(label),
+                    &currency,
+                    account_id(to),
+                    amount,
+                    None,
+                    NOW,
+                )
+                .unwrap();
+        }
+        alice
+            .pay(
+                &mut svc,
+                id("pay"),
+                &currency,
+                account_id(33),
+                40,
+                None,
+                NOW,
+            )
+            .unwrap();
+        let expected = AnchoredSupply {
+            issued: 125,
+            burned: 0,
+            supply: 125,
+        };
+        assert_eq!(issuer.supply(&svc, &currency), Some(expected));
+        assert_eq!(alice.supply(&svc, &currency), Some(expected));
+
+        // A currency defined at another gateway is unknown here.
+        let mut elsewhere = service();
+        let mut other = client(&mut elsewhere, 4, 44);
+        let unknown = other
+            .define_currency(&mut elsewhere, id("elsewhere"), "Other", "O", 0, 10, NOW)
+            .unwrap();
+        assert_eq!(alice.supply(&svc, &unknown), None);
     }
 
     #[test]

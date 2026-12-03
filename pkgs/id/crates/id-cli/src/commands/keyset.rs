@@ -345,7 +345,11 @@ pub fn render_permissions(key: &str, permissions: &KeyPermissions) -> String {
     if permissions.roles.is_empty() {
         out.push_str("  roles: none\n");
     } else {
-        let roles: Vec<&str> = permissions.roles.iter().map(|role| role_name(*role)).collect();
+        let roles: Vec<&str> = permissions
+            .roles
+            .iter()
+            .map(|role| role_name(*role))
+            .collect();
         let _ = writeln!(out, "  roles: {}", roles.join(", "));
     }
     let _ = writeln!(out, "  administer: {}", yes_no(permissions.may_administer));

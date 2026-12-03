@@ -18,12 +18,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AskService, type AskSource } from "../src/ask.ts";
-import {
-  proposalActionBody,
-  proposalClientToken,
-  renderProposal,
-  validateAskProposal,
-} from "../src/ask-proposals.ts";
+import { proposalActionBody, proposalClientToken, renderProposal, validateAskProposal } from "../src/ask-proposals.ts";
 import { validateNewAction } from "../src/actions.ts";
 
 const REF = "developing-today/code#762";
@@ -271,7 +266,11 @@ describe("ask proposal routes (no Access configured)", () => {
   });
 
   test("a stale proposal is refused at the propose route", async () => {
-    const res = await post(booted.port, "/api/ask/proposals", proposalBody({ targetUpdatedAt: "2026-10-24T15:10:00Z" }));
+    const res = await post(
+      booted.port,
+      "/api/ask/proposals",
+      proposalBody({ targetUpdatedAt: "2026-10-24T15:10:00Z" }),
+    );
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error: string };
     expect(body.error).toContain("stale target version");

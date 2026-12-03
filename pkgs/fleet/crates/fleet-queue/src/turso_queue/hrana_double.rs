@@ -12,8 +12,8 @@ use super::origination::{
     origination_to_operation_mapping, verb_origination_list, verb_origination_record,
 };
 use super::repair::verb_repair;
-use rusqlite::{params_from_iter, types::Value as SqlValue, types::ValueRef, Connection};
-use serde_json::{json, Value};
+use rusqlite::{Connection, params_from_iter, types::Value as SqlValue, types::ValueRef};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::sync::{Arc, Mutex};

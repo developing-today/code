@@ -245,7 +245,10 @@ impl RelaySinks {
         http: &mut H,
         world_key: &[u8; 32],
         now: u64,
-    ) -> Result<(SignedAnnouncement, Option<id_caps::world_facts::SignedWorldFacts>)> {
+    ) -> Result<(
+        SignedAnnouncement,
+        Option<id_caps::world_facts::SignedWorldFacts>,
+    )> {
         let mut best: Option<(
             SignedAnnouncement,
             Option<id_caps::world_facts::SignedWorldFacts>,
@@ -257,10 +260,9 @@ impl RelaySinks {
             });
             match resolved {
                 Ok(pair) => {
-                    if best
-                        .as_ref()
-                        .is_none_or(|(current, _)| pair.0.announcement.seq > current.announcement.seq)
-                    {
+                    if best.as_ref().is_none_or(|(current, _)| {
+                        pair.0.announcement.seq > current.announcement.seq
+                    }) {
                         best = Some(pair);
                     }
                 }
@@ -356,7 +358,7 @@ mod tests {
             issued_at: 0,
             expires_at: 1,
             seq: 0,
-        facts_hash: None,
+            facts_hash: None,
         };
         (key, fields)
     }

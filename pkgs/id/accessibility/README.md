@@ -8,8 +8,8 @@ from the ID research fan-out (#18437, Track I §4 in
   (`book/research/research-clients.md`) specifies the acceptance
   fixtures; nothing ran them as a gate.
 - **No accessibility statement per app.** The capability catalogue
-  discloses what an app *may do*; nothing disclosed what an app
-  *requires* — input modality, timing pressure, colour dependence —
+  discloses what an app _may do_; nothing disclosed what an app
+  _requires_ — input modality, timing pressure, colour dependence —
   before a participant joins.
 
 ## The gate
@@ -37,12 +37,12 @@ Beside the capability declaration in an app's `app.toml`, an
 `[accessibility]` section states what the app requires of its
 participant:
 
-| Field               | Meaning                                                                 |
-| ------------------- | ----------------------------------------------------------------------- |
-| `input_modalities`  | The input kinds the app needs (e.g. `["keypad"]`, `["pointer", "text"]`). |
+| Field               | Meaning                                                                                |
+| ------------------- | -------------------------------------------------------------------------------------- |
+| `input_modalities`  | The input kinds the app needs (e.g. `["keypad"]`, `["pointer", "text"]`).              |
 | `timing_pressure`   | `none`, `blocking-wait` (input waits; nothing expires), or `timed` (input can expire). |
-| `colour_dependence` | `none` (no information carried by colour) or `required`.                |
-| `text_alternatives` | `full` (every state reachable as text), `partial`, or `none`.           |
+| `colour_dependence` | `none` (no information carried by colour) or `required`.                               |
+| `text_alternatives` | `full` (every state reachable as text), `partial`, or `none`.                          |
 
 The first carrier is `apps/chip8`, audited by the gate against the
 app's own sources: its keypad commands (`KeyDown`/`KeyUp`), its

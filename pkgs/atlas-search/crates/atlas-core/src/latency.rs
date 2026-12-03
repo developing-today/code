@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
-use crate::eval::{evaluate, EvalData, Split};
+use crate::eval::{EvalData, Split, evaluate};
 use crate::types::round6;
 
 /// The report format version emitted by [`run_bench`].
@@ -242,9 +242,7 @@ pub fn partition_docs(universe: &[String], shards: usize) -> Vec<Vec<String>> {
     let mut buckets: Vec<Vec<String>> = vec![Vec::new(); shards];
     let mut loads: Vec<usize> = vec![0; shards];
     for doc in by_size {
-        let target = (0..shards)
-            .min_by_key(|&i| (loads[i], i))
-            .unwrap_or(0);
+        let target = (0..shards).min_by_key(|&i| (loads[i], i)).unwrap_or(0);
         loads[target] += doc.len();
         buckets[target].push(doc.clone());
     }

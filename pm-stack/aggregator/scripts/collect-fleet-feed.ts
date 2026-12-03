@@ -647,8 +647,12 @@ async function getAinventorySources(): Promise<AinventorySourceRow[]> {
     const pending = resolveBwsSecret(FEED_DOOR_TOKEN_NAME);
     ainventoryTokenPromise = pending;
     void pending.then(
-      (token) => { if (!token && ainventoryTokenPromise === pending) ainventoryTokenPromise = null; },
-      () => { if (ainventoryTokenPromise === pending) ainventoryTokenPromise = null; },
+      (token) => {
+        if (!token && ainventoryTokenPromise === pending) ainventoryTokenPromise = null;
+      },
+      () => {
+        if (ainventoryTokenPromise === pending) ainventoryTokenPromise = null;
+      },
     );
   }
   const token = await ainventoryTokenPromise;
@@ -756,7 +760,9 @@ async function collectAaSection(generatedAt: string): Promise<AaFeedSection> {
     index = mergeAinventoryBatchIndex(sources, ingestMetadata);
   } catch (err) {
     const msg = err instanceof Error ? err.message : "error";
-    return degrade(msg.startsWith("Turso") || msg.startsWith("fleet-config") ? msg : `AA registry lookup failed (${msg})`);
+    return degrade(
+      msg.startsWith("Turso") || msg.startsWith("fleet-config") ? msg : `AA registry lookup failed (${msg})`,
+    );
   }
   if (index.length === 0) return degrade("no workbook batches in fleet-config ainventory_sources");
   const sourceBatchesThrough = (batch: string): string[] => {

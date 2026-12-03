@@ -42,12 +42,12 @@ use tokio::sync::broadcast;
 
 use super::AppState;
 
+pub(crate) use protocols::is_safe_viewer_url;
 pub use protocols::parse_d1_uri;
 pub use stream_ui::{
-    DefaultHomeQuery, default_home_page_handler, normalize_default_view,
-    render_default_home_html, render_default_home_html_with_doc,
+    DefaultHomeQuery, default_home_page_handler, normalize_default_view, render_default_home_html,
+    render_default_home_html_with_doc,
 };
-pub(crate) use protocols::is_safe_viewer_url;
 
 use surface::CreateSessionRequest;
 
@@ -474,14 +474,18 @@ impl DefaultHomeState {
             let mut new_next = if created.id == suggested {
                 current
                     .checked_add(1)
-                    .ok_or(DefaultHomeStoreError::CorruptMeta("next_stream_id overflow"))?
+                    .ok_or(DefaultHomeStoreError::CorruptMeta(
+                        "next_stream_id overflow",
+                    ))?
             } else {
                 current
             };
             if let Some(num) = parse_prefixed_u64(&created.id, "st-") {
                 let floor = num
                     .checked_add(1)
-                    .ok_or(DefaultHomeStoreError::CorruptMeta("next_stream_id overflow"))?;
+                    .ok_or(DefaultHomeStoreError::CorruptMeta(
+                        "next_stream_id overflow",
+                    ))?;
                 new_next = new_next.max(floor);
             }
             self.next_stream_id.store(new_next, Ordering::Relaxed);
@@ -565,11 +569,9 @@ impl DefaultHomeState {
                 current
             };
             if let Some(k) = parse_prefixed_u64(&created.session_id, "sess-live-") {
-                let floor = k
-                    .checked_add(1)
-                    .ok_or(DefaultHomeStoreError::CorruptMeta(
-                        "next_session_num overflow",
-                    ))?;
+                let floor = k.checked_add(1).ok_or(DefaultHomeStoreError::CorruptMeta(
+                    "next_session_num overflow",
+                ))?;
                 new_next = new_next.max(floor);
             }
             self.next_session_num.store(new_next, Ordering::Relaxed);
@@ -733,7 +735,6 @@ pub fn default_home_routes() -> Router<AppState> {
         .merge(crate::default_home_routes::router())
 }
 
-
 // =============================================================================
 // Shared Crypto, Hex & Text Utilities
 // =============================================================================
@@ -804,7 +805,6 @@ fn truncate_ellipsis(text: &str, max_chars: usize) -> String {
     let prefix: String = text.chars().take(max_chars - 1).collect();
     format!("{prefix}…")
 }
-
 
 // =============================================================================
 // Unit & Integration Tests
@@ -932,7 +932,9 @@ mod tests {
                 .method("POST")
                 .uri("/api/stream/post")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("kind=chat&author=tester&replyTo=st-1&body=hello+zerojs"))
+                .body(Body::from(
+                    "kind=chat&author=tester&replyTo=st-1&body=hello+zerojs",
+                ))
                 .unwrap(),
         )
         .await;
@@ -988,7 +990,10 @@ mod tests {
         let redir_url = j2["redirectUrl"].as_str().unwrap();
         let (s3, h3, _) = send_req(
             &router,
-            Request::builder().uri(redir_url).body(Body::empty()).unwrap(),
+            Request::builder()
+                .uri(redir_url)
+                .body(Body::empty())
+                .unwrap(),
         )
         .await;
         assert_eq!(s3, StatusCode::FOUND);
@@ -1008,7 +1013,9 @@ mod tests {
                 .method("POST")
                 .uri("/api/graph/frame")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(r#"{"viewer":"bob","focus":"obj-root","radius":2,"budget":50}"#))
+                .body(Body::from(
+                    r#"{"viewer":"bob","focus":"obj-root","radius":2,"budget":50}"#,
+                ))
                 .unwrap(),
         )
         .await;
@@ -1017,7 +1024,12 @@ mod tests {
         assert_eq!(frame["focus"], "obj-root");
         assert!(frame["treeFloor"].as_str().unwrap().contains("<- reply:"));
         assert!(frame["treeFloor"].as_str().unwrap().contains("-> quote:"));
-        assert!(frame["treeFloor"].as_str().unwrap().contains("also linked:"));
+        assert!(
+            frame["treeFloor"]
+                .as_str()
+                .unwrap()
+                .contains("also linked:")
+        );
         assert!(
             !frame["nodes"]
                 .as_array()
@@ -1043,7 +1055,9 @@ mod tests {
                 .method("POST")
                 .uri("/api/graph/frame")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(r#"{"viewer":"bob","focus":"obj-does-not-exist"}"#))
+                .body(Body::from(
+                    r#"{"viewer":"bob","focus":"obj-does-not-exist"}"#,
+                ))
                 .unwrap(),
         )
         .await;
@@ -1162,7 +1176,10 @@ mod tests {
         assert_eq!(fr["error"], "path_traversal_refused");
 
         // QR D1 canonical roundtrip (101c -> v5-M Alphanumeric)
-        let uri = format!("id://any/graph/v2/obj/raw-blake3-256.{}", blake3_hex(b"hello"));
+        let uri = format!(
+            "id://any/graph/v2/obj/raw-blake3-256.{}",
+            blake3_hex(b"hello")
+        );
         let (s, _, b) = send_req(
             &router,
             Request::builder()
@@ -1179,7 +1196,12 @@ mod tests {
         let qr: Value = serde_json::from_slice(&b).unwrap();
         assert_eq!(qr["mode"], "Alphanumeric");
         assert_eq!(qr["version"], 5);
-        assert!(qr["svg"].as_str().unwrap().contains("shape-rendering=\"crispEdges\""));
+        assert!(
+            qr["svg"]
+                .as_str()
+                .unwrap()
+                .contains("shape-rendering=\"crispEdges\"")
+        );
 
         let (s, _, b) = send_req(
             &router,
@@ -1401,7 +1423,9 @@ mod tests {
                     .method("POST")
                     .uri("/api/stream/post")
                     .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                    .body(Body::from("kind=chat&author=formuser&replyTo=st-1&body=persisted+form+reply"))
+                    .body(Body::from(
+                        "kind=chat&author=formuser&replyTo=st-1&body=persisted+form+reply",
+                    ))
                     .unwrap(),
             )
             .await;
@@ -1588,7 +1612,9 @@ mod tests {
                 .method("POST")
                 .uri("/api/qotd")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(r#"{"author":"Grace Hopper","text":"Post-restart quote."}"#))
+                .body(Body::from(
+                    r#"{"author":"Grace Hopper","text":"Post-restart quote."}"#,
+                ))
                 .unwrap(),
         )
         .await;
@@ -1624,7 +1650,9 @@ mod tests {
                 .uri("/api/stream/post")
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::ACCEPT, "application/json")
-                .body(Body::from(r#"{"kind":"chat","author":"alice","body":"after restart"}"#))
+                .body(Body::from(
+                    r#"{"kind":"chat","author":"alice","body":"after restart"}"#,
+                ))
                 .unwrap(),
         )
         .await;
@@ -1664,10 +1692,7 @@ mod tests {
         let parsed_sessions = parsed_pool["sessions"].as_array().unwrap();
         assert_eq!(parsed_sessions.len(), 2);
         assert_eq!(parsed_sessions[1]["session_id"], "sess-live-2");
-        assert_eq!(
-            parsed_sessions[1]["app_id"],
-            "obsidian</script><img src=x>"
-        );
+        assert_eq!(parsed_sessions[1]["app_id"], "obsidian</script><img src=x>");
 
         let (s, _, b) = send_req(
             &router2,
@@ -1721,7 +1746,10 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::FOUND);
-        assert_eq!(h.get(header::LOCATION).unwrap(), "/scope/scope-a/file/a-note.md");
+        assert_eq!(
+            h.get(header::LOCATION).unwrap(),
+            "/scope/scope-a/file/a-note.md"
+        );
 
         let (s, h, _) = send_req(
             &router2,
@@ -1732,7 +1760,10 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::FOUND);
-        assert_eq!(h.get(header::LOCATION).unwrap(), "/scope/scope-b/file/b-note.md");
+        assert_eq!(
+            h.get(header::LOCATION).unwrap(),
+            "/scope/scope-b/file/b-note.md"
+        );
 
         let (s, h, _) = send_req(
             &router2,
@@ -1743,7 +1774,10 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::FOUND);
-        assert_eq!(h.get(header::LOCATION).unwrap(), "/scope/scope-b/file/b-note.md");
+        assert_eq!(
+            h.get(header::LOCATION).unwrap(),
+            "/scope/scope-b/file/b-note.md"
+        );
 
         let (s, _, b) = send_req(
             &router2,
@@ -1836,7 +1870,10 @@ mod tests {
         // 9. Zero leakage into GET /files or iroh_blobs tags, while blob remains mirrored
         let (s, _, b) = send_req(
             &router2,
-            Request::builder().uri("/files").body(Body::empty()).unwrap(),
+            Request::builder()
+                .uri("/files")
+                .body(Body::empty())
+                .unwrap(),
         )
         .await;
         assert_eq!(s, StatusCode::OK);
@@ -1859,7 +1896,10 @@ mod tests {
             .try_collect()
             .await
             .unwrap();
-        assert!(tags2.is_empty(), "expected zero iroh tags after restart, found {tags2:?}");
+        assert!(
+            tags2.is_empty(),
+            "expected zero iroh tags after restart, found {tags2:?}"
+        );
 
         // 10. Journal hash chain verifies cleanly
         assert!(home2.store().unwrap().verify_journal().unwrap() >= 10);
@@ -2161,8 +2201,7 @@ mod tests {
 
         // 3. Removing the corrupt file lets AppState::new open cleanly (proving .identity.redb lock was released).
         std::fs::remove_file(&dh_path).unwrap();
-        let (state, fs_store, endpoint, docs) =
-            try_persistent_app_state(dir.path()).await.unwrap();
+        let (state, fs_store, endpoint, docs) = try_persistent_app_state(dir.path()).await.unwrap();
         assert!(state.default_home.store().is_some());
         drop(state);
         drop(docs);
@@ -2349,8 +2388,14 @@ mod tests {
         .await;
         assert_eq!(s1, StatusCode::OK);
         let v1: Value = serde_json::from_slice(&b1).unwrap();
-        assert_eq!(v1["values"]["A1"], "#ERR: expression nesting depth exceeded");
-        assert_eq!(v1["errors"]["A1"], "#ERR: expression nesting depth exceeded");
+        assert_eq!(
+            v1["values"]["A1"],
+            "#ERR: expression nesting depth exceeded"
+        );
+        assert_eq!(
+            v1["errors"]["A1"],
+            "#ERR: expression nesting depth exceeded"
+        );
         assert_eq!(v1["values"]["E2"], 42);
 
         // 2. Deeply nested unary operators in POST /api/notebook/run (30,000 deep)
@@ -2383,7 +2428,10 @@ mod tests {
             .find(|c| c["id"] == "c1")
             .unwrap();
         assert_eq!(c1["outputs"][0]["output_type"], "error");
-        assert_eq!(c1["outputs"][0]["evalue"], "expression nesting depth exceeded");
+        assert_eq!(
+            c1["outputs"][0]["evalue"],
+            "expression nesting depth exceeded"
+        );
         let c2 = v2["cells"]
             .as_array()
             .unwrap()
@@ -2691,7 +2739,10 @@ mod tests {
             )
             .await;
             assert_eq!(sh2, StatusCode::FOUND);
-            assert_eq!(hh2.get(header::LOCATION).unwrap(), "/scope/ov/file/same.txt");
+            assert_eq!(
+                hh2.get(header::LOCATION).unwrap(),
+                "/scope/ov/file/same.txt"
+            );
 
             // Superseded hash no longer resolves in ov, but still resolves in sibling scope.
             let (sh1_old, _, _) = send_req(
@@ -2914,11 +2965,7 @@ mod tests {
             let parens = 60 - i;
             stair_cells.insert(
                 format!("B{i:02}"),
-                json!(format!(
-                    "={}Z000{}",
-                    "(".repeat(parens),
-                    ")".repeat(parens)
-                )),
+                json!(format!("={}Z000{}", "(".repeat(parens), ")".repeat(parens))),
             );
         }
         let stair_res = post_json("/api/sheets/eval", json!({ "cells": stair_cells })).await;
@@ -3145,7 +3192,10 @@ mod tests {
             .iter()
             .filter(|c| c["source"].as_str().unwrap_or("").len() == 20_000)
             .count();
-        assert_eq!(big_matches, 1, "20 KB payload must appear exactly once in ipynb");
+        assert_eq!(
+            big_matches, 1,
+            "20 KB payload must appear exactly once in ipynb"
+        );
 
         // 1b. Duplicate cell.id in roclet mode (1,000 stubs + 20 KB '<'):
         //     must deduplicate by unique id so the tail cell is emitted once.
@@ -3340,8 +3390,7 @@ mod tests {
             );
             assert_eq!(v_ws["values"]["Z000"], 1, "{label} Z000 value");
             assert_eq!(
-                v_ws["values"]["C000"],
-                "#ERR: cell reference depth exceeded",
+                v_ws["values"]["C000"], "#ERR: cell reference depth exceeded",
                 "{label} C000 depth exceeded"
             );
             let order = v_ws["evalOrder"].as_array().unwrap();

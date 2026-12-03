@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+UMask=0077
 # One database's export + snapshot; the bound leaves headroom for the
 # largest class-A database (atlas) at its measured dump size.
 TimeoutStartSec=3h
@@ -13,9 +14,6 @@ TimeoutStartSec=3h
 # TURSO_MESH_RESTIC_PASSWORD_ENV are materialized from Bitwarden into
 # the unit environment by the install step; no value lives in the repo.
 EnvironmentFile=%h/.config/turso-mesh-backup/environment
-# __EXPORT_ONE__ is substituted at install time with the per-database
-# export entry point that wraps scripts/export-turso.sh's proven path
-# (repair-filtered dump to {dump}, rebuilt SQLite file to {sqlite});
-# wiring that entry point to a live Turso export is the follow-on
-# live-first-light slice under #13455, not this code-only slice.
-ExecStart=/usr/bin/env python3 __REPO_DIR__/pkgs/cold-store-reaper/scripts/turso-mesh-restic-runner.py run --db %i --repo ${TURSO_MESH_RESTIC_REPOSITORY} --export-cmd "__EXPORT_ONE__ {db} {dump} {sqlite}" --password-env ${TURSO_MESH_RESTIC_PASSWORD_ENV}
+# __REPO_DIR__ is substituted at installation. The strict adapter selects
+# exactly %i, then uses export-turso.sh's repaired dump and integrity check.
+ExecStart=/usr/bin/env python3 __REPO_DIR__/pkgs/cold-store-reaper/scripts/turso-mesh-restic-runner.py run --db %i --repo ${TURSO_MESH_RESTIC_REPOSITORY} --export-cmd "__REPO_DIR__/pkgs/cold-store-reaper/scripts/turso-mesh-export-one.sh --db {db} --dump {dump} --sqlite {sqlite}" --password-env ${TURSO_MESH_RESTIC_PASSWORD_ENV}

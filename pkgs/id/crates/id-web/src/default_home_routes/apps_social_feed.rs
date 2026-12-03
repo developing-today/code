@@ -4,11 +4,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{PoisonError, RwLock};
 
-use axum::{Json, Router};
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use id_core::freshness::FreshnessVerdict;
@@ -469,9 +469,7 @@ async fn api_twitter_atproto_verify(Json(req): Json<AtprotoVerifyReq>) -> Respon
     if !req.did.starts_with("did:plc:") && !req.did.starts_with("did:web:") {
         return fail("invalid_did");
     }
-    if req.did.starts_with("did:plc:")
-        && req.audit_log.as_ref().is_none_or(Vec::is_empty)
-    {
+    if req.did.starts_with("did:plc:") && req.audit_log.as_ref().is_none_or(Vec::is_empty) {
         return fail("missing_plc_audit_log");
     }
     let mut records = Vec::new();
@@ -752,10 +750,7 @@ async fn api_instagram_attach(
             json!({ "ok": false, "error": "cap_denied" }),
         );
     }
-    json_nosniff(
-        StatusCode::OK,
-        json!({ "ok": true, "attached": media_id }),
-    )
+    json_nosniff(StatusCode::OK, json!({ "ok": true, "attached": media_id }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -777,10 +772,7 @@ async fn api_instagram_media_get(
         );
     };
     if item.private_cap && query.read_cap.as_deref() != Some("1") {
-        return json_nosniff(
-            StatusCode::OK,
-            json!({ "ok": true, "status": "hidden" }),
-        );
+        return json_nosniff(StatusCode::OK, json!({ "ok": true, "status": "hidden" }));
     }
     (
         StatusCode::OK,
@@ -954,7 +946,11 @@ async fn api_didit_evaluate(
             json!({ "ok": false, "error": "expectation_not_found" }),
         );
     };
-    let trusted: HashSet<String> = req.trusted_writers.unwrap_or_default().into_iter().collect();
+    let trusted: HashSet<String> = req
+        .trusted_writers
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
     let mut matching: Vec<&DiditRecord> = sd
         .records
         .values()
@@ -992,10 +988,7 @@ async fn api_didit_evaluate(
     )
 }
 
-async fn api_didit_record_raw(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Response {
+async fn api_didit_record_raw(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let sf = &state.default_home.routes_state().social_feed;
     let sd = sf
         .sticky_didit
@@ -1167,10 +1160,7 @@ async fn api_proxy_inbound(
             json!({ "ok": false, "error": "adapter_not_found" }),
         );
     }
-    if let Some(tok) = req
-        .envelope
-        .get("revocation_token")
-        .and_then(Value::as_str)
+    if let Some(tok) = req.envelope.get("revocation_token").and_then(Value::as_str)
         && (proxy.revoked_tokens.contains(tok) || state.default_home.is_cap_revoked(tok))
     {
         return json_nosniff(

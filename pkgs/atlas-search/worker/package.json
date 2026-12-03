@@ -6,7 +6,7 @@
     "typescript": "^7.0.2",
     "vitest": "^4.1.0",
     "wrangler": "4.169.1",
-    "cf": "1.0.0-rc.6"
+    "cf": "1.0.0-rc.7"
   },
   "name": "atlas-search-worker",
   "private": true,

@@ -4,11 +4,7 @@
 // its routes do not match, so server.ts keeps the dispatch order.
 // Split out of server.ts (#13052).
 import { validateNewAction } from "./actions.ts";
-import {
-  outageQueuedProposalNotice,
-  proposalActionBody,
-  validateAskProposal,
-} from "./ask-proposals.ts";
+import { outageQueuedProposalNotice, proposalActionBody, validateAskProposal } from "./ask-proposals.ts";
 import type { AskSourceRow } from "./ask.ts";
 import type { DashAuthor } from "./model.ts";
 import { checkActionAgainstItem, findTierItem, questionIdForOption } from "./tier-items.ts";
@@ -1184,8 +1180,11 @@ export async function handleAskWriteRoutes(
     if (typeof body !== "object" || body === null) {
       return json({ error: "proposal must be a JSON object" }, 400);
     }
-    const claimedAuthor: DashAuthor =
-      validateAuthor((body as Record<string, unknown>).author) ?? { kind: "drew", id: "drew", label: "Drew" };
+    const claimedAuthor: DashAuthor = validateAuthor((body as Record<string, unknown>).author) ?? {
+      kind: "drew",
+      id: "drew",
+      label: "Drew",
+    };
     const citations = Array.isArray(body.citations) ? body.citations : [];
     const citedRef = citations.find((c): c is string => typeof c === "string" && c.trim() !== "")?.trim();
     const row = citedRef ? await ask.findRow(typeof body.source === "string" ? body.source : "", citedRef) : null;

@@ -4,8 +4,8 @@
 //! LEFT JOIN the lane ledger so missing assignment records remain visible
 //! to the tally as explicit `unrecorded` exclusions.
 
-use super::core::{fail, ok, Arg, TErr, TursoBackend};
-use serde_json::{json, Value};
+use super::core::{Arg, TErr, TursoBackend, fail, ok};
+use serde_json::{Value, json};
 
 fn valid_day(value: &str) -> bool {
     let bytes = value.as_bytes();
