@@ -24,7 +24,7 @@ use id_worlds::world_hub::{ResolveError, WorldHub};
 
 use super::security::secure_attribute;
 use super::templates::html_escape;
-use super::world_ws::{WorldWebState, refusal_status};
+use super::world_ws::{HeldHttpsSessions, WorldWebState, refusal_status};
 
 const COOKIE: &str = "id_explore";
 const COOKIE_PATH: &str = "/explore";
@@ -664,6 +664,7 @@ mod tests {
         let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
         let hub = WorldHub::single(WorldService::new(world, admin.map(str::to_owned)));
         explore_routes().with_state(WorldWebState {
+            https_sessions: HeldHttpsSessions::default(),
             hub: Some(hub),
             cookie_secure,
         })
@@ -685,6 +686,7 @@ mod tests {
             .viewer;
         let hub = WorldHub::single(service);
         let app = explore_routes().with_state(WorldWebState {
+            https_sessions: HeldHttpsSessions::default(),
             hub: Some(hub),
             cookie_secure: false,
         });

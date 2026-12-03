@@ -553,6 +553,7 @@ pub fn create_program_router(
     // websocket sessions) resolves only this world and refuses any
     // other by name — the program surface is one listener, one world.
     let world_state = super::world_ws::WorldWebState {
+        https_sessions: super::world_ws::HeldHttpsSessions::default(),
         hub: state.world.as_ref().map(|hub| hub.pinned_to(world_name)),
         cookie_secure: state.cookie_secure,
     };
@@ -667,6 +668,7 @@ fn create_router_inner(state: AppState) -> Router {
     // merged either way: an app that declares no live channel still
     // serves those routes (Codex P2 on #3894).
     let world_state = super::world_ws::WorldWebState {
+        https_sessions: super::world_ws::HeldHttpsSessions::default(),
         hub: state.world.clone(),
         cookie_secure: state.cookie_secure,
     };
