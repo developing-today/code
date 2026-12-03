@@ -6586,6 +6586,84 @@ unblocks = "media/document dedupe across worlds; bounded hosted storage"
 
 [[idea]]
 id = "IDEA-0500"
+title = "Query capabilities: attenuable references that name a graph read"
+statement = "A query capability is an unforgeable, attenuable reference naming {namespace, declared query or path-set, frontier ceiling, freshness contract, expiry, live-or-one-shot}; holding it is the whole authority to run that read, results carry journal position and completeness, and delegation only shrinks it."
+area = "capabilities"
+kind = "proposal"
+size = "L"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0003 (SQL/PGQ capability boundary); id-caps delegation machinery"
+unblocks = "grant-shaped local graph reads; Track D pre-flight for graph access"
+
+[[idea]]
+id = "IDEA-0501"
+title = "Cursor-resume authority recheck, implemented"
+statement = "Resuming a graph cursor rechecks current authority before serving the next page: a cursor obtained before a group removal discloses nothing after this node learns of the removal, and possession of a cursor supplies no independent authority."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "id-core graph cursor; namespace registry generations"
+unblocks = "safe pagination across CLI, GUI, agent and embedded surfaces"
+
+[[idea]]
+id = "IDEA-0502"
+title = "Ceiling audit wired to graph reads"
+statement = "Every graph read under a grant or query capability is recorded against the id-caps ceiling audit, so a holder (and later a user surface) can enumerate exactly what delegated reads were exercised, where, and at which journal positions."
+area = "capabilities"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0500; id-caps ceiling_audit.rs"
+unblocks = "user-visible delegation audit; abuse review for graph access"
+
+[[idea]]
+id = "IDEA-0503"
+title = "Per-namespace revocation-freshness contracts for graph reads"
+statement = "Each namespace declares how stale a policy view may be for reads: serve-and-name-the-position by default, fail closed where the profile demands a newer policy proof — a Zanzibar-style position token without a global sequencer."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0492 (per-namespace store profiles)"
+unblocks = "honest offline reads; high-assurance namespace profiles"
+
+[[idea]]
+id = "IDEA-0504"
+title = "Area-of-interest vs B09 anti-entropy: scoped comparison fixture"
+statement = "Compare Willow-style area-of-interest exchange against the native B09 anti-entropy inside a permitted scope only, on disclosed-fields transcripts: two worlds differing only outside the grant must produce indistinguishable public protocol fields on both sides of a reconnect."
+area = "sync"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "B09 anti-entropy; peer-class metadata entitlement record"
+unblocks = "evidence-based sync protocol choice for grant-limited peers"
+
+[[idea]]
+id = "IDEA-0505"
+title = "Live queries: declared query + journal position, with attributed retractions"
+statement = "A live query is a declared query (or path-set) plus a journal position: snapshot-then-changes, results position-stamped with completeness claims, changes emitted as insertions and retractions with attributed support, and cost charged against the holding capability's quota."
+area = "data"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "stream_subscribe.rs resumable folds; IDEA-0500"
+unblocks = "live graph surfaces without poll loops or ambient store access"
+
+[[idea]]
+id = "IDEA-0506"
 title = "Component translatability catalogue with named degradations"
 statement = "Grade every component kind ID renders per platform family (HTML/web, native, TUI, Gemini/Gopher, hardware) in one catalogue, with a specified degradation per cell that cannot be honoured; a degradation is part of the component contract, not platform improvisation."
 area = "platform-and-language"
@@ -6598,7 +6676,7 @@ depends_on = "IDEA-0453"
 unblocks = "conformance kit component checks; specialization declarations"
 
 [[idea]]
-id = "IDEA-0501"
+id = "IDEA-0507"
 title = "One platform-declaration format for specializations"
 statement = "Generalise the two landed declaration instances (http.fetch source sets, #18746; purity levels, #18744) into one manifest section — term, platform scope, disclosure text — queryable before connecting; a specialization not in the manifest is not granted."
 area = "platform-and-language"
@@ -6611,7 +6689,7 @@ depends_on = "IDEA-0473; IDEA-0471"
 unblocks = "client pre-flight; conformance capability-honesty checks"
 
 [[idea]]
-id = "IDEA-0502"
+id = "IDEA-0508"
 title = "Capability requirements as preference-ordered clause expressions"
 statement = "Worlds and apps declare requirements as conjunctive clauses of preference-ordered capability terms, each clause required or optional, parameters composed by intersection with operator policy; evaluation is a fold whose trace is the explainable refusal."
 area = "capabilities"
@@ -6620,11 +6698,11 @@ size = "M"
 tier = 1
 status = "recorded"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
-depends_on = "IDEA-0001; IDEA-0501"
+depends_on = "IDEA-0001; IDEA-0507"
 unblocks = "platform generation; client pre-flight; dry-run negotiation"
 
 [[idea]]
-id = "IDEA-0503"
+id = "IDEA-0509"
 title = "Server-generated exact capability sets for a session"
 statement = "Given a world's requirement expression and operator policy, the platform mechanically generates the exact granted set (evaluated, intersected, journaled like the capability ceiling) with per-user / per-world / per-world-user storage scope parameters chosen by the operator and disclosed."
 area = "capabilities"
@@ -6633,11 +6711,11 @@ size = "M"
 tier = 2
 status = "recorded"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
-depends_on = "IDEA-0502"
+depends_on = "IDEA-0508"
 unblocks = "least-privilege sessions; journal reconstruction of reachability"
 
 [[idea]]
-id = "IDEA-0504"
+id = "IDEA-0510"
 title = "Client pre-flight with symmetric evaluation"
 statement = "A client fetches a world's manifest without joining and evaluates the same expression with the same evaluator as the server, yielding start / start-degraded (named losses) / refuse (named failed clauses); expose the same evaluation as author-facing dry-run negotiation and introspection."
 area = "clients-and-shells"
@@ -6646,11 +6724,11 @@ size = "M"
 tier = 2
 status = "recorded"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
-depends_on = "IDEA-0502; IDEA-0501"
+depends_on = "IDEA-0508; IDEA-0507"
 unblocks = "explainable refusals; author tooling"
 
 [[idea]]
-id = "IDEA-0505"
+id = "IDEA-0511"
 title = "Kitty + companion-process platform"
 statement = "Build the two-process terminal platform: a thin Kitty-graphics-protocol terminal (frames and input only, no arbitrary local access) and a companion platform process holding simulation and arbitrary-code work, generalising the id-bevy-bridge/id-bevy-presenter split, with the companion's grants generated per session and its latency budget declared in the platform profile."
 area = "clients-and-shells"
@@ -6659,11 +6737,11 @@ size = "L"
 tier = 2
 status = "recorded"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
-depends_on = "IDEA-0503; IDEA-0500"
+depends_on = "IDEA-0509; IDEA-0506"
 unblocks = "high-frame-rate terminal worlds; engine-backed apps"
 
 [[idea]]
-id = "IDEA-0506"
+id = "IDEA-0512"
 title = "ECS as a rebuildable projection of the world graph"
 statement = "For very large simulations, treat an ECS as a per-session rebuildable projection of the touched graph subgraph (the graph stays the durable truth), with interest management as graph queries and per-interest replication rates; prove it with the projection-cost and frame-path measurement plans in the Track D chapter, reusing the world_bench harness family."
 area = "worlds-and-runtime"
@@ -6676,7 +6754,7 @@ depends_on = "Track C live queries"
 unblocks = "thousand-user worlds; companion simulation"
 
 [[idea]]
-id = "IDEA-0507"
+id = "IDEA-0513"
 title = "Platform conformance kit: honesty, semantics, journal"
 statement = "A fixed check corpus any new platform must pass: capability honesty (granted set equals evaluated expression intersected with policy, refusal reason codes included), component semantics (the declared vocabulary renders its golden corpus with its declared degradations — the starter-library apps are the corpus), and the journal contract (sessions replay to the same state, including the embed/vector case)."
 area = "platform-and-language"
@@ -6685,5 +6763,5 @@ size = "M"
 tier = 2
 status = "recorded"
 sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)"]
-depends_on = "IDEA-0500; IDEA-0502"
+depends_on = "IDEA-0506; IDEA-0508"
 unblocks = "third-party platforms users can trust"
