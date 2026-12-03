@@ -126,10 +126,10 @@ export interface TenantDatabaseHandle {
   dbUrl?: string;
 }
 
-/** The backends a tenant row may name. `d1` is the target under
- * the owner ruling of 2026-11-26 (#15538: one D1 database per
- * tenant); the rest stay accepted for rows and callers that name
- * them. */
+/** The backends a tenant row may name. `d1` is the target, and the
+ * request route's default, under the owner ruling of 2026-11-26
+ * (#15538: one D1 database per tenant); the rest stay accepted for
+ * rows and callers that name them. */
 export const TENANT_BACKENDS = ["turso", "redb", "k8s_tiered", "d1"] as const;
 export type TenantBackend = (typeof TENANT_BACKENDS)[number];
 
@@ -531,7 +531,10 @@ export class TenantOpsDO {
     if (!(PARTICIPANT_KINDS as readonly unknown[]).includes(participantKind)) {
       throw new FailClosed(400, "invalid_body", `participantKind must be one of ${PARTICIPANT_KINDS.join(" | ")}`);
     }
-    const backend = body.backend ?? "turso";
+    // d1 is the default: the owner ruling of 2026-11-26 (#15538)
+    // supersedes Turso targets, tenant data included. The older
+    // backends stay accepted when a caller names them.
+    const backend = body.backend ?? "d1";
     if (!(TENANT_BACKENDS as readonly unknown[]).includes(backend)) {
       throw new FailClosed(400, "invalid_body", `backend must be one of ${TENANT_BACKENDS.join(" | ")}`);
     }

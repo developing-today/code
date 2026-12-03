@@ -212,11 +212,13 @@ test("the §4 lifecycle, end to end, with two-phase deletion", async () => {
   assert.equal(res.status, 200);
   assert.equal(res.body.state, "requested");
   assert.equal(res.body.jurisdiction, "eu");
-  assert.equal(res.body.turso_db_id, null);
+  assert.equal(res.body.backend, "d1", "d1 is the default backend (#15538)");
+  assert.equal(res.body.database_id, null);
 
   res = await post(ops, "/v1/tenant/provision", PLATFORM);
   assert.equal(res.body.state, "db_ready");
-  assert.equal(res.body.turso_db_id, "db-1");
+  assert.equal(res.body.database_id, "db-1");
+  assert.equal(res.body.turso_db_id, null);
   assert.equal(provider.createCalls, 1);
 
   res = await post(ops, "/v1/tenant/bootstrap-observed", PLATFORM, { schemaVersion: 3 });
@@ -334,7 +336,7 @@ test("concurrent sign-ups create exactly one database (§11 item 2)", async () =
   ]);
   assert.equal(p1.body.state, "db_ready");
   assert.equal(p2.body.state, "db_ready");
-  assert.equal(p1.body.turso_db_id, p2.body.turso_db_id);
+  assert.equal(p1.body.database_id, p2.body.database_id);
   assert.equal(provider.createCalls, 1, "one binding, one database, however the sign-ups race");
   const count = db.prepare("SELECT COUNT(*) AS n FROM tenant_db").get() as { n: number };
   assert.equal(count.n, 1);
@@ -433,7 +435,7 @@ test("a permanent provider refusal fails the tenant and leaves no database", asy
   const res = await post(ops, "/v1/tenant/provision", PLATFORM);
   assert.equal(res.body.state, "failed");
   assert.equal(await provider.findDatabase(provisioningRequestId(BINDING)), null);
-  assert.equal(tenantRow(db)?.turso_db_id, null);
+  assert.equal(tenantRow(db)?.database_id, null);
 });
 
 test("validation: no database before a binding exists (§4)", async () => {
