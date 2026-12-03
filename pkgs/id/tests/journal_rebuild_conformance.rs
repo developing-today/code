@@ -23,9 +23,10 @@
 //! (#10174). This leg proves the harness and the profile
 //! declarations; exercising the real redb adapter is the named
 //! follow-on in #18872. Slice 2 (a corrupted journal record / blob
-//! byte must fail the proof) and slice 3 (wiring the leg as the
-//! admission check at the #18871 binding point) are sequenced on
-//! the issue, in that order.
+//! byte must fail the proof) landed with the corruption-case tests
+//! at the bottom of this file; slice 3 (wiring the leg as the
+//! admission check at the #18871 binding point) remains sequenced
+//! on the issue.
 //!
 //! Profile coverage is keyed to the binding point #18871 landed:
 //! a namespace definition may bind only a profile named in
@@ -561,6 +562,80 @@ fn refused_commit_journals_nothing() {
     assert!(adapter.blobs.blobs.is_empty());
     let model = ReferenceModel::default();
     assert_rebuild_proof(&adapter, &model, "refused commit");
+}
+
+#[test]
+fn rebuild_fails_when_a_blob_byte_is_corrupted() {
+    // Slice 2, blob leg (#18872): flipping one byte of a stored
+    // blob while keeping it under the address the journal names
+    // must fail the proof as CorruptBlob — the rebuild re-hashes
+    // every blob it reads, so corrupted bytes can never rebuild
+    // into silently wrong state.
+    let mut adapter = SimulatedAdapter::new(redb_profile());
+    adapter
+        .commit("op-1", &[put("groups", "g1", b"alpha")], false)
+        .unwrap();
+    adapter
+        .commit("op-2", &[put("tags", "t1", b"beta")], false)
+        .unwrap();
+    let address = digest(b"beta");
+    let stored = adapter.blobs.blobs.get_mut(&address).unwrap();
+    stored[0] ^= 0xff;
+    assert_eq!(
+        rebuild(&adapter.journal, &adapter.blobs),
+        Err(RebuildError::CorruptBlob {
+            address,
+            seq: 1,
+        })
+    );
+}
+
+#[test]
+fn rebuild_fails_when_a_journal_record_address_is_corrupted() {
+    // Slice 2, journal leg (#18872): corrupting the content
+    // address inside a journal record — the record now names a
+    // blob the store does not hold under that address — must fail
+    // the proof, naming the corrupted entry's epoch, rather than
+    // rebuilding the record the journal originally carried.
+    let mut adapter = SimulatedAdapter::new(redb_profile());
+    adapter
+        .commit("op-1", &[put("groups", "g1", b"alpha")], false)
+        .unwrap();
+    let forged = digest(b"forged");
+    adapter.journal.entries[0].writes[0].value = Some(forged.clone());
+    assert_eq!(
+        rebuild(&adapter.journal, &adapter.blobs),
+        Err(RebuildError::MissingBlob {
+            address: forged,
+            seq: 0,
+        })
+    );
+}
+
+#[test]
+fn rebuild_fails_when_a_journal_record_is_retargeted_to_a_held_blob() {
+    // Slice 2, journal leg, harder case (#18872): retargeting a
+    // journal record at a *different held* blob passes the hash
+    // check (the bytes do hash to the named address), so the only
+    // thing that can catch it is the proof's equality leg — the
+    // rebuilt state must not equal the live state / reference
+    // model, i.e. the corruption is detected, never silently
+    // absorbed into a passing proof.
+    let mut adapter = SimulatedAdapter::new(redb_profile());
+    let mut model = ReferenceModel::default();
+    let writes = [put("groups", "g1", b"alpha"), put("tags", "t1", b"beta")];
+    adapter.commit("op-1", &writes, false).unwrap();
+    model.apply("op-1", &writes);
+    assert_rebuild_proof(&adapter, &model, "before retargeting");
+    let beta_address = digest(b"beta");
+    adapter.journal.entries[0].writes[0].value = Some(beta_address);
+    let rebuilt = rebuild(&adapter.journal, &adapter.blobs).unwrap();
+    assert_ne!(
+        state_digest(&rebuilt, adapter.journal.epoch()),
+        state_digest(&model.records, adapter.journal.epoch()),
+        "a retargeted journal record must change the rebuilt digest: \
+         the proof's equality leg is what catches this corruption (#18872 slice 2)"
+    );
 }
 
 #[test]
