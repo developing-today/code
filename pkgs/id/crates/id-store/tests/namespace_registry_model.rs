@@ -455,12 +455,12 @@ fn decode_rejects_unknown_fields_and_other_versions() {
     );
     for (key, value) in &mut entries {
         if *key == Value::Text("v".to_owned()) {
-            *value = Value::UInt(2);
+            *value = Value::UInt(3);
         }
     }
     assert_eq!(
         RegistryState::from_value(&Value::Map(entries)),
-        Err(RegistryStateError::UnsupportedVersion { version: 2 })
+        Err(RegistryStateError::UnsupportedVersion { version: 3 })
     );
 }
 
