@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { installVerifiedWorldReleaseMock, restoreWorldReleaseMock } from "./world-test-connect";
 
 /**
  * #1461 regression tests: the world page's rejoin path.
@@ -96,6 +97,7 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
   beforeAll(async () => {
     vi.stubGlobal("WebSocket", FakeSocket);
     vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    await installVerifiedWorldReleaseMock();
     sessionStorage.clear();
     document.body.innerHTML = worldPageMarkup();
     await import("./world");
@@ -106,6 +108,7 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
   afterAll(() => {
     vi.stubGlobal("WebSocket", realWebSocket);
     vi.stubGlobal("ResizeObserver", realResizeObserver);
+    restoreWorldReleaseMock();
     document.body.innerHTML = "";
   });
 
@@ -113,19 +116,22 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
     q<HTMLButtonElement>("[data-world-join]").click();
     expect(FakeSocket.all).toHaveLength(0);
+    await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
     q<HTMLButtonElement>("[data-world-connect-once]").click();
-    expect(FakeSocket.all).toHaveLength(1);
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
     const first = FakeSocket.all[0];
     first.open();
     expect(first.sent("join")).toHaveLength(1);
+    expect(first.sent("join")[0]?.expected_module_hash).toBe("ab".repeat(32));
 
     // Rejoin. The click retires socket 1, creates socket 2; socket 1's
-    // close event lands afterwards, asynchronously. Unknown capabilities
-    // require a fresh explicit choice for each user initiated connection.
+    // close event lands afterwards, asynchronously. A verified release
+    // requires a fresh explicit choice for each user initiated connection.
     q<HTMLButtonElement>("[data-world-join]").click();
     expect(FakeSocket.all).toHaveLength(1);
+    await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
     q<HTMLButtonElement>("[data-world-connect-once]").click();
-    expect(FakeSocket.all).toHaveLength(2);
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
     const second = FakeSocket.all[1];
     await flushAsync();
 
@@ -134,6 +140,7 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     second.open();
     // ...and the current socket joins exactly once, on itself.
     expect(second.sent("join")).toHaveLength(1);
+    expect(second.sent("join")[0]?.expected_module_hash).toBe("ab".repeat(32));
     expect(first.sent("join")).toHaveLength(1);
 
     second.deliver({
@@ -162,21 +169,55 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     expect(FakeSocket.all).toHaveLength(2);
   });
 
-  it("holds the join socket until the unknown capability notice is answered", () => {
+  it("holds the join socket until a verified release is explicitly accepted", async () => {
     FakeSocket.all.length = 0;
     q<HTMLInputElement>("[data-world-capability]").value = "unverified-capability";
     q<HTMLButtonElement>("[data-world-join]").click();
     expect(FakeSocket.all).toHaveLength(0);
+    await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
     expect(q("[data-world-connect-notice]").hidden).toBe(false);
     q<HTMLButtonElement>("[data-world-connect-decline]").click();
     expect(FakeSocket.all).toHaveLength(0);
     q<HTMLButtonElement>("[data-world-join]").click();
     expect(FakeSocket.all).toHaveLength(0);
+    await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
     q<HTMLButtonElement>("[data-world-connect-once]").click();
-    expect(FakeSocket.all).toHaveLength(1);
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+  });
+
+  it("does not let an unknown-release confirmation bypass preflight", async () => {
+    FakeSocket.all.length = 0;
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(
+          JSON.stringify({
+            active_module_hash: "ab".repeat(32),
+            active_module_provenance: null,
+          }),
+          { status: 200 },
+        ),
+    );
+    try {
+      q<HTMLInputElement>("[data-world-capability]").value = "legacy-capability";
+      q<HTMLButtonElement>("[data-world-join]").click();
+      await vi.waitFor(() => expect(status()).toMatch(/Release unavailable/));
+      expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(true);
+      q<HTMLButtonElement>("[data-world-connect-once]").click();
+      expect(FakeSocket.all).toHaveLength(0);
+    } finally {
+      vi.stubGlobal("fetch", realFetch);
+    }
   });
 
   it("a genuine unexpected drop still auto-reconnects with backoff", async () => {
+    FakeSocket.all.length = 0;
+    q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
+    q<HTMLButtonElement>("[data-world-join]").click();
+    await vi.waitFor(() => expect(q<HTMLButtonElement>("[data-world-connect-once]").disabled).toBe(false));
+    q<HTMLButtonElement>("[data-world-connect-once]").click();
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
     const current = FakeSocket.all.at(-1) as FakeSocket;
     current.serverDrop();
     await flushAsync();

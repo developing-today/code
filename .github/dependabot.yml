@@ -30,7 +30,6 @@ updates:
       - "/pkgs/d1-gateway/worker"
       - "/pkgs/desktop-commander/worker"
       - "/pkgs/dot-bridge/site"
-      - "/pkgs/fleet/conductor-hosted"
       - "/pkgs/fleet/hosted-worker"
       - "/pkgs/github-ci/worker"
       - "/pkgs/hosted-primitives"
@@ -134,6 +133,7 @@ updates:
         patterns: ["*"]
   - package-ecosystem: "bun"
     directories:
+      - "/pkgs/fleet/conductor-hosted"
       - "/pkgs/id/e2e"
       - "/pkgs/id/web"
       - "/pkgs/mcpx/plugin/opencode"
