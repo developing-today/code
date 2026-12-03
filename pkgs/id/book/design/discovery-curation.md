@@ -126,6 +126,14 @@ practice around it:
   verifies; its invite links keep working everywhere. "Deplatformed from
   open discovery" is not a state the protocol can express.
 
+- **The quiet exit (#18855).** A tombstone may name only a world that was
+  listed by that curator — its key was already public by its own signed
+  announcement. A world leaving discovery for privacy is never tombstoned:
+  it exits silently, either by letting its announcement expire (publication
+  drops expired announcements without a tombstone) or by the curator's
+  `Registry::retire_quietly`, which removes the entry and records nothing.
+  A delist reason must never state a privacy transition.
+
 ## Curated-default vs fresh-self-host settings
 
 The hosted instance is the public backstop, never a requirement. The only
