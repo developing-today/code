@@ -39,6 +39,7 @@ class PkarrAutoReleaseContract(unittest.TestCase):
         self.assertIn('Cloudflare-Workers-Version-Overrides', helper)
         self.assertIn('workflow_dispatch:', manual)
         self.assertNotIn('wrangler deploy', workflow)
+        self.assertIn('working-directory: .', workflow)
         pkarr = next(worker for worker in registry["workers"] if worker["name"] == "pkarr")
         self.assertEqual(pkarr["deploy"], "actions")
         self.assertEqual(pkarr["workflow"], "pkarr-worker-auto-release.yml")

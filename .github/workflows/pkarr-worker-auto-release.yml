@@ -39,13 +39,18 @@ jobs:
           cache: npm
           cache-dependency-path: pkgs/pkarr-worker/package-lock.json
 
-      - name: Test the PKARR Worker and release contract
+      - name: Test the PKARR Worker
         run: |
           set -euo pipefail
           npm ci --no-audit --no-fund
           npm run typecheck
           npm test
           node --test gha-publish.test.mjs
+
+      - name: Test release workflow contracts
+        working-directory: .
+        run: |
+          set -euo pipefail
           python3 scripts/tests/test_pkarr_auto_release.py
           python3 scripts/tests/test_cf_worker_version_release.py
 
