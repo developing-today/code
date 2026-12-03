@@ -176,6 +176,37 @@ impl WorldActor {
         Ok(true)
     }
 
+    /// Change how the active bundle install follows later versions
+    /// (#8546) and journal it before the record changes. A policy equal to
+    /// the current one writes nothing and returns `false`.
+    pub(in crate::world::actor) fn set_install_policy(
+        &mut self,
+        policy: crate::world::InstallPolicy,
+    ) -> Result<bool> {
+        self.check_writable()?;
+        let Some(module_hash) = self.core.active_module_hash.clone() else {
+            anyhow::bail!("no program is installed");
+        };
+        let Some(crate::world::ModuleProvenance::Bundle(record)) =
+            self.core.active_module_provenance.as_ref()
+        else {
+            anyhow::bail!("the active program is not a bundle install");
+        };
+        if record.policy == policy {
+            return Ok(false);
+        }
+        self.persist(JournalEntry::InstallPolicySet {
+            module_hash,
+            policy,
+        })?;
+        if let Some(crate::world::ModuleProvenance::Bundle(record)) =
+            self.core.active_module_provenance.as_mut()
+        {
+            record.policy = policy;
+        }
+        Ok(true)
+    }
+
     /// Re-check subscriptions after an authority change. An armed one that is
     /// no longer granted is dropped and its tick disarmed. Every refused one is
     /// dropped too, so the next pass decides it again: a refusal that still

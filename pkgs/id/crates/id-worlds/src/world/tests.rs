@@ -1762,7 +1762,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1864,7 +1864,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2080,7 +2080,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -3548,6 +3548,71 @@ mod tests {
             Some(provenance.clone())
         );
         assert_eq!(restored.program.unwrap().provenance, Some(provenance));
+    }
+
+    /// #8546: an owner's policy change is journaled against the active
+    /// bundle install and restored onto its record; an entry naming another
+    /// module, or following a non-bundle install, is refused, and the entry
+    /// needs the install-policy journal version.
+    #[test]
+    fn an_install_policy_change_restores_onto_the_active_bundle_install() {
+        let journal = |provenance: ModuleProvenance, named: &str| {
+            let mut core = world(8);
+            core.active_module_hash = Some("h".to_owned());
+            core.active_module_provenance = Some(provenance);
+            core.active_seed = 7;
+            let mut entries = core.checkpoint_entries("state".to_owned()).unwrap();
+            if let Some(JournalEntry::Created { version, .. }) = entries.first_mut() {
+                *version = JOURNAL_VERSION_INSTALL_POLICY;
+            }
+            entries.push(JournalEntry::InstallPolicySet {
+                module_hash: named.to_owned(),
+                policy: InstallPolicy::Tracking,
+            });
+            entries
+        };
+
+        let restored = WorldCore::restore(
+            "test-world",
+            WorldLimits::default(),
+            journal(sample_bundle_provenance(), "h"),
+        )
+        .unwrap();
+        let Some(ModuleProvenance::Bundle(record)) = &restored.core.active_module_provenance else {
+            panic!("the bundle record survives restore");
+        };
+        assert_eq!(record.policy, InstallPolicy::Tracking);
+        assert_eq!(
+            restored.program.unwrap().provenance,
+            restored.core.active_module_provenance
+        );
+
+        let error = WorldCore::restore(
+            "test-world",
+            WorldLimits::default(),
+            journal(sample_bundle_provenance(), "other"),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("not the active install"),
+            "{error:#}"
+        );
+
+        let error = WorldCore::restore(
+            "test-world",
+            WorldLimits::default(),
+            journal(ModuleProvenance::Artifact, "h"),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("no bundle record"), "{error:#}");
+
+        assert_eq!(
+            journal_version_required_by(&JournalEntry::InstallPolicySet {
+                module_hash: "h".to_owned(),
+                policy: InstallPolicy::Pinned,
+            }),
+            JOURNAL_VERSION_INSTALL_POLICY
+        );
     }
 
     fn sample_bundle_provenance() -> ModuleProvenance {
@@ -6898,7 +6963,7 @@ mod tests {
         );
         // Version 25 (#18853, safety reports and operator blocks)
         // has since landed and is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
 
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["entry"], "chat_refused");
@@ -14668,7 +14733,7 @@ mod schedule_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
     }
 
     #[tokio::test]
@@ -17497,7 +17562,7 @@ mod template_roles_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
     }
 
     #[test]
@@ -17649,7 +17714,7 @@ mod http_fetch_sources_journal_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
     }
 
     #[test]
@@ -18036,7 +18101,7 @@ mod safety_records_journal_tests {
     #[test]
     fn safety_record_entries_require_version_25_and_it_is_the_newest() {
         assert_eq!(JOURNAL_VERSION_SAFETY_RECORDS, 25);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_SAFETY_RECORDS);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_INSTALL_POLICY);
         let report = report_entry();
         assert_eq!(
             journal_version_required_by(&report),
