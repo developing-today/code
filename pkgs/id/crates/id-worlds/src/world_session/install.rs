@@ -257,6 +257,7 @@ pub(crate) async fn install_module_session<I: SessionIo>(
                 false,
                 None,
                 signature,
+                None,
             )
             .await
             .map_err(|error| match error {

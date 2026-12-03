@@ -800,9 +800,52 @@ pub async fn passkeys_login_finish(
             );
         }
     };
+    // One passkey never satisfies a two-factor policy (#13974): an
+    // account with an active policy gets its account session only
+    // from a sign-in that satisfied both factors. A policy that
+    // cannot be read denies, as the sign-in gate does.
+    let policy_account = flow
+        .identities
+        .resolve_account_id(&row.account_id)
+        .unwrap_or_else(|_| row.account_id.clone());
+    let policy = match flow.factor_policies.as_deref() {
+        Some(store) => store.policy(&policy_account),
+        None => Err("factor policy store unavailable".to_string()),
+    };
+    match policy {
+        Ok(None) => {}
+        Ok(Some(_)) => {
+            return denied(
+                flow,
+                "account/passkeys/login/finish",
+                "factor_policy_requires_second_factor",
+                "",
+                &identity_key,
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "this account signs in with two factors; a passkey alone does not open an account session",
+            );
+        }
+        Err(_) => {
+            return denied(
+                flow,
+                "account/passkeys/login/finish",
+                "factor_policy_unavailable",
+                "",
+                &identity_key,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "factor policy could not be read",
+            );
+        }
+    }
     // The same establishment path as a door login: per-identity
     // rate limit, the shared session store, the same cookie.
-    let Some(cookie) = flow.establish_session_cookie(&identity_key, &row.account_id) else {
+    let Some(cookie) = flow.establish_session_cookie(
+        &identity_key,
+        &row.account_id,
+        vec![crate::factors::Factor::passkey(&row.credential_id)],
+    ) else {
         return denied(
             flow,
             "account/passkeys/login/finish",

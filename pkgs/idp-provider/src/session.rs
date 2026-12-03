@@ -19,6 +19,7 @@
 //! cannot mint sessions unboundedly; the account surface applies
 //! its own limit on top (see `account.rs`).
 
+use crate::factors::Factor;
 use crate::registry::{now_unix, random_b64url};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -41,6 +42,13 @@ pub struct Session {
     /// session by completing a door login as `active`.
     pub identity_key: String,
     pub expires_at: i64,
+    /// The sign-in factors the establishing sign-in satisfied, in
+    /// the order presented (#13974 slice 2): one for a single-factor
+    /// sign-in, two for a completed two-factor sign-in. Changing or
+    /// clearing an active factor policy requires a session whose
+    /// factors satisfy that policy. Empty when the establishing path
+    /// recorded none, which never satisfies a policy.
+    pub factors: Vec<Factor>,
 }
 
 /// In-memory session store. Poisoned locks fail closed: lookups
@@ -62,13 +70,25 @@ impl SessionStore {
     /// `identity_key`. Returns the bearer token, or `None` when the
     /// store is unavailable.
     pub fn create(&self, account_id: &str, identity_key: &str) -> Option<String> {
-        self.create_with_ttl(account_id, identity_key, SESSION_TTL_SECS)
+        self.create_with_ttl(account_id, identity_key, Vec::new(), SESSION_TTL_SECS)
+    }
+
+    /// `create`, recording the factors the establishing sign-in
+    /// satisfied (#13974 slice 2).
+    pub fn create_with_factors(
+        &self,
+        account_id: &str,
+        identity_key: &str,
+        factors: Vec<Factor>,
+    ) -> Option<String> {
+        self.create_with_ttl(account_id, identity_key, factors, SESSION_TTL_SECS)
     }
 
     fn create_with_ttl(
         &self,
         account_id: &str,
         identity_key: &str,
+        factors: Vec<Factor>,
         ttl_secs: i64,
     ) -> Option<String> {
         let token = random_b64url(32);
@@ -81,6 +101,7 @@ impl SessionStore {
                 account_id: account_id.to_string(),
                 identity_key: identity_key.to_string(),
                 expires_at: now + ttl_secs,
+                factors,
             },
         );
         Some(token)
@@ -150,6 +171,7 @@ mod tests {
         let session = store.get(&token).expect("resolves");
         assert_eq!(session.account_id, "drew");
         assert_eq!(session.identity_key, "google:sub-1");
+        assert!(session.factors.is_empty());
         store.revoke(&token);
         assert!(store.get(&token).is_none());
     }
@@ -170,7 +192,7 @@ mod tests {
     fn expired_session_does_not_resolve() {
         let store = SessionStore::new();
         let token = store
-            .create_with_ttl("drew", "google:sub-1", -1)
+            .create_with_ttl("drew", "google:sub-1", Vec::new(), -1)
             .expect("create");
         assert!(store.get(&token).is_none());
     }

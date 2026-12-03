@@ -7,8 +7,11 @@
 //! exactly one of the two address cores and to explicit handler and
 //! configuration profiles:
 //! `{core, handler_id, encoding_profile, read_policy, write_policy,
-//! shorthand_policy, schema_version}`. Nothing has a default: every
-//! field is named in the record.
+//! shorthand_policy, schema_version, store_profile}`. Nothing has a
+//! default: every field is named in the record. Since record version
+//! 2 the record also binds the namespace to a store profile
+//! ([`KNOWN_STORE_PROFILES`], #18871): the engine is declared per
+//! namespace at create time, never defaulted silently.
 //!
 //! # Exactly two cores
 //!
@@ -37,10 +40,10 @@
 //! # Record encoding
 //!
 //! A definition encodes as a canonical CBOR map (A-9114.3) with text
-//! keys `v` (record version, 1), `namespace`, `core` (`content` or
-//! `array`), `handler`, `encoding`, `read`, `write`, `shorthand` and
-//! `schema` (unsigned). Every key is critical: an unknown key, a missing
-//! key or another version rejects.
+//! keys `v` (record version, 2), `namespace`, `core` (`content` or
+//! `array`), `handler`, `encoding`, `read`, `write`, `shorthand`,
+//! `schema` (unsigned) and `store_profile`. Every key is critical: an
+//! unknown key, a missing key or another version rejects.
 //!
 //! # The unknown-schema-version reader contract (IDEA-0507, #18851)
 //!
@@ -78,8 +81,19 @@ use crate::array_address::ArrayAddress;
 use crate::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};
 use crate::id_shape::{ContentId, IdShape};
 
-/// The record version this module reads and writes.
-pub const RECORD_VERSION: u64 = 1;
+/// The record version this module reads and writes. Version 2 added
+/// the required `store_profile` field (#18871); version-1 records are
+/// not silently upgraded — under the reader contract below they are
+/// unresolved for this reader, exactly like any other version it does
+/// not know.
+pub const RECORD_VERSION: u64 = 2;
+
+/// The store profiles a namespace may bind, by the `resource_id` of
+/// the profile declared in `id-store`'s port adapter (`redb`,
+/// `turso-libsql-http`) plus the browser store (`indexeddb`). A
+/// definition naming anything else is refused: there is no silent
+/// default engine (#18871).
+pub const KNOWN_STORE_PROFILES: &[&str] = &["indexeddb", "redb", "turso-libsql-http"];
 
 /// The highest handler schema version this reader resolves. A
 /// record naming a higher schema is not refused and not silently
@@ -92,7 +106,7 @@ pub const MAX_TOKEN_LEN: usize = 63;
 /// Longest registry identifier.
 pub const MAX_REGISTRY_ID_LEN: usize = 255;
 
-const FIELDS: [&str; 9] = [
+const FIELDS: [&str; 10] = [
     "v",
     "namespace",
     "core",
@@ -102,6 +116,7 @@ const FIELDS: [&str; 9] = [
     "write",
     "shorthand",
     "schema",
+    "store_profile",
 ];
 
 /// Why a definition, registry or resolution failed.
@@ -118,6 +133,12 @@ pub enum NamespaceError {
     UnknownCore {
         /// The core as written.
         core: String,
+    },
+    /// A store profile other than one of [`KNOWN_STORE_PROFILES`]
+    /// was named.
+    UnknownStoreProfile {
+        /// The profile as written.
+        profile: String,
     },
     /// The record bytes are not canonical CBOR.
     Cbor(CborError),
@@ -171,6 +192,7 @@ impl NamespaceError {
         match self {
             Self::Invalid { .. } | Self::Cbor(_) => "malformed",
             Self::UnknownCore { .. } => "unknown_core",
+            Self::UnknownStoreProfile { .. } => "unknown_store_profile",
             Self::UnsupportedVersion { .. } => "unsupported_version",
             Self::UnknownField { .. } => "unknown_field",
             Self::CoreMismatch { .. } => "core_mismatch",
@@ -188,6 +210,11 @@ impl fmt::Display for NamespaceError {
             Self::UnknownCore { core } => write!(
                 f,
                 "{core:?} is not an address core; the cores are content and array"
+            ),
+            Self::UnknownStoreProfile { profile } => write!(
+                f,
+                "{profile:?} is not a known store profile; the profiles are \
+                 indexeddb, redb and turso-libsql-http"
             ),
             Self::Cbor(error) => write!(f, "namespace record is not canonical CBOR: {error:?}"),
             Self::UnsupportedVersion { version } => {
@@ -497,6 +524,12 @@ pub struct NamespaceDefinition {
     pub shorthand_policy: Token,
     /// The handler's schema version.
     pub schema_version: u64,
+    /// The store profile this namespace is bound to, by the profile's
+    /// `resource_id` (one of [`KNOWN_STORE_PROFILES`]). Required since
+    /// record version 2: a namespace always names its engine, and the
+    /// binding is create-time only — durability and replication are
+    /// read through the bound profile's descriptor, never copied here.
+    pub store_profile: Token,
 }
 
 fn text(value: &str) -> Value {
@@ -509,6 +542,25 @@ impl NamespaceDefinition {
     /// # Errors
     ///
     /// [`NamespaceError::CoreMismatch`] for an address on the other core.
+    /// Refuses a definition whose store profile is not one of
+    /// [`KNOWN_STORE_PROFILES`]. Record decoding runs this check
+    /// itself; in-process constructors must run it at the point they
+    /// file a definition (the registry's `define` does), so an unknown
+    /// engine can never be filed by either route.
+    ///
+    /// # Errors
+    ///
+    /// [`NamespaceError::UnknownStoreProfile`] for any other profile.
+    pub fn check_store_profile(&self) -> Result<(), NamespaceError> {
+        if KNOWN_STORE_PROFILES.contains(&self.store_profile.as_str()) {
+            Ok(())
+        } else {
+            Err(NamespaceError::UnknownStoreProfile {
+                profile: self.store_profile.as_str().to_owned(),
+            })
+        }
+    }
+
     pub fn admit(&self, address: CoreAddress) -> Result<CoreAddress, NamespaceError> {
         if address.core() == self.core {
             Ok(address)
@@ -533,6 +585,7 @@ impl NamespaceDefinition {
             (text("write"), text(self.write_policy.as_str())),
             (text("shorthand"), text(self.shorthand_policy.as_str())),
             (text("schema"), Value::UInt(self.schema_version)),
+            (text("store_profile"), text(self.store_profile.as_str())),
         ];
         entries.sort_by_cached_key(|(key, _)| encode_canonical(key).unwrap_or_default());
         Value::Map(entries)
@@ -608,7 +661,7 @@ impl NamespaceDefinition {
         if version != RECORD_VERSION {
             return Err(NamespaceError::UnsupportedVersion { version });
         }
-        Ok(Self {
+        let definition = Self {
             namespace: NamespaceId::new(string("namespace")?)?,
             core: CoreKind::from_token(string("core")?)?,
             handler: Token::new("handler", string("handler")?)?,
@@ -617,7 +670,10 @@ impl NamespaceDefinition {
             write_policy: Token::new("write", string("write")?)?,
             shorthand_policy: Token::new("shorthand", string("shorthand")?)?,
             schema_version: uint("schema")?,
-        })
+            store_profile: Token::new("store_profile", string("store_profile")?)?,
+        };
+        definition.check_store_profile()?;
+        Ok(definition)
     }
 
     /// Reads a record under the reader contract, at this reader's
@@ -799,6 +855,7 @@ impl LocalRegistry {
     ///
     /// [`NamespaceError::DuplicateNamespace`] when the name is taken.
     pub fn define(&mut self, definition: NamespaceDefinition) -> Result<(), NamespaceError> {
+        definition.check_store_profile()?;
         if self.definitions.contains_key(&definition.namespace) {
             return Err(NamespaceError::DuplicateNamespace {
                 namespace: definition.namespace,

@@ -3628,6 +3628,51 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "client")]
+    #[test]
+    fn client_context_public_surface_returns_shareable_only() {
+        // #18936: the body `fleet search --context public-surface
+        // --realtime` puts on the wire is accepted, and the public
+        // surface caps disclosure at shareable, so the personal
+        // `alpha` rows never come back. The fleet-internal body
+        // still sees them.
+        let (handle, _calls) = start(RuntimeLimits::default(), None);
+        let addr = handle.addr;
+        let ids_for = |context: &str| {
+            let request = crate::proto::SearchRequest {
+                mode: crate::proto::SearchMode::Fts,
+                realtime: true,
+                context: Some(context.to_string()),
+                ..crate::proto::SearchRequest::new("alpha")
+            };
+            let job = submit(
+                addr,
+                PERSONAL_TOKEN,
+                serde_json::to_value(&request).unwrap(),
+            );
+            let id = job.body["job_id"].as_str().unwrap().to_string();
+            let tok = job.body["job_token"].as_str().unwrap().to_string();
+            wait_done(addr, &id, &tok);
+            let page = http(
+                addr,
+                "GET",
+                &format!("/v1/search/jobs/{id}/results"),
+                Some(&tok),
+                None,
+            );
+            result_ids(&page.body)
+        };
+        assert!(
+            ids_for("public-surface").is_empty(),
+            "personal rows must not reach the public surface"
+        );
+        let internal = ids_for("fleet-internal");
+        assert!(
+            internal.contains(&1) && internal.contains(&2),
+            "{internal:?}"
+        );
+    }
+
     #[test]
     fn dedupe_distinguishes_filters() {
         let (handle, calls) = start(RuntimeLimits::default(), None);

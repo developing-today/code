@@ -133,7 +133,7 @@ pub fn ingest_muse_root(
     Ok(total)
 }
 
-fn discover_muse_files(root: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn discover_muse_files(root: &Path) -> Result<Vec<PathBuf>> {
     let agents = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

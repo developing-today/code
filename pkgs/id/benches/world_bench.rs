@@ -28,6 +28,26 @@
 //! - `session_fanout` — one committed chat event delivered to K session
 //!   subscribers through the actor's broadcast channel: spawn a world,
 //!   subscribe K receivers, publish, drain all K.
+//! - `hot_world_sustained` — cliff 1 of the six-cliff programme (#18847):
+//!   one hot world with N subscribed members under a sustained chat
+//!   input stream at a stated rate for a stated duration. Inputs rotate
+//!   across several sender participants so the per-participant chat
+//!   abuse cap (50 messages / 10 s window) never refuses the stream —
+//!   the sender count is recorded in the profile line, because a run
+//!   that silently eats refusals measures the abuse evaluator, not the
+//!   fan-out curve. Pacing is enforced by the target: the loadgen
+//!   core's scheduler is closed-loop in this step (open-loop pacing is
+//!   its later step), so the target sleeps to the next input slot
+//!   before each send and the measured latency starts after the sleep.
+//!   Prints one `profile hot_world_sustained ...` line: per-input
+//!   fan-out percentiles (send → delivered to every member), the
+//!   world's journal-append histogram on the batched path, requested
+//!   vs attained inputs, and `hash_equal` — every member's received
+//!   event stream (FNV-1a over sequence, participant, and kind)
+//!   identical to the acknowledged stream's hash. Sizes are
+//!   parameterizable via `ID_BENCH_HWS_MEMBERS`, `ID_BENCH_HWS_SENDERS`,
+//!   `ID_BENCH_HWS_INPUTS_PER_SECOND`, and `ID_BENCH_HWS_DURATION_SECS`;
+//!   `--quick` runs 4 members for 1 s.
 //! - `many_worlds` — 1,000 durable idle worlds plus 100 leased worlds at
 //!   20 counter inputs/s each; report command latency percentiles and verify
 //!   recent checkpoints plus records/sequence across idle eviction and reopen.
@@ -1916,6 +1936,120 @@ async fn bench_session_roundtrip_ssh(root: &Path, rounds: u64, reps: usize) -> R
     Ok(samples)
 }
 
+/// The iroh transport adapter for `session_roundtrip` (#18619): serve
+/// the same hub shape as the WebSocket adapter (the bench's durable
+/// opener, default world `lobby`) over the real `/id-world/1` protocol
+/// on a loopback iroh endpoint with relays disabled, then dial it from
+/// a second endpoint by its direct socket addresses. Per rep the
+/// client opens a session, joins with a guest capability the world
+/// issued, and per round sends one chat frame and waits for that
+/// chat's own event frame. The sample is the full carrier round trip:
+/// QUIC stream out, session driver, world journal + broadcast, QUIC
+/// stream back. Join→snapshot latency is printed as a bench line.
+/// Relayed iroh (through a local relay) is not measured here.
+async fn bench_session_roundtrip_iroh(root: &Path, rounds: u64, reps: usize) -> Result<Vec<f64>> {
+    use id::world::WorldScopes;
+    use id::world_net::{WORLD_ALPN, WorldClient, WorldProtocol};
+    use iroh::endpoint::{RelayMode, presets};
+    use iroh::protocol::Router;
+    use iroh::{Endpoint, EndpointAddr, TransportAddr};
+
+    async fn loopback_endpoint() -> Result<Endpoint> {
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .context("bind a loopback iroh endpoint")
+    }
+
+    /// Read frames until one of `kind` arrives whose text contains
+    /// `needle`; view frames and other classes interleave.
+    async fn await_frame(client: &mut WorldClient, kind: &str, needle: &str) -> Result<()> {
+        loop {
+            let frame = client
+                .recv_json()
+                .await?
+                .context("iroh session closed before the awaited frame")?;
+            if frame.get("type").and_then(serde_json::Value::as_str) == Some(kind)
+                && frame.to_string().contains(needle)
+            {
+                return Ok(());
+            }
+        }
+    }
+
+    let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+    let opener = Arc::new(DurableBenchOpener {
+        root: root.to_owned(),
+        limits: WorldLimits::default(),
+        runtime: RuntimeLimits::default(),
+        blobs,
+        counter_hash: module_hash(COUNTER_WASM),
+    });
+    let hub = WorldHub::new(
+        opener,
+        Some("bench-roundtrip".to_owned()),
+        "lobby",
+        HubLimits::default(),
+    );
+    let lobby = hub.open_default().await?;
+
+    let host = loopback_endpoint().await?;
+    let router = Router::builder(host.clone())
+        .accept(WORLD_ALPN, WorldProtocol::new(hub))
+        .spawn();
+    let addr = EndpointAddr::from_parts(
+        host.id(),
+        host.bound_sockets().iter().map(|socket| {
+            let ip = if socket.ip().is_unspecified() {
+                std::net::Ipv4Addr::LOCALHOST.into()
+            } else {
+                socket.ip()
+            };
+            TransportAddr::Ip(std::net::SocketAddr::new(ip, socket.port()))
+        }),
+    );
+    let client_endpoint = loopback_endpoint().await?;
+
+    let mut samples = Vec::new();
+    for rep in 0..reps {
+        let (_, capability) = lobby
+            .world()
+            .issue(format!("bench-roundtrip-{rep}"), WorldScopes::GUEST)
+            .await
+            .context("issue a guest capability")?;
+        let mut client = WorldClient::connect(&client_endpoint, addr.clone()).await?;
+        let join_start = Instant::now();
+        client
+            .send_json(&serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+                "after": null,
+            }))
+            .await?;
+        await_frame(&mut client, "snapshot", "").await?;
+        if rep == 0 {
+            println!(
+                "bench session_roundtrip_join_iroh unit=us_per_join median={:.3}",
+                join_start.elapsed().as_micros() as f64
+            );
+        }
+        for round in 0..rounds {
+            let text = format!("roundtrip rep {rep} round {round}");
+            let start = Instant::now();
+            client
+                .send_json(&serde_json::json!({"type": "chat", "text": text}))
+                .await?;
+            await_frame(&mut client, "event", &text).await?;
+            samples.push(start.elapsed().as_micros() as f64);
+        }
+    }
+    client_endpoint.close().await;
+    router.shutdown().await?;
+    host.close().await;
+    Ok(samples)
+}
+
 /// The WebSocket transport adapter for `session_roundtrip` (#18726):
 /// serve the real world bridge (`id-web`'s `world_routes()` over a
 /// hub on the bench's durable opener) on an ephemeral loopback port,
@@ -2606,6 +2740,269 @@ fn bench_fanout(clients: usize, rounds: u64, reps: usize) -> Result<Vec<f64>> {
     Ok(samples)
 }
 
+/// Sizes for the `hot_world_sustained` workload (#18847, cliff 1).
+/// The full size is one point of the chapter's 64 / 128 / 256 member
+/// sweep; the sweep itself is measurement runs of this workload at
+/// `ID_BENCH_HWS_MEMBERS` = 64, 128, 256, not separate code.
+struct HotWorldSustainedConfig {
+    members: usize,
+    senders: usize,
+    inputs_per_second: usize,
+    duration_secs: u64,
+}
+
+impl HotWorldSustainedConfig {
+    fn full() -> Self {
+        Self {
+            members: mw_env("ID_BENCH_HWS_MEMBERS", 64),
+            senders: mw_env("ID_BENCH_HWS_SENDERS", 8),
+            inputs_per_second: mw_env("ID_BENCH_HWS_INPUTS_PER_SECOND", 20),
+            duration_secs: mw_env("ID_BENCH_HWS_DURATION_SECS", 30) as u64,
+        }
+    }
+
+    fn quick() -> Self {
+        Self {
+            members: 4,
+            senders: 4,
+            inputs_per_second: 20,
+            duration_secs: 1,
+        }
+    }
+
+    fn requested_inputs(&self) -> u64 {
+        self.inputs_per_second as u64 * self.duration_secs
+    }
+}
+
+/// FNV-1a over one event, extending a running stream hash. The stream
+/// hash is the cliff-1 oracle's per-member state: two members with the
+/// same hash received the same events in the same order.
+fn sustained_stream_hash(mut hash: u64, event: &WorldEvent) -> u64 {
+    fn fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+    hash = fnv1a(hash, &event.sequence.to_le_bytes());
+    hash = fnv1a(hash, &event.participant_id.to_le_bytes());
+    if let Ok(bytes) = serde_json::to_vec(&event.kind) {
+        hash = fnv1a(hash, &bytes);
+    }
+    hash
+}
+
+const SUSTAINED_HASH_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// What the `hot_world_sustained` target learned from its one session,
+/// read back by the bench driver after the run: the world's own
+/// journal-append histogram (the batched append path's cost over the
+/// sustained stream) and the per-member stream hashes.
+struct SustainedOutcome {
+    journal_append_latency: id::world::HistogramSnapshot,
+    member_hashes: Vec<u64>,
+    acked_hash: u64,
+}
+
+/// The `hot_world_sustained` workload on the loadgen core: session
+/// setup spawns one world, issues chat capabilities to the rotating
+/// senders, and subscribes every member; the measured operation is
+/// one sustained input delivered to all members.
+struct SustainedTarget {
+    runtime: tokio::runtime::Runtime,
+    members: usize,
+    senders: usize,
+    interval: Duration,
+    outcome: Option<SustainedOutcome>,
+}
+
+struct SustainedSession {
+    handle: WorldHandle,
+    tokens: Vec<JoinCapability>,
+    receivers: Vec<tokio::sync::broadcast::Receiver<WorldEvent>>,
+    member_hashes: Vec<u64>,
+    acked_hash: u64,
+    input: u64,
+    next_slot: Instant,
+}
+
+impl loadgen::Target<SustainedSession> for SustainedTarget {
+    fn connect(
+        &mut self,
+        _seed: u64,
+        _actor: &loadgen::Actor,
+    ) -> Result<SustainedSession, loadgen::OpError> {
+        let members = self.members;
+        let senders = self.senders;
+        self.runtime.block_on(async move {
+            let mut core = WorldCore::new("bench-hot-world", WorldLimits::default())
+                .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+            // Rotate inputs across the senders: the per-participant
+            // chat rate limit (50 messages / 10 s window) would
+            // otherwise refuse a sustained stream from one sender
+            // partway through. The rotation is sized so the default
+            // rate keeps every sender under the cap; the sender count
+            // is recorded in the profile line.
+            let mut tokens = Vec::new();
+            for sender in 0..senders {
+                let sender_name = format!("bench-hws-{sender}");
+                let (_participant, token) = core
+                    .issue_capability(
+                        &sender_name,
+                        WorldScopes::JOIN.union(WorldScopes::CHAT),
+                        CapabilityBounds {
+                            expires_at: None,
+                            uses: None,
+                        },
+                    )
+                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+                tokens.push(token);
+            }
+            let handle = WorldHandle::spawn(core);
+            let receivers: Vec<_> = (0..members).map(|_| handle.subscribe()).collect();
+            Ok(SustainedSession {
+                handle,
+                tokens,
+                member_hashes: vec![SUSTAINED_HASH_SEED; members],
+                receivers,
+                acked_hash: SUSTAINED_HASH_SEED,
+                input: 0,
+                next_slot: Instant::now(),
+            })
+        })
+    }
+
+    fn execute(
+        &mut self,
+        session: &mut SustainedSession,
+        op: loadgen::OpKind,
+        _payload: &[u8],
+    ) -> Result<Duration, loadgen::OpError> {
+        match op {
+            loadgen::OpKind::WorldSync => {
+                // Target-side pacing (see the header note): sleep to
+                // the next input slot, then measure only the send and
+                // its delivery to every member.
+                let now = Instant::now();
+                if session.next_slot > now {
+                    std::thread::sleep(session.next_slot - now);
+                }
+                let input = session.input;
+                session.input += 1;
+                let start = Instant::now();
+                let result = self.runtime.block_on(async {
+                    let token =
+                        session.tokens[(input as usize) % session.tokens.len()].clone();
+                    let event = session
+                        .handle
+                        .chat(token, format!("sustained {input}"))
+                        .await
+                        .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+                    session.acked_hash = sustained_stream_hash(session.acked_hash, &event);
+                    for (member, receiver) in session.receivers.iter_mut().enumerate() {
+                        let delivered = receiver.recv().await.map_err(|e| {
+                            loadgen::OpError::Failed(format!("sustained recv: {e}"))
+                        })?;
+                        session.member_hashes[member] =
+                            sustained_stream_hash(session.member_hashes[member], &delivered);
+                    }
+                    Ok::<(), loadgen::OpError>(())
+                });
+                session.next_slot = (start + self.interval).max(Instant::now());
+                result?;
+                Ok(start.elapsed())
+            }
+            other => Err(loadgen::OpError::Unsupported(other)),
+        }
+    }
+
+    fn disconnect(&mut self, session: SustainedSession) -> Result<(), loadgen::OpError> {
+        let metrics = self
+            .runtime
+            .block_on(async { session.handle.metrics().await })
+            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
+        self.outcome = Some(SustainedOutcome {
+            journal_append_latency: metrics.journal_append_latency,
+            member_hashes: session.member_hashes,
+            acked_hash: session.acked_hash,
+        });
+        Ok(())
+    }
+}
+
+fn bench_hot_world_sustained(quick: bool) -> Result<()> {
+    let config = if quick {
+        HotWorldSustainedConfig::quick()
+    } else {
+        HotWorldSustainedConfig::full()
+    };
+    let requested = config.requested_inputs();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let mut target = SustainedTarget {
+        runtime,
+        members: config.members,
+        senders: config.senders,
+        interval: Duration::from_secs_f64(1.0 / config.inputs_per_second as f64),
+        outcome: None,
+    };
+    let run_started = Instant::now();
+    let summary = loadgen::run(
+        &mut target,
+        &loadgen::RunSpec {
+            seed: BENCH_SEED,
+            workload: loadgen::Workload {
+                name: "hot_world_sustained".to_owned(),
+                mix: loadgen::MixTable::single(loadgen::OpKind::WorldSync),
+                ops_per_actor: requested,
+                warm_up_ops: 0,
+                payload_bytes: 0,
+            },
+            profile: loadgen::Profile::honest("bench"),
+            scale: "S0".to_owned(),
+            surface: loadgen::Surface::InProcess,
+            actors: 1,
+        },
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let wall_secs = run_started.elapsed().as_secs_f64();
+    let stats = summary.stats(loadgen::OpKind::WorldSync);
+    let outcome = target
+        .outcome
+        .context("hot_world_sustained target produced no outcome")?;
+    let hash_equal = outcome
+        .member_hashes
+        .iter()
+        .all(|hash| *hash == outcome.acked_hash);
+    let journal = &outcome.journal_append_latency;
+    println!(
+        "profile hot_world_sustained members={} senders={} inputs={} fanout_p50_us={} fanout_p95_us={} fanout_p99_us={} journal_appends={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} appends_per_sec={:.1} requested={} attained={} errors={} hash_equal={}",
+        config.members,
+        config.senders,
+        stats.count,
+        stats.percentile_us(500).unwrap_or(0),
+        stats.percentile_us(950).unwrap_or(0),
+        stats.percentile_us(990).unwrap_or(0),
+        journal.count,
+        histogram_percentile_field(journal, 0.50),
+        histogram_percentile_field(journal, 0.95),
+        histogram_percentile_field(journal, 0.99),
+        journal.count as f64 / wall_secs,
+        requested,
+        stats.count,
+        summary.errors,
+        hash_equal,
+    );
+    ensure!(
+        hash_equal,
+        "hot_world_sustained: member event streams diverged from the acknowledged stream"
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let quick = args.iter().any(|arg| arg == "--quick");
@@ -2624,11 +3021,12 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 13] = [
+    const BENCHMARKS: [&str; 14] = [
         "journal_append_fsync",
         "checkpoint_compaction",
         "guest_replay",
         "session_fanout",
+        "hot_world_sustained",
         "session_roundtrip",
         "many_worlds",
         "fuel_spin_isolation",
@@ -2684,6 +3082,9 @@ fn main() -> Result<()> {
             bench_fanout(clients, rounds, reps)?,
             &mut cells,
         );
+    }
+    if run("hot_world_sustained") {
+        bench_hot_world_sustained(quick)?;
     }
     if run("session_roundtrip") {
         let runtime = tokio::runtime::Builder::new_multi_thread()

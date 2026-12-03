@@ -68,6 +68,7 @@ pub mod note_navigation;
 pub mod note_projections;
 pub mod notes;
 pub mod numeric_registry;
+pub mod oidc_relying_party;
 pub mod opaque_accounts;
 pub mod policy;
 pub mod port_adapter;
