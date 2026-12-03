@@ -14,14 +14,14 @@ The manifest's level table (#18744): a world manifest may carry an optional `[le
 
 An app's level is the set of input classes a fresh re-run of the app must be handed, plus whether the app has outward effects a re-run must suppress. The level is derived from the app's used-capability scan by `app_level::derive_level`: each capability's source — where its input comes from — decides its class. World-local reads the journal reproduces (`kv.get`, `chat.history`, clock, entropy) add `journal`; device observations and external inputs (`loc.position`, `http.fetch`) add `external_captures`; bridges to other apps (`ipc.call`, `portal.send`) add `phase_records`; outward-only effects (`notify`, `clipboard.write`) set the outward flag and add no class. Display ranks order the classes, but a level is a set, not a point on the chain: coverage is class inclusion, never rank comparison.
 
-| Rank | Name | Contract: a re-run is handed |
-| --- | --- | --- |
-| 0 | pure | Only the call's own input. Nothing else may influence the result, so the result is memoizable by content. |
-| 1 | derived | The rank-0 inputs plus content-addressed inputs declared ahead of the run (`declared`). No registered capability derives this class; a build or manifest declares it. |
-| 2 | journaled | The world journal prefix, with the module hash and seed (`journal`). Everything the app read from world-local state is reproducible from the journal alone. |
-| 3 | graph-scoped | A pinned snapshot of the graph objects the app's capabilities name (`graph_snapshot`), in addition to the lower classes it uses. No registered capability derives this class yet. |
-| 4 | fetching | Recorded responses of external sources and device observations (`external_captures`). A re-run replays the captures; it does not re-fetch or re-observe. |
-| 5 | gathering | One record per gather-then-compute phase across apps (`phase_records`), so a multi-app computation can be re-run phase by phase. |
+| Rank | Name         | Contract: a re-run is handed                                                                                                                                                      |
+| ---- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | pure         | Only the call's own input. Nothing else may influence the result, so the result is memoizable by content.                                                                         |
+| 1    | derived      | The rank-0 inputs plus content-addressed inputs declared ahead of the run (`declared`). No registered capability derives this class; a build or manifest declares it.             |
+| 2    | journaled    | The world journal prefix, with the module hash and seed (`journal`). Everything the app read from world-local state is reproducible from the journal alone.                       |
+| 3    | graph-scoped | A pinned snapshot of the graph objects the app's capabilities name (`graph_snapshot`), in addition to the lower classes it uses. No registered capability derives this class yet. |
+| 4    | fetching     | Recorded responses of external sources and device observations (`external_captures`). A re-run replays the captures; it does not re-fetch or re-observe.                          |
+| 5    | gathering    | One record per gather-then-compute phase across apps (`phase_records`), so a multi-app computation can be re-run phase by phase.                                                  |
 
 An uncertified scan — one that reached an unregistered or dynamically computed capability, or was taken over a partial scope — derives a level with no rank, above every level: nothing covers it, and every declaration check against it refuses. That is the fail-closed contract: an app whose level cannot be certified cannot be declared, installed as declared, or re-run on the strength of a declaration.
 
