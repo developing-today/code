@@ -193,7 +193,7 @@ class TestExportTursoArgv(unittest.TestCase):
             any("/databases/fleet-queue/auth/tokens" in line for line in argv_logs[1].splitlines())
         )
         self.assertTrue(
-            any("fleet-queue.example.test/dump" in line for line in argv_logs[2].splitlines())
+            any("dump.test/fleet-queue/dump" in line for line in argv_logs[2].splitlines())
         )
         self.assertFalse((self.capture / "cold-store.log").exists())
 
