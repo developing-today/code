@@ -440,6 +440,41 @@ codegen-units = 256
 debug = "line-tables-only"
 opt-level = 0
 
+# The workspace's own code stays at opt-level 0 above, but the crypto,
+# store and transport dependencies below are called per event and per
+# packet by the suite's heaviest tests (id-events sync loopback, boards
+# and groups property families): at opt-level 0 their unoptimized code
+# is a large share of those tests' wall time (#15142). Optimizing these
+# dependency crates only — they are small, and none of them is the code
+# under test — cuts that wall time without changing any test's cases,
+# assertions or the behaviour of the workspace code being measured.
+[profile.test.package.ed25519-dalek]
+opt-level = 3
+
+[profile.test.package.ed25519]
+opt-level = 3
+
+[profile.test.package.curve25519-dalek]
+opt-level = 3
+
+[profile.test.package.blake3]
+opt-level = 3
+
+[profile.test.package.redb]
+opt-level = 3
+
+[profile.test.package.aws-lc-rs]
+opt-level = 3
+
+[profile.test.package.quinn]
+opt-level = 3
+
+[profile.test.package.quinn-proto]
+opt-level = 3
+
+[profile.test.package.rustls]
+opt-level = 3
+
 [[bench]]
 name = "world_bench"
 harness = false
