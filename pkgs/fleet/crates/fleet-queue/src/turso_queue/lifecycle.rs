@@ -5037,6 +5037,15 @@ mod task_resolution_tests {
             .expect("task count")
     }
 
+    fn task_events(t: &TursoBackend, task_id: i64, kind: &str) -> Vec<Value> {
+        t.query_objs(
+            "SELECT id, task_id, kind, detail FROM events WHERE task_id = ? AND kind = ? ORDER BY id",
+            &[Arg::Int(task_id), Arg::Text(kind.to_string())],
+            &[],
+        )
+        .unwrap()
+    }
+
     #[test]
     fn triage_completion_follow_on_routes_to_cross_queue_identity_holder_10627() {
         // Oracle: the task count is unchanged and the completion
@@ -5079,7 +5088,7 @@ mod task_resolution_tests {
         );
         assert_eq!(task_count(&t), before, "no duplicate row was inserted");
         assert_eq!(row(&t, holder_id)["status"], "queued");
-        let routed = events_for(&t, triage_id, "triage_follow_on_collision");
+        let routed = task_events(&t, triage_id, "triage_follow_on_collision");
         assert_eq!(routed.len(), 1, "{routed:?}");
         let detail: Value = serde_json::from_str(routed[0]["detail"].as_str().unwrap()).unwrap();
         assert_eq!(detail["follow_on_task_id"], json!(holder_id));
@@ -5113,8 +5122,8 @@ mod task_resolution_tests {
         assert_eq!(follow_on["payload"]["kind"], "small_fix");
         assert_eq!(follow_on["payload"]["triage_follow_on"]["from_task"], json!(triage_id));
         assert!(complete.get("work_identity_collision").is_none(), "{complete}");
-        assert_eq!(events_for(&t, follow_on_id, "enqueued").len(), 1);
-        assert_eq!(events_for(&t, triage_id, "triage_follow_on_enqueued").len(), 1);
+        assert_eq!(task_events(&t, follow_on_id, "enqueued").len(), 1);
+        assert_eq!(task_events(&t, triage_id, "triage_follow_on_enqueued").len(), 1);
     }
 
     #[test]
