@@ -105,6 +105,8 @@ async fn opt_out_and_turning_private_stop_the_announcement() {
 
 #[tokio::test]
 async fn world_resolver_returns_the_public_publisher_endpoint_id() {
+    // Oracle: resolving only the world id returns exactly the endpoint id
+    // whose Publisher announced that world's infohash.
     let testnet = Testnet::new(3).await.unwrap();
     let (index_addr, _index_server) = testnet_address_index(&testnet).await;
 
