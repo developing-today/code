@@ -36,7 +36,8 @@ import { AuditError, compareAudited, pinForAudit } from "./audit_report";
 import { RetainedObjectError } from "./retained_object";
 import { promoteClass, RetentionReportError, runRetentionReport, runScheduledCycle } from "./retention_report";
 import { recordSearch, validSession } from "./search_history";
-import { CEILING, CONTEXT } from "./space";
+import { recordArchivedAnswer, type ArchiveSink } from "./query_archive";
+import { CEILING, CONTEXT, EMBED_MODEL } from "./space";
 import { versionAnswer } from "./version";
 
 export { QueryCache };
@@ -53,6 +54,10 @@ export interface Env {
    * session, kept only while its class is enabled there, and the admin
    * audit set the comparison report reads. */
   RETAINED?: D1Database;
+  /** Cold-tier archive sink (#9099 §4.2, slice G3): the daily
+   * query-archive files' store, provisioned with the §B backup mesh;
+   * absent until then, in which case no served answer is archived. */
+  ARCHIVE_SINK?: ArchiveSink;
   GATE_TOKEN: string;
   /** Optional secret JSON object mapping stable agent ids to MCP bearer tokens. */
   AGENT_TOKENS?: string;
@@ -233,6 +238,28 @@ export default {
         noCache: body.no_cache === true,
         realtime: body.realtime === true,
       });
+      if (status === 200) {
+        // Query archive (#9099 §4, slice G3) is best effort and covers
+        // every answered search, session or not: it never changes or
+        // fails the answer.
+        try {
+          await recordArchivedAnswer(env.RETAINED, env.ARCHIVE_SINK, {
+            queryId: `q-${crypto.randomUUID()}`,
+            query,
+            parameters: { k, ceiling: CEILING, context: CONTEXT, corpora: [] },
+            versions: {
+              search_build: null,
+              worker: versionAnswer(env).version,
+              embedder: EMBED_MODEL,
+              corpus_watermark: null,
+              registry_digest: null,
+            },
+            result: payload.result,
+          });
+        } catch (error) {
+          console.warn(`query archive not recorded: ${(error as Error).message}`);
+        }
+      }
       if (status === 200 && session !== undefined) {
         // Search history (#9140 slice 3) is best effort: it never changes
         // or fails the answer.
