@@ -14,7 +14,7 @@ type Answers struct {
 	// Task identifies the dispatch (e.g. "queue task 14492 / issue #4986").
 	Task string `json:"task"`
 	// Machine and MachineView are supplied by a dispatch path that consumes
-	// the machine registry reader. They are omitted for unpooled PoC callers.
+	// the machine registry reader. Legacy callers may omit both fields.
 	Machine     string `json:"machine,omitempty"`
 	MachineView string `json:"machine_view,omitempty"`
 
@@ -178,7 +178,6 @@ func buildRecord(p *Policy, a Answers, ruleID, optionID string, excluded []strin
 		Option:        optionID,
 		Rule:          ruleID,
 		Supervision:   opt.Supervision,
-		Machine:       "n/a",
 		Task:          a.Task,
 		PolicyVersion: p.Version.String(),
 		EvaluatedAt:   now.UTC(),

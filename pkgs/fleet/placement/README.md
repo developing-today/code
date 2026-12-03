@@ -5,8 +5,9 @@ framework of record by the orchestrator review on #2024, 2026-11-17): a
 dispatcher-consumable evaluator over the machine-readable policy artifact
 (`doc/2026-11-03T15-10-56Z_design_task-placement-framework-v1/placement-policy.yaml`,
 merged in PR #6766) that emits the **placement record** the policy declares —
-`option`, `rule`, `pool_read_at`, `supervision` — for ONE dispatch path, the
-**queue-worker handoff**.
+`option`, `rule`, `pool_read_at`, and `supervision` — for the
+**queue-worker handoff**. The #2179 machine-placement consumer adds `machine`
+and `machine_view` when configured.
 
 ## What it does
 
@@ -171,9 +172,8 @@ claims and session transfers keep their named claim path.
 When the machine gate and `FLEET_PLACEMENT_POLICY` emission are enabled, the
 queue-worker placement record carries the selected registry id in `machine`
 and the reader's health view and tier in `machine_view`. With both identity
-settings unset, automatic queue claims keep their existing behavior. Other
-placement records carry `machine: "n/a"` when they do not run on a pooled
-machine.
+settings unset, automatic queue claims keep their existing behavior and
+legacy placement records omit those two fields.
 
 ## Not in this PoC (the rollout this PoC is reviewed for)
 
