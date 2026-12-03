@@ -900,9 +900,12 @@ mod tests {
             generous_measurements(),
         );
         assert!(replay.request.candidates.is_empty());
-        // The mirror row is still excluded on the replay —
-        // exclusion is a rule, not a cursor effect.
-        assert_eq!(replay.mirrors_excluded, 1);
+        // The replay reads nothing at all: the read path
+        // offers only rows past the stored cursors, so the
+        // mirror row is not re-read and not re-counted. Its
+        // exclusion was counted on the run that read it
+        // (mirrors_excluded == 1 above).
+        assert_eq!(replay.mirrors_excluded, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
