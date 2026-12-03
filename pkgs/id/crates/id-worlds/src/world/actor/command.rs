@@ -297,7 +297,7 @@ pub(crate) enum WorldCommand {
         /// journal. `None` means the admin upgraded.
         upgraded_by: Option<u64>,
         /// The trust decision that admitted the module (#1069).
-        trust: Option<crate::world::TrustDecision>,
+        trust: Option<TrustDecision>,
         program: Box<dyn WorldProgram>,
         reply: oneshot::Sender<Result<WorldEvent>>,
     },

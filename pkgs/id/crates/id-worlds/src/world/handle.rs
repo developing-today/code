@@ -2090,7 +2090,7 @@ impl WorldHandle {
         seed: u64,
         provenance: Option<ModuleProvenance>,
         upgraded_by: Option<u64>,
-        trust: Option<crate::world::TrustDecision>,
+        trust: Option<TrustDecision>,
         program: Box<dyn WorldProgram>,
     ) -> Result<WorldEvent> {
         let (reply, response) = oneshot::channel();
