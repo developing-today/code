@@ -914,6 +914,28 @@ impl WorldActor {
         }
     }
 
+    /// Bind join admission to the exact signed release declaration as well
+    /// as its executable bytes. Two manifests can name the same module hash
+    /// while carrying different capability message sets.
+    fn check_expected_release_identity(&self, expected: Option<&str>) -> Result<()> {
+        let active = self
+            .core
+            .active_module_provenance
+            .as_ref()
+            .and_then(|provenance| match provenance {
+                crate::world::ModuleProvenance::Bundle(bundle) => bundle
+                    .release_manifest
+                    .as_deref()
+                    .map(crate::program_bundle::release_manifest_identity),
+                _ => None,
+            });
+        if active.as_deref() == expected {
+            Ok(())
+        } else {
+            Err(anyhow::anyhow!("active release differs from verified join"))
+        }
+    }
+
     fn record_issued(
         &mut self,
         issued: (Participant, JoinCapability),
@@ -1160,12 +1182,15 @@ impl WorldActor {
             WorldCommand::ParticipantId {
                 token,
                 expected_module_hash,
-                expected_release_identity: _,
+                expected_release_identity,
                 require_expected_module,
                 reply,
             } => {
                 let result = if require_expected_module {
                     self.check_expected_module_hash(expected_module_hash.as_deref())
+                        .and_then(|()| {
+                            self.check_expected_release_identity(expected_release_identity.as_deref())
+                        })
                 } else {
                     Ok(())
                 }
@@ -1496,7 +1521,7 @@ impl WorldActor {
             WorldCommand::Snapshot {
                 token,
                 expected_module_hash,
-                expected_release_identity: _,
+                expected_release_identity,
                 require_expected_module,
                 reply,
             } => {
@@ -1505,6 +1530,9 @@ impl WorldActor {
                 // the participant the snapshot would serve.
                 let result = (if require_expected_module {
                     self.check_expected_module_hash(expected_module_hash.as_deref())
+                        .and_then(|()| {
+                            self.check_expected_release_identity(expected_release_identity.as_deref())
+                        })
                 } else {
                     Ok(())
                 })

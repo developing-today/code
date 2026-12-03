@@ -1874,6 +1874,20 @@ mod tests {
         assert_eq!(refused["message"], "join denied", "{refused}");
         stale.close(None).await;
 
+        let mut missing = connect(
+            address,
+            serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+                "expected_module_hash": module_hash,
+            }),
+        )
+        .await;
+        let refused = next_frame(&mut missing).await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        missing.close(None).await;
+
         let mut client = connect(
             address,
             serde_json::json!({
