@@ -180,9 +180,13 @@ export function validateNotBeforeAt(value: Json, field: string, now: number): st
 // The validator proper (validate.rs, transcribed).
 // ---------------------------------------------------------------------------
 
-export const PRIORITY_SCALE = [1, 2, 3, 4, 5, 6, 7, 8, 9];
-export const EXPEDITE_PRIORITY = 1;
-export const NEXT_UP_PRIORITY = 2;
+/** The corrected #19177 free-integer contract; priority is an
+ * ordering value, not a member of a finite set of bands. */
+export const PRIORITY_MIN = 1;
+export const PRIORITY_MAX = 999;
+/** Customary numeric anchors for the two queue bands (#7030). */
+export const EXPEDITE_PRIORITY = 15;
+export const NEXT_UP_PRIORITY = 25;
 export const KINDS = [
   "pr_shepherd",
   "triage",
@@ -826,11 +830,11 @@ export function validatePacket(packet: Json, now: number): [string[], string[]] 
   }
   const priority = get(packet, "priority");
   if (priority === undefined) {
-    errors.push("packet.priority: required (numeric priority on the 1-9 scale: an integer 1-9)");
+    errors.push(`packet.priority: required (integer ${PRIORITY_MIN}..=${PRIORITY_MAX})`);
   } else if (asI64(priority) !== null) {
     const v = asI64(priority) as number;
-    if (!PRIORITY_SCALE.includes(v)) {
-      errors.push(`packet.priority: ${v} is out of range on the 1-9 scale ${debugList(PRIORITY_SCALE)}`);
+    if (v < PRIORITY_MIN || v > PRIORITY_MAX) {
+      errors.push(`packet.priority: ${v} is out of range (integer ${PRIORITY_MIN}..=${PRIORITY_MAX})`);
     }
   } else {
     errors.push("packet.priority: must be an integer");
