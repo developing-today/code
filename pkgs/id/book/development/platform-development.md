@@ -10,7 +10,7 @@ The first step in developing a platform is to describe its offer. A declaration 
 
 | Field | What it records | V1 check |
 | --- | --- | --- |
-| `platform`, `identity` | Human name and the Ed25519 public-key identity that signs the declaration | Name is non-empty; signature verifies against the identity |
+| `platform`, `identity` | Human platform label and the Ed25519 public-key identity that signs the declaration; the key is authority, the label is not | Name is non-empty; signature verifies against the identity |
 | `epoch`, `version` | Declaration revision and platform contract version | A recorded epoch only moves forward |
 | `issued_at`, `expires_at` | When the declaration becomes current and, optionally, when it expires | An expiry must be later than issue time |
 | `components` | The components the platform can present or implement | Non-empty, unique names |
@@ -40,7 +40,7 @@ Pre-flight compares three claims:
 
 `id-caps::preflight::preflight` is a pure comparison of these records. It reports every disagreement by name. A used capability absent from the declaration or platform, an unavailable required component, or an uncertified scan blocks the run. A capability declared but not used is reported but does not block. The current V1 inputs are sets: required/optional expressions, ordered alternatives, and graceful degradation from the research design are not implemented by this checker.
 
-This check is not an authorization grant or a transport negotiation. The host still enforces the world's manifest and capability policy at runtime. Pre-flight tells an author which component or capability is missing before execution, while the host remains the authority that refuses an ungranted effect.
+This is a library function, not yet a command or wired serve-admission step: a caller must gather the three records and invoke it. It is not an authorization grant or a transport negotiation. The host still enforces the world's manifest and capability policy at runtime. Pre-flight tells an author which component or capability is missing before execution, while the host remains the authority that refuses an ungranted effect.
 
 ## Verify the examples
 
