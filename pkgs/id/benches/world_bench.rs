@@ -1667,15 +1667,21 @@ fn record_roundtrip_cells(samples: Option<Vec<f64>>, cells: &mut Vec<MatrixCell>
 }
 
 /// Mint a join capability for the bench hub's default world via the
-/// invite route, using the hub admin token the bench configured.
-/// One raw HTTP/1.1 POST; the response JSON's `capability` field is
-/// the join credential the session's first frame must carry.
+/// invite route, using the admin token the bench's opener configures
+/// on its world services. One raw HTTP/1.1 POST; the response JSON's
+/// `capability` field is the join credential the session's first
+/// frame must carry.
 #[cfg(feature = "web")]
 async fn mint_invite_capability(addr: std::net::SocketAddr) -> Result<String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let body = r#"{"display_name":"bench-roundtrip"}"#;
+    // The token must be the admin the bench's opener configures on
+    // its world services (`MANY_WORLDS_ADMIN`), not the hub admin:
+    // `service.invite` checks the service's own admin, and a wrong
+    // token is answered as a non-admin invite — refused (404, empty
+    // body) where open invites are disabled.
     let request = format!(
-        "POST /api/world/invite HTTP/1.1\r\nhost: {addr}\r\ncontent-type: application/json\r\nx-world-admin-token: bench-roundtrip\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        "POST /api/world/invite HTTP/1.1\r\nhost: {addr}\r\ncontent-type: application/json\r\nx-world-admin-token: {MANY_WORLDS_ADMIN}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     );
     let mut stream = tokio::net::TcpStream::connect(addr).await?;
@@ -1683,12 +1689,13 @@ async fn mint_invite_capability(addr: std::net::SocketAddr) -> Result<String> {
     let mut response = Vec::new();
     stream.read_to_end(&mut response).await?;
     let text = String::from_utf8(response).context("invite response is not UTF-8")?;
+    let status = text.lines().next().unwrap_or_default().to_owned();
     let body = text
         .split_once("\r\n\r\n")
         .map(|(_, body)| body)
-        .context("invite response has no body")?;
-    let value: serde_json::Value =
-        serde_json::from_str(body).context("invite response is not JSON")?;
+        .with_context(|| format!("invite response has no body: {status}"))?;
+    let value: serde_json::Value = serde_json::from_str(body)
+        .with_context(|| format!("invite response is not JSON: {status}"))?;
     value["capability"]
         .as_str()
         .map(str::to_owned)
