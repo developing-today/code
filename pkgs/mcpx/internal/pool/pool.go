@@ -2082,7 +2082,12 @@ func (p *Pool) Restart(ctx context.Context, lazy bool) RestartResult {
 				// detach. Retry within a bounded budget, mirroring
 				// the default-lane adopt retry and the phase3
 				// restart-through-supervisor test.
-				deadline := time.Now().Add(2 * time.Second)
+				// The attach slot clears asynchronously after Close. Under
+				// the full race/shuffle suite that detach can take longer
+				// than the old 2s retry window, so use the same 30s bound
+				// as a fresh supervised spawn while keeping ordinary
+				// restarts on the immediate-success path.
+				deadline := time.Now().Add(30 * time.Second)
 				for err != nil && mcpclient.IsSupervisorRefusal(err) && strings.Contains(err.Error(), "already attached") && time.Now().Before(deadline) {
 					select {
 					case <-ctx.Done():
