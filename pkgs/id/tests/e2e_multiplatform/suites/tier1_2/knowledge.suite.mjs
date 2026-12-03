@@ -890,7 +890,7 @@ export function getTests() {
         // Grow collection after grant was issued
         await ctx.probes.http.httpRequest(`${baseUrl}/api/core-graph/collection/add`, {
           method: 'POST',
-          body: { id: colId, member_id: 'priv-member-new' },
+          body: { id: colId, member_id: 'priv-member-new', actor: 'bob' },
         });
         const rA9 = await ctx.probes.http.httpRequest(`${baseUrl}/api/core-graph/transclude`, {
           method: 'POST',

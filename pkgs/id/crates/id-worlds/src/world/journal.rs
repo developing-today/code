@@ -349,6 +349,28 @@ pub enum JournalEntry {
         /// form; `None` when no declaration is in force.
         sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
     },
+    /// A chat message was refused by the shared abuse evaluator
+    /// (#18853, IDEA-0510): the journaled-refusal leg of the abuse
+    /// controls. Journal-only, like [`JournalEntry::BuilderInstalled`]:
+    /// replay reads it and changes no restored state — the evaluator's
+    /// buckets are runtime state, never journal-replayed. Written at
+    /// most once per participant per refill window by the producing
+    /// core (see `WorldCore::prepare_chat`), so a flooding sender
+    /// cannot bloat the journal with the traffic being refused.
+    ChatRefused {
+        /// Participant whose chat was refused.
+        participant_id: u64,
+        /// The evaluator's refusal reason, as its stable debug name
+        /// (for example `RateLimited`). A string, not the evaluator's
+        /// enum, so the journal format does not version-lock to
+        /// `id_core::abuse` internals.
+        reason: String,
+        /// Bounded retry delay the refusal carried, in milliseconds;
+        /// `None` when no retry was offered.
+        retry_after_ms: Option<u64>,
+        /// World-clock time of the refusal, unix milliseconds.
+        at_ms: u64,
+    },
     /// One captured `http.fetch` response (#18993, the capture record
     /// #18888's lifetime enforcement attaches to). Written on every
     /// successful fetch, before the result is delivered. Metadata only:
@@ -366,6 +388,62 @@ pub enum JournalEntry {
         /// The declared capture lifetime in force for the fetched
         /// source, in world-clock milliseconds, when one was stated.
         capture_lifetime_ms: Option<u64>,
+    },
+    /// A safety report was filed against this world (#18853, the
+    /// report/block journal leg): the journaled form of one accepted
+    /// report in the operator's `ReportLog` (`crate::safety_report`).
+    /// Journal-only, like [`JournalEntry::BuilderInstalled`]: replay
+    /// reads it and changes no restored state — the report itself, its
+    /// content included, stays in the operator's log; this entry
+    /// journals only the report's signed identity (its content-address
+    /// id, the reporter key it names, and the subject as the target's
+    /// display form) plus a digest of the signed document, never the
+    /// report's detail text. Written once per accepted report by the
+    /// filing path (see [`JournalEntry::safety_report_filed`]); a
+    /// duplicate filing appends nothing, exactly as the log appends
+    /// nothing. Requires [`JOURNAL_VERSION_SAFETY_RECORDS`].
+    SafetyReportFiled {
+        /// The report's content-address id (BLAKE3 of the signed
+        /// document, lower-case hex), as `SignedReport::id` computes.
+        report_id: String,
+        /// The reporter Ed25519 public key the report names,
+        /// lower-case hex.
+        reporter: String,
+        /// What the report is about, in the target's display form.
+        subject: String,
+        /// BLAKE3 digest of the signed report document, lower-case
+        /// hex: the journal records the digest, never the content.
+        report_digest: String,
+        /// When the reporter filed it, unix milliseconds, as signed.
+        filed_at_ms: u64,
+    },
+    /// An operator block (or unblock) naming this world's traffic was
+    /// recorded (#18853, the report/block journal leg): the journaled
+    /// form of one action taken through the `BlockList` holder (the
+    /// event store's `add_block` and its removal path). Journal-only:
+    /// replay reads it and changes no restored state — the block list
+    /// itself stays behind the `BlockList` seam, consulted live at the
+    /// serving edge; this entry makes the action auditable from the
+    /// chain (which kind was named, by digest of the named value, and
+    /// when), the way `CapsGranted`/`Revoked` make grants auditable.
+    /// The named value itself is never journaled, only its BLAKE3
+    /// digest, so a leaked journal cannot enumerate the operator's
+    /// block list. Written by the recording path (see
+    /// [`JournalEntry::block_recorded`]). Requires
+    /// [`JOURNAL_VERSION_SAFETY_RECORDS`].
+    BlockRecorded {
+        /// The block kind's stable name (for example `peer_key`,
+        /// `topic_tag`, `ip`): a string, not the event store's enum,
+        /// so the journal format does not version-lock to id-events
+        /// internals.
+        kind: String,
+        /// BLAKE3 digest of the named value's bytes, lower-case hex.
+        value_digest: String,
+        /// Whether the value is blocked after this entry (`false`
+        /// records an unblock).
+        blocked: bool,
+        /// When the action was taken, unix milliseconds.
+        at_ms: u64,
     },
     /// Template role definitions attached to a world created from a template
     /// (#8282 D5). Definitions are export metadata (name and purpose), not the
@@ -878,6 +956,49 @@ impl JournalAdminHistory {
     }
 }
 
+impl JournalEntry {
+    /// The journal entry for one accepted safety report (#18853):
+    /// the report's signed identity and a digest of the signed
+    /// document, never its content. `report_id` is the report's
+    /// content address as `SignedReport::id` computes it, `reporter`
+    /// the key the report names, and `subject` the target's display
+    /// form. The caller appends the entry to the journal of the world
+    /// the report targets when the filing is accepted; a duplicate
+    /// filing (the log returns the existing fact) appends nothing.
+    #[must_use]
+    pub fn safety_report_filed(
+        report_id: &str,
+        reporter: &str,
+        subject: &str,
+        signed_document: &[u8],
+        filed_at_ms: u64,
+    ) -> Self {
+        Self::SafetyReportFiled {
+            report_id: report_id.to_owned(),
+            reporter: reporter.to_owned(),
+            subject: subject.to_owned(),
+            report_digest: hex_encode(blake3::hash(signed_document).as_bytes()),
+            filed_at_ms,
+        }
+    }
+
+    /// The journal entry for one operator block or unblock action
+    /// (#18853): the block kind's stable name and a digest of the
+    /// named value's bytes — the value itself is never journaled.
+    /// The caller appends the entry to the journal of a world the
+    /// action names when the action is taken through the `BlockList`
+    /// holder.
+    #[must_use]
+    pub fn block_recorded(kind: &str, value: &[u8], blocked: bool, at_ms: u64) -> Self {
+        Self::BlockRecorded {
+            kind: kind.to_owned(),
+            value_digest: hex_encode(blake3::hash(value).as_bytes()),
+            blocked,
+            at_ms,
+        }
+    }
+}
+
 /// Version written in a new journal's [`JournalEntry::Created`] header.
 ///
 /// Journal upgrade/rollback contract (issue #227): a journal is created at
@@ -1059,10 +1180,26 @@ pub const JOURNAL_VERSION_PROGRAM_UPGRADE: u32 = 22;
 /// version 22 for carried program state first.)
 pub const JOURNAL_VERSION_HTTP_FETCH_CAPTURE: u32 = 23;
 
+/// Journal version 24 (#18853): a [`JournalEntry::ChatRefused`] entry.
+/// A version-23 binary cannot parse the entry kind and would fail
+/// mid-replay, so a journal containing one must be refused at the
+/// header check instead. (Renumbered from 23 on merge: #18993 took
+/// version 23 for the http.fetch capture record first.)
+pub const JOURNAL_VERSION_CHAT_REFUSAL: u32 = 24;
+
+/// Journal version 25 (#18853): a [`JournalEntry::SafetyReportFiled`]
+/// or [`JournalEntry::BlockRecorded`] entry. A version-24 binary
+/// cannot parse the entry kinds and would fail mid-replay, so a
+/// journal containing one must be refused at the header check
+/// instead. (Version 24 was taken by the `ChatRefused` entry of the
+/// #18853 journaled-refusal slice, PR #19005, in landing order; this
+/// constant is the next integer after it.)
+pub const JOURNAL_VERSION_SAFETY_RECORDS: u32 = 25;
+
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
 /// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_HTTP_FETCH_CAPTURE;
+pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_SAFETY_RECORDS;
 
 /// The header version a journal must carry once it contains `entry`: version 2
 /// for execution-profile entries, version 3 for region-handoff entries,
@@ -1077,7 +1214,9 @@ pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_HTTP_FETCH_CAPTURE;
 /// version 19. A mirror-position-receipt entry requires version 20. An
 /// `http.fetch` source-set entry requires version 21. A
 /// carried-program-state entry requires version 22. An
-/// `http.fetch` capture entry requires version 23.
+/// `http.fetch` capture entry requires version 23. A chat-refusal
+/// audit entry requires version 24. A safety-report or block audit
+/// entry requires version 25.
 ///
 /// Any entry that records a program-bundle install additionally requires
 /// [`JOURNAL_VERSION_PROGRAM_BUNDLE`].
@@ -1193,6 +1332,10 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         JournalEntry::HttpFetchSources { .. } => JOURNAL_VERSION_HTTP_FETCH_SOURCES,
         JournalEntry::ProgramStateCarried { .. } => JOURNAL_VERSION_PROGRAM_UPGRADE,
         JournalEntry::HttpFetchCapture { .. } => JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
+        JournalEntry::ChatRefused { .. } => JOURNAL_VERSION_CHAT_REFUSAL,
+        JournalEntry::SafetyReportFiled { .. } | JournalEntry::BlockRecorded { .. } => {
+            JOURNAL_VERSION_SAFETY_RECORDS
+        }
         JournalEntry::Checkpoint {
             transfers,
             lease,

@@ -111,7 +111,7 @@ $ echo $?
 
 ## Command-family map
 
-The parser defines 40 top-level commands and 159 leaf commands (top-level recounted 2026-12-03 from the clap enums in `crates/id-cli/src/cli/`; the earlier 2026-12-03 recount missed `registry` (#18512), which had landed after the 2026-11-30 baseline it started from). The reference chapters divide them as follows:
+The parser defines 40 top-level commands and 159 leaf commands (top-level recounted 2026-12-03 from the clap enums in `crates/id-cli/src/cli/`; the earlier 2026-12-03 recount missed `registry` (#18512), which had landed after the 2026-11-30 baseline it started from; `keyset explain` (#18852, PR #19136) then added one leaf, and `host delete-world` (#18856 slice (ii)) added one more). The reference chapters divide them as follows:
 
 | Family                          | Commands                                                                                                                                                                                                   | Chapter                                                            |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |

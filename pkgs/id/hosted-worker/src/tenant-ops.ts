@@ -78,7 +78,7 @@
 //     interleaving between operations, which is this gate.
 
 import { FailClosed, parseBindingId, parseJurisdiction, type Jurisdiction } from "./routing.ts";
-import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
+import { TenancyRegistry, type EventLogResidency, type TenancyDatabase } from "./tenancy-registry.ts";
 import { issueCredential, revokeCredential, type TenantTokenIssuer } from "./credentials.ts";
 import { linkDoor, listIdentityLinks, unlinkDoor, type DoorProof } from "./identity-link.ts";
 import { cloudflareD1ProviderFromEnv } from "./d1-provider.ts";
@@ -221,6 +221,10 @@ interface TenantRow {
   turso_db_url: string | null;
   /** The D1 database id (migration 0003). Set only on d1 rows. */
   database_id: string | null;
+  /** Where the event log lives (migration 0004): do | d1. */
+  event_log: EventLogResidency;
+  /** When the flip to d1 was recorded (migration 0004). */
+  event_log_rehomed_at: string | null;
   jurisdiction: string;
   backend: string;
   state: TenantState;
@@ -261,10 +265,37 @@ function rowView(row: TenantRow): Record<string, unknown> {
     turso_db_id: row.turso_db_id,
     turso_db_url: row.turso_db_url,
     database_id: row.database_id ?? null,
+    event_log: row.event_log,
+    event_log_rehomed_at: row.event_log_rehomed_at ?? null,
     schema_version: row.schema_version,
     created_at: row.created_at,
     deleted_at: row.deleted_at,
   };
+}
+
+/** The verified rehome's report, as d1-rehome.ts returns it: counts
+ * of events replayed in the snapshot and the delta, and of authors
+ * compared. A flip without one is refused: the report is the record
+ * that the replay ran and its comparison passed. */
+function rehomeReport(raw: unknown): { snapshot: number; delta: number; authors: number } {
+  const fields = ["snapshot", "delta", "authors"] as const;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new FailClosed(400, "rehome_report_missing", "event-log flip: a verified rehome report is required");
+  }
+  const record = raw as Record<string, unknown>;
+  const out = { snapshot: 0, delta: 0, authors: 0 };
+  for (const field of fields) {
+    const value = record[field];
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+      throw new FailClosed(
+        400,
+        "rehome_report_missing",
+        `event-log flip: the rehome report's ${field} must be a non-negative integer`,
+      );
+    }
+    out[field] = value;
+  }
+  return out;
 }
 
 export class TenantOpsDO {
@@ -846,6 +877,51 @@ export class TenantOpsDO {
     return json(rowView(row));
   }
 
+  /** #15538: flip the tenant's event log from its Durable Object to
+   * its D1 database, after a verified rehome. The rehome itself runs
+   * where the log lives (d1-rehome.ts: replay, then compare canonical
+   * shapes and sync sets, refusing on any difference); this route
+   * records its outcome. Only the platform actor runs a rehome, so
+   * only it may flip, and only for a d1 tenant whose log is still
+   * DO-resident and which is active or suspended.
+   *
+   * The body carries the rehome's report ({snapshot, delta, authors},
+   * counts of what was replayed), journaled with the flip. Ordering
+   * keeps one residency authoritative: the central row is published
+   * first, so a failed publish changes nothing and the rehome's
+   * result can simply be recorded again; the local row follows, and
+   * a repeat after the flip republishes the same fact. The DO's
+   * event tables are not touched here: they drain only after one
+   * retention interval from `event_log_rehomed_at`. */
+  private async flipEventLog(req: Request): Promise<Response> {
+    const actor = this.actor(req);
+    this.requireActor(actor, ["platform"], "event-log flip");
+    const body = await this.body(req);
+    const at = this.at(body);
+    let row = this.requireRow("event-log flip");
+    const registry = new TenancyRegistry(this.env.TENANCY_DB);
+    if (row.event_log === "d1") {
+      await registry.publishEventLogResidency(row.tenant_id, {
+        eventLog: "d1",
+        rehomedAt: row.event_log_rehomed_at ?? null,
+      });
+      return json(rowView(row));
+    }
+    if (row.backend !== "d1") {
+      throw new FailClosed(
+        409,
+        "not_a_d1_tenant",
+        `event-log flip: tenant backend is ${row.backend}; only a d1 tenant's log can move to D1`,
+      );
+    }
+    this.requireState(row, ["active", "suspended"], "event-log flip");
+    const report = rehomeReport(body.report);
+    await registry.publishEventLogResidency(row.tenant_id, { eventLog: "d1", rehomedAt: at });
+    row = this.setState(row, row.state, { event_log: "d1", event_log_rehomed_at: at });
+    this.journal(at, "event_log_d1", row.state, row.state, actor, { rehome: report });
+    return json(rowView(row));
+  }
+
   /** The row, readable in every state — a suspended or
    * export-only tenant's state must never look like loss (§4). */
   private async getState(req: Request): Promise<Response> {
@@ -1067,6 +1143,8 @@ export class TenantOpsDO {
             return await this.exportOnly(req);
           case "POST /v1/tenant/delete":
             return await this.delete(req);
+          case "POST /v1/tenant/event-log/flip":
+            return await this.flipEventLog(req);
           case "GET /v1/tenant/state":
             return await this.getState(req);
           case "POST /v1/tenant/credentials":

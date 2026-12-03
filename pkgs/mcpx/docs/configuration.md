@@ -815,6 +815,12 @@ No registry install or project link is performed unless prepare is requested.
 | `elicit.pendingLimit` | int | `100` | daemon | yes | `--elicit-pending-limit` | `MCPX_ELICIT_PENDING_LIMIT` | *(plumbing)* how many unanswered questions one listing returns | `TestElicitPendingLimitBoundsTheListingFromTheEnvironment` |
 | `elicit.ttl` | duration | `120s` | daemon | no | `--elicit-ttl` | `MCPX_ELICIT_TTL` | how long a question waits for an answer, renewed by use | `TestElicitTTLSetsAnUpstreamQuestionsDeadlineFromTheEnvironment` |
 
+### elicitation
+
+| setting | kind | default | scope | hot | flag | variable | governs | effect probe or exemption |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `elicitation.answerLocally` | bool | `false` | daemon | no | `--elicitation-answer-locally` | `MCPX_ELICITATION_ANSWER_LOCALLY` | answer upstream non-consent form elicitations with mcpx's configured model provider | `TestElicitationAnswerLocallyAnswersASafeFormFromTheEnvironment` |
+
 ### embeddings
 
 | setting | kind | default | scope | hot | flag | variable | governs | effect probe or exemption |
