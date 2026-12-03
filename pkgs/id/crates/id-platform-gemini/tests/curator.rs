@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use id_caps::creation_cap::{
@@ -208,7 +209,7 @@ fn a_capture_files_the_page_and_its_links_with_fetch_provenance() {
     assert_eq!(filing.unfiled_links, 0);
     assert_eq!(filing.stopped, None);
     assert_eq!(ledger.used(&cap.grant), 4);
-    assert!(ledger.exhaustion_events().is_empty());
+    assert_eq!(ledger.exhaustion_events(), []);
 
     // Every citation is distinct, so each filed object is citable alone.
     let citations: BTreeSet<_> = std::iter::once(filing.page.citation)
@@ -228,7 +229,7 @@ fn a_spent_quota_stops_filing_and_is_a_visible_event() {
     assert_eq!(event.grant, cap.grant);
     assert_eq!(event.quota, 2);
     assert_eq!(event.used, 2);
-    assert_eq!(ledger.exhaustion_events(), [event.clone()]);
+    assert_eq!(ledger.exhaustion_events(), std::slice::from_ref(event));
 
     // The next capture files nothing and draws nothing.
     let error = file_capture(&mut ledger, &cap, URL, PAGE.as_bytes(), NOW + 1).unwrap_err();
@@ -263,13 +264,13 @@ fn a_page_only_cap_files_the_page_and_refuses_its_links() {
     let mut ledger = CreationLedger::new();
     let objects_only = cap(10)
         .attenuate(&Attenuation {
-            kinds: Some([ObjectKind::new(PAGE_KIND).unwrap()].into_iter().collect()),
+            kinds: Some(std::iter::once(ObjectKind::new(PAGE_KIND).unwrap()).collect()),
             rights: Some(CreationRights::OBJECTS),
             ..Attenuation::default()
         })
         .unwrap();
     let filing = file_capture(&mut ledger, &objects_only, URL, PAGE.as_bytes(), NOW).unwrap();
-    assert!(filing.links.is_empty());
+    assert_eq!(filing.links, []);
     assert_eq!(filing.unfiled_links, 3);
     assert!(matches!(
         filing.stopped,
@@ -322,9 +323,10 @@ fn bad_captures_are_refused_before_any_creation() {
 fn links_past_the_page_limit_are_counted_unfiled() {
     let mut ledger = CreationLedger::new();
     let cap = cap(1_000);
-    let body: String = (0..MAX_LINKS_PER_PAGE + 4)
-        .map(|index| format!("=> /n{index}\n"))
-        .collect();
+    let mut body = String::new();
+    for index in 0..MAX_LINKS_PER_PAGE + 4 {
+        writeln!(body, "=> /n{index}").unwrap();
+    }
     let filing = file_capture(&mut ledger, &cap, URL, body.as_bytes(), NOW).unwrap();
     assert_eq!(filing.links.len(), MAX_LINKS_PER_PAGE);
     assert_eq!(filing.unfiled_links, 4);
