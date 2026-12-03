@@ -1763,11 +1763,17 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
             .await?;
         // The join is answered by the session snapshot; other frame
         // classes (view) may interleave, so read until it lands.
+        // Every read is deadline-bound: a bench that waits forever on
+        // a frame that never comes measures nothing and hangs the
+        // harness, so a stall must surface as an error instead.
         loop {
-            let message = socket
-                .next()
-                .await
-                .context("socket closed before the join snapshot")??;
+            let message = tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                socket.next(),
+            )
+            .await
+            .context("timed out waiting for the join snapshot")?
+            .context("socket closed before the join snapshot")??;
             if let Message::Text(text) = message
                 && text.contains("\"snapshot\"")
             {
@@ -1791,10 +1797,13 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
             // Wait for this chat's own event frame; view frames and
             // keepalives interleave and are not the round trip.
             loop {
-                let message = socket
-                    .next()
-                    .await
-                    .context("socket closed during a round trip")??;
+                let message = tokio::time::timeout(
+                    std::time::Duration::from_secs(15),
+                    socket.next(),
+                )
+                .await
+                .context("timed out waiting for a round-trip event")?
+                .context("socket closed during a round trip")??;
                 if let Message::Text(frame) = message
                     && frame.contains("\"event\"")
                     && frame.contains(&text)
