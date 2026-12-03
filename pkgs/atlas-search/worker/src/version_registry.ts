@@ -128,6 +128,72 @@ export async function tursoSchemaRow(
   };
 }
 
+/** The deploy events a Worker row records (§6.1: every deploy is
+ * recorded — uploads that were never promoted, promotions, and
+ * rollbacks). */
+export type WorkerDeployEvent = "upload" | "promotion" | "rollback";
+
+export const WORKER_DEPLOY_EVENTS: readonly WorkerDeployEvent[] = ["upload", "promotion", "rollback"];
+
+/** One deploy of a Worker, as the deploy step records it (§6.1). */
+export interface WorkerDeploy {
+  /** The Worker name (`atlas-search` for this Worker). */
+  worker: string;
+  /** The Cloudflare version id the event concerns. */
+  versionId: string;
+  /** The commit the version was built from. */
+  commit: string;
+  /** The version tag the upload carried, when it carried one. */
+  tag?: string;
+  /** What happened: an upload, a promotion, or a rollback. */
+  event: WorkerDeployEvent;
+  /** For a rollback: the version id that was active before it. */
+  rollbackOf?: string;
+  /** When the event happened, unix ms. */
+  atMs: number;
+}
+
+/**
+ * The registry row for one Worker deploy (§6.1): kind `worker`, name
+ * the Worker, version the Cloudflare version id. The digest is the
+ * SHA-256 of `worker<TAB>name<TAB>version-id<TAB>commit`, so a new
+ * deploy of a new version moves the registry digest and re-recording
+ * the identical deploy does not. The §6.1 detail that has no column
+ * of its own (commit, tag, event, rollback-of) rides in `source` as
+ * JSON; the commit is also bound into the digest.
+ */
+export async function workerDeployRow(deploy: WorkerDeploy): Promise<VersionRow> {
+  for (const field of ["worker", "versionId", "commit"] as const) {
+    if (typeof deploy[field] !== "string" || deploy[field].length === 0) {
+      throw new VersionRegistryError("bad-row", `worker deploy field ${field} must be a non-empty string`);
+    }
+  }
+  if (!WORKER_DEPLOY_EVENTS.includes(deploy.event)) {
+    throw new VersionRegistryError("bad-event", `unknown worker deploy event: ${String(deploy.event)}`);
+  }
+  if (deploy.event === "rollback" && (typeof deploy.rollbackOf !== "string" || deploy.rollbackOf.length === 0)) {
+    throw new VersionRegistryError("bad-row", "a rollback deploy must name the version it rolls back from (rollbackOf)");
+  }
+  if (!Number.isInteger(deploy.atMs)) {
+    throw new VersionRegistryError("bad-row", "worker deploy atMs must be an integer");
+  }
+  const digest = await sha256Hex(`worker\t${deploy.worker}\t${deploy.versionId}\t${deploy.commit}`);
+  const source = JSON.stringify({
+    commit: deploy.commit,
+    tag: deploy.tag ?? null,
+    event: deploy.event,
+    rollback_of: deploy.rollbackOf ?? null,
+  });
+  return {
+    kind: "worker",
+    name: deploy.worker,
+    version: deploy.versionId,
+    digest,
+    applied_at_ms: deploy.atMs,
+    source,
+  };
+}
+
 /** Sort current rows into the §6.2 digest order: (kind, name, version, digest). */
 export function sortedCurrentRows(rows: CurrentVersionRow[]): CurrentVersionRow[] {
   return [...rows].sort((a, b) => {
@@ -173,6 +239,13 @@ export class VersionRegistry {
     source: string,
   ): Promise<VersionRow> {
     const row = await d1MigrationRow(fileName, sqlText, appliedAtMs, source);
+    await this.record(row);
+    return row;
+  }
+
+  /** Append the row for one Worker deploy this step performed (§6.1). */
+  async recordWorkerDeploy(deploy: WorkerDeploy): Promise<VersionRow> {
+    const row = await workerDeployRow(deploy);
     await this.record(row);
     return row;
   }

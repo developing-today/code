@@ -250,6 +250,27 @@ cf workers deployments create --worker atlas-search \
   --version <new-version-id> --percentage 100
 ```
 
+Every deploy is recorded in the `atlas_versions` registry (G4,
+#18610; design #9099 §6.1) — one row per upload, promotion and
+rollback, appended by the deploy step itself, following the
+record-before-promotion pattern `pm-service-deploy` uses. After the
+upload above, and again after the promotion:
+
+```sh
+bun run record-deploy -- --version-id <new-version-id> \
+  --commit <sha> --event upload --tag git-<sha12>
+bun run record-deploy -- --version-id <new-version-id> \
+  --commit <sha> --event promotion
+# Rollback (a new deployment at the previous version id):
+bun run record-deploy -- --version-id <previous-version-id> \
+  --commit <its sha> --event rollback --rollback-of <version rolled back from>
+```
+
+The script writes through `wrangler d1 execute` to the
+atlas-hot-cache database; the row it appends is the one
+`VersionRegistry.recordWorkerDeploy` builds in
+`src/version_registry.ts`.
+
 The secrets file is a throwaway `.env` assembled from fleet
 secrets (`atlas.search-worker-gate-token`,
 `atlas.search-cf-worker-token`,

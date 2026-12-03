@@ -5,6 +5,7 @@ import {
   d1MigrationRow,
   sha256Hex,
   tursoSchemaRow,
+  workerDeployRow,
 } from "../src/version_registry";
 import registrySql from "../migrations/0007_atlas_versions.sql?raw";
 import firstMigrationSql from "../migrations/0001_hot_cache.sql?raw";
@@ -94,5 +95,59 @@ describe("atlas_versions registry (#18611, design #9099 §6.2)", () => {
     ]);
     const count = await db.prepare("SELECT COUNT(*) AS n FROM atlas_versions").first<{ n: number }>();
     expect(count?.n).toBe(2);
+  });
+
+  // Oracle: #18610 acceptance 2 / design §6.1 — one registry row per
+  // upload, promotion and rollback, appended by the deploy step. A
+  // new deploy moves the registry digest; re-recording the identical
+  // deploy does not (it is not a new deploy of anything).
+  it("worker deploys append one row per event and move the digest once", async () => {
+    const upload = { worker: "atlas-search", versionId: "v-1", commit: "abc123", tag: "git-abc123", event: "upload" as const, atMs: T0 };
+    const row = await registry.recordWorkerDeploy(upload);
+    expect(row.kind).toBe("worker");
+    expect(row.name).toBe("atlas-search");
+    expect(row.version).toBe("v-1");
+    expect(row.digest).toBe(await sha256Hex("worker\tatlas-search\tv-1\tabc123"));
+    expect(JSON.parse(row.source)).toEqual({ commit: "abc123", tag: "git-abc123", event: "upload", rollback_of: null });
+
+    const afterUpload = await registry.digest();
+    await registry.recordWorkerDeploy(upload);
+    expect(await registry.digest()).toBe(afterUpload);
+
+    await registry.recordWorkerDeploy({ ...upload, event: "promotion", atMs: T0 + 1 });
+    await registry.recordWorkerDeploy({
+      worker: "atlas-search",
+      versionId: "v-0",
+      commit: "999fff",
+      event: "rollback",
+      rollbackOf: "v-1",
+      atMs: T0 + 2,
+    });
+    const count = await db.prepare("SELECT COUNT(*) AS n FROM atlas_versions").first<{ n: number }>();
+    expect(count?.n).toBe(4);
+    // The current worker row is the latest event: the rollback.
+    expect(await registry.currentRows()).toEqual([
+      { kind: "worker", name: "atlas-search", version: "v-0", digest: await sha256Hex("worker\tatlas-search\tv-0\t999fff") },
+    ]);
+  });
+
+  // Oracle: §6.1 — a rollback row names what it rolls back from; a
+  // rollback without it, and an unknown event, are refused before
+  // anything is appended.
+  it("worker deploy rows refuse a rollback without rollbackOf and unknown events", async () => {
+    await expect(
+      workerDeployRow({ worker: "atlas-search", versionId: "v-0", commit: "999fff", event: "rollback", atMs: T0 }),
+    ).rejects.toThrow(/rollbackOf/);
+    await expect(
+      workerDeployRow({
+        worker: "atlas-search",
+        versionId: "v-0",
+        commit: "999fff",
+        event: "restart" as never,
+        atMs: T0,
+      }),
+    ).rejects.toThrow(/unknown worker deploy event/);
+    const count = await db.prepare("SELECT COUNT(*) AS n FROM atlas_versions").first<{ n: number }>();
+    expect(count?.n).toBe(0);
   });
 });

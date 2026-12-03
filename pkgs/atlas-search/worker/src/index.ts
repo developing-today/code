@@ -74,6 +74,11 @@ export interface Env {
    * blank when the deploy was unstamped, in which case /version
    * answers "unknown". */
   VERSION?: string;
+  /** Cloudflare version metadata for this deploy (G4, #18610),
+   * bound as CF_VERSION_METADATA in wrangler.toml /
+   * cloudflare.config.ts; /version reports its id and tag beside
+   * the stamped commit. Absent on deploys without the binding. */
+  CF_VERSION_METADATA?: { id: string; tag?: string };
   SERVICE_BASE: string;
   SERVICE_TOKEN: string;
   ACCESS_CLIENT_ID: string;
