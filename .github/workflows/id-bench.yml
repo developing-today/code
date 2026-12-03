@@ -15,6 +15,9 @@
 # taken on the fleet laptop (see pkgs/id/benches/BASELINES.md); shared
 # CI runners are a different machine class, so flags are a prompt to
 # investigate, not a verdict.
+# A manual transport_session_roundtrip run builds the web assets and
+# measures the iroh, WebSocket and SSH-exec carriers at S1 without
+# changing the scheduled default benchmark workload.
 
 name: id bench
 
@@ -26,6 +29,12 @@ on:
     # .github/ci-policy.md "Nightly main CI").
     - cron: "17 7 * * *"
   workflow_dispatch:
+    inputs:
+      transport_session_roundtrip:
+        description: "Measure session_roundtrip over iroh, WebSocket and SSH exec at S1"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -96,9 +105,15 @@ jobs:
       - name: Test benchmark adapters and workload oracle
         run: nix develop ./pkgs/id --command cargo test --manifest-path ./pkgs/id/benchmarks/Cargo.toml --tests
 
-      # Full-size workloads, exactly as the baselines were taken
-      # (BASELINES.md): --quick numbers are smoke sizes and are never
-      # comparable to the committed baselines.
+      - name: Build web assets for transport measurements
+        if: ${{ inputs.transport_session_roundtrip }}
+        working-directory: pkgs/id
+        run: nix develop --command just web
+
+      # The scheduled/default path runs full-size workloads, exactly as
+      # the baselines were taken (BASELINES.md). The opt-in transport
+      # path runs the S1 `session_roundtrip` matrix only; it never uses
+      # `--quick` smoke sizes.
       # The matrix bundle (#5896) is stamped with the ci-runner machine
       # class (#5894: a relative-only series, never compared against
       # the fleet-laptop baselines) and this run's commit.
@@ -110,8 +125,13 @@ jobs:
           ID_BENCH_MACHINE_CLASS: ci-runner
           ID_BENCH_GIT_SHA: ${{ github.sha }}
           ID_BENCH_RESULTS: ${{ github.workspace }}/results.jsonl
+          TRANSPORT_SESSION_ROUNDTRIP: ${{ inputs.transport_session_roundtrip }}
         run: |
-          nix develop --command just bench 2>&1 | tee "$GITHUB_WORKSPACE/bench-output.txt"
+          if [ "$TRANSPORT_SESSION_ROUNDTRIP" = "true" ]; then
+            nix develop --command cargo bench --bench world_bench --features web,ssh -- --only session_roundtrip 2>&1 | tee "$GITHUB_WORKSPACE/bench-output.txt"
+          else
+            nix develop --command just bench 2>&1 | tee "$GITHUB_WORKSPACE/bench-output.txt"
+          fi
 
       - name: Compare against committed baselines
         if: always()
