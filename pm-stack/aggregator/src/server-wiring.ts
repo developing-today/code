@@ -8,6 +8,7 @@ import { CommentsStore } from "./comments.ts";
 import { PromptsStore } from "./prompts.ts";
 import { fleetPromptEnqueuer } from "./prompt-queue.ts";
 import { ViewsStore } from "./views.ts";
+import { esc } from "./esc.ts";
 import { EventsStore, emitEvent } from "./events.ts";
 import { FreshnessStore, type FreshnessInput } from "./freshness.ts";
 import { fleetFeedRevisionReader, FreshnessReconciler } from "./freshness-reconcile.ts";
@@ -286,13 +287,11 @@ export function activitySourceStatusHtml(status: ActivitySourceStatus): string {
   const checkpointText = status.checkpointCursor === null ? "not checkpointed" : String(status.checkpointCursor);
   const highWaterText = status.highWater === null ? "unknown" : String(status.highWater);
   const lagText = cursorDistance === null ? "unknown" : String(cursorDistance);
-  const escapeHtml = (value: string) =>
-    value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  const error = status.error ? `; detail: ${escapeHtml(status.error)}` : "";
+  const error = status.error ? `; detail: ${esc(status.error)}` : "";
   return (
     `<p>GitHub hot-list consumer: <strong>${status.state}</strong>; processed cursor ${cursorText}; ` +
     `acknowledged cursor ${checkpointText}; high-water ${highWaterText}; unacknowledged cursor distance ${lagText}; ` +
-    `last successful sweep ${escapeHtml(status.lastSuccessAt ?? "never")}${error}. ` +
+    `last successful sweep ${esc(status.lastSuccessAt ?? "never")}${error}. ` +
     `Current means caught up to the hot-list high-water, not complete GitHub history.</p>`
   );
 }
