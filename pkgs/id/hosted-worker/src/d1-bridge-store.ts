@@ -247,6 +247,22 @@ export class D1BridgeStore {
     return { author, seq, id: String(row.id), bytes: blobToBytes(row.bytes) };
   }
 
+  /** Every stored chain event with its exact signed bytes, in
+   * (author, seq) order — `BridgeStore.appliedEvents`, the event
+   * source of a two-source export once the log is D1-resident. */
+  async appliedEvents(): Promise<D1StoredEvent[]> {
+    const { results } = await this.db
+      .prepare("SELECT author, seq, id, bytes FROM bridge_events ORDER BY author, seq")
+      .bind()
+      .all<{ author: unknown; seq: unknown; id: unknown; bytes: unknown }>();
+    return results.map((r) => ({
+      author: String(r.author),
+      seq: Number(r.seq),
+      id: String(r.id),
+      bytes: blobToBytes(r.bytes),
+    }));
+  }
+
   /** Every author this store holds a chain or an event for, sorted. */
   async knownAuthors(): Promise<string[]> {
     const { results } = await this.db
