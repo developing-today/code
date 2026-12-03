@@ -186,8 +186,14 @@ A mirror failure after the primary landed exits 3, reports the
 one-sided state by store name, and leaves a name-only pending
 record (`fleet-sync.pending.<name>`) in the primary for the
 reconcile to close. A primary failure lands nothing and exits 3.
-When either store is not configured on this seat, put exits 3
-naming it — it never falls back to a silent single-store write.
+
+A seat holding only the primary store escalates the put to the
+secrets broker (#18693, #13948 S5 §5.5): the broker seat holds
+both stores and performs the same stamped dual write, answering
+the same name-only outcome (its report lines carry `(via broker
+escalation)`). The value travels in the authenticated request
+body only. A seat missing the primary store exits 3 naming it —
+put never falls back to a silent single-store write.
 
 With a prefix configured ($FLEET_SECRETS_PREFIX, else `[secrets]
 prefix` in fleet.toml), the name is written as `<prefix>.<name>`,
@@ -652,6 +658,146 @@ fn run_put_with_stores(
     }
 }
 
+/// The broker escalation a one-store-node `put` rides (#18693):
+/// one `POST /put` exchange, answered as status + JSON body. The
+/// seam the escalation tests drive with a fake exchange.
+trait PutEscalation {
+    fn post_put(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<(u16, serde_json::Value), fleet_secrets::SecretError>;
+}
+
+impl PutEscalation for fleet_secrets::DirectBrokerSource {
+    fn post_put(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<(u16, serde_json::Value), fleet_secrets::SecretError> {
+        fleet_secrets::DirectBrokerSource::post_put(self, name, value)
+    }
+}
+
+impl PutEscalation for fleet_secrets::BrokerSource {
+    fn post_put(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<(u16, serde_json::Value), fleet_secrets::SecretError> {
+        let response = fleet_secrets::BrokerSource::post_put(self, name, value)?;
+        Ok((response.status, response.body))
+    }
+}
+
+/// The name-only outcome of a broker-escalated put (#18693), read
+/// from the broker's answer. A body that does not carry the
+/// committed flag is an error, never a report — a put is not
+/// claimed on a shape the broker never sent.
+#[derive(Debug, PartialEq, Eq)]
+enum BrokerPutOutcome {
+    Complete,
+    Pending {
+        failed_store: String,
+        detail: String,
+        pending_record: bool,
+    },
+}
+
+fn broker_put_outcome(status: u16, body: &serde_json::Value) -> Result<BrokerPutOutcome, String> {
+    if status == 401 {
+        return Err("broker refused the put (unauthorized)".to_string());
+    }
+    if status != 200 {
+        let detail = body
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("no detail");
+        return Err(format!("broker answered HTTP {status}: {detail}"));
+    }
+    if body.get("committed").and_then(|v| v.as_bool()) != Some(true) {
+        return Err("broker answered 200 without committing the put".to_string());
+    }
+    match body.get("propagation").and_then(|v| v.as_str()) {
+        Some("complete") => Ok(BrokerPutOutcome::Complete),
+        Some("pending") => Ok(BrokerPutOutcome::Pending {
+            failed_store: body
+                .get("failed_store")
+                .and_then(|v| v.as_str())
+                .unwrap_or("1password")
+                .to_string(),
+            detail: body
+                .get("detail")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown failure")
+                .to_string(),
+            pending_record: body
+                .get("pending_record")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        }),
+        _ => Err("broker answered 200 without a propagation state".to_string()),
+    }
+}
+
+/// Run a put through the broker escalation and render its outcome
+/// as one report line (names and store kinds only, never values).
+/// Exit codes match the local dual write: 0 when both stores
+/// landed, 3 for a one-sided outcome or a refused put.
+fn run_put_with_escalation(
+    escalation: &dyn PutEscalation,
+    scope: &Scope,
+    name: &str,
+    value: &str,
+) -> (i32, String) {
+    let full = match scope.to_full(name) {
+        Ok(full) => full,
+        Err(e) => return (EXIT_UNRESOLVED, format!("fleet secrets: {e}")),
+    };
+    match escalation.post_put(&full, value) {
+        Ok((status, body)) => match broker_put_outcome(status, &body) {
+            Ok(BrokerPutOutcome::Complete) => (
+                EXIT_OK,
+                format!(
+                    "put {full}: {} ok, {} ok (via broker escalation)",
+                    "bitwarden", "1password"
+                ),
+            ),
+            Ok(BrokerPutOutcome::Pending {
+                failed_store,
+                detail,
+                pending_record,
+            }) => {
+                let pending = if pending_record {
+                    format!(
+                        "; pending record {} left in {} for the reconcile",
+                        pending_record_name(&full),
+                        "bitwarden"
+                    )
+                } else {
+                    "; pending record could not be written".to_string()
+                };
+                (
+                    EXIT_UNRESOLVED,
+                    format!(
+                        "put {full}: {} ok, {failed_store} FAILED ({detail}) — committed, \
+                         propagation pending{pending} (via broker escalation)",
+                        "bitwarden"
+                    ),
+                )
+            }
+            Err(detail) => (
+                EXIT_UNRESOLVED,
+                format!("put {full}: escalation failed: {detail}"),
+            ),
+        },
+        Err(e) => (
+            EXIT_UNRESOLVED,
+            format!("put {full}: escalation failed: {e}"),
+        ),
+    }
+}
+
 fn cmd_put(config: &Config, args: &[String]) -> i32 {
     if let Some(usage_text) = leaf_help_usage("put", args) {
         println!("{usage_text}");
@@ -684,22 +830,40 @@ fn cmd_put(config: &Config, args: &[String]) -> i32 {
             return EXIT_UNRESOLVED;
         }
     };
-    let mirror = match OpStore::from_config_or_discovery(config) {
-        Some(store) => store,
-        None => {
-            eprintln!(
-                "fleet secrets: put needs the mirror store: no 1Password vault resolves \
-                 on this seat: set [secrets] op_vault or $FLEET_OP_VAULT, or provision \
-                 the seat's 1Password service-account token"
-            );
-            return EXIT_UNRESOLVED;
-        }
-    };
+    let mirror = OpStore::from_config_or_discovery(config);
     let mut raw = String::new();
     if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut raw) {
         eprintln!("fleet secrets: failed reading the value from stdin: {e}");
         return EXIT_UNRESOLVED;
     }
+    // #18693 (#13948 S5 §5.5): a seat holding only the primary
+    // store escalates the put to the broker — the dual-store
+    // writer seat — instead of refusing. The escalation is chosen
+    // only in that one-store shape: with both stores configured
+    // the local dual write below is the path, and with the
+    // primary missing the put already refused above.
+    let Some(mirror) = mirror else {
+        let escalation: Box<dyn PutEscalation> =
+            match fleet_secrets::DirectBrokerSource::from_config(config) {
+                Some(direct) => Box::new(direct),
+                None => Box::new(fleet_secrets::BrokerSource::new(
+                    config.broker_socket(),
+                    config.secrets_token_file(),
+                )),
+            };
+        let (code, line) = run_put_with_escalation(
+            escalation.as_ref(),
+            &scope,
+            &name,
+            stdin_value(&raw),
+        );
+        if code == EXIT_OK {
+            println!("{line}");
+        } else {
+            eprintln!("{line}");
+        }
+        return code;
+    };
     let (code, line) = run_put_with_stores(&primary, &mirror, &scope, &name, stdin_value(&raw));
     if code == EXIT_OK {
         println!("{line}");
@@ -1254,6 +1418,117 @@ mod tests {
             !line.contains("fixture-value"),
             "no value in the report: {line}"
         );
+    }
+
+    /// A fake broker escalation for the #18693 tests: answers a
+    /// scripted status + body and records the names it was asked
+    /// to put (never asserted on a value).
+    struct ScriptedEscalation {
+        answer: (u16, serde_json::Value),
+        fail_transport: bool,
+        names: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl PutEscalation for ScriptedEscalation {
+        fn post_put(
+            &self,
+            name: &str,
+            _value: &str,
+        ) -> Result<(u16, serde_json::Value), SecretError> {
+            self.names.borrow_mut().push(name.to_string());
+            if self.fail_transport {
+                return Err(SecretError::Unavailable {
+                    source: "secrets-broker",
+                    name: name.to_string(),
+                    detail: "socket missing".to_string(),
+                });
+            }
+            Ok(self.answer.clone())
+        }
+    }
+
+    #[test]
+    fn escalated_put_reports_both_stores_and_maps_the_scope() {
+        // #18693 oracle: a committed/complete broker answer renders
+        // as the local both-landed line plus the escalation mark,
+        // exit 0, under the scoped name.
+        let escalation = ScriptedEscalation {
+            answer: (
+                200,
+                serde_json::json!({"name": "42.alpha", "committed": true, "propagation": "complete"}),
+            ),
+            fail_transport: false,
+            names: std::cell::RefCell::new(Vec::new()),
+        };
+        let scope = Scope::prefixed("42").unwrap();
+        let (code, line) =
+            run_put_with_escalation(&escalation, &scope, "alpha", "fixture-value");
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(
+            line,
+            "put 42.alpha: bitwarden ok, 1password ok (via broker escalation)"
+        );
+        assert_eq!(escalation.names.borrow().as_slice(), ["42.alpha"]);
+        assert!(!line.contains("fixture-value"));
+    }
+
+    #[test]
+    fn escalated_put_pending_exits_3_and_names_the_pending_record() {
+        // #18693 oracle: a committed/pending answer is reported as
+        // committed, propagation pending — never as both-landed —
+        // with the pending record named, exit 3.
+        let escalation = ScriptedEscalation {
+            answer: (
+                200,
+                serde_json::json!({
+                    "name": "alpha",
+                    "committed": true,
+                    "propagation": "pending",
+                    "failed_store": "1password",
+                    "detail": "op exit status",
+                    "pending_record": true,
+                }),
+            ),
+            fail_transport: false,
+            names: std::cell::RefCell::new(Vec::new()),
+        };
+        let (code, line) =
+            run_put_with_escalation(&escalation, &Scope::none(), "alpha", "fixture-value");
+        assert_eq!(code, EXIT_UNRESOLVED);
+        assert!(line.contains("committed, propagation pending"), "{line}");
+        assert!(line.contains("1password FAILED"), "{line}");
+        assert!(line.contains("fleet-sync.pending.alpha"), "{line}");
+        assert!(!line.contains("fixture-value"), "{line}");
+    }
+
+    #[test]
+    fn escalated_put_refusals_exit_3_without_claiming_a_write() {
+        // #18693 oracle: a 401 (refused before either store was
+        // touched), a 503 (no writer on the broker), and a transport
+        // failure each exit 3 with a line that claims no write.
+        for (answer, fail_transport) in [
+            ((401, serde_json::json!({"error": "unauthorized"})), false),
+            (
+                (
+                    503,
+                    serde_json::json!({"error": "put writer not configured on this broker"}),
+                ),
+                false,
+            ),
+            ((200, serde_json::json!({"name": "alpha"})), false),
+            ((0, serde_json::Value::Null), true),
+        ] {
+            let escalation = ScriptedEscalation {
+                answer,
+                fail_transport,
+                names: std::cell::RefCell::new(Vec::new()),
+            };
+            let (code, line) =
+                run_put_with_escalation(&escalation, &Scope::none(), "alpha", "fixture-value");
+            assert_eq!(code, EXIT_UNRESOLVED, "{line}");
+            assert!(line.contains("escalation failed"), "{line}");
+            assert!(!line.contains("ok,"), "no write claimed: {line}");
+        }
     }
 
     #[test]

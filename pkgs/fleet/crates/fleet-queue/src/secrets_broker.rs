@@ -36,6 +36,20 @@
 //!                          (#10358 S3); an empty `project=` is a 400
 //!   GET /secret/<name> -> {key, value, fetched_at_unix, age_seconds,
 //!                          source} | 404 | 503 (not loaded yet)
+//!   POST /put          -> one-store-node put escalation (#18693,
+//!                          #13948 S5 §5.5): body {name, value}; the
+//!                          broker dual-writes through its seat's
+//!                          stores (Bitwarden commit first, then the
+//!                          1Password mirror, both stamped) and
+//!                          answers name-only outcome JSON —
+//!                          {name, committed, propagation, stores,
+//!                          pending_record} — never the value. A
+//!                          committed put is installed into the
+//!                          cache at once, so it reads back without
+//!                          a refresh tick. Served only with
+//!                          SECRETS_BROKER_PUT=1; unauthenticated
+//!                          callers are refused by the pre-body gate
+//!                          before either store is touched.
 //!
 //! Every cached value carries the time the broker last fetched it
 //! from Bitwarden (#6767), and /secret/<name> exposes that age plus
@@ -80,7 +94,10 @@
 //!      SECRETS_BROKER_WATERMARK_FILE (default
 //!      ~/.config/secrets-broker/watermark, #13948 S2),
 //!      SECRETS_BROKER_TTL_S (default 900, minimum 30 — validated
-//!      at startup, #5860).
+//!      at startup, #5860),
+//!      SECRETS_BROKER_PUT (1/true enables POST /put, #18693; off
+//!      by default — the operator enables it on the dual-store
+//!      broker seat as the rollout step).
 //!
 //! S2 delta refresh (#13948 §5.1): each refresh is still the single
 //! `bws secret list` call S1 landed, but entries are applied by
@@ -140,6 +157,18 @@ struct State {
     /// peer-status flag is enabled and this URL is configured.
     peer_url: Option<String>,
     peer_token: String,
+    /// Whether the one-store-node put escalation is served
+    /// (#18693, #13948 S5 §5.5). Off by default: with it off,
+    /// POST /put is an unknown route and the broker behaves as it
+    /// did before the escalation existed. Enabling it is the
+    /// operator's rollout step; no code path enables it implicitly.
+    put_enabled: bool,
+    /// The dual-store writer a POST /put drives (#18693): on the
+    /// laptop this is the seat's own fleet-config stores (Bitwarden
+    /// primary + 1Password mirror, the pair `fleet secrets put`
+    /// writes locally). `None` refuses the route with a 503 naming
+    /// the missing writer — a broker never half-writes.
+    put_writer: Option<Arc<dyn PutWriter>>,
     /// The most recent vault-refresh failure, cleared by the next
     /// successful refresh. Served on the not-loaded 503 so a client
     /// can see WHY the broker has no secrets (#10743) instead of
@@ -206,12 +235,13 @@ fn handle_http(
             .and_modify(|seen| *seen = (*seen).max(now))
             .or_insert(now);
     }
-    handle_request(
+    handle_request_with_body(
         state,
         token,
         &req.method,
         &req.target,
         req.header("X-Agent-Token"),
+        &req.body,
     )
 }
 
@@ -1133,18 +1163,175 @@ fn pre_body_refusal(
     None
 }
 
+/// The dual-store writer a broker `POST /put` drives (#18693): one
+/// call performs the stamped dual write of [`fleet_secrets::dual_put`]
+/// (Bitwarden primary is the commit point, 1Password the mirror).
+/// The seam the /put tests drive with a fake writer. Errors are
+/// value-free by the platform discipline (SecretError shapes carry
+/// store names and statuses, never values).
+trait PutWriter: Send + Sync {
+    fn put(&self, name: &str, value: &str) -> Result<fleet_secrets::PutReport, String>;
+}
+
+/// The production put writer: the broker seat's own fleet-config
+/// stores, resolved fresh per call so a seat provisioned after the
+/// broker started still writes. A seat missing either store refuses
+/// by name — the escalation exists precisely for nodes that hold
+/// only one store, and this broker must hold both.
+struct ConfigPutWriter;
+
+impl PutWriter for ConfigPutWriter {
+    fn put(&self, name: &str, value: &str) -> Result<fleet_secrets::PutReport, String> {
+        let config = fleet_config::Config::load().unwrap_or_default();
+        let primary = fleet_secrets::BwsStore::from_config(&config).ok_or_else(|| {
+            "dual-store writer unavailable: no Bitwarden project is configured on this broker seat"
+                .to_string()
+        })?;
+        let mirror = fleet_secrets::OpStore::from_config_or_discovery(&config).ok_or_else(|| {
+            "dual-store writer unavailable: no 1Password vault resolves on this broker seat"
+                .to_string()
+        })?;
+        fleet_secrets::dual_put(&primary, &mirror, name, value).map_err(|e| e.to_string())
+    }
+}
+
+/// Parse a `POST /put` body (#18693): exactly `{name, value}`, both
+/// non-empty strings. Anything else is a 400 whose text names the
+/// shape, never the content — a refused body is not echoed.
+fn parse_put_body(body: &[u8]) -> Result<(String, String), &'static str> {
+    let parsed: Value =
+        serde_json::from_slice(body).map_err(|_| "put body must be a JSON object")?;
+    let name = parsed
+        .get("name")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or("put body needs a non-empty string \"name\"")?;
+    let value = parsed
+        .get("value")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or("put body needs a non-empty string \"value\"")?;
+    Ok((name.to_string(), value.to_string()))
+}
+
+/// Handle an authenticated `POST /put` (#18693): dual-write through
+/// the state's writer, install a committed write into the cache so
+/// it reads back without a refresh tick, and answer the name-only
+/// outcome. Statuses: 200 when the primary committed (propagation
+/// complete or pending), 400 for a malformed body, 502 when the
+/// primary write failed (nothing landed), 503 when this broker has
+/// no writer. The audit line and every response field carry names,
+/// store kinds and counts only — never the value.
+fn handle_put(state: &Arc<State>, body: &[u8]) -> (u16, Value) {
+    let (name, value) = match parse_put_body(body) {
+        Ok(pair) => pair,
+        Err(message) => return (400, json!({"error": message})),
+    };
+    let writer = match &state.put_writer {
+        Some(writer) => Arc::clone(writer),
+        None => {
+            return (
+                503,
+                json!({"error": "put writer not configured on this broker"}),
+            );
+        }
+    };
+    match writer.put(&name, &value) {
+        Ok(report) => {
+            // The primary committed (dual_put only returns Ok past
+            // the primary write): serve the new value from cache at
+            // once. The id is unknown until the next list refresh —
+            // the empty id a read-through install also carries, so
+            // the delta apply can never read it as an absence proof.
+            let previous_id = state
+                .secrets
+                .read()
+                .unwrap()
+                .get(&name)
+                .map(|c| c.id.clone())
+                .unwrap_or_default();
+            state.secrets.write().unwrap().insert(
+                name.clone(),
+                CachedSecret {
+                    id: previous_id,
+                    value,
+                    fetched_at_unix: now_unix(),
+                },
+            );
+            if report.both_landed() {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("put {name}: committed, propagation complete"),
+                );
+                (
+                    200,
+                    json!({
+                        "name": name,
+                        "committed": true,
+                        "propagation": "complete",
+                        "stores": {"bitwarden": "ok", "1password": "ok"},
+                        "pending_record": false,
+                    }),
+                )
+            } else {
+                let (failed_kind, detail) = report
+                    .failed
+                    .clone()
+                    .unwrap_or_else(|| ("1password", "unknown failure".to_string()));
+                let pending_left = matches!(report.pending_record, Some(Ok(())));
+                crate::log::info(
+                    "secrets-broker",
+                    &format!(
+                        "put {name}: committed, propagation pending ({failed_kind} failed)"
+                    ),
+                );
+                (
+                    200,
+                    json!({
+                        "name": name,
+                        "committed": true,
+                        "propagation": "pending",
+                        "stores": {"bitwarden": "ok", failed_kind: "failed"},
+                        "failed_store": failed_kind,
+                        "detail": detail,
+                        "pending_record": pending_left,
+                    }),
+                )
+            }
+        }
+        Err(detail) => {
+            crate::log::info(
+                "secrets-broker",
+                &format!("put {name}: refused before commit ({detail})"),
+            );
+            (502, json!({"error": detail}))
+        }
+    }
+}
+
 /// Transport-agnostic request handling (#6216): the TCP loop adapts
 /// tiny_http requests to this function and the UDS loop adapts
 /// Unix-socket requests; routes and auth are identical on both
 /// transports by construction. Returns (status, JSON body). The
-/// request body is part of the shared shape but unused here: the one
-/// body-carrying route, POST /refresh, ignores its body.
+/// request body is part of the shared shape: POST /refresh ignores
+/// its body; POST /put (#18693) is the one route that reads it.
 fn handle_request(
     state: &Arc<State>,
     token: &str,
     method: &str,
     url: &str,
     provided_token: Option<&str>,
+) -> (u16, Value) {
+    handle_request_with_body(state, token, method, url, provided_token, &[])
+}
+
+fn handle_request_with_body(
+    state: &Arc<State>,
+    token: &str,
+    method: &str,
+    url: &str,
+    provided_token: Option<&str>,
+    body: &[u8],
 ) -> (u16, Value) {
     let path = url.split('?').next().unwrap_or("").to_string();
     if method == "GET" && path == "/health" {
@@ -1258,6 +1445,12 @@ fn handle_request(
             let _ = refresh(&st);
         });
         (202, json!({"ok": true, "refresh": "started"}))
+    } else if method == "POST" && path == "/put" && state.put_enabled {
+        // #18693: the auth check above has already run — an
+        // unauthenticated caller was refused before this route, and
+        // the transports' pre-body gate refused it before the body
+        // was read, so neither store is touched on a refusal.
+        handle_put(state, body)
     } else if method == "GET" && path.starts_with("/secret/") {
         let name = path.trim_start_matches("/secret/").to_string();
         let name = url_decode(&name);
@@ -1432,12 +1625,23 @@ pub fn run() -> i32 {
         .ok()
         .filter(|v| !v.trim().is_empty())
         .map(|v| v.trim_end_matches('/').to_string());
+    // #18693: the put escalation stays dark until the operator
+    // enables it on a broker whose seat holds both stores.
+    let put_enabled = std::env::var("SECRETS_BROKER_PUT")
+        .map(|v| matches!(v.as_str(), "1" | "true"))
+        .unwrap_or(false);
     let state = Arc::new(State {
         secrets: RwLock::new(HashMap::new()),
         last_refresh: RwLock::new(loaded_watermark),
         peer_status_enabled,
         peer_url,
         peer_token: token.clone(),
+        put_enabled,
+        put_writer: if put_enabled {
+            Some(Arc::new(ConfigPutWriter) as Arc<dyn PutWriter>)
+        } else {
+            None
+        },
         last_refresh_error: RwLock::new(None),
         last_refresh_leg: RwLock::new(None),
         refreshing: RwLock::new(false),
@@ -1661,6 +1865,175 @@ mod tests {
         // The health probe stays unauthenticated, as in handle_request.
         assert_eq!(pre_body_refusal("GET", "/health", None, "tok", None), None);
     }
+
+    /// A fake put writer for the #18693 route tests: records every
+    /// call (name only in assertions; the value is compared, never
+    /// printed) and answers with a scripted outcome.
+    struct FakePutWriter {
+        calls: std::sync::Mutex<Vec<(String, String)>>,
+        outcome: Result<fleet_secrets::PutReport, String>,
+    }
+
+    impl PutWriter for FakePutWriter {
+        fn put(&self, name: &str, value: &str) -> Result<fleet_secrets::PutReport, String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((name.to_string(), value.to_string()));
+            self.outcome.clone()
+        }
+    }
+
+    fn put_state(outcome: Result<fleet_secrets::PutReport, String>) -> (Arc<State>, Arc<FakePutWriter>) {
+        let writer = Arc::new(FakePutWriter {
+            calls: std::sync::Mutex::new(Vec::new()),
+            outcome,
+        });
+        let mut state = empty_state_with_peer_status_enabled(true);
+        let mutable = Arc::get_mut(&mut state).expect("fresh state is uniquely held");
+        mutable.put_enabled = true;
+        mutable.put_writer = Some(writer.clone() as Arc<dyn PutWriter>);
+        (state, writer)
+    }
+
+    fn both_landed_report() -> fleet_secrets::PutReport {
+        fleet_secrets::PutReport {
+            landed: vec!["bitwarden", "1password"],
+            failed: None,
+            pending_record: None,
+        }
+    }
+
+    #[test]
+    fn put_route_refuses_unauthenticated_before_the_writer() {
+        // #18693 oracle: an unauthenticated POST /put is refused
+        // (401 in the handler; the transports' pre-body gate refuses
+        // it even earlier) and the writer is never called — neither
+        // store is touched.
+        let (state, writer) = put_state(Ok(both_landed_report()));
+        let body = br#"{"name":"alpha","value":"canary"}"#;
+        let (status, _) = handle_request_with_body(&state, "tok", "POST", "/put", None, body);
+        assert_eq!(status, 401);
+        let (status, _) =
+            handle_request_with_body(&state, "tok", "POST", "/put", Some("wrong"), body);
+        assert_eq!(status, 401);
+        assert!(writer.calls.lock().unwrap().is_empty());
+        // The pre-body gate refuses /put from headers alone, too.
+        assert_eq!(
+            pre_body_refusal("POST", "/put", None, "tok", Some(10)).map(|r| r.0),
+            Some(401)
+        );
+    }
+
+    #[test]
+    fn put_route_is_dark_until_enabled() {
+        // #18693 oracle: with the flag off, POST /put is the same
+        // 404 as any unknown route, even authenticated.
+        let state = empty_state();
+        let (status, _) = handle_request_with_body(
+            &state,
+            "tok",
+            "POST",
+            "/put",
+            Some("tok"),
+            br#"{"name":"alpha","value":"canary"}"#,
+        );
+        assert_eq!(status, 404);
+    }
+
+    #[test]
+    fn put_route_commits_and_installs_into_the_cache() {
+        // #18693 oracle: a both-landed put answers committed /
+        // propagation complete with store names only, and the value
+        // is served from the cache immediately (no refresh tick).
+        let (state, writer) = put_state(Ok(both_landed_report()));
+        let (status, body) = handle_request_with_body(
+            &state,
+            "tok",
+            "POST",
+            "/put",
+            Some("tok"),
+            br#"{"name":"alpha","value":"canary-value"}"#,
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["committed"], json!(true));
+        assert_eq!(body["propagation"], json!("complete"));
+        assert_eq!(body["pending_record"], json!(false));
+        assert!(
+            !body.to_string().contains("canary-value"),
+            "the put response must never carry the value"
+        );
+        assert_eq!(writer.calls.lock().unwrap().len(), 1);
+        let (status, got) = handle_request(&state, "tok", "GET", "/secret/alpha", Some("tok"));
+        assert_eq!(status, 200);
+        assert_eq!(got["value"], json!("canary-value"));
+        assert_eq!(got["source"], json!("cache"));
+    }
+
+    #[test]
+    fn put_route_reports_mirror_failure_as_committed_pending() {
+        // #18693 oracle: a mirror failure after the primary commit
+        // answers committed / propagation pending, names the failed
+        // store, records whether the pending record was left, and
+        // still never carries the value.
+        let report = fleet_secrets::PutReport {
+            landed: vec!["bitwarden"],
+            failed: Some(("1password", "op exit status".to_string())),
+            pending_record: Some(Ok(())),
+        };
+        let (state, _) = put_state(Ok(report));
+        let (status, body) = handle_request_with_body(
+            &state,
+            "tok",
+            "POST",
+            "/put",
+            Some("tok"),
+            br#"{"name":"alpha","value":"canary-value"}"#,
+        );
+        assert_eq!(status, 200);
+        assert_eq!(body["committed"], json!(true));
+        assert_eq!(body["propagation"], json!("pending"));
+        assert_eq!(body["failed_store"], json!("1password"));
+        assert_eq!(body["pending_record"], json!(true));
+        assert!(!body.to_string().contains("canary-value"));
+    }
+
+    #[test]
+    fn put_route_primary_failure_and_bad_bodies_land_nothing() {
+        // #18693 oracle: a writer error (the primary failed) is a
+        // 502 and installs nothing; malformed bodies are 400s the
+        // writer never sees.
+        let (state, writer) = put_state(Err("bitwarden unavailable".to_string()));
+        let (status, _) = handle_request_with_body(
+            &state,
+            "tok",
+            "POST",
+            "/put",
+            Some("tok"),
+            br#"{"name":"alpha","value":"canary"}"#,
+        );
+        assert_eq!(status, 502);
+        assert!(
+            state.secrets.read().unwrap().get("alpha").is_none(),
+            "a refused put must not install a cache entry"
+        );
+        for bad in [
+            &b""[..],
+            b"not json",
+            br#"{"name":"alpha"}"#,
+            br#"{"name":"","value":"x"}"#,
+            br#"{"name":"alpha","value":""}"#,
+        ] {
+            let (status, _) =
+                handle_request_with_body(&state, "tok", "POST", "/put", Some("tok"), bad);
+            assert_eq!(status, 400, "body {bad:?} must be refused");
+        }
+        assert_eq!(
+            writer.calls.lock().unwrap().len(),
+            1,
+            "only the well-formed body reached the writer"
+        );
+    }
     use proptest::prelude::*;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1677,6 +2050,8 @@ mod tests {
             peer_status_enabled: enabled,
             peer_url: None,
             peer_token: "tok".into(),
+            put_enabled: false,
+            put_writer: None,
             last_refresh_error: RwLock::new(None),
             last_refresh_leg: RwLock::new(None),
             refreshing: RwLock::new(false),
