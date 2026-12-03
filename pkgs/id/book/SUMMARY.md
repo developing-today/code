@@ -59,6 +59,7 @@
 - [Design: residency, jurisdiction and boundaries](design/residency-jurisdiction.md)
 - [Design: hosted and serverless editions](design/hosted-editions.md)
 - [Design: the hosting-shape contract](design/hosting-shapes.md)
+- [Design: governance as capabilities](design/governance-capabilities.md)
 - [Design: shells and client surfaces](design/shells-surfaces.md)
 - [Design: agents in worlds and the MCP bridge](design/agents-mcp.md)
 - [Design: currency, tokens and metering](design/currency-metering.md)
