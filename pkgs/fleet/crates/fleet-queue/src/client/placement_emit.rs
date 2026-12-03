@@ -55,6 +55,7 @@ pub fn lane_option(lane: &str) -> Option<&'static str> {
     if let Some(option) = env_value("FLEET_PLACEMENT_OPTION") {
         return match option.as_str() {
             "opencode-session" => Some("opencode-session"),
+            "aster-codex" => Some("aster-codex"),
             "Muse" => Some("Muse"),
             _ => None,
         };
@@ -145,12 +146,14 @@ pub fn machine_placement_for_claim() -> Result<Option<MachinePlacement>, String>
     }))
 }
 
-/// Today's UTC date as `YYYY-MM-DD`, for the E1 exception id.
-fn today_ymd() -> String {
-    let days = std::time::SystemTime::now()
+/// The current UTC calendar and clock components.
+fn now_utc_components() -> (i64, u32, u32, u32, u32, u32) {
+    let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() / 86_400)
-        .unwrap_or(0) as i64;
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = seconds.div_euclid(86_400);
+    let second_of_day = seconds.rem_euclid(86_400) as u32;
     // Howard Hinnant's civil-from-days algorithm.
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -160,14 +163,36 @@ fn today_ymd() -> String {
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as i64;
-    format!("{:04}-{:02}-{:02}", if m <= 2 { y + 1 } else { y }, m, d)
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let year = if month <= 2 { y + 1 } else { y };
+    (
+        year,
+        month,
+        d,
+        second_of_day / 3_600,
+        (second_of_day % 3_600) / 60,
+        second_of_day % 60,
+    )
+}
+
+/// Today's UTC date as `YYYY-MM-DD`, for the E1 exception id.
+fn today_ymd() -> String {
+    let (year, month, day, _, _, _) = now_utc_components();
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// The UTC read time for an explicit B4 unavailable-quota record.
+fn now_rfc3339() -> String {
+    let (year, month, day, hour, minute, second) = now_utc_components();
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 /// Build the placement-record answers for a claimed task. The claim
 /// is the placement (#8187), so every handoff records an E1
 /// exception with the claiming lane's option; the task text names
-/// the claimed item for the audit trail.
+/// the claimed item for the audit trail. A pool-drawn option may carry
+/// an explicit B4 unavailable-read marker when no quota-current source
+/// is configured and the runtime names the pool and reason.
 pub fn placement_answers(
     task: &Value,
     worker: &str,
@@ -187,6 +212,16 @@ pub fn placement_answers(
     if let Some(machine) = machine {
         answers["machine"] = json!(machine.id);
         answers["machine_view"] = json!(format!("{}, tier {}", machine.view, machine.tier));
+    }
+    if option != "Muse" && env_value("FLEET_PLACEMENT_QUOTA_CURRENT").is_none() {
+        if let (Some(pool), Some(_reason)) = (
+            env_value("FLEET_PLACEMENT_B4_POOL_ID"),
+            env_value("FLEET_PLACEMENT_B4_REASON"),
+        ) {
+            answers["pool_id"] = json!(pool);
+            answers["pool_read_at"] = json!(now_rfc3339());
+            answers["pool_read_unobtainable"] = json!(true);
+        }
     }
     answers
 }
@@ -219,6 +254,11 @@ pub fn emit_placement_record(
     }
     let mut cmd = std::process::Command::new(record_bin());
     cmd.arg("--policy").arg(&policy).arg("--answers").arg(&path);
+    if answers["pool_read_unobtainable"].as_bool() == Some(true) {
+        let pool = answers["pool_id"].as_str().unwrap_or("unknown");
+        let reason = env_value("FLEET_PLACEMENT_B4_REASON").unwrap_or_default();
+        eprintln!("placement-record: B4 quota read unavailable for pool {pool}: {reason}");
+    }
     // Optional quota wiring: the dispatcher log path passes the live
     // quota-current read through so pool-drawn options evaluate
     // against the B5 measurement gate instead of erroring.
@@ -302,6 +342,7 @@ mod tests {
         if let Some(value) = previous {
             set_env("FLEET_PLACEMENT_OPTION", &value);
         }
+        drop(_guard);
 
         // Oracle: the mapping function itself.
         assert_eq!(
@@ -329,9 +370,11 @@ mod tests {
             remove_env("FLEET_PLACEMENT_OPTION");
         }
 
+        drop(_guard);
+
         // Oracle: the configured option is the recorder's option, and the
         // placement answer carries the machine facts selected before claim.
-        let option = option.expect("explicit OpenCode option should map this lane");
+        let option = option.expect("explicit Codex option should map this lane");
         let answers = placement_answers(
             &json!({"id": 21, "kind": "triage", "title": "machine claim"}),
             "agent-next-21-local",
@@ -389,6 +432,8 @@ mod tests {
             }
         }
 
+        drop(_guard);
+
         // Oracle: the placement record carries the exact Codex pool as an
         // explicit B4 reliance, along with the selected machine and tier.
         assert_eq!(answers["exception_option"], json!("aster-codex"));
@@ -403,6 +448,45 @@ mod tests {
     }
 
     #[test]
+    fn configured_quota_source_suppresses_explicit_b4_reliance() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let pool = std::env::var("FLEET_PLACEMENT_B4_POOL_ID").ok();
+        let reason = std::env::var("FLEET_PLACEMENT_B4_REASON").ok();
+        let quota = std::env::var("FLEET_PLACEMENT_QUOTA_CURRENT").ok();
+        set_env("FLEET_PLACEMENT_B4_POOL_ID", "chatgpt-plan");
+        set_env("FLEET_PLACEMENT_B4_REASON", "test fallback");
+        set_env("FLEET_PLACEMENT_QUOTA_CURRENT", "/quota-current.json");
+
+        let answers = placement_answers(
+            &json!({"id": 22, "kind": "triage", "title": "machine claim"}),
+            "agent-next-21-local",
+            "agent-next-21-local",
+            "aster-codex",
+            "2026-12-03",
+            None,
+        );
+
+        for (key, value) in [
+            ("FLEET_PLACEMENT_B4_POOL_ID", pool),
+            ("FLEET_PLACEMENT_B4_REASON", reason),
+            ("FLEET_PLACEMENT_QUOTA_CURRENT", quota),
+        ] {
+            if let Some(value) = value {
+                set_env(key, &value);
+            } else {
+                remove_env(key);
+            }
+        }
+
+        drop(_guard);
+
+        // Oracle: a configured live quota source remains responsible for
+        // B5; the explicit B4 path cannot silently override it.
+        assert!(answers.get("pool_read_unobtainable").is_none());
+        assert!(answers.get("pool_read_at").is_none());
+    }
+
+    #[test]
     fn invalid_explicit_option_suppresses_lane_prefix_inference() {
         let _guard = ENV_LOCK.lock().unwrap();
         let previous = std::env::var("FLEET_PLACEMENT_OPTION").ok();
@@ -413,6 +497,8 @@ mod tests {
         } else {
             remove_env("FLEET_PLACEMENT_OPTION");
         }
+
+        drop(_guard);
 
         // Oracle: an explicit invalid declaration must not silently change
         // the lane's inferred placement option.
