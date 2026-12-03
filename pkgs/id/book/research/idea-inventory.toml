@@ -6271,3 +6271,107 @@ status = "recorded"
 sources = ["pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
 depends_on = "IDEA-0468; Track F gatherer app kinds"
 unblocks = "replayable gatherer pipelines"
+
+[[idea]]
+id = "IDEA-0476"
+title = "Lease namespace and directory registrations"
+statement = "Namespace registrations and world-directory listings carry a lease term and expire unless renewed, reusing the expiry discipline of the expiring delegation grants in id-caps, so directories reflect what is alive without administrator garbage collection (the Jini leasing lesson)."
+area = "namespaces"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "namespace design (Track B); agent_delegation expiry in id-caps"
+unblocks = "live directories; name-squatting resistance"
+
+[[idea]]
+id = "IDEA-0477"
+title = "Governance as declared capabilities"
+statement = "Moderation, dispute and appeal actions in a world are declared, journaled capability uses with records, not operator shell access or wizard omnipotence (the LambdaMOO governance lesson)."
+area = "governance"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "capability model; world journal"
+unblocks = "legitimate world governance; Track I abuse pass"
+
+[[idea]]
+id = "IDEA-0478"
+title = "Operator-as-participant tooling"
+statement = "World operators intervene as participants with bounded, visible in-world powers (the Habitat Oracle model), distinct from host administration and visible to the world's members."
+area = "governance"
+kind = "idea"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "IDEA-0477"
+unblocks = "operable worlds without wizard omnipotence"
+
+[[idea]]
+id = "IDEA-0479"
+title = "Pre-join world facts"
+statement = "Before a join capability is exercised, the client shows the world's operator identity, ruleset/facet, capability set and persistence policy (the Ultima Online facet lesson), so joining is an informed act."
+area = "clients"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "Track D specialization declarations; IDEA-0471 declared levels"
+unblocks = "informed joining; per-world rule legibility"
+
+[[idea]]
+id = "IDEA-0480"
+title = "Platforms as assembled namespaces"
+statement = "State the platform model as Plan 9 namespace assembly: a platform declaration is the set of resources bound for a world, diffable between two worlds on one host."
+area = "platform-and-language"
+kind = "idea"
+size = "S"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "composition_purity Embed/Integrate; Track D platform declarations"
+unblocks = "platform introspection and diffing"
+
+[[idea]]
+id = "IDEA-0481"
+title = "An explicit authoring gradient for ID apps"
+statement = "Specify HyperCard's five-level ramp for ID — browse, annotate, assemble, configure, program — with each level a supported surface, so the distance from user to programmer is a ramp, not a wall."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "Track F starter library"
+unblocks = "author recruitment; starter-library design"
+
+[[idea]]
+id = "IDEA-0482"
+title = "Presence, chat and notes as guaranteed platform services"
+statement = "Every world gets presence, chat and threaded notes from the platform over the shell contract (the PLATO lesson), rather than each app inventing or omitting them."
+area = "platform-and-language"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "shell contract; world session protocol"
+unblocks = "uniform social layer across worlds"
+
+[[idea]]
+id = "IDEA-0483"
+title = "Host succession for worlds"
+statement = "A journaled handover protocol moves a world's hosting and registration to a new operator, so worlds and their communities outlive their first host (the PLATO/Furcadia contrast)."
+area = "hosting"
+kind = "idea"
+size = "L"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "IDEA-0476; world journal; restore drills (#13744)"
+unblocks = "world longevity; operator exit without community death"
