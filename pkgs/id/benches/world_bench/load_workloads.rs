@@ -344,6 +344,22 @@ pub fn bench_journal_replay_long(quick: bool) -> Result<()> {
     } else {
         mw_env("ID_BENCH_REPLAY_ENTRIES", 1_000_000) as u64
     };
+    // Restore charges every journal entry against the world's
+    // logical memory budget (#557): at the default 64 MiB ceiling
+    // (`RuntimeLimits::default().total_memory_bytes`) a history of
+    // this shape is refused just under 10⁶ entries — measured
+    // firsthand: "67108775 charged + 199 requested exceeds the
+    // 67108864-byte logical budget". That refusal is the cliff's
+    // location under default limits; to measure restore/replay
+    // cost *past* it, this workload restores under an explicitly
+    // sized server ceiling (256 B per entry of headroom) and
+    // records the budget on every profile line, so a curve point
+    // never silently mixes two budgets.
+    let memory_budget_bytes = (entries.saturating_mul(256)).max(64 * 1024 * 1024);
+    let runtime = RuntimeLimits {
+        total_memory_bytes: memory_budget_bytes,
+        ..RuntimeLimits::default()
+    };
 
     // Fixture phase: build the journal ahead of the timed phases,
     // and digest its committed events as the oracle's reference.
@@ -364,8 +380,13 @@ pub fn bench_journal_replay_long(quick: bool) -> Result<()> {
     for tail in tails {
         let prefix: Vec<JournalEntry> = journal.iter().take(2 + tail as usize).cloned().collect();
         let restore_start = Instant::now();
-        let restored = WorldCore::restore("bench-replay-long", WorldLimits::default(), prefix)
-            .map_err(|e| anyhow::anyhow!("restore at tail {tail}: {e:#}"))?;
+        let restored = WorldCore::restore_with_runtime(
+            "bench-replay-long",
+            WorldLimits::default(),
+            runtime,
+            prefix,
+        )
+        .map_err(|e| anyhow::anyhow!("restore at tail {tail}: {e:#}"))?;
         let restore_us = restore_start.elapsed().as_micros();
         ensure!(
             restored.replay.len() as u64 == tail,
@@ -373,11 +394,12 @@ pub fn bench_journal_replay_long(quick: bool) -> Result<()> {
             restored.replay.len()
         );
         println!(
-            "profile journal_replay_long tail_entries={} entries={} restore_us={} restore_us_per_entry={:.3}",
+            "profile journal_replay_long tail_entries={} entries={} restore_us={} restore_us_per_entry={:.3} memory_budget_bytes={}",
             tail,
             entries,
             restore_us,
             restore_us as f64 / tail as f64,
+            memory_budget_bytes,
         );
     }
 
@@ -385,8 +407,13 @@ pub fn bench_journal_replay_long(quick: bool) -> Result<()> {
     // timer, so the clone is not attributed to restore).
     let timed_journal = journal.clone();
     let restore_start = Instant::now();
-    let restored = WorldCore::restore("bench-replay-long", WorldLimits::default(), timed_journal)
-        .map_err(|e| anyhow::anyhow!("restore: {e:#}"))?;
+    let restored = WorldCore::restore_with_runtime(
+        "bench-replay-long",
+        WorldLimits::default(),
+        runtime,
+        timed_journal,
+    )
+    .map_err(|e| anyhow::anyhow!("restore: {e:#}"))?;
     let restore_us = restore_start.elapsed().as_micros();
 
     // Replay phase: the guest pass over the restored events, with
@@ -402,7 +429,7 @@ pub fn bench_journal_replay_long(quick: bool) -> Result<()> {
 
     let hash_equal = replay_digest == fixture_digest;
     println!(
-        "profile journal_replay_long entries={} fixture_us={} restore_us={} replay_us={} restore_us_per_entry={:.3} replay_us_per_entry={:.3} seen={} requested={} attained={} hash_equal={}",
+        "profile journal_replay_long entries={} fixture_us={} restore_us={} replay_us={} restore_us_per_entry={:.3} replay_us_per_entry={:.3} seen={} requested={} attained={} hash_equal={} memory_budget_bytes={}",
         entries,
         fixture_us,
         restore_us,
@@ -413,6 +440,7 @@ pub fn bench_journal_replay_long(quick: bool) -> Result<()> {
         entries,
         restored.replay.len(),
         hash_equal,
+        memory_budget_bytes,
     );
     ensure!(
         guest.seen == entries,
