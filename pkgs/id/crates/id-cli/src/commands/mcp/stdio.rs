@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 pub const STDIO_PREFIX: &str = "stdio:";
 
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
-const CALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const CALL_TIMEOUT: Duration = Duration::from_mins(30);
 const MAX_LIST_PAGES: usize = 1000;
 const NAME_MAX: usize = 64;
 
@@ -161,7 +161,7 @@ impl McpEndpointClient for StdioEndpointClient {
                 .as_ref()
                 .map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));
             let page = session
-                .request("tools/list", params, LIST_TIMEOUT)
+                .request("tools/list", &params, LIST_TIMEOUT)
                 .map_err(|e| match e {
                     McpUpstreamError::Rpc(object) => format!("tools/list refused: {object}"),
                     McpUpstreamError::Transport(message) => message,
@@ -194,7 +194,7 @@ impl McpEndpointClient for StdioEndpointClient {
             .map_err(McpUpstreamError::Transport)?;
         session.request(
             "tools/call",
-            json!({ "name": tool, "arguments": arguments }),
+            &json!({ "name": tool, "arguments": arguments }),
             CALL_TIMEOUT,
         )
     }
@@ -255,7 +255,7 @@ impl StdioSession {
         let init = session
             .request(
                 "initialize",
-                json!({
+                &json!({
                     "protocolVersion": PROTOCOL_VERSIONS[0],
                     "capabilities": {},
                     "clientInfo": { "name": "id", "version": env!("CARGO_PKG_VERSION") },
@@ -289,7 +289,7 @@ impl StdioSession {
     fn request(
         &self,
         method: &str,
-        params: Value,
+        params: &Value,
         timeout: Duration,
     ) -> Result<Value, McpUpstreamError> {
         if !self.alive() {
