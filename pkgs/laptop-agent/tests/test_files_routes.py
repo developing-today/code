@@ -406,7 +406,9 @@ class FilesRoutesTest(unittest.TestCase):
         self.assertIn("capability expired", reply.get("error", ""))
         self.assertFalse(dest.exists())
 
-    def test_delegated_copy_reads_source_and_streams_to_destination_without_controller_bytes(self):
+    def test_delegated_copy_reads_source_and_streams_to_destination_without_controller_bytes(
+        self,
+    ):
         # Separate daemon processes model two explicit remote names. The
         # invoking test client sends only the small capability envelope;
         # source-to-destination chunks travel directly over loopback.
@@ -422,26 +424,36 @@ class FilesRoutesTest(unittest.TestCase):
             LAPTOP_AGENT_STATE=str(source_work / "state"),
         )
         source_proc = subprocess.Popen(
-            [sys.executable, str(AGENT)], env=source_env,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            [sys.executable, str(AGENT)],
+            env=source_env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
+
         def stop_source():
             if source_proc.poll() is None:
                 source_proc.kill()
             source_proc.wait(timeout=10)
+
         self.addCleanup(stop_source)
 
         def source_rpc(route, body):
             c = http.client.HTTPConnection("127.0.0.1", source_port, timeout=180)
             raw = json.dumps(body).encode()
             c.request(
-                "POST", route, body=raw,
+                "POST",
+                route,
+                body=raw,
                 headers={"X-Agent-Token": TOKEN, "Content-Type": "application/json"},
             )
             response = c.getresponse()
             payload = response.read()
             c.close()
-            return response.status, json.loads(payload) if payload else {}, len(raw) + len(payload)
+            return (
+                response.status,
+                json.loads(payload) if payload else {},
+                len(raw) + len(payload),
+            )
 
         deadline = time.time() + 10
         while time.time() < deadline:
@@ -477,14 +489,18 @@ class FilesRoutesTest(unittest.TestCase):
             request = {
                 "source": str(source),
                 "destination_url": f"http://127.0.0.1:{self.port}",
-                "path": str(dest), "sha256": sha, "size": data_size,
-                "mode": 0o600, "capability": capability,
+                "path": str(dest),
+                "sha256": sha,
+                "size": data_size,
+                "mode": 0o600,
+                "capability": capability,
             }
             self.assertNotIn("data_b64", request)
             self.assertLess(len(json.dumps(request).encode()), 4096)
             return source_rpc("/files/copy-delegated", request)
 
         result = {}
+
         def interrupted_attempt():
             try:
                 result["value"] = attempt()
@@ -495,22 +511,34 @@ class FilesRoutesTest(unittest.TestCase):
         call.start()
         deadline = time.time() + 60
         temp = Path(temp_for(str(dest), sha))
-        while time.time() < deadline and (not temp.exists() or temp.stat().st_size == 0):
+        while time.time() < deadline and (
+            not temp.exists() or temp.stat().st_size == 0
+        ):
             time.sleep(0.001)
-        self.assertTrue(temp.exists() and temp.stat().st_size > 0, "source never streamed a chunk")
-        self.assertEqual(dest.read_bytes(), original, "partial bytes became visible before commit")
+        self.assertTrue(
+            temp.exists() and temp.stat().st_size > 0, "source never streamed a chunk"
+        )
+        self.assertEqual(
+            dest.read_bytes(), original, "partial bytes became visible before commit"
+        )
         source_proc.kill()
         source_proc.wait(timeout=10)
         call.join(timeout=10)
-        self.assertFalse(call.is_alive(), "controller request did not end when source died")
-        self.assertNotIn("value", result, f"transfer completed before interruption: {result}")
+        self.assertFalse(
+            call.is_alive(), "controller request did not end when source died"
+        )
+        self.assertNotIn(
+            "value", result, f"transfer completed before interruption: {result}"
+        )
         self.assertEqual(dest.read_bytes(), original)
 
         # Restarting the source and minting a fresh capability replays the
         # deterministic temp prefix and atomically commits the full file.
         source_proc = subprocess.Popen(
-            [sys.executable, str(AGENT)], env=source_env,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            [sys.executable, str(AGENT)],
+            env=source_env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         deadline = time.time() + 10
         while time.time() < deadline:
@@ -526,7 +554,9 @@ class FilesRoutesTest(unittest.TestCase):
                 time.sleep(0.05)
         status, reply, controller_bytes = attempt()
         self.assertEqual(status, 200, reply)
-        self.assertLess(controller_bytes, 8192, "controller carried more than the metadata envelope")
+        self.assertLess(
+            controller_bytes, 8192, "controller carried more than the metadata envelope"
+        )
         self.assertEqual(reply.get("size"), data_size)
         self.assertEqual(reply.get("sha256"), sha)
         self.assertEqual(dest.stat().st_mode & 0o777, 0o600)

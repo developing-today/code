@@ -64,7 +64,6 @@ export function reportBlockReviews(records: ReportRecord[], current: ReportRecor
   return reviews;
 }
 
-
 export function renderReportReview(
   reviews: ReportBlockReview[],
   recordCount: number,

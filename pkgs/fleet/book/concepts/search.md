@@ -27,7 +27,7 @@ Client flags with their defaults:
 | `--mode MODE`                                                   | `hybrid`                      | `hybrid \| fts \| vector`.                                                                          |
 | `--kind CSV` / `--topic CSV` / `--project CSV` / `--client CSV` | —                             | Classification filters.                                                                             |
 | `--since YYYY-MM-DD` / `--until YYYY-MM-DD`                     | —                             | Sessions created on/after / on/before (inclusive).                                                  |
-| `--max-sensitivity LV`                                          | `personal`                    | `shareable \| personal \| local-only \| secret-bearing`. A _request_; the server clamps it (below). |
+| `--max-sensitivity LV`                                          | `internal`                    | `public \| internal \| private \| sensitive` (legacy aliases: `shareable \| personal \| local-only \| secret-bearing`). A _request_; the server clamps it (below). |
 | `--group-by-session`                                            | off                           | Roll chunk hits up to sessions.                                                                     |
 | `--expand N`                                                    | 0                             | Include N neighbouring chunks around each hit.                                                      |
 | `--with-message`                                                | off                           | Include the parent message text.                                                                    |
@@ -95,18 +95,20 @@ fallback note first.
 ## Sensitivity clamping
 
 Terminology: the ladder's canonical names are
-`public < internal < private < sensitive`. The flag values and identity
-caps in this chapter are spelled as the service spells them today
-(`shareable` / `personal` / `local-only` / `secret-bearing`) until the
-identifier rename (#13506) lands.
+`public < internal < private < sensitive`. Since PR #19298 the CLI flag
+values and identity caps in this chapter use those canonical names; the
+retired spellings (`shareable` / `personal` / `local-only` /
+`secret-bearing`) remain accepted as legacy aliases for the CLI ceiling
+only — stored labels and wire serialization keep their historical
+spellings (#13506).
 
 The via-service client presents a per-seat bearer token — env
 `ATLAS_SEARCH_TOKEN`, else the JSON file at
 **`~/.config/atlas-search/client.json`** (a JSON object with one token
 string field, file mode 0600). Identities are named in the service config,
 and the **server** clamps `--max-sensitivity` to the identity's ceiling:
-identity `drew-cli` → `secret-bearing`; identity `sandbox-scripts` →
-`personal`. The fleet verb adds no ceiling logic of its own — a client can
+identity `drew-cli` → `sensitive`; identity `sandbox-scripts` →
+`internal`. The fleet verb adds no ceiling logic of its own — a client can
 ask for more than its ceiling, and the service silently serves at the
 ceiling. A seat with no `client.json` cannot use the service route and
 falls back to standalone.

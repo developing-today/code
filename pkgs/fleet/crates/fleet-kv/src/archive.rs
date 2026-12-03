@@ -248,7 +248,8 @@ pub(crate) const ARCHIVE_READ: &str = "SELECT namespace, key, version, state, va
 /// caller's scope check and derives the reference from the row, so a
 /// caller who merely holds a digest gets nothing. `state = 'blob'`
 /// rows are the only ones with reference columns (the table's CHECK).
-pub(crate) const ARCHIVE_BLOB_REFERENCE: &str = "SELECT blob_jurisdiction, blob_tier, blob_content_id, blob_bytes_len, blob_locator
+pub(crate) const ARCHIVE_BLOB_REFERENCE: &str =
+    "SELECT blob_jurisdiction, blob_tier, blob_content_id, blob_bytes_len, blob_locator
                   FROM kv_archive
                   WHERE blob_scope_id = ?1 AND blob_registry_id = ?2
                     AND namespace = ?3 AND key = ?4 AND state = 'blob'";

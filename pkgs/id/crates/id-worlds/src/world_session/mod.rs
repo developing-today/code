@@ -73,14 +73,14 @@ mod install;
 /// Session core loop (split from this module, #8594).
 mod session_core;
 
+/// Read-only carrier join wrapper (split from this module, #19013).
+mod read_only;
 mod signing;
 /// View state and view sending (split from this module, #8594).
 mod view;
-/// Read-only carrier join wrapper (split from this module, #19013).
-mod read_only;
-pub(crate) use read_only::ReadOnlyIo;
 pub use hex::{decode_hex, encode_hex};
 pub(crate) use install::{ACTOR_DENIED, install_module_session, install_module_session_joined};
+pub(crate) use read_only::ReadOnlyIo;
 
 use audit::{admin_frame_name, audit_admin_frame};
 pub(crate) use session_core::run_world_session;
@@ -108,9 +108,8 @@ pub use types::{
     SessionIo, WorldService, check_invite_bounds,
 };
 
-
-pub use signing::{module_hash, module_signing_message, secret_eq};
 pub(crate) use signing::verify_module_signature;
+pub use signing::{module_hash, module_signing_message, secret_eq};
 
 /// Run one session to completion with default settings.
 pub async fn run_session<I: SessionIo>(hub: &WorldHub, io: &mut I) {
@@ -509,7 +508,6 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         .await;
     }
 }
-
 
 /// Apply an isolation change for the admin token, or for a signed request
 /// whose account moderates the world.

@@ -24,7 +24,7 @@
 use std::process::ExitCode;
 
 use atlas_core::eval::EvalData;
-use atlas_core::latency::{run_bench, BenchArms, CacheMode, WorkloadSpec};
+use atlas_core::latency::{BenchArms, CacheMode, WorkloadSpec, run_bench};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -67,9 +67,7 @@ fn main() -> ExitCode {
                     match part.trim().parse::<usize>() {
                         Ok(n) => parsed.push(n),
                         Err(_) => {
-                            eprintln!(
-                                "atlas-latency-bench: invalid shard count {part:?}"
-                            );
+                            eprintln!("atlas-latency-bench: invalid shard count {part:?}");
                             return ExitCode::from(2);
                         }
                     }

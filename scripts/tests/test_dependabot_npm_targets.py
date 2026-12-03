@@ -172,7 +172,6 @@ class DependabotNpmTargetTests(unittest.TestCase):
                 f"Bun target has no bun.lock: {directory}",
             )
 
-
     def test_no_npm_target_is_managed_by_bun_alone(self):
         # #18271: a directory with a bun.lock and no npm, yarn or pnpm
         # lockfile fails the whole grouped npm_and_yarn job with

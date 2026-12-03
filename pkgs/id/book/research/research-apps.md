@@ -14,13 +14,13 @@ ID does not lack apps. `pkgs/id/apps/` already holds roughly forty — games (as
 
 Reading `pkgs/id/apps/` and `pkgs/id/examples/` at this revision, the stock falls into five kinds:
 
-| Kind | Examples in tree | State lives | Platform property exercised |
-| --- | --- | --- | --- |
-| Arcade/real-time games | asteroids, space-invaders, pacifism, cells, colony, orbit | own world | real-time input, tick loop, rendering rate |
-| Board/card/turn games | chess, checkers, tic-tac-toe, decks, territory, burrow | own world | turn-taking, shared state, spectators; chess/checkers add weak AI and network multiplayer (#14862) |
-| Viewers/bridges | gemini-viewer, gopher-viewer, html-viewer, ssh-viewer, telnet-viewer, instagram, notion, obsidian, phpbb, twitter, jira | outside ID | fetch/read of external systems, per-platform rendering of foreign content |
-| Graph-native tools | graph-explorer, core-graph, mind-map, notebook, sheets, file-explorer, sticky-didit | the shared graph | reading and writing graph objects, links, per-entity state |
-| Social/ambient | irc, lounge, qotd, recommendations, media-viewer, image-viewer, docs-viewer, layout, default-view, sketch, qr | mixed | presence, streams, shared attention |
+| Kind                   | Examples in tree                                                                                                        | State lives      | Platform property exercised                                                                        |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------- |
+| Arcade/real-time games | asteroids, space-invaders, pacifism, cells, colony, orbit                                                               | own world        | real-time input, tick loop, rendering rate                                                         |
+| Board/card/turn games  | chess, checkers, tic-tac-toe, decks, territory, burrow                                                                  | own world        | turn-taking, shared state, spectators; chess/checkers add weak AI and network multiplayer (#14862) |
+| Viewers/bridges        | gemini-viewer, gopher-viewer, html-viewer, ssh-viewer, telnet-viewer, instagram, notion, obsidian, phpbb, twitter, jira | outside ID       | fetch/read of external systems, per-platform rendering of foreign content                          |
+| Graph-native tools     | graph-explorer, core-graph, mind-map, notebook, sheets, file-explorer, sticky-didit                                     | the shared graph | reading and writing graph objects, links, per-entity state                                         |
+| Social/ambient         | irc, lounge, qotd, recommendations, media-viewer, image-viewer, docs-viewer, layout, default-view, sketch, qr           | mixed            | presence, streams, shared attention                                                                |
 
 Two observations follow. First, the viewers are already bridges in embryo — they read foreign systems — but they are read-mostly and keep no durable graph presence for what they fetched, so nothing else can build on their work. Second, the examples tree (`roc-chat`, `roc-grid`, `roc-counter`, `roc-world`, the `rust-*` set) is a teaching ladder that nobody has written down as one: it is the bottom of Track A's authoring gradient (IDEA-0481) waiting to be named.
 
@@ -62,15 +62,15 @@ IDEA-0452's claim is that the library is the conformance suite in disguise. Made
 
 **Classic games**, grouped by the property each proves:
 
-| Property | Games |
-| --- | --- |
-| Turn-taking + shared state | ● chess, ● checkers, ● tic-tac-toe, ○ go (9×9 first), ○ reversi |
-| Hidden information | ○ poker (one variant), ○ blackjack, ○ mastermind, ○ battleship — the platform must prove a client cannot read what its capability does not grant; no existing app proves this |
-| Real-time input + rendering rate | ● asteroids, ● space-invaders, ● pacifism, ○ snake, ○ breakout, ○ pong |
-| Dice and randomness | ○ backgammon, ○ yahtzee-style dice, ○ pig — seed and journal must make every roll auditable after the fact |
-| Cards and decks | ● decks (substrate), ○ solitaire (single-player completeness proof), ○ war (the smallest two-player card proof) |
-| Spectators and replay | ○ any one turn game with a spectator mode + journal replay as the replay mechanism (Track G's regeneration) |
-| Simulation/cellular | ● cells, ● colony, ● orbit — scale witnesses for Track H |
+| Property                         | Games                                                                                                                                                                         |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Turn-taking + shared state       | ● chess, ● checkers, ● tic-tac-toe, ○ go (9×9 first), ○ reversi                                                                                                               |
+| Hidden information               | ○ poker (one variant), ○ blackjack, ○ mastermind, ○ battleship — the platform must prove a client cannot read what its capability does not grant; no existing app proves this |
+| Real-time input + rendering rate | ● asteroids, ● space-invaders, ● pacifism, ○ snake, ○ breakout, ○ pong                                                                                                        |
+| Dice and randomness              | ○ backgammon, ○ yahtzee-style dice, ○ pig — seed and journal must make every roll auditable after the fact                                                                    |
+| Cards and decks                  | ● decks (substrate), ○ solitaire (single-player completeness proof), ○ war (the smallest two-player card proof)                                                               |
+| Spectators and replay            | ○ any one turn game with a spectator mode + journal replay as the replay mechanism (Track G's regeneration)                                                                   |
+| Simulation/cellular              | ● cells, ● colony, ● orbit — scale witnesses for Track H                                                                                                                      |
 
 The hidden-information row is the catalogue's most important line: it is the one classic property with _no_ witness in the current tree, and it is a security property, not a gameplay one. A platform that cannot host an honest poker game cannot be trusted with private state in any app.
 
@@ -99,16 +99,16 @@ Proposal: write the WASM-4 contract as ID's first fantasy-console platform decla
 
 Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0484 to IDEA-0491. IDEA-0452 (starter library) and IDEA-0453 (fantasy consoles) point here.
 
-| ID        | Idea                                                                                                                                              |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| IDEA-0484 | Record the starter-library catalogue as a living table pairing each app with the one platform property it proves; a landed app flips its row in the same PR. |
-| IDEA-0485 | Hidden-information games (poker first) as the platform's privacy witness: a client must be unable to read state its capability does not grant.     |
+| ID        | Idea                                                                                                                                                             |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IDEA-0484 | Record the starter-library catalogue as a living table pairing each app with the one platform property it proves; a landed app flips its row in the same PR.     |
+| IDEA-0485 | Hidden-information games (poker first) as the platform's privacy witness: a client must be unable to read state its capability does not grant.                   |
 | IDEA-0486 | Live-query apps: graph subscriptions scoped to a declared subgraph, results filtered by the querier's capabilities, journaled so subscriptions survive restarts. |
-| IDEA-0487 | Curator apps: object/link creation scoped by namespace and kind, with provenance that travels with the created object and creation quotas.        |
-| IDEA-0488 | Moderation apps with a declared mandate: flag/hide only, every action journaled in the watched world, mandate visible in the app manifest.        |
-| IDEA-0489 | Promote one viewer (gemini-viewer) to a filing curator and one social app (irc) to a reference bridge, as the first outward-kind exemplars.        |
-| IDEA-0490 | A research gatherer as the first phase-record citizen: declared sources, filed captures, a pure summariser core, per IDEA-0475.                    |
-| IDEA-0491 | Write the WASM-4 contract as ID's first fantasy-console platform declaration, and run chip8 under a declared CHIP-8 contract as the second.        |
+| IDEA-0487 | Curator apps: object/link creation scoped by namespace and kind, with provenance that travels with the created object and creation quotas.                       |
+| IDEA-0488 | Moderation apps with a declared mandate: flag/hide only, every action journaled in the watched world, mandate visible in the app manifest.                       |
+| IDEA-0489 | Promote one viewer (gemini-viewer) to a filing curator and one social app (irc) to a reference bridge, as the first outward-kind exemplars.                      |
+| IDEA-0490 | A research gatherer as the first phase-record citizen: declared sources, filed captures, a pure summariser core, per IDEA-0475.                                  |
+| IDEA-0491 | Write the WASM-4 contract as ID's first fantasy-console platform declaration, and run chip8 under a declared CHIP-8 contract as the second.                      |
 
 ## Candidate issues
 

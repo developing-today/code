@@ -1558,8 +1558,7 @@ mod trace_tests {
         for rec in records.iter() {
             assert_eq!(rec["query_embed"]["stored"], true);
             assert_eq!(
-                rec["query_embed"]["embed_id"],
-                embed_rec["embed_id"],
+                rec["query_embed"]["embed_id"], embed_rec["embed_id"],
                 "repeat queries reuse the embed_id"
             );
             assert_eq!(rec["query_embed"]["model"], rec["query_embedding_model"]);

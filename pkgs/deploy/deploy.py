@@ -304,7 +304,9 @@ def validate(registry):
                     actual_path = path[1:] if path.startswith("-") else path
                     if not (
                         actual_path.startswith("/")
-                        and not any(ord(ch) < 32 or ord(ch) == 127 for ch in actual_path)
+                        and not any(
+                            ord(ch) < 32 or ord(ch) == 127 for ch in actual_path
+                        )
                     ):
                         errors.append(
                             f"{where}: environmentFiles entries must be absolute single-line paths"
@@ -536,17 +538,15 @@ def validate(registry):
             isinstance(defn["class"], str) and defn["class"] in CLASSES
         ):
             errors.append(f"{where}: class must be one of {', '.join(sorted(CLASSES))}")
-        elif (
-            ("workingDirectory" in defn or "environmentFiles" in defn)
-            and defn.get("class") not in {"systemd", "sandbox"}
-        ):
+        elif ("workingDirectory" in defn or "environmentFiles" in defn) and defn.get(
+            "class"
+        ) not in {"systemd", "sandbox"}:
             errors.append(
                 f"{where}: workingDirectory and environmentFiles require a systemd or sandbox class"
             )
-        if (
-            {"execStartPre", "execStartPrefix"} & defn.keys()
-            and defn.get("class") != "systemd"
-        ):
+        if {"execStartPre", "execStartPrefix"} & defn.keys() and defn.get(
+            "class"
+        ) != "systemd":
             errors.append(
                 f"{where}: execStartPre and execStartPrefix require a systemd class"
             )

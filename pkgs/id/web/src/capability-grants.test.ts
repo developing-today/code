@@ -35,7 +35,9 @@ describe("renderCapabilityGrants", () => {
     renderCapabilityGrants(root, [
       {
         world_id: "arena",
-        current: [{ class: "device.location", message: "<img src=x onerror=alert(1)>", deniable: true, load_bearing: false }],
+        current: [
+          { class: "device.location", message: "<img src=x onerror=alert(1)>", deniable: true, load_bearing: false },
+        ],
         history: [],
       },
     ]);

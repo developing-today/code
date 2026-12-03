@@ -1071,9 +1071,7 @@ mod tests {
                 } else if s.sql.contains("chunks_fts MATCH") {
                     out.push(
                         (1..=4)
-                            .map(|i| {
-                                Row::new(vec![("cid".to_string(), Value::Integer(i))])
-                            })
+                            .map(|i| Row::new(vec![("cid".to_string(), Value::Integer(i))]))
                             .collect(),
                     );
                 } else if s.sql.contains("vector_distance_cos") {
@@ -1102,8 +1100,7 @@ mod tests {
     #[test]
     fn branch_pools_topk_knobs_bind_turso_vector_pool_only() {
         let be = TursoBackend::with_transport(ScanStub, "chunk_vec");
-        let filters =
-            Filters::new(vec![], vec![], vec![], vec![], "personal", None, None).unwrap();
+        let filters = Filters::new(vec![], vec![], vec![], vec![], "personal", None, None).unwrap();
         let q = |shard_top_k, global_top_k| BranchQuery {
             query_text: None,
             match_expr: Some("\"backup\"".to_string()),

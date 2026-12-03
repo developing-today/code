@@ -603,7 +603,10 @@ def _files_direct_endpoint(value):
         or parsed.query
         or parsed.fragment
     ):
-        return None, "destination_url must be a plain http(s) base URL without credentials or path"
+        return (
+            None,
+            "destination_url must be a plain http(s) base URL without credentials or path",
+        )
     tailnet = (
         isinstance(address, ipaddress.IPv4Address)
         and address in ipaddress.ip_network("100.64.0.0/10")
@@ -611,9 +614,11 @@ def _files_direct_endpoint(value):
         isinstance(address, ipaddress.IPv6Address)
         and address in ipaddress.ip_network("fd7a:115c:a1e0::/48")
     )
-    test_loopback = address is not None and address.is_loopback and os.environ.get(
-        "LAPTOP_AGENT_TEST_ALLOW_DIRECT_LOOPBACK"
-    ) == "1"
+    test_loopback = (
+        address is not None
+        and address.is_loopback
+        and os.environ.get("LAPTOP_AGENT_TEST_ALLOW_DIRECT_LOOPBACK") == "1"
+    )
     if not tailnet and not test_loopback:
         return None, "destination_url must be a tailnet address"
     default_port = 443 if parsed.scheme == "https" else 80
@@ -638,7 +643,9 @@ def _files_direct_post(destination_url, route, body):
     )
     try:
         encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
-        conn.request("POST", route, body=encoded, headers={"Content-Type": "application/json"})
+        conn.request(
+            "POST", route, body=encoded, headers={"Content-Type": "application/json"}
+        )
         response = conn.getresponse()
         raw = response.read(1 << 20)
         try:
@@ -648,7 +655,9 @@ def _files_direct_post(destination_url, route, body):
         if response.status != 200:
             return None, f"destination {route} returned HTTP {response.status}"
         if not isinstance(reply, dict) or reply.get("error"):
-            reason = reply.get("error") if isinstance(reply, dict) else "invalid response"
+            reason = (
+                reply.get("error") if isinstance(reply, dict) else "invalid response"
+            )
             return None, f"destination {route}: {reason}"
         return reply, None
     except (OSError, http.client.HTTPException) as e:
@@ -2581,13 +2590,17 @@ class Handler(BaseHTTPRequestHandler):
         if not os.path.isfile(source):
             return {"error": f"source is not a regular file: {source}"}
         if st.st_size != size:
-            return {"error": f"source size changed: expected {size}, found {st.st_size}"}
+            return {
+                "error": f"source size changed: expected {size}, found {st.st_size}"
+            }
         try:
             actual_sha = _files_sha_file(Path(source))
         except OSError as e:
             return {"error": f"hash {source}: {e}"}
         if actual_sha != sha256:
-            return {"error": f"source hash changed: expected {sha256}, found {actual_sha}"}
+            return {
+                "error": f"source hash changed: expected {sha256}, found {actual_sha}"
+            }
 
         scope = {
             "capability": capability,
@@ -2619,13 +2632,17 @@ class Handler(BaseHTTPRequestHandler):
                         return {"error": error}
                     accepted = reply.get("size")
                     if not isinstance(accepted, int) or accepted < sent + len(chunk):
-                        return {"error": "destination did not durably accept the delegated chunk"}
+                        return {
+                            "error": "destination did not durably accept the delegated chunk"
+                        }
                     streamed_sha.update(chunk)
                     sent += len(chunk)
         except OSError as e:
             return {"error": f"read {source}: {e}"}
         if sent != size or streamed_sha.hexdigest() != sha256:
-            return {"error": "source changed during delegated transfer; destination was not committed"}
+            return {
+                "error": "source changed during delegated transfer; destination was not committed"
+            }
 
         committed, error = _files_direct_post(
             destination_url, "/files/delegated/commit", scope
@@ -2633,7 +2650,9 @@ class Handler(BaseHTTPRequestHandler):
         if error:
             return {"error": error}
         if committed.get("size") != size or committed.get("sha256") != sha256:
-            return {"error": "destination commit did not match the requested size and sha256"}
+            return {
+                "error": "destination commit did not match the requested size and sha256"
+            }
         return {"size": size, "sha256": sha256}
 
     def _files_copy(self, body):

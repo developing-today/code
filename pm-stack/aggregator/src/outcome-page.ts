@@ -17,7 +17,6 @@ import type { OutcomeQualityLink, OutcomeQualityLinkKind } from "./outcome-quali
  *  this module at all (the route fails closed with the API's
  *  error, like the JSON twin). */
 
-
 const KIND_LABEL: Record<OutcomeQualityLinkKind, string> = {
   "pr-reverted-by": "PR reverted by",
   "pr-redone-by": "PR redone by",

@@ -4,8 +4,8 @@ Date: 2026-12-03
 Status: research of record for [#6024](https://github.com/developing-today/code/issues/6024)
 (parent [#6018](https://github.com/developing-today/code/issues/6018), Atlas ingestion
 program; licensing family #5977/#5979/#5984/#5986). This note answers the
-gate question Drew posed — *can I copy a comment from a GitHub discussion?
-Is it Creative Commons?* — from primary sources, and ends in a per-posture
+gate question Drew posed — _can I copy a comment from a GitHub discussion?
+Is it Creative Commons?_ — from primary sources, and ends in a per-posture
 gate ruling recommendation. It is research, not legal advice. **The
 external half of the GitHub-corpus extraction does not start until Drew
 accepts a posture from §4.**
@@ -34,10 +34,10 @@ From the GitHub Terms of Service (effective April 27, 2026), Section D
   perform and reproduce (by forking) the content **"through the Service
   as permitted by GitHub's functionality."** The grant is
   service-scoped: it covers viewing and forking inside GitHub. It does
-  not by its terms grant copying content *out* of GitHub into an
+  not by its terms grant copying content _out_ of GitHub into an
   external store for an external system's own use.
 - **D.8 — lawful use preserved, not granted.** The Terms state they do
-  not restrict *lawful* access to or use of public-repository contents
+  not restrict _lawful_ access to or use of public-repository contents
   by third parties. That preserves whatever rights law itself gives
   (e.g. fair use, §3 below); it is not itself a license.
 - **Nothing in the Terms applies a Creative Commons license** to user
@@ -101,7 +101,7 @@ Sources: [GitHub Terms of Service](https://docs.github.com/en/site-policy/github
   stop.
 - **Private, personal, never-redistributed storage + embedding for
   retrieval** is not licensed either — but it sits in the space D.8
-  preserves: a *lawful-use* argument (in the US, fair use: personal,
+  preserves: a _lawful-use_ argument (in the US, fair use: personal,
   non-commercial, transformative indexing use, against the
   counterweights that the works are copied wholesale and a corpus is
   a durable copy). That is a defence to be weighed by the gate owner,
@@ -111,13 +111,13 @@ Sources: [GitHub Terms of Service](https://docs.github.com/en/site-policy/github
 
 ## 4. Postures and gate ruling recommendations
 
-| # | Posture | Ruling recommendation |
-| - | ------- | --------------------- |
-| A | **Own comments only** on external repos (plus our own repos, ungated) | **ALLOW** — no third-party rights engaged; strip or flag quoted third-party blocks. |
-| B | **Store-no-text**: ingest metadata + embeddings for external comments; resolve/display text live from GitHub at read time (the #3125 resolve-at-read pattern) | **ALLOW — recommended default for the external corpus.** No third-party text is stored or redistributed; display happens through GitHub, inside D.5's scope. Costs: live-fetch latency and availability, embedding-leak caveat (§3) accepted and recorded. |
-| C | **Ingest-all into a private internal tier**: full text stored, never redistributed, never hydrated into shared/published contexts, attribution retained, source-deletion sync | **HOLD for Drew's explicit acceptance** — the fair-use-leaning posture (§3). Defensible, not licensed. If accepted, the tier boundaries in this row are the conditions. |
-| D | **Redistribute or publish** third-party comment text (any surface, any audience beyond the corpus owner) | **DENY** — no license supports it (D.5 is service-scoped; no CC applies). Per-item exceptions only where the content itself carries a license (e.g. a D.6 reading the gate owner accepts in writing, or explicit author permission). |
-| E | **Discussions** (any tier beyond B) | **EXCLUDE for now** — same license position as issues/PRs but denser personal text; revisit when a posture for C/D is accepted. Discussions under posture B are fine. |
+| #   | Posture                                                                                                                                                                       | Ruling recommendation                                                                                                                                                                                                                                      |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A   | **Own comments only** on external repos (plus our own repos, ungated)                                                                                                         | **ALLOW** — no third-party rights engaged; strip or flag quoted third-party blocks.                                                                                                                                                                        |
+| B   | **Store-no-text**: ingest metadata + embeddings for external comments; resolve/display text live from GitHub at read time (the #3125 resolve-at-read pattern)                 | **ALLOW — recommended default for the external corpus.** No third-party text is stored or redistributed; display happens through GitHub, inside D.5's scope. Costs: live-fetch latency and availability, embedding-leak caveat (§3) accepted and recorded. |
+| C   | **Ingest-all into a private internal tier**: full text stored, never redistributed, never hydrated into shared/published contexts, attribution retained, source-deletion sync | **HOLD for Drew's explicit acceptance** — the fair-use-leaning posture (§3). Defensible, not licensed. If accepted, the tier boundaries in this row are the conditions.                                                                                    |
+| D   | **Redistribute or publish** third-party comment text (any surface, any audience beyond the corpus owner)                                                                      | **DENY** — no license supports it (D.5 is service-scoped; no CC applies). Per-item exceptions only where the content itself carries a license (e.g. a D.6 reading the gate owner accepts in writing, or explicit author permission).                       |
+| E   | **Discussions** (any tier beyond B)                                                                                                                                           | **EXCLUDE for now** — same license position as issues/PRs but denser personal text; revisit when a posture for C/D is accepted. Discussions under posture B are fine.                                                                                      |
 
 **Bottom line for the gate:** the external corpus build may proceed on
 postures **A + B** today; **C** waits on Drew's recorded acceptance;

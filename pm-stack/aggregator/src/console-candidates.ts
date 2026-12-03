@@ -62,7 +62,8 @@ export function validateConsoleCandidateBatch(
     }
     const c = item as Record<string, unknown>;
     if (c.class !== "trouble") return { ok: false, error: `candidates[${i}].class must be trouble` };
-    if (!isRef(c.objectRef)) return { ok: false, error: `candidates[${i}].objectRef must start with ${CONSOLE_TROUBLE_REF_PREFIX}` };
+    if (!isRef(c.objectRef))
+      return { ok: false, error: `candidates[${i}].objectRef must start with ${CONSOLE_TROUBLE_REF_PREFIX}` };
     if (seen.has(c.objectRef)) return { ok: false, error: `candidates[${i}].objectRef repeats in the batch` };
     seen.add(c.objectRef);
     if (!isText(c.stateFingerprint, 200)) return { ok: false, error: `candidates[${i}].stateFingerprint invalid` };
@@ -74,7 +75,8 @@ export function validateConsoleCandidateBatch(
     if (!isText(c.observedAt, 40) || Number.isNaN(Date.parse(c.observedAt))) {
       return { ok: false, error: `candidates[${i}].observedAt must be a timestamp` };
     }
-    if (typeof c.breakthrough !== "boolean") return { ok: false, error: `candidates[${i}].breakthrough must be boolean` };
+    if (typeof c.breakthrough !== "boolean")
+      return { ok: false, error: `candidates[${i}].breakthrough must be boolean` };
     candidates.push({
       class: "trouble",
       objectRef: c.objectRef,
@@ -128,7 +130,8 @@ export class ConsoleCandidateStore {
       for (const candidate of batch.candidates) {
         rows[candidate.objectRef] = { candidate, acceptedAt: new Date(now).toISOString() };
       }
-      if (Object.keys(rows).length > CONSOLE_CANDIDATE_MAX_ACTIVE) throw new Error("too many active console candidates");
+      if (Object.keys(rows).length > CONSOLE_CANDIDATE_MAX_ACTIVE)
+        throw new Error("too many active console candidates");
       await mkdir(dirname(this.file), { recursive: true, mode: 0o700 });
       const tmp = `${this.file}.tmp`;
       await writeFile(tmp, `${JSON.stringify(rows)}\n`, { mode: 0o600 });

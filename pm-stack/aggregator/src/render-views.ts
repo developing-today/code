@@ -125,7 +125,8 @@ export function renderConflicts(inbox: ConflictInbox, provenance: Provenance, de
   const ageCell = (entry: ConflictEntry): string => {
     if (entry.ageDays === null) return `<span class="muted">undated</span>`;
     const days = `<strong>${entry.ageDays}</strong> day${entry.ageDays === 1 ? "" : "s"}`;
-    const floor = entry.ageBasis === "project-item-updated-at" || entry.ageBasis === "kaneo-card-updated-at" ? " (floor)" : "";
+    const floor =
+      entry.ageBasis === "project-item-updated-at" || entry.ageBasis === "kaneo-card-updated-at" ? " (floor)" : "";
     return `at least ${days}${floor}<br><span class="muted">${esc(fmtDate(entry.observedAt ?? ""))}${entry.ageBasis === "undated" ? "" : ` · ${esc(entry.ageBasis)}`}</span>`;
   };
   const itemCell = (entry: ConflictEntry): string => {
