@@ -43,7 +43,7 @@ import { createTursoRemotes } from "./remote-stores.ts";
 import { conflictInbox, type ConflictInbox } from "./conflicts.ts";
 import { ConflictRulingsStore } from "./conflict-rulings.ts";
 import { watchdogTierItems } from "./watchdog.ts";
-import { buildAttention } from "./derive.ts";
+import { allRefs, buildAttention } from "./derive.ts";
 import type { Comment, GhItem, ProjectPoolItem, QuotaView, RefKey, UsageView } from "./model.ts";
 import { SpendRollupStore } from "./spend-rollups.ts";
 import { costAnomalyCensusSeams, productionCostAnomalyEvidence } from "./cost-anomaly-activation.ts";
@@ -405,13 +405,17 @@ export const briefCommentsFor = async (refs: RefKey[]): Promise<Comment[]> =>
  * facets already report, and no render changes because of it.
  */
 export async function assembleConflicts(): Promise<ConflictInbox> {
-  const [pool, orchestration, usage, rulings] = await Promise.all([
+  const [pool, orchestration, usage, rulings, board] = await Promise.all([
     source.projects().catch(() => []),
     source.orchestration().catch(() => null),
     source.usage().catch(() => emptyUsageView()),
     conflictRulingsStore.all().catch(() => []),
+    source.board().catch(() => []),
   ]);
-  return conflictInbox({ pool, orchestration, services: usage.services, rulings });
+  // #1282 slice 3: the Kaneo-vs-GitHub facet reads each Kaneo card's
+  // linked GitHub items, the same read the Today view's status note uses.
+  const items = await source.items(allRefs(board)).catch(() => new Map<RefKey, GhItem>());
+  return conflictInbox({ pool, orchestration, services: usage.services, rulings, board, items });
 }
 
 /** The identities half of the comment form options, behind a
