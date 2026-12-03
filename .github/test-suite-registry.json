@@ -4499,7 +4499,8 @@
       "id": "identity.charm-server.go",
       "paths": [
         "pkgs/identity/charm/server/auth_test.go",
-        "pkgs/identity/charm/server/http_test.go"
+        "pkgs/identity/charm/server/http_test.go",
+        "pkgs/identity/charm/server/ssh_jwt_test.go"
       ],
       "invocation": "go test -tags ${{ matrix.tags }} ./server (working-directory pkgs/identity/charm; both tag variants, sqlite and libsql)",
       "venue": {

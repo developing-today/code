@@ -110,7 +110,7 @@ jobs:
       - name: Test identity-local Charm server
         working-directory: pkgs/identity/charm
         run: |
-          for f in server/auth_test.go server/http_test.go; do
+          for f in server/auth_test.go server/http_test.go server/ssh_jwt_test.go; do
             if [[ ! -f "$f" ]]; then
               echo "pkgs/identity/charm/$f is missing; refusing to report a test pass with no tests."
               exit 1
