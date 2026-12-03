@@ -1615,7 +1615,7 @@ async fn iter2_talk_page_core_graph_grants_acls_and_interchange_regressions() {
     let (s, _, _) = post_json(
         &router,
         "/api/core-graph/collection/add",
-        json!({ "id": "col-mixed", "member_id": "priv-member-new" }),
+        json!({ "id": "col-mixed", "member_id": "priv-member-new", "actor": "bob" }),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
@@ -3198,6 +3198,68 @@ async fn graph_app_page_serves_the_shared_renderer_under_a_strict_csp() {
 }
 
 #[tokio::test]
+async fn core_graph_collections_are_organised_only_by_their_owner_or_managers() {
+    let (router, _dir) = make_router().await;
+    let forbidden = json!({ "ok": false, "error": "write_forbidden" });
+
+    // Someone who is not bob's collection's owner or manager cannot add to it,
+    // and neither can a caller who names no one.
+    for body in [
+        json!({ "id": "col-mixed", "member_id": "planted", "actor": "mallory" }),
+        json!({ "id": "col-mixed", "member_id": "planted" }),
+    ] {
+        let (s, j, _) = post_json(&router, "/api/core-graph/collection/add", body).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert_eq!(j, forbidden);
+    }
+
+    // Nor can they replace the collection wholesale to take it over.
+    let (s, j, _) = post_json(
+        &router,
+        "/api/core-graph/collection",
+        json!({
+            "id": "col-mixed",
+            "owner": "mallory",
+            "managers": ["mallory"],
+            "members": ["planted"],
+            "actor": "mallory"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(j, forbidden);
+
+    // The owner still organises it, and adding a member twice changes nothing.
+    let (s, before, _) = post_json(
+        &router,
+        "/api/core-graph/collection/add",
+        json!({ "id": "col-mixed", "member_id": "pub-item", "actor": "bob" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let members = before["members"].as_array().unwrap();
+    assert!(!members.iter().any(|m| m == "planted"));
+    assert_eq!(members.iter().filter(|m| *m == "pub-item").count(), 1);
+
+    // A new collection is anyone's to make, and its owner can replace it.
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/collection",
+        json!({ "id": "col-mallory", "owner": "mallory", "members": ["a"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, j, _) = post_json(
+        &router,
+        "/api/core-graph/collection",
+        json!({ "id": "col-mallory", "owner": "mallory", "members": ["b"], "actor": "mallory" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["members"], json!(["b"]));
+}
+
+#[tokio::test]
 async fn d5_frame_shows_collections_as_nests_without_leaking_members() {
     let (router, _dir) = make_router().await;
 
@@ -3240,7 +3302,7 @@ async fn d5_frame_shows_collections_as_nests_without_leaking_members() {
     let (s, _, _) = post_json(
         &router,
         "/api/core-graph/collection/add",
-        json!({ "id": "col-mixed", "member_id": "pub-focus" }),
+        json!({ "id": "col-mixed", "member_id": "pub-focus", "actor": "bob" }),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
