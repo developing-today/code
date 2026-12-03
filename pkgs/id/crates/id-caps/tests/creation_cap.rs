@@ -165,7 +165,10 @@ fn provenance_carries_the_source_event_and_a_stable_digest() {
     assert_eq!(second.act, CreationAct::Link);
     assert_eq!(second.source, bridged.source);
 
-    assert_eq!(first.digest(), first.clone().digest());
+    assert_eq!(ledger.used(&held.grant), 2);
+    let reread: id_caps::creation_cap::Provenance =
+        serde_json::from_str(&serde_json::to_string(&first).unwrap()).unwrap();
+    assert_eq!(reread.digest(), first.digest());
     assert_ne!(first.digest(), second.digest());
 
     let json = serde_json::to_value(&second).unwrap();
@@ -322,7 +325,7 @@ fn expiry_is_at_or_after_the_instant() {
     );
     // Expiry is checked before the quota, so an expired cap raises no
     // exhaustion event.
-    assert!(ledger.exhaustion_events().is_empty());
+    assert_eq!(ledger.exhaustion_events(), &[]);
 }
 
 #[test]
