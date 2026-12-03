@@ -48,7 +48,11 @@ describe("shared_comments backfill", () => {
       },
     };
 
-    const report = await backfillCommentsToRemote([comment("same", "file")], remote, true);
+    const report = await backfillCommentsToRemote(
+      [comment("new", "must not partially write"), comment("same", "file")],
+      remote,
+      true,
+    );
 
     expect(report.conflictingIds).toEqual(["same"]);
     expect(report.imported).toBe(0);
@@ -84,5 +88,24 @@ describe("shared_comments backfill", () => {
     expect(() =>
       parseCommentsBackfillFile({ version: 1, comments: [comment("same", "first"), comment("same", "second")] }),
     ).toThrow(/duplicate comment id/);
+  });
+
+  test("treats equivalent timestamp spellings as the same row; oracle is epoch identity", async () => {
+    const remote: CommentsRemote = {
+      async loadAll() {
+        return [comment("same", "body", "2026-11-30T12:00:00.000Z")];
+      },
+      async saveAll() {
+        throw new Error("equivalent rows must not write");
+      },
+    };
+
+    const report = await backfillCommentsToRemote(
+      [comment("same", "body", "2026-11-30T14:00:00+02:00")],
+      remote,
+      false,
+    );
+
+    expect(report).toMatchObject({ alreadyPresent: 1, imported: 0, conflictingIds: [] });
   });
 });
