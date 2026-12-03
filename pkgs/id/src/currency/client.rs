@@ -839,6 +839,6 @@ mod tests {
             client.pay(&unknown, issuer_id(&key(9)), 1, None),
             Err(ClientError::UnknownCurrency)
         ));
-        assert_eq!(client.events(), &[] as &[Event]);
+        assert_eq!(client.events().len(), 0);
     }
 }
