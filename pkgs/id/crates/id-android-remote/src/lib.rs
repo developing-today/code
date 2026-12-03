@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail};
 use id_worlds::{
     shell_contract::{Phase, ShellContract},
     world_net::WorldClient,
+    world_session::AndroidGestureOutput,
 };
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
@@ -200,6 +201,33 @@ impl RemoteWorldSession {
             self.send_pointer_frame(&frame).await?;
         }
         Ok(())
+    }
+
+    /// Relay the output of the Android gesture translator
+    /// ([`id_worlds::world_session::AndroidGestures`]) through this session (#1831 slice S3d):
+    /// every frame, in order, through [`Self::send_pointer_frame`].
+    /// Gestures the v1 subset refuses producer-side are returned as
+    /// `"<gesture> refused: <reason>"` lines for the shell to show,
+    /// never sent and never silently dropped.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::send_pointer_frame`]; frames after a failed one are
+    /// not sent.
+    pub async fn send_gesture_outputs(
+        &mut self,
+        outputs: Vec<AndroidGestureOutput>,
+    ) -> Result<Vec<String>> {
+        let mut refusals = Vec::new();
+        for output in outputs {
+            match output {
+                AndroidGestureOutput::Frame(frame) => self.send_pointer_frame(&frame).await?,
+                AndroidGestureOutput::Refused { gesture, reason } => {
+                    refusals.push(format!("{gesture} refused: {reason}"));
+                }
+            }
+        }
+        Ok(refusals)
     }
 
     pub async fn next_view(&mut self) -> Result<RemoteView> {
