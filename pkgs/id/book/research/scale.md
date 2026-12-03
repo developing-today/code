@@ -70,13 +70,18 @@ cause: the collapse follows world count rather than offered load
 (300 worlds at a lower event rate still collapses, 200 worlds at
 a higher rate does not), it appears in sync, batched and async
 journal ack modes alike, and it sits well above the 256-world
-open limit, so admission is not the wall. The suspected
-mechanism, not yet confirmed by a code change, is contention on
-the shared guest burn budget: every waiter parks on one
-condition variable woken with `notify_all`, and each waiter
-holds a runtime thread through `block_in_place`. These numbers
-establish where the curve breaks on this host class, not a
-product limit.
+open limit, so admission is not the wall. The cause was
+contention on the shared guest burn budget: every waiter parked
+on one condition variable woken with `notify_all` and re-ran a
+linear grant scan under the lock, while holding a runtime thread
+through `block_in_place`. Waking only the entitled waiter
+(#19336) removed the cliff: 300 and 400 active worlds now finish
+on time with p99 near 2.4–2.6 ms
+([re-run](../../benches/results/2026-12-03T19-16Z-many-worlds-cliff6-after-burn-wake.md)).
+At 1,000 active worlds the run completes but sustains only about
+820 inputs/s, so a smaller superlinear cost remains between 400
+and 1,000 worlds. These numbers establish the curve's shape on
+this host class, not a product limit.
 
 ## What can move on the scale chain
 
