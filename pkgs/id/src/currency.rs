@@ -40,6 +40,10 @@ pub use id_store::issuer_rotation::{IssuerId, author_id, issuer_id};
 /// Graph-native currency definitions and value-event contracts.
 pub mod graph;
 
+/// Graph token rate offers and conversion receipts: wire bodies and the
+/// exact output arithmetic (#2803, format spec §1.5, §1.6).
+pub mod offer;
+
 /// Deterministic graph-native currency fold over the graph contracts.
 pub mod fold;
 
