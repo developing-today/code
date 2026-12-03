@@ -206,6 +206,18 @@ at the archived answer. Query text appears in an archived answer only
 when the class allows it. `readArchivedAnswer` round-trips an answer
 from its index row and verifies the hashes agree.
 
+Cross-time comparison (#9099 §4.3, slice G6; `src/query_compare.ts`):
+a series is every archived execution of the same query, keyed by
+`(query_text_hash, parameters_hash)`. `compareSeries` walks one series
+in time order and, for each change of the served set, reports the rank
+diff (entered, left, moved) and which `versions` fields changed
+between the two answers — corpus watermark, embedder, search build or
+schema — so a changed answer can be attributed. `compareArchive`
+reports every series in an archive, and `readSeriesFromSink` loads one
+series from the daily archive files. The report is derived from the
+archive only (never a second counting path, #6027 invariant 5) and is
+deterministic: the same archive always yields the same report.
+
 ## Secrets (names only; set with `wrangler secret put`)
 
 `GATE_TOKEN`, `SERVICE_TOKEN` (the service's `cf-worker` client
