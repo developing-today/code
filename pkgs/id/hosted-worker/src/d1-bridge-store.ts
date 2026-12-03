@@ -279,6 +279,13 @@ export class D1BridgeStore {
     return row === null ? 0 : Number(row.events) + Number(row.waiting) + Number(row.proofs);
   }
 
+  /** Events in the waiting pool (delivery pending), as
+   * `BridgeStore.waitingCount` counts them for the custody surface. */
+  async waitingCount(): Promise<number> {
+    const row = await this.db.prepare("SELECT COUNT(*) AS n FROM bridge_waiting").bind().first<{ n: unknown }>();
+    return row === null ? 0 : Number(row.n);
+  }
+
   /** Every author this store holds a chain or an event for, sorted. */
   async knownAuthors(): Promise<string[]> {
     const { results } = await this.db
