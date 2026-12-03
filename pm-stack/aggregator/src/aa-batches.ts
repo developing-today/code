@@ -87,30 +87,6 @@ export function parseBatchIndex(raw: unknown): AaBatchIndexRow[] {
   return rows.sort((a, b) => (b.importedAt ?? "").localeCompare(a.importedAt ?? ""));
 }
 
-/** Join D1's authoritative source register with optional Turso payload metadata. */
-export function mergeAinventoryBatchIndex(sources: unknown, ingestMetadata: unknown): AaBatchIndexRow[] {
-  if (!Array.isArray(sources)) throw new Error("fleet-config returned a malformed ainventory source list");
-  if (!Array.isArray(ingestMetadata)) throw new Error("Turso returned malformed AA ingest metadata");
-  const metadataByBatch = new Map<string, Record<string, unknown>>();
-  for (const entry of ingestMetadata) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const row = entry as Record<string, unknown>;
-    const id = str(row.importBatch);
-    if (!id || !isBatchUuid(id)) continue;
-    let insertedCounts: unknown = row.insertedCounts;
-    if (typeof insertedCounts === "string") {
-      try { insertedCounts = JSON.parse(insertedCounts); } catch { insertedCounts = null; }
-    }
-    metadataByBatch.set(id, { ranAt: row.ranAt, insertedCounts });
-  }
-  return parseBatchIndex(sources.map((entry) => {
-    if (typeof entry !== "object" || entry === null) return entry;
-    const row = entry as Record<string, unknown>;
-    const id = str(row.importBatch);
-    return { ranAt: null, insertedCounts: null, ...row, ...(id ? metadataByBatch.get(id) : {}) };
-  }));
-}
-
 /**
  * Fingerprint of the current-price overlay (v_current_prices) a
  * section was built with. Prices are NOT batch-bound data — the
