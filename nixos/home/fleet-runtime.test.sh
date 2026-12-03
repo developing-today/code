@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Check the laptop Fleet consumers against the root flake package.
-# Oracle: each evaluated NixOS/Home Manager entry resolves to the exact
-# packages.x86_64-linux.fleet/bin/fleet path, not a copied home binary.
+# Check the laptop Fleet consumers against the root flake packages.
+# Oracle: evaluated NixOS/Home Manager entries resolve to the exact
+# root-flake binaries and both shell and systemd user environments carry
+# the reviewed amd-6 machine identity, live registry path, and placement
+# record inputs. The generated record inputs are package paths, not copied
+# binaries or inferred machine identity.
 # Command line: no arguments.
 set -euo pipefail
 
@@ -56,4 +59,32 @@ for service in queue-coverage-reconcile laptop-backups; do
   }
 done
 
-echo "PASS: laptop Fleet CLI, broker services (CPUWeight 900), gh-cache, and queue coverage use $fleet_out"
+machine_placement_out="$(nix eval --raw .#packages.x86_64-linux.fleet-machine-placement.outPath)"
+machine_placement_bin="$machine_placement_out/bin/fleet-machine-placement"
+placement_record_out="$(nix eval --raw .#packages.x86_64-linux.fleet-placement-record.outPath)"
+placement_record_bin="$placement_record_out/bin/placement-record"
+registry_path="/home/user/git/code/doc/fleet-machine-registry.yaml"
+policy_path="/home/user/git/code/doc/2026-11-03T15-10-56Z_design_task-placement-framework-v1/placement-policy.yaml"
+placement_log="/home/user/.local/state/fleet/placement-records.jsonl"
+
+assert_variable() {
+  scope="$1"
+  name="$2"
+  expected="$3"
+  actual="$(nix eval --raw ".#nixosConfigurations.amd.config.home-manager.users.user.${scope}.${name}")"
+  [ "$actual" = "$expected" ] || {
+    echo "FAIL: ${scope}.${name} is $actual, expected $expected" >&2
+    exit 1
+  }
+}
+
+for scope in home.sessionVariables systemd.user.sessionVariables; do
+  assert_variable "$scope" FLEET_MACHINE_PLACEMENT_REGISTRY "$registry_path"
+  assert_variable "$scope" FLEET_MACHINE_PLACEMENT_BIN "$machine_placement_bin"
+  assert_variable "$scope" FLEET_MACHINE_ID "amd-6"
+  assert_variable "$scope" FLEET_PLACEMENT_POLICY "$policy_path"
+  assert_variable "$scope" FLEET_PLACEMENT_RECORD_BIN "$placement_record_bin"
+  assert_variable "$scope" FLEET_PLACEMENT_LOG "$placement_log"
+done
+
+echo "PASS: laptop Fleet CLI, broker services, queue coverage, and machine-aware queue placement use the root-flake packages and reviewed amd-6 configuration"

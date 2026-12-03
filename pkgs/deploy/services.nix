@@ -28,6 +28,7 @@
   webhookGatewaySinkDeploy,
   pmAggregator,
   pmProjector,
+  sigtermWitness,
   pmTunnel,
   irohRelay,
   irohDnsServer,
@@ -489,6 +490,20 @@
     environmentFiles = [
       "/home/user/.local/state/pm-aggregator/.env"
       "-/home/user/.local/state/opencode/mistral-api-key.env"
+    ];
+    # Preserve the active unit's best-effort credential refresh and
+    # signal attribution before considering a one-unit cutover. The
+    # deploy renderer composes this argv prefix with its generation link.
+    execStartPre = [
+      {
+        argv = [ "/home/user/.local/bin/fleet-feed-oc-password.sh" ];
+        ignoreFailure = true;
+      }
+    ];
+    execStartPrefix = [
+      "${sigtermWitness}/bin/sigterm-witness"
+      "--log"
+      "/home/user/.local/state/pm-aggregator/sigterm-witness.log"
     ];
     # File contents stay on the laptop; the generation carries only
     # their paths. The BWS token is read by the app from its existing

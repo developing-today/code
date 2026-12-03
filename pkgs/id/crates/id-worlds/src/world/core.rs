@@ -85,6 +85,21 @@ pub(super) fn validate_entity_ref(entity_ref: &str) -> Result<()> {
     Ok(())
 }
 
+/// One captured `http.fetch` response (#18993): the metadata record a
+/// `JournalEntry::HttpFetchCapture` entry carries into core state. The
+/// response body is deliberately not part of the record — it reaches
+/// the journal once, through the request's `System` delivery event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HttpFetchCapture {
+    /// The fetched URL, exactly as requested.
+    pub url: String,
+    /// World-clock milliseconds at capture.
+    pub captured_at_ms: u64,
+    /// The declared capture lifetime in force for the fetched source,
+    /// in world-clock milliseconds, when one was stated.
+    pub capture_lifetime_ms: Option<u64>,
+}
+
 /// Mutable world state. Keep it behind one actor/mutex so event sequencing is serialized.
 #[derive(Debug)]
 pub struct WorldCore {
@@ -143,6 +158,12 @@ pub struct WorldCore {
     /// source AND by the allowlist — and an empty `Some` refuses
     /// every fetch as undeclared.
     pub(crate) http_fetch_sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    /// Captured `http.fetch` responses (#18993), oldest first: the
+    /// metadata record #18888's lifetime enforcement reads. Journaled
+    /// state (unlike the ephemeral attempt window below): restored
+    /// from `JournalEntry::HttpFetchCapture` entries and re-emitted
+    /// by compaction, so the record survives restart and checkpoint.
+    pub(crate) http_fetch_captures: Vec<HttpFetchCapture>,
     pub(crate) http_fetch_attempts: VecDeque<u64>,
     /// `notify` attempt timestamps (#1062), world-clock
     /// milliseconds, oldest first: the rolling rate window
@@ -485,6 +506,7 @@ impl WorldCore {
             template_roles: Vec::new(),
             blobs: BTreeMap::new(),
             http_fetch_sources: None,
+            http_fetch_captures: Vec::new(),
             http_fetch_attempts: VecDeque::new(),
             notify_attempts: VecDeque::new(),
             schedule_grants: BTreeMap::new(),
@@ -1113,6 +1135,17 @@ impl WorldCore {
                 JournalEntry::HttpFetchSources { sources } => {
                     core.set_http_fetch_sources(sources)
                         .context("invalid http fetch source set in journal")?;
+                }
+                JournalEntry::HttpFetchCapture {
+                    url,
+                    captured_at_ms,
+                    capture_lifetime_ms,
+                } => {
+                    core.http_fetch_captures.push(HttpFetchCapture {
+                        url,
+                        captured_at_ms,
+                        capture_lifetime_ms,
+                    });
                 }
                 JournalEntry::TemplateRolesSet { roles } => {
                     let mut names = BTreeSet::new();
@@ -2141,6 +2174,16 @@ impl WorldCore {
         if let Some(sources) = &self.http_fetch_sources {
             entries.push(JournalEntry::HttpFetchSources {
                 sources: Some(sources.clone()),
+            });
+        }
+        // The fetch capture records (#18993) ride along the same way:
+        // without them compaction would drop the record #18888's
+        // lifetime enforcement reads. No captures writes nothing.
+        for capture in &self.http_fetch_captures {
+            entries.push(JournalEntry::HttpFetchCapture {
+                url: capture.url.clone(),
+                captured_at_ms: capture.captured_at_ms,
+                capture_lifetime_ms: capture.capture_lifetime_ms,
             });
         }
         if !self.template_roles.is_empty() {

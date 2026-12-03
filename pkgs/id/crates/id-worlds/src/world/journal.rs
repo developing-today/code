@@ -371,6 +371,24 @@ pub enum JournalEntry {
         /// World-clock time of the refusal, unix milliseconds.
         at_ms: u64,
     },
+    /// One captured `http.fetch` response (#18993, the capture record
+    /// #18888's lifetime enforcement attaches to). Written on every
+    /// successful fetch, before the result is delivered. Metadata only:
+    /// the response body itself reaches the journal once, through the
+    /// request's `System` delivery event; this entry records that a
+    /// capture exists, when the world clock said it was taken, and the
+    /// declared lifetime in force for its source (`None` when the
+    /// matched source — or the whole declaration — states none).
+    /// Compaction re-emits every live capture before the checkpoint.
+    HttpFetchCapture {
+        /// The fetched URL, exactly as requested.
+        url: String,
+        /// World-clock milliseconds at capture.
+        captured_at_ms: u64,
+        /// The declared capture lifetime in force for the fetched
+        /// source, in world-clock milliseconds, when one was stated.
+        capture_lifetime_ms: Option<u64>,
+    },
     /// Template role definitions attached to a world created from a template
     /// (#8282 D5). Definitions are export metadata (name and purpose), not the
     /// access-control role configuration or membership; both are stored elsewhere.
@@ -1054,11 +1072,21 @@ pub const JOURNAL_VERSION_HTTP_FETCH_SOURCES: u32 = 21;
 /// one must be refused at the header check instead.
 pub const JOURNAL_VERSION_PROGRAM_UPGRADE: u32 = 22;
 
-/// Journal version 23 (#18853): a [`JournalEntry::ChatRefused`] entry.
-/// A version-22 binary cannot parse the entry kind and would fail
+/// Journal version 23 (#18993): a [`JournalEntry::HttpFetchCapture`]
+/// entry. A version-22 binary cannot parse the entry kind and would fail
+/// mid-replay, or, worse, a reader that skipped it would restore a world
+/// with no capture records and #18888's lifetime enforcement would have
+/// nothing to attach to, so a journal containing one must be refused at
+/// the header check instead. (Renumbered from 22 on merge: #18982 took
+/// version 22 for carried program state first.)
+pub const JOURNAL_VERSION_HTTP_FETCH_CAPTURE: u32 = 23;
+
+/// Journal version 24 (#18853): a [`JournalEntry::ChatRefused`] entry.
+/// A version-23 binary cannot parse the entry kind and would fail
 /// mid-replay, so a journal containing one must be refused at the
-/// header check instead.
-pub const JOURNAL_VERSION_CHAT_REFUSAL: u32 = 23;
+/// header check instead. (Renumbered from 23 on merge: #18993 took
+/// version 23 for the http.fetch capture record first.)
+pub const JOURNAL_VERSION_CHAT_REFUSAL: u32 = 24;
 
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
@@ -1077,8 +1105,9 @@ pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_CHAT_REFUSAL;
 /// entry requires version 18. An append-stamp entry requires
 /// version 19. A mirror-position-receipt entry requires version 20. An
 /// `http.fetch` source-set entry requires version 21. A
-/// carried-program-state entry requires version 22. A chat-refusal
-/// audit entry requires version 23.
+/// carried-program-state entry requires version 22. An
+/// `http.fetch` capture entry requires version 23. A chat-refusal
+/// audit entry requires version 24.
 ///
 /// Any entry that records a program-bundle install additionally requires
 /// [`JOURNAL_VERSION_PROGRAM_BUNDLE`].
@@ -1193,6 +1222,7 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         JournalEntry::MirrorPositionReceipt { .. } => JOURNAL_VERSION_MIRROR_RECEIPT,
         JournalEntry::HttpFetchSources { .. } => JOURNAL_VERSION_HTTP_FETCH_SOURCES,
         JournalEntry::ProgramStateCarried { .. } => JOURNAL_VERSION_PROGRAM_UPGRADE,
+        JournalEntry::HttpFetchCapture { .. } => JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
         JournalEntry::ChatRefused { .. } => JOURNAL_VERSION_CHAT_REFUSAL,
         JournalEntry::Checkpoint {
             transfers,

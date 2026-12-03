@@ -20,6 +20,7 @@ import { AppRotationGitHubWriter, FixtureGitHubWriter } from "./github.ts";
 import { LibSQLQueueStore, type SyncSqlDb } from "./libsql-queue-store.ts";
 import { openHranaQueueStore } from "./libsql-hrana-queue-store.ts";
 import { openD1QueueStore } from "./d1-queue-store.ts";
+import { D1AinventorySourcesStore } from "./ainventory-sources.ts";
 import { openD1BackfillRunStore, openD1MetadataStore } from "./d1-metadata-stores.ts";
 import { openD1SessionRegistry } from "./d1-session-registry.ts";
 import { r2KvBlobBucket } from "./kv-blobs.ts";
@@ -234,6 +235,7 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     secretsStore: resolvedSecretsStore,
     decisionsStore: resolvedDecisionsStore,
     feedStore: resolvedFeedStore,
+    ...(env.FLEET_CONFIG_D1 ? { ainventorySources: new D1AinventorySourcesStore(env.FLEET_CONFIG_D1) } : {}),
     actionsExecStore: resolvedActionsExecStore,
     ...(env.ACTIONS_EXEC_JWKS_URL ? { actionsExecJwksUri: env.ACTIONS_EXEC_JWKS_URL } : {}),
     ...(env.ACTIONS_EXEC_APPLY_KEY ? { actionsExecApplyKey: env.ACTIONS_EXEC_APPLY_KEY } : {}),

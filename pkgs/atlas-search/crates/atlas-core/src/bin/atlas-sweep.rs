@@ -10,6 +10,11 @@
 //!   run-once REQUEST.json        (an atlas_core::sweep::RunRequest)
 //!   dead-letter list|retry REF|drop REF
 //!   report [--run RUN_ID]        (cycle report, or one run's row)
+//!   report --hooked CLASS@HOST:SLOT_SECONDS[,...]
+//!                                (rows plus the `hook-silent` legs, #18767)
+//!   nudge --class CLASS --host HOST --stream STREAM [--hint HINT] [--at UNIX]
+//!                                (spool one content-free nudge, #18767)
+//!   nudges                       (pending nudges, oldest first)
 //!   opencode --db OPENCODE_DB --host HOST [--dry-run]
 //!            [--stage-db STAGE_DB --unit UNIT] [--start-ms MS]
 //!                                (the OpenCode leg, #18763: discover from
@@ -35,6 +40,7 @@ use atlas_core::sweep::{
     RunRequest, SourceClass, cycle_report, dead_letter_drop, dead_letter_list, dead_letter_retry,
     pause_class, resume_class, run_once,
 };
+use atlas_core::sweep_nudge::{HookedLeg, Nudge, hook_silent_legs, pending_nudges, write_nudge};
 
 /// Execution failure (family contract, #15766): exit 1.
 fn fail(msg: &str) -> ExitCode {
@@ -50,8 +56,83 @@ fn usage_fail(msg: &str) -> ExitCode {
 
 const USAGE: &str = "usage: atlas-sweep --state-dir DIR <action> ...\n  \
     actions: pause-class --class CLASS --host HOST | resume-class --class CLASS --host HOST | \
-    run-once REQUEST.json | dead-letter list|retry REF|drop REF | report [--run RUN_ID] | \
+    run-once REQUEST.json | dead-letter list|retry REF|drop REF | \
+    report [--run RUN_ID | --hooked CLASS@HOST:SLOT_SECONDS,...] | \
+    nudge --class CLASS --host HOST --stream STREAM [--hint HINT] [--at UNIX] | nudges | \
     opencode --db OPENCODE_DB --host HOST [--dry-run] [--stage-db STAGE_DB --unit UNIT] [--start-ms MS]";
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// `CLASS@HOST:SLOT_SECONDS,...` -> hooked legs.
+fn parse_hooked(spec: &str) -> Result<Vec<HookedLeg>, String> {
+    spec.split(',')
+        .filter(|s| !s.is_empty())
+        .map(|leg| {
+            let (pair, slot) = leg
+                .rsplit_once(':')
+                .ok_or_else(|| format!("hooked leg {leg:?} needs :SLOT_SECONDS"))?;
+            let (class, host) = pair
+                .split_once('@')
+                .ok_or_else(|| format!("hooked leg {leg:?} needs CLASS@HOST"))?;
+            let class = SourceClass::from_name(class)
+                .ok_or_else(|| format!("unknown source class {class:?}"))?;
+            let slot_seconds = slot
+                .parse::<u64>()
+                .ok()
+                .filter(|s| *s > 0)
+                .ok_or_else(|| format!("hooked leg {leg:?}: bad slot seconds"))?;
+            Ok(HookedLeg {
+                class,
+                host: host.to_string(),
+                slot_seconds,
+            })
+        })
+        .collect()
+}
+
+/// `nudge` arguments: --class, --host, --stream, optional --hint, --at.
+fn parse_nudge(args: &[String]) -> Result<Nudge, String> {
+    let mut rest = Vec::new();
+    let (mut stream, mut hint, mut at) = (None, String::new(), None);
+    let mut i = 0;
+    while i < args.len() {
+        let value = || {
+            args.get(i + 1)
+                .cloned()
+                .ok_or_else(|| format!("{} needs a value", args[i]))
+        };
+        match args[i].as_str() {
+            "--stream" => stream = Some(value()?),
+            "--hint" => hint = value()?,
+            "--at" => {
+                at = Some(
+                    value()?
+                        .parse::<u64>()
+                        .map_err(|_| "--at needs unix seconds".to_string())?,
+                )
+            }
+            _ => {
+                rest.push(args[i].clone());
+                rest.extend(args.get(i + 1).cloned());
+            }
+        }
+        i += 2;
+    }
+    let (class, host) = class_and_host(&rest)?;
+    let stream = stream.ok_or("missing --stream")?;
+    Ok(Nudge::new(
+        class,
+        &host,
+        &stream,
+        &hint,
+        at.unwrap_or_else(now_unix),
+    ))
+}
 
 fn class_and_host(args: &[String]) -> Result<(SourceClass, String), String> {
     let mut class = None;
@@ -107,7 +188,7 @@ fn main() -> ExitCode {
     };
     let Some((action, action_args)) = rest.split_first() else {
         return usage_fail(
-            "missing action (pause-class|resume-class|run-once|dead-letter|report|opencode)",
+            "missing action (pause-class|resume-class|run-once|dead-letter|report|nudge|nudges|opencode)",
         );
     };
     let result = match action.as_str() {
@@ -181,7 +262,24 @@ fn main() -> ExitCode {
                 Ok(rows) => rows,
                 Err(e) => return fail(&e.to_string()),
             };
-            if let Some(pos) = action_args.iter().position(|a| a == "--run") {
+            if let Some(pos) = action_args.iter().position(|a| a == "--hooked") {
+                let legs = match action_args
+                    .get(pos + 1)
+                    .ok_or_else(|| "report --hooked needs CLASS@HOST:SLOT_SECONDS".to_string())
+                    .and_then(|spec| parse_hooked(spec))
+                {
+                    Ok(legs) => legs,
+                    Err(e) => return usage_fail(&e),
+                };
+                let silent = match hook_silent_legs(&state_dir, &legs, now_unix()) {
+                    Ok(silent) => silent,
+                    Err(e) => return fail(&e.to_string()),
+                };
+                println!(
+                    "{}",
+                    serde_json::json!({"rows": rows, "hook_silent": silent})
+                );
+            } else if let Some(pos) = action_args.iter().position(|a| a == "--run") {
                 let Some(run_id) = action_args.get(pos + 1) else {
                     return usage_fail("report --run needs a RUN_ID");
                 };
@@ -194,6 +292,19 @@ fn main() -> ExitCode {
             }
             Ok(String::new())
         }
+        "nudge" => parse_nudge(action_args)
+            .map_err(|e| format!("usage: {e}"))
+            .and_then(|nudge| {
+                write_nudge(&state_dir, &nudge)
+                    .map(|_| format!("nudged {}", nudge.key()))
+                    .map_err(|e| e.to_string())
+            }),
+        "nudges" => pending_nudges(&state_dir)
+            .map(|(spooled, malformed)| {
+                let nudges: Vec<_> = spooled.into_iter().map(|s| s.nudge).collect();
+                serde_json::json!({"nudges": nudges, "malformed": malformed.len()}).to_string()
+            })
+            .map_err(|e| e.to_string()),
         "opencode" => opencode(&state_dir, action_args),
         other => Err(format!("usage: unknown action {other:?}")),
     };
