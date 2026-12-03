@@ -590,8 +590,8 @@ mod tests {
     }
 
     /// The tiny platform of the Platform Development chapter's
-    /// worked example (#18437 Phase 3 slice 2): one component, two
-    /// catalogue capabilities, signed by a test/operator-held key.
+    /// worked example (#18437 Phase 3 slice 3): three presentation
+    /// components, two catalogue capabilities, signed by a test/operator-held key.
     /// The fixture demonstrates the pure declaration/pre-flight API
     /// only — it registers no platform and admits no guest.
     fn tiny_platform_declaration() -> crate::platform_declaration::PlatformDeclaration {
@@ -608,7 +608,11 @@ mod tests {
             version: ContractVersion { major: 1, minor: 0 },
             issued_at: 1_700_000_000,
             expires_at: None,
-            components: vec!["note-wall".to_string()],
+            components: vec![
+                "screen".to_string(),
+                "text".to_string(),
+                "form".to_string(),
+            ],
             offered_capabilities: vec!["chat.say".to_string(), "records.read".to_string()],
             reserved_extensions: RESERVED_EXTENSIONS
                 .iter()
@@ -627,7 +631,7 @@ mod tests {
         assert_eq!(signed.verify_and_validate(None), Ok(()));
 
         let report = preflight_against_declaration(
-            &declared(&["chat.say"], &["note-wall"]),
+            &declared(&["chat.say"], &["screen", "form"]),
             &scanned(&["chat.say"], true),
             &signed.declaration,
         );
@@ -648,7 +652,7 @@ mod tests {
         // not offer: pre-flight refuses and names exactly that
         // capability, needed on the scanned side.
         let report = preflight_against_declaration(
-            &declared(&["chat.say", "time.tick"], &["note-wall"]),
+            &declared(&["chat.say", "time.tick"], &["screen", "form"]),
             &scanned(&["chat.say", "time.tick"], true),
             &signed.declaration,
         );
@@ -659,6 +663,31 @@ mod tests {
         assert_eq!(disagreement.kind, DisagreementKind::NotOffered);
         assert_eq!(disagreement.present_on, Some(Side::Scanned));
         assert!(!disagreement.is_component);
+    }
+
+    #[test]
+    fn tiny_platform_fixture_names_the_missing_surface_component() {
+        use crate::platform_declaration::SignedPlatformDeclaration;
+        use ed25519_dalek::SigningKey;
+
+        let key = SigningKey::from_bytes(&[9_u8; 32]);
+        let signed = SignedPlatformDeclaration::sign(tiny_platform_declaration(), &key);
+        assert_eq!(signed.verify_and_validate(None), Ok(()));
+
+        // The browser presenter offers screen, text and form, but not a
+        // native scene presenter. A text projection is not the scene
+        // component an app declared as required.
+        let report = preflight_against_declaration(
+            &declared(&["chat.say"], &["screen", "form", "scene"]),
+            &scanned(&["chat.say"], true),
+            &signed.declaration,
+        );
+        assert!(!report.passes());
+        assert_eq!(report.disagreements.len(), 1);
+        let disagreement = &report.disagreements[0];
+        assert_eq!(disagreement.subject, "scene");
+        assert_eq!(disagreement.kind, DisagreementKind::ComponentNotOffered);
+        assert!(disagreement.is_component);
     }
 
     #[test]
