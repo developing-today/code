@@ -617,6 +617,6 @@ $ id world announce --key-file ./toy-world.key --node 0123456789abcdef0123456789
 | `<WORLD_ID>` | 64 hex chars | required                   | The world id to look up.   |
 | `--relay`    | base URL     | the developing-today relay | Repeatable relay base URL. |
 
-Behaviour: fetches the world's packet from every relay, keeps only what verifies (the pkarr signature, exactly one announcement record, the world id, the announcement's own signature, a `seq` equal to the packet time, not expired) and prints the newest as one JSON object.
+Behaviour: fetches the world's packet from every relay, keeps only what verifies (the pkarr signature, exactly one announcement record, the world id, the announcement's own signature, a `seq` equal to the packet time, not expired) and prints the newest as one JSON object. The same packet may carry the world's pre-join facts record (#18843 step 3b, the `_idf` sibling record): when it does, the JSON's `facts` block renders the record and its state against the announcement's `facts_hash` (`verified` / `mismatched`); a packet with no facts record renders the `absent` state with the no-facts warning. A packet whose facts record does not verify is refused as a whole, like a packet whose announcement does not verify.
 
 Exit behaviour: exits `1` when no relay served a valid announcement.

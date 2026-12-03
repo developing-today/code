@@ -219,6 +219,109 @@ impl WorldFacts {
     pub fn digest(&self) -> String {
         to_hex(&self.digest_bytes())
     }
+
+    /// Decode a record from its canonical bytes, the exact inverse
+    /// of [`WorldFacts::canonical_bytes`]: the field order and
+    /// length prefixes are the ones `Canon` writes, the input must
+    /// be consumed exactly, and the decoded record must re-encode to
+    /// the input byte for byte — so only canonical encodings decode.
+    /// This is a structural decode only; a caller admitting the
+    /// record still runs [`SignedWorldFacts::verify_signature`] and
+    /// [`validate_world_facts`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldFactsRefusal::MalformedEncoding`] on any
+    /// structural defect or non-canonical byte.
+    pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self, WorldFactsRefusal> {
+        let mut reader = CanonReader { bytes, at: 0 };
+        let domain = reader.bytes()?;
+        if domain != WORLD_FACTS_DOMAIN {
+            return Err(WorldFactsRefusal::MalformedEncoding);
+        }
+        let facts = Self {
+            format_version: reader.u32()?,
+            hash_algorithm: reader.string()?,
+            world: reader.string()?,
+            operator: ProviderIdentity(
+                reader
+                    .bytes()?
+                    .try_into()
+                    .map_err(|_| WorldFactsRefusal::MalformedEncoding)?,
+            ),
+            epoch: reader.u64()?,
+            ruleset: reader.string()?,
+            exercised_capabilities: reader.strings()?,
+            persistence_policy: PersistencePolicy::from_name(&reader.string()?)
+                .ok_or(WorldFactsRefusal::MalformedEncoding)?,
+            platform_digest: reader.string()?,
+            issued_at: reader.u64()?,
+            expires_at: match reader.u32()? {
+                0 => None,
+                1 => Some(reader.u64()?),
+                _ => return Err(WorldFactsRefusal::MalformedEncoding),
+            },
+        };
+        if reader.at != bytes.len() || facts.canonical_bytes() != bytes {
+            return Err(WorldFactsRefusal::MalformedEncoding);
+        }
+        Ok(facts)
+    }
+}
+
+/// The reading half of the canonical encoding: the exact field
+/// shapes [`Canon`] writes, nothing else.
+struct CanonReader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl CanonReader<'_> {
+    fn take(&mut self, n: usize) -> Result<&[u8], WorldFactsRefusal> {
+        let end = self
+            .at
+            .checked_add(n)
+            .filter(|end| *end <= self.bytes.len())
+            .ok_or(WorldFactsRefusal::MalformedEncoding)?;
+        let slice = &self.bytes[self.at..end];
+        self.at = end;
+        Ok(slice)
+    }
+
+    fn bytes(&mut self) -> Result<&[u8], WorldFactsRefusal> {
+        let len = usize::try_from(self.u32()?).map_err(|_| WorldFactsRefusal::MalformedEncoding)?;
+        self.take(len)
+    }
+
+    fn string(&mut self) -> Result<String, WorldFactsRefusal> {
+        String::from_utf8(self.bytes()?.to_vec())
+            .map_err(|_| WorldFactsRefusal::MalformedEncoding)
+    }
+
+    fn u32(&mut self) -> Result<u32, WorldFactsRefusal> {
+        Ok(u32::from_be_bytes(
+            self.take(4)?
+                .try_into()
+                .map_err(|_| WorldFactsRefusal::MalformedEncoding)?,
+        ))
+    }
+
+    fn u64(&mut self) -> Result<u64, WorldFactsRefusal> {
+        Ok(u64::from_be_bytes(
+            self.take(8)?
+                .try_into()
+                .map_err(|_| WorldFactsRefusal::MalformedEncoding)?,
+        ))
+    }
+
+    fn strings(&mut self) -> Result<Vec<String>, WorldFactsRefusal> {
+        let count = self.u32()?;
+        let mut out = Vec::new();
+        for _ in 0..count {
+            out.push(self.string()?);
+        }
+        Ok(out)
+    }
 }
 
 /// Why a world facts record was refused.
@@ -250,6 +353,9 @@ pub enum WorldFactsRefusal {
     EpochNotForward { previous: u64, offered: u64 },
     /// `expires_at` is not after `issued_at`.
     ExpiryNotAfterIssue,
+    /// The wire bytes are not a well-formed canonical encoding of a
+    /// facts record (the pkarr record body of #18843 step 3b).
+    MalformedEncoding,
 }
 
 impl WorldFactsRefusal {
@@ -269,6 +375,7 @@ impl WorldFactsRefusal {
             Self::PlatformDigestMismatch => "platform_digest_mismatch",
             Self::EpochNotForward { .. } => "epoch_not_forward",
             Self::ExpiryNotAfterIssue => "expiry_not_after_issue",
+            Self::MalformedEncoding => "malformed_encoding",
         }
     }
 }
@@ -380,6 +487,42 @@ impl SignedWorldFacts {
         Self { facts, signature }
     }
 
+    /// The wire bytes of the signed record — the pkarr record body
+    /// of #18843 step 3b: the 64-byte signature followed by the
+    /// facts' canonical bytes. The signature covers exactly the
+    /// canonical bytes that follow it, so the body is
+    /// self-verifying once decoded.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(64 + self.facts.canonical_bytes().len());
+        out.extend_from_slice(&self.signature);
+        out.extend_from_slice(&self.facts.canonical_bytes());
+        out
+    }
+
+    /// Decode a signed record from its [`SignedWorldFacts::to_bytes`]
+    /// wire form. Structural only, like
+    /// [`WorldFacts::from_canonical_bytes`]: the signature is NOT
+    /// verified here; run [`SignedWorldFacts::verify_signature`]
+    /// before trusting the record.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldFactsRefusal::MalformedEncoding`] when the
+    /// body is shorter than its signature or the canonical half
+    /// does not decode.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, WorldFactsRefusal> {
+        let (signature, canonical) = bytes
+            .split_at_checked(64)
+            .ok_or(WorldFactsRefusal::MalformedEncoding)?;
+        Ok(Self {
+            facts: WorldFacts::from_canonical_bytes(canonical)?,
+            signature: signature
+                .try_into()
+                .map_err(|_| WorldFactsRefusal::MalformedEncoding)?,
+        })
+    }
+
     /// Verify the signature against the declared operator identity.
     pub fn verify_signature(&self) -> Result<(), WorldFactsRefusal> {
         let key = self
@@ -446,6 +589,64 @@ mod tests {
             issued_at: 1_700_000_100,
             expires_at: None,
         }
+    }
+
+    #[test]
+    fn signed_facts_wire_bytes_round_trip_and_verify() {
+        // Oracle: the record itself — decode(encode(x)) == x, and the
+        // decoded record still verifies and digests identically.
+        let signed = SignedWorldFacts::sign(facts(), &operator_key());
+        let bytes = signed.to_bytes();
+        assert_eq!(&bytes[64..], signed.facts.canonical_bytes().as_slice());
+        let decoded = SignedWorldFacts::from_bytes(&bytes).unwrap();
+        assert_eq!(decoded, signed);
+        assert_eq!(decoded.verify_signature(), Ok(()));
+        assert_eq!(decoded.facts.digest_bytes(), signed.facts.digest_bytes());
+
+        let mut expiring = facts();
+        expiring.expires_at = Some(1_700_003_600);
+        let signed = SignedWorldFacts::sign(expiring, &operator_key());
+        assert_eq!(
+            SignedWorldFacts::from_bytes(&signed.to_bytes()).unwrap(),
+            signed
+        );
+    }
+
+    #[test]
+    fn signed_facts_wire_bytes_refuse_malformed_bodies() {
+        let signed = SignedWorldFacts::sign(facts(), &operator_key());
+        let bytes = signed.to_bytes();
+        // Shorter than the signature, empty canonical half, trailing
+        // bytes, and a flipped length prefix are all refused.
+        assert_eq!(
+            SignedWorldFacts::from_bytes(&bytes[..63]),
+            Err(WorldFactsRefusal::MalformedEncoding)
+        );
+        assert_eq!(
+            SignedWorldFacts::from_bytes(&bytes[..64]),
+            Err(WorldFactsRefusal::MalformedEncoding)
+        );
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert_eq!(
+            SignedWorldFacts::from_bytes(&trailing),
+            Err(WorldFactsRefusal::MalformedEncoding)
+        );
+        let mut flipped = bytes.clone();
+        flipped[64 + 4] ^= 0xff;
+        assert_eq!(
+            SignedWorldFacts::from_bytes(&flipped),
+            Err(WorldFactsRefusal::MalformedEncoding)
+        );
+        // A tampered signature still decodes (decoding is structural)
+        // but does not verify.
+        let mut forged = bytes.clone();
+        forged[0] ^= 1;
+        let decoded = SignedWorldFacts::from_bytes(&forged).unwrap();
+        assert_eq!(
+            decoded.verify_signature(),
+            Err(WorldFactsRefusal::BadSignature)
+        );
     }
 
     #[test]

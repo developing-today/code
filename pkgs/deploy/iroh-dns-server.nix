@@ -1,24 +1,23 @@
-# Self-hosted pkarr/DNS server binary + loopback config - issue #14719, slice 3.
+# Self-hosted pkarr/DNS server binary + fleet-zone config - issue #14719.
 #
 # iroh-dns-server takes its config at a path (--config), and the
 # generic systemd renderer only runs the package's entryPoint with
 # fixed args, so the registration config rides inside this derivation
 # next to the binary, mirroring iroh-relay.nix. The bundled config
-# (iroh-dns-server.toml) binds the DNS and pkarr HTTP planes to
-# loopback and carries the upstream example origin names as
-# placeholders: the real zone names are chosen by the publication
-# slice (#14717) and set at activation time. No secrets, no live
-# DNS state: the server stores only signed public pkarr packets.
+# (iroh-dns-server.toml) binds DNS and pkarr HTTP to loopback while
+# naming the `pkarr.security.cab` origin. The existing sandbox-link
+# Tunnel serves that hostname over HTTP/DoH. No private keys or DNS
+# credentials are stored; the server holds only signed public packets.
 {
   runCommand,
   makeWrapper,
   irohDnsServerPkg,
 }:
-runCommand "iroh-dns-server-loopback-0.1.0"
+runCommand "iroh-dns-server-pkarr-zone-0.1.0"
   {
     nativeBuildInputs = [ makeWrapper ];
     meta = {
-      description = "Self-hosted pkarr/DNS server, loopback registration config (fleet transport pilot)";
+      description = "Self-hosted pkarr/DNS server, pkarr.security.cab origin behind the sandbox-link tunnel";
       mainProgram = "iroh-dns-server";
     };
   }

@@ -579,8 +579,9 @@
   # (the Tunnel carries no UDP). The tunnel-mode config rides inside
   # the package (iroh-relay.nix bundles the relay kit's tunnel.toml),
   # so the generic renderer deploys this target from the entry alone.
-  # Registration only: activation (unit install, the iroh-relay
-  # user, the tunnel hostname) is a later slice.
+  # The amd pilot's NixOS one-shot invokes the system-scope deploy path;
+  # the existing sandbox-link tunnel already routes relay.security.cab
+  # to this loopback origin.
   # Slice 2 carries the kit unit's stop behavior into the rendered
   # unit: KillSignal=SIGINT (the relay ignores SIGTERM and exits
   # cleanly on SIGINT) and RestartSec=3. No live DNS or secret values
@@ -613,13 +614,11 @@
   # (HTTP /pkarr + /dns-query) and answers for them over DNS, so a
   # seat can resolve a NodeId without n0's public instance. The
   # bundled config (iroh-dns-server.nix) binds both planes to
-  # loopback only: the public door (DNS delegation + the pkarr
-  # hostname under our zones) is #14717's publication slice, and
-  # activation (unit install, the iroh-dns-server user, the zone
-  # names in the bundled config) is a later slice, exactly as the
-  # relay's slice 1 registered before activating. Registration
-  # only. The server holds only signed public packets - no keys,
-  # no plaintext, no secrets (design §2.4).
+  # loopback and serves pkarr.security.cab as its DoH/pkarr origin.
+  # The amd pilot's NixOS one-shot invokes the system-scope deploy
+  # path; the existing sandbox-link tunnel publishes the HTTP/DoH
+  # door. UDP DNS stays local. The server holds only signed public
+  # packets - no keys, no plaintext, no secrets (design §2.4).
   iroh-dns-server = {
     package = irohDnsServer;
     entryPoint = "bin/iroh-dns-server";

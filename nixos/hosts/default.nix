@@ -26,6 +26,7 @@ in
       "services/pm-stack"
       "services/lab-tunnel"
       "services/sandbox-link-tunnel"
+      "services/iroh-pilot"
       "services/pm-apps"
       "services/power-guard"
       "services/openai-cred-watchdog"
