@@ -224,11 +224,13 @@ bun run scripts/backfill-comments-to-turso.ts --comments /path/to/comments.json
 bun run scripts/backfill-comments-to-turso.ts --comments /path/to/comments.json --apply
 ```
 
-The first command is read-only. Apply imports only missing IDs and verifies
-the remote readback; remote-only rows are preserved, while invalid files,
-duplicate IDs, or differing rows with the same ID stop before any write.
-The source file remains untouched as the rollback copy. Switching to `turso`
-makes the tables the active write path; there is no startup-time copy.
+The first command is read-only. Before `--apply`, stop the aggregator so the
+file-backed writer cannot add comments after the snapshot is read. Apply
+imports only missing IDs and verifies the remote readback; remote-only rows
+are preserved, while invalid files, duplicate IDs, or differing rows with
+the same ID stop before any write. The source file remains untouched as the
+rollback copy. Switch to `turso` and restart the aggregator after verification;
+there is no startup-time copy.
 The migration test proves the paired PostgreSQL DDL and rollback on a
 disposable PostgreSQL 16 instance; it does not connect to any remote
 database.
