@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 use id_directory::directory::Refusal;
 use id_directory::directory_auth::{Caller, Signed};
 use id_directory::directory_view::DirectoryAction;
+use id_worlds::world::JoinCapability;
 use id_worlds::world_hub::{ResolveError, WorldHub};
 use id_worlds::world_session::{Inbound, InviteError, MAX_FRAME_BYTES, SessionIo, run_session};
 
@@ -109,6 +110,14 @@ pub fn world_http_routes() -> axum::Router<WorldWebState> {
         )
         .route("/api/world/invite", axum::routing::post(invite_handler))
         .route(
+            "/api/world/current-release",
+            axum::routing::get(current_release_handler),
+        )
+        .route(
+            "/api/world/current-release/module",
+            axum::routing::get(current_release_module_handler),
+        )
+        .route(
             "/api/world/host-view",
             axum::routing::get(host_view_handler),
         )
@@ -155,6 +164,112 @@ async fn grant_page_handler(Json(request): Json<GrantPageRequest>) -> Response {
 struct HostViewQuery {
     world: Option<String>,
     after: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CurrentReleaseQuery {
+    world: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CurrentReleaseModuleQuery {
+    world: Option<String>,
+    module_hash: String,
+}
+
+#[derive(Debug, Serialize)]
+struct CurrentReleaseProofResponse {
+    active_module_hash: Option<String>,
+    active_module_provenance: Option<id_worlds::world::ModuleProvenance>,
+}
+
+/// Read the active release proof without admitting a participant. The guest
+/// token is checked by the world actor, and the returned publisher signature
+/// is independently verified by the browser before it opens a join socket.
+async fn current_release_handler(
+    State(state): State<WorldWebState>,
+    headers: HeaderMap,
+    Query(query): Query<CurrentReleaseQuery>,
+) -> Response {
+    let Some(hub) = state.hub else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(token) = bearer_token(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let lease = match hub.lease(query.world.as_deref(), None).await {
+        Ok(lease) => lease,
+        Err(error) => return lease_failure_response(&error),
+    };
+    let service = lease.service();
+    if service
+        .world()
+        .participant_id(JoinCapability::from_wire(token.to_owned()))
+        .await
+        .is_err()
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(CurrentReleaseProofResponse {
+            active_module_hash: service.active_module_hash().await,
+            active_module_provenance: service.active_module_provenance().await,
+        }),
+    )
+        .into_response()
+}
+
+/// Download only the active module whose hash the browser just verified.
+/// Rechecking the hash here makes a module change between proof and payload
+/// fetch a refusal; the serialized join command checks it once more at
+/// participant admission.
+async fn current_release_module_handler(
+    State(state): State<WorldWebState>,
+    headers: HeaderMap,
+    Query(query): Query<CurrentReleaseModuleQuery>,
+) -> Response {
+    let Some(hub) = state.hub else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(token) = bearer_token(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let lease = match hub.lease(query.world.as_deref(), None).await {
+        Ok(lease) => lease,
+        Err(error) => return lease_failure_response(&error),
+    };
+    let service = lease.service();
+    if service
+        .world()
+        .participant_id(JoinCapability::from_wire(token.to_owned()))
+        .await
+        .is_err()
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if service.active_module_hash().await.as_deref() != Some(query.module_hash.as_str()) {
+        return StatusCode::CONFLICT.into_response();
+    }
+    let bytes = match service.module_bytes(&query.module_hash).await {
+        Ok(bytes) if id_worlds::world_session::module_hash(&bytes) == query.module_hash => bytes,
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_TYPE, "application/wasm"),
+        ],
+        Bytes::from(bytes),
+    )
+        .into_response()
+}
+
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
 }
 
 #[derive(Debug, Serialize)]
@@ -1551,6 +1666,176 @@ mod tests {
         assert!(value["snapshot"]["active_module_hash"].is_null());
         assert_eq!(value["view"], "Host");
         assert_eq!(value["records"], serde_json::json!({}));
+    }
+
+    #[tokio::test]
+    async fn current_release_preflight_requires_a_join_capability_and_does_not_admit() {
+        let world = lobby();
+        let (_, capability) = world
+            .issue(
+                "proof-reader".to_owned(),
+                id_worlds::world::WorldScopes::GUEST,
+            )
+            .await
+            .unwrap();
+        let (before, _) = world.host_view().await.unwrap();
+        let participants_before = before.participants;
+        let router = app(Some(world.clone()), None);
+        let unauthorized = router
+            .clone()
+            .oneshot(
+                Request::get("/api/world/current-release?world=lobby")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+
+        let response = router
+            .clone()
+            .oneshot(
+                Request::get("/api/world/current-release?world=lobby")
+                    .header("authorization", format!("Bearer {}", capability.expose()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let proof: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(proof["active_module_hash"].is_null());
+        assert!(proof["active_module_provenance"].is_null());
+
+        let module = router
+            .oneshot(
+                Request::get(format!(
+                    "/api/world/current-release/module?world=lobby&module_hash={}",
+                    "ab".repeat(32)
+                ))
+                .header("authorization", format!("Bearer {}", capability.expose()))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(module.status(), StatusCode::CONFLICT);
+        let (snapshot, _) = world.host_view().await.unwrap();
+        assert!(
+            snapshot.participants == participants_before,
+            "preflight authenticates the capability without admitting a participant"
+        );
+    }
+
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn signed_release_preflight_downloads_exact_bundle_then_joins_with_its_hash() {
+        use ed25519_dalek::SigningKey;
+        use iroh_blobs::store::mem::MemStore;
+        use id_worlds::program_bundle::{
+            CapabilityReleaseInputs, ProgramSpec, export_with_capability_release,
+        };
+        use std::collections::BTreeSet;
+
+        let world = lobby();
+        let signer = SigningKey::from_bytes(&[42; 32]);
+        let trusted_publisher = signer.verifying_key().to_bytes();
+        let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![trusted_publisher]);
+        let wasm = include_bytes!("../../../examples/roc-counter/counter.wasm");
+        let bundle = export_with_capability_release(
+            wasm.to_vec(),
+            ProgramSpec {
+                name: "counter",
+                version: 1,
+                licence: None,
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            CapabilityReleaseInputs {
+                requested: BTreeSet::from(["chat.say".to_owned()]),
+                optional: BTreeSet::new(),
+            },
+            &signer,
+        )
+        .unwrap();
+        let module_hash = bundle.manifest().content_hash.clone();
+        service
+            .install_bundle(Some("admin"), &bundle.to_bytes(), 7)
+            .await
+            .unwrap();
+        let (_, capability) = world
+            .issue("verified-guest".to_owned(), id_worlds::world::WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let router = world_routes().with_state(WorldWebState {
+            hub: Some(WorldHub::single(service)),
+            cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
+        });
+
+        let proof_response = router
+            .clone()
+            .oneshot(
+                Request::get("/api/world/current-release?world=lobby")
+                    .header("authorization", format!("Bearer {}", capability.expose()))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(proof_response.status(), StatusCode::OK);
+        let proof_body = axum::body::to_bytes(proof_response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let proof: serde_json::Value = serde_json::from_slice(&proof_body).unwrap();
+        assert_eq!(proof["active_module_hash"], module_hash);
+        let build = &proof["active_module_provenance"]["build"];
+        assert_eq!(build["publisher_trust"]["basis"], "signature_verified");
+        assert!(build["release_proof_signature"].as_str().is_some());
+        assert!(build["release_manifest"].as_str().is_some());
+
+        let module_response = router
+            .clone()
+            .oneshot(
+                Request::get(format!(
+                    "/api/world/current-release/module?world=lobby&module_hash={module_hash}"
+                ))
+                .header("authorization", format!("Bearer {}", capability.expose()))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(module_response.status(), StatusCode::OK);
+        let module_bytes = axum::body::to_bytes(module_response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&module_bytes[..], wasm);
+
+        // The release hash read above is the exact value sent to the actor;
+        // its atomic join check binds this proof to the current module.
+        let address = serve(router).await;
+        let mut client = connect(
+            address,
+            serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+                "expected_module_hash": module_hash,
+            }),
+        )
+        .await;
+        assert_eq!(next_frame(&mut client).await.unwrap()["type"], "snapshot");
     }
 
     fn directory_request(
@@ -3329,6 +3614,8 @@ mod tests {
         // document's stated scope).
         let expected: std::collections::BTreeMap<&str, &[&str]> = [
             ("/api/world/invite", &["post"][..]),
+            ("/api/world/current-release", &["get"][..]),
+            ("/api/world/current-release/module", &["get"][..]),
             ("/api/world/host-view", &["get"][..]),
             ("/api/world/metrics", &["get"][..]),
             ("/api/world/directory", &["get", "post"][..]),

@@ -7,6 +7,8 @@ import {
   parseGrantPageResponse,
   parseWorldHostViewPage,
   parseWorldInviteResponse,
+  resolveCurrentWorldRelease,
+  type VerifiedWorldRelease,
 } from "./world-http";
 import { richTerminalBytesForKey, terminalBytesForKey } from "./world-keyboard";
 import { decodeViewPatchAsync } from "./screen-codec";
@@ -124,10 +126,9 @@ function initWorld(): void {
   const grantPageRefresh = element<HTMLButtonElement>(root, "[data-world-grant-page-refresh]");
   const grantPageStatus = element<HTMLElement>(root, "[data-world-grant-page-status]");
   const grantPageList = element<HTMLElement>(root, "[data-world-grant-page-list]");
-  // Until this client can verify a world's signed release manifest, a
-  // connection is treated as an unknown capability change. Keep the
-  // decision surface in the page and require an explicit, per-session
-  // choice before constructing the join socket.
+  // The notice is only actionable after the signed release and exact module
+  // bytes have verified. Unknown, legacy and unsupported releases leave the
+  // action disabled, so the notice cannot become a connect bypass.
   const connectNotice = document.createElement("section");
   connectNotice.hidden = true;
   connectNotice.dataset.worldConnectNotice = "unknown";
@@ -135,15 +136,11 @@ function initWorld(): void {
   connectNotice.setAttribute("aria-labelledby", "world-connect-notice-title");
   connectNotice.className = "card border border-warning bg-base-100 p-4 space-y-3";
   connectNotice.innerHTML = `
-    <h2 id="world-connect-notice-title" tabindex="-1" class="font-bold">World capabilities could not be verified</h2>
-    <p>This version of the app cannot describe what this world may do. No world connection has been opened.</p>
-    <h3 class="font-semibold">Using your client</h3>
-    <ul><li>Do something this version of the app cannot describe.</li></ul>
-    <h3 class="font-semibold">Through the server side</h3>
-    <ul><li>Server-side capabilities cannot be verified before connecting; the world host decides them.</li></ul>
-    <p>The app cannot verify whether this world may ask for more while you are connected.</p>
+    <h2 id="world-connect-notice-title" tabindex="-1" class="font-bold">Review this verified release</h2>
+    <p data-world-release-summary></p>
+    <p>Only the signed publisher release and the exact active module bytes can enable connection.</p>
     <div class="flex gap-2">
-      <button type="button" data-world-connect-once class="btn btn-primary">Connect once</button>
+      <button type="button" data-world-connect-once class="btn btn-primary" disabled>Connect once</button>
       <button type="button" data-world-connect-decline class="btn btn-ghost">Don't connect</button>
     </div>`;
   root.prepend(connectNotice);
@@ -198,13 +195,18 @@ function initWorld(): void {
   const storageKey = `id-world-capability:${window.location.host}`;
   capability.value = sessionStorage.getItem(storageKey) ?? "";
   let socket: WebSocket | null = null;
-  let connectConsent: { token: string; world: string | null } | null = null;
-  let connectPending = false;
+  let connectConsent: { token: string; world: string | null; moduleHash: string } | null = null;
+  let pendingRelease: VerifiedWorldRelease | null = null;
+  let connectGeneration = 0;
   capability.addEventListener("input", () => {
     connectConsent = null;
+    pendingRelease = null;
+    connectGeneration += 1;
   });
   worldInput.addEventListener("input", () => {
     connectConsent = null;
+    pendingRelease = null;
+    connectGeneration += 1;
   });
   let cursor = 0;
   let renderedSurface: ScreenSurface | null = null;
@@ -977,22 +979,56 @@ function initWorld(): void {
   };
   hostViewButton?.addEventListener("click", () => void refreshHostView());
 
-  const connect = () => {
+  const connect = async () => {
+    const generation = ++connectGeneration;
     const token = capability.value.trim();
     if (!token) {
       setStatus("Create or paste a guest capability first", "error");
       return;
     }
     const world = selectedWorld();
-    if (connectConsent?.token !== token || connectConsent.world !== world) {
-      if (!connectPending) {
-        connectPending = true;
-        connectNotice.hidden = false;
-        element<HTMLElement>(connectNotice, "#world-connect-notice-title")?.focus();
-        setStatus("Review the capability notice before connecting");
+    setStatus("Verifying the current world release…");
+    let release: VerifiedWorldRelease;
+    try {
+      release = await resolveCurrentWorldRelease(world, token);
+    } catch (error) {
+      if (generation !== connectGeneration) return;
+      pendingRelease = null;
+      connectConsent = null;
+      if (connectOnceButton) connectOnceButton.disabled = true;
+      connectNotice.hidden = false;
+      const title = element<HTMLElement>(connectNotice, "#world-connect-notice-title");
+      if (title) title.textContent = "World release could not be verified";
+      const summary = element<HTMLElement>(connectNotice, "[data-world-release-summary]");
+      if (summary) {
+        summary.textContent = error instanceof Error ? error.message : "Release unavailable: verification failed";
       }
+      element<HTMLElement>(connectNotice, "#world-connect-notice-title")?.focus();
+      setStatus(error instanceof Error ? error.message : "Release unavailable", "error");
       return;
     }
+    if (generation !== connectGeneration) return;
+    if (
+      connectConsent?.token !== token ||
+      connectConsent.world !== world ||
+      connectConsent.moduleHash !== release.moduleHash
+    ) {
+      connectConsent = null;
+      pendingRelease = release;
+      if (connectOnceButton) connectOnceButton.disabled = false;
+      connectNotice.hidden = false;
+      const title = element<HTMLElement>(connectNotice, "#world-connect-notice-title");
+      if (title) title.textContent = "Review this verified release";
+      const summary = element<HTMLElement>(connectNotice, "[data-world-release-summary]");
+      if (summary) {
+        const classes = release.messageSet.length ? release.messageSet.join(", ") : "no disclosing capabilities";
+        summary.textContent = `Publisher ${release.publisher.slice(0, 12)}…; verified release ${release.moduleHash.slice(0, 12)}…; message set: ${classes}`;
+      }
+      element<HTMLElement>(connectNotice, "#world-connect-notice-title")?.focus();
+      setStatus("Review the verified release before connecting");
+      return;
+    }
+    pendingRelease = null;
     connectNotice.hidden = true;
     intentionalClose = false;
     // #10927: joining a world other than the one the accumulated
@@ -1043,6 +1079,7 @@ function initWorld(): void {
         JSON.stringify({
           type: "join",
           capability: token,
+          expected_module_hash: release.moduleHash,
           after: freshResnapshot ? null : cursor || null,
           world: selectedWorld(),
           screen_patches: true,
@@ -1088,18 +1125,24 @@ function initWorld(): void {
       setStatus("Disconnected; retrying…", "error");
       const wait = Math.min(500 * 2 ** reconnects++, 10_000);
       window.setTimeout(() => {
-        if (!intentionalClose && socket === null && capability.value.trim()) connect();
+        if (!intentionalClose && socket === null && capability.value.trim()) void connect();
       }, wait);
     });
   };
 
   connectOnceButton?.addEventListener("click", () => {
-    connectConsent = { token: capability.value.trim(), world: selectedWorld() };
-    connectPending = false;
-    connect();
+    if (!pendingRelease) return;
+    connectConsent = {
+      token: capability.value.trim(),
+      world: selectedWorld(),
+      moduleHash: pendingRelease.moduleHash,
+    };
+    void connect();
   });
   declineConnectButton?.addEventListener("click", () => {
-    connectPending = false;
+    pendingRelease = null;
+    connectConsent = null;
+    if (connectOnceButton) connectOnceButton.disabled = true;
     connectNotice.hidden = true;
     setStatus("Not connected", "idle");
   });
@@ -1389,7 +1432,7 @@ function initWorld(): void {
     // A button press is a new user initiated connection. The previous
     // one-time choice only covers its own live session and reconnects.
     if (freshChoice) connectConsent = null;
-    connect();
+    void connect();
   };
   joinButton.addEventListener("click", () => rejoin(true));
 
@@ -1454,7 +1497,7 @@ function initWorld(): void {
   // any connection exists; a stored capability auto-joins on top of
   // the restored state and resumes from the stored sequence.
   restoreOfflineSnapshot(selectedWorld());
-  if (capability.value) connect();
+  if (capability.value) void connect();
 }
 
 if (document.readyState === "loading") {
