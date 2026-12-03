@@ -1031,3 +1031,56 @@ of five repetitions, but its 1.929x worst run means the median alone does
 not establish a stable pass. These are repeatable reference-host bounds
 for the current scheduler and workload, not a claim that the hardware is
 the sole limit; the F12.10 isolation target remains unmet.
+
+### 1 ms quantum experiment (2026-12-03)
+
+This was a controlled candidate on the same reference laptop, before
+changing the wake mechanism: `GUEST_QUANTUM` was reduced from 2 ms to
+1 ms. The binary was built remotely from `fa719d8c2e452e47236b75a68093d8bed818d256`
+by Fleet run [47122877726](https://github.com/dezren39/fleet/actions/runs/47122877726);
+the focused `guest_burn` suite passed 13/13. The binary artifact was run
+on AMD Ryzen 7 7840U, 16 logical CPUs, with pre-run load averages
+1.24 / 1.11 / 1.29. The lane ran outside `opencode.service` and
+`openchamber.service`, and no compiler was running during measurement.
+
+Each workload was run five times with the same command shape, changing
+only the workload name and a unique home-volume `TMPDIR` per run:
+
+```sh
+TMPDIR=/home/user/bench27221-1ms-isolation-<run> \
+  /tmp/agent-next-24-local-27221-artifact/fleet-output/world_bench \
+  --only fuel_spin_isolation
+TMPDIR=/home/user/bench27221-1ms-persistent-<run> \
+  /tmp/agent-next-24-local-27221-artifact/fleet-output/world_bench \
+  --only fuel_spin_persistent
+```
+
+Each run collected all 300 calm and 300 spinning samples. Throughput below
+is 300 acknowledged spinning inputs divided by `spinning_elapsed_secs`.
+
+| Workload | Calm p99 median, ms (range) | Spinning p99 median, ms (range) | Ratio median (range) | Runs at or below 1.10x | Throughput median (range), commands/s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `fuel_spin_isolation` | 1.805 (1.404–2.030) | 6.330 (5.201–8.222) | 4.508 (2.562–5.222) | 0/5 | 96.40 (96.28–96.56) |
+| `fuel_spin_persistent` | 1.713 (1.419–2.177) | 3.180 (2.914–3.866) | 1.853 (1.339–2.526) | 0/5 | 96.90 (96.90–96.96) |
+
+Per-run results and profile attribution:
+
+| Workload | Run | Calm p99, ms | Spinning p99, ms | Ratio | Commands/s | Spinning wake p99, ms | Spinning input-ack p99, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fuel_spin_isolation` | 1 | 1.819 | 6.213 | 3.416 | 96.56 | 4.183 | 4.364 |
+| `fuel_spin_isolation` | 2 | 1.498 | 7.822 | 5.222 | 96.40 | 3.787 | 4.860 |
+| `fuel_spin_isolation` | 3 | 1.404 | 6.330 | 4.508 | 96.40 | 3.052 | 5.174 |
+| `fuel_spin_isolation` | 4 | 1.805 | 8.222 | 4.554 | 96.43 | 5.125 | 5.541 |
+| `fuel_spin_isolation` | 5 | 2.030 | 5.201 | 2.562 | 96.28 | 4.199 | 3.464 |
+| `fuel_spin_persistent` | 1 | 2.177 | 2.914 | 1.339 | 96.90 | 2.613 | 1.125 |
+| `fuel_spin_persistent` | 2 | 2.025 | 3.265 | 1.612 | 96.96 | 2.408 | 1.856 |
+| `fuel_spin_persistent` | 3 | 1.419 | 3.180 | 2.241 | 96.90 | 2.462 | 1.427 |
+| `fuel_spin_persistent` | 4 | 1.713 | 3.174 | 1.853 | 96.90 | 2.614 | 1.123 |
+| `fuel_spin_persistent` | 5 | 1.531 | 3.866 | 2.526 | 96.90 | 3.501 | 1.023 |
+
+The 1 ms setting worsened both median ratios against the 2 ms current-main
+recheck above: isolation rose from 3.432x to 4.508x, and persistent from
+1.067x to 1.853x. Isolation spinning wake and input-ack p99 medians were
+4.183 ms and 4.860 ms. The candidate was reverted; the next experiment
+keeps the 2 ms quantum and targets the shared-condition-variable wakeup
+path instead.
