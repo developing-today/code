@@ -58,6 +58,7 @@ type ConsumerPolicy struct {
 	ModelProfiles       string
 	ModelDefault        string
 	PromptModel         string
+	RepairModel         string
 	ModelBudget         int
 	ModelTimeout        time.Duration
 
