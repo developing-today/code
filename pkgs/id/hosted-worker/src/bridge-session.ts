@@ -409,7 +409,7 @@ export interface ServerSessionOptions {
    * to commit it, false to refuse it as over the storage ceiling, or a
    * named refusal (a migration fence, #3404) to end the session with
    * that error. Nothing is written on a refusal. */
-  guardBatch?: (newBytes: number) => boolean | { code: string; message: string };
+  guardBatch?: (newBytes: number) => Awaitable<boolean | { code: string; message: string }>;
   /** #15484: continue a session from a snapshot instead of starting
    * one. The CHALLENGE is not re-sent: the peer is mid-session. */
   resume?: BridgeSessionSnapshot;
@@ -698,7 +698,7 @@ export class BridgeSessionServer {
         if ("malformed" in entry) continue;
         if (!(await this.events.heldEvent(entry.id))) newBytes += entry.bytes.length;
       }
-      const verdict = this.opts.guardBatch(newBytes);
+      const verdict = await this.opts.guardBatch(newBytes);
       if (verdict === false) {
         return this.fail("storage_ceiling", "the batch would exceed the storage ceiling");
       }
