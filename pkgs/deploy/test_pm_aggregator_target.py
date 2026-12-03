@@ -45,6 +45,23 @@ class PmAggregatorTargetTests(unittest.TestCase):
         self.assertNotIn("DATABASE_URL=", block)
         self.assertNotIn("PM_PROJECTOR_API_TOKEN=", block)
 
+    def test_target_preserves_active_prestart_and_signal_witness(self):
+        # Oracle: nixos/services/pm-stack/default.nix runs a best-effort
+        # credential refresh before start, then puts pm-aggregator under
+        # sigterm-witness so stop signals are logged before forwarding.
+        block = self.target()
+        self.assertIn(
+            'ExecStartPre = "-${home}/.local/bin/fleet-feed-oc-password.sh";',
+            self.pm_stack,
+        )
+        self.assertRegex(self.pm_stack, r"\$\{sigtermWitness\}/bin/sigterm-witness")
+        self.assertRegex(
+            block,
+            r'execStartPre\s*=\s*\[\s*\{[^}]*argv\s*=\s*\[\s*"/home/user/\.local/bin/fleet-feed-oc-password\.sh"\s*\];[^}]*ignoreFailure\s*=\s*true;',
+        )
+        self.assertIn('execStartPrefix = [ "${sigtermWitness}/bin/sigterm-witness"', block)
+        self.assertIn('"/home/user/.local/state/pm-aggregator/sigterm-witness.log"', block)
+
     def test_deploy_environment_covers_the_active_aggregator_unit(self):
         # Oracle: every explicit Environment assignment in the active
         # systemd unit must also be present in the generated deploy target;

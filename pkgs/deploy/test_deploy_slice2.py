@@ -74,6 +74,40 @@ def record(state, gen, artifact, action="deploy", result="activated"):
 
 
 class RenderTests(unittest.TestCase):
+    def test_systemd_renders_best_effort_prestart_and_wrapper_prefix(self):
+        # Oracle: M4 must preserve the live pm-aggregator unit's
+        # ExecStartPre refresh (ignore failure) and sigterm-witness wrapper
+        # when deploy points the final program at its per-service profile.
+        # The active source is nixos/services/pm-stack/default.nix.
+        defn = dict(
+            DEFN,
+            execStartPre=[
+                {
+                    "argv": ["/home/user/.local/bin/fleet-feed-oc-password.sh"],
+                    "ignoreFailure": True,
+                }
+            ],
+            execStartPrefix=[
+                "/nix/store/witness/bin/sigterm-witness",
+                "--log",
+                "/home/user/.local/state/pm-aggregator/sigterm-witness.log",
+            ],
+        )
+
+        unit = deploy.render_unit("pm-aggregator", defn, base=BASE)
+
+        self.assertIn(
+            "ExecStartPre=-/home/user/.local/bin/fleet-feed-oc-password.sh", unit
+        )
+        self.assertIn(
+            "ExecStart=/nix/store/witness/bin/sigterm-witness --log "
+            "/home/user/.local/state/pm-aggregator/sigterm-witness.log "
+            "/profiles/pm-aggregator/current/bin/svc --port 8080 "
+            '--greeting "hello world"',
+            unit,
+        )
+        self.assertEqual(deploy.validate({"pm-aggregator": defn}), [])
+
     def test_unit_renders_working_directory_and_environment_files(self):
         # Oracle: the existing NixOS pm-aggregator unit's systemd
         # WorkingDirectory and EnvironmentFile inputs must survive the
