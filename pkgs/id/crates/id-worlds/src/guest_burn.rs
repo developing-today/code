@@ -696,6 +696,61 @@ mod tests {
         );
     }
 
+    /// Grants per second through a bound-2 budget as the number of
+    /// waiting threads grows, each call spinning `work` before it
+    /// settles (#19350). A budget whose grant path costs O(waiters)
+    /// under its lock loses rate as waiters are added; one that does
+    /// not holds near `bound / work`. Measurement only: run with
+    /// `--ignored --nocapture` on a quiet machine.
+    #[test]
+    #[ignore = "measurement; prints grant rates"]
+    fn grant_rate_by_waiter_count() {
+        let work = Duration::from_micros(100);
+        let window = Duration::from_secs(2);
+        for shared_account in [false, true] {
+            for waiters in [8_usize, 50, 100, 200, 400, 800] {
+                let budget = Arc::new(GuestBurnBudget::new(2));
+                let grants = Arc::new(AtomicUsize::new(0));
+                let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let mut threads = Vec::new();
+                for n in 0..waiters {
+                    let budget = Arc::clone(&budget);
+                    let grants = Arc::clone(&grants);
+                    let stop = Arc::clone(&stop);
+                    threads.push(thread::spawn(move || {
+                        let key = format!("world-{n}");
+                        let account = if shared_account {
+                            "account".to_owned()
+                        } else {
+                            key.clone()
+                        };
+                        while !stop.load(Ordering::Relaxed) {
+                            let permit = budget.acquire_charged(&key, &account, 1_000);
+                            let started = Instant::now();
+                            while started.elapsed() < work {
+                                std::hint::spin_loop();
+                            }
+                            permit.settle(1_000);
+                            grants.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }));
+                }
+                thread::sleep(Duration::from_millis(200));
+                let before = grants.load(Ordering::Relaxed);
+                thread::sleep(window);
+                let after = grants.load(Ordering::Relaxed);
+                stop.store(true, Ordering::Relaxed);
+                for thread in threads {
+                    thread.join().unwrap();
+                }
+                let rate = (after - before) as f64 / window.as_secs_f64();
+                println!(
+                    "burn_grant_rate shared_account={shared_account} waiters={waiters} grants_per_sec={rate:.0}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn charges_are_attributed_per_key_and_an_unsettled_permit_charges_its_allowance() {
         let budget = Arc::new(GuestBurnBudget::new(4));
