@@ -207,6 +207,14 @@ pub struct ProgramSpec<'a> {
     pub description: Option<&'a str>,
     /// Discovery categories, each lower-case ASCII letters, digits and `-`.
     pub categories: &'a [&'a str],
+    /// The `http.fetch` sources the author declares for this program
+    /// (#18746 authoring plumbing): carried into the signed manifest
+    /// exactly as stated and checked there by
+    /// `check_http_fetch_sources`, so an author can make the
+    /// declaration the manifest field has carried since the first
+    /// slice. Empty (the common case) declares no set, and the
+    /// operator allowlist alone decides admission.
+    pub http_fetch_sources: &'a [crate::world_caps::HttpFetchSource],
 }
 
 /// The check a bundle failed. Every refusal names exactly one.
@@ -523,7 +531,7 @@ fn seal(
         licence: spec.licence.map(str::to_owned),
         description: spec.description.map(str::to_owned),
         categories: spec.categories.iter().map(|c| (*c).to_owned()).collect(),
-        http_fetch_sources: Vec::new(),
+        http_fetch_sources: spec.http_fetch_sources.to_vec(),
     };
     check_manifest(&manifest)?;
     check_payload(&payload)?;
@@ -766,6 +774,7 @@ mod tests {
             licence: Some("MIT"),
             description: None,
             categories: &[],
+            http_fetch_sources: &[],
         }
     }
 
@@ -885,6 +894,63 @@ mod tests {
             check_manifest(&manifest).unwrap_err().check(),
             "manifest",
             "a url is not a source entry"
+        );
+    }
+
+    #[test]
+    fn export_carries_declared_http_fetch_sources_into_the_signed_manifest() {
+        // Oracle (#18746 authoring plumbing): what an author states
+        // in the spec is what the signed manifest carries — for an
+        // original and for a fork — and the bundle record verifies
+        // with the declaration intact. A spec stating no sources
+        // exports with no declaration, exactly as before.
+        let sources = [
+            crate::world_caps::HttpFetchSource {
+                entry: "api.example.com:8443".to_owned(),
+                capture_lifetime_ms: Some(30_000),
+            },
+            crate::world_caps::HttpFetchSource {
+                entry: "example.com".to_owned(),
+                capture_lifetime_ms: None,
+            },
+        ];
+        let stated = ProgramSpec {
+            http_fetch_sources: &sources,
+            ..spec("chess", 3)
+        };
+        let bundle = export(PAYLOAD.to_vec(), stated, &alice()).unwrap();
+        assert_eq!(bundle.manifest().http_fetch_sources, sources);
+        let decoded = ProgramBundle::decode(&bundle.to_bytes()).unwrap();
+        assert_eq!(decoded.manifest().http_fetch_sources, sources);
+        let verified = bundle.record().verify().unwrap();
+        assert_eq!(verified.http_fetch_sources, sources);
+
+        let forked = fork(&bundle, PAYLOAD.to_vec(), stated, &bob()).unwrap();
+        assert_eq!(forked.manifest().http_fetch_sources, sources);
+
+        let undeclared = original();
+        assert!(undeclared.manifest().http_fetch_sources.is_empty());
+    }
+
+    #[test]
+    fn export_refuses_an_invalid_declared_http_fetch_source() {
+        // Oracle (#18746 authoring plumbing): a spec entry that is
+        // not a host in the allowlist's exact-match form fails the
+        // same manifest check a hand-written manifest fails, and
+        // nothing is signed.
+        let sources = [crate::world_caps::HttpFetchSource {
+            entry: "https://example.com/".to_owned(),
+            capture_lifetime_ms: None,
+        }];
+        let stated = ProgramSpec {
+            http_fetch_sources: &sources,
+            ..spec("chess", 3)
+        };
+        assert_eq!(
+            export(PAYLOAD.to_vec(), stated, &alice())
+                .unwrap_err()
+                .check(),
+            "manifest"
         );
     }
 
@@ -1119,6 +1185,7 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
             },
             &bob(),
         )
