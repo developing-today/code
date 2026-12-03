@@ -117,11 +117,16 @@ async function verb(store: QueueStore, env: QueueEnv, name: string, req: JsonObj
 const NATIVE_TASK_COLS = (
   "id, queue, manual_only, title, body, payload, metadata, dedupe_key, priority, status, " +
   "not_before, worker_id, claimed_at, lease_until, lane_id, platform, attempts, max_attempts, " +
-  "claim_provider, claim_model, claim_variant, claim_session_id, " +
+  "claim_provider, claim_model, claim_variant, claim_session_id, resume_session_id, " +
   "progress, result, last_error, park_kind, wait_kind, ready_condition, " +
   "required_budget_minutes, " +
   "last_checked_at, check_outcome, created_at, updated_at, completed_at, " +
-  "blocked_deps, dep_next_recheck_at, dep_blocked_until, dep_recheck_seconds"
+  "blocked_deps, dep_next_recheck_at, dep_blocked_until, dep_recheck_seconds, " +
+  // #18274: resume_session_id rides the CREATE TABLE above (its native
+  // position); the resolution family is ALTER-appended at open
+  // (TASK_EXTENSION_TEXT_COLS), so those seven trail the base columns.
+  "resolution, resolution_category, resolution_substatus, " +
+  "resolution_reason, resolution_ref, resolved_by, resolved_at"
 ).split(", ");
 
 const NATIVE_LEDGER_COLS = (
@@ -196,6 +201,7 @@ test("schema: an existing queue database gains manual_only with an automatic def
       claim_model: null,
       claim_variant: null,
       claim_session_id: null,
+      resume_session_id: null,
       progress: {},
       result: {},
       last_error: null,
@@ -212,6 +218,13 @@ test("schema: an existing queue database gains manual_only with an automatic def
       dep_next_recheck_at: null,
       dep_blocked_until: null,
       dep_recheck_seconds: null,
+      resolution: null,
+      resolution_category: null,
+      resolution_substatus: null,
+      resolution_reason: null,
+      resolution_ref: null,
+      resolved_by: null,
+      resolved_at: null,
     });
     assert.equal(row.manual_only, false);
     const column = (db.prepare("PRAGMA table_info(tasks)").all() as { name: string; dflt_value: string }[]).find(
@@ -249,6 +262,7 @@ test("store: a full task row round-trips every column through the shared schema"
       claim_model: "m",
       claim_variant: "v",
       claim_session_id: "s",
+      resume_session_id: null,
       progress: { stage: "x" },
       result: { ok: true },
       last_error: "e",
@@ -265,6 +279,13 @@ test("store: a full task row round-trips every column through the shared schema"
       dep_next_recheck_at: "2026-01-01T00:05:00Z",
       dep_blocked_until: "2026-01-02T00:00:00Z",
       dep_recheck_seconds: 300,
+      resolution: null,
+      resolution_category: null,
+      resolution_substatus: null,
+      resolution_reason: null,
+      resolution_ref: null,
+      resolved_by: null,
+      resolved_at: null,
     });
     assert.deepEqual(await t.store.getTask(row.id), row);
     assert.deepEqual(
@@ -341,6 +362,7 @@ test("store: a losing conditional update reports false and leaves the row", asyn
       claim_model: null,
       claim_variant: null,
       claim_session_id: null,
+      resume_session_id: null,
       progress: {},
       result: {},
       last_error: null,
@@ -357,6 +379,13 @@ test("store: a losing conditional update reports false and leaves the row", asyn
       dep_next_recheck_at: null,
       dep_blocked_until: null,
       dep_recheck_seconds: null,
+      resolution: null,
+      resolution_category: null,
+      resolution_substatus: null,
+      resolution_reason: null,
+      resolution_ref: null,
+      resolved_by: null,
+      resolved_at: null,
     } as Omit<TaskRow, "id">);
     assert.equal(await t.store.conditionalUpdateTask(row.id, { status: "claimed" }, { worker_id: "x" }), false);
     assert.equal((await t.store.getTask(row.id))?.worker_id, null);

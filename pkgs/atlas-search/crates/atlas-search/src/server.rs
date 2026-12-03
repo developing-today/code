@@ -670,6 +670,7 @@ where
             };
         }
         let fts_query = BranchQuery {
+            query_text: None,
             match_expr: query.match_expr.clone(),
             query_vector: None,
             pool: query.pool,
@@ -678,6 +679,7 @@ where
             vector_backend: query.vector_backend,
         };
         let vector_query = BranchQuery {
+            query_text: None,
             match_expr: None,
             query_vector: query.query_vector.clone(),
             pool: query.pool,

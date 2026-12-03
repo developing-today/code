@@ -366,6 +366,28 @@ impl Selection {
     pub fn head(&self) -> Option<&SelectorCandidate> {
         self.eligible.first()
     }
+
+    /// The CLI-04 preview of this selection (#9440): the head the
+    /// read-only pick would report, plus every exclusion with its
+    /// reason, so `work next` without `--claim` can explain the pick
+    /// it did not take. A preview is advice only — it claims nothing,
+    /// and nothing may claim the previewed item by id (SEL-02 §3.2).
+    pub fn preview(&self) -> SelectionPreview {
+        SelectionPreview {
+            head: self.head().map(|candidate| candidate.key.work.clone()),
+            excluded: self.excluded.clone(),
+        }
+    }
+}
+
+/// A read-only explanation of a [`Selection`], in the shape the
+/// CLI-04 composition service reports for `work next` previews.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SelectionPreview {
+    /// The candidate the claiming pick would choose now, if any.
+    pub head: Option<WorkRef>,
+    /// Every excluded candidate and its reason, in input order.
+    pub excluded: Vec<Exclusion>,
 }
 
 /// The hard-gate check: `Some(reason)` when a gate excludes the
@@ -2396,5 +2418,54 @@ mod sel07_tests {
             ),
             Err(ShadowError::UnknownVersion { .. })
         ));
+    }
+}
+
+#[cfg(test)]
+mod cli04_tests {
+    use super::*;
+
+    fn cand(id: &str, manual_only: bool) -> SelectorCandidate {
+        let mut gates = GateState::ready();
+        gates.manual_only = manual_only;
+        SelectorCandidate {
+            key: CandidateKey {
+                work: WorkRef::new("fleet-local", id).unwrap(),
+                urgency: None,
+                peer_rank: None,
+                created_at: 100,
+            },
+            repo: "code".to_string(),
+            requirements: TaskRequirements::default(),
+            gates,
+        }
+    }
+
+    /// Oracle (CLI-04, #9440): the preview names the same head the
+    /// claiming pick would take and carries every exclusion with its
+    /// reason; building it mutates nothing in the selection.
+    #[test]
+    fn selection_preview_reports_head_and_exclusion_reasons() {
+        let caller = CallerContext {
+            lane_id: "lane-a".to_string(),
+            capabilities: BTreeSet::new(),
+            platform: Some("linux".to_string()),
+        };
+        let selection = select(
+            vec![cand("1", true), cand("2", false)],
+            &caller,
+            &CallerFilter::default(),
+        )
+        .unwrap();
+        let preview = selection.preview();
+        assert_eq!(
+            preview.head,
+            Some(WorkRef::new("fleet-local", "2").unwrap())
+        );
+        assert_eq!(preview.excluded.len(), 1);
+        assert_eq!(preview.excluded[0].reason, ExclusionReason::ManualOnly);
+        // The preview is a read of the selection, not a second judge:
+        // the head is unchanged after previewing.
+        assert_eq!(selection.head().map(|c| &c.key.work), preview.head.as_ref());
     }
 }
