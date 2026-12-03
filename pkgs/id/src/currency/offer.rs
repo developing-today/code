@@ -96,12 +96,11 @@ impl Takers {
 
     fn validate(&self) -> Result<(), OfferError> {
         match self {
-            Self::Public => Ok(()),
             Self::Only(keys) if keys.is_empty() => Err(OfferError::NoTakers),
             Self::Only(keys) if keys.windows(2).any(|pair| pair[0] >= pair[1]) => {
                 Err(OfferError::TakersNotAscending)
             }
-            Self::Only(_) => Ok(()),
+            Self::Public | Self::Only(_) => Ok(()),
         }
     }
 }
@@ -495,7 +494,7 @@ mod tests {
 
         let huge = TokenOffer {
             rate: Rate::reduced(u128::MAX, 1).unwrap(),
-            ..offer.clone()
+            ..offer
         };
         assert!(matches!(huge.output(2), Err(TokenError::AmountOverflow)));
     }
@@ -512,18 +511,18 @@ mod tests {
         let with_spread = TokenConvertReceipt {
             to_amount: 80,
             spread_amount: 1,
-            ..receipt.clone()
+            ..receipt
         };
         assert!(with_spread.matches_offer(&offer()));
         let short = TokenConvertReceipt {
             to_amount: 80,
-            ..receipt.clone()
+            ..receipt
         };
         assert!(!short.matches_offer(&offer()));
 
         let same_legs = TokenConvertReceipt {
             leg_b: receipt.leg_a,
-            ..receipt.clone()
+            ..receipt
         };
         assert!(matches!(
             same_legs.body(),
