@@ -6,6 +6,8 @@
 //! first-receipt time by event ID (decision #7612 comment 7260915351), so
 //! this layer does not substitute signed content time or the current clock.
 
+use std::collections::BTreeMap;
+
 use id_core::graph::navigation::{Edge, EdgeKind, GraphError, NavGraph, Node, NodeId, NodeKind};
 use id_core::waiting::AuthorKey;
 use p2panda_core::Hash;
