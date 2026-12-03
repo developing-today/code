@@ -2480,9 +2480,10 @@ impl loadgen::Target<SustainedSession> for SustainedTarget {
             // is recorded in the profile line.
             let mut tokens = Vec::new();
             for sender in 0..senders {
+                let sender_name = format!("bench-hws-{sender}");
                 let (_participant, token) = core
                     .issue_capability(
-                        format!("bench-hws-{sender}"),
+                        &sender_name,
                         WorldScopes::JOIN.union(WorldScopes::CHAT),
                         CapabilityBounds {
                             expires_at: None,
