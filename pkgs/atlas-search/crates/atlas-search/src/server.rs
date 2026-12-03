@@ -672,6 +672,8 @@ where
         let fts_query = BranchQuery {
             match_expr: query.match_expr.clone(),
             query_vector: None,
+            query_text: None,
+            trunc: query.trunc,
             pool: query.pool,
             shard_top_k: query.shard_top_k,
             global_top_k: query.global_top_k,
@@ -680,6 +682,8 @@ where
         let vector_query = BranchQuery {
             match_expr: None,
             query_vector: query.query_vector.clone(),
+            query_text: query.query_text.clone(),
+            trunc: query.trunc,
             pool: query.pool,
             shard_top_k: query.shard_top_k,
             global_top_k: query.global_top_k,

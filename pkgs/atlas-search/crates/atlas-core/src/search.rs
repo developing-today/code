@@ -310,6 +310,8 @@ fn run_search_impl(
         &BranchQuery {
             match_expr,
             query_vector: qvec,
+            query_text: Some(opts.query.clone()),
+            trunc: opts.trunc,
             pool: opts.pool,
             shard_top_k: opts.parameters.shard_top_k,
             global_top_k: opts.parameters.global_top_k,
@@ -1265,6 +1267,7 @@ mod trace_tests {
                 }],
                 candidate_models: Default::default(),
                 candidate_corpora: Default::default(),
+                vector_branch_models: Vec::new(),
             })
         }
         fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -1584,6 +1587,7 @@ mod jaccard_tests {
                 vector: vec![],
                 candidate_models: Default::default(),
                 candidate_corpora: Default::default(),
+                vector_branch_models: Vec::new(),
             })
         }
         fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {

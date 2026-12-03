@@ -974,6 +974,8 @@ mod tests {
         let q = |shard_top_k, global_top_k| BranchQuery {
             match_expr: Some("\"backup\"".to_string()),
             query_vector: Some(vec![0.5, 0.25]),
+            query_text: None,
+            trunc: 0,
             pool: 100,
             shard_top_k,
             global_top_k,

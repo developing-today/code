@@ -923,6 +923,8 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
             &BranchQuery {
                 match_expr: Some("nix".into()),
                 query_vector: Some(q.clone()),
+                query_text: None,
+                trunc: 0,
                 pool: 10,
                 shard_top_k: 10,
                 global_top_k: 10,
@@ -952,6 +954,8 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
             &BranchQuery {
                 match_expr: None,
                 query_vector: Some(q.clone()),
+                query_text: None,
+                trunc: 0,
                 pool: 10,
                 shard_top_k: 10,
                 global_top_k: 10,
@@ -969,6 +973,8 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
             &BranchQuery {
                 match_expr: None,
                 query_vector: Some(q),
+                query_text: None,
+                trunc: 0,
                 pool: 10,
                 shard_top_k: 10,
                 global_top_k: 10,
@@ -986,6 +992,8 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
             &BranchQuery {
                 match_expr: Some("x".into()),
                 query_vector: None,
+                query_text: None,
+                trunc: 0,
                 pool: 5,
                 shard_top_k: 10,
                 global_top_k: 10,
@@ -1047,6 +1055,8 @@ fn sharded_backend_routes_filtered_queries_to_the_monolith() {
             &BranchQuery {
                 match_expr: Some("nix".into()),
                 query_vector: Some(q.clone()),
+                query_text: None,
+                trunc: 0,
                 pool: 10,
                 shard_top_k: 10,
                 global_top_k: 10,
@@ -1082,6 +1092,8 @@ fn sharded_backend_routes_filtered_queries_to_the_monolith() {
             &BranchQuery {
                 match_expr: None,
                 query_vector: Some(q),
+                query_text: None,
+                trunc: 0,
                 pool: 10,
                 shard_top_k: 10,
                 global_top_k: 10,

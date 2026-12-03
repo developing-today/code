@@ -39,6 +39,7 @@ impl SearchBackend for FakeBackend {
             vector: Vec::new(),
             candidate_models: Default::default(),
             candidate_corpora: Default::default(),
+            vector_branch_models: Vec::new(),
         })
     }
     fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {

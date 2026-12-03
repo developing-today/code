@@ -124,6 +124,12 @@ pub struct BranchPools {
     /// Empty for monolith-served pools (no shard provenance) and
     /// for candidates from unattributed shards.
     pub candidate_corpora: std::collections::HashMap<i64, String>,
+    /// The embedding models the vector branch ran, one per model
+    /// present in the scanned shard set (#18634), in branch order.
+    /// More than one entry means the mixed-embedder path served the
+    /// pool (branches fused by rank). Empty for monolith-served
+    /// pools and for single-model fan-out exactly as before.
+    pub vector_branch_models: Vec<String>,
 }
 
 /// The branch inputs, mirroring `run_search`'s per-mode state.
@@ -132,6 +138,13 @@ pub struct BranchQuery {
     pub match_expr: Option<String>,
     /// Normalized (and possibly truncated) query vector.
     pub query_vector: Option<Vec<f32>>,
+    /// The raw query text and truncation the query vector was
+    /// produced with, when the caller can supply them. The shard
+    /// fan-out's mixed-embedder path (#18634) needs the text to
+    /// embed the query once per additional model present in the
+    /// shard set; backends that never fan out ignore both fields.
+    pub query_text: Option<String>,
+    pub trunc: usize,
     pub pool: usize,
     /// Independent query-time limits for sharded vector fan-out.
     pub shard_top_k: usize,
@@ -226,6 +239,8 @@ mod tests {
         let q = |pool, shard_top_k, global_top_k| BranchQuery {
             match_expr: None,
             query_vector: None,
+            query_text: None,
+            trunc: 0,
             pool,
             shard_top_k,
             global_top_k,

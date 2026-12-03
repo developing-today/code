@@ -25,6 +25,54 @@ pub trait QueryEmbedder {
     fn embed_query(&self, text: &str, trunc: usize) -> Result<Vec<f32>>;
 }
 
+impl<T: QueryEmbedder + ?Sized> QueryEmbedder for std::sync::Arc<T> {
+    fn embed_query(&self, text: &str, trunc: usize) -> Result<Vec<f32>> {
+        (**self).embed_query(text, trunc)
+    }
+}
+
+impl<T: QueryEmbedder + ?Sized> QueryEmbedder for Box<T> {
+    fn embed_query(&self, text: &str, trunc: usize) -> Result<Vec<f32>> {
+        (**self).embed_query(text, trunc)
+    }
+}
+
+/// A query embedder addressed by embedding-model identity — the
+/// mixed-embedder query path (design #9092 §6, slice A8 / #18634):
+/// a corpus whose shards record more than one `embedding_model`
+/// needs the query embedded once per model present, in that model's
+/// own space. Implementations serve the models they have resident
+/// and fail loudly for any other model: a branch silently embedded
+/// by the wrong model would return plausible-looking garbage,
+/// because vectors from different spaces are not comparable.
+pub trait ModelQueryEmbedder: Send + Sync {
+    fn embed_query_for_model(&self, model: &str, text: &str, trunc: usize) -> Result<Vec<f32>>;
+}
+
+/// A [`ModelQueryEmbedder`] that serves exactly one model identity
+/// through a plain [`QueryEmbedder`] — the production shape today
+/// (one resident model), and the registration unit for adopting a
+/// second embedder by addition (#9092 §6.3): registering another
+/// model's embedder beside this one is all a mixed corpus needs.
+pub struct SingleModelEmbedder<E: QueryEmbedder> {
+    pub model: String,
+    pub embedder: E,
+}
+
+impl<E: QueryEmbedder + Send + Sync> ModelQueryEmbedder for SingleModelEmbedder<E> {
+    fn embed_query_for_model(&self, model: &str, text: &str, trunc: usize) -> Result<Vec<f32>> {
+        if model != self.model {
+            return Err(Error::fatal(format!(
+                "no query embedder registered for embedding model `{model}`; \
+                 this consumer serves only `{}` — a mixed-model corpus needs \
+                 one registered embedder per model present (#18634)",
+                self.model
+            )));
+        }
+        self.embedder.embed_query(text, trunc)
+    }
+}
+
 /// The shared tail of the Python's `embed_query`: slice to `trunc`
 /// dims if asked, then renormalize; a zero vector is fatal there and
 /// here. The norm is NumPy's (pairwise f32 sum of squares), via

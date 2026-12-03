@@ -47,7 +47,10 @@ pub use content::{
     parse_content_store_name,
 };
 pub use local::{DirLister, LocalShardTransport};
-pub use scan::{FanoutQuery, FanoutResult, ShardHit, ShardedBackend, fanout_scan, merge_top_k};
+pub use scan::{
+    FanoutQuery, FanoutResult, ModelBranch, MultiFanoutQuery, ShardHit, ShardedBackend, fanout_scan,
+    fanout_scan_multi, merge_top_k,
+};
 
 /// Name prefix shared by every core-tier database (scan shards and
 /// content stores).
@@ -613,6 +616,15 @@ pub struct DiscoveryOptions {
     /// with; shards recording a different (or no) identity are
     /// refused at probe (#7646). Defaults to the mandated model.
     pub embedding_model: String,
+    /// Mixed-embedder discovery (design #9092 §6, slice A8 /
+    /// #18634): when true, a shard recording any *present*
+    /// `embedding_model` is admitted, so one set can span embedding
+    /// spaces and the query path can run one branch per model
+    /// (`fanout_scan_multi`). A missing key is still refused —
+    /// provenance unknown is not provenance shared. When false
+    /// (the default), discovery is exactly the #7646 single-model
+    /// gate.
+    pub allow_mixed_models: bool,
     pub vec_table: String,
     /// Integrity failures (unreadable manifest, manifest disagreeing
     /// with the shard name, wrong metric) normally abort discovery
@@ -626,6 +638,7 @@ impl DiscoveryOptions {
         DiscoveryOptions {
             ceiling,
             embedding_model: EMBEDDING_MODEL_ID.to_string(),
+            allow_mixed_models: false,
             vec_table: crate::types::DEFAULT_VEC_TABLE.to_string(),
             lenient: false,
         }
@@ -643,6 +656,7 @@ fn probe(
     connector: &dyn ShardConnector,
     c: &Candidate,
     expected_embedding_model: &str,
+    allow_mixed_models: bool,
 ) -> Result<(ShardInfo, Arc<dyn ShardTransport>)> {
     let t = connector.connect(&c.endpoint, c.tier)?;
     let m = Manifest::read(t.as_ref())
@@ -672,6 +686,10 @@ fn probe(
     // the same model + pipeline as this consumer's query vectors.
     // A missing key is a refusal too — provenance unknown is not
     // provenance shared. Errors name the shard and both identities.
+    // Mixed-embedder discovery (#18634) relaxes only the equality:
+    // any recorded model is admitted, and the query path keeps the
+    // spaces separate (one branch per model, fused by rank) — the
+    // never-merge-raw-scores rule itself is unchanged.
     match &m.embedding_model {
         None => {
             return Err(Error::fatal(format!(
@@ -679,7 +697,7 @@ fn probe(
                 c.endpoint.name
             )));
         }
-        Some(got) if got != expected_embedding_model => {
+        Some(got) if got != expected_embedding_model && !allow_mixed_models => {
             return Err(Error::fatal(format!(
                 "shard {}: embedding_model `{got}` does not match this consumer's `{expected_embedding_model}`; vectors from different embedding models are not comparable",
                 c.endpoint.name
@@ -779,7 +797,11 @@ pub fn discover(
     let probed: Vec<Result<(ShardInfo, Arc<dyn ShardTransport>)>> = std::thread::scope(|scope| {
         let handles: Vec<_> = candidates
             .iter()
-            .map(|c| scope.spawn(move || probe(connector, c, &opts.embedding_model)))
+            .map(|c| {
+                scope.spawn(move || {
+                    probe(connector, c, &opts.embedding_model, opts.allow_mixed_models)
+                })
+            })
             .collect();
         handles
             .into_iter()
@@ -830,8 +852,28 @@ pub const DEFAULT_TURSO_ORG: &str = "dezren39";
 /// (personal) never lists, connects to, or needs a credential for the
 /// secret tier.
 pub fn open_from_spec(spec: &str, ceiling: TierCeiling, vec_table: &str) -> Result<Arc<ShardSet>> {
+    open_from_spec_with(spec, ceiling, vec_table, false)
+}
+
+/// [`open_from_spec`] with mixed-embedder discovery (#18634): the
+/// set may span embedding models, one query branch per model.
+pub fn open_from_spec_mixed(
+    spec: &str,
+    ceiling: TierCeiling,
+    vec_table: &str,
+) -> Result<Arc<ShardSet>> {
+    open_from_spec_with(spec, ceiling, vec_table, true)
+}
+
+fn open_from_spec_with(
+    spec: &str,
+    ceiling: TierCeiling,
+    vec_table: &str,
+    allow_mixed_models: bool,
+) -> Result<Arc<ShardSet>> {
     let mut opts = DiscoveryOptions::new(ceiling);
     opts.vec_table = vec_table.to_string();
+    opts.allow_mixed_models = allow_mixed_models;
     let set = if let Some(dir) = spec.strip_prefix("dir:") {
         discover(
             &DirLister { dir: dir.into() },

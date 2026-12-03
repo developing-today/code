@@ -679,6 +679,18 @@ pub fn build_trace_record(
         "vector_backend".into(),
         Json::String(opts.vector_backend.as_str().to_string()),
     );
+    // The per-model vector branches the fan-out ran (#18634): one
+    // entry per embedding model present in the scanned set, in
+    // branch order. More than one entry means the mixed-embedder
+    // path fused the branches by rank; the per-candidate models are
+    // in each result's `embedding_model` and the distinct set in
+    // the record's `embedding_models`.
+    if !pools.vector_branch_models.is_empty() {
+        parameters.insert(
+            "vector_branch_models".into(),
+            json!(pools.vector_branch_models),
+        );
+    }
     parameters.insert(
         "weights".into(),
         json!({
@@ -822,6 +834,7 @@ mod tests {
             ],
             candidate_models,
             candidate_corpora: Default::default(),
+            vector_branch_models: Vec::new(),
         };
         let ranked = vec![
             crate::fusion::FusedEntry {
@@ -970,6 +983,7 @@ mod tests {
             vector: Vec::new(),
             candidate_models: Default::default(),
             candidate_corpora: Default::default(),
+            vector_branch_models: Vec::new(),
         };
         let v = Provenance::gather(&opts, &pools).versions_short_form();
         assert_eq!(rec["schema"], json!(TRACE_SCHEMA));
