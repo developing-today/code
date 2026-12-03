@@ -395,7 +395,7 @@ impl GuestBurnBudget {
             state.account_mut(account).waits += 1;
             let thread = std::thread::current();
             let ticket = Self::enqueue(&mut state, key, account, thread.clone());
-            let mut state = self.wait_for_grant(state, account, ticket, &thread);
+            state = self.wait_for_grant(state, account, ticket, &thread);
             Self::admit(&mut state, key, account);
             self.notify_next(&state, Instant::now());
         }
