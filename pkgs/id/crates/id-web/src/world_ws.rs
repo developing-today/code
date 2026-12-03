@@ -1872,7 +1872,7 @@ mod tests {
         let refused = next_frame(&mut stale).await.unwrap();
         assert_eq!(refused["type"], "error", "{refused}");
         assert_eq!(refused["message"], "join denied", "{refused}");
-        stale.close().await;
+        stale.close(None).await;
 
         let mut client = connect(
             address,
