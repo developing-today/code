@@ -306,6 +306,7 @@ mod tests {
             issued_at: 0,
             expires_at: 1,
             seq: 0,
+        facts_hash: None,
         };
         (key, fields)
     }
