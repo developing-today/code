@@ -14,7 +14,7 @@ adds its section (or extends it) without rewording settled sections.
 | 1. Turso queue / PM-stack                                                                    | item 1: fleet-queue data, PM-stack aggregator state / boards / reconcile | S1 (this slice, task 22929) | LANDED here                  |
 | 2. GitHub — all orgs/repos                                                                   | item 2                                                                   | S2                          | LANDED here                  |
 | 3. Muse conversations + data                                                                 | item 3                                                                   | S3 (this slice, task 22931) | LANDED here                  |
-| 4. OpenCode sessions + data (incl. thinking-traces decision)                                 | item 4                                                                   | S4                          | PLACEHOLDER — not this slice |
+| 4. OpenCode sessions + data (incl. thinking-traces decision)                                 | item 4                                                                   | S4 (lane 7)                 | LANDED here                  |
 | 5. ID objects                                                                                | item 5                                                                   | S5                          | PLACEHOLDER — not this slice |
 | 6. Inventory-pass extras (notes/zettel, Reports Space, ask-ledger, quota/burn, laptop state) | item 6                                                                   | S6                          | PLACEHOLDER — not this slice |
 | 7. Continuous-update design + connector filings index                                        | acceptance items 2–3                                                     | S7                          | PLACEHOLDER — not this slice |
@@ -369,10 +369,159 @@ outside this section.
 
 ### Group 4 — OpenCode sessions + data (S4)
 
-Owner: S4. Scope per #9097 item 4: OpenCode session store (laptop server
-127.0.0.1:13420) + OpenChamber session data, via session-close hook or store
-sweep. Must include #9097's explicit **thinking-traces investigation +
-recommendation** (volume, value, classification per workstream D) — undecided.
+Verified 2026-12-03 against `origin/main` in developing-today/code and
+by read-only queries on the laptop's stores (S4 slice, lane 7). Every
+query opened the database with `mode=ro` and `PRAGMA query_only`; no
+store was copied. Times are the laptop's UTC clock at
+2026-12-03T03:07Z. No slice edits outside this section.
+
+#### 4a. OpenCode session store
+
+- **Store:** `~/.local/share/opencode/opencode.db` (SQLite, WAL mode,
+  written live by the OpenCode server). On-disk size **49.4 GB**
+  (`opencode.db`, 49,444,225,024 bytes) plus a 17.6 MB WAL. Two table
+  generations sit in the one file, as the adapter header says:
+  `session_v2` + `session_message` (authoritative) and the legacy
+  `session` / `message` / `part` tables. A second `session_part` table
+  also exists.
+- **Fresh volume (measured 2026-12-03T03:07Z):**
+  - `session_v2`: **43,694** sessions (exact `count(*)`), created
+    2026-01-18 to 2026-12-02. 41,418 of them were created in
+    November 2026.
+  - `session_message`: about **1.22 million** rows. This is
+    `max(rowid)`, an upper bound, because a full `count(*)` over the
+    49 GB file was not run on a live laptop.
+  - Legacy `session`: 515 sessions, of which **7** have no `session_v2`
+    row (the adapter's legacy fallback covers them). Legacy `message`
+    and `part` are about 55k and 192k rows (`max(rowid)`).
+  - Rate, last 7 days: 179,731 `session_message` rows, 491 MB of raw
+    message JSON. Of the assistant content parts in that window,
+    visible `text` is 1.2 MB, readable reasoning text 2.2 MB, and tool
+    parts 210 MB.
+  - Session token totals (`session_v2`): 227 million output tokens and
+    251 million reasoning tokens. 33,976 of the 43,694 sessions report
+    reasoning tokens.
+- **Legacy JSON layout:** `~/.local/share/opencode/storage/` (3.1 GB).
+  `message/` and `session/` hold a handful of entries, `part/` is 51 MB,
+  and `session_diff/` is 3.0 GB of per-session file diffs (newest
+  2026-09-01). `storage/session.db` is an empty file. The adapter reads
+  this layout only when `opencode.db` is absent, so it is not read on
+  this laptop. The diffs are code-change data, not conversation, and
+  stay out of this source (repo history already covers code).
+- **Other file:** `opencode-local.db` (14 MB) holds 3 `session_v2`
+  rows, the newest from 2026-11-05. It is negligible and needs no
+  connector; a recount should still list it.
+- **Connector: BUILT, manual.**
+  `pkgs/atlas-search/crates/atlas-core/src/opencode.rs` (#14162)
+  ports `adapt_opencode` from `atlas-ingest.py`: it opens the file
+  read-only, prefers the v2 tables, falls back to legacy for
+  textless ids, keeps `user` / `assistant` roles, and stages **only
+  `type=text` parts** through `session_stage`. Reasoning, tool and
+  step parts are skipped. It runs by hand; nothing schedules it.
+- **Current mechanism:** manual runs (the Atlas-wide state #9097
+  records). The founding corpus count (18,325 sessions, 2026-10-31)
+  predates the November growth above, so the store now holds more than
+  twice that anchor in OpenCode sessions alone.
+- **Decided mechanism (S4 decides here): scheduled sweep, not a
+  hook.** A session-close hook cannot be built on the event stream:
+  the 2.x event vocabulary has no native `session.idle`; busy and idle
+  are synthesized from `execution.*` events (OpenCode event-system
+  research, `doc/2026-11-24T02-09-40Z_research_opencode-research/`).
+  The store itself, though, persists a terminal marker:
+  `session_v2.time_idle` and `idle_outcome` (`succeeded` 32,374,
+  `failed` 10,066, `interrupted` 291, null 963). The sweep therefore:
+  1. Reads new rows through the indexed
+     `session_message.time_created` with a stored cursor, and collects
+     their session ids.
+  2. Stages a session once it is finalized for the #6019 session-logs
+     class: `time_idle` is set and no message is newer than it. Busy
+     sessions are held (`Hold(None)` in `sweep.rs`), as the design
+     says.
+  3. Restages on content comparison, so a session that wakes again is
+     replay-safe.
+
+  **`session_v2.time_updated` must not be the delta key.** In the last
+  7 days it moved on 39,928 sessions, and 39,081 of those are archived,
+  which shows bulk archive passes touching rows with no new
+  conversation. The message-level cursor avoids re-staging them.
+  Delta key: session id plus its highest `seq`. Internal tier by
+  default; secret-tier sessions stay `secret-tier-held` until the
+  #6059 local embedder route exists.
+
+- **Owner issue:** #9097 (this inventory). The adapter's issue is
+  #14162. **No sweep-connector issue exists yet** for running the
+  adapter on a cursor; filing it is S7's job, and it must cite this
+  section.
+
+#### 4b. OpenChamber data
+
+- **Store:** OpenChamber is a UI over the same OpenCode store (adapter
+  header), so its sessions are §4a's sessions. Its own directory,
+  `~/.config/openchamber/` (3.3 GB), holds one large file:
+  `message-search.sqlite` (2.7 GB). That file is OpenChamber's
+  **derived search index** over OpenCode messages: 37,275 sessions,
+  about 720k message rows (`max(rowid)`), with per-session sync
+  cursors, an FTS table, and a `meta.reasoning = 1` flag. In the last
+  7 days it holds 31,229 assistant, 45,500 reasoning and 4,522 user
+  rows.
+- **Decision:** **not a source.** Ingesting the derived index would
+  double-count §4a and import OpenChamber's own text splitting. The
+  rest of the directory is app state and settings (preferences,
+  queues, credentials files, `chats/` empty, `goals/` 36 KB): no
+  corpus value. Any of it that later proves worth keeping is S6's
+  disposition. Credential files are never a source.
+- **Owner issue:** #9097.
+
+#### 4c. Thinking traces: investigation and recommendation
+
+#9097 asks for an explicit decision on ingesting thinking traces, with
+volume, value and classification. Measured on the 7-day window above
+(18,085 assistant reasoning parts):
+
+- **What a reasoning part holds.** Each is `{type, text, time, state}`.
+  By bytes, 96.5% of it is `state.reasoningEncryptedContent` (50.0 MB):
+  provider-encrypted reasoning that cannot be read or searched.
+  The rest is `state.itemId` (0.9 MB), `time`, small
+  `reasoningDetails` / `reasoningField` / `signature` values, and the
+  readable `text` (2.2 MB).
+- **Readable volume.** The readable reasoning text is about 1.85 times
+  the visible assistant text in the same window (2.2 MB against
+  1.2 MB). 5,043 parts (28%) have empty text: they are encrypted-only.
+  By provider label, the readable text is concentrated in a few
+  routes: `nvidia` 1.69 MB, `_openai.main` 0.33 MB, smaller amounts
+  elsewhere; the `_muse` and `_claude` routes carry none.
+- **Value.** Readable reasoning carries the "why" behind a decision
+  (rejected options, what a tool result meant), which the visible
+  answer often drops. That fits the session-logs question (_what was
+  decided/done, and what evidence supports it?_). It also repeats tool
+  output and drafts that the final answer superseded, so it is noisier
+  per byte.
+- **Classification.** Reasoning restates tool output more freely than
+  the final answer does, including file contents and environment
+  values a tool printed. It is the likeliest place in a session for a
+  secret to surface. It must pass the boundary and secret scan before
+  staging, take the session's tier or stricter, and never appear on a
+  public surface (workstream D disclosure contexts).
+
+**Recommendation:**
+
+1. Never ingest `reasoningEncryptedContent`, `signature`, `itemId` or
+   other opaque provider state. They have no search value and are
+   96% of the bytes.
+2. Ingest readable reasoning `text` as its **own chunk kind**
+   (`reasoning`), kept apart from the assistant's visible text, and
+   **excluded from default search results**. A caller opts in through a
+   corpus or kind filter (workstream A's filter surface). This keeps
+   default answers to what was actually said, while the reasoning
+   stays findable when someone asks why.
+3. Run the secret scan on every reasoning chunk. A hit holds the
+   chunk as `secret-tier-held`, never as an internal chunk.
+4. Sequence it after the §4a sweep runs for visible text. Adding the
+   kind loosens the session-logs inclusion test, which the #6019
+   design gates on human approval. So this is a recommendation for
+   that approval, not a change that ships on its own.
+
+---
 
 ### Group 5 — ID objects (S5)
 
