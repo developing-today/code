@@ -1363,6 +1363,73 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// #8546: the active-install query reports exactly the provenance the
+    /// install recorded — nothing before an install, `Artifact` for a raw
+    /// upload, the bundle record for a sideloaded bundle — and an adopted
+    /// (restored) module, whose install the service never observed,
+    /// honestly reports none.
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn active_install_query_reports_the_recorded_provenance() {
+        use crate::program_bundle::{ProgramSpec, export};
+        use iroh_blobs::store::mem::MemStore;
+
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let hash = module_hash(&wasm);
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let service = WorldService::new(world, Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into());
+
+        assert_eq!(service.active_module_provenance().await, None);
+        assert_eq!(service.active_bundle_provenance().await, None);
+
+        service
+            .install_wasm(Some("admin"), wasm.clone(), 1, &hash)
+            .await
+            .expect("raw install");
+        assert_eq!(
+            service.active_module_provenance().await,
+            Some(crate::world::ModuleProvenance::Artifact)
+        );
+        assert_eq!(service.active_bundle_provenance().await, None);
+
+        let author = SigningKey::from_bytes(&[43; 32]);
+        let bundle = export(
+            wasm.clone(),
+            ProgramSpec {
+                name: "counter",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+            },
+            &author,
+        )
+        .unwrap();
+        let trusted = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        )
+        .with_blob_store(MemStore::new().into())
+        .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
+        trusted
+            .install_bundle(Some("admin"), &bundle.to_bytes(), 5)
+            .await
+            .expect("bundle install");
+        assert_eq!(
+            trusted.active_module_provenance().await,
+            Some(crate::world::ModuleProvenance::Bundle(bundle.provenance()))
+        );
+        assert_eq!(
+            trusted.active_bundle_provenance().await,
+            Some(bundle.provenance())
+        );
+
+        service.adopt_module(wasm).await.unwrap();
+        assert_eq!(service.active_module_provenance().await, None);
+        assert_eq!(service.active_bundle_provenance().await, None);
+    }
+
     #[tokio::test]
     async fn schedule_and_world_state_frames_round_trip_and_hide_the_seed() {
         let svc = service(Some("admin"));
