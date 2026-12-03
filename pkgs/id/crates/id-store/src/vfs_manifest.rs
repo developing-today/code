@@ -232,6 +232,18 @@ impl Layout {
         )
     }
 
+    /// The prefix holding every snapshot record object of the scope.
+    #[must_use]
+    pub fn snapshots_prefix(&self) -> String {
+        format!("{RECORDS_DIR}/{}/snapshots/", self.scope)
+    }
+
+    /// The prefix holding every tombstone record object of the scope.
+    #[must_use]
+    pub fn tombstones_prefix(&self) -> String {
+        format!("{RECORDS_DIR}/{}/tombstones/", self.scope)
+    }
+
     /// The key of a tombstone record object.
     #[must_use]
     pub fn tombstone_key(&self, id: &TombstoneId) -> String {

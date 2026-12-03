@@ -5173,6 +5173,7 @@ dependencies = [
  "iroh-docs",
  "iroh-gossip",
  "iroh-mainline-address-lookup",
+ "iroh-mainline-endpoint-discovery",
  "iroh-mdns-address-lookup",
  "iroh-tickets",
  "libc",
@@ -5668,7 +5669,9 @@ dependencies = [
  "iroh-docs",
  "iroh-gossip",
  "iroh-mainline-address-lookup",
+ "iroh-mainline-endpoint-discovery",
  "iroh-tickets",
+ "n0-mainline 0.8.0",
  "p2panda-auth",
  "p2panda-core",
  "p2panda-store",
@@ -6195,6 +6198,31 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "iroh-mainline-endpoint-discovery"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82fbe8bd2ff4d98cee625eb996d5630f4f65a225a7752cdf99861ae6bcc81a78"
+dependencies = [
+ "async-stream",
+ "blake3",
+ "data-encoding",
+ "iroh-base",
+ "lru 0.19.0",
+ "n0-error",
+ "n0-future",
+ "n0-mainline 0.8.0",
+ "postcard",
+ "rand 0.10.4",
+ "serde",
+ "sha1_smol",
+ "simple-dns 0.12.0",
+ "tokio",
+ "tracing",
+ "udp-addr-index-proto",
+ "z32",
 ]
 
 [[package]]
@@ -11533,6 +11561,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "214ca0b2191785cbc06209b9ca1861e048e39b5ba33574b3cedd58363d5bb5f6"
 
 [[package]]
+name = "udp-addr-index-proto"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5ae95a516088d8b7b1c6782a0c888475a75eebb4e17208f19248e10b28dfe48"
+dependencies = [
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "unarray"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13017,6 +13055,12 @@ dependencies = [
  "syn 3.0.10",
  "synstructure 0.14.0",
 ]
+
+[[package]]
+name = "z32"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2164e798d9e3d84ee2c91139ace54638059a3b23e361f5c11781c2c6459bde0f"
 
 [[package]]
 name = "zeno"

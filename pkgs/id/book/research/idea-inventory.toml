@@ -5940,8 +5940,8 @@ area = "platform-and-language"
 kind = "idea"
 size = "M"
 tier = 3
-status = "inferred"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)"]
+status = "recorded"
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
 depends_on = "—"
 unblocks = "—"
 
@@ -6160,3 +6160,114 @@ status = "recorded"
 sources = ["pkgs/id/book/research/research-transports.md (Track E, 2026-12-02)"]
 depends_on = "IDEA-0458; Track C query-language findings"
 unblocks = "GraphQL-only agents and tools"
+
+[[idea]]
+id = "IDEA-0468"
+title = "Purity level as the set of input classes a re-run needs"
+statement = "An app's level is the set of input classes a fresh re-run must be handed (declared content-addressed inputs, journal, graph snapshot, external captures, phase records), ranked 0 to 5 for display; composition by integrate is the union."
+area = "platform-and-language"
+kind = "half-design"
+size = "S"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
+issues = [18744]
+depends_on = "IDEA-0451; composition_purity Embed/Integrate"
+unblocks = "declared levels; level-aware caching"
+
+[[idea]]
+id = "IDEA-0469"
+title = "Per-slot purity vector for embedding hosts"
+statement = "An embedding host reports its own level plus one level per embedded slot, never folding a slot's level into the host's contract."
+area = "platform-and-language"
+kind = "half-design"
+size = "S"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
+issues = [18744]
+depends_on = "IDEA-0468; composition_purity Embed"
+unblocks = "honest disclosure for layout and page hosts"
+
+[[idea]]
+id = "IDEA-0470"
+title = "Source attribute on capability purity classes"
+statement = "Each capability's purity class gains a source attribute (world-local, client device, external, other app) so an app's level follows from its used set; AmbientRead today mixes world-local reads and device observations."
+area = "platform-and-language"
+kind = "half-design"
+size = "S"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
+issues = [18744]
+depends_on = "world_caps purity classification"
+unblocks = "IDEA-0468 level derivation"
+
+[[idea]]
+id = "IDEA-0471"
+title = "Declared and checked app purity level"
+statement = "World and bundle manifests carry a declared level; install or compile refuses a declaration whose input classes do not include every class derived from the certified used-capability scan; the rank is for display only."
+area = "platform-and-language"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
+issues = [18744]
+depends_on = "IDEA-0468; IDEA-0470; used_caps scan"
+unblocks = "client pre-flight; operator policy by level; memo cache"
+
+[[idea]]
+id = "IDEA-0472"
+title = "Pinned Wasm determinism for replay"
+statement = "Enable NaN canonicalization and deterministic relaxed SIMD in the sandbox engine, change the module cache salt, and test that a recorded journal replays to the same snapshot bytes."
+area = "platform-and-language"
+kind = "proposal"
+size = "S"
+tier = 1
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
+issues = [18745]
+depends_on = "sandbox_engine; journal System entries"
+unblocks = "cross-machine replay; trusted snapshot reuse"
+
+[[idea]]
+id = "IDEA-0473"
+title = "App-declared http.fetch source set"
+statement = "A world declares its fetch sources with capture lifetimes; a fetch is admitted only when its host is both declared and on the operator allowlist, and the declared set is journaled."
+area = "platform-and-language"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
+issues = [18746]
+depends_on = "http.fetch allowlist (#1062)"
+unblocks = "fetching-level contract; replay from captures"
+
+[[idea]]
+id = "IDEA-0474"
+title = "Memo cache for pure function calls"
+statement = "Memoise certified-pure, zero-grant function calls keyed by artifact, interface, prior-state and input hashes (plus the engine configuration until Wasm determinism is pinned), reusing the compile cache's scopes, eviction and hit re-verification."
+area = "platform-and-language"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "open-issue"
+sources = ["pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
+issues = [18747]
+depends_on = "IDEA-0471; world_cache; world_function_host"
+unblocks = "cross-host reuse of pure computation"
+
+[[idea]]
+id = "IDEA-0475"
+title = "Phase record for gatherer pipelines"
+statement = "A capture record per phase naming the pure core's artifact and interface hashes and the content IDs of its inputs, fetch captures and outputs, so a multi-app pipeline replays phase by phase."
+area = "platform-and-language"
+kind = "idea"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
+depends_on = "IDEA-0468; Track F gatherer app kinds"
+unblocks = "replayable gatherer pipelines"
