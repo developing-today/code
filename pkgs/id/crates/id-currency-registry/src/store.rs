@@ -134,6 +134,14 @@ pub trait Store {
     /// Record an issuer/minter grant.
     fn insert_grant(&mut self, grant: IssuerGrant) -> Result<(), StoreError>;
 
+    /// Every grant recorded for `ledger_id`, in insertion order (the
+    /// `currency_issuer` rows for one currency). Empty for a ledger
+    /// with no currency. This is the read side of
+    /// [`Store::insert_grant`]: a caller that rebuilds state after a
+    /// restart reads the minter set back from here instead of keeping
+    /// its own copy (#10070 item 1).
+    fn grants_for_ledger(&self, ledger_id: u32) -> Vec<IssuerGrant>;
+
     /// Record a factory account index row.
     fn insert_account(&mut self, account: AccountRecord) -> Result<(), StoreError>;
 }
@@ -250,6 +258,14 @@ impl Store for InMemoryStore {
         Ok(())
     }
 
+    fn grants_for_ledger(&self, ledger_id: u32) -> Vec<IssuerGrant> {
+        self.grants
+            .iter()
+            .filter(|g| g.ledger_id == ledger_id)
+            .cloned()
+            .collect()
+    }
+
     fn insert_account(&mut self, account: AccountRecord) -> Result<(), StoreError> {
         if self.currency_by_ledger(account.ledger_id).is_none() {
             return Err(StoreError::UnknownLedger(account.ledger_id));
@@ -316,6 +332,10 @@ impl<T: Store + ?Sized> Store for &mut T {
 
     fn insert_grant(&mut self, grant: IssuerGrant) -> Result<(), StoreError> {
         (**self).insert_grant(grant)
+    }
+
+    fn grants_for_ledger(&self, ledger_id: u32) -> Vec<IssuerGrant> {
+        (**self).grants_for_ledger(ledger_id)
     }
 
     fn insert_account(&mut self, account: AccountRecord) -> Result<(), StoreError> {
