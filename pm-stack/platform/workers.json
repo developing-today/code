@@ -245,9 +245,9 @@
       "does": "Publishes and resolves signed pkarr records over HTTP and DNS-over-HTTPS for the id system.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "pkarr-worker-deploy.yml",
+      "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
-      "next": "Already deployed from Actions, in two confirmed steps (upload, then promote), so a run that succeeded is not always a deploy. Listed here with its last run.",
+      "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
       "lastDeployedCommit": null
     },
     {
