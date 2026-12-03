@@ -1508,6 +1508,7 @@ let
         sourceRev = inputs.self.rev or "dirty";
         inherit craneLib;
       };
+      machinePlacement = pkgs.callPackage ../pkgs/fleet/machine-placement/package.nix { };
     in
     {
       packages = {
@@ -1517,10 +1518,26 @@ let
           fleet-connect
           fleet-brokers
           ;
+        fleet-machine-placement = machinePlacement;
       }
       // pkgs.lib.optionalAttrs (system == "x86_64-linux" || system == "aarch64-linux") {
         inherit (fleetPkgs) fleet-connect-static fleet-static;
       };
+      checks.fleet-machine-placement-package-tests =
+        pkgs.runCommandLocal "check-fleet-machine-placement-package"
+          {
+            nativeBuildInputs = [
+              pkgs.python3
+              machinePlacement
+            ];
+          }
+          ''
+            python3 ${../pkgs/fleet/machine-placement/test_package.py} ${../pkgs/fleet/machine-placement/package.nix}
+            fleet-machine-placement ${../doc/fleet-machine-registry.yaml} \
+              --select --json --require queue_worker --now 2026-12-02T09:00:00Z > selection.json
+            python3 -c 'import json; x=json.load(open("selection.json")); s=x["selected"]; assert s["id"] == "amd-6" and s["tier"] == 2, s'
+            mkdir -p $out
+          '';
     }
   );
 

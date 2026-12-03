@@ -183,7 +183,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": null
+      "lastDeployedCommit": "f1f8b77dc8d8953e14607ef4ed50ab6b90db9a63"
     },
     {
       "name": "d1-gateway",
@@ -245,9 +245,9 @@
       "does": "Publishes and resolves signed pkarr records over HTTP and DNS-over-HTTPS for the id system.",
       "state": "in service",
       "deploy": "actions",
-      "workflow": "pkarr-worker-deploy.yml",
+      "workflow": "pkarr-worker-auto-release.yml",
       "address": "https://pkarr.developing-today.workers.dev",
-      "next": "Already deployed from Actions, in two confirmed steps (upload, then promote), so a run that succeeded is not always a deploy. Listed here with its last run.",
+      "next": "Main merges use the pkarr-worker-auto-release.yml 0% stage and exact /version gate. The manual receipt-based workflow remains for operator recovery.",
       "lastDeployedCommit": null
     },
     {

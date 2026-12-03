@@ -42,6 +42,31 @@
 //! `schema` (unsigned). Every key is critical: an unknown key, a missing
 //! key or another version rejects.
 //!
+//! # The unknown-schema-version reader contract (IDEA-0507, #18851)
+//!
+//! What a reader does with a version it does not know is a contract,
+//! not an accident of the decode path. The contract binds both
+//! version fields, in decode order — the record `v` first, then the
+//! handler `schema` — because a reader that hard-errors on `v` never
+//! reaches the schema check:
+//!
+//! - A record whose `v` is not [`RECORD_VERSION`], or whose handler
+//!   `schema` is above the reader's declared ceiling
+//!   ([`SUPPORTED_SCHEMA_VERSION`] for this reader), is **unresolved**:
+//!   [`NamespaceDefinition::read`] returns it as an
+//!   [`UnresolvedRecord`] carrying its bytes untouched. It surfaces
+//!   in registry listings as present — never as absent, and never as
+//!   corrupt. Corruption (non-canonical bytes, an unknown or missing
+//!   field, a malformed token) stays a hard [`NamespaceError`]: the
+//!   unresolved state is for versions, not for damage.
+//! - An unresolved record round-trips byte for byte
+//!   ([`UnresolvedRecord::raw_bytes`]), and resolves when a reader
+//!   whose ceiling covers its schema re-reads it — for a registry,
+//!   [`LocalRegistry::retry_unresolved`]. A record-version mismatch
+//!   is not curable by a ceiling: it waits for a reader built for
+//!   that record version, and the [`UnresolvedReason`] says which
+//!   kind of wait it is.
+//!
 //! The crate-root export of this module belongs to slice 9110-02; until
 //! that lands the integration test includes it, and the modules it uses,
 //! by path.
@@ -55,6 +80,11 @@ use crate::id_shape::{ContentId, IdShape};
 
 /// The record version this module reads and writes.
 pub const RECORD_VERSION: u64 = 1;
+
+/// The highest handler schema version this reader resolves. A
+/// record naming a higher schema is not refused and not silently
+/// accepted: it is unresolved (see the module's reader contract).
+pub const SUPPORTED_SCHEMA_VERSION: u64 = 1;
 
 /// Longest namespace name, handler, profile or policy token.
 pub const MAX_TOKEN_LEN: usize = 63;
@@ -589,6 +619,153 @@ impl NamespaceDefinition {
             schema_version: uint("schema")?,
         })
     }
+
+    /// Reads a record under the reader contract, at this reader's
+    /// declared schema ceiling ([`SUPPORTED_SCHEMA_VERSION`]).
+    ///
+    /// # Errors
+    ///
+    /// Corruption only: non-canonical bytes, an unknown or missing
+    /// field, a malformed token or an unknown core. A version this
+    /// reader does not know — of the record or of the handler
+    /// schema — is not an error; it is [`RecordRead::Unresolved`].
+    pub fn read(bytes: &[u8]) -> Result<RecordRead, NamespaceError> {
+        Self::read_with_schema_ceiling(bytes, SUPPORTED_SCHEMA_VERSION)
+    }
+
+    /// Reads a record under the reader contract, resolving handler
+    /// schemas up to `schema_ceiling`. An upgraded reader is this
+    /// same reader with a higher ceiling.
+    ///
+    /// # Errors
+    ///
+    /// As [`NamespaceDefinition::read`].
+    pub fn read_with_schema_ceiling(
+        bytes: &[u8],
+        schema_ceiling: u64,
+    ) -> Result<RecordRead, NamespaceError> {
+        let value = decode_canonical(bytes)?;
+        // The record version binds first: a record from a newer
+        // record format is unresolved without its fields being
+        // interpreted at all, beyond the name a listing shows.
+        if let Value::Map(entries) = &value {
+            let version = entries.iter().find_map(|(key, field)| match (key, field) {
+                (Value::Text(name), Value::UInt(version)) if name.as_str() == "v" => {
+                    Some(*version)
+                }
+                _ => None,
+            });
+            if let Some(version) = version {
+                if version != RECORD_VERSION {
+                    return Ok(RecordRead::Unresolved(UnresolvedRecord {
+                        namespace: extract_namespace(&value),
+                        reason: UnresolvedReason::RecordVersion { version },
+                        raw: bytes.to_vec(),
+                    }));
+                }
+            }
+        }
+        let definition = Self::from_value(&value)?;
+        if definition.schema_version > schema_ceiling {
+            return Ok(RecordRead::Unresolved(UnresolvedRecord {
+                namespace: Some(definition.namespace.clone()),
+                reason: UnresolvedReason::SchemaVersion {
+                    version: definition.schema_version,
+                },
+                raw: bytes.to_vec(),
+            }));
+        }
+        Ok(RecordRead::Resolved(definition))
+    }
+}
+
+/// The name a record's map carries, when it carries a well-formed
+/// one; a listing label only, never a validation.
+fn extract_namespace(value: &Value) -> Option<NamespaceId> {
+    let Value::Map(entries) = value else {
+        return None;
+    };
+    for (key, field) in entries {
+        if let (Value::Text(name), Value::Text(namespace)) = (key, field) {
+            if name.as_str() == "namespace" {
+                return NamespaceId::new(namespace.clone()).ok();
+            }
+        }
+    }
+    None
+}
+
+/// Why a record is unresolved: which version, of the two the
+/// contract binds, this reader does not know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnresolvedReason {
+    /// The record's own version (`v`) is not this reader's
+    /// [`RECORD_VERSION`]. Only a reader built for that record
+    /// version resolves it; no schema ceiling helps.
+    RecordVersion {
+        /// The record version found.
+        version: u64,
+    },
+    /// The handler's schema version is above the reader's ceiling.
+    /// A reader whose ceiling covers it resolves it.
+    SchemaVersion {
+        /// The schema version found.
+        version: u64,
+    },
+}
+
+/// A record a reader met but cannot resolve yet, with its bytes
+/// preserved untouched. It is present in listings, absent from
+/// resolution, and never reported as corrupt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnresolvedRecord {
+    namespace: Option<NamespaceId>,
+    reason: UnresolvedReason,
+    raw: Vec<u8>,
+}
+
+impl UnresolvedRecord {
+    /// The namespace the record names, when its map carries a
+    /// well-formed one.
+    #[must_use]
+    pub fn namespace(&self) -> Option<&NamespaceId> {
+        self.namespace.as_ref()
+    }
+
+    /// Why this record is unresolved.
+    #[must_use]
+    pub const fn reason(&self) -> UnresolvedReason {
+        self.reason
+    }
+
+    /// The record's bytes, exactly as read: an unresolved record
+    /// round-trips byte for byte.
+    #[must_use]
+    pub fn raw_bytes(&self) -> &[u8] {
+        &self.raw
+    }
+}
+
+/// The outcome of reading a record under the reader contract:
+/// resolved to a definition, or held unresolved with its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordRead {
+    /// The record resolved to this definition.
+    Resolved(NamespaceDefinition),
+    /// The record is held, unresolved, with its bytes preserved.
+    Unresolved(UnresolvedRecord),
+}
+
+/// One row of a registry listing: a definition this reader
+/// resolves, or a record it holds unresolved. A listing is where
+/// an unresolved record is *present* — resolution is where it is
+/// (for now) absent, and neither surface calls it corrupt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Listing<'a> {
+    /// A resolved definition.
+    Resolved(&'a NamespaceDefinition),
+    /// An unresolved record, bytes preserved.
+    Unresolved(&'a UnresolvedRecord),
 }
 
 /// One server's namespace definitions.
@@ -596,6 +773,7 @@ impl NamespaceDefinition {
 pub struct LocalRegistry {
     id: RegistryId,
     definitions: BTreeMap<NamespaceId, NamespaceDefinition>,
+    unresolved: Vec<UnresolvedRecord>,
 }
 
 impl LocalRegistry {
@@ -605,6 +783,7 @@ impl LocalRegistry {
         Self {
             id,
             definitions: BTreeMap::new(),
+            unresolved: Vec::new(),
         }
     }
 
@@ -648,6 +827,89 @@ impl LocalRegistry {
     /// Every definition, by name.
     pub fn definitions(&self) -> impl Iterator<Item = &NamespaceDefinition> {
         self.definitions.values()
+    }
+
+    /// Admits a record's bytes under the reader contract at this
+    /// reader's schema ceiling: a resolved record is defined; an
+    /// unresolved one is held, bytes untouched, and surfaces in
+    /// [`LocalRegistry::listings`]. Admitting the same unresolved
+    /// bytes twice holds them once.
+    ///
+    /// # Errors
+    ///
+    /// Corruption (as [`NamespaceDefinition::read`]), or
+    /// [`NamespaceError::DuplicateNamespace`] when a resolved record
+    /// names a namespace this registry already defines.
+    pub fn admit_record(&mut self, bytes: &[u8]) -> Result<RecordRead, NamespaceError> {
+        self.admit_record_with_schema_ceiling(bytes, SUPPORTED_SCHEMA_VERSION)
+    }
+
+    /// [`LocalRegistry::admit_record`] at an explicit schema
+    /// ceiling — the form an upgraded reader admits with.
+    ///
+    /// # Errors
+    ///
+    /// As [`LocalRegistry::admit_record`].
+    pub fn admit_record_with_schema_ceiling(
+        &mut self,
+        bytes: &[u8],
+        schema_ceiling: u64,
+    ) -> Result<RecordRead, NamespaceError> {
+        match NamespaceDefinition::read_with_schema_ceiling(bytes, schema_ceiling)? {
+            RecordRead::Resolved(definition) => {
+                self.define(definition.clone())?;
+                Ok(RecordRead::Resolved(definition))
+            }
+            RecordRead::Unresolved(record) => {
+                if !self.unresolved.iter().any(|held| held.raw == record.raw) {
+                    self.unresolved.push(record.clone());
+                }
+                Ok(RecordRead::Unresolved(record))
+            }
+        }
+    }
+
+    /// Every record this registry holds unresolved, in admission
+    /// order, bytes preserved.
+    #[must_use]
+    pub fn unresolved_records(&self) -> &[UnresolvedRecord] {
+        &self.unresolved
+    }
+
+    /// The registry as a listing: every resolved definition by
+    /// name, then every unresolved record in admission order. An
+    /// unresolved record is present here even though
+    /// [`LocalRegistry::resolve`] does not answer for it.
+    pub fn listings(&self) -> Vec<Listing<'_>> {
+        let mut rows: Vec<Listing<'_>> =
+            self.definitions.values().map(Listing::Resolved).collect();
+        rows.extend(self.unresolved.iter().map(Listing::Unresolved));
+        rows
+    }
+
+    /// Re-reads every held record at `schema_ceiling` — the retry
+    /// after an upgrade. Records that now resolve are defined and
+    /// stop being held; their names are returned. A record whose
+    /// name has since been defined by another record stays held
+    /// (its bytes are not silently dropped), and a record-version
+    /// hold is never curable here.
+    pub fn retry_unresolved(&mut self, schema_ceiling: u64) -> Vec<NamespaceId> {
+        let held = std::mem::take(&mut self.unresolved);
+        let mut resolved_names = Vec::new();
+        for record in held {
+            match NamespaceDefinition::read_with_schema_ceiling(&record.raw, schema_ceiling) {
+                Ok(RecordRead::Resolved(definition))
+                    if !self.definitions.contains_key(&definition.namespace) =>
+                {
+                    resolved_names.push(definition.namespace.clone());
+                    // Just checked absent, and define only fails on
+                    // a duplicate: the insert cannot fail.
+                    let _ = self.define(definition);
+                }
+                _ => self.unresolved.push(record),
+            }
+        }
+        resolved_names
     }
 }
 

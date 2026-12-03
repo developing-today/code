@@ -359,17 +359,23 @@ chains, optionally bounded by a token budget and per-attempt timeout. Either
 `model.default` or a per-operation model override may name a profile or a
 provider/model id. `prompt.model` is that override for intent generation and
 prompt hooks: a request or hook that names no model asks for it ahead of
-`model.default`. mcpx never scans the environment for key names. An
+`model.default`. `repair.model` is the override for post-generation script
+repair; it wins over the model that wrote the script, and blank reuses that
+model before falling back to `prompt.model` / `model.default`. It is used only
+when repair goes through the model layer and does not opt a request into
+generation. mcpx never scans the environment for key names. An
 OpenAI-compatible local endpoint can serve Qwen when explicitly configured.
 The singular `model.baseURL` and `model.apiKeyEnv` remain the fallback for
 `model.provider` and keep single-provider configurations working.
 `model.provider: none` alone is not a universal veto:
 the legacy scripting provider can resolve an explicit request, environment or
-installed CLI when generation is allowed. The legacy `repair.provider` and
-`repair.model` keys in the fleet file are not registered settings in this
-version, so do not assume that block selects the effective provider. Per-request
-`mcpx prompt --provider` / `--model` can also select a provider. None of these
-controls constrain independent callers of external services.
+installed CLI when generation is allowed. The historical `repair.provider`
+key in the fleet file is not a registered setting; it remains a legacy
+provider path. `repair.model` is now registered: it selects a model/profile for
+model-layer repair, and remains the provider-native model id on the legacy
+provider path. Per-request `mcpx prompt --provider` / `--model` can also select
+a provider. None of these controls constrain independent callers of external
+services.
 
 Use `mcpx settings get embeddings.backend --daemon`, `mcpx settings get
 prompt.sample --daemon`, and `mcpx settings get model.provider --daemon` to
@@ -1063,6 +1069,7 @@ No registry install or project link is performed unless prepare is requested.
 | setting | kind | default | scope | hot | flag | variable | governs | effect probe or exemption |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `repair.autonomy` | enum | `advise` | call | yes | `--repair-autonomy` | `MCPX_REPAIR_AUTONOMY` | how far mcpx goes about a failed call: off attaches nothing, advise attaches diagnostics | `TestRepairAutonomyOffDropsTheDiagnosticsFromTheEnvironment` |
+| `repair.model` | string | *(empty)* | daemon | no | `--repair-model` | `MCPX_REPAIR_MODEL` | the model or profile used when a generated script needs repair | `TestRepairModelOverridesGeneratedModel` |
 
 ### retention
 

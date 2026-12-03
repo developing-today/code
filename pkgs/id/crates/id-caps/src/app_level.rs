@@ -213,6 +213,54 @@ impl AppLevel {
     }
 }
 
+/// The level outcome of embedding: the host's own level and one level
+/// per slot, reported as a vector (#18744 acceptance criterion 4).
+///
+/// Embedding is containment, not composition of effects: the host never
+/// acquires a slot's input classes, so no union is taken. The vector
+/// preserves each side's certification separately — an uncertified slot
+/// does not taint the host's level, and a certified host does not
+/// certify a slot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmbedLevels {
+    /// The host app's own level.
+    pub host: AppLevel,
+    /// One level per embedded slot, in slot order.
+    pub slots: Vec<AppLevel>,
+}
+
+impl EmbedLevels {
+    /// Display ranks as a vector: the host's rank first, then one rank
+    /// per slot, in slot order. An uncertified side contributes `None`,
+    /// which ranks above every certified level.
+    #[must_use]
+    pub fn rank_vector(&self) -> Vec<Option<u8>> {
+        std::iter::once(self.host.rank())
+            .chain(self.slots.iter().map(AppLevel::rank))
+            .collect()
+    }
+
+    /// Whether every side — host and every slot — is certified.
+    #[must_use]
+    pub fn all_certified(&self) -> bool {
+        self.host.certified && self.slots.iter().all(|slot| slot.certified)
+    }
+}
+
+/// Report the levels of an embed: the host's own level plus one level
+/// per slot, as a vector. No union is taken; see [`EmbedLevels`].
+#[must_use]
+pub fn embed_levels(host: AppLevel, slots: Vec<AppLevel>) -> EmbedLevels {
+    EmbedLevels { host, slots }
+}
+
+/// Report the level of an integration: the union of the two levels
+/// (#18744 acceptance criterion 4). Certified only if both sides are.
+#[must_use]
+pub fn integrate_levels(a: &AppLevel, b: &AppLevel) -> AppLevel {
+    a.union(b)
+}
+
 /// Wire reason code for a declared level that does not cover the level
 /// derived from the app's code.
 pub const DECLARED_LEVEL_UNCOVERED: &str = "declared_level_uncovered";
@@ -532,6 +580,45 @@ mod tests {
         let refusal = check_declared(&DeclaredLevel::default(), &derived).unwrap_err();
         assert!(refusal.uncertified);
         assert!(refusal.missing.is_empty());
+    }
+
+    #[test]
+    fn embed_reports_the_host_and_per_slot_levels_as_a_vector() {
+        let host = level(&[InputClass::Journal], false);
+        let pure_slot = AppLevel::pure();
+        let fetching_slot = level(&[InputClass::ExternalCaptures], true);
+        let report = embed_levels(host.clone(), vec![pure_slot, fetching_slot]);
+        // The host keeps its own level; no slot class leaks into it.
+        assert_eq!(report.host, host);
+        assert_eq!(report.slots.len(), 2);
+        assert_eq!(report.rank_vector(), vec![Some(2), Some(0), Some(4)]);
+        assert!(report.all_certified());
+    }
+
+    #[test]
+    fn embed_keeps_an_uncertified_slot_separate_from_the_host() {
+        let host = level(&[InputClass::Journal], false);
+        let uncertified_slot = AppLevel {
+            certified: false,
+            ..AppLevel::pure()
+        };
+        let report = embed_levels(host, vec![uncertified_slot]);
+        assert!(report.host.certified);
+        assert!(!report.all_certified());
+        assert_eq!(report.rank_vector(), vec![Some(2), None]);
+    }
+
+    #[test]
+    fn integrate_reports_the_union_level() {
+        let a = level(&[InputClass::GraphSnapshot], false);
+        let b = level(&[InputClass::ExternalCaptures], true);
+        let report = integrate_levels(&a, &b);
+        assert_eq!(
+            report.classes,
+            BTreeSet::from([InputClass::GraphSnapshot, InputClass::ExternalCaptures])
+        );
+        assert!(report.outward);
+        assert_eq!(report.rank(), Some(4));
     }
 
     #[test]

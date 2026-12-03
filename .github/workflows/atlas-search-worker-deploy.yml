@@ -79,7 +79,7 @@ jobs:
           secrets_dir="$(mktemp -d "$RUNNER_TEMP/atlas-search-secrets.XXXXXX")"
           chmod 700 "$secrets_dir"
           secrets_file="$secrets_dir/secrets.json"
-          upload_output="$RUNNER_TEMP/atlas-search-cf-upload.txt"
+          upload_output="$RUNNER_TEMP/atlas-search-cf-upload.jsonl"
           trap 'rm -rf "$secrets_dir"; rm -f "$upload_output"' EXIT
           node --input-type=module -e '
             import { writeFileSync } from "node:fs";
@@ -92,10 +92,10 @@ jobs:
           ' "$secrets_file"
 
           tag="git-${GITHUB_SHA:0:12}"
-          ./node_modules/.bin/cf workers versions create \
+          WRANGLER_OUTPUT_FILE_PATH="$upload_output" ./node_modules/.bin/cf -q workers versions create \
             --tag "$tag" \
             --message "Atlas U6 release $GITHUB_SHA" \
-            --secrets-file "$secrets_file" > "$upload_output"
+            --secrets-file "$secrets_file" > /dev/null
           version_id="$(node scripts/release-contract.mjs upload-id "$upload_output")"
           node scripts/record-deploy.mjs --version-id "$version_id" \
             --commit "$GITHUB_SHA" --event upload --tag "$tag" \
