@@ -2,19 +2,23 @@
 
 Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-caps/src/mcp_bridge.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-caps/src/mcp_policy.rs
 
-This chapter documents the MCP bridge **as it stands**. The short version: there is a translator and a policy layer, and there is no server.
+This chapter documents the MCP bridge **as it stands**. ID also has a separate general-purpose MCP gateway with a stdio host; the agents-in-worlds bridge below remains a translator and policy layer, not the gateway's backend.
 
 ## What does not exist
 
-- There is **no MCP server** in `pkgs/id`: no standalone server binary.
-- There is **no MCP transport**: no stdio transport and no HTTP transport.
-- There is **no JSON-RPC `tools/list` implementation**.
+- `id mcp serve` provides newline-delimited JSON-RPC stdio for the general `id_caps::mcp_gateway` surface. It answers initialization, tool listing and built-in management tools.
+- The stdio host has **no graph-backed publication resolver or endpoint transport yet**. Attach requests fail closed as unresolved, and published endpoint tools cannot be listed or called.
+- There is **no HTTP MCP transport** and no mcpx or home wiring for ID. Searching `home/common/mcpx-settings.nix` finds no ID or world MCP server; its remote MCP entry is Atlas Search. Neither `home/` nor `nixos/` contains an ID MCP entry.
 - There is **no mcpx or home wiring** for ID. Searching `home/common/mcpx-settings.nix` finds no ID or world MCP server at all; its remote MCP entry is Atlas Search, with a gate token from `services.mcpx.environmentFile`. Neither `home/` nor `nixos/` contains an ID MCP entry.
 - There is **no gate-token environment variable for the ID MCP bridge**. The bridge reads no environment variables. The nearest authentication environment names are the world and web ones in [Configuration and environment](configuration.md) — `ID_WORLD_CAPABILITY`, `ID_WORLD_ADMIN_TOKEN`, `ID_WEB_TOKEN` — and the bridge itself never reads any of them.
 
+## General gateway command
+
+Run `id mcp serve` as an MCP client's stdio child process. It reads one JSON-RPC message per input line, writes each response as one output line and exits cleanly at EOF. Its built-in `id_mcp_status`, `id_mcp_attach` and `id_mcp_detach` tools manage the runtime attach registry. Since this host does not yet resolve graph publications or connect to endpoints, attach calls return unresolved targets and no endpoint tools become available. This command does not expose the agents-in-worlds tools described below.
+
 ### What a reader would need for a live MCP client
 
-A live MCP client needs a server process speaking MCP over a transport, advertising a tool list it can call. None of that exists for ID today. To use an agent with an ID world now, the agent must speak the world session protocol directly — the frames in [WebSocket protocols](websockets.md) — or be driven through the library translator below by a host that supplies its own transport. The design for a live bridge is carried in the design chapter [Design: agents in worlds and the MCP bridge](../design/agents-mcp.md); nothing in this chapter should be read as a connection recipe.
+A client can connect to `id mcp serve` over stdio and discover the gateway's built-in management tools. Published MCP endpoints are not usable until graph resolution and endpoint transport are implemented. To use an agent with an ID world, the agent still needs to speak the world session protocol directly — the frames in [WebSocket protocols](websockets.md) — or be driven through the library translator below by a host that supplies its own world-session transport. This general gateway does not implement the agents-in-worlds server or policy design.
 
 ## What exists: the id-caps translator
 
