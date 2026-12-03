@@ -1280,7 +1280,7 @@ impl WorldCore {
     }
 
     /// Take the chat-refusal entry the last refused chat left, if any.
-    pub(crate) fn take_chat_refusal_entry(&mut self) -> Option<JournalEntry> {
+    pub(crate) const fn take_chat_refusal_entry(&mut self) -> Option<JournalEntry> {
         self.pending_chat_refusal.take()
     }
 

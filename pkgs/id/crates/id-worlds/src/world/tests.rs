@@ -17337,6 +17337,7 @@ mod http_fetch_sources_journal_tests {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod chat_refusal_journal_tests {
     //! Refused chat lines are journaled (#18853): the entry, its version
     //! requirement, restore's shape checks, back-compat replay of older
