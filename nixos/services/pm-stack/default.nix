@@ -243,6 +243,11 @@ in
 
     aggregatorSocketActivation = lib.mkEnableOption "the pm-aggregator socket-proxy listeners";
 
+    # M4 (#15827): leave only the aggregator service unit out of Home
+    # Manager after the deploy generation takes ownership; its sockets
+    # and proxies remain managed here.
+    aggregatorDeployManaged = lib.mkEnableOption "pm-aggregator user service managed by the deploy target";
+
     dispatchPort = lib.mkOption {
       type = lib.types.port;
       default = 4879;
@@ -307,7 +312,9 @@ in
     };
 
     home-manager.users.${cfg.user} = {
-      systemd.user.services = {
+      systemd.user.services = lib.filterAttrs (
+        name: _: !(cfg.aggregatorDeployManaged && name == "pm-aggregator")
+      ) {
         pm-projector = {
           Unit = {
             Description = "PM projector + link registry — GitHub projection for the aggregator (NixOS; packaged, pkgs/pm-projector)";

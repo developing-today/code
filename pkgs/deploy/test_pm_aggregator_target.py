@@ -68,6 +68,14 @@ class PmAggregatorTargetTests(unittest.TestCase):
             "sigtermWitness = callPackage ../../pkgs/sigterm-witness/package.nix { };",
             self.deploy_package,
         )
+        self.assertIn(
+            "inherit bash coreutils pmAggregatorBackendReady;",
+            self.deploy_package,
+        )
+        self.assertIn(
+            'pmAggregatorBackendReady = writeText "pm-aggregator-backend-ready.sh"',
+            self.deploy_package,
+        )
         self.assertIn('"${coreutils}/bin/env"', block)
         self.assertIn('"PM_AGG_HOSTS=127.0.0.1"', block)
         self.assertIn('"PM_AGG_PORT=14870"', block)
@@ -76,8 +84,19 @@ class PmAggregatorTargetTests(unittest.TestCase):
             'ExecStart =\n              "${sigtermWitness}/bin/sigterm-witness --log ${aggState}/sigterm-witness.log "',
             self.pm_stack,
         )
+        self.assertIn(
+            '"${pkgs.coreutils}/bin/env PM_AGG_HOSTS=127.0.0.1 '
+            'PM_AGG_PORT=${toString cfg.aggregatorBackendPort} '
+            'PM_AGG_FRESHNESS_PORT=${toString cfg.aggregatorFreshnessBackendPort} "',
+            self.pm_stack,
+        )
         self.assertIn("aggregatorSocketActivation", self.pm_stack)
         self.assertIn("ExecStartPost = lib.optional cfg.aggregatorSocketActivation", self.pm_stack)
+        self.assertIn(
+            '"${pkgs.bash}/bin/bash ${./pm-aggregator-backend-ready.sh} '
+            '${toString cfg.aggregatorBackendPort} 30"',
+            self.pm_stack,
+        )
         self.assertIn("execStartPost = [", block)
         self.assertIn('"${bash}/bin/bash"', block)
         self.assertIn('"${pmAggregatorBackendReady}"', block)
@@ -87,10 +106,10 @@ class PmAggregatorTargetTests(unittest.TestCase):
         self.assertIn('default = 14870;', self.pm_stack)
         self.assertIn('default = 14871;', self.pm_stack)
 
-    def test_amd_hands_pm_aggregator_unit_to_deploy(self):
-        # Oracle: the ownership handoff from design PR #5764 §7 removes
-        # only pm-aggregator's Home Manager unit, leaving the socket proxies
-        # and every other PM service under their existing owners.
+    def test_amd_handoff_gate_preserves_current_owner_until_cutover(self):
+        # Oracle: design PR #5764 §7 requires an explicit ownership
+        # handoff. Keep the live host's Home Manager unit until the
+        # generation is actually deployed in the cutover slice.
         self.assertIn(
             'aggregatorDeployManaged = lib.mkEnableOption', self.pm_stack
         )
@@ -100,7 +119,7 @@ class PmAggregatorTargetTests(unittest.TestCase):
         self.assertIn(
             'name == "pm-aggregator"', self.pm_stack
         )
-        self.assertIn('aggregatorDeployManaged = true;', self.hosts)
+        self.assertNotIn('aggregatorDeployManaged = true;', self.hosts)
 
     def test_deploy_environment_covers_the_active_aggregator_unit(self):
         # Oracle: every explicit Environment assignment in the active
