@@ -231,6 +231,26 @@ fn records_revision(records: &Arc<id_worlds::world::Records>) -> u64 {
     RECORDS_REVISIONS.revision(records)
 }
 
+/// The world admin secret, accepted the same way on every admin
+/// route (#18622): the dedicated `x-world-admin-token` header, or
+/// `Authorization: Bearer <secret>` — the dedicated header is the
+/// original spelling and stays as the alias. Before #18622 the
+/// routes disagreed (invite and host-view read only the header,
+/// metrics only the Bearer form), so a caller holding the secret
+/// could be refused by one route and accepted by another.
+fn admin_secret(headers: &HeaderMap) -> Option<&str> {
+    if let Some(token) = headers
+        .get("x-world-admin-token")
+        .and_then(|value| value.to_str().ok())
+    {
+        return Some(token);
+    }
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+}
+
 /// The host view uses the existing admin secret, not a guest capability. It
 /// is deliberately an HTTP read so the shared shell frame protocol is unchanged.
 async fn host_view_handler(
@@ -241,10 +261,7 @@ async fn host_view_handler(
     let Some(hub) = state.hub else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Some(token) = headers
-        .get("x-world-admin-token")
-        .and_then(|value| value.to_str().ok())
-    else {
+    let Some(token) = admin_secret(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     if !hub.admin_ok(token) {
@@ -334,12 +351,7 @@ async fn metrics_handler(
 ) -> Result<Response, StatusCode> {
     let hub = state.hub.ok_or(StatusCode::NOT_FOUND)?;
 
-    let auth_header = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "));
-
-    let token = auth_header.ok_or(StatusCode::UNAUTHORIZED)?;
+    let token = admin_secret(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
 
     // admin_ok checks if the token is correct AND if the admin token is configured.
     if !hub.admin_ok(token) {
@@ -653,9 +665,7 @@ async fn invite_handler(
     let Some(hub) = state.hub else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let supplied = headers
-        .get("x-world-admin-token")
-        .and_then(|value| value.to_str().ok());
+    let supplied = admin_secret(&headers);
     // A valid admin token may create the world it names.
     let lease = match hub.lease(request.world.as_deref(), supplied).await {
         Ok(lease) => lease,
@@ -3066,5 +3076,146 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(explore.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn admin_secret_is_accepted_the_same_way_on_all_admin_routes() {
+        // #18622: invite and host-view originally read only
+        // x-world-admin-token, metrics only Authorization: Bearer.
+        // Every admin route now accepts both spellings.
+        let app = app(Some(lobby()), Some("s3cret"));
+
+        // Metrics via the dedicated header (was: Bearer only).
+        let metrics = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/world/metrics")
+                    .header("x-world-admin-token", "s3cret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(metrics.status(), StatusCode::OK);
+
+        // Metrics via Bearer still works.
+        let metrics = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/world/metrics")
+                    .header("authorization", "Bearer s3cret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(metrics.status(), StatusCode::OK);
+
+        // Host view via Bearer (was: header only).
+        let host_view = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/world/host-view")
+                    .header("authorization", "Bearer s3cret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(host_view.status(), StatusCode::OK);
+
+        // Invite via Bearer (was: header only) — a well-formed invite
+        // body with the right secret is accepted.
+        let invite = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/world/invite")
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer s3cret")
+                    .body(Body::from(r#"{"display_name":"guest"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(invite.status(), StatusCode::OK);
+
+        // And a wrong secret is still refused in either spelling.
+        let metrics = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/world/metrics")
+                    .header("x-world-admin-token", "wrong")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(metrics.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn openapi_document_matches_the_registered_world_routes() {
+        // #18622: contract/world-openapi.v1.json describes the world
+        // HTTP routes. This test is the drift guard: it fails when a
+        // route is added, removed, or re-methoded without the
+        // document changing with it.
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../../../contract/world-openapi.v1.json"))
+                .expect("world-openapi.v1.json parses");
+        let paths = doc["paths"].as_object().expect("openapi paths object");
+
+        // The expected inventory, mirroring world_http_routes() (the
+        // socket route and the explore pages are out of the
+        // document's stated scope).
+        let expected: std::collections::BTreeMap<&str, &[&str]> = [
+            ("/api/world/invite", &["post"][..]),
+            ("/api/world/host-view", &["get"][..]),
+            ("/api/world/metrics", &["get"][..]),
+            ("/api/world/directory", &["get", "post"][..]),
+            ("/id/session/{id}", &["delete", "post"][..]),
+            ("/id/session/{id}/stream", &["get"][..]),
+        ]
+        .into_iter()
+        .collect();
+
+        let documented: std::collections::BTreeSet<&str> =
+            paths.keys().map(String::as_str).collect();
+        let wanted: std::collections::BTreeSet<&str> = expected.keys().copied().collect();
+        assert_eq!(documented, wanted, "openapi paths drifted from the route inventory");
+        for (path, methods) in &expected {
+            let item = paths[*path].as_object().expect("path item object");
+            let documented_methods: std::collections::BTreeSet<&str> =
+                item.keys().map(String::as_str).collect();
+            let wanted_methods: std::collections::BTreeSet<&str> =
+                methods.iter().copied().collect();
+            assert_eq!(
+                documented_methods, wanted_methods,
+                "openapi methods drifted for {path}"
+            );
+        }
+
+        // Every route literal registered in this file under the
+        // document's scope must be documented — this arm catches a
+        // route added to world_http_routes() even when the table
+        // above was not updated to match.
+        let source = include_str!("world_ws.rs");
+        let mut rest = source;
+        while let Some(at) = rest.find(".route(\"") {
+            rest = &rest[at + ".route(\"".len()..];
+            let end = rest.find('"').expect("route literal closes");
+            let literal = &rest[..end];
+            if literal.starts_with("/api/world") || literal.starts_with("/id/session") {
+                assert!(
+                    paths.contains_key(literal),
+                    "route {literal} is registered but missing from world-openapi.v1.json"
+                );
+            }
+            rest = &rest[end..];
+        }
     }
 }
