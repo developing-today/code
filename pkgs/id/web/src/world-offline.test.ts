@@ -174,9 +174,9 @@ describe("world page offline read model (#10927)", () => {
     document.body.innerHTML = "";
   });
 
-  it("persists the snapshot store as frames arrive", () => {
+  it("persists the snapshot store as frames arrive", async () => {
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    clickWorldJoin(root);
+    await clickWorldJoin(root);
     expect(FakeSocket.all).toHaveLength(1);
     const socket = FakeSocket.all[0];
     socket.open();
@@ -236,7 +236,7 @@ describe("world page offline read model (#10927)", () => {
     // The persisted sequence has no durable journal identity. Reconnect
     // must ask for an authoritative snapshot rather than replay from it.
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    clickWorldJoin(root);
+    await clickWorldJoin(root);
     expect(FakeSocket.all).toHaveLength(1);
     const socket = FakeSocket.all[0];
     socket.open();

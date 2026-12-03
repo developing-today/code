@@ -100,7 +100,7 @@ async function bootWorld(search: string): Promise<{ root: HTMLElement; session: 
   const capability = root.querySelector<HTMLInputElement>("[data-world-capability]");
   if (!capability) throw new Error("missing capability input");
   capability.value = "guest-capability";
-  clickWorldJoin(root);
+  await clickWorldJoin(root);
   const session = FakeSocket.all.at(-1) as FakeSocket;
   session.open();
   expect(session.sent("join")).toHaveLength(1);

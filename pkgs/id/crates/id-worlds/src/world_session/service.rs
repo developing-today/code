@@ -839,7 +839,7 @@ impl WorldService {
         claimed_hash: &str,
         _permit: OwnedSemaphorePermit,
         compiled_from_source: bool,
-        provenance: Option<crate::world::ModuleProvenance>,
+        mut provenance: Option<crate::world::ModuleProvenance>,
         signature: Option<&ModuleSignature>,
         http_fetch_sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
         act: InstallAct<'_>,
@@ -890,6 +890,9 @@ impl WorldService {
                 }
             }
         };
+        if let Some(crate::world::ModuleProvenance::Bundle(bundle)) = provenance.as_mut() {
+            bundle.publisher_trust = Some(trust_decision.clone());
+        }
         let is_native = crate::world_native::is_native_module(&wasm);
         if is_native && !self.native {
             return Err(InstallError::InvalidModule);
