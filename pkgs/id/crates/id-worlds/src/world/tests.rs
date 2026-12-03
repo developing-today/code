@@ -1756,7 +1756,7 @@ mod tests {
         // version 18 (#8282 slice 6) records template role definitions.
         // Version 19 (#13938 item 1) records append stamps, and
         // version 20 (#13938 item 2) records mirror position receipts.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_PROGRAM_UPGRADE);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1856,7 +1856,7 @@ mod tests {
         assert_eq!(JOURNAL_VERSION_APPEND_STAMP, 19);
         // Version 20 (#13938 item 2) has since superseded it as the
         // newest; see `mirror_position_receipt_requires_version_20`.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_PROGRAM_UPGRADE);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2067,7 +2067,7 @@ mod tests {
             JOURNAL_VERSION_MIRROR_RECEIPT
         );
         assert_eq!(JOURNAL_VERSION_MIRROR_RECEIPT, 20);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_PROGRAM_UPGRADE);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -10894,7 +10894,12 @@ mod tests {
         assert_eq!(program.module_hash, "counter-v2");
         assert_eq!(program.seed, 9);
         assert_eq!(program.snapshot.as_deref(), Some("3"));
-        assert_eq!(restored.replay.len(), 1);
+        let replayed_inputs = restored
+            .replay
+            .iter()
+            .filter(|event| matches!(event.kind, WorldEventKind::Input(_)))
+            .count();
+        assert_eq!(replayed_inputs, 1, "{:?}", restored.replay);
     }
 
     #[tokio::test]
@@ -14289,7 +14294,7 @@ mod schedule_tests {
         // superseded that, and version 20 (#13938 item 2, mirror
         // position receipts) is the newest version this binary reads.
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_PROGRAM_UPGRADE);
     }
 
     #[tokio::test]
@@ -17114,7 +17119,7 @@ mod template_roles_tests {
         assert_eq!(JOURNAL_VERSION_TEMPLATE_ROLES, 18);
         // Version 20 (#13938 item 2, mirror position receipts) is the
         // newest; version 19 (#13938 item 1, append stamps) precedes it.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_MIRROR_RECEIPT);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_PROGRAM_UPGRADE);
     }
 
     #[test]
