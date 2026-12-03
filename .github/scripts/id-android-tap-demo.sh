@@ -56,7 +56,18 @@ build_apk() {
     echo "$want  $zip" | sha256sum -c - >/dev/null
     unzip -q -o "$zip" -d "$dir"
   fi
-  "$gradle" --no-daemon --console=plain -p "$idroot/android" :app:assembleDebug
+  # Maven Central answers runners with 429 Too Many Requests at busy
+  # times (runs 47069663661, 47071173525); what resolved stays in the
+  # Gradle cache, so a later attempt asks for less.
+  local attempt
+  for attempt in 1 2 3 4; do
+    if "$gradle" --no-daemon --console=plain -p "$idroot/android" :app:assembleDebug; then
+      break
+    fi
+    ((attempt < 4)) || exit 1
+    echo "id-android-tap-demo: Gradle attempt $attempt failed; retrying in $((attempt * 90)) s" >&2
+    sleep $((attempt * 90))
+  done
   [[ -s $apk ]] || {
     echo "id-android-tap-demo: Gradle produced no APK at $apk" >&2
     exit 1
@@ -92,26 +103,35 @@ start_host() {
 }
 
 # ui desc|text|exact <needle>: print "x1 y1 x2 y2 text" for the first node
-# whose content-desc equals, whose text contains, or whose text equals
-# the needle.
+# whose content-desc equals (or, for an empty field, whose hint or shown
+# hint contains), whose text contains, or whose text equals the needle.
+# The last dump is kept in $out/ui-dump.xml for a failed run.
 ui() {
-  timeout 60 adb exec-out uiautomator dump /dev/tty 2>/dev/null | python3 -I -c '
+  timeout 60 adb exec-out uiautomator dump /dev/tty 2>/dev/null >"$out/ui-dump.raw" || true
+  python3 -I -c '
 import re, sys, xml.etree.ElementTree as ET
-kind, needle = sys.argv[1], sys.argv[2]
-raw = sys.stdin.read()
-end = raw.rfind("</hierarchy>")
-if end < 0:
+kind, needle, path, keep = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+raw = open(path, "rb").read()
+# uiautomator follows the XML with a line of its own; keep only the
+# document, from "<hierarchy" through "</hierarchy>".
+start = raw.find(b"<hierarchy")
+end = raw.find(b"</hierarchy>", max(start, 0))
+if start < 0 or end < 0:
     sys.exit(1)
-root = ET.fromstring(raw[raw.find("<?xml") if "<?xml" in raw else 0:end + len("</hierarchy>")])
+doc = raw[start:end + len(b"</hierarchy>")]
+open(keep, "wb").write(doc)
+root = ET.fromstring(doc.decode("utf-8", "replace"))
 for node in root.iter("node"):
     text = node.get("text") or ""
-    hit = {"desc": node.get("content-desc") == needle, "text": needle in text, "exact": text == needle}[kind]
+    desc = node.get("content-desc") or ""
+    hint = node.get("hint") or ""
+    hit = {"desc": desc == needle or (needle and needle in hint), "text": needle in text, "exact": text == needle}[kind]
     if hit:
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds") or ""))
         print(x1, y1, x2, y2, (node.get("text") or "").replace("\n", "\\n"))
         sys.exit(0)
 sys.exit(1)
-' "$1" "$2"
+' "$1" "$2" "$out/ui-dump.raw" "$out/ui-dump.xml"
 }
 
 # wait_ui <kind> <needle> <seconds>
@@ -137,15 +157,17 @@ hide_keyboard() {
   fi
 }
 
+# fill <content-desc> <hint text> <value>
 fill() {
   local node
-  node=$(wait_ui desc "$1" 30) || {
-    echo "id-android-tap-demo: no field labelled '$1'" >&2
+  node=$(wait_ui desc "$1" 30) || node=$(ui text "$2") || {
+    echo "id-android-tap-demo: no field labelled '$1' (screen kept in ui-dump.xml)" >&2
+    adb exec-out screencap -p >"$out/field-missing.png" || true
     return 1
   }
   tap_center "$node"
   sleep 1
-  adb shell input text "'$2'"
+  adb shell input text "'$3'"
   hide_keyboard
 }
 
@@ -183,9 +205,9 @@ drive() {
   adb shell am start -W -n "$pkg/.MainActivity"
   sleep 3
 
-  fill "World host address" "$addr"
-  fill "World name" "lobby"
-  fill "World join capability" "$cap"
+  fill "World host address" "Node ID" "$addr"
+  fill "World name" "World name" "lobby"
+  fill "World join capability" "Join capability" "$cap"
   local connect
   connect=$(ui exact "Connect") || {
     echo "id-android-tap-demo: no Connect button" >&2

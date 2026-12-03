@@ -5640,6 +5640,7 @@ dependencies = [
  "proptest",
  "redb 5.0.0",
  "reqwest",
+ "ring",
  "rusqlite",
  "serde",
  "serde_bytes",

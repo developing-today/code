@@ -102,12 +102,11 @@ func scanGoEnv(t *testing.T, root string) goEnvScan {
 			// of work on third-party code that reads no MCPX_ variable.
 			case ".git", "node_modules", "testdata", "vendor":
 				return fs.SkipDir
-			// Harnesses that run the mcpx binary rather than being part of
-			// it. They set MCPX_* for a daemon under test, which is the
-			// e2e harness's job done from a main package instead of a
-			// _test.go file -- the opposite direction from the contract,
-			// which is about what mcpx sets for children it starts.
-			case "conformance", "testsupport":
+			// Test harnesses that run the mcpx binary or isolate test
+			// processes rather than setting the environment of a child
+			// script. These writes belong to the harness, not the script
+			// environment contract.
+			case "conformance", "testsupport", "stateguard":
 				return fs.SkipDir
 			}
 			return nil

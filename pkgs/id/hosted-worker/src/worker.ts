@@ -132,6 +132,41 @@ async function tenantOpsFetch(
   return await stub.fetch(forwarded);
 }
 
+/** Data-plane requests that only read. A suspended or export-only
+ * tenant keeps these (§4: suspension must not look like loss, and
+ * export stays open); everything else is a write. The bridge
+ * WebSocket counts as a write: a session can push. */
+function isDataPlaneRead(method: string, path: string): boolean {
+  if (method === "GET" || method === "HEAD") return path !== "/v1/bridge/ws";
+  return method === "POST" && path === "/v1/bridge/pull";
+}
+
+/** The front door's refusal for a tenant's lifecycle state
+ * (#15538), or null to let the request through. Applies to
+ * publication and data-plane traffic, never to `/v1/tenant/*`.
+ * A binding with no tenant row, or in any other state, is
+ * unaffected. */
+function tenantStateRefusal(state: string | null, method: string, path: string): FailClosed | null {
+  if (state === "deleting" || state === "deleted") {
+    return new FailClosed(403, "tenant_deleted", "the tenant is being deleted; its data plane is closed");
+  }
+  if (state === "suspended" || state === "export_only") {
+    if (isDataPlaneRead(method, path)) return null;
+    return state === "suspended"
+      ? new FailClosed(
+          403,
+          "tenant_suspended",
+          "the tenant is suspended; reads and export stay open, writes are refused",
+        )
+      : new FailClosed(
+          403,
+          "tenant_export_only",
+          "the tenant is export-only; reads and export stay open, writes are refused",
+        );
+  }
+  return null;
+}
+
 /** Route a publication call to the jurisdiction's PublicPlaneDO
  * (#12807). The stub comes from the routing module's
  * jurisdiction-restricted helper — this front door never derives
@@ -269,6 +304,12 @@ export default {
         }
         return await tenantOpsFetch(env.TENANT_OPS, bindingId, jurisdiction, req, hasBody);
       }
+      // Tenant lifecycle (#15538): suspension and export-only refuse
+      // here, before any data-plane object is reached, and a tenant
+      // being deleted is refused outright. The lifecycle routes
+      // above stay open so the state stays readable in every state.
+      const lifecycleRefusal = tenantStateRefusal(binding.tenantState ?? null, req.method, url.pathname);
+      if (lifecycleRefusal !== null) throw lifecycleRefusal;
       // Publication routes ride the same authenticated edge: caller
       // authentication (#15479) and the registry check above
       // already gated them, and the publisher is minted from the
