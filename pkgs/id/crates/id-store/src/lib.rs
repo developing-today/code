@@ -95,5 +95,6 @@ pub mod vfs_projector;
 pub mod vfs_rebuild;
 pub mod vfs_rows;
 pub mod vfs_snapshot;
+pub mod vfs_turso_store;
 
 pub use store::STORE_PATH;
