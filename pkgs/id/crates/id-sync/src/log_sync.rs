@@ -29,7 +29,7 @@
 //! A task of its own reads the stream, because `LogSync` selects between reading and writing and a
 //! read cancelled midway would lose bytes of a frame.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_lite::{StreamExt, stream};
@@ -209,7 +209,9 @@ where
 /// the authenticated Iroh peer ID and topic, then `SyncAdmission` runs the fixed gate, replay
 /// ledger, hooks, commit-time reauthorization and store commit. `SyncProtocol::new` and
 /// [`sync_with`] use signed carrier admission. The explicit compatibility methods
-/// [`SyncProtocol::new_legacy`] and [`sync_with_legacy`] retain raw-header sessions.
+/// [`SyncProtocol::new_legacy`] and [`sync_with_legacy`] retain raw-header sessions. Admitted
+/// carriers commit one operation at a time because the pipeline owns each commit; a bulk-resync
+/// batch admission API remains a future optimization and must preserve per-operation gate order.
 #[derive(Clone)]
 pub struct SyncAdmissionConfig {
     admission: Arc<SyncAdmission>,
@@ -798,6 +800,22 @@ async fn run_log_sync<S: EventStoreBackend>(
                                     tally.record(&ingest);
                                 }
                                 SyncAdmissionOutcome::AlreadyCommitted { .. } => {
+                                    let event = id_store::chain::decode(&envelope.payload)
+                                        .map_err(|error| {
+                                            SyncError::Frame(error.to_string())
+                                        })?;
+                                    let readback = store
+                                        .read(|event_store| {
+                                            Ok(event_store.event_by_id(&event.id))
+                                        })
+                                        .map_err(|error| SyncError::Store(error.to_string()))?
+                                        .map_err(|error| SyncError::Store(error.to_string()))?;
+                                    if readback.is_none() {
+                                        return Err(SyncError::Store(
+                                            "the admission ledger reports a committed carrier, but its event is absent from the store"
+                                                .to_owned(),
+                                        ));
+                                    }
                                     tally.duplicates += 1;
                                 }
                             }
@@ -1149,7 +1167,6 @@ pub(crate) mod testing {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use std::net::{Ipv4Addr, SocketAddr};
-    use std::sync::Mutex;
 
     /// The tests run against the concrete store, as the facade's alias
     /// did before step 3b made the sessions generic over the backend.
@@ -1309,6 +1326,26 @@ mod tests {
         remote_seed: u8,
         topic: Hash,
     ) -> Arc<SyncAdmissionConfig> {
+        admitted_config_with_remote_scope(
+            local_signer_id,
+            local_seed,
+            remote,
+            remote_signer_id,
+            remote_seed,
+            topic,
+            topic.to_string(),
+        )
+    }
+
+    fn admitted_config_with_remote_scope(
+        local_signer_id: &str,
+        local_seed: u8,
+        remote: EndpointId,
+        remote_signer_id: &'static str,
+        remote_seed: u8,
+        topic: Hash,
+        remote_scope: String,
+    ) -> Arc<SyncAdmissionConfig> {
         let local_key = ed25519_dalek::SigningKey::from_bytes(&[local_seed; 32]);
         let remote_key = ed25519_dalek::SigningKey::from_bytes(&[remote_seed; 32]);
         let mut directory = StaticSignerDirectory::new();
@@ -1332,7 +1369,7 @@ mod tests {
         let local_context =
             AdmissionContext::new(local_signer_id, topic.to_string(), "admission:write").unwrap();
         let remote_context =
-            AdmissionContext::new(remote_signer_id, topic.to_string(), "admission:write").unwrap();
+            AdmissionContext::new(remote_signer_id, remote_scope, "admission:write").unwrap();
         let context_resolver = Arc::new(move |peer, requested_topic| {
             if peer == remote && requested_topic == topic {
                 Ok(remote_context.clone())
@@ -2504,7 +2541,7 @@ mod tests {
         let (_dir, store) = open();
         let before = applied(&store, &[&author], 0);
         let client = endpoint_as(iroh_base::SecretKey::from_bytes(&[24; 32])).await;
-        let admission = admitted_config(client.id(), topic);
+        let admission = admitted_config("relay-25", 25, client.id(), "relay-24", 24, topic);
         let (server, _router, mut results) = responder_admitted(&store, admission).await;
         let conn = connect(&client, loopback(&server), SYNC_ALPN)
             .await
@@ -2539,6 +2576,97 @@ mod tests {
             applied(&store, &[&author], 0),
             before,
             "the unsigned operation never reaches the event store"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_wrong_tenant_carrier_is_rejected_before_ingest() {
+        let topic = group(26);
+        let author = key(26);
+        let event = chain_of(&author, 1, topic).remove(0);
+        let header = event.bytes.clone();
+        let relay_key = ed25519_dalek::SigningKey::from_bytes(&[24; 32]);
+        let body = Body {
+            domain: SYNC_DOMAIN.to_owned(),
+            context: topic.to_string(),
+            subject: None,
+            graph: None,
+            predecessor: None,
+            signer_id: "relay-24".to_owned(),
+            key: relay_key.verifying_key().to_bytes(),
+            suite: SUITE_ED25519.to_owned(),
+            payload_id: PayloadId::of(HashProfile::RawBlake3_256, &header).unwrap(),
+            payload_length: u64::try_from(header.len()).unwrap(),
+        };
+        let carrier = Envelope::sign(body, header.clone(), &relay_key)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+        let have = {
+            let mut heights = p2panda_core::logs::LogHeights::new();
+            heights
+                .entry(author.verifying_key())
+                .or_default()
+                .insert(ChainLog, 1);
+            postcard::to_allocvec(&LogSyncMessage::<ChainLog>::Have(heights)).unwrap()
+        };
+        let presync = postcard::to_allocvec(&LogSyncMessage::<ChainLog>::PreSync {
+            total_operations: 1,
+            total_bytes: u32::try_from(header.len()).unwrap(),
+        })
+        .unwrap();
+        let operation = postcard::to_allocvec(&LogSyncMessage::<ChainLog>::Operation((
+            header,
+            Some(carrier),
+        )))
+        .unwrap();
+
+        let (_dir, store) = open();
+        let before = applied(&store, &[&author], 0);
+        let client = endpoint_as(iroh_base::SecretKey::from_bytes(&[24; 32])).await;
+        let admission = admitted_config_with_remote_scope(
+            "relay-25",
+            25,
+            client.id(),
+            "relay-24",
+            24,
+            topic,
+            group(99).to_string(),
+        );
+        let (server, _router, mut results) = responder_admitted(&store, admission).await;
+        let conn = connect(&client, loopback(&server), SYNC_ALPN)
+            .await
+            .unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        send_message(
+            &mut send,
+            &Request {
+                topic,
+                method: SyncMethod::Log,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            next_message::<Answer>(&mut recv).await.unwrap(),
+            Answer::Agree(SyncMethod::Log)
+        );
+        for frame in [&have, &presync, &operation] {
+            write_frame(&mut send, frame).await.unwrap();
+        }
+        send.finish().unwrap();
+        while let Ok(Some(_frame)) = read_frame(&mut recv).await {}
+        let result = results.recv().await.unwrap();
+        conn.close(0_u32.into(), b"done");
+
+        assert!(
+            result.is_err(),
+            "a carrier outside the authenticated tenant is refused"
+        );
+        assert_eq!(
+            applied(&store, &[&author], 0),
+            before,
+            "the unauthorized carrier never reaches the event store"
         );
     }
 
