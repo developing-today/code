@@ -440,6 +440,7 @@ test("installed, the worker has the app's own files, and one it cannot fetch doe
   expect(w.caches.kept()).toEqual([
     "/console/",
     "/console/app.js",
+    "/console/ask-options.js",
     "/console/charts.js",
     "/console/files.json",
     "/console/icon.svg",
@@ -779,6 +780,7 @@ test("asked to forget, the worker drops what the app read and keeps the app itse
     "/console/",
     "/console/app.css",
     "/console/app.js",
+    "/console/ask-options.js",
     "/console/charts.js",
     "/console/files.json",
     "/console/icon.svg",
