@@ -71,6 +71,7 @@ pub mod fusion;
 pub mod gate;
 pub mod gemini;
 pub mod github_comments;
+pub mod github_objects;
 pub mod id_projection;
 pub mod join;
 pub mod label_migration;
