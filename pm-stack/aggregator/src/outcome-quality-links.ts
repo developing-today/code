@@ -81,3 +81,10 @@ export class FileOutcomeQualityLinkSource {
     return links;
   }
 }
+
+export async function appendOutcomeQualityLink(
+  _file: string,
+  _value: unknown,
+): Promise<"appended" | "already_present"> {
+  throw new Error("outcome_quality_link_writer_not_implemented");
+}
