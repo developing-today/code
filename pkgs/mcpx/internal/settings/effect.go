@@ -153,6 +153,7 @@ var EffectProbes = map[string]string{
 	"model.budget":                       "TestModelBudgetCapsAHooksTokensFromTheEnvironment",
 	"prompt.maxTokens":                   "TestPromptMaxTokensSetsAHooksTokenCapFromTheEnvironment",
 	"prompt.model":                       "TestPromptModelNamesAHooksModelFromTheEnvironment",
+	"repair.model":                       "TestRepairModelOverridesGeneratedModel",
 	"model.providers":                    "TestModelProvidersRoutesAProviderToItsEndpointFromTheEnvironment",
 	"model.profiles":                     "TestModelProfilesResolvesANamedChainFromTheEnvironment",
 	"model.timeout":                      "TestModelTimeoutBoundsAGenerationFromTheEnvironment",

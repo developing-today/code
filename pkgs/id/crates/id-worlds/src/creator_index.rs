@@ -649,6 +649,7 @@ mod tests {
                 description,
                 categories,
                 http_fetch_sources: &[],
+                level: None,
             },
             by,
         )

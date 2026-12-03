@@ -304,6 +304,10 @@ base64 = "0.23"
 # crate directly for its AddrIndex; the implementation under test is in
 # id-sync behind the same `dht` feature. Dev only.
 iroh-mainline-endpoint-discovery = "0.2"
+# In-process UDP address-index server for the local Mainline testnet. This
+# lets the world-discovery test verify a real Publisher -> index -> Resolver
+# round trip without using public index infrastructure.
+udp-addr-index = "0.2"
 
 # The DHT testnet test needs the `dht` feature (P7.3).
 [[test]]

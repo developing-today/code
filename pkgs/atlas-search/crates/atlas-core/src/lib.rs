@@ -83,6 +83,7 @@ pub mod muse;
 pub mod notes;
 pub mod occurrences;
 pub mod opencode;
+pub mod opencode_sweep;
 pub mod owner_inventory;
 pub mod pm_leg;
 pub mod query_embed;

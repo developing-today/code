@@ -278,6 +278,7 @@ mod tests {
                 description: None,
                 categories: &[],
                 http_fetch_sources: &[],
+                level: None,
             },
             &author,
         )
@@ -365,6 +366,7 @@ mod tests {
                 description: None,
                 categories: &[],
                 http_fetch_sources: &[],
+                level: None,
             },
             &author,
         )

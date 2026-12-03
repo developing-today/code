@@ -121,6 +121,13 @@ pub enum Algorithm {
     /// [`generate`] refuses this algorithm because the policy does
     /// not travel in a [`GenerateRequest`].
     AsciiPassword { len: usize },
+    /// An RFC 9562 UUIDv4 identifier (GEN-03, #18849). Produced by
+    /// [`generate_uuid4`], which owns the construction;
+    /// [`generate`] refuses this algorithm because the entry point
+    /// is parameter-free and needs no request. A UUID is an
+    /// identifier, never a bearer token: the artifact is always
+    /// classified [`Classification::Public`].
+    Uuid4,
 }
 
 impl Algorithm {
@@ -129,6 +136,7 @@ impl Algorithm {
         match self {
             Algorithm::RandomBytes { .. } => "random-bytes",
             Algorithm::AsciiPassword { .. } => "ascii-password",
+            Algorithm::Uuid4 => "uuid4",
         }
     }
 
@@ -137,6 +145,7 @@ impl Algorithm {
         match self {
             Algorithm::RandomBytes { .. } => false,
             Algorithm::AsciiPassword { .. } => false,
+            Algorithm::Uuid4 => false,
         }
     }
 
@@ -145,6 +154,7 @@ impl Algorithm {
         match (self, format) {
             (Algorithm::RandomBytes { .. }, Format::Raw) => true,
             (Algorithm::AsciiPassword { .. }, Format::Raw) => true,
+            (Algorithm::Uuid4, Format::Raw) => true,
         }
     }
 }
@@ -425,6 +435,11 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
                 "ascii passwords carry a policy; use generate_password",
             ));
         }
+        Algorithm::Uuid4 => {
+            return Err(GenerateError::UnsupportedCapability(
+                "uuid4 generation is parameter-free; use generate_uuid4",
+            ));
+        }
     }
     if let Some(signer) = signer {
         if !signer.holds_private_key() {
@@ -454,8 +469,8 @@ pub fn generate(
 
     let len = match request.algorithm {
         Algorithm::RandomBytes { len } => len,
-        // check() refuses AsciiPassword before this point.
-        Algorithm::AsciiPassword { .. } => unreachable!("checked above"),
+        // check() refuses AsciiPassword and Uuid4 before this point.
+        Algorithm::AsciiPassword { .. } | Algorithm::Uuid4 => unreachable!("checked above"),
     };
     let mut bytes = Zeroizing::new(vec![0u8; len]);
     entropy
@@ -498,7 +513,7 @@ pub struct OutputPolicy {
 pub trait Sink {
     /// Accept the artifact's receipt and its material bytes.
     fn accept(&mut self, receipt: &serde_json::Value, material: &[u8])
-    -> Result<(), GenerateError>;
+        -> Result<(), GenerateError>;
 }
 
 /// Hand an artifact to an explicit sink under an explicit policy. The
@@ -805,6 +820,63 @@ pub fn generate_password(
         material: Material::Secret(SecretBytes(Zeroizing::new(
             std::mem::take(&mut *password).into_bytes(),
         ))),
+    })
+}
+
+// ---------------------------------------------------------------------
+// GEN-03 slice 1 (#18849): RFC 9562 UUIDv4 identifiers.
+//
+// A UUIDv4 is formed from exactly 16 entropy bytes: the version
+// nibble and variant bits are overwritten per RFC 9562 §5.4 and the
+// remaining 122 bits are the drawn bytes, rendered in the canonical
+// 36-character lowercase hyphenated form. A UUID here is an
+// identifier, not a bearer token, so the artifact is always
+// classified [`Classification::Public`] and its material is the
+// public text. Generation is in memory only, on the GEN-01 entropy
+// seam; an entropy failure at either draw returns no artifact.
+
+/// The number of entropy bytes one UUIDv4 is formed from.
+pub const UUID4_BYTE_LEN: usize = 16;
+
+/// The length of the canonical UUID text form: 32 hex digits and
+/// four hyphens.
+pub const UUID4_TEXT_LEN: usize = 36;
+
+/// Generate one UUIDv4 identifier artifact.
+///
+/// Draws exactly [`UUID4_BYTE_LEN`] entropy bytes for the UUID,
+/// then the [`ArtifactId`] draw every generator in this module
+/// makes. On any entropy failure no artifact is returned.
+pub fn generate_uuid4(entropy: &mut dyn EntropySource) -> Result<GeneratedArtifact, GenerateError> {
+    let mut bytes = [0u8; UUID4_BYTE_LEN];
+    entropy
+        .fill(&mut bytes)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    // RFC 9562 §5.4: version 4 in the high nibble of byte 6, and
+    // the 10 variant bits in byte 8.
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+    let mut text = String::with_capacity(UUID4_TEXT_LEN);
+    for (i, b) in bytes.iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            text.push('-');
+        }
+        text.push_str(&format!("{b:02x}"));
+    }
+    debug_assert_eq!(text.len(), UUID4_TEXT_LEN);
+
+    let mut id = [0u8; ARTIFACT_ID_LEN];
+    entropy
+        .fill(&mut id)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    Ok(GeneratedArtifact {
+        id: ArtifactId(id),
+        version: CONTRACT_VERSION,
+        algorithm: Algorithm::Uuid4,
+        format: Format::Raw,
+        locator: None,
+        material: Material::Public(text.into_bytes()),
     })
 }
 
@@ -1704,5 +1776,133 @@ mod tests {
         assert_eq!(policy.sample_space_count().unwrap(), "12");
         let bits = policy.entropy_bits().unwrap();
         assert!((bits - 12f64.log2()).abs() < 1e-9, "{bits}");
+    }
+
+    // ---- GEN-03 (#18849): UUIDv4 identifiers ----
+
+    fn uuid4_text(a: &GeneratedArtifact) -> String {
+        String::from_utf8(a.public().unwrap().to_vec()).unwrap()
+    }
+
+    /// Parse the canonical text back to its 16 bytes, asserting the
+    /// canonical shape on the way: 36 chars, hyphens at 8/13/18/23,
+    /// lowercase hex elsewhere.
+    fn parse_uuid4(text: &str) -> [u8; UUID4_BYTE_LEN] {
+        let chars: Vec<char> = text.chars().collect();
+        assert_eq!(chars.len(), UUID4_TEXT_LEN, "{text}");
+        let mut bytes = [0u8; UUID4_BYTE_LEN];
+        let mut nibble = 0usize;
+        for (i, c) in chars.iter().enumerate() {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                assert_eq!(*c, '-', "{text}");
+                continue;
+            }
+            assert!(
+                c.is_ascii_hexdigit() && !c.is_ascii_uppercase(),
+                "non-lowercase-hex {c:?} in {text}"
+            );
+            let v = c.to_digit(16).unwrap() as u8;
+            if nibble % 2 == 0 {
+                bytes[nibble / 2] = v << 4;
+            } else {
+                bytes[nibble / 2] |= v;
+            }
+            nibble += 1;
+        }
+        assert_eq!(nibble, 32, "{text}");
+        bytes
+    }
+
+    fn assert_uuid4_shape(text: &str) {
+        let bytes = parse_uuid4(text);
+        assert_eq!(bytes[6] >> 4, 4, "version nibble: {text}");
+        assert_eq!(bytes[8] >> 6, 0b10, "variant bits: {text}");
+        assert_eq!(text.as_bytes()[14], b'4', "{text}");
+        assert!(
+            matches!(text.as_bytes()[19], b'8' | b'9' | b'a' | b'b'),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn uuid4_deterministic_fake_proves_byte_placement() {
+        // Oracle: RFC 9562 §5.4 applied by hand to the fixture bytes
+        // 0x00..=0x0f — byte 6 becomes 0x46, byte 8 becomes 0x88.
+        let mut e = CountingEntropy::new(0x00);
+        let a = generate_uuid4(&mut e).unwrap();
+        assert_eq!(uuid4_text(&a), "00010203-0405-4607-8809-0a0b0c0d0e0f");
+        assert_eq!(e.draws, 2, "one draw for the UUID, one for the ID");
+        assert_eq!(
+            a.id().as_bytes(),
+            &[
+                0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d,
+                0x1e, 0x1f
+            ],
+            "the artifact ID is the second draw"
+        );
+        assert_eq!(a.classification(), Classification::Public);
+        assert!(a.secret().is_none(), "a UUID is not secret material");
+        assert_eq!(a.algorithm(), Algorithm::Uuid4);
+        let receipt = a.receipt().to_string();
+        assert!(receipt.contains("\"algorithm\":\"uuid4\""), "{receipt}");
+        assert!(
+            receipt.contains("\"classification\":\"public\""),
+            "{receipt}"
+        );
+        assert!(receipt.contains("\"length\":36"), "{receipt}");
+    }
+
+    #[test]
+    fn uuid4_shape_holds_across_sources() {
+        // Property check over deterministic seeds and the OS source:
+        // every output parses, is canonical, and carries the version
+        // and variant bits.
+        for start in [0x00u8, 0x37, 0x80, 0xf0, 0xff] {
+            let mut e = CountingEntropy::new(start);
+            for _ in 0..64 {
+                let a = generate_uuid4(&mut e).unwrap();
+                assert_uuid4_shape(&uuid4_text(&a));
+            }
+        }
+        for _ in 0..64 {
+            let a = generate_uuid4(&mut OsEntropy).unwrap();
+            assert_uuid4_shape(&uuid4_text(&a));
+        }
+    }
+
+    #[test]
+    fn uuid4_entropy_failure_returns_no_artifact() {
+        let mut failing = FailingEntropy { draws: 0 };
+        assert!(matches!(
+            generate_uuid4(&mut failing),
+            Err(GenerateError::EntropyUnavailable)
+        ));
+        assert_eq!(failing.draws, 1);
+
+        // Failure on the artifact-ID draw is equally fatal: the UUID
+        // was formed but no artifact escapes.
+        let mut second = FailSecondDraw { draws: 0 };
+        assert!(matches!(
+            generate_uuid4(&mut second),
+            Err(GenerateError::EntropyUnavailable)
+        ));
+        assert_eq!(second.draws, 2);
+    }
+
+    #[test]
+    fn uuid4_generate_refuses_before_drawing() {
+        let mut e = CountingEntropy::new(0);
+        let req = GenerateRequest {
+            version: CONTRACT_VERSION,
+            algorithm: Algorithm::Uuid4,
+            format: Format::Raw,
+            classification: Classification::Public,
+            locator: None,
+        };
+        assert!(matches!(
+            generate(&req, &mut e, None),
+            Err(GenerateError::UnsupportedCapability(_))
+        ));
+        assert_eq!(e.draws, 0, "a refused request draws no entropy");
     }
 }
