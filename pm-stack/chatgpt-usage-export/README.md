@@ -37,18 +37,18 @@ when the weekly export arrives; the importer stores no message text.
 
 ## Output and failure behavior
 
-The importer writes `latest.json`, appends `history.jsonl`, and keeps a
-small `state.json` fingerprint under `~/atlas/chatgpt-usage-export/`. A
-success record contains native conversation IDs, assigned IDs, worker
-IDs, timestamps, model IDs when present, and message counts. Token usage
-is `null`: the export does not provide the per-session token totals needed
-for a truthful usage reading.
+The importer writes `latest.json` and appends `history.jsonl` under
+`~/atlas/chatgpt-usage-export/`. A success record contains native
+conversation IDs, assigned IDs, worker IDs, timestamps, model IDs when
+present, and message counts. Token usage is `null`: the export does not
+provide the per-session token totals needed for a truthful usage reading.
+The exported file's modification time is retained as `exportedAt`; an
+unchanged weekly archive remains readable only while it is within the
+10-day freshness bound, and its stable IDs make re-reading idempotent.
 
 Missing, stale, invalid, or unmapped input replaces `latest.json` with a
 failure status and an empty `sessions` array, and the command exits
-non-zero. Re-running the same export and map reports `export-unchanged`
-without re-publishing it as a fresh reading. No conversation content is
-written to the output.
+non-zero. No conversation content is written to the output.
 
 ## Run and test
 

@@ -32,7 +32,6 @@ MAX_SHARD_BYTES = 256 * 1024 * 1024
 ASSIGNED_ID = re.compile(r"^asg_[0-9a-f]{32}$")
 EXIT_CODES = {
     "ok": 0,
-    "export-unchanged": 0,
     "export-missing": 3,
     "export-stale": 4,
     "mapping-missing": 5,
@@ -102,7 +101,7 @@ def parser() -> argparse.ArgumentParser:
     value = argparse.ArgumentParser(description="Import ChatGPT conversation IDs linked to Fleet assigned sessions")
     value.add_argument("--export-root", metavar="PATH", help="weekly export ZIP, unpacked export directory, or inbox directory")
     value.add_argument("--mapping", metavar="PATH", help="JSONL map from conversation_id to an asg_ session ID")
-    value.add_argument("--out-dir", metavar="DIR", help="directory for latest.json, history.jsonl, and import state")
+    value.add_argument("--out-dir", metavar="DIR", help="directory for latest.json and history.jsonl")
     return value
 
 
@@ -328,19 +327,18 @@ def hash_export(root: Path) -> str:
 
 def file_export_time(root: Path) -> dt.datetime:
     try:
-        return dt.datetime.fromtimestamp(root.stat().st_mtime, dt.timezone.utc)
+        if root.is_dir():
+            files = sorted(p for p in root.glob("conversations*.json") if p.is_file())
+            if not files:
+                raise ImportFailure("export-missing", f"no conversations*.json shards in {root}")
+            modified = max(path.stat().st_mtime for path in files)
+        else:
+            modified = root.stat().st_mtime
+        return dt.datetime.fromtimestamp(modified, dt.timezone.utc)
+    except ImportFailure:
+        raise
     except OSError as error:
         raise ImportFailure("export-invalid", f"cannot stat export {root}: {error}") from error
-
-
-def load_state(path: Path) -> dict[str, Any]:
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
 def atomic_write(path: Path, text: str) -> None:
@@ -361,7 +359,7 @@ def atomic_write(path: Path, text: str) -> None:
         raise
 
 
-def write_document(out_dir: Path, document: dict[str, Any], state: dict[str, Any] | None = None) -> None:
+def write_document(out_dir: Path, document: dict[str, Any]) -> None:
     out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     serialized = json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n"
     atomic_write(out_dir / "latest.json", serialized)
@@ -371,8 +369,6 @@ def write_document(out_dir: Path, document: dict[str, Any], state: dict[str, Any
         history.write(serialized)
         history.flush()
         os.fsync(history.fileno())
-    if state is not None:
-        atomic_write(out_dir / "state.json", json.dumps(state, sort_keys=True, indent=2) + "\n")
 
 
 def failure(status: str, detail: str, now: dt.datetime) -> dict[str, Any]:
@@ -390,7 +386,7 @@ def run(
     args: argparse.Namespace,
     env: dict[str, str] | None = None,
     now: dt.datetime | None = None,
-) -> tuple[int, tuple[Path | None, dict[str, Any], dict[str, Any] | None]]:
+) -> tuple[int, tuple[Path | None, dict[str, Any]]]:
     env = env if env is not None else dict(os.environ)
     now = now or utc_now()
     try:
@@ -405,12 +401,6 @@ def run(
         sessions = match_conversations(conversations, mapping)
         content_hash = hash_export(export_file)
         mapping_hash = hashlib.sha256(mapping_path.read_bytes()).hexdigest()
-        state_path = out_dir / "state.json"
-        previous = load_state(state_path)
-        fingerprint = hashlib.sha256(f"{content_hash}:{mapping_hash}".encode("ascii")).hexdigest()
-        if previous.get("fingerprint") == fingerprint:
-            document = failure("export-unchanged", "this export and mapping were already processed; drop the next weekly export or update the explicit mapping", now)
-            return EXIT_CODES[document["status"]], (out_dir, document, None)
         document = {
             "service": SERVICE,
             "source": SOURCE,
@@ -430,8 +420,7 @@ def run(
                 "tokenUsage": None,
             },
         }
-        state = {"fingerprint": fingerprint, "exportSha256": content_hash, "mappingSha256": mapping_hash, "lastImportedAt": iso(now)}
-        return EXIT_CODES["ok"], (out_dir, document, state)
+        return EXIT_CODES["ok"], (out_dir, document)
     except ImportFailure as error:
         try:
             _, _, out_dir = _resolve_paths(args, env)
@@ -439,17 +428,17 @@ def run(
             # The command has no usable HOME and no explicit output path;
             # report the configuration error without attempting a write.
             document = failure(error.status, error.detail, now)
-            return EXIT_CODES.get(error.status, 9), (None, document, None)
+            return EXIT_CODES.get(error.status, 9), (None, document)
         document = failure(error.status, error.detail, now)
-        return EXIT_CODES.get(error.status, 9), (out_dir, document, None)
+        return EXIT_CODES.get(error.status, 9), (out_dir, document)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     code, result = run(args)
-    out_dir, document, state = result
+    out_dir, document = result
     if out_dir is not None:
-        write_document(out_dir, document, state)
+        write_document(out_dir, document)
     print(json.dumps(document, sort_keys=True))
     return code
 

@@ -78,7 +78,7 @@ class ChatGptUsageExportTests(unittest.TestCase):
                 env={"HOME": temp},
                 now=NOW,
             )
-            _, document, state = result
+            _, document = result
             self.assertEqual(code, 0)
             self.assertEqual(document["status"], "ok")
             self.assertEqual(document["identityKey"], "conversation_id-to-assigned_session_id")
@@ -92,8 +92,7 @@ class ChatGptUsageExportTests(unittest.TestCase):
                 "workerId": "agent-next-27-local",
             }])
             self.assertEqual(document["totals"]["tokenUsage"], None)
-            self.assertIsNotNone(state)
-            exporter.write_document(out_dir, document, state)
+            exporter.write_document(out_dir, document)
             persisted = (out_dir / "latest.json").read_text(encoding="utf-8")
             self.assertNotIn("private message body", persisted)
             self.assertNotIn("private assistant body", persisted)
@@ -115,20 +114,24 @@ class ChatGptUsageExportTests(unittest.TestCase):
 
     def test_generated_exact_maps_preserve_every_pair(self) -> None:
         # Property oracle: output conversation IDs equal the export ID set,
-        # and each assigned ID equals the explicit mapping for that ID.
+        # each assigned ID equals its explicit mapping, and mapping row
+        # order cannot change the export's stable order.
         rng = random.Random(2072)
         for case in range(200):
             size = rng.randint(1, 30)
             ids = [f"conv-{case}-{index}" for index in range(size)]
             conversations = [{"conversationId": value} for value in ids]
+            mapping_order = list(ids)
+            rng.shuffle(mapping_order)
             mapping = {
                 value: {
                     "assignedSessionId": assigned(rng.randrange(1, 2**64)),
                     "workerId": f"worker-{rng.randrange(1, 20)}",
                 }
-                for value in ids
+                for value in mapping_order
             }
             result = exporter.match_conversations(conversations, mapping)
+            self.assertEqual([row["conversationId"] for row in result], ids)
             self.assertEqual({row["conversationId"] for row in result}, set(ids))
             self.assertEqual(len(result), len(ids))
             for row in result:
@@ -144,11 +147,29 @@ class ChatGptUsageExportTests(unittest.TestCase):
                 env={"HOME": temp},
                 now=NOW,
             )
-            _, document, state = result
+            _, document = result
             self.assertEqual(code, exporter.EXIT_CODES["export-missing"])
             self.assertEqual(document["status"], "export-missing")
             self.assertEqual(document["sessions"], [])
-            self.assertIsNone(state)
+
+    def test_mapping_incomplete_run_writes_no_attributed_sessions(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="chatgpt-r3-unmapped-") as temp:
+            root = Path(temp)
+            archive_path = root / "weekly-export.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("conversations.json", json.dumps([conversation("conv-a")]))
+            os.utime(archive_path, (NOW.timestamp(), NOW.timestamp()))
+            mapping_path = root / "mapping.jsonl"
+            mapping_path.write_text("", encoding="utf-8")
+            code, result = exporter.run(
+                args(archive_path, mapping_path, root / "out"),
+                env={"HOME": temp},
+                now=NOW,
+            )
+            _, document = result
+            self.assertEqual(code, exporter.EXIT_CODES["mapping-missing"])
+            self.assertEqual(document["status"], "mapping-missing")
+            self.assertEqual(document["sessions"], [])
 
     def test_mapping_validation_requires_the_r1_assigned_id_shape(self) -> None:
         with tempfile.TemporaryDirectory(prefix="chatgpt-r3-map-") as temp:
