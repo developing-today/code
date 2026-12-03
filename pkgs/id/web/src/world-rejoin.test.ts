@@ -176,6 +176,32 @@ describe("world page rejoin (ghost WebSocket, #1461)", () => {
     expect(FakeSocket.all).toHaveLength(1);
   });
 
+  it("does not let an unknown-release confirmation bypass preflight", async () => {
+    FakeSocket.all.length = 0;
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(
+          JSON.stringify({
+            active_module_hash: "ab".repeat(32),
+            active_module_provenance: null,
+          }),
+          { status: 200 },
+        ),
+    );
+    try {
+      q<HTMLInputElement>("[data-world-capability]").value = "legacy-capability";
+      q<HTMLButtonElement>("[data-world-join]").click();
+      q<HTMLButtonElement>("[data-world-connect-once]").click();
+      await flushAsync();
+      expect(FakeSocket.all).toHaveLength(0);
+      expect(status()).toMatch(/release/i);
+    } finally {
+      vi.stubGlobal("fetch", realFetch);
+    }
+  });
+
   it("a genuine unexpected drop still auto-reconnects with backoff", async () => {
     const current = FakeSocket.all.at(-1) as FakeSocket;
     current.serverDrop();
