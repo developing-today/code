@@ -639,6 +639,11 @@ impl WorldCore {
         let mut program = None;
         let mut replay = Vec::new();
         let mut present: BTreeMap<u64, u64> = BTreeMap::new();
+        // The install a `ProgramStateCarried` entry may still attach to
+        // (#8546): its sequence and the module it replaced. Only the
+        // install's own builder record and the funnel's control metadata
+        // may sit between the two.
+        let mut carry_target: Option<(u64, Option<String>)> = None;
         let entries: Vec<JournalEntry> = entries.into_iter().collect();
         // #557 Phase 2: enforce the per-world total memory budget at
         // restore. The effective limit resolves the journal's FINAL
@@ -800,6 +805,7 @@ impl WorldCore {
                     }
                 }
             }
+            let pending_carry = carry_target.take();
             match entry {
                 JournalEntry::Created { .. } => anyhow::bail!("duplicate world journal header"),
                 JournalEntry::Issued {
@@ -1521,6 +1527,7 @@ impl WorldCore {
                     core.append_stamp_seq = core.append_stamp_seq.saturating_add(1);
                     stamps_seen = stamps_seen.saturating_add(1);
                     stamp_coverage = Some((writer, epoch));
+                    carry_target = pending_carry;
                 }
                 JournalEntry::MirrorPositionReceipt {
                     position,
@@ -1541,6 +1548,7 @@ impl WorldCore {
                         writer,
                     })
                     .map_err(anyhow::Error::new)?;
+                    carry_target = pending_carry;
                 }
                 JournalEntry::CheckpointSnapshotPart {
                     sequence,
@@ -1563,7 +1571,40 @@ impl WorldCore {
                 // Audit-only: the install is carried by the `Committed`
                 // `ProgramInstalled` event; this entry records who ordered it
                 // and changes no restored state.
-                JournalEntry::BuilderInstalled { .. } => {}
+                JournalEntry::BuilderInstalled { .. } => carry_target = pending_carry,
+                // An upgrade (#8546): the install just replayed starts from
+                // the state its predecessor left, not from a fresh guest,
+                // and that state already reflects every handoff transfer
+                // the predecessor applied, so none is replayed into it.
+                JournalEntry::ProgramStateCarried {
+                    sequence,
+                    from_module_hash,
+                    snapshot,
+                } => {
+                    let Some((install_sequence, replaced)) = pending_carry else {
+                        anyhow::bail!(
+                            "carried program state does not follow the install it belongs to"
+                        );
+                    };
+                    ensure!(
+                        sequence == install_sequence && sequence == core.sequence,
+                        "carried program state names install {sequence}, \
+                         but follows install {install_sequence}"
+                    );
+                    ensure!(
+                        replaced.as_deref() == Some(from_module_hash.as_str()),
+                        "carried program state names a module the install did not replace"
+                    );
+                    let Some(installed) = program.as_mut() else {
+                        anyhow::bail!("carried program state has no installed program");
+                    };
+                    ensure!(
+                        installed.snapshot.is_none(),
+                        "install already carries a program state"
+                    );
+                    installed.snapshot = Some(snapshot);
+                    replay.clear();
+                }
                 // Audit-only: the copied entries already reproduce the parent.
                 JournalEntry::Forked { .. } => {}
                 JournalEntry::System { event } => {
@@ -1633,6 +1674,7 @@ impl WorldCore {
                             provenance,
                             ..
                         } => {
+                            carry_target = Some((event.sequence, core.active_module_hash.clone()));
                             core.active_module_hash = Some(module_hash.clone());
                             core.active_module_provenance = provenance.clone();
                             core.active_seed = *seed;

@@ -22,7 +22,7 @@ Each remote is one unit:
 - **identity**: the peer's expected identity, an ssh host key
   (`"<keytype> <base64>"`) or an iroh node ID. A mismatch fails closed.
 - **promotable**: whether the remote lets a caller promote its own
-  connections (design D5, a later slice). Default false.
+  connections (see [Promotion](#promotion)). Default false.
 
 The remotes file is `remotes.json` beside `fleet.toml`
 (`${XDG_CONFIG_HOME:-~/.config}/fleet/`, or the directory of `FLEET_CONFIG`),
@@ -38,6 +38,7 @@ fleet remote remove <alias>
 fleet remote list [--json]
 fleet remote show <alias> [--json]
 fleet remote stats [<alias>] [--json]
+fleet remote promote <path> [--as ALIAS]
 ```
 
 - `add` records a remote. An `ssh://` remote needs `--identity`, because a
@@ -45,7 +46,8 @@ fleet remote stats [<alias>] [--json]
   unless `--replace` is given. `--auth` must be a valid secret route name.
 - `remove` forgets a remote and its stats.
 - `list` prints every remote: alias, endpoint, auth route (or `none`),
-  whether an identity is pinned, and `promotable` when set.
+  whether an identity is pinned, `promotable` when set, and `via <path>`
+  for a promoted remote.
 - `show` prints one remote's record, its endpoint kind and its counters.
 - `stats` prints calls, `ok`, `failed`, `unreachable` and `cancelled` counts, when the
   peer last answered, and the last latency, for one remote or all.
@@ -78,15 +80,16 @@ Each dial runs remote `fleet` with the caller's argv, once:
 ## Running on remotes (`--on`)
 
 ```
-fleet --on <selector> [--mode map|collect|any|some|first] [--only ok|failed] [--tee FILE] [--select EXPR] <subcommand> [args]
+fleet --on <selector> [--mode map|collect|any|some|first] [--only ok|failed] [--tee FILE] [--select EXPR] [--walk [--max-depth N]] <subcommand> [args]
 ```
 
 `--on` comes first. The other fan-out flags may sit beside it or at the end
 of the line (`fleet --on all sessions list --only failed`). After `--`,
 everything is passed to the remote verbatim.
 
-- **Selector.** `all`, an alias, a glob over aliases (`*` and `?`), or a
-  comma list of these. Matches are deduplicated in order. An unknown alias,
+- **Selector.** `all`, an alias, a glob over aliases (`*` and `?`), a
+  dotted path such as `B.C` (C as B knows it, run through B), or a comma
+  list of these. Matches are deduplicated in order. An unknown alias,
   an empty part or a selector that matches nothing is a usage error (exit 2).
 - **Dial.** Each target is dialled once, as described above. Secrets resolve
   before any connection opens; the dials then run in parallel.
@@ -133,3 +136,46 @@ fleet --on 'box-*' kv get build-state --select '.status'
   `detail`. The run goes on, and the line counts toward the mode's exit and
   stop rules like any other failure.
 - `--only` filters on the outcome after projection.
+
+## Walking (`--walk`)
+
+`--walk` also runs the subcommand on each target's own remotes, and on
+theirs, breadth first (design D5, slice S4):
+
+```
+fleet --on all --walk kv get build-state
+```
+
+- A child is asked for only after its parent answered `ok`: the parent
+  runs `fleet remote list --json`, and each child is then dialled through
+  the parent (`fleet --on <child> -- ...` on the parent), so the parent's
+  own pinned identity and auth route are used for that hop.
+- A child's line names it by its dotted path (`B.D`) and carries its real
+  `path` and `depth`.
+- `--max-depth N` (default 3) is the longest path dialled.
+- Each machine runs once. A visited set is keyed by the expected identity
+  (the host key or node ID), not the alias, so a second path to the same
+  machine, or a loop back to one already reached, prints one line with
+  outcome `duplicate`, `duplicate_of` set to the first path, and no dial.
+  A `duplicate` line adds nothing to the exit code, and `--only` drops it.
+- The modes hold across levels: `first` stops the walk at its first
+  failure, `any` at its first success, and `collect` prints every level in
+  one array.
+- A hop that cannot reach the next one ends that target there: the line is
+  `failed` (or `unreachable`) with `detail` naming the hop (`via B: ...`).
+
+## Promotion
+
+`fleet remote promote B.D [--as ALIAS]` makes B's connection D addressable
+here as `D` (or ALIAS):
+
+- It is allowed only when every record along the path is `promotable`:
+  this fleet's record of B (B lets its connections be promoted) and B's
+  record of D (that connection allows it). A refusal names the owner, for
+  example "`B` does not let `C` be promoted".
+- The promoted record keeps D's endpoint and identity, holds no auth
+  route (the auth stays with B), and stores the real path `B.D`. Its dials
+  go through B, and its result lines report `path` `["B","D"]` and
+  `depth` 2: promotion changes addressing, not provenance.
+- With A connected to B, B to C and D, where C refuses and D allows, A
+  exposes `B`, `D`, `B.C` and `B.D`.

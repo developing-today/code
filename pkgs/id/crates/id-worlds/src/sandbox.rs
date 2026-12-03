@@ -1537,6 +1537,13 @@ impl crate::world::WorldProgram for WorldInstance {
             .map(Some)
             .context("Roc world snapshot must be valid UTF-8")
     }
+
+    /// Start this freshly instantiated guest from a carried state (#8546).
+    /// A guest without a `plaza_restore` export, or one that rejects the
+    /// state, refuses; the caller discards it.
+    fn restore_state(&mut self, snapshot: &str) -> Result<()> {
+        Self::restore(self, snapshot.as_bytes())
+    }
 }
 
 struct GuestBuffer {

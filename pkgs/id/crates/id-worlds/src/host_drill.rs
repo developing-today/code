@@ -20,6 +20,15 @@
 //! Scheduling the drill itself and cross-host adoption stay follow-ups on
 //! #13744 (a drill restores into scratch outside every data root, so the
 //! import collision question does not arise here).
+//!
+//! The same append-only file also carries deletion tombstones (#18856,
+//! world-archive contract §3): when a world is deleted everywhere, a
+//! [`DrillRecordKind::Tombstone`] line is appended — never a rewrite —
+//! recording the world's identity and journal head at deletion, so a
+//! later restore can refuse to resurrect it. This module provides the
+//! record, its append/read path and the §3.4 head comparison; the
+//! delete operation and the restore refusal itself are the follow-on
+//! slices of #18856.
 
 use std::path::{Path, PathBuf};
 
@@ -29,7 +38,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::host::{HostFile, open_in_root};
 use crate::world::WorldLimits;
-use crate::world_export::{export_world_to_file, import_world_from_file};
+use crate::world_export::{ExportManifest, export_world_to_file, import_world_from_file};
 use crate::world_limits::RuntimeLimits;
 use crate::world_session::WorldService;
 use crate::world_storage::JOURNAL_FILE;
@@ -104,9 +113,92 @@ impl ReplayFingerprint {
     }
 }
 
-/// One drill attempt, as appended to [`DRILL_RECORD_FILE_NAME`].
+/// What one line of [`DRILL_RECORD_FILE_NAME`] records. Lines written
+/// before this field existed carry no `kind` and parse as
+/// [`DrillRecordKind::Drill`]: the file stays readable by construction,
+/// in both directions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DrillRecordKind {
+    /// A drill attempt (the original line shape).
+    #[default]
+    Drill,
+    /// A deletion tombstone (#18856 contract §3.3/§3.5): the world was
+    /// deleted everywhere and this line is the retained record a later
+    /// restore is refused against.
+    Tombstone,
+}
+
+/// The payload of a [`DrillRecordKind::Tombstone`] line: the binding
+/// data of #18856 contract §3.3, taken from the world's
+/// [`ExportManifest`] at deletion — the world identity (its journal
+/// `Created` header's ID), the journal head at deletion, and the
+/// digest of the exact journal bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletionTombstone {
+    /// Journal entries covered at deletion: the head the tombstone
+    /// binds. §3.4's test compares an export's head against this.
+    pub journal_head: u64,
+    /// Lowercase hex of the blake3 hash of the exact journal bytes at
+    /// deletion ([`ExportManifest::journal_digest`]).
+    pub journal_digest: String,
+}
+
+/// A world's deletion tombstone, read back from the drill record
+/// file: the retained answer to "was this world deleted, and at what
+/// journal head" (#18856 contract §3.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldTombstone {
+    /// The deleted world's identity (its journal `Created` header ID).
+    pub world: String,
+    /// Unix seconds (UTC) when the tombstone was recorded.
+    pub at_secs: u64,
+    /// Journal head at deletion.
+    pub journal_head: u64,
+    /// Digest of the exact journal bytes at deletion.
+    pub journal_digest: String,
+}
+
+impl WorldTombstone {
+    /// The tombstone a deletion records from the world's export
+    /// manifest: identity, head and journal digest bind from the
+    /// manifest's fields, so the record cannot drift from the export
+    /// it was taken from.
+    #[must_use]
+    pub fn from_manifest(manifest: &ExportManifest, at_secs: u64) -> Self {
+        Self {
+            world: manifest.world.clone(),
+            at_secs,
+            journal_head: manifest.entries,
+            journal_digest: manifest.journal_digest.clone(),
+        }
+    }
+
+    /// The §3.4 refusal test: an export whose head is at or below the
+    /// tombstone's head is an export of the deleted world at or
+    /// before its deletion — restoring it would undo the deletion.
+    /// An export whose head is beyond the tombstone's provably
+    /// continued past the deletion point and is not this tombstone's
+    /// to refuse.
+    #[must_use]
+    pub fn covers_export_head(&self, export_head: u64) -> bool {
+        self.journal_head >= export_head
+    }
+}
+
+/// One line of [`DRILL_RECORD_FILE_NAME`]: a drill attempt, or — with
+/// `kind` set to [`DrillRecordKind::Tombstone`] — a deletion
+/// tombstone, whose drill fields carry no meaning and whose payload
+/// is in `tombstone`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DrillRecord {
+    /// What this line records; absent in lines written before
+    /// tombstones existed, which are drills.
+    #[serde(default)]
+    pub kind: DrillRecordKind,
+    /// The deletion payload, present exactly on tombstone lines.
+    #[serde(default)]
+    pub tombstone: Option<DeletionTombstone>,
     /// Unix seconds (UTC) when the drill finished.
     pub at_secs: u64,
     /// The drilled world.
@@ -194,6 +286,85 @@ pub fn read_drill_records(root: &Path) -> Result<Vec<DrillRecord>> {
     Ok(records)
 }
 
+impl DrillRecord {
+    /// The tombstone line for `tombstone` (#18856 contract §3.5): a
+    /// record of kind [`DrillRecordKind::Tombstone`] whose drill
+    /// fields are inert — freshness and status never judge it, because
+    /// [`drill_freshness`] filters on kind.
+    #[must_use]
+    pub fn deletion_tombstone(tombstone: &WorldTombstone) -> Self {
+        Self {
+            kind: DrillRecordKind::Tombstone,
+            tombstone: Some(DeletionTombstone {
+                journal_head: tombstone.journal_head,
+                journal_digest: tombstone.journal_digest.clone(),
+            }),
+            at_secs: tombstone.at_secs,
+            world: tombstone.world.clone(),
+            outcome: DrillOutcome::Fail,
+            stage: "delete".to_owned(),
+            source: None,
+            restored: None,
+            journal_identical: false,
+            mismatches: Vec::new(),
+            export_entries: None,
+            error: None,
+        }
+    }
+}
+
+/// Append a deletion tombstone for `tombstone` to the data root's
+/// drill record file (#18856 contract §3.3/§3.5): the record is
+/// appended, never rewritten into history, and is retained after the
+/// world is gone. Uses the same durability path as drill records.
+///
+/// # Errors
+///
+/// Fails on any filesystem error; the tombstone is lost then, and a
+/// deletion that cannot record its tombstone must not be reported as
+/// complete.
+pub fn append_world_tombstone(root: &Path, tombstone: &WorldTombstone) -> Result<PathBuf> {
+    append_drill_record(root, &DrillRecord::deletion_tombstone(tombstone))
+}
+
+/// Every deletion tombstone in the data root's drill record, oldest
+/// first.
+///
+/// # Errors
+///
+/// Fails when the record file exists but cannot be read or parsed.
+pub fn read_world_tombstones(root: &Path) -> Result<Vec<WorldTombstone>> {
+    Ok(read_drill_records(root)?
+        .into_iter()
+        .filter_map(|record| tombstone_of(&record))
+        .collect())
+}
+
+/// The tombstone one record line carries, if it is a tombstone line.
+fn tombstone_of(record: &DrillRecord) -> Option<WorldTombstone> {
+    if record.kind != DrillRecordKind::Tombstone {
+        return None;
+    }
+    let payload = record.tombstone.as_ref()?;
+    Some(WorldTombstone {
+        world: record.world.clone(),
+        at_secs: record.at_secs,
+        journal_head: payload.journal_head,
+        journal_digest: payload.journal_digest.clone(),
+    })
+}
+
+/// The newest tombstone for `world` in `records`, if the world was
+/// deleted: judged by timestamp, not file order, like freshness.
+#[must_use]
+pub fn tombstone_for(records: &[DrillRecord], world: &str) -> Option<WorldTombstone> {
+    records
+        .iter()
+        .filter(|record| record.world == world)
+        .filter_map(tombstone_of)
+        .max_by_key(|tombstone| tombstone.at_secs)
+}
+
 /// How long a world may go without a passing drill before the
 /// missing-success alarm fires, unless the operator says otherwise: one
 /// week. A drill that passed exactly this long ago still counts.
@@ -230,7 +401,9 @@ pub fn drill_freshness(
     now_secs: u64,
     max_age_secs: u64,
 ) -> DrillFreshness {
-    let mine = records.iter().filter(|record| record.world == world);
+    let mine = records
+        .iter()
+        .filter(|record| record.world == world && record.kind == DrillRecordKind::Drill);
     let last_pass_at_secs = mine
         .clone()
         .filter(|record| record.outcome == DrillOutcome::Pass)
@@ -368,6 +541,8 @@ pub async fn run_restore_drill(
                 DrillOutcome::Fail
             };
             let record = DrillRecord {
+                kind: DrillRecordKind::Drill,
+                tombstone: None,
                 at_secs,
                 world: world.to_owned(),
                 outcome,
@@ -387,6 +562,8 @@ pub async fn run_restore_drill(
         }
         Err(stage) => {
             let record = DrillRecord {
+                kind: DrillRecordKind::Drill,
+                tombstone: None,
                 at_secs,
                 world: world.to_owned(),
                 outcome: DrillOutcome::Fail,
@@ -551,6 +728,8 @@ mod tests {
 
         for (at_secs, outcome) in [(1, DrillOutcome::Pass), (2, DrillOutcome::Fail)] {
             let record = DrillRecord {
+                kind: DrillRecordKind::Drill,
+                tombstone: None,
                 at_secs,
                 world: "w".to_owned(),
                 outcome,
@@ -573,6 +752,8 @@ mod tests {
 
     fn drill_record(at_secs: u64) -> DrillRecord {
         DrillRecord {
+            kind: DrillRecordKind::Drill,
+            tombstone: None,
             at_secs,
             world: "w".to_owned(),
             outcome: DrillOutcome::Pass,
@@ -762,5 +943,99 @@ mod tests {
         assert!(record.error.is_some());
 
         assert_eq!(tree(&dir), world_before);
+    }
+    fn tombstone(world: &str, at_secs: u64, journal_head: u64) -> WorldTombstone {
+        WorldTombstone {
+            world: world.to_owned(),
+            at_secs,
+            journal_head,
+            journal_digest: "ab12".to_owned(),
+        }
+    }
+
+    // Oracle (#18856 contract §3.3/§3.5): a tombstone appended to the
+    // drill record reads back with its binding data intact, beside
+    // the drill lines, oldest first.
+    #[test]
+    fn tombstones_append_and_read_back_beside_drills() {
+        let root = tempfile::TempDir::new().unwrap();
+        assert!(read_world_tombstones(root.path()).unwrap().is_empty());
+
+        append_drill_record(root.path(), &drill_record(1)).unwrap();
+        append_world_tombstone(root.path(), &tombstone("w", 2, 9)).unwrap();
+
+        let records = read_drill_records(root.path()).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].kind, DrillRecordKind::Drill);
+        assert_eq!(records[1].kind, DrillRecordKind::Tombstone);
+
+        let tombstones = read_world_tombstones(root.path()).unwrap();
+        assert_eq!(tombstones, vec![tombstone("w", 2, 9)]);
+        assert_eq!(tombstone_for(&records, "w"), Some(tombstone("w", 2, 9)));
+        assert_eq!(tombstone_for(&records, "other"), None);
+    }
+
+    // Oracle (#18856 contract §3.5): drill lines written before the
+    // kind field existed carry no `kind` and still parse — as drills,
+    // never as tombstones.
+    #[test]
+    fn pre_tombstone_drill_lines_still_parse_as_drills() {
+        let root = tempfile::TempDir::new().unwrap();
+        let legacy = r#"{"at_secs":5,"world":"w","outcome":"pass","stage":"compare","source":null,"restored":null,"journal_identical":true,"mismatches":[],"export_entries":3,"error":null}"#;
+        std::fs::write(drill_record_path(root.path()), format!("{legacy}\n")).unwrap();
+        let records = read_drill_records(root.path()).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].kind, DrillRecordKind::Drill);
+        assert_eq!(records[0].tombstone, None);
+        assert!(read_world_tombstones(root.path()).unwrap().is_empty());
+    }
+
+    // Oracle (#18856 contract §3.5): a tombstone is not a drill
+    // attempt — the missing-success alarm judges drills only, so a
+    // deleted world neither gains a pass nor a failure from its
+    // tombstone line.
+    #[test]
+    fn a_tombstone_line_is_not_a_drill_attempt() {
+        let records = [
+            record_for("w", 900, DrillOutcome::Pass),
+            DrillRecord::deletion_tombstone(&tombstone("w", 950, 9)),
+        ];
+        let status = drill_freshness(&records, "w", 1_000, 100);
+        assert!(status.fresh);
+        assert_eq!(status.last_attempt_at_secs, Some(900));
+        assert_eq!(status.last_attempt_outcome, Some(DrillOutcome::Pass));
+    }
+
+    // Oracle (#18856 contract §3.4): the tombstone refuses exports at
+    // or below its head — including an earlier state of the same
+    // world — and does not refuse a head beyond it.
+    #[test]
+    fn tombstone_covers_exports_at_or_below_its_head() {
+        let stone = tombstone("w", 2, 9);
+        assert!(stone.covers_export_head(9));
+        assert!(stone.covers_export_head(4));
+        assert!(!stone.covers_export_head(10));
+    }
+
+    // Oracle (#18856 contract §3.3): the tombstone binds from the
+    // export manifest's own fields — identity, entries and journal
+    // digest — so it cannot drift from the export it was taken from.
+    #[test]
+    fn tombstone_binds_from_the_export_manifest() {
+        let manifest = ExportManifest {
+            format: "id-world-export/1".to_owned(),
+            world: "w".to_owned(),
+            source: "cd34".to_owned(),
+            header_version: 1,
+            entries: 9,
+            journal_digest: "ab12".to_owned(),
+            nonce: "00".to_owned(),
+            set_kind: crate::world_export::ExportSetKind::Snapshot,
+            base_ordinal: 0,
+        };
+        assert_eq!(
+            WorldTombstone::from_manifest(&manifest, 2),
+            tombstone("w", 2, 9)
+        );
     }
 }

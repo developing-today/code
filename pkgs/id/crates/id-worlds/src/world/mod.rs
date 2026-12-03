@@ -90,12 +90,12 @@ pub use journal::{
     JOURNAL_VERSION_JOIN_TIMES, JOURNAL_VERSION_KV,
     JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MIRROR_RECEIPT, JOURNAL_VERSION_NOTIFY,
     JOURNAL_VERSION_OPEN_PRESENCE, JOURNAL_VERSION_PORTALS, JOURNAL_VERSION_PRESENTATION_POLICY,
-    JOURNAL_VERSION_PROGRAM_BUNDLE, JOURNAL_VERSION_REGION_HANDOFF,
-    JOURNAL_VERSION_SCHEDULE_RECURRENCE, JOURNAL_VERSION_SIGNED_PLAY,
-    JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET, JOURNAL_VERSION_WRITE_LEASE,
-    JournalAckMode, JournalAdminHistory, JournalEntry, JournalSignedMove, JournalSnapshot,
-    JournalSnapshotSource, MAX_JOURNAL_VERSION, TrustBasis, TrustDecision, WorldJournal,
-    journal_version_required_by,
+    JOURNAL_VERSION_PROGRAM_BUNDLE, JOURNAL_VERSION_PROGRAM_UPGRADE,
+    JOURNAL_VERSION_REGION_HANDOFF, JOURNAL_VERSION_SCHEDULE_RECURRENCE,
+    JOURNAL_VERSION_SIGNED_PLAY, JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET,
+    JOURNAL_VERSION_WRITE_LEASE, JournalAckMode, JournalAdminHistory, JournalEntry,
+    JournalSignedMove, JournalSnapshot, JournalSnapshotSource, MAX_JOURNAL_VERSION, TrustBasis,
+    TrustDecision, WorldJournal, journal_version_required_by,
 };
 pub use native_handoff::{
     HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,
@@ -1986,6 +1986,14 @@ pub trait WorldProgram: Send + 'static {
     /// faithfully: the journal is trimmed behind it.
     fn snapshot(&mut self) -> Result<Option<String>> {
         Ok(None)
+    }
+
+    /// Replace this program's state with `snapshot`, text another program's
+    /// [`Self::snapshot`] produced, so an upgraded program carries on from the
+    /// state its predecessor left (#8546). A program that cannot start from a
+    /// carried state refuses, and the upgrade is refused with it.
+    fn restore_state(&mut self, _snapshot: &str) -> Result<()> {
+        bail!("program cannot start from a carried state")
     }
 
     /// What the program wants from the server right now (see
