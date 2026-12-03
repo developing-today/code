@@ -65,6 +65,10 @@ type ConsumerPolicy struct {
 	// SamplingAnswerLocally is sampling.answerLocally: answer upstream
 	// sampling requests from the configured model layer (#1925 slice 3).
 	SamplingAnswerLocally bool
+
+	// ElicitationAnswerLocally is elicitation.answerLocally: answer safe
+	// upstream form elicitations from the configured model layer (#1925).
+	ElicitationAnswerLocally bool
 }
 
 // consumerState is everything the consumer routes need that the daemon did
