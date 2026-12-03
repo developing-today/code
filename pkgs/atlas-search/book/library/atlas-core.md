@@ -28,9 +28,9 @@ JSON shapes, field order, note placement and fatal messages mirror the
 Python, and the parity tests diff rendered envelopes and SQL strings against
 fixtures recorded from the production Python module.
 
-## The 65 public modules, grouped by job
+## The 67 public modules, grouped by job
 
-`lib.rs` declares 65 public modules. Grouped by the job they do:
+`lib.rs` declares 67 public modules. Grouped by the job they do:
 
 ### Retrieval
 
@@ -121,6 +121,7 @@ fixtures recorded from the production Python module.
 | `query_embed`        | The query-embed store (`atlas-query-embed/v1`, #18608): persists the query vector the vector branch computed, once per distinct (query text hash, model), as daily JSONL in the trace sink's directory; the section 3.3 retention gate withholds the vector when the surface may not keep the query text |
 | `trace`              | Query-trace capture in the `atlas-query-trace/v1` schema. Every executed search mints a query id and persists one trace record before the response is released; a sink failure is a search failure |
 | `trace_stats`        | Trace statistics and the weekly report: windowed aggregation over traces and feedback votes, with the requester weights (the owner and users at 1.0, agents at 0.25, anonymous at 0.1)             |
+| `series_diff`        | Cross-time comparison over the query archive (G6, #18612): walks one query series in time order and, for each consecutive pair whose served set changed, emits the rank diff (entered, left, moved) and which `versions` fields changed — why an answer changed, not only that it changed. Derived from the archive only, a pure function of its input |
 
 ### Support
 
@@ -133,9 +134,10 @@ fixtures recorded from the production Python module.
 | `shingles`        | Token shingles and the Jaccard rescore signal: a third signal applied only at rescore time over the fused candidate union, never a retrieval scorer. Off by default in the shipped parameters                                                                                                        |
 | `version`         | The version strings for the Atlas CLI family (#13279 part 2): every Atlas binary reports `<package version>+g<source revision>` from `--version`, with the revision baked by atlas-core's build script (`ATLAS_SOURCE_REV`); a build with no git history reports `unknown` rather than inventing one |
 
-Five binaries live in this crate's `src/bin/` — `atlas-classify`,
-`atlas-cold-roundtrip-verify`, `atlas-eval`, `atlas-github-comments` and
-`atlas-sweep` — each a thin front end over the module of the same job. Four
+Six binaries live in this crate's `src/bin/` — `atlas-classify`,
+`atlas-cold-roundtrip-verify`, `atlas-eval`, `atlas-github-comments`,
+`atlas-series-diff` and `atlas-sweep` — each a thin front end over the
+module of the same job. Four
 examples (`live_smoke`, `remediation_inventory`, `retrieval_proof`,
 `shard_bench`) exercise the library against live stores.
 
