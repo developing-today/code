@@ -152,6 +152,7 @@ full = [
   "id",
   "tools",
   "mcp-serve",
+  "remote",
   "opencode-probe",
   "generate",
 ]
@@ -244,6 +245,10 @@ kv = ["dep:fleet-kv"]
 # MCP server. Full only, never in connect (2 MiB gate). serde_json is
 # already an unconditional dependency, so the feature adds no crates.
 mcp-serve = []
+# The remote domain (design #10393 D3, slice S2): named connections to
+# other fleet instances. It resolves each remote's auth route through
+# fleet-secrets when a connection opens. Full only.
+remote = ["dep:fleet-secrets"]
 # The id domain (code#15430): iroh session key lifecycle + stamping
 # (design #10391 §4.1). A working-seat client surface, so full only;
 # later slices add the proxy/initiator verbs to this domain.
