@@ -2238,8 +2238,12 @@ mod tests {
         assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
         // The same 100 frames in bounded batches are all answered: the
         // held session's reply log grows past the old 64-deep drain
-        // without stalling.
-        let mut events = 0usize;
+        // without stalling. A batch POST answers the frames produced
+        // inside its own drain window; replies that land between
+        // batches are in the session's frame log and replay on the SSE
+        // stream (the handler's documented second channel), so the
+        // oracle counts distinct events across both.
+        let mut seen = std::collections::HashSet::new();
         for chunk in (0..100).collect::<Vec<_>>().chunks(MAX_FRAMES_PER_POST) {
             let mut batch = Vec::new();
             for &index in chunk {
@@ -2253,16 +2257,30 @@ mod tests {
                 Body::from(batch),
             )
             .await;
-            events += answered["frames"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|frame| frame.as_str().is_some_and(|f| f.contains("bulk-")))
-                .count();
+            for frame in answered["frames"].as_array().unwrap() {
+                let Some(frame) = frame.as_str() else {
+                    continue;
+                };
+                for index in 0..100 {
+                    if frame.contains(&format!("bulk-{index}\"")) {
+                        seen.insert(index);
+                    }
+                }
+            }
+        }
+        if seen.len() < 100 {
+            let replayed =
+                collect_sse(get_stream(&router, "bulk.test", None).await, "bulk-99\"").await;
+            for index in 0..100 {
+                if replayed.contains(&format!("bulk-{index}\"")) {
+                    seen.insert(index);
+                }
+            }
         }
         assert!(
-            events >= 100,
-            "all 100 chat events must be answered, got {events}"
+            seen.len() >= 100,
+            "all 100 chat events must be answered, got {}",
+            seen.len()
         );
     }
 
