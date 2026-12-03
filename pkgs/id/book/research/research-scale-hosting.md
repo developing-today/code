@@ -65,22 +65,22 @@ The invariant across shapes: a world's identity, journal and capability rules do
 
 ## Ideas for the inventory
 
-Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0500 to IDEA-0507. (Renumbered from 0492–0499 at merge time: Track B, PR #18824, landed first with that range; the merged assignments stand.)
+Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0516 to IDEA-0523. (Renumbered twice at merge time — originally 0492–0499, then 0500–0507: Track B (PR #18824) landed first at 0492–0499 and Track C (PR #18829) at 0500–0505, with 0508–0515 held by an in-flight sibling PR; merged and held assignments stand, so this chapter takes 0516–0523.)
 
 | ID        | Idea                                                                                                                                                  |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| IDEA-0500 | Run the six cliff load tests as one programme, in the pilot style of research-measurement.md: smallest discriminating comparison, cost ceiling, digest oracle, requested/attained recorded. |
-| IDEA-0501 | Measure the hot-world fan-out curve (64/128/256 members, sustained input) before any experiment that raises the 256 participant cap.                  |
-| IDEA-0502 | Set checkpoint cadence from the journal-replay measurements (restore time vs distance from checkpoint at 10⁶–10⁷ entries), not as a constant.          |
-| IDEA-0503 | Prove blob GC safety under partition before throughput: no referenced blob collected while its reference may not have replicated.                    |
-| IDEA-0504 | Publish the hosting-shape contract: one world package, four shapes, shape change as an operations event; a feature that works in only one shape is a platform bug. |
-| IDEA-0505 | Capacity honesty: hosts report distance-to-cap (members, storage, fan-out) from measured curves, surfaced to operators before refusals happen.       |
-| IDEA-0506 | Budget the quiet costs of many small worlds — directory size, backup windows, GC passes — with a stated per-shape budget reviewed at each aggregation pass. |
-| IDEA-0507 | Institutionalise the reflection loop: one "what a routine user would expect next" memo per aggregation pass, folded into the priority order.          |
+| IDEA-0516 | Run the six cliff load tests as one programme, in the pilot style of research-measurement.md: smallest discriminating comparison, cost ceiling, digest oracle, requested/attained recorded. |
+| IDEA-0517 | Measure the hot-world fan-out curve (64/128/256 members, sustained input) before any experiment that raises the 256 participant cap.                  |
+| IDEA-0518 | Set checkpoint cadence from the journal-replay measurements (restore time vs distance from checkpoint at 10⁶–10⁷ entries), not as a constant.          |
+| IDEA-0519 | Prove blob GC safety under partition before throughput: no referenced blob collected while its reference may not have replicated.                    |
+| IDEA-0520 | Publish the hosting-shape contract: one world package, four shapes, shape change as an operations event; a feature that works in only one shape is a platform bug. |
+| IDEA-0521 | Capacity honesty: hosts report distance-to-cap (members, storage, fan-out) from measured curves, surfaced to operators before refusals happen.       |
+| IDEA-0522 | Budget the quiet costs of many small worlds — directory size, backup windows, GC passes — with a stated per-shape budget reviewed at each aggregation pass. |
+| IDEA-0523 | Institutionalise the reflection loop: one "what a routine user would expect next" memo per aggregation pass, folded into the priority order.          |
 
 ## Candidate issues
 
 Checked against open issues on 2026-12-03: the scale spine (#6281 → #6304 → #6305 → #6306 → #6307), #13088 (100× feasibility, gated on #6304's 10× record) and the hub-ceiling trackers #15056/#16266 already own the run programme; nothing open covers the hosting-shape contract or capacity honesty as named work. Recorded for Phase 2 filing under the track protocol; this lane files none directly.
 
-1. **The cliff-test programme** (IDEA-0500 to IDEA-0503): attach the four unmeasured cliff tests (query fan-out, journal replay at 10⁷, blob GC under partition, namespace resolution) to the #6304 spine as named sub-work, so the 100× question in #13088 inherits their evidence.
-2. **The hosting-shape contract** (IDEA-0504, IDEA-0505): one design issue stating the four shapes, the per-shape platform obligations, and the capacity-honesty surface.
+1. **The cliff-test programme** (IDEA-0516 to IDEA-0519): attach the four unmeasured cliff tests (query fan-out, journal replay at 10⁷, blob GC under partition, namespace resolution) to the #6304 spine as named sub-work, so the 100× question in #13088 inherits their evidence.
+2. **The hosting-shape contract** (IDEA-0520, IDEA-0521): one design issue stating the four shapes, the per-shape platform obligations, and the capacity-honesty surface.

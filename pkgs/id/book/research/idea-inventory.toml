@@ -6586,6 +6586,84 @@ unblocks = "media/document dedupe across worlds; bounded hosted storage"
 
 [[idea]]
 id = "IDEA-0500"
+title = "Query capabilities: attenuable references that name a graph read"
+statement = "A query capability is an unforgeable, attenuable reference naming {namespace, declared query or path-set, frontier ceiling, freshness contract, expiry, live-or-one-shot}; holding it is the whole authority to run that read, results carry journal position and completeness, and delegation only shrinks it."
+area = "capabilities"
+kind = "proposal"
+size = "L"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0003 (SQL/PGQ capability boundary); id-caps delegation machinery"
+unblocks = "grant-shaped local graph reads; Track D pre-flight for graph access"
+
+[[idea]]
+id = "IDEA-0501"
+title = "Cursor-resume authority recheck, implemented"
+statement = "Resuming a graph cursor rechecks current authority before serving the next page: a cursor obtained before a group removal discloses nothing after this node learns of the removal, and possession of a cursor supplies no independent authority."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 1
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "id-core graph cursor; namespace registry generations"
+unblocks = "safe pagination across CLI, GUI, agent and embedded surfaces"
+
+[[idea]]
+id = "IDEA-0502"
+title = "Ceiling audit wired to graph reads"
+statement = "Every graph read under a grant or query capability is recorded against the id-caps ceiling audit, so a holder (and later a user surface) can enumerate exactly what delegated reads were exercised, where, and at which journal positions."
+area = "capabilities"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0500; id-caps ceiling_audit.rs"
+unblocks = "user-visible delegation audit; abuse review for graph access"
+
+[[idea]]
+id = "IDEA-0503"
+title = "Per-namespace revocation-freshness contracts for graph reads"
+statement = "Each namespace declares how stale a policy view may be for reads: serve-and-name-the-position by default, fail closed where the profile demands a newer policy proof — a Zanzibar-style position token without a global sequencer."
+area = "data"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "IDEA-0492 (per-namespace store profiles)"
+unblocks = "honest offline reads; high-assurance namespace profiles"
+
+[[idea]]
+id = "IDEA-0504"
+title = "Area-of-interest vs B09 anti-entropy: scoped comparison fixture"
+statement = "Compare Willow-style area-of-interest exchange against the native B09 anti-entropy inside a permitted scope only, on disclosed-fields transcripts: two worlds differing only outside the grant must produce indistinguishable public protocol fields on both sides of a reconnect."
+area = "sync"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "B09 anti-entropy; peer-class metadata entitlement record"
+unblocks = "evidence-based sync protocol choice for grant-limited peers"
+
+[[idea]]
+id = "IDEA-0505"
+title = "Live queries: declared query + journal position, with attributed retractions"
+statement = "A live query is a declared query (or path-set) plus a journal position: snapshot-then-changes, results position-stamped with completeness claims, changes emitted as insertions and retractions with attributed support, and cost charged against the holding capability's quota."
+area = "data"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+depends_on = "stream_subscribe.rs resumable folds; IDEA-0500"
+unblocks = "live graph surfaces without poll loops or ambient store access"
+
+[[idea]]
+id = "IDEA-0516"
 title = "The six-cliff load-test programme"
 statement = "Run the scale cliff tests as one programme in the pilot style of research-measurement.md — smallest discriminating comparison, cost ceiling, digest oracle, requested/attained recorded — covering participant fan-out, graph query fan-out, journal replay, blob replication, namespace resolution and many-worlds command latency."
 area = "scale"
@@ -6598,33 +6676,33 @@ depends_on = "world_bench harness; #6304 scale spine"
 unblocks = "#13088 100x feasibility; capacity honesty"
 
 [[idea]]
-id = "IDEA-0501"
-title = "Journal-rebuild conformance test for every store profile"
-statement = "Admission of any store profile requires a rebuild proof: the profile's full state is reconstructed from journal + content-addressed blobs and compared, extending the existing shared conformance fixture — a store that cannot be rebuilt is a fork, not a profile."
-area = "data"
+id = "IDEA-0517"
+title = "Measure the hot-world fan-out curve before raising the participant cap"
+statement = "At 64/128/256 members under sustained input, measure per-input fan-out time and batched journal append throughput; only that curve can ground any experiment above the 256 active-capability cap."
+area = "scale"
 kind = "proposal"
 size = "M"
 tier = 1
 status = "recorded"
 sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
-depends_on = "IDEA-0492"
+depends_on = "IDEA-0516"
 unblocks = "participant-cap policy; hub admission"
 
 [[idea]]
-id = "IDEA-0502"
-title = "S3-compatible blob tier behind the content store"
-statement = "Content-addressed blobs gain an S3-compatible tier behind content_store.rs, keyed by hash, with journal hash-verified replay as the integrity check; local disk remains the first tier."
-area = "data"
+id = "IDEA-0518"
+title = "Checkpoint cadence from replay measurements"
+statement = "Measure restore time against journal length (10^6-10^7 entries) and distance from the last checkpoint, with phase-isolated fixtures, and set checkpoint cadence from the curve instead of a constant."
+area = "scale"
 kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
 sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
-depends_on = "IDEA-0492; world journal checkpoints"
+depends_on = "IDEA-0516; world journal checkpoints"
 unblocks = "long-history world restore; drill SLAs"
 
 [[idea]]
-id = "IDEA-0503"
+id = "IDEA-0519"
 title = "Blob GC safety under partition"
 statement = "Prove before optimising throughput: during a partition, garbage collection must never collect a blob whose reference may not have replicated; the two-host-plus-backstop test runs GC mid-partition and verifies content-hash inventory equality."
 area = "scale"
@@ -6633,11 +6711,11 @@ size = "M"
 tier = 1
 status = "recorded"
 sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
-depends_on = "Track B blob design; IDEA-0492"
+depends_on = "Track B blob design; IDEA-0516"
 unblocks = "terabyte blob stores; whole-world backup/restore"
 
 [[idea]]
-id = "IDEA-0504"
+id = "IDEA-0520"
 title = "The hosting-shape contract"
 statement = "One world package runs in four shapes — solo server, friend-by-ticket, community hub, hosted backstop/central — and a shape change is an operations event (export, move, restore, re-announce), never an app change; a feature that works in only one shape is a platform bug."
 area = "hosting"
@@ -6650,7 +6728,7 @@ depends_on = "hosted worlds; world export/import"
 unblocks = "shape mobility; hub operations"
 
 [[idea]]
-id = "IDEA-0505"
+id = "IDEA-0521"
 title = "Capacity honesty for operators"
 statement = "Hosts report distance-to-cap (members, storage, fan-out) derived from measured curves and surface it to operators before refusals happen, replacing silent walls with forecasts."
 area = "hosting"
@@ -6659,11 +6737,11 @@ size = "M"
 tier = 3
 status = "recorded"
 sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
-depends_on = "IDEA-0492; IDEA-0493"
+depends_on = "IDEA-0516; IDEA-0517"
 unblocks = "operable hubs; fewer surprise refusals"
 
 [[idea]]
-id = "IDEA-0506"
+id = "IDEA-0522"
 title = "Budgets for the quiet costs of many small worlds"
 statement = "Directory size, backup windows and GC passes — the costs that grow with world count while nobody watches — each carry a stated per-shape budget, reviewed at every aggregation pass."
 area = "scale"
@@ -6672,11 +6750,11 @@ size = "S"
 tier = 3
 status = "recorded"
 sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
-depends_on = "IDEA-0496"
+depends_on = "IDEA-0520"
 unblocks = "long-horizon hub operations"
 
 [[idea]]
-id = "IDEA-0507"
+id = "IDEA-0523"
 title = "Institutionalise the reflection loop"
 statement = "Each aggregation pass writes one short 'what a routine user would expect next' memo (3 months / 1 year / 2 years / 5 years) and folds its conclusions into the priority order; the practice, not any single memo, is the deliverable."
 area = "programme"
