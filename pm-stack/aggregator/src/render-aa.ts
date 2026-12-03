@@ -17,7 +17,7 @@ import { esc, fmtDate, freshnessChips, layout, pct } from "./render-core.ts";
  * Written without template literals on purpose — it lives inside one.
  */
 const AA_EXPLORER_SCRIPT = `<script type="module">
-import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandIndex, baselineRatios, capPointsPerBand, chartClickSuppressed, computeRecommendations, costScoreEnvelope, costScoreOls, costScoreTail, effectiveChartView, logEdges, magnifyWidth, normName, panChartView, paretoSet, parseChartViewBox, pctRank, projectTask, resetChartView, resolveLabelMode, resolveLimitMode, resolveMagnify, scoreEdges, shouldLabelPoint, sortRows, unpricedScoredPoints, zoomChartView } from "/assets/aa-explorer-computations.js";
+import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequalityFilters, bandIndex, baselineRatios, capPointsPerBand, chartClickSuppressed, computeRecommendations, costScoreEnvelope, costScoreOls, costScoreTail, effectiveChartView, logEdges, magnifyWidth, mergeScoreBands, normalizeBandFractions, normName, panChartView, paretoSet, parseChartViewBox, pctRank, projectTask, resetChartView, resolveLabelMode, resolveLimitMode, resolveMagnify, scoreEdges, shouldLabelPoint, sortRows, splitScoreBand, uniformBandFractions, unpricedScoredPoints, zoomChartView } from "/assets/aa-explorer-computations.js";
 (function () {
   var dataEl = document.getElementById("xpl-data");
   if (!dataEl) return;
@@ -132,6 +132,8 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     baseline: "",
     pfCut: "50",
     bandCount: 3,
+    bandFractions: null,
+    bandTopologyMessage: "",
     bandScale: 1,
     rec: { allow: 5, speedPriority: 85, priceAllow: 500, slowAllow: 2, altWindow: 2, diversity: "lab", dominance: "lab", perBand: 3, maxCost: "", maxSec: "" },
     recBand: {},
@@ -237,7 +239,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
       var perBandRaw = S.limitBy[id] && S.limitBy[id].perBand;
       var perBandN = Math.floor(Number(perBandRaw));
       if (perBandN >= 1) {
-        var sEdges = scoreEdges(all, Math.max(2, Math.min(8, Number(S.bandCount) || 3)));
+        var sEdges = scoreEdges(all, Math.max(2, Math.min(8, Number(S.bandCount) || 3)), S.bandFractions);
         rows = capPointsPerBand(rows, perBandN, function (p) {
           return p.score == null || !sEdges.length ? -1 : bandIndex(p.score, sEdges);
         });
@@ -1010,7 +1012,28 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
   // survivors rank by (relative time)^speed-weight x (relative
   // price)^(1-speed-weight); scores inside the window break ties.
   function computeRecs() {
-    return computeRecommendations(visPoints(), S.rec, S.bandCount, scoreWord(), S.recBand);
+    return computeRecommendations(visPoints(), S.rec, S.bandCount, scoreWord(), S.recBand, S.bandFractions);
+  }
+  function activeBandFractions() {
+    return normalizeBandFractions(S.bandFractions) || uniformBandFractions(S.bandCount);
+  }
+  function bandTopologyControls(band, bandCount) {
+    var split = splitScoreBand(visPoints(), activeBandFractions(), band.tier);
+    var splitButton = '<button type="button" class="xpl-ctl-btn" data-band-split="' + band.tier + '"' +
+      (split.ok ? "" : ' disabled title="' + esc(split.reason) + '"') + ">Split band</button>";
+    var mergeIndex = band.tier;
+    var canMerge = band.tier > 0 && bandCount > 2;
+    var mergeButton = band.tier > 0
+      ? '<button type="button" class="xpl-ctl-btn" data-band-merge="' + mergeIndex + '"' +
+        (canMerge ? "" : ' disabled title="At least two score bands must remain."') + ">Merge with previous</button>"
+      : "";
+    var evenButton = normalizeBandFractions(S.bandFractions)
+      ? '<button type="button" class="xpl-ctl-btn" data-band-even="1">Use even widths</button>'
+      : "";
+    var detail = split.ok
+      ? "Split at " + fmtN(split.cut, 2) + "; split/merge clears per-band tuning."
+      : split.reason;
+    return '<p class="muted xpl-band-topology-controls">' + splitButton + " " + mergeButton + " " + evenButton + " " + esc(detail) + "</p>";
   }
   function bandScatter(band) {
     var pts = band.members.filter(function (p) { return p.cost != null && p.time != null; });
@@ -1095,6 +1118,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     var totalPicks = out.bands.reduce(function (a, b) { return a + b.picks.length; }, 0);
     var labs = {};
     out.bands.forEach(function (b) { b.picks.forEach(function (r) { labs[r.p.creator] = true; }); });
+    var topologyCount = activeBandFractions().length - 1;
     if (summary) {
       var tunedBands = out.bands.filter(function (b) { return b.overridden.length; }).length;
       summary.textContent = totalPicks + " choices across " + out.bands.length + " score bands · " + Object.keys(labs).length + " labs. Near-top: " + R.allow +
@@ -1102,7 +1126,10 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
         (R.diversity === "lab" ? "One per lab" : R.diversity === "labsfirst" ? "Different labs first" : "No lab grouping") + "." +
         (tunedBands ? " " + tunedBands + (tunedBands === 1 ? " band uses" : " bands use") + " its own tuning." : "");
     }
-    wrap.innerHTML = out.bands.map(function (band, bi) {
+    var topologyStatus = S.bandTopologyMessage
+      ? '<p id="xpl-band-topology-status" class="muted" role="status">' + esc(S.bandTopologyMessage) + "</p>"
+      : "";
+    wrap.innerHTML = topologyStatus + out.bands.map(function (band) {
       var ref = band.ref;
       var cards = band.picks.map(function (r, ri) {
         var p = r.p;
@@ -1134,6 +1161,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
       }).join("");
       var whyCounts = Object.keys(counts).map(function (k) { return counts[k] + " · " + k; }).join(" &nbsp;·&nbsp; ");
       return "<h3>" + esc(band.label) + " · " + band.members.length + " variants" + (band.overridden.length ? ' <span class="badge src">Tuned</span>' : "") + "</h3>" +
+        bandTopologyControls(band, topologyCount) +
         '<p class="muted">Require score ≥ ' + fmtN(band.floor, 1) + " (band best " + fmtN(band.best, 1) + ", allowance " + band.settings.allow + " points)" +
         (band.priceCeil != null ? " · Relative price ceiling " + fmt$(band.priceCeil) + " · Relative time ceiling " + fmtT(band.timeCeil) : " · no candidate carries all three measures") + "</p>" +
         tuneBlock(band) +
@@ -1159,6 +1187,40 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     });
     wrap.querySelectorAll("[data-recbandreset]").forEach(function (b) {
       b.addEventListener("click", function () { delete S.recBand[b.getAttribute("data-recbandreset")]; renderRecs(); });
+    });
+    wrap.querySelectorAll("[data-band-split]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var result = splitScoreBand(visPoints(), activeBandFractions(), Number(button.getAttribute("data-band-split")));
+        if (!result.ok) { S.bandTopologyMessage = result.reason; renderRecs(); return; }
+        S.bandFractions = result.fractions;
+        S.recBand = {};
+        S.bandTopologyMessage = "Score band split at " + fmtN(result.cut, 2) + "; per-band recommendation tuning was cleared. Cost and time comparison bands are unchanged.";
+        renderRecs();
+        renderBandComparisons();
+        enhanceCharts();
+      });
+    });
+    wrap.querySelectorAll("[data-band-merge]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var merged = mergeScoreBands(activeBandFractions(), Number(button.getAttribute("data-band-merge")));
+        if (!merged) return;
+        S.bandFractions = merged;
+        S.recBand = {};
+        S.bandTopologyMessage = "Adjacent score bands merged; per-band recommendation tuning was cleared. Cost and time comparison bands are unchanged.";
+        renderRecs();
+        renderBandComparisons();
+        enhanceCharts();
+      });
+    });
+    wrap.querySelectorAll("[data-band-even]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        S.bandFractions = null;
+        S.recBand = {};
+        S.bandTopologyMessage = "Score bands reset to even widths; per-band recommendation tuning was cleared. Cost and time comparison bands are unchanged.";
+        renderRecs();
+        renderBandComparisons();
+        enhanceCharts();
+      });
     });
     wrap.querySelectorAll("tbody tr").forEach(function (tr) {
       tr.addEventListener("click", function () { selectPoint(tr.getAttribute("data-key")); });
@@ -1295,7 +1357,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     var scoreWin = 2 * scale, timeWin = 0.10 * scale, priceWin = 0.25 * scale;
     var costEdges = logEdges(rows.map(function (p) { return p.cost; }), n);
     var timeEdges = logEdges(rows.map(function (p) { return p.time; }), n);
-    var sEdges = scoreEdges(rows, n);
+    var sEdges = scoreEdges(rows, n, S.bandFractions);
     function groupBy(edges, get) {
       var out = [];
       for (var i = 0; i < edges.length - 1; i++) out.push([]);
@@ -1337,7 +1399,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
         var choices = priced.filter(function (p) { return lead != null && p.cost <= lead * (1 + priceWin); }).sort(function (a, b) { return cmpAsc(a.cost, b.cost); });
         return { label: scoreWord() + " band " + (i + 1) + " · " + scoreLabel(i), members: members, choices: choices };
       });
-      var h2 = bandGroup("Lowest task cost within each score band", "Bands split the selected score range evenly; each model appears in one score band; near-price window " + Math.round(priceWin * 100) + "%.", g2);
+      var h2 = bandGroup("Lowest task cost within each score band", "Score bands use the same selected boundaries as recommendations (evenly split by default); each model appears in one score band; near-price window " + Math.round(priceWin * 100) + "%.", g2);
       // 3. Fastest within each score band
       var g3 = groupBy(sEdges, function (p) { return p.score; }).map(function (members, i) {
         var timed = members.filter(function (p) { return p.time != null; });
@@ -1345,7 +1407,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
         var choices = timed.filter(function (p) { return lead != null && p.time <= lead * (1 + timeWin); }).sort(function (a, b) { return cmpAsc(a.time, b.time); });
         return { label: scoreWord() + " band " + (i + 1) + " · " + scoreLabel(i), members: members, choices: choices };
       });
-      var h3 = bandGroup("Fastest within each score band", "Within " + Math.round(timeWin * 100) + "% of the band's speed leader.", g3, "time", "Time / task (lower is faster)");
+      var h3 = bandGroup("Fastest within each score band", "The same selected score boundaries as recommendations; within " + Math.round(timeWin * 100) + "% of the band's speed leader.", g3, "time", "Time / task (lower is faster)");
     }
     if (timeEdges.length > 1) {
       // 4. Smartest within each speed band (slowest first, as Site 1)
@@ -1617,7 +1679,13 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
   var bandsEl = document.getElementById("xf-bands");
   // Band overrides are keyed by score tier, and a different tier count
   // redraws every tier's score range, so changing the count clears them.
-  if (bandsEl) bandsEl.addEventListener("change", function (ev) { S.bandCount = Number(ev.target.value); S.recBand = {}; renderRecs(); renderBandComparisons(); enhanceCharts(); });
+  if (bandsEl) bandsEl.addEventListener("change", function (ev) {
+    S.bandCount = Number(ev.target.value);
+    S.bandFractions = null;
+    S.recBand = {};
+    S.bandTopologyMessage = "Band count changed; per-band recommendation tuning was cleared because the score tiers changed.";
+    renderRecs(); renderBandComparisons(); enhanceCharts();
+  });
   var bandScaleEl = document.getElementById("xf-bandscale");
   if (bandScaleEl) bandScaleEl.addEventListener("change", function (ev) { S.bandScale = Number(ev.target.value); renderBandComparisons(); enhanceCharts(); });
   function syncRecInputs() {
@@ -1791,7 +1859,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
       measuredOnly: S.measuredOnly, hideDisabled: S.hideDisabled, hidden: S.hidden, sizeBy: S.sizeBy, labelBy: S.labelBy, overlays: S.overlays,
       limitBy: S.limitBy, magBy: S.magBy,
       tasksMode: S.tasksMode, baseline: S.baseline, sortKey: S.sortKey, sortDir: S.sortDir, dom: S.dom, pfCut: S.pfCut, bandCount: S.bandCount,
-      bandScale: S.bandScale, rec: S.rec, recBand: S.recBand, pj: S.pj, ineq: S.ineq,
+      bandScale: S.bandScale, bandFractions: S.bandFractions, rec: S.rec, recBand: S.recBand, pj: S.pj, ineq: S.ineq,
     }));
   }
   function syncStaticControls() {
@@ -1827,7 +1895,9 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
   function applySetup(st) {
     if (!st || typeof st !== "object") return;
     ["tab", "persp", "xp", "q", "creator", "fam", "bench", "effortAny", "providerAny", "elig", "pooledOnly", "measuredOnly", "hideDisabled", "tasksMode", "baseline", "pfCut", "bandCount", "bandScale", "sortKey", "sortDir"].forEach(function (k) { if (st[k] !== undefined) S[k] = st[k]; });
-    ["efforts", "providers", "off", "hidden", "sizeBy", "labelBy", "overlays", "limitBy", "magBy", "rec", "recBand", "pj", "ineq", "dom"].forEach(function (k) { if (st[k] !== undefined) S[k] = st[k]; });
+    ["efforts", "providers", "off", "hidden", "sizeBy", "labelBy", "overlays", "limitBy", "magBy", "rec", "recBand", "bandFractions", "pj", "ineq", "dom"].forEach(function (k) { if (st[k] !== undefined) S[k] = st[k]; });
+    S.bandFractions = st.bandFractions === undefined ? null : normalizeBandFractions(st.bandFractions);
+    S.bandTopologyMessage = "";
     // A setup saved before per-band tuning (#1400) carries no recBand:
     // it restores with every band on the global settings.
     if (st.recBand === undefined || !st.recBand || typeof st.recBand !== "object") S.recBand = {};
@@ -2171,10 +2241,10 @@ ${aaTabAge}
 <h3>Price–speed trade-offs</h3>
 <div class="tblwrap"><table class="xpl-table"><caption>Pareto frontier — price and speed trade-offs</caption><thead><tr><th scope="col">Model / effort</th><th scope="col" class="num">Time / task</th><th scope="col" class="num xpl-costcol">Cost / task</th><th scope="col" class="num">Score · context</th></tr></thead><tbody id="xpl-pf-ps"></tbody></table></div>
 <h2>Recommendations</h2>
-<p class="muted">Build a useful shortlist: first require a near-top score in each band, then trade price against speed and choose distinct labs. Score bands are non-overlapping and calculated from the filtered population before tradeoff limits; absolute limits apply first, then relative price/speed limits against the cheapest and fastest near-top models passing them. Unknown selected values cannot be recommended.</p>
+<p class="muted">Build a useful shortlist: first require a near-top score in each band, then trade price against speed and choose distinct labs. Score bands are non-overlapping and calculated from the filtered population before tradeoff limits; split/merge customizes score bands only, while cost and time comparisons keep the even-band count. Absolute limits apply first, then relative price/speed limits against the cheapest and fastest near-top models passing them. Unknown selected values cannot be recommended.</p>
 <div class="card xpl-filters">
 <span role="group" aria-label="Recommendation presets"><button type="button" class="xpl-ctl-btn" data-recpreset="fast">Fast near-top</button><button type="button" class="xpl-ctl-btn" data-recpreset="balanced">Balanced</button><button type="button" class="xpl-ctl-btn" data-recpreset="diversity">More lab diversity</button><button type="button" class="xpl-ctl-btn" data-recpreset="budget">Tight budget</button><button type="button" class="xpl-ctl-btn" data-recpreset="reset">Reset tradeoffs</button></span>
-<label>Score bands <select id="xf-bands"><option value="2">2 tiers</option><option value="3" selected>3 tiers</option><option value="4">4 tiers</option><option value="5">5 tiers</option><option value="6">6 tiers</option><option value="8">8 tiers</option></select></label>
+<label title="Set the even-width score bands and cost/time comparison count. Split and merge controls customize score bands only.">Even band count <select id="xf-bands"><option value="2">2 tiers</option><option value="3" selected>3 tiers</option><option value="4">4 tiers</option><option value="5">5 tiers</option><option value="6">6 tiers</option><option value="7">7 tiers</option><option value="8">8 tiers</option></select></label>
 <label>Allow score below band best <input type="number" data-rec="allow" value="5" min="0" step="1" style="width:4em"> points</label>
 <label>Favor price ← → favor speed <input type="range" data-rec="speedPriority" min="0" max="100" step="5" value="85"> <span id="rec-speedpriority-val">85% speed</span></label>
 <label>Extra price above cheapest near-top <input type="number" data-rec="priceAllow" value="500" min="0" step="50" style="width:5em"> %</label>
