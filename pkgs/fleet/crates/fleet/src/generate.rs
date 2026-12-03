@@ -115,6 +115,8 @@ pub enum Algorithm {
     /// primitive this slice ships, so the contract can be exercised
     /// end to end without choosing any password or key algorithm.
     RandomBytes { len: usize },
+    /// An ASCII password sampled from a validated policy.
+    AsciiPassword { len: usize },
 }
 
 impl Algorithm {
@@ -122,6 +124,7 @@ impl Algorithm {
     pub fn as_str(self) -> &'static str {
         match self {
             Algorithm::RandomBytes { .. } => "random-bytes",
+            Algorithm::AsciiPassword { .. } => "ascii-password",
         }
     }
 
@@ -129,6 +132,7 @@ impl Algorithm {
     pub fn uses_signer(self) -> bool {
         match self {
             Algorithm::RandomBytes { .. } => false,
+            Algorithm::AsciiPassword { .. } => false,
         }
     }
 
@@ -136,6 +140,7 @@ impl Algorithm {
     fn supports(self, format: Format) -> bool {
         match (self, format) {
             (Algorithm::RandomBytes { .. }, Format::Raw) => true,
+            (Algorithm::AsciiPassword { .. }, Format::Ascii) => true,
         }
     }
 }
@@ -146,6 +151,8 @@ impl Algorithm {
 pub enum Format {
     /// The bytes as generated, with no encoding.
     Raw,
+    /// Visible ASCII text.
+    Ascii,
 }
 
 impl Format {
@@ -153,6 +160,7 @@ impl Format {
     pub fn as_str(self) -> &'static str {
         match self {
             Format::Raw => "raw",
+            Format::Ascii => "ascii",
         }
     }
 }
@@ -169,6 +177,8 @@ pub struct GenerateRequest {
     /// identity, and it appears in receipts, so it must not hold
     /// secret material.
     pub locator: Option<String>,
+    /// Policy used only by [`Algorithm::AsciiPassword`].
+    pub password_policy: Option<PasswordPolicy>,
 }
 
 impl GenerateRequest {
@@ -180,6 +190,69 @@ impl GenerateRequest {
             format: Format::Raw,
             classification: Classification::Secret,
             locator: None,
+            password_policy: None,
+        }
+    }
+
+    /// A version-1 secret ASCII password request.
+    pub fn ascii_password(policy: PasswordPolicy) -> Self {
+        GenerateRequest {
+            version: CONTRACT_VERSION,
+            algorithm: Algorithm::AsciiPassword { len: policy.length },
+            format: Format::Ascii,
+            classification: Classification::Secret,
+            locator: None,
+            password_policy: Some(policy),
+        }
+    }
+}
+
+/// ASCII character classes supported by the first password slice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CharacterClass {
+    Uppercase,
+    Lowercase,
+    Digit,
+    Symbol,
+}
+
+impl CharacterClass {
+    fn bit(self) -> u8 {
+        match self {
+            CharacterClass::Uppercase => 1,
+            CharacterClass::Lowercase => 2,
+            CharacterClass::Digit => 4,
+            CharacterClass::Symbol => 8,
+        }
+    }
+
+    fn contains(self, byte: u8) -> bool {
+        match self {
+            CharacterClass::Uppercase => byte.is_ascii_uppercase(),
+            CharacterClass::Lowercase => byte.is_ascii_lowercase(),
+            CharacterClass::Digit => byte.is_ascii_digit(),
+            CharacterClass::Symbol => byte.is_ascii_punctuation(),
+        }
+    }
+}
+
+/// Constraints for an API-only ASCII password request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PasswordPolicy {
+    pub length: usize,
+    pub alphabet: Vec<u8>,
+    pub required_classes: Vec<CharacterClass>,
+    pub excluded: Vec<u8>,
+}
+
+impl Default for PasswordPolicy {
+    fn default() -> Self {
+        PasswordPolicy {
+            length: 32,
+            alphabet: (b'!'..=b'~').collect(),
+            required_classes: Vec::new(),
+            excluded: Vec::new(),
         }
     }
 }
@@ -400,6 +473,11 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
     }
     match request.algorithm {
         Algorithm::RandomBytes { len } => {
+            if request.password_policy.is_some() {
+                return Err(GenerateError::InvalidRequest(
+                    "password policy supplied for a non-password algorithm",
+                ));
+            }
             if len == 0 {
                 return Err(GenerateError::PolicyUnsatisfiable(
                     "length must be at least one byte",
@@ -408,6 +486,21 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
             if len > MAX_RANDOM_BYTES {
                 return Err(GenerateError::PolicyUnsatisfiable(
                     "length exceeds the random-bytes limit",
+                ));
+            }
+        }
+        Algorithm::AsciiPassword { len } => {
+            let Some(policy) = request.password_policy.as_ref() else {
+                return Err(GenerateError::InvalidRequest(
+                    "ASCII password request has no policy",
+                ));
+            };
+            if request.format != Format::Ascii
+                || request.classification != Classification::Secret
+                || policy.length != len
+            {
+                return Err(GenerateError::InvalidRequest(
+                    "ASCII password request fields do not match its policy",
                 ));
             }
         }
@@ -438,13 +531,21 @@ pub fn generate(
 ) -> Result<GeneratedArtifact, GenerateError> {
     check(request, signer)?;
 
-    let len = match request.algorithm {
-        Algorithm::RandomBytes { len } => len,
+    let mut bytes = match request.algorithm {
+        Algorithm::RandomBytes { len } => {
+            let mut bytes = Zeroizing::new(vec![0u8; len]);
+            entropy
+                .fill(&mut bytes)
+                .map_err(|_| GenerateError::EntropyUnavailable)?;
+            bytes
+        }
+        Algorithm::AsciiPassword { .. } => {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "ASCII password sampler not implemented",
+            ));
+        }
     };
-    let mut bytes = Zeroizing::new(vec![0u8; len]);
-    entropy
-        .fill(&mut bytes)
-        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    let len = bytes.len();
     let mut id = [0u8; ARTIFACT_ID_LEN];
     entropy
         .fill(&mut id)
@@ -482,7 +583,7 @@ pub struct OutputPolicy {
 pub trait Sink {
     /// Accept the artifact's receipt and its material bytes.
     fn accept(&mut self, receipt: &serde_json::Value, material: &[u8])
-    -> Result<(), GenerateError>;
+        -> Result<(), GenerateError>;
 }
 
 /// Hand an artifact to an explicit sink under an explicit policy. The
@@ -819,5 +920,37 @@ mod tests {
         )
         .unwrap();
         assert_eq!(a.secret().unwrap().len(), 32);
+    }
+
+    /// Oracle: the password request's declared alphabet and exact
+    /// requested size determine the complete output invariant.
+    #[test]
+    fn default_ascii_password_has_expected_length_and_alphabet() {
+        let mut e = CountingEntropy::new(0);
+        let a = generate(
+            &GenerateRequest::ascii_password(PasswordPolicy::default()),
+            &mut e,
+            None,
+        )
+        .unwrap();
+        let password = a.secret().unwrap().expose();
+        assert_eq!(password.len(), 32);
+        assert!(password.iter().all(|byte| (b'!'..=b'~').contains(byte)));
+        assert_eq!(a.algorithm(), Algorithm::AsciiPassword { len: 32 });
+        assert_eq!(a.format(), Format::Ascii);
+    }
+
+    /// Oracle: explicit required classes are predicates over every
+    /// generated character sequence, not post-generation decoration.
+    #[test]
+    fn constrained_ascii_password_satisfies_required_classes() {
+        let mut policy = PasswordPolicy::default();
+        policy.length = 8;
+        policy.required_classes = vec![CharacterClass::Uppercase, CharacterClass::Digit];
+        let mut e = CountingEntropy::new(0);
+        let a = generate(&GenerateRequest::ascii_password(policy), &mut e, None).unwrap();
+        let password = a.secret().unwrap().expose();
+        assert!(password.iter().any(u8::is_ascii_uppercase));
+        assert!(password.iter().any(u8::is_ascii_digit));
     }
 }
