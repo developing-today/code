@@ -46,6 +46,7 @@ var EffectProbes = map[string]string{
 	"script.captureConsole":              "TestScriptCaptureConsoleOffDropsConsoleOutput",
 	"script.prefix":                      "TestScriptPrefixIsReachableFromTheEnvironment",
 	"script.check":                       "TestScriptTypecheckOnRefusesATypeError",
+	"script.compile":                     "TestScriptCompileAlwaysBundlesUnderWorkRoot",
 	"script.env":                         "TestScriptEnvIsReachableFromTheEnvironment",
 	"script.devshell":                    "TestScriptDevshellIsReachableFromTheEnvironment",
 	"paths.state":                        "TestStateDirectoryIsReachableAsASetting",
