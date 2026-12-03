@@ -33,14 +33,13 @@ Features: `default = []`; `sandbox = ["dep:wasmtime", "id-caps/sandbox", "id-cor
 
 ### Embedding example
 
-The facade's game-post path is a real call site. `pkgs/id/src/boards.rs:1592-1594` compiles a guest package through the facade's `id::sandbox` re-export of this crate's `sandbox` module:
+The facade's game-post path is a real call site. `pkgs/id/src/boards.rs:1597-1600` compiles a guest package through the facade's `id::sandbox` re-export of this crate's `sandbox` module:
 
 ```rust
-let sandbox = crate::sandbox::Sandbox::compile(package_bytes,
-    crate::sandbox::SandboxLimits::default())?;
-let mut instance = sandbox.instantiate(0)?;
-let genesis_bytes = instance.snapshot()?;
-instance.restore(&genesis_bytes)?;
+let sandbox = crate::sandbox::Sandbox::compile(
+    package_bytes,
+    crate::sandbox::SandboxLimits::default(),
+)?;
 ```
 
 ## id-caps
