@@ -86,15 +86,22 @@ use std::time::{Duration, Instant};
 /// stay ordered behind the light ones.
 const ATTAINED_HALF_LIFE: Duration = Duration::from_secs(1);
 
-/// Default concurrency bound for the shared budget: every core but
-/// two — one reserved for the async runtime and the actors, one for
-/// drivers, journal, and the OS — so a full burn pool still leaves
-/// a core for a victim's driver and actor to wake on.
+/// Default concurrency bound for the shared budget, derived from the
+/// logical CPU count so the capacity policy can be tested independently
+/// of the host running the tests.
 pub fn default_max_concurrent() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, std::num::NonZero::get)
-        .saturating_sub(2)
-        .max(1)
+    let logical_cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    default_max_concurrent_for(logical_cpus)
+}
+
+/// Derive the default guest burn pool bound from the logical CPU count.
+/// Keep this pure so the reserved-capacity invariant can be tested across
+/// small and large machines without depending on the CI host's CPU count.
+fn default_max_concurrent_for(logical_cpus: usize) -> usize {
+    // The current #15577 implementation leaves two logical CPUs for
+    // runtime and actor work; the reference profile will decide whether
+    // that is enough under continuous guest contention.
+    logical_cpus.saturating_sub(2).max(1)
 }
 
 /// Per-key charge counters, as read by [`GuestBurnBudget::snapshot`].
@@ -597,6 +604,7 @@ impl Drop for GuestBurnPermit {
 mod tests {
     use super::*;
 
+    use proptest::prelude::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
 
@@ -610,6 +618,21 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         panic!("condition not met within the polling bound");
+    }
+
+    /// Oracle: for any logical CPU count above the single-core floor,
+    /// the automatic guest pool is exactly half the machine; this keeps
+    /// at least half of the logical CPUs available to actor/runtime work.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn default_burn_pool_reserves_half_of_logical_cores(logical_cpus in 1usize..=1024) {
+            prop_assert_eq!(
+                default_max_concurrent_for(logical_cpus),
+                (logical_cpus / 2).max(1),
+            );
+        }
     }
 
     #[test]
