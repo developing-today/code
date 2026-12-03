@@ -700,6 +700,100 @@ test("a person reads a blob in their own private scope", async () => {
   assert.deepEqual(new Uint8Array(await read.arrayBuffer()), bytes);
 });
 
+// --- reads: the archive capability mint (#18773) ---------------------------
+//
+// Restore names an archive row in full; the door mints only for the
+// row's owner, under the row's own scope and registry. Holding the
+// digest (here: having uploaded the very bytes) grants nothing.
+
+function setArchiveRow(
+  primary: SqlitePrimary,
+  owner: string,
+  reference: { digest: string; bytesLen: number; jurisdiction: string; tier: string; locator: string },
+): void {
+  primary.db
+    .prepare(
+      `INSERT INTO kv_archive (owner_user_id, context_id, partition_id, namespace, key, version,
+         state, value, host_incarnation, outbox_id, archived_at_ms,
+         blob_scope_id, blob_registry_id, blob_jurisdiction, blob_tier,
+         blob_content_id, blob_bytes_len, blob_locator)
+       VALUES (?, 'ctx-1', 'session-1', 'files', 'archived', 1, 'blob', X'', 'inc', 1, 10,
+         'shared:team', ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      owner,
+      REGISTRY,
+      reference.jurisdiction,
+      reference.tier,
+      reference.digest,
+      reference.bytesLen,
+      reference.locator,
+    );
+}
+
+function archiveMintReq(token: string, overrides: Record<string, unknown> = {}): Request {
+  return capabilityReq(token, {
+    registry: REGISTRY,
+    namespace: "files",
+    scope: "shared:team",
+    key: "archived",
+    archive: { context_id: "ctx-1", partition_id: "session-1" },
+    ...overrides,
+  });
+}
+
+test("an archive capability is minted for the row's owner and reads the bytes back", async () => {
+  const primary = await primaryWithNamespaces();
+  const bucket = new MemoryKvBlobBucket();
+  const d = await deps({ primary, bucket, capabilityKey: CAPABILITY_KEY });
+  const bytes = pattern(500);
+  const up = await dispatch(uploadReq(UPLOAD_TOKEN, { bytes }), d);
+  assert.equal(up.status, 201, await up.clone().text());
+  const answer = (await up.json()) as Answer;
+  const reference = decodeKvBlobRef(answer.reference);
+  assert.ok(reference);
+  setArchiveRow(primary, BINDING_A, reference);
+
+  const res = await dispatch(archiveMintReq(UPLOAD_TOKEN), d);
+  assert.equal(res.status, 200, await res.clone().text());
+  const minted = (await res.json()) as Minted;
+  assert.equal(minted.digest, reference.digest);
+  assert.equal(minted.bytes_len, reference.bytesLen);
+  const read = await dispatch(readReq(minted.read_url), d);
+  assert.deepEqual(new Uint8Array(await read.arrayBuffer()), bytes);
+});
+
+test("an archive capability is refused for a non-owner and under another scope", async () => {
+  const primary = await primaryWithNamespaces();
+  const bucket = new MemoryKvBlobBucket();
+  const d = await deps({ primary, bucket, capabilityKey: CAPABILITY_KEY });
+  const bytes = pattern(500);
+  const up = await dispatch(uploadReq(UPLOAD_TOKEN, { bytes }), d);
+  assert.equal(up.status, 201, await up.clone().text());
+  const reference = decodeKvBlobRef(((await up.json()) as Answer).reference);
+  assert.ok(reference);
+  setArchiveRow(primary, BINDING_A, reference);
+
+  // Another person: the row is not theirs, so for them there is no row.
+  const userB = await h.sign(h.rpPayload({ sub: "user-sub-2" }));
+  let res = await dispatch(archiveMintReq(userB), d);
+  assert.equal(res.status, 404);
+  assert.equal(((await res.json()) as { error: string }).error, "no_archive_reference");
+
+  // The owner, naming a scope the row does not sit under.
+  res = await dispatch(archiveMintReq(UPLOAD_TOKEN, { scope: "shared:elsewhere" }), d);
+  assert.equal(res.status, 403);
+  assert.equal(((await res.json()) as { error: string }).error, "kv_scope_refused");
+
+  // A different partition names a different row: none.
+  res = await dispatch(
+    archiveMintReq(UPLOAD_TOKEN, { archive: { context_id: "ctx-1", partition_id: "elsewhere" } }),
+    d,
+  );
+  assert.equal(res.status, 404);
+  assert.equal(((await res.json()) as { error: string }).error, "no_archive_reference");
+});
+
 test("both read routes fail closed without a capability key", async () => {
   const primary = await primaryWithNamespaces();
   const d = await deps({ primary, bucket: new MemoryKvBlobBucket() });

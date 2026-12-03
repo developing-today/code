@@ -587,6 +587,75 @@ async function liveHeadText(
   return null;
 }
 
+/** The reference an archive row holds, for the archive capability mint
+ * (#18773): the row named by (owner, context, partition, namespace, key),
+ * where the owner must be the caller — a caller who is not the row's
+ * owner finds no row, and holding the digest grants nothing. The row's
+ * own scope and registry are authoritative: a request naming another
+ * scope or registry is refused, and the row's scope must pass the same
+ * scope rule as any address before anything is minted. */
+async function archiveReference(
+  primary: NonNullable<AuthDeps["kvPrimary"]>,
+  ctx: CallerContext,
+  address: { registry: string; namespace: string; scope: string; key: string },
+  archive: unknown,
+): Promise<{ digest: string; bytesLen: number; jurisdiction: string; tier: string; locator: string }> {
+  if (typeof archive !== "object" || archive === null || Array.isArray(archive)) {
+    refused("kv_blob_malformed", "archive is not an object");
+  }
+  const fields = archive as Record<string, unknown>;
+  const afield = (name: string): string => {
+    const value = fields[name];
+    if (typeof value !== "string" || value === "") refused("kv_blob_malformed", `missing archive.${name}`);
+    return value;
+  };
+  const contextId = afield("context_id");
+  const partitionId = afield("partition_id");
+  const read = KV_CATALOG.statements.find((s) => s.name === "archive.blob_read");
+  if (!read) throw new FailClosed(500, "kv_catalog_incomplete", "the catalogue has no archive.blob_read");
+  const [rows] = await runKvTransaction(primary, [
+    {
+      sql: read.sql,
+      args: [
+        { type: "text", value: ctx.bindingId },
+        { type: "text", value: contextId },
+        { type: "text", value: partitionId },
+        { type: "text", value: address.namespace },
+        { type: "text", value: address.key },
+      ],
+    },
+  ]);
+  const row = rows?.[0];
+  if (!row) {
+    throw new FailClosed(404, "no_archive_reference", "no archived blob reference for this key under the caller");
+  }
+  const text = (index: number): string | null => {
+    const cell = row[index] as { type?: string; value?: unknown } | undefined;
+    return cell?.type === "text" && typeof cell.value === "string" ? cell.value : null;
+  };
+  const rowScope = text(0);
+  const rowRegistry = text(1);
+  if (rowScope !== address.scope || rowRegistry !== address.registry) {
+    throw new FailClosed(403, "kv_scope_refused", "the archive row sits under another scope or registry");
+  }
+  await checkKvScopes(primary, [{ scope: rowScope, registry: rowRegistry, namespace: address.namespace }]);
+  const jurisdiction = text(2);
+  const tier = text(3);
+  const digest = text(4);
+  const lenCell = row[5] as { type?: string; value?: unknown } | undefined;
+  const bytesLen =
+    lenCell?.type === "integer"
+      ? typeof lenCell.value === "number"
+        ? lenCell.value
+        : Number(lenCell.value)
+      : NaN;
+  const locator = text(6);
+  if (!jurisdiction || !tier || !digest || !locator || !Number.isSafeInteger(bytesLen)) {
+    throw new FailClosed(500, "kv_archive_malformed", "the archive row's reference is incomplete");
+  }
+  return { digest, bytesLen, jurisdiction, tier, locator };
+}
+
 /** The capability mint's handler. */
 export async function handleKvBlobCapability(req: Request, ctx: CallerContext, deps: AuthDeps): Promise<Response> {
   const secret = deps.kvBlobCapabilityKey;
@@ -621,8 +690,13 @@ export async function handleKvBlobCapability(req: Request, ctx: CallerContext, d
   }
   await ensureKvMigrated(primary);
   await checkKvScopes(primary, [{ scope, registry, namespace }]);
-  const head = await liveHeadText(primary, { scope, registry, namespace, key });
-  const reference = head === null ? null : decodeKvBlobRef(head);
+  let reference: { digest: string; bytesLen: number; jurisdiction: string; tier: string; locator: string } | null;
+  if (body.archive !== undefined) {
+    reference = await archiveReference(primary, ctx, { registry, namespace, scope, key }, body.archive);
+  } else {
+    const head = await liveHeadText(primary, { scope, registry, namespace, key });
+    reference = head === null ? null : decodeKvBlobRef(head);
+  }
   if (!reference) {
     throw new FailClosed(404, "no_live_reference", "the key's live value is not a blob reference");
   }

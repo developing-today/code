@@ -186,6 +186,12 @@ pub fn entries() -> Vec<Entry> {
         ),
         entry("archive.read", Read, archive::ARCHIVE_READ, PARTITION),
         entry(
+            "archive.blob_read",
+            Read,
+            archive::ARCHIVE_BLOB_READ,
+            PARTITION,
+        ),
+        entry(
             "blob.cas_receipt_insert",
             Write,
             central::BLOB_RECEIPT_INSERT,

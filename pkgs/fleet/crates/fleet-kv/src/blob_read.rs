@@ -20,6 +20,35 @@ pub trait BlobReader {
     fn open(&self, address: &Address, reference: &KvBlobRefV1) -> central::Result<Box<dyn Read>>;
 }
 
+/// One archived blob reference's address (#18773): the archive row's full
+/// identity — its owner, context and partition, the namespace and key —
+/// plus the scope and registry the row itself records. An archive
+/// reference is not a head, so the door cannot find it from a key alone:
+/// the caller names the row, and the door mints only when the row is the
+/// caller's own and sits under the scope and registry it records.
+/// Holding the digest grants nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchiveAddress {
+    pub owner_user_id: String,
+    pub context_id: String,
+    pub partition_id: String,
+    pub namespace: String,
+    pub key: String,
+    pub scope_id: String,
+    pub registry_id: String,
+}
+
+/// The archive side of the blob read door: opens the published bytes of
+/// the blob an archive row's `reference` names. The stream is checked by
+/// the caller; an implementation only fetches.
+pub trait BlobArchiveReader {
+    fn open_archive(
+        &self,
+        archive: &ArchiveAddress,
+        reference: &KvBlobRefV1,
+    ) -> central::Result<Box<dyn Read>>;
+}
+
 /// Why a central value could not be read.
 #[derive(Debug)]
 pub enum ValueError {

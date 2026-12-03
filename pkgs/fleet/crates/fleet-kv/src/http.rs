@@ -193,15 +193,15 @@ impl HttpBlobReader {
     }
 }
 
-impl BlobReader for HttpBlobReader {
-    fn open(&self, address: &Address, reference: &KvBlobRefV1) -> Result<Box<dyn std::io::Read>> {
-        let body = json!({
-            "registry": address.registry_id,
-            "namespace": address.namespace,
-            "scope": address.scope_id,
-            "key": address.key,
-        })
-        .to_string();
+impl HttpBlobReader {
+    /// Mints a capability with `body` at the door and opens the read it
+    /// names, for exactly `reference` (a capability naming other bytes is
+    /// refused by [`parse_capability_answer`]).
+    fn open_with_body(
+        &self,
+        body: String,
+        reference: &KvBlobRefV1,
+    ) -> Result<Box<dyn std::io::Read>> {
         let mut response = self
             .agent
             .post(&format!("{}/blobs/capability", self.url))
@@ -246,6 +246,42 @@ impl BlobReader for HttpBlobReader {
     }
 }
 
+impl BlobReader for HttpBlobReader {
+    fn open(&self, address: &Address, reference: &KvBlobRefV1) -> Result<Box<dyn std::io::Read>> {
+        let body = json!({
+            "registry": address.registry_id,
+            "namespace": address.namespace,
+            "scope": address.scope_id,
+            "key": address.key,
+        })
+        .to_string();
+        self.open_with_body(body, reference)
+    }
+}
+
+impl crate::blob_read::BlobArchiveReader for HttpBlobReader {
+    fn open_archive(
+        &self,
+        archive: &crate::blob_read::ArchiveAddress,
+        reference: &KvBlobRefV1,
+    ) -> Result<Box<dyn std::io::Read>> {
+        // The archive row is named in full; the door mints only for the
+        // row's owner under the row's own scope (#18773).
+        let body = json!({
+            "registry": archive.registry_id,
+            "namespace": archive.namespace,
+            "scope": archive.scope_id,
+            "key": archive.key,
+            "archive": {
+                "context_id": archive.context_id,
+                "partition_id": archive.partition_id,
+            },
+        })
+        .to_string();
+        self.open_with_body(body, reference)
+    }
+}
+
 /// [`HttpBlobReader`] as the environment configures it, opened only when a
 /// read meets a blob-backed value, so an inline read never needs the blob
 /// door.
@@ -260,6 +296,22 @@ impl BlobReader for EnvBlobReader {
                 ))
             })?
             .open(address, reference)
+    }
+}
+
+impl crate::blob_read::BlobArchiveReader for EnvBlobReader {
+    fn open_archive(
+        &self,
+        archive: &crate::blob_read::ArchiveAddress,
+        reference: &KvBlobRefV1,
+    ) -> Result<Box<dyn std::io::Read>> {
+        HttpBlobReader::from_env()?
+            .ok_or_else(|| {
+                CentralError::NotConfigured(format!(
+                    "this value is a blob; set {URL_VAR} and {TOKEN_FILE_VAR} to read it"
+                ))
+            })?
+            .open_archive(archive, reference)
     }
 }
 
@@ -975,6 +1027,40 @@ mod tests {
         let reader = HttpBlobReader::new(&refusing, "agent-jwt").unwrap();
         let error = match reader.open(&address, &reference) {
             Ok(_) => panic!("a refused capability opened a stream"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code(), "central_refused", "{error}");
+    }
+
+    #[test]
+    fn central_http_archive_reader_mints_from_the_archive_row() {
+        use crate::blob_read::{ArchiveAddress, BlobArchiveReader as _};
+        let bytes: Vec<u8> = (0..5_000u32).map(|i| (i % 241) as u8).collect();
+        let reference = blob_reference(&bytes);
+        let archive = ArchiveAddress {
+            owner_user_id: "user-1".into(),
+            context_id: "ctx-1".into(),
+            partition_id: "session-1".into(),
+            namespace: "status".into(),
+            key: "big".into(),
+            scope_id: "shared:team".into(),
+            registry_id: crate::central::REGISTRY_ID.into(),
+        };
+        let url = serve_blob_door(bytes.clone(), "200 OK");
+        let reader = HttpBlobReader::new(&url, "agent-jwt").unwrap();
+        let mut out = Vec::new();
+        reader
+            .open_archive(&archive, &reference)
+            .unwrap()
+            .read_to_end(&mut out)
+            .unwrap();
+        assert_eq!(out, bytes);
+
+        // The door refuses the row (not the caller's): no stream opens.
+        let refusing = serve_blob_door(bytes, "404 Not Found");
+        let reader = HttpBlobReader::new(&refusing, "agent-jwt").unwrap();
+        let error = match reader.open_archive(&archive, &reference) {
+            Ok(_) => panic!("a refused archive capability opened a stream"),
             Err(error) => error,
         };
         assert_eq!(error.code(), "central_refused", "{error}");

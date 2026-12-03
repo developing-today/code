@@ -956,6 +956,19 @@ fn blob_plane_from_env() -> BlobPlaneOpened {
     }
 }
 
+/// The blob door's archive read side, for restore's archived blob
+/// references (#18773). It reaches the door only when a restore meets one.
+fn blob_archive_reader() -> Option<&'static dyn crate::blob_read::BlobArchiveReader> {
+    #[cfg(feature = "http")]
+    {
+        Some(&crate::http::EnvBlobReader)
+    }
+    #[cfg(not(feature = "http"))]
+    {
+        None
+    }
+}
+
 /// The blob door's read side, for central heads that hold a blob
 /// reference (design §9). It reaches the door only when a read meets one.
 fn blob_reader() -> Option<&'static dyn crate::blob_read::BlobReader> {
@@ -1419,7 +1432,12 @@ fn execute_central(
                 }
             }
         }
-        Command::RestoreArchive => match archive::restore(store, identity, primary) {
+        Command::RestoreArchive => match archive::restore_with_blobs(
+            store,
+            identity,
+            primary,
+            blob_archive_reader(),
+        ) {
             Ok(restored) => write_restored(out, &restored),
             Err(error) => return refuse_archive(err, &error),
         },
@@ -1779,9 +1797,10 @@ fn write_checkpoint(out: &mut dyn Write, checkpoint: &archive::Checkpoint) -> st
 fn write_restored(out: &mut dyn Write, restored: &archive::Restored) -> std::io::Result<()> {
     writeln!(
         out,
-        "restored checkpoint_at_ms={} blob_pending={} adopted={} kept_local={} unprotected={}",
+        "restored checkpoint_at_ms={} blob_pending={} blob_refused={} adopted={} kept_local={} unprotected={}",
         restored.checkpoint_at_ms,
         restored.blob_pending.len(),
+        restored.blob_refused.len(),
         restored.adopted.len(),
         restored.kept_local.len(),
         restored.unprotected.len()
@@ -1801,6 +1820,13 @@ fn write_restored(out: &mut dyn Write, restored: &archive::Restored) -> std::io:
             out,
             "blob_pending\t{namespace}\t{key}\t{}",
             archive::BLOB_RESTORE_PENDING
+        )?;
+    }
+    for (namespace, key) in &restored.blob_refused {
+        writeln!(
+            out,
+            "blob_refused\t{namespace}\t{key}\t{}",
+            archive::BLOB_RESTORE_REFUSED
         )?;
     }
     Ok(())
