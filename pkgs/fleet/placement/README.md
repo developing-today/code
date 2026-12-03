@@ -175,6 +175,11 @@ and the reader's health view and tier in `machine_view`. With both identity
 settings unset, automatic queue claims keep their existing behavior and
 legacy placement records omit those two fields.
 
+Lanes whose names do not use the `oc-` or `code-` prefix may set
+`FLEET_PLACEMENT_OPTION` to `opencode-session` or `Muse`. That explicit option
+overrides lane-prefix inference; an unrecognized value suppresses record
+emission instead of guessing.
+
 ## Not in this PoC (the rollout this PoC is reviewed for)
 
 - Wiring into the OpenChamber dispatcher (the second named path) — that is
