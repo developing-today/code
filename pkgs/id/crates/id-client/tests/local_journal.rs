@@ -1,6 +1,7 @@
 //! Slice 3 of #7938: the client journal persists and reopens, syncs
-//! through the existing range-sync seam, survives a refused session,
-//! and never shows a save as synchronized before a clean session.
+//! through the existing range-sync seam, survives a refused session
+//! and a full journal, reports its unsynchronized work, and never
+//! shows a save as synchronized before a clean session.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -162,6 +163,80 @@ async fn test_a_refused_session_confirms_nothing_and_reconnect_recovers() {
     assert!(report.clean, "{report:?}");
     wait_until_held(&world, mine).await;
     assert_eq!(journal.state(mine).await, SyncState::Synchronized);
+
+    router.shutdown().await.unwrap();
+    client.close().await;
+    server.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_full_journal_refuses_a_save_and_stays_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = [5; 32];
+    let (first, second) = {
+        let journal = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+        let first = journal.save("text/plain", b"kept one").await.unwrap();
+        let second = journal.save("text/plain", b"kept two").await.unwrap();
+        (first, second)
+    };
+
+    // Storage-full, injected as a zero budget: the store the open
+    // itself created already meets it, so every save is refused.
+    let full =
+        ClientJournal::open_with_storage_budget(dir.path(), SigningKey::from_bytes(&key), 0)
+            .unwrap();
+    let refused = full.save("text/plain", b"never written").await;
+    let error = refused.expect_err("a full journal accepted a save");
+    assert!(
+        error.to_string().contains("storage is full"),
+        "the refusal does not name storage exhaustion: {error}"
+    );
+
+    // The last valid journal is intact and readable in the same
+    // process, and the unsynchronized work is reported, not hidden.
+    assert!(full.holds(first).await && full.holds(second).await);
+    assert_eq!(full.unsynchronized().await.unwrap(), vec![first, second]);
+    drop(full);
+
+    // A reopen sees the same journal: both events, same report, and a
+    // save succeeds again once storage has room.
+    let reopened = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+    assert!(reopened.holds(first).await && reopened.holds(second).await);
+    assert_eq!(
+        reopened.unsynchronized().await.unwrap(),
+        vec![first, second]
+    );
+    let third = reopened.save("text/plain", b"after recovery").await.unwrap();
+    assert_eq!(
+        reopened.unsynchronized().await.unwrap(),
+        vec![first, second, third]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_the_unsynchronized_report_empties_after_a_clean_session() {
+    let client_dir = tempfile::tempdir().unwrap();
+    let world_dir = tempfile::tempdir().unwrap();
+    let journal = ClientJournal::open(client_dir.path(), SigningKey::from_bytes(&[6; 32])).unwrap();
+    let world = world(world_dir.path());
+    let mine = journal.save("text/plain", b"report me").await.unwrap();
+    assert_eq!(journal.unsynchronized().await.unwrap(), vec![mine]);
+
+    let server = endpoint().await;
+    let router = Router::builder(server.clone())
+        .accept(ALPN, EventSyncProtocol::new(world.clone()))
+        .spawn();
+    let client = endpoint().await;
+    let report = journal
+        .reconnect_sync(&client, loopback(&server), &open_gate(), 20)
+        .await
+        .unwrap();
+    assert!(report.clean, "{report:?}");
+    assert_eq!(
+        journal.unsynchronized().await.unwrap(),
+        Vec::<Hash>::new(),
+        "a clean session left work reported as unsynchronized"
+    );
 
     router.shutdown().await.unwrap();
     client.close().await;

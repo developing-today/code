@@ -82,10 +82,12 @@ pub mod notes;
 pub mod occurrences;
 pub mod opencode;
 pub mod owner_inventory;
+pub mod query_embed;
 pub mod remediation;
 pub mod repo_docs;
 pub mod reports;
 pub mod search;
+pub mod series_diff;
 pub mod session_stage;
 pub mod shards;
 pub mod shingles;
@@ -172,10 +174,15 @@ pub use occurrences::{ChunkOccurrence, lookup_by_hash};
 pub use owner_inventory::{
     INVENTORY_FORMAT, OwnerInventory, OwnerInventoryFinding, PatternClass, SECRET_REFERENCE_ENV,
 };
+pub use query_embed::{
+    QUERY_EMBED_SCHEMA, QueryEmbedInput, QueryEmbedOutcome, QueryEmbedStore, embed_id_for,
+    query_embed_classification,
+};
 pub use search::{
     BackendBranchExecutor, BranchPoolExecutor, SearchMode, SearchOptions, TraceJob, run_get_chunk,
-    run_get_chunk_with_context, run_search, run_search_traced, run_search_with_executor,
-    run_search_with_executor_traced,
+    run_get_chunk_with_context, run_search, run_search_traced, run_search_traced_with_query_embeds,
+    run_search_with_executor, run_search_with_executor_traced,
+    run_search_with_executor_traced_with_query_embeds,
 };
 pub use source_registry::{
     LocatorRegistration, RootRegistration, SOURCE_REGISTRY_DDL, SourceResolution, SourceRoot,

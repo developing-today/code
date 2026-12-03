@@ -1103,6 +1103,13 @@
       "note": "docs-history change fragment for DOC-01 operator and contributor contract in docs/story.md; consumed by the docs-history tooling, not a compendium page"
     },
     {
+      "path": "docs/changes/readme-front-door-forms.md",
+      "chapter": null,
+      "role": "not-compendium",
+      "lines": 3,
+      "note": "docs-history change fragment for #18198 (README front-door forms in docs-check Check 8); consumed by the docs-history tooling, not a compendium page"
+    },
+    {
       "path": "docs/index.md",
       "chapter": null,
       "role": "not-compendium",

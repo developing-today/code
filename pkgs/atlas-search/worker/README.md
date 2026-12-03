@@ -191,6 +191,33 @@ is the reviewed step that moves a class to `live-cold`; it answers 409
 `not_earned` until the class's two latest scheduled reports agree, and 404
 for an unknown class.
 
+Query archive (#9099 §4, slice G3; `src/query_archive.ts`,
+`migrations/0006_query_archive_class.sql`): migration 0006 adds the
+`query-archive` class to the envelope tables — family `search_history`,
+no time window (answers are kept, with compaction), starting in
+`dry-run` like every class. Every answered search (session or not) is
+archived best-effort when the class is enabled, a `RETAINED` binding
+exists and an `ARCHIVE_SINK` cold-tier store is provisioned: one
+`atlas-query-archive/v1` line in the day's
+`atlas-query-archive-YYYY-MM-DD.jsonl.zst` file, plus one index row
+whose payload holds only `query_id`, the text/parameters/served-set
+hashes, `ts` and the `versions` digest, and whose `inputs_ref` points
+at the archived answer. Query text appears in an archived answer only
+when the class allows it. `readArchivedAnswer` round-trips an answer
+from its index row and verifies the hashes agree.
+
+Cross-time comparison (#9099 §4.3, slice G6; `src/query_compare.ts`):
+a series is every archived execution of the same query, keyed by
+`(query_text_hash, parameters_hash)`. `compareSeries` walks one series
+in time order and, for each change of the served set, reports the rank
+diff (entered, left, moved) and which `versions` fields changed
+between the two answers — corpus watermark, embedder, search build or
+schema — so a changed answer can be attributed. `compareArchive`
+reports every series in an archive, and `readSeriesFromSink` loads one
+series from the daily archive files. The report is derived from the
+archive only (never a second counting path, #6027 invariant 5) and is
+deterministic: the same archive always yields the same report.
+
 ## Secrets (names only; set with `wrangler secret put`)
 
 `GATE_TOKEN`, `SERVICE_TOKEN` (the service's `cf-worker` client
@@ -222,6 +249,27 @@ cf workers versions get <new-version-id>   # check the bindings carried
 cf workers deployments create --worker atlas-search \
   --version <new-version-id> --percentage 100
 ```
+
+Every deploy is recorded in the `atlas_versions` registry (G4,
+#18610; design #9099 §6.1) — one row per upload, promotion and
+rollback, appended by the deploy step itself, following the
+record-before-promotion pattern `pm-service-deploy` uses. After the
+upload above, and again after the promotion:
+
+```sh
+bun run record-deploy -- --version-id <new-version-id> \
+  --commit <sha> --event upload --tag git-<sha12>
+bun run record-deploy -- --version-id <new-version-id> \
+  --commit <sha> --event promotion
+# Rollback (a new deployment at the previous version id):
+bun run record-deploy -- --version-id <previous-version-id> \
+  --commit <its sha> --event rollback --rollback-of <version rolled back from>
+```
+
+The script writes through `wrangler d1 execute` to the
+atlas-hot-cache database; the row it appends is the one
+`VersionRegistry.recordWorkerDeploy` builds in
+`src/version_registry.ts`.
 
 The secrets file is a throwaway `.env` assembled from fleet
 secrets (`atlas.search-worker-gate-token`,

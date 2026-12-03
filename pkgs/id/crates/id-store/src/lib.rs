@@ -72,6 +72,7 @@ pub mod policy;
 pub mod port_adapter;
 pub mod range;
 pub mod read_authority;
+pub mod recommendation_object;
 pub mod reference_generation;
 pub mod related_links;
 pub mod search;
@@ -94,5 +95,6 @@ pub mod vfs_manifest;
 pub mod vfs_projector;
 pub mod vfs_rebuild;
 pub mod vfs_rows;
+pub mod vfs_snapshot;
 
 pub use store::STORE_PATH;

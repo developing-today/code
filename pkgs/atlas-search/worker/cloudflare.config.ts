@@ -29,6 +29,10 @@ export default defineConfig({
       // GITHUB_SHA and each uploaded version names the commit it was
       // built from; a build without it answers "unknown", honestly.
       VERSION: bindings.text(process.env.GITHUB_SHA ?? "unknown"),
+      // Cloudflare version metadata (G4, #18610): mirrors the
+      // wrangler.toml [version_metadata] binding; /version reports
+      // the version id and tag beside the stamped commit above.
+      CF_VERSION_METADATA: bindings.versionMetadata(),
     },
   },
 });
