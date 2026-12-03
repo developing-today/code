@@ -935,11 +935,20 @@ load averages were 1.54 / 2.20 / 3.75 on 16 logical CPUs; five-second
 The bench binary was already built and no compiler was running during
 either measured run.
 
-The `world_bench` target was built under `fleet-build-lock`. The produced
-binary was then run twice, also under the lock, with
-`--only many_worlds`. Each run used the full configuration: 1,000 idle
-worlds, 100 active worlds, 20 events/s, 10 seconds, and 20,000 scheduled
-commands. The profile and result lines were:
+The binary was generated from main `3af91617bcfbe3f1a9ef60844b9abc07b2a529aa`
+with `~/tools/fleet-build-lock cargo bench --bench world_bench -- --only
+many_worlds` from `pkgs/id`. The captured measurement command was run twice
+under the same lock:
+
+```sh
+TMPDIR=/home/user/bench557-0g4W7F /home/user/tools/fleet-build-lock \
+  /home/user/build-cache/broker-pool/id-test-rf38f621c.2/release/deps/world_bench-1075ac5f1a1324da \
+  --only many_worlds
+```
+
+Each run used the full configuration: 1,000 idle worlds, 100 active
+worlds, 20 events/s, 10 seconds, and 20,000 scheduled commands. The
+profile and result lines were:
 
 ```text
 profile many_worlds journal_appends=20200 journal_append_mean_us=7479 journal_append_p50_us=10000 journal_append_p95_us=10000 journal_append_p99_us=50000 commands=20300 command_mean_us=7483 command_p50_us=10000 command_p95_us=10000 command_p99_us=50000 queue_depth_max=0 checkpoints_during_load=0
