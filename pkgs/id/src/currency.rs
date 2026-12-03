@@ -50,6 +50,12 @@ pub mod fold;
 /// Issuer snapshots over the fold: balance roots, frontier, recomputation.
 pub mod snapshot;
 
+/// The anchored half of snapshot reconciliation: identity-normalized
+/// `ledger_accounts_root`, the mint-offset equation and the root check
+/// (#10070 item 2, format spec §3).
+#[cfg(feature = "world")]
+pub mod anchored_root;
+
 /// Graph-native app-facing currency client. The ledger-backed client is
 /// intentionally separate and remains gated on the currency gateway.
 pub mod client;
