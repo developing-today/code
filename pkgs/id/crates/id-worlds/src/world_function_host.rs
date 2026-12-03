@@ -832,6 +832,19 @@ impl FunctionHost {
             return CallOutcome::NotPublished;
         };
         let version = active.version;
+        // Memo key material (#18747), read before the instance is
+        // borrowed: the artifact and interface hashes, the zero-grant
+        // flag, and the prior snapshot's hash (the last good state,
+        // or the init-state derivation while there is none).
+        let memo_material = (
+            active.module_hash.clone(),
+            active.interface_hash.clone(),
+            active.granted_empty,
+            active
+                .last_good
+                .as_deref()
+                .map_or_else(|| init_state_hash(&active.module_hash, active.seed), content_hash),
+        );
         let Some(instance) = active.instance.as_mut() else {
             return CallOutcome::AwaitingRecovery { version };
         };
@@ -867,16 +880,14 @@ impl FunctionHost {
             let certified = memo_host
                 .certified_pure
                 .contains(&(user.to_owned(), name.to_owned()));
-            if certified && active.granted_empty {
+            let (artifact_hash, interface_hash, granted_empty, prior_snapshot_hash) =
+                &memo_material;
+            if certified && *granted_empty {
                 let eligibility = MemoEligibility::new(true, Vec::<String>::new());
-                let prior_snapshot_hash = active
-                    .last_good
-                    .as_deref()
-                    .map_or_else(|| init_state_hash(active), content_hash);
                 let key_input = MemoKeyInput {
-                    artifact_hash: active.module_hash.clone(),
-                    interface_hash: active.interface_hash.clone(),
-                    prior_snapshot_hash,
+                    artifact_hash: artifact_hash.clone(),
+                    interface_hash: interface_hash.clone(),
+                    prior_snapshot_hash: prior_snapshot_hash.clone(),
                     input_hash: content_hash(input),
                     engine_config: memo_host.engine_config.clone(),
                     hardware_class: memo_host.hardware_class.clone(),
@@ -1000,11 +1011,11 @@ impl FunctionHost {
 /// key component is derived from the artifact and the seed that
 /// parameterises init — the same inputs that determine the init
 /// state — under its own domain tag.
-fn init_state_hash(loaded: &Loaded) -> String {
+fn init_state_hash(module_hash: &str, seed: u64) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"id-pure-call-memo-init-state-v1\0");
-    hasher.update(loaded.module_hash.as_bytes());
-    hasher.update(&loaded.seed.to_le_bytes());
+    hasher.update(module_hash.as_bytes());
+    hasher.update(&seed.to_le_bytes());
     hasher.finalize().to_hex().to_string()
 }
 

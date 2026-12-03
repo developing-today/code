@@ -749,7 +749,7 @@ mod tests {
         MemoEligibility::new(true, [])
     }
 
-    fn value(output: &[u8], next_snapshot: &[u8]) -> MemoValue {
+    fn stored_value(output: &[u8], next_snapshot: &[u8]) -> MemoValue {
         MemoValue {
             output: output.to_vec(),
             next_snapshot: next_snapshot.to_vec(),
@@ -775,14 +775,14 @@ mod tests {
                 "alice",
                 CacheScope::Author,
                 &eligible(),
-                &value(b"view-1", b"state-1"),
+                &stored_value(b"view-1", b"state-1"),
             )
             .unwrap(),
             MemoStoreOutcome::Stored
         );
         match memo.lookup(&key_input, "alice", &eligible()).unwrap() {
             MemoLookup::Hit { value, entry } => {
-                assert_eq!(value, value(b"view-1", b"state-1"));
+                assert_eq!(value, stored_value(b"view-1", b"state-1"));
                 assert_eq!(entry.key, memo_key(&key_input));
             }
             MemoLookup::Miss => panic!("stored value must hit"),
@@ -819,7 +819,7 @@ mod tests {
                 "alice",
                 CacheScope::Author,
                 &granted,
-                &value(b"view-1", b"state-1"),
+                &stored_value(b"view-1", b"state-1"),
             )
             .unwrap(),
             MemoStoreOutcome::Ineligible
@@ -832,7 +832,7 @@ mod tests {
             "alice",
             CacheScope::Author,
             &eligible(),
-            &value(b"view-1", b"state-1"),
+            &stored_value(b"view-1", b"state-1"),
         )
         .unwrap();
         assert!(matches!(
@@ -888,7 +888,7 @@ mod tests {
             "alice",
             CacheScope::Author,
             &eligible(),
-            &value(b"view-1", b"state-1"),
+            &stored_value(b"view-1", b"state-1"),
         )
         .unwrap();
         let blob = dir
@@ -916,7 +916,7 @@ mod tests {
             "alice",
             CacheScope::Author,
             &eligible(),
-            &value(b"view-1", b"state-1"),
+            &stored_value(b"view-1", b"state-1"),
         )
         .unwrap();
         let mut other_engine = key_input.clone();
@@ -946,7 +946,7 @@ mod tests {
             "alice",
             CacheScope::Author,
             &eligible(),
-            &value(b"view-1", b"state-1"),
+            &stored_value(b"view-1", b"state-1"),
         )
         .unwrap();
         assert!(matches!(
@@ -958,7 +958,7 @@ mod tests {
             "alice",
             CacheScope::Server,
             &eligible(),
-            &value(b"view-1", b"state-1"),
+            &stored_value(b"view-1", b"state-1"),
         )
         .unwrap();
         assert!(matches!(
@@ -979,7 +979,7 @@ mod tests {
             "alice",
             CacheScope::Author,
             &eligible(),
-            &value(b"view-1111", b"state-11"),
+            &stored_value(b"view-1111", b"state-11"),
         )
         .unwrap();
         // Touch the first entry so the second store evicts the
@@ -993,7 +993,7 @@ mod tests {
             "alice",
             CacheScope::Author,
             &eligible(),
-            &value(b"view-2222", b"state-22"),
+            &stored_value(b"view-2222", b"state-22"),
         )
         .unwrap();
         assert_eq!(memo.stats().lru_evictions, 1);
@@ -1018,14 +1018,14 @@ mod tests {
                 "alice",
                 CacheScope::Author,
                 &eligible(),
-                &value(b"view-1", b"state-1"),
+                &stored_value(b"view-1", b"state-1"),
             )
             .unwrap();
         }
         let memo = PureCallMemo::open(dir.path().to_path_buf(), DEFAULT_MEMO_LRU_BYTES).unwrap();
         assert!(matches!(
             memo.lookup(&key_input, "alice", &eligible()).unwrap(),
-            MemoLookup::Hit { value, .. } if value == value(b"view-1", b"state-1")
+            MemoLookup::Hit { value: served, .. } if served == stored_value(b"view-1", b"state-1")
         ));
     }
 }
