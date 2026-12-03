@@ -42,7 +42,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use arrow_array::{ArrayRef, Int64Array, RecordBatch, StringArray};
+use arrow_array::{Array, ArrayRef, Int64Array, RecordBatch, StringArray};
 use arrow_schema::{DataType, Field, Schema};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::arrow::arrow_writer::ArrowWriter;
@@ -222,7 +222,9 @@ fn to_u64(column: &'static str, value: i64) -> Result<u64, SnapshotError> {
 
 fn batch_for(rows: &[VfsRow], generation: &str) -> Result<RecordBatch, SnapshotError> {
     let text = |pick: &dyn Fn(&VfsRow) -> &str| -> ArrayRef {
-        Arc::new(StringArray::from_iter(rows.iter().map(|row| pick(row))))
+        Arc::new(StringArray::from_iter_values(
+            rows.iter().map(|row| pick(row)),
+        ))
     };
     let opt_text = |pick: &dyn Fn(&VfsRow) -> &Option<String>| -> ArrayRef {
         Arc::new(StringArray::from_iter(
@@ -258,7 +260,7 @@ fn batch_for(rows: &[VfsRow], generation: &str) -> Result<RecordBatch, SnapshotE
         text(&|row| &row.sidecar_ref),
         Arc::new(Int64Array::from(asserted_generation)),
         opt_text(&|row| &row.tombstone_ref),
-        Arc::new(StringArray::from_iter(rows.iter().map(|_| generation))),
+        Arc::new(StringArray::from_iter_values(rows.iter().map(|_| generation))),
     ];
     Ok(RecordBatch::try_new(Arc::new(snapshot_schema()), columns)?)
 }
@@ -307,7 +309,7 @@ pub fn export_snapshot(
         .set_dictionary_enabled(false)
         .build();
     let mut bytes = Vec::new();
-    let mut writer = ArrowWriter::try_new(&mut bytes, batch.schema(), properties)?;
+    let mut writer = ArrowWriter::try_new(&mut bytes, batch.schema(), Some(properties))?;
     writer.write(&batch)?;
     writer.close()?;
     let digest = snapshot_digest(&bytes);
