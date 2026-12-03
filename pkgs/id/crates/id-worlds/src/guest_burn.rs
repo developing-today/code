@@ -86,10 +86,10 @@ use std::time::{Duration, Instant};
 /// stay ordered behind the light ones.
 const ATTAINED_HALF_LIFE: Duration = Duration::from_secs(1);
 
-/// Default concurrency bound for the shared budget. Reserve most
-/// logical CPUs for async actors, input drivers, journal work and the
-/// OS; the guest pool remains work-conserving within its quarter-sized
-/// share.
+/// Default concurrency bound for the shared budget. Use one quarter of
+/// the logical CPUs, rounded down and clamped to one, for guest calls;
+/// the remaining capacity serves async actors, input drivers, journal
+/// work and the OS.
 pub fn default_max_concurrent() -> usize {
     let logical_cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     default_max_concurrent_for(logical_cpus)
