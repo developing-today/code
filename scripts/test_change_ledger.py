@@ -56,6 +56,88 @@ def event(change, **overrides):
     return base
 
 
+class CorrelateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        self.changes = os.path.join(self.tmp.name, "changes.json")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_correlate(self, changes):
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "## 2026-11-20T09:00Z — no-change — first read",
+                    "- Pools before: {\"workhorse\": {\"remaining_pct\": 62}}",
+                    "## 2026-11-20T11:00Z — no-change — second read",
+                    "- Pools before: {\"workhorse\": {\"remaining_pct\": 57}}",
+                ]
+            ),
+        )
+        write(self.changes, json.dumps(changes_doc(changes)))
+        return cl.correlate(self.ledger, self.changes)
+
+    def test_single_change_between_observations_is_review_candidate(self):
+        # Oracle: exactly one dated config change falls between the two
+        # fixture snapshots, so the prior snapshot can be surfaced for review.
+        report = self.run_correlate(
+            [change(pr=13838, date="2026-11-20T10:00:00Z")]
+        )
+        self.assertEqual(report["unique_interval_count"], 1)
+        candidate = report["unique_interval_candidates"][0]
+        self.assertEqual(candidate["change"]["pr"], 13838)
+        self.assertEqual(candidate["before_line"], 2)
+        self.assertEqual(candidate["after_line"], 4)
+        self.assertEqual(
+            candidate["before_snapshot"]["markdown"],
+            '{"workhorse": {"remaining_pct": 62}}',
+        )
+        self.assertTrue(candidate["review_required"])
+
+    def test_malformed_jsonl_event_is_reported(self):
+        # Oracle: a malformed input event is surfaced with its source line,
+        # never silently treated as a valid observation.
+        self.ledger = os.path.join(self.tmp.name, "ledger.jsonl")
+        write(self.ledger, "not-json\n{}\n")
+        write(self.changes, json.dumps(changes_doc([])))
+        report = cl.correlate(self.ledger, self.changes)
+        self.assertEqual(report["ledger"]["format"], "jsonl")
+        self.assertEqual(report["invalid_events"][0]["line"], 1)
+        self.assertIn("Expecting value", report["invalid_events"][0]["error"])
+
+    def test_change_without_date_is_reported_as_undated(self):
+        # Oracle: a change without a timestamp cannot be bracketed and is
+        # returned explicitly instead of silently dropping from the count.
+        report = self.run_correlate([{"pr": 13838}])
+        self.assertEqual(report["dated_changes"], 0)
+        self.assertEqual(report["undated_changes"], [{"pr": 13838}])
+
+    def test_date_only_change_is_unbracketed_without_timezone_error(self):
+        # Oracle: a date-only ISO value normalizes to UTC midnight and is
+        # reported as unbracketed when the first snapshot is later that day.
+        report = self.run_correlate([change(pr=13838, date="2026-11-20")])
+        self.assertEqual(report["dated_changes"], 1)
+        self.assertEqual(report["unique_interval_count"], 0)
+        self.assertEqual(len(report["unbracketed_changes"]), 1)
+
+    def test_multiple_changes_between_observations_are_not_candidates(self):
+        # Oracle: two changes in one snapshot interval cannot be assigned a
+        # single before snapshot without guessing which change it describes.
+        report = self.run_correlate(
+            [
+                change(pr=13838, date="2026-11-20T09:30:00Z"),
+                change(pr=13839, date="2026-11-20T10:30:00Z"),
+            ]
+        )
+        self.assertEqual(report["unique_interval_count"], 0)
+        self.assertEqual(len(report["ambiguous_intervals"]), 2)
+        self.assertEqual(report["ambiguous_intervals"][0]["changes_in_interval"], 2)
+
+
 class CheckTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

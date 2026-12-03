@@ -366,13 +366,22 @@ pub fn gemini_platform_declaration(
 /// `pkgs/id/examples/roc-world/platform.roc` (#18877, the #18876
 /// follow-on B-HD's verdict named): the components are the modules the
 /// platform header `exposes` — the surface an app program is written
-/// against — and the offered capabilities are exactly the requests the
-/// platform's capability protocol module (`RocCap.roc`) builds
-/// documents for: `chat.say` / `chat.history` (chat), `time.now`
-/// (clock), `players.list` (presence), `world.info` (world facts),
-/// `records.read` (the records surface), and `schedule.at` /
-/// `schedule.cancel` (scheduled wakeups). Every offered name is in the
-/// `world_caps` catalogue, as the validator requires.
+/// against — and the offered capabilities are the platform's full
+/// runtime provider catalog, as attested by the platform's own ABI
+/// record (`pkgs/id/examples/roc-world/ABI.md`, "The runtime provider
+/// catalog is:"): the one-shot requests the capability protocol module
+/// (`RocCap.roc`) builds documents for — `time.now` (clock),
+/// `random.u64`, `players.list` (presence), `chat.say` / `chat.history`
+/// (chat), `records.read` (the records surface), `schedule.at` /
+/// `schedule.cancel` (scheduled wakeups), `world.info` (world facts) —
+/// plus the two subscription providers the host serves, `time.tick`
+/// and `players`, which an app names in its `wants` document rather
+/// than through `RocCap.roc`. (The first transcription of this
+/// declaration, PR #18913, carried only the `RocCap.roc` request
+/// builders and so understated the offered set by those three; the
+/// #18877 roc fixture slice completed it against ABI.md.) Every
+/// offered name is in the `world_caps` catalogue, as the validator
+/// requires.
 #[must_use]
 pub fn roc_world_platform_declaration(
     identity: ProviderIdentity,
@@ -399,14 +408,17 @@ pub fn roc_world_platform_declaration(
             "line".to_string(),
         ],
         offered_capabilities: vec![
+            "time.now".to_string(),
+            "time.tick".to_string(),
+            "random.u64".to_string(),
+            "players".to_string(),
+            "players.list".to_string(),
             "chat.say".to_string(),
             "chat.history".to_string(),
-            "time.now".to_string(),
-            "players.list".to_string(),
-            "world.info".to_string(),
             "records.read".to_string(),
             "schedule.at".to_string(),
             "schedule.cancel".to_string(),
+            "world.info".to_string(),
         ],
         reserved_extensions: RESERVED_EXTENSIONS
             .iter()
@@ -463,18 +475,23 @@ mod tests {
                 "line"
             ]
         );
-        // Exactly the request documents RocCap.roc builds.
+        // The full runtime provider catalog of ABI.md, in its table
+        // order: one-shot requests plus the `time.tick` / `players`
+        // subscription providers.
         assert_eq!(
             roc_world().offered_capabilities,
             vec![
+                "time.now",
+                "time.tick",
+                "random.u64",
+                "players",
+                "players.list",
                 "chat.say",
                 "chat.history",
-                "time.now",
-                "players.list",
-                "world.info",
                 "records.read",
                 "schedule.at",
-                "schedule.cancel"
+                "schedule.cancel",
+                "world.info"
             ]
         );
     }

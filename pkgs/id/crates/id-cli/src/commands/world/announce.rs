@@ -154,6 +154,7 @@ pub async fn announce(args: WorldAnnounceArgs) -> Result<()> {
         issued_at: 0,
         expires_at: 1,
         seq: 0,
+    facts_hash: None,
     };
     let sinks = sinks(relays)?;
     let mut publisher = Publisher::new(key, lifetime)?;

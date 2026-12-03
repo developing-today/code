@@ -148,7 +148,9 @@ Nine binaries live in this crate's `src/bin/` — `atlas-chats`,
 `atlas-classify`, `atlas-cold-roundtrip-verify`, `atlas-eval`,
 `atlas-github-comments`, `atlas-github-objects`, `atlas-latency-bench`,
 `atlas-series-diff` and `atlas-sweep` — each a thin front end over the
-module of the same job. Four
+module of the same job (`atlas-chats` over `chats_sweep`,
+`atlas-github-objects` over `github_objects`); `atlas-latency-bench` is
+the local latency harness for the search benchmark protocol (#18632). Four
 examples (`live_smoke`, `remediation_inventory`, `retrieval_proof`,
 `shard_bench`) exercise the library against live stores.
 
