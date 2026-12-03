@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { DIRECT_ACTIONS, queueWrites } from "../edge/src/direct.ts";
 import { Edge, type KV, ownerSettingsRecord, SILENT_MS } from "../edge/src/edge.ts";
 import { AUDIT_KEPT, HOST_QUIET_MS } from "../edge/src/edge-shared.ts";
+import type { LedgerD1Database } from "../edge/src/ledger-pages.ts";
 import { ACT_MS, forgetPoke, type Io, route } from "../edge/src/entry.ts";
 import type { Action } from "../src/actions.ts";
 import { clearJwksCache, identify } from "../src/auth.ts";
@@ -116,6 +117,7 @@ async function setup(
     bridge?: boolean;
     ownTree?: string;
     decisionEvents?: { secret?: string; fetch: (request: Request) => Promise<Response> };
+    ledgerPages?: { store: "d1"; db?: LedgerD1Database };
   } = {},
 ) {
   const now = { t: START };
@@ -989,6 +991,7 @@ async function setup(
       kv,
       now: clock,
       decisionEvents: options.decisionEvents,
+      ...(options.ledgerPages ? { ledgerPages: options.ledgerPages } : {}),
       ...(options.ownTree ? { ownTree: options.ownTree } : {}),
       // As the Worker runtime's fetch is: not to be called as a method.
       fetchImpl: asThePlatformFetch(outward) as never,
@@ -1805,6 +1808,59 @@ describe("the owner, at the edge", () => {
       expect(seen).toHaveLength(1);
     }
     expect(w.hostSaw).toEqual(Array(3).fill("GET /decisions"));
+  });
+
+  test("hosted /comments reads the ledger only for a verified owner, never for an expired one (#19343)", async () => {
+    // Oracle: the D1 binding counts every query. A good owner token reads
+    // the ledger once; an expired owner token (and a forged, non-owner or
+    // missing one) leaves the ledger unread and the request goes to the
+    // host, which refuses it as it always has.
+    const queries: string[] = [];
+    const db: LedgerD1Database = {
+      prepare: (sql: string) => ({
+        all: async () => {
+          queries.push(sql);
+          return { results: [] };
+        },
+      }),
+    };
+    const w = await setup({ ledgerPages: { store: "d1", db } });
+    await w.hostReads();
+    await w.link.now.once();
+    w.hostSaw.length = 0;
+
+    const page = await w.browse("/comments");
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("<h1>Comments</h1>");
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain("from shared_comments");
+    expect(w.hostSaw).toEqual([]);
+
+    queries.length = 0;
+    const expired = await w.token({ exp: w.now.t / 1000 - 3600 });
+    for (const path of ["/comments", "/api/comments.json"]) {
+      const refused = await w.browse(path, { token: expired });
+      expect([401, 403]).toContain(refused.status);
+      expect(refused.headers.get("x-pm-console")).toBe("1"); // the host's own refusal
+    }
+    expect(queries).toEqual([]);
+    expect(w.hostSaw).toEqual(["GET /comments", "GET /api/comments.json"]);
+
+    const others = [
+      null,
+      await w.token({ email: "someone@else.example" }),
+      await (await signer("k1")).sign({
+        iss: ISSUER.issuer,
+        aud: [ISSUER.audience],
+        exp: w.now.t / 1000 + 600,
+        email: OWNER,
+      }),
+    ];
+    for (const bad of others) {
+      const refused = await w.browse("/comments", { token: bad });
+      expect([401, 403]).toContain(refused.status);
+    }
+    expect(queries).toEqual([]);
   });
 
   test("the app and its state come from the edge, and only for a verified owner", async () => {
