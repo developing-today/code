@@ -581,7 +581,11 @@ def main(argv=None, store=None):
 
     store = store or GhCommentStore(issue=args.coord_issue)
     run_id = str(uuid.uuid4())
-    mine, reason = acquire(store, run_id, args.seat)
+    # Pass the clock explicitly: acquire/release default `now=utcnow` binds
+    # the original function object at def time, so a patched module-level
+    # utcnow (the coordination tests' fixed clock) would never reach the
+    # marker gate and every pass would see its own marker as stale.
+    mine, reason = acquire(store, run_id, args.seat, now=utcnow)
     print(f"coordination: {reason}")
     if mine is None:
         return 0
@@ -590,7 +594,7 @@ def main(argv=None, store=None):
         rc, counts = reconcile(args)
         outcome = "converged" if rc == 0 else "finished with failed copies"
     finally:
-        if not release(store, mine, run_id, args.seat, outcome, counts):
+        if not release(store, mine, run_id, args.seat, outcome, counts, now=utcnow):
             print(
                 "coordination: completion record edit failed; the marker "
                 f"expires after {MARKER_TTL_SECONDS // 60} min"

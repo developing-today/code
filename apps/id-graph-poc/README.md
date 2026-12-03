@@ -98,13 +98,24 @@ answers; without one, the renderer probes the terminal (slice 3d below), and a
 pipe always gets lines. Live hover overlays and focus transitions are later
 slices.
 
+With `--server` the terminal draws a real graph instead of the demo one: it
+asks a running id-web for `POST /api/d5/frame`, the same frame the
+`/apps/graph` page draws, and renders it on the same surfaces.
+
+    python3 -I apps/id-graph-poc/terminal.py --server http://127.0.0.1:3000 --focus note-1 --viewer ana
+
+Only http and https servers are asked, redirects are not followed, and a
+refusal is printed with the server's own code (for example
+`focus_unavailable`). Labels are sanitised again on this side.
+
 ## Slice 3c: the interactive web renderer
 
 `web_app.py out.html` writes one self-contained page. It walks the frames a
 viewer can reach from the focus (breadth first, at most 32), embeds them as
-JSON with `<`, `>` and `&` escaped, and inlines `web_renderer.js`.
+JSON with `<`, `>` and `&` escaped, and inlines `d5_graph_renderer.js`
+(kept in id-web, which serves the same renderer live at `/apps/graph`).
 
-`web_renderer.js` ports D5's `project`, `hit`, keyboard order and floor lines
+`d5_graph_renderer.js` ports D5's `project`, `hit`, keyboard order and floor lines
 from `web_reference.py` and `view_reference.py` and draws SVG with
 `textContent` only. Click opens a node or inspects a link, double click or
 `f` refocuses, arrow keys move through D5's keyboard order and announce in a

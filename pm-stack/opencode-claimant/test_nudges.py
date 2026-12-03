@@ -6,9 +6,8 @@ Run:  python3 -m unittest pm-stack/opencode-claimant/test_nudges.py
 The oracle is #1338's nudge rule text, carried into #1187 as its
 next slice:
 
-- nudge at most twice per stall episode (message injection
-  through the verified transport), then escalate to the fleet as
-  a stuck-holder case;
+- one delivered nudge per confirmed-stall episode, then escalate
+  on the next confirmed stalled round;
 - only CONFIRMED stalls actuate (babysitter.py's verdict +
   confirmed flag); a suspect is data, not a trigger;
 - unbound sessions are observed, never driven (babysitter.py's
@@ -224,13 +223,13 @@ class TestPlan(unittest.TestCase):
         )
 
     def test_spent_budget_plans_escalation(self):
-        prior = {"ses_stuck": {"nudges_sent": 2, "escalated": False}}
+        prior = {"ses_stuck": {"nudges_sent": 1, "escalated": False}}
         actions = nudges.plan_actions(record(verdicts={"ses_stuck": stalled()}), prior)
         self.assertEqual(len(actions), 1)
         self.assertEqual(actions[0]["kind"], "escalate")
 
     def test_escalated_episode_plans_nothing(self):
-        prior = {"ses_stuck": {"nudges_sent": 2, "escalated": True}}
+        prior = {"ses_stuck": {"nudges_sent": 1, "escalated": True}}
         actions = nudges.plan_actions(record(verdicts={"ses_stuck": stalled()}), prior)
         self.assertEqual(actions, [])
 
@@ -329,26 +328,30 @@ class TestNudgeStep(unittest.TestCase):
             self.assertEqual(state["sessions"]["ses_stuck"]["nudges_sent"], 1)
             self.assertEqual(state["sessions"]["ses_stuck"]["escalated"], False)
 
-    def test_episode_walks_nudge_nudge_escalate_then_stops(self):
+    def test_episode_walks_nudge_escalate_then_stops(self):
         fx = FakeEffects()
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp)
-            rec = record(verdicts={"ses_stuck": stalled()})
-            self._step(fx, rec, state_dir)
-            self._step(fx, rec, state_dir)
-            out3 = self._step(fx, rec, state_dir)
-            self.assertEqual(len(fx.sent), 2)
+            first = record(round_no=3, verdicts={"ses_stuck": stalled()})
+            next_round = record(round_no=4, verdicts={"ses_stuck": stalled()})
+            self._step(fx, first, state_dir)
+            repeated = self._step(fx, first, state_dir)
+            self.assertEqual(repeated["actions"], [])
+            out2 = self._step(fx, next_round, state_dir)
+            self.assertEqual(len(fx.sent), 1)
             self.assertEqual(len(fx.notes), 1)
             note = fx.notes[0]
             self.assertEqual(note["task_id"], 101)
             self.assertEqual(note["session_id"], "ses_stuck")
             self.assertEqual(note["repo"], "developing-today/code")
             self.assertEqual(note["issue_number"], 4242)
-            self.assertEqual(note["nudges_sent"], 2)
-            self.assertEqual(out3["actions"][0]["detail"], "noted")
-            out4 = self._step(fx, rec, state_dir)
-            self.assertEqual(out4["actions"], [])
-            self.assertEqual(len(fx.sent), 2)
+            self.assertEqual(note["nudges_sent"], 1)
+            self.assertEqual(out2["actions"][0]["detail"], "noted")
+            out3 = self._step(
+                fx, record(round_no=5, verdicts={"ses_stuck": stalled()}), state_dir
+            )
+            self.assertEqual(out3["actions"], [])
+            self.assertEqual(len(fx.sent), 1)
             self.assertEqual(len(fx.notes), 1)
 
     def test_failed_send_consumes_no_budget(self):
@@ -381,13 +384,17 @@ class TestNudgeStep(unittest.TestCase):
                     }
                 )
             )
-            out = self._step(fx, record(verdicts={"ses_stuck": stalled()}), state_dir)
+            out = self._step(
+                fx, record(round_no=3, verdicts={"ses_stuck": stalled()}), state_dir
+            )
             self.assertEqual(out["actions"][0]["detail"], "note_failed")
             self.assertEqual(
                 self._state(state_dir)["sessions"]["ses_stuck"]["escalated"], False
             )
             fx.note_ok = True
-            out = self._step(fx, record(verdicts={"ses_stuck": stalled()}), state_dir)
+            out = self._step(
+                fx, record(round_no=4, verdicts={"ses_stuck": stalled()}), state_dir
+            )
             self.assertEqual(out["actions"][0]["detail"], "noted")
             self.assertEqual(len(fx.notes), 2)
 
@@ -415,7 +422,7 @@ class TestNudgeStep(unittest.TestCase):
             }
             out = self._step(
                 fx,
-                record(verdicts={"ses_stuck": stalled()}),
+                record(round_no=3, verdicts={"ses_stuck": stalled()}),
                 state_dir,
                 bindings=bindings,
             )
@@ -423,7 +430,7 @@ class TestNudgeStep(unittest.TestCase):
             self.assertEqual(fx.notes, [])
             out = self._step(
                 fx,
-                record(verdicts={"ses_stuck": stalled()}),
+                record(round_no=4, verdicts={"ses_stuck": stalled()}),
                 state_dir,
                 bindings=bindings,
             )
@@ -586,13 +593,13 @@ class TestInterventionAccounting(unittest.TestCase):
         fx = FakeEffects()
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp)
-            rec = record(verdicts={"ses_stuck": stalled()})
-            self._step(fx, rec, state_dir)
-            self._step(fx, rec, state_dir)
-            out3 = self._step(fx, rec, state_dir)  # escalates
+            first = record(round_no=3, verdicts={"ses_stuck": stalled()})
+            next_round = record(round_no=4, verdicts={"ses_stuck": stalled()})
+            self._step(fx, first, state_dir)
+            out2 = self._step(fx, next_round, state_dir)  # escalates
             self.assertEqual(
-                out3["interventions"]["cumulative"]["queue"],
-                {"retries": 0, "nudges": 2, "escalations": 1},
+                out2["interventions"]["cumulative"]["queue"],
+                {"retries": 0, "nudges": 1, "escalations": 1},
             )
             # Episode closes (session no longer stalled); the
             # counts stay - they are run accounting, not episode
@@ -602,7 +609,7 @@ class TestInterventionAccounting(unittest.TestCase):
             self.assertEqual(state["sessions"], {})
             self.assertEqual(
                 state["counts"]["queue"],
-                {"retries": 0, "nudges": 2, "escalations": 1},
+                {"retries": 0, "nudges": 1, "escalations": 1},
             )
 
     def test_queue_burst_overflows_and_defers_not_drops(self):

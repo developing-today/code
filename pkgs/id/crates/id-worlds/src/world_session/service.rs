@@ -32,6 +32,20 @@ use super::{
     verify_module_signature, withdraw_all,
 };
 
+/// How an install takes over from the running program.
+#[cfg(feature = "sandbox")]
+pub(super) enum InstallAct<'a> {
+    /// A fresh install: the program starts from its own initial state.
+    Install,
+    /// A program update (#8546): the running program's state carries into
+    /// the replacement, or the world refuses the act and keeps the running
+    /// program. On refusal, `failure` receives the world's reason.
+    CarryState {
+        /// Where the world's refusal reason is written.
+        failure: &'a mut Option<String>,
+    },
+}
+
 impl WorldService {
     /// Allocate an ephemeral identity for one accepted connection.
     pub(crate) fn next_session_id(&self) -> SessionId {
@@ -376,6 +390,7 @@ impl WorldService {
                 Some(provenance),
                 None,
                 None,
+                InstallAct::Install,
             )
             .await
             .map_err(|error| format!("install failed: {error:?}"))?;
@@ -568,6 +583,7 @@ impl WorldService {
             None,
             signature,
             None,
+            InstallAct::Install,
         )
         .await
     }
@@ -616,9 +632,138 @@ impl WorldService {
             Some(provenance),
             Some(&signature),
             http_fetch_sources,
+            InstallAct::Install,
         )
         .await
         .map_err(BundleInstallError::Install)
+    }
+
+    /// Apply a program bundle update to the active bundle install (#8546,
+    /// design v2 §5), fully offline.
+    ///
+    /// The candidate verifies first, and the active install must be a
+    /// bundle install whose version line it continues. The decision is
+    /// [`crate::program_update::decide_update`] on the verified manifest,
+    /// with the declared `http.fetch` sources as the compared capabilities:
+    /// a pinned install, or a candidate outside the update envelope,
+    /// returns [`BundleUpdate::ApprovalRequired`] and changes nothing unless
+    /// `approved` is set. An update that proceeds installs through the same
+    /// gates as [`Self::install_bundle`], carrying the running program's
+    /// state into the candidate, and records the candidate's identity with
+    /// the owner's policy kept.
+    ///
+    /// # Errors
+    ///
+    /// [`BundleUpdateError`] for a bundle that does not verify, an active
+    /// program that is not a bundle install, a candidate that is not an
+    /// update to it, a state that does not carry
+    /// ([`BundleUpdateError::RolledBack`]), or an install the world
+    /// refuses. Every error leaves the active install as it was.
+    ///
+    /// [`BundleUpdate::ApprovalRequired`]: crate::program_update::BundleUpdate::ApprovalRequired
+    /// [`BundleUpdateError`]: crate::program_update::BundleUpdateError
+    /// [`BundleUpdateError::RolledBack`]: crate::program_update::BundleUpdateError::RolledBack
+    #[cfg(feature = "sandbox")]
+    pub async fn update_bundle(
+        &self,
+        supplied_admin: Option<&str>,
+        bundle: &[u8],
+        seed: u64,
+        approved: bool,
+    ) -> Result<crate::program_update::BundleUpdate, crate::program_update::BundleUpdateError> {
+        use crate::program_bundle::ProgramBundle;
+        use crate::program_update::{
+            BundleUpdate, BundleUpdateError, MigrationProbe, RequiredCapabilities, UpdateDecision,
+            decide_update, http_fetch_capabilities, updated_install_record,
+        };
+
+        // Nothing about the install, not even whether an update would need
+        // approval, is told to a caller who is not the admin.
+        self.authorize_admin(supplied_admin).map_err(|error| {
+            BundleUpdateError::Install(match error {
+                InviteError::Disabled => InstallError::Disabled,
+                InviteError::Unauthorized => InstallError::Unauthorized,
+                InviteError::Unavailable => InstallError::Unavailable,
+                InviteError::InvalidBounds(_) => InstallError::InvalidUpload,
+            })
+        })?;
+        let bundle = ProgramBundle::decode(bundle).map_err(BundleUpdateError::Bundle)?;
+        let installed = self
+            .active_bundle_provenance()
+            .await
+            .ok_or(BundleUpdateError::NotABundleInstall)?;
+        let installed_sources = self
+            .world
+            .http_fetch_sources()
+            .await
+            .map_err(|_| BundleUpdateError::Install(InstallError::Unavailable))?;
+        let installed_capabilities = http_fetch_capabilities(installed_sources.as_deref());
+        let candidate_capabilities =
+            http_fetch_capabilities(Some(&bundle.manifest().http_fetch_sources));
+        let capabilities = RequiredCapabilities {
+            installed: &installed_capabilities,
+            candidate: &candidate_capabilities,
+        };
+        let summary = match decide_update(
+            &installed,
+            bundle.manifest(),
+            capabilities,
+            &MigrationProbe::Passed,
+        )
+        .map_err(BundleUpdateError::Refused)?
+        {
+            UpdateDecision::Applies(summary) => summary,
+            UpdateDecision::ApprovalRequired(summary) if approved => summary,
+            UpdateDecision::ApprovalRequired(summary) => {
+                return Ok(BundleUpdate::ApprovalRequired(summary));
+            }
+        };
+
+        let signature = bundle.module_signature();
+        let provenance =
+            crate::world::ModuleProvenance::Bundle(updated_install_record(&installed, &bundle));
+        let hash = bundle.manifest().content_hash.clone();
+        let http_fetch_sources = Some(bundle.manifest().http_fetch_sources.clone());
+        let permit = self
+            .try_reserve_module_upload()
+            .map_err(BundleUpdateError::Install)?;
+        let mut failure = None;
+        let installed_update = self
+            .install_wasm_reserved(
+                supplied_admin,
+                bundle.payload().to_vec(),
+                seed,
+                &hash,
+                permit,
+                false,
+                Some(provenance),
+                Some(&signature),
+                http_fetch_sources,
+                InstallAct::CarryState {
+                    failure: &mut failure,
+                },
+            )
+            .await;
+        match installed_update {
+            Ok((module_hash, sequence)) => Ok(BundleUpdate::Applied {
+                module_hash,
+                sequence,
+                summary,
+            }),
+            Err(InstallError::StateNotCarried) => {
+                let reason =
+                    failure.unwrap_or_else(|| "the running state did not carry".to_owned());
+                let rolled_back = decide_update(
+                    &installed,
+                    bundle.manifest(),
+                    capabilities,
+                    &MigrationProbe::Failed(reason),
+                )
+                .map_err(BundleUpdateError::Refused)?;
+                Err(BundleUpdateError::RolledBack(rolled_back.summary().clone()))
+            }
+            Err(error) => Err(BundleUpdateError::Install(error)),
+        }
     }
 
     #[cfg(feature = "sandbox")]
@@ -633,6 +778,7 @@ impl WorldService {
         provenance: Option<crate::world::ModuleProvenance>,
         signature: Option<&ModuleSignature>,
         http_fetch_sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+        act: InstallAct<'_>,
     ) -> Result<(String, u64), InstallError> {
         let _profile_operation = self.profile_operation.lock().await;
         self.authorize_admin(supplied_admin)
@@ -787,18 +933,38 @@ impl WorldService {
             None => None,
         };
         let provenance = provenance.unwrap_or(crate::world::ModuleProvenance::Artifact);
-        let installed = self
-            .world
-            .install_program_with_trust(
-                module_hash.clone(),
-                seed,
-                Some(provenance.clone()),
-                None,
-                Some(trust_decision),
-                guest,
-            )
-            .await
-            .map_err(|_| InstallError::Unavailable)?;
+        let installed = match act {
+            InstallAct::Install => self
+                .world
+                .install_program_with_trust(
+                    module_hash.clone(),
+                    seed,
+                    Some(provenance.clone()),
+                    None,
+                    Some(trust_decision),
+                    guest,
+                )
+                .await
+                .map_err(|_| InstallError::Unavailable)?,
+            // An update carries the running program's state into the
+            // replacement (#8546). The world refuses the whole act, and
+            // keeps the running program, when the state does not carry.
+            InstallAct::CarryState { failure } => self
+                .world
+                .upgrade_program(
+                    module_hash.clone(),
+                    seed,
+                    Some(provenance.clone()),
+                    None,
+                    Some(trust_decision),
+                    guest,
+                )
+                .await
+                .map_err(|error| {
+                    *failure = Some(format!("{error:#}"));
+                    InstallError::StateNotCarried
+                })?,
+        };
         if !matches!(
             installed.kind,
             crate::world::WorldEventKind::ProgramInstalled { .. }

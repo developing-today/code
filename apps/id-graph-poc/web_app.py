@@ -3,7 +3,8 @@
 
 The page draws the same thread the floor, the static page (slice 3a) and the
 terminal (slice 3b) show, and answers D5 slice 2's gestures in the browser
-with no server: the renderer in web_renderer.js projects each frame, hit-tests
+with no server: the renderer (served by id-web as /apps/graph/renderer.js,
+kept in pkgs/id/crates/id-web/src/default_home_routes/d5_graph_renderer.js) projects each frame, hit-tests
 the pointer, walks the keyboard order and keeps the list/tree floor beside the
 picture. Refocusing needs the frame for the new focus, so the page carries the
 frames for the nodes the viewer can reach from the first one, up to a cap;
@@ -28,7 +29,9 @@ if str(_HERE) not in sys.path:
 import core_app  # noqa: E402  (puts the D5 fixtures on sys.path)
 import terminal  # noqa: E402
 
-RENDERER = _HERE / "web_renderer.js"
+RENDERER = (
+    _HERE.parents[1] / "pkgs/id/crates/id-web/src/default_home_routes/d5_graph_renderer.js"
+)
 MAX_FRAMES = 32  # refocus targets the page carries
 WIDTH, HEIGHT = 640, 480
 
