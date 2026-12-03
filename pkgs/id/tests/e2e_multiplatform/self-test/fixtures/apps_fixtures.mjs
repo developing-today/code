@@ -5604,15 +5604,22 @@ export async function startAppsHttpServer(faults = {}) {
       return sendJson(res, 200, { ok: true, id: obj.id, uri: `id://${obj.id}` });
     }
     if (pathname === '/api/core-graph/collection' && method === 'POST') {
-      const { id, members = [], owner = 'alice', area = 'area:public', managers = ['alice'] } = await readJson();
+      const { id, members = [], owner = 'alice', area = 'area:public', managers = [owner], actor = 'outsider' } = await readJson();
+      const existing = state.coreGraph.collections.get(id);
+      if (existing && existing.owner !== actor && !existing.managers.includes(actor)) {
+        return sendJson(res, 403, { ok: false, error: 'write_forbidden' });
+      }
       state.coreGraph.collections.set(id, { id, members: [...members], owner, area, managers });
       return sendJson(res, 200, { ok: true, id, members });
     }
     if (pathname === '/api/core-graph/collection/add' && method === 'POST') {
-      const { id, member_id } = await readJson();
+      const { id, member_id, actor = 'outsider' } = await readJson();
       const col = state.coreGraph.collections.get(id);
       if (!col) return sendJson(res, 404, { ok: false, error: 'not_found' });
-      col.members.push(member_id);
+      if (col.owner !== actor && !col.managers.includes(actor)) {
+        return sendJson(res, 403, { ok: false, error: 'write_forbidden' });
+      }
+      if (!col.members.includes(member_id)) col.members.push(member_id);
       return sendJson(res, 200, { ok: true, id, members: col.members });
     }
     if (pathname === '/api/core-graph/direct' && method === 'GET') {
