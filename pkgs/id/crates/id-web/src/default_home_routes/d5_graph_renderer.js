@@ -1,4 +1,5 @@
 // Interactive web renderer for the core graph app, slice 3c of #14037.
+// id-web serves it at /apps/graph/renderer.js; apps/id-graph-poc inlines it.
 //
 // A port of D5 slice 2's web reference (web_reference.py: project, hit,
 // keyboard_order) and slice 1's list/tree floor (view_reference.py:
@@ -124,7 +125,9 @@
   // ------------------------------------------------------------------
   // DOM binding.
 
-  function mount(doc, data) {
+  // `load(id)`, when given, returns a promise of the frame focused on `id`
+  // (or null); a focus on a node with no frame in `data.frames` waits for it.
+  function mount(doc, data, load) {
     const svg = doc.getElementById("graph");
     const floor = doc.getElementById("floor");
     const status = doc.getElementById("status");
@@ -196,7 +199,23 @@
 
     function focus(id) {
       if (!Object.prototype.hasOwnProperty.call(data.frames, id)) {
-        announce(`not loaded: ${describe(nodeById(id))}`);
+        const wanted = describe(nodeById(id));
+        if (typeof load !== "function") {
+          announce(`not loaded: ${wanted}`);
+          return;
+        }
+        announce(`loading: ${wanted}`);
+        load(id).then(
+          (frame) => {
+            if (frame) {
+              data.frames[id] = frame;
+              focus(id);
+            } else {
+              announce(`not loaded: ${wanted}`);
+            }
+          },
+          () => announce(`not loaded: ${wanted}`),
+        );
         return;
       }
       state.focus = id;
