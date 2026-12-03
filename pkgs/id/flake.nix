@@ -1034,12 +1034,14 @@
                 src = ./.;
                 nativeBuildInputs = [ pkgs.biome ];
                 buildPhase = ''
+                  # Vendored crates are not ours to reformat (#702), and their
+                  # golden JSON fixtures are compared byte for byte (vendor/kdl).
                   biome format \
                     --files-ignore-unknown=true \
                     $(find . \( -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \
                       -o -name '*.css' -o -name '*.json' -o -name '*.graphql' \) \
                       -not -path '*/node_modules/*' -not -path '*/target/*' \
-                      -not -path '*/dist/*')
+                      -not -path '*/dist/*' -not -path './vendor/*')
                 '';
                 installPhase = ''
                   mkdir -p $out

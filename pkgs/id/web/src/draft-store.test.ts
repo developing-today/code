@@ -144,7 +144,14 @@ function makeEditorMocks(initialHash: string): {
     };
   }
   const attrs = new Set<string>(["disabled"]);
-  const saveBtn = {
+  // Typed so `this` inside the methods is the stub, not `{}` (TS2339).
+  const stub: {
+    disabled: boolean;
+    textContent: string;
+    hasAttribute(name: string): boolean;
+    removeAttribute(name: string): void;
+    setAttribute(name: string, val: string): void;
+  } = {
     disabled: true,
     textContent: "save",
     hasAttribute(name: string): boolean {
@@ -158,7 +165,8 @@ function makeEditorMocks(initialHash: string): {
       attrs.add(name);
       if (name === "disabled") this.disabled = true;
     },
-  } as unknown as HTMLButtonElement;
+  };
+  const saveBtn = stub as unknown as HTMLButtonElement;
   const editorContainer = {
     dataset: { hash: initialHash } as DOMStringMap,
   } as unknown as HTMLElement;

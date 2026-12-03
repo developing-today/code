@@ -304,10 +304,7 @@ test("central registry creates an account idempotently and writes its first acti
   });
   assert.equal(first.accountId, ACCOUNT);
   assert.deepEqual(retry, first, "a repeated verified subject resolves to its existing account without overwriting it");
-  assert.equal(
-    (db.prepare("SELECT COUNT(*) AS n FROM account").get() as { n: number }).n,
-    1,
-  );
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM account").get() as { n: number }).n, 1);
 
   const binding = await registry.createInitialBinding({
     bindingId: BINDING_A,
@@ -328,10 +325,7 @@ test("central registry creates an account idempotently and writes its first acti
     /account already has an active binding/,
     "the central writer refuses a second active binding without creating it",
   );
-  assert.equal(
-    (db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n,
-    1,
-  );
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n, 1);
 });
 
 test("central registry refuses an initial binding for a suspended account", async () => {
@@ -346,13 +340,15 @@ test("central registry refuses an initial binding for a suspended account", asyn
   });
   db.prepare("UPDATE account SET state = 'suspended' WHERE account_id = ?").run(account.accountId);
   await assert.rejects(
-    registry.createInitialBinding({ bindingId: BINDING_A, accountId: account.accountId, irohId: "iroh-key", boundAt: NOW }),
+    registry.createInitialBinding({
+      bindingId: BINDING_A,
+      accountId: account.accountId,
+      irohId: "iroh-key",
+      boundAt: NOW,
+    }),
     /active central account/,
   );
-  assert.equal(
-    (db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n,
-    0,
-  );
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM binding").get() as { n: number }).n, 0);
 });
 
 test("closed vocabularies and foreign keys are enforced", () => {

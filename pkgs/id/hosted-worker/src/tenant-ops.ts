@@ -848,9 +848,7 @@ export class TenantOpsDO {
     if (typeof credentialId !== "string" || credentialId === "") {
       throw new FailClosed(400, "invalid_body", "credentialId must be a non-empty string");
     }
-    const rows = this.sql()
-      .exec("SELECT tenant_id FROM credential WHERE credential_id = ?", credentialId)
-      .toArray();
+    const rows = this.sql().exec("SELECT tenant_id FROM credential WHERE credential_id = ?", credentialId).toArray();
     if (rows.length === 0 || rows[0].tenant_id !== this.tenantId) {
       throw new FailClosed(404, "credential_not_found", "no credential with that id exists for this tenant");
     }
