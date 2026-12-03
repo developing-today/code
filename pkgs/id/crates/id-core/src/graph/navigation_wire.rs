@@ -591,6 +591,7 @@ pub fn render_text(answer: &WireResponse) -> String {
                 WireErrorCode::NotFound => "not-found",
                 WireErrorCode::InvalidCursor => "invalid-cursor",
                 WireErrorCode::BadRequest => "bad-request",
+                WireErrorCode::CursorExpired => "cursor-expired",
             };
             lines.push(format!("error ({code}): {message}"));
         }
