@@ -259,3 +259,107 @@ test("a malformed fork is refused and records nothing (#15538 fork state)", asyn
   assert.deepEqual(await store.conflictReports(), []);
   assert.equal(await store.isFrozen(AUTHOR), false);
 });
+
+const AUTHOR_W = "dd".repeat(32);
+const waitingEvent = (seq: number, id: string) => ({
+  author: AUTHOR_W,
+  seq,
+  id,
+  bytes: new TextEncoder().encode(`dd-${seq}-${id.slice(0, 2)}`),
+});
+
+test("a held event waits only for missing dependencies and is released when they arrive (#15538 waiting)", async () => {
+  const store = await seeded();
+  const presentDep = eventId(AUTHOR, 0);
+  const missingDep = "e7".repeat(32);
+  const held = waitingEvent(0, "d0".repeat(32));
+
+  assert.equal(await store.holdEvent(held, [presentDep, missingDep, missingDep], false, 1_000), "held");
+  assert.equal(await store.holdEvent(held, [missingDep], false, 2_000), "already");
+  let row = await store.waitingEvent(held.id);
+  assert.ok(row !== null);
+  assert.deepEqual(row.deps, [missingDep], "a present dependency is not waited for");
+  assert.equal(row.arrivedAt, 1_000);
+  assert.equal(await store.isPresent(held.id), false, "a waiting event is not present");
+  assert.deepEqual(await store.releasable(), []);
+
+  // The waiting event is in the sync set and its author is known.
+  assert.ok((await store.knownAuthors()).includes(AUTHOR_W));
+  const page = await store.eventsFrom(
+    new Map([
+      [AUTHOR, 3],
+      [AUTHOR_B, 3],
+    ]),
+    10,
+  );
+  assert.deepEqual(
+    page.events.map((e) => e.id),
+    [held.id],
+  );
+
+  // The dependency arrives as a fork proof header: present, so the
+  // held event becomes releasable.
+  await store.recordFork(
+    AUTHOR_B,
+    9,
+    { id: missingDep, bytes: new Uint8Array([1]) },
+    { id: "e8".repeat(32), bytes: new Uint8Array([2]) },
+  );
+  row = await store.waitingEvent(held.id);
+  assert.deepEqual(row?.deps, []);
+  assert.deepEqual(
+    (await store.releasable()).map((e) => e.id),
+    [held.id],
+  );
+
+  // Applying it ends its wait.
+  await store.appendEvent(held);
+  assert.equal(await store.waitingEvent(held.id), null);
+  assert.deepEqual(await store.releasable(), []);
+  assert.equal(await store.isPresent(held.id), true);
+});
+
+test("releasable events come in arrival order; parked ones and stored dependencies are handled (#15538 waiting)", async () => {
+  const store = await seeded();
+  const dep = waitingEvent(0, "d0".repeat(32));
+  const later = waitingEvent(1, "d1".repeat(32));
+  const parked = waitingEvent(2, "d2".repeat(32));
+  const first = waitingEvent(3, "d3".repeat(32));
+  assert.equal(await store.holdEvent(later, [dep.id], false, 10), "held");
+  assert.equal(await store.holdEvent(parked, [], true, 11), "held");
+  assert.equal(await store.holdEvent(first, [dep.id], false, 12), "held");
+  assert.deepEqual(await store.releasable(), [], "both wait for the same dependency; the parked one never releases");
+
+  await store.appendEvent(dep);
+  assert.deepEqual(
+    (await store.releasable()).map((e) => e.seq),
+    [1, 3],
+    "arrival order, not sequence order of arrival",
+  );
+  const arrivals = (await store.releasable()).map((e) => e.arrival);
+  assert.ok(arrivals[0] < arrivals[1]);
+  assert.equal((await store.waitingEvent(parked.id))?.parked, true);
+
+  await store.dropWaiting(later.id);
+  assert.deepEqual(
+    (await store.releasable()).map((e) => e.seq),
+    [3],
+  );
+});
+
+test("the waiting set honours the per-author and total limits and expires by age (#15538 waiting)", async () => {
+  const store = await seeded();
+  const limits = { perAuthor: 2, total: 3, maxAgeMs: 100 };
+  assert.equal(await store.holdEvent(waitingEvent(5, "a5".repeat(32)), [], true, 0, limits), "held");
+  assert.equal(await store.holdEvent(waitingEvent(6, "a6".repeat(32)), [], true, 50, limits), "held");
+  assert.equal(await store.holdEvent(waitingEvent(7, "a7".repeat(32)), [], true, 60, limits), "full", "per author");
+  const other = { ...waitingEvent(4, "b4".repeat(32)), author: "ee".repeat(32) };
+  assert.equal(await store.holdEvent(other, [], true, 70, limits), "held");
+  const third = { ...waitingEvent(4, "c4".repeat(32)), author: "ef".repeat(32) };
+  assert.equal(await store.holdEvent(third, [], true, 80, limits), "full", "total");
+
+  assert.deepEqual(await store.expireWaiting(120, limits.maxAgeMs), ["a5".repeat(32)]);
+  assert.equal(await store.waitingEvent("a5".repeat(32)), null);
+  assert.ok((await store.waitingEvent("a6".repeat(32))) !== null);
+  assert.equal(await store.holdEvent(third, [], true, 130, limits), "held", "expiry frees room");
+});
