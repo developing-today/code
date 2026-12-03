@@ -13,7 +13,16 @@ use atlas_core::shards::Tier;
 use atlas_core::slack_leg::{
     dry_run_slack, empty_allowlist, load_cursors, plan_slack_run, run_slack_once,
 };
-use atlas_core::sweep::{RunStatus, SourceClass, pause_class};
+use atlas_core::sweep::{Measurements, RunStatus, SourceClass, pause_class};
+
+fn healthy_measurements() -> Measurements {
+    Measurements {
+        src_free_bytes: 500 * 1024 * 1024 * 1024,
+        src_volume_bytes: 1000 * 1024 * 1024 * 1024,
+        stg_free_bytes: 500 * 1024 * 1024 * 1024,
+        ..Measurements::default()
+    }
+}
 
 fn fixture_root(tag: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
@@ -66,6 +75,7 @@ fn empty_allowlist_reads_nothing() {
         "batch-1",
         "2026-12-02T00:00:00Z",
         1,
+        healthy_measurements(),
         |_| Tier::Internal,
     )
     .expect("plan with empty allowlist");
@@ -94,6 +104,7 @@ fn cursor_delta_filter_and_replay() {
         "batch-1",
         "2026-12-02T00:00:00Z",
         1,
+        healthy_measurements(),
         |_| Tier::Internal,
     )
     .expect("first plan");
@@ -131,6 +142,7 @@ fn cursor_delta_filter_and_replay() {
         "batch-2",
         "2026-12-02T01:00:00Z",
         2,
+        healthy_measurements(),
         |_| Tier::Internal,
     )
     .expect("replay plan");
@@ -153,6 +165,7 @@ fn cursor_delta_filter_and_replay() {
         "batch-3",
         "2026-12-02T02:00:00Z",
         3,
+        healthy_measurements(),
         |_| Tier::Internal,
     )
     .expect("delta plan");
@@ -211,6 +224,7 @@ fn incomplete_run_advances_no_cursor() {
         "batch-1",
         "2026-12-02T00:00:00Z",
         1,
+        healthy_measurements(),
         |_| Tier::Internal,
     )
     .expect("plan");

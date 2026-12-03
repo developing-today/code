@@ -263,7 +263,9 @@ pub struct SlackRunPlan {
 }
 
 /// Build the run-once request for one Slack delta. Planning writes
-/// nothing: no cursor file, no sweep state.
+/// nothing: no cursor file, no sweep state. The caller supplies the
+/// §4 `measurements` for the run, exactly as for any other class —
+/// the leg does not invent host readings.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_slack_run(
     state_dir: &Path,
@@ -274,6 +276,7 @@ pub fn plan_slack_run(
     batch_id: &str,
     at: &str,
     now_unix: u64,
+    measurements: Measurements,
     classify_sensitivity: impl FnMut(&Path) -> Tier,
 ) -> Result<SlackRunPlan> {
     let cursors = load_cursors(state_dir)?;
@@ -291,7 +294,7 @@ pub fn plan_slack_run(
             .map(|item| item.facts.clone())
             .collect(),
         item_failures: Vec::new(),
-        measurements: Measurements::default(),
+        measurements,
         envelope: Vec::new(),
         embed_usd: 0.0,
         embedding_ledger_ref: None,
@@ -325,6 +328,7 @@ pub fn dry_run_slack(
         "dry-run",
         "",
         0,
+        Measurements::default(),
         classify_sensitivity,
     )?;
     let landed: HashSet<String> = load_state(state_dir)?.landed.into_iter().collect();
