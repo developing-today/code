@@ -3238,7 +3238,6 @@ mod cli05_tests {
         }
     }
 
-    #[derive(Default)]
     struct FakeLifecycle {
         stored: Option<LifecycleReceipt>,
         checkpoint_result: Result<(), String>,
