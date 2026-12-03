@@ -8,8 +8,8 @@
 //! verbs here keep that record: `add`, `remove`, `list`, `show` and
 //! `stats`.
 //!
-//! The dial primitive that S3's `fleet --on` runs every subcommand
-//! through lives here too. It speaks `ssh://` today; iroh and HTTP
+//! The dial primitive that `fleet --on` runs every subcommand through
+//! lives here too, with the fan-out over it (D4, slice S3). It speaks `ssh://` today; iroh and HTTP
 //! endpoints are recorded but not dialled until pass 2's identity code
 //! lands. Each dial resolves the auth route when the connection opens,
 //! pins the expected host key so a mismatch fails closed as
@@ -18,10 +18,12 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fleet_config::Config;
 use serde_json::{Map, Value, json};
@@ -42,14 +44,17 @@ Named connections to other fleet instances (design #10393 D3).
   show <alias> [--json]     One remote's record and stats.
   stats [<alias>] [--json]  Calls, failures, last seen and latency.
 
-Running a subcommand on a remote (`fleet --on <selector> ...`) is a later
-slice. ssh endpoints are dialled today; iroh and HTTP endpoints are
-recorded and dial as `unreachable` until pass 2's identity code lands.";
+Run any subcommand on remotes with
+  fleet --on <selector> [--mode map|collect|any|some|first] [--only ok|failed]
+        [--tee FILE] <subcommand> [args]
+The selector is an alias, a comma list, a glob or `all`. Each result is one
+fleet.result/v1 JSON line with remote, path and depth; collect prints one
+array. ssh endpoints are dialled today; iroh and HTTP endpoints are recorded
+and dial as `unreachable` until pass 2's identity code lands.";
 
 /// The alias every pinned host key is filed under in a dial's private
 /// known_hosts file (`HostKeyAlias`), so the pin never depends on how
 /// the host name resolves.
-#[cfg_attr(not(test), allow(dead_code))]
 const HOST_KEY_ALIAS: &str = "fleet-remote";
 
 /// ssh host key types a pinned identity may name.
@@ -261,7 +266,7 @@ impl Remote {
 
 /// The remotes file beside fleet.toml, and the stats file under the
 /// state dir.
-struct Store {
+pub(crate) struct Store {
     remotes: PathBuf,
     stats: PathBuf,
 }
@@ -394,6 +399,7 @@ struct Stats {
     ok: u64,
     failed: u64,
     unreachable: u64,
+    cancelled: u64,
     last_seen: Option<u64>,
     last_outcome: Option<String>,
     last_latency_ms: Option<u64>,
@@ -408,6 +414,7 @@ impl Stats {
             ok: n("ok").unwrap_or(0),
             failed: n("failed").unwrap_or(0),
             unreachable: n("unreachable").unwrap_or(0),
+            cancelled: n("cancelled").unwrap_or(0),
             last_seen: n("last_seen"),
             last_outcome: v
                 .get("last_outcome")
@@ -424,6 +431,7 @@ impl Stats {
             "ok": self.ok,
             "failed": self.failed,
             "unreachable": self.unreachable,
+            "cancelled": self.cancelled,
             "last_seen": self.last_seen,
             "last_outcome": self.last_outcome,
             "last_latency_ms": self.last_latency_ms,
@@ -432,16 +440,16 @@ impl Stats {
         })
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     fn record(&mut self, result: &DialResult, at: u64) {
         self.calls += 1;
         match result.outcome {
             Outcome::Ok => self.ok += 1,
             Outcome::Failed => self.failed += 1,
             Outcome::Unreachable => self.unreachable += 1,
+            Outcome::Cancelled => self.cancelled += 1,
         }
         // "Last seen" is the last time the peer answered at all.
-        if result.outcome != Outcome::Unreachable {
+        if matches!(result.outcome, Outcome::Ok | Outcome::Failed) {
             self.last_seen = Some(at);
         }
         self.last_outcome = Some(result.outcome.as_str().into());
@@ -451,32 +459,34 @@ impl Stats {
 }
 
 // ---------------------------------------------------------------------
-// The dial primitive (S3's `--on` runs through it)
+// The dial primitive (`fleet --on` runs through it)
 // ---------------------------------------------------------------------
 
 /// A target's outcome, in the D4 vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum Outcome {
     Ok,
+    /// The remote answered with a failure.
     Failed,
+    /// It never answered.
     Unreachable,
+    /// Another target settled the run first (`any`, `first`).
+    Cancelled,
 }
 
 impl Outcome {
-    #[cfg_attr(not(test), allow(dead_code))]
     fn as_str(self) -> &'static str {
         match self {
             Outcome::Ok => "ok",
             Outcome::Failed => "failed",
             Outcome::Unreachable => "unreachable",
+            Outcome::Cancelled => "cancelled",
         }
     }
 }
 
 /// One dial's result. `detail` never holds a secret value.
 #[derive(Debug, Clone)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct DialResult {
     pub outcome: Outcome,
     pub exit: Option<i32>,
@@ -487,7 +497,6 @@ pub(crate) struct DialResult {
 }
 
 impl DialResult {
-    #[cfg_attr(not(test), allow(dead_code))]
     fn without_dial(outcome: Outcome, detail: String) -> DialResult {
         DialResult {
             outcome,
@@ -498,14 +507,22 @@ impl DialResult {
             latency_ms: 0,
         }
     }
+
+    /// The process exit this result contributes to a fan-out's code.
+    fn code(&self) -> i32 {
+        match self.outcome {
+            Outcome::Ok => 0,
+            Outcome::Failed => self.exit.filter(|&c| c != 0).unwrap_or(1),
+            Outcome::Unreachable => 69,
+            Outcome::Cancelled => 1,
+        }
+    }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 /// Resolves an auth route to its value when a connection opens.
 pub(crate) type Resolve<'a> = &'a dyn Fn(&str) -> Result<String, String>;
 
 /// How a dial reaches a remote.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Dialer<'a> {
     pub ssh_program: PathBuf,
     pub resolve: Resolve<'a>,
@@ -516,17 +533,20 @@ pub(crate) struct Dialer<'a> {
 
 /// A dial's private directory (0700) for the pinned known_hosts file
 /// and the resolved key; removed when the dial ends, whatever happened.
-#[cfg_attr(not(test), allow(dead_code))]
 struct Scratch(PathBuf);
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl Scratch {
     fn new(root: &Path) -> std::io::Result<Scratch> {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
             .unwrap_or(0);
-        let dir = root.join(format!("fleet-remote-{}-{nanos}", std::process::id()));
+        let dir = root.join(format!(
+            "fleet-remote-{}-{nanos}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
         let mut b = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -551,14 +571,12 @@ impl Drop for Scratch {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 /// The line the remote shell runs: the caller's context prefix, then
 /// remote fleet with the same argv.
-#[cfg_attr(not(test), allow(dead_code))]
 fn remote_line(ctx_prefix: &str, argv: &[String]) -> String {
     let mut line = format!("{ctx_prefix}fleet");
     for a in argv {
@@ -568,68 +586,115 @@ fn remote_line(ctx_prefix: &str, argv: &[String]) -> String {
     line
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+/// Everything one dial needs, with the auth route already resolved.
+/// It owns no secret source, so it can run on another thread; the
+/// resolved key lives only here and in the dial's scratch file.
+pub(crate) struct Prepared {
+    ssh_program: PathBuf,
+    connect_timeout_s: u64,
+    scratch_root: PathBuf,
+    user: Option<String>,
+    host: String,
+    port: Option<u16>,
+    identity: String,
+    key: Option<String>,
+}
+
 impl Dialer<'_> {
-    /// Run `fleet <argv>` on one remote, once. There is no retry and no
-    /// fallback route: a host key that does not match the pin ends the
-    /// target as `unreachable` after a single ssh attempt.
-    pub(crate) fn dial(&self, remote: &Remote, ctx_prefix: &str, argv: &[String]) -> DialResult {
-        let endpoint = match Endpoint::parse(&remote.endpoint) {
-            Ok(e) => e,
-            Err(why) => return DialResult::without_dial(Outcome::Failed, why),
-        };
+    /// Check a remote and resolve its auth route, on the calling
+    /// thread, as its connection is about to open. A remote that cannot
+    /// be dialled comes back as its final result.
+    pub(crate) fn prepare(&self, remote: &Remote) -> Result<Prepared, DialResult> {
+        let endpoint = Endpoint::parse(&remote.endpoint)
+            .map_err(|why| DialResult::without_dial(Outcome::Failed, why))?;
         let Endpoint::Ssh { user, host, port } = endpoint else {
-            return DialResult::without_dial(
+            return Err(DialResult::without_dial(
                 Outcome::Unreachable,
                 format!(
                     "{} endpoints are recorded but not dialled until pass 2's identity code lands",
                     endpoint.kind()
                 ),
-            );
+            ));
         };
-        let Some(identity) = remote.identity.as_deref() else {
-            return DialResult::without_dial(
+        let Some(identity) = remote.identity.clone() else {
+            return Err(DialResult::without_dial(
                 Outcome::Unreachable,
                 "no expected identity is pinned, and a dial never trusts a key on first use".into(),
-            );
+            ));
         };
-        if let Err(why) = check_identity(
-            &Endpoint::Ssh {
-                user: None,
-                host: host.clone(),
-                port,
-            },
-            identity,
-        ) {
-            return DialResult::without_dial(Outcome::Failed, why);
-        }
+        let ssh = Endpoint::Ssh {
+            user: None,
+            host: host.clone(),
+            port,
+        };
+        check_identity(&ssh, &identity)
+            .map_err(|why| DialResult::without_dial(Outcome::Failed, why))?;
         // The auth route resolves now, per connection, before any dial.
         let key = match remote.auth.as_deref() {
             None => None,
-            Some(route) => match (self.resolve)(route) {
-                Ok(v) => Some(v),
-                Err(why) => {
-                    return DialResult::without_dial(
-                        Outcome::Failed,
-                        format!("auth route `{route}` did not resolve: {why}"),
-                    );
-                }
-            },
+            Some(route) => Some((self.resolve)(route).map_err(|why| {
+                DialResult::without_dial(
+                    Outcome::Failed,
+                    format!("auth route `{route}` did not resolve: {why}"),
+                )
+            })?),
         };
+        Ok(Prepared {
+            ssh_program: self.ssh_program.clone(),
+            connect_timeout_s: self.connect_timeout_s,
+            scratch_root: self.scratch_root.clone(),
+            user,
+            host,
+            port,
+            identity,
+            key,
+        })
+    }
+
+    /// Run `fleet <argv>` on one remote, once. There is no retry and no
+    /// fallback route: a host key that does not match the pin ends the
+    /// target as `unreachable` after a single ssh attempt.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn dial(&self, remote: &Remote, ctx_prefix: &str, argv: &[String]) -> DialResult {
+        match self.prepare(remote) {
+            Ok(p) => p.run(ctx_prefix, argv, None),
+            Err(r) => r,
+        }
+    }
+}
+
+impl Prepared {
+    /// Dial once. When `cancel` is set before or during the dial, the
+    /// ssh process is stopped and the result is `cancelled`.
+    pub(crate) fn run(
+        self,
+        ctx_prefix: &str,
+        argv: &[String],
+        cancel: Option<&AtomicBool>,
+    ) -> DialResult {
+        let cancelled = || cancel.is_some_and(|c| c.load(Ordering::SeqCst));
+        let cancelled_result = || {
+            DialResult::without_dial(Outcome::Cancelled, "another target settled the run".into())
+        };
+        if cancelled() {
+            return cancelled_result();
+        }
         let scratch = match Scratch::new(&self.scratch_root) {
             Ok(s) => s,
             Err(e) => {
                 return DialResult::without_dial(Outcome::Failed, format!("scratch dir: {e}"));
             }
         };
-        let known_hosts =
-            match scratch.write("known_hosts", &format!("{HOST_KEY_ALIAS} {identity}\n")) {
-                Ok(p) => p,
-                Err(e) => {
-                    return DialResult::without_dial(Outcome::Failed, format!("known_hosts: {e}"));
-                }
-            };
-        let key_path = match key {
+        let known_hosts = match scratch.write(
+            "known_hosts",
+            &format!("{HOST_KEY_ALIAS} {}\n", self.identity),
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                return DialResult::without_dial(Outcome::Failed, format!("known_hosts: {e}"));
+            }
+        };
+        let key_path = match self.key {
             None => None,
             Some(mut k) => {
                 if !k.ends_with('\n') {
@@ -660,35 +725,79 @@ impl Dialer<'_> {
         ] {
             cmd.arg("-o").arg(opt);
         }
-        if let Some(p) = port {
+        if let Some(p) = self.port {
             cmd.arg("-p").arg(p.to_string());
         }
-        if let Some(u) = &user {
+        if let Some(u) = &self.user {
             cmd.arg("-l").arg(u);
         }
         if let Some(k) = &key_path {
             cmd.arg("-i").arg(k).arg("-o").arg("IdentitiesOnly=yes");
         }
-        cmd.arg("--").arg(&host).arg(remote_line(ctx_prefix, argv));
+        cmd.arg("--")
+            .arg(&self.host)
+            .arg(remote_line(ctx_prefix, argv))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
 
         let started = Instant::now();
-        let out = cmd.output();
-        let latency_ms = started.elapsed().as_millis() as u64;
-        drop(scratch);
-        let out = match out {
-            Ok(o) => o,
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
             Err(e) => {
-                let mut r = DialResult::without_dial(
+                return DialResult::without_dial(
                     Outcome::Unreachable,
                     format!("{} could not start: {e}", self.ssh_program.display()),
                 );
-                r.latency_ms = latency_ms;
-                return r;
             }
         };
-        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        let exit = out.status.code();
+        let drain = |pipe: Option<Box<dyn Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                if let Some(mut p) = pipe {
+                    let _ = p.read_to_end(&mut buf);
+                }
+                String::from_utf8_lossy(&buf).into_owned()
+            })
+        };
+        let out = drain(
+            child
+                .stdout
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        );
+        let err = drain(
+            child
+                .stderr
+                .take()
+                .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        );
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) if cancelled() => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+            }
+        };
+        let latency_ms = started.elapsed().as_millis() as u64;
+        let stdout = out.join().unwrap_or_default();
+        let stderr = err.join().unwrap_or_default();
+        drop(scratch);
+        let Some(status) = status else {
+            let mut r = cancelled_result();
+            r.latency_ms = latency_ms;
+            return r;
+        };
+        let exit = status.code();
         let (outcome, detail) = match exit {
             Some(0) => (Outcome::Ok, String::new()),
             Some(255) | None => {
@@ -730,7 +839,6 @@ pub(crate) fn receipt(remote: &Remote, result: &DialResult) -> Value {
 }
 
 /// Add one dial's result to the stats file.
-#[cfg_attr(not(test), allow(dead_code))]
 fn record(store: &Store, alias: &str, result: &DialResult) -> Result<(), String> {
     let mut all = store.load_stats()?;
     all.entry(alias.to_string())
@@ -739,8 +847,8 @@ fn record(store: &Store, alias: &str, result: &DialResult) -> Result<(), String>
     store.save_stats(&all)
 }
 
-/// The dialer S3 uses: the system ssh and fleet's default secret chain.
-#[cfg_attr(not(test), allow(dead_code))]
+/// The dialer `--on` uses: the system ssh and fleet's default secret
+/// chain.
 pub(crate) fn with_default_dialer<T>(config: &Config, f: impl FnOnce(&Dialer) -> T) -> T {
     let resolver = fleet_secrets::Resolver::default_chain(config);
     let resolve = |route: &str| {
@@ -756,6 +864,397 @@ pub(crate) fn with_default_dialer<T>(config: &Config, f: impl FnOnce(&Dialer) ->
         scratch_root: std::env::temp_dir(),
     };
     f(&dialer)
+}
+
+// ---------------------------------------------------------------------
+// Fan-out: `fleet --on <selector> [--mode M] <subcommand> ...` (D4)
+// ---------------------------------------------------------------------
+
+/// The four D4 modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Map,
+    Collect,
+    Any,
+    First,
+}
+
+impl Mode {
+    fn parse(text: &str) -> Result<Mode, String> {
+        match text {
+            "map" => Ok(Mode::Map),
+            "collect" => Ok(Mode::Collect),
+            "any" | "some" => Ok(Mode::Any),
+            "first" => Ok(Mode::First),
+            other => Err(format!(
+                "--mode `{other}` is not map, collect, any (some) or first"
+            )),
+        }
+    }
+}
+
+/// `--only ok` keeps ok lines; `--only failed` keeps every other line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Only {
+    Ok,
+    Failed,
+}
+
+impl Only {
+    fn keeps(self, outcome: Outcome) -> bool {
+        match self {
+            Only::Ok => outcome == Outcome::Ok,
+            Only::Failed => outcome != Outcome::Ok,
+        }
+    }
+}
+
+/// A parsed `fleet --on ...` invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FanOut {
+    selector: String,
+    mode: Mode,
+    only: Option<Only>,
+    tee: Option<PathBuf>,
+    argv: Vec<String>,
+}
+
+/// Why a `--on` line was refused before any dial.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FanOutError {
+    /// A usage error (exit 2).
+    Usage(String),
+    /// A part of D4 this build does not have yet (exit 69).
+    NotBuilt(String),
+}
+
+const FAN_OUT_FLAGS: &[&str] = &["--on", "--mode", "--only", "--tee", "--select"];
+
+fn split_flag(token: &str) -> Option<(&str, Option<&str>)> {
+    let (flag, inline) = match token.split_once('=') {
+        Some((f, v)) => (f, Some(v)),
+        None => (token, None),
+    };
+    FAN_OUT_FLAGS.contains(&flag).then_some((flag, inline))
+}
+
+/// Parse `--on SEL [--mode M] [--only ok|failed] [--tee FILE]
+/// <subcommand> ...`. The fan-out flags lead the subcommand; as in
+/// `fleet --on all kv get <key> --only failed`, they may also close the
+/// line. A `--` ends them: everything after it is the subcommand's,
+/// unchanged.
+pub(crate) fn parse_fan_out(args: &[String]) -> Result<FanOut, FanOutError> {
+    let mut fo = FanOut {
+        selector: String::new(),
+        mode: Mode::Map,
+        only: None,
+        tee: None,
+        argv: Vec::new(),
+    };
+    let usage = |s: String| FanOutError::Usage(s);
+    let apply = |fo: &mut FanOut, flag: &str, value: &str| -> Result<(), FanOutError> {
+        match flag {
+            "--on" => fo.selector = value.to_string(),
+            "--mode" => fo.mode = Mode::parse(value).map_err(usage)?,
+            "--only" => {
+                fo.only = Some(match value {
+                    "ok" => Only::Ok,
+                    "failed" => Only::Failed,
+                    other => return Err(usage(format!("--only `{other}` is not ok or failed"))),
+                })
+            }
+            "--tee" => fo.tee = Some(PathBuf::from(value)),
+            _ => {
+                return Err(FanOutError::NotBuilt(
+                    "--select is not built yet (design #10393 S3b, the jq projection)".into(),
+                ));
+            }
+        }
+        Ok(())
+    };
+    let mut i = 0;
+    let mut verbatim = false;
+    while i < args.len() {
+        if args[i] == "--" {
+            verbatim = true;
+            i += 1;
+            break;
+        }
+        let Some((flag, inline)) = split_flag(&args[i]) else {
+            break;
+        };
+        let value = match inline {
+            Some(v) => v.to_string(),
+            None => {
+                i += 1;
+                args.get(i)
+                    .cloned()
+                    .ok_or_else(|| usage(format!("{flag} needs a value")))?
+            }
+        };
+        apply(&mut fo, flag, &value)?;
+        i += 1;
+    }
+    let mut rest: Vec<String> = args[i..].to_vec();
+    if !verbatim {
+        // Trailing fan-out flags, as in Drew's `... --only failed`.
+        loop {
+            let n = rest.len();
+            if n >= 3
+                && let Some((flag, None)) = split_flag(&rest[n - 2])
+            {
+                let value = rest[n - 1].clone();
+                apply(&mut fo, flag, &value)?;
+                rest.truncate(n - 2);
+            } else if n >= 2
+                && let Some((flag, Some(value))) = split_flag(&rest[n - 1])
+            {
+                let value = value.to_string();
+                apply(&mut fo, flag, &value)?;
+                rest.truncate(n - 1);
+            } else {
+                break;
+            }
+        }
+    }
+    if fo.selector.is_empty() {
+        return Err(usage(
+            "--on needs a selector: an alias, a comma list, a glob, or all".into(),
+        ));
+    }
+    if rest.is_empty() {
+        return Err(usage(
+            "--on needs a subcommand to run on the remotes".into(),
+        ));
+    }
+    fo.argv = rest;
+    Ok(fo)
+}
+
+fn glob_match(pattern: &[u8], text: &[u8]) -> bool {
+    match (pattern.first(), text.first()) {
+        (None, None) => true,
+        (Some(b'*'), _) => {
+            glob_match(&pattern[1..], text) || (!text.is_empty() && glob_match(pattern, &text[1..]))
+        }
+        (Some(b'?'), Some(_)) => glob_match(&pattern[1..], &text[1..]),
+        (Some(p), Some(t)) if p == t => glob_match(&pattern[1..], &text[1..]),
+        _ => false,
+    }
+}
+
+/// The remotes a selector names, in the order it names them, each once.
+fn select(remotes: &[Remote], selector: &str) -> Result<Vec<Remote>, String> {
+    let mut picked: Vec<Remote> = Vec::new();
+    let mut push = |r: &Remote| {
+        if !picked.iter().any(|p| p.alias == r.alias) {
+            picked.push(r.clone());
+        }
+    };
+    for part in selector.split(',').map(str::trim) {
+        if part.is_empty() {
+            return Err(format!("selector `{selector}` has an empty part"));
+        }
+        if part == "all" {
+            if remotes.is_empty() {
+                return Err("`all` names no remotes: none are recorded".into());
+            }
+            remotes.iter().for_each(&mut push);
+        } else if part.contains(['*', '?']) {
+            let hits: Vec<&Remote> = remotes
+                .iter()
+                .filter(|r| glob_match(part.as_bytes(), r.alias.as_bytes()))
+                .collect();
+            if hits.is_empty() {
+                return Err(format!("`{part}` matches no remote"));
+            }
+            hits.into_iter().for_each(&mut push);
+        } else {
+            let r = remotes
+                .iter()
+                .find(|r| r.alias == part)
+                .ok_or_else(|| format!("no remote `{part}`"))?;
+            push(r);
+        }
+    }
+    Ok(picked)
+}
+
+/// One result line: a `fleet.result/v1` envelope with the remote, its
+/// path from the caller and its depth. `data` is the remote's stdout,
+/// as JSON when it parses and as text otherwise.
+fn envelope(remote: &Remote, result: &DialResult) -> Value {
+    let out = result.stdout.trim();
+    let data = if out.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(out).unwrap_or_else(|_| Value::String(out.to_string()))
+    };
+    json!({
+        "schema_version": "fleet.result/v1",
+        "remote": remote.alias,
+        "path": [remote.alias],
+        "depth": 1,
+        "outcome": result.outcome.as_str(),
+        "exit": result.exit,
+        "latency_ms": result.latency_ms,
+        "detail": result.detail,
+        "data": data,
+        "stderr": result.stderr,
+    })
+}
+
+/// Where result lines go: stdout and, with `--tee`, a file, each line
+/// flushed as it arrives.
+pub(crate) struct Sink<'a> {
+    out: &'a mut dyn Write,
+    tee: Option<&'a mut dyn Write>,
+}
+
+impl Sink<'_> {
+    fn line(&mut self, v: &Value) {
+        let text = v.to_string();
+        let _ = writeln!(self.out, "{text}");
+        let _ = self.out.flush();
+        if let Some(t) = self.tee.as_mut() {
+            let _ = writeln!(t, "{text}");
+            let _ = t.flush();
+        }
+    }
+}
+
+/// Run `fo.argv` on every target at once and settle the run by `fo.mode`
+/// (the D4 table). Returns the exit code: 0 when the mode's success
+/// condition holds, else the first non-zero code in arrival order.
+pub(crate) fn fan_out(
+    dialer: &Dialer,
+    store: Option<&Store>,
+    targets: &[Remote],
+    fo: &FanOut,
+    ctx_prefix: &str,
+    sink: &mut Sink,
+) -> i32 {
+    let cancel = AtomicBool::new(false);
+    // Auth routes resolve here, on this thread, per connection.
+    let prepared: Vec<Result<Prepared, DialResult>> =
+        targets.iter().map(|r| dialer.prepare(r)).collect();
+    let (tx, rx) = mpsc::channel::<(usize, DialResult)>();
+    let mut first_code: Option<i32> = None;
+    let mut collected: Vec<Value> = Vec::new();
+    let mut held: Vec<Value> = Vec::new();
+    let mut winner = false;
+    std::thread::scope(|s| {
+        for (i, p) in prepared.into_iter().enumerate() {
+            let tx = tx.clone();
+            let cancel = &cancel;
+            let argv = &fo.argv;
+            s.spawn(move || {
+                let r = match p {
+                    Ok(p) => p.run(ctx_prefix, argv, Some(cancel)),
+                    Err(r) => r,
+                };
+                let _ = tx.send((i, r));
+            });
+        }
+        drop(tx);
+        for (i, r) in rx {
+            let remote = &targets[i];
+            if let Some(st) = store {
+                let _ = record(st, &remote.alias, &r);
+            }
+            let line = envelope(remote, &r);
+            let kept = fo.only.is_none_or(|o| o.keeps(r.outcome));
+            let failure = matches!(r.outcome, Outcome::Failed | Outcome::Unreachable);
+            match fo.mode {
+                Mode::Map | Mode::First | Mode::Collect => {
+                    if r.outcome != Outcome::Ok && first_code.is_none() {
+                        first_code = Some(r.code());
+                    }
+                    if failure && fo.mode == Mode::First {
+                        cancel.store(true, Ordering::SeqCst);
+                    }
+                    if kept {
+                        if fo.mode == Mode::Collect {
+                            collected.push(line);
+                        } else {
+                            sink.line(&line);
+                        }
+                    }
+                }
+                Mode::Any => {
+                    if winner {
+                        continue;
+                    }
+                    if r.outcome == Outcome::Ok {
+                        winner = true;
+                        cancel.store(true, Ordering::SeqCst);
+                        if kept {
+                            sink.line(&line);
+                        }
+                    } else {
+                        if first_code.is_none() {
+                            first_code = Some(r.code());
+                        }
+                        if kept {
+                            held.push(line);
+                        }
+                    }
+                }
+            }
+        }
+    });
+    match fo.mode {
+        Mode::Collect => sink.line(&Value::Array(collected)),
+        Mode::Any if !winner => held.iter().for_each(|l| sink.line(l)),
+        _ => {}
+    }
+    match fo.mode {
+        Mode::Any if winner => 0,
+        _ => first_code.unwrap_or(0),
+    }
+}
+
+/// `fleet --on ...`: parse, select, dial every target, print NDJSON.
+pub fn run_on(config: &Config, args: &[String]) -> i32 {
+    let fo = match parse_fan_out(args) {
+        Ok(fo) => fo,
+        Err(FanOutError::Usage(why)) => {
+            eprintln!("fleet --on: {why}");
+            return 2;
+        }
+        Err(FanOutError::NotBuilt(why)) => {
+            eprintln!("fleet --on: {why}");
+            return 69;
+        }
+    };
+    let store = Store::default_paths();
+    let targets = match store.load().and_then(|all| select(&all, &fo.selector)) {
+        Ok(t) => t,
+        Err(why) => {
+            eprintln!("fleet --on: {why}");
+            return 2;
+        }
+    };
+    let mut tee_file = match &fo.tee {
+        None => None,
+        Some(p) => match fs::File::create(p) {
+            Ok(f) => Some(f),
+            Err(e) => {
+                eprintln!("fleet --on: --tee {}: {e}", p.display());
+                return 1;
+            }
+        },
+    };
+    let ctx_prefix = fleet_config::ctx::Ctx::from_env().shell_prefix();
+    let stdout = std::io::stdout();
+    let mut lock = stdout.lock();
+    let mut sink = Sink {
+        out: &mut lock,
+        tee: tee_file.as_mut().map(|f| f as &mut dyn Write),
+    };
+    with_default_dialer(config, |d| {
+        fan_out(d, Some(&store), &targets, &fo, &ctx_prefix, &mut sink)
+    })
 }
 
 // ---------------------------------------------------------------------
@@ -1429,6 +1928,296 @@ esac
         assert_eq!(remove(&s, &args(&["box"])).unwrap(), "removed remote box");
         assert!(remove(&s, &args(&["box"])).is_err());
         assert_eq!(s.load().unwrap().len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A stand-in ssh for fan-out: behaves by the host it is given.
+    /// `ok*` prints `{"v":"<host>"}`; `bad*` exits 3; `down*` exits 255
+    /// as an unreachable host; `slow*` waits about three seconds, then
+    /// answers like `ok`.
+    fn fan_ssh(dir: &Path) -> PathBuf {
+        let path = dir.join("ssh");
+        let script = format!(
+            r#"#!/bin/sh
+host=""
+take=0
+for a in "$@"; do
+  if [ "$take" = 1 ]; then host="$a"; break; fi
+  [ "$a" = "--" ] && take=1
+done
+echo "call $host" >> {log}
+case "$host" in
+  ok*) printf '{{"v":"%s"}}\n' "$host"; exit 0 ;;
+  bad*) echo "boom" >&2; exit 3 ;;
+  down*) echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255 ;;
+  slow*) i=0; while [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done; printf '{{"v":"%s"}}\n' "$host"; exit 0 ;;
+esac
+exit 9
+"#,
+            log = dir.join("calls.log").display(),
+        );
+        fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    fn fleet_of(aliases: &[&str]) -> Vec<Remote> {
+        aliases
+            .iter()
+            .map(|a| Remote {
+                alias: a.to_string(),
+                endpoint: format!("ssh://{a}"),
+                auth: None,
+                identity: Some(HOST_KEY.into()),
+                promotable: false,
+                added_at: 1,
+            })
+            .collect()
+    }
+
+    /// Run one fan-out over fake remotes; returns the printed lines,
+    /// the tee'd lines, the exit code and the elapsed time.
+    fn run_fan(
+        dir: &Path,
+        aliases: &[&str],
+        line: &[&str],
+    ) -> (Vec<Value>, Vec<u8>, i32, std::time::Duration) {
+        let dialer = Dialer {
+            ssh_program: fan_ssh(dir),
+            resolve: &resolve_secret,
+            connect_timeout_s: 5,
+            scratch_root: dir.to_path_buf(),
+        };
+        let fo = parse_fan_out(&args(line)).unwrap();
+        let remotes = fleet_of(aliases);
+        let targets = select(&remotes, &fo.selector).unwrap();
+        let mut out: Vec<u8> = Vec::new();
+        let mut tee: Vec<u8> = Vec::new();
+        let started = Instant::now();
+        let code = {
+            let mut sink = Sink {
+                out: &mut out,
+                tee: Some(&mut tee),
+            };
+            fan_out(&dialer, None, &targets, &fo, "", &mut sink)
+        };
+        let lines = String::from_utf8(out.clone())
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(out, tee, "--tee gets the same lines as stdout");
+        (lines, tee, code, started.elapsed())
+    }
+
+    fn outcomes(lines: &[Value]) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = lines
+            .iter()
+            .map(|l| {
+                (
+                    l["remote"].as_str().unwrap().to_string(),
+                    l["outcome"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn pairs(xs: &[(&str, &str)]) -> Vec<(String, String)> {
+        xs.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn fanout_modes_match_table() {
+        struct Row {
+            name: &'static str,
+            line: &'static [&'static str],
+            lines: &'static [(&'static str, &'static str)],
+            code: i32,
+        }
+        let fleet = ["ok1", "ok2", "bad1", "bad2", "down1", "slow1"];
+        let table = [
+            Row {
+                name: "map: every target ok",
+                line: &["--on", "ok1,ok2", "kv", "get", "k"],
+                lines: &[("ok1", "ok"), ("ok2", "ok")],
+                code: 0,
+            },
+            Row {
+                name: "map: a failure is recorded and the rest continue",
+                line: &["--on", "ok1,bad1", "kv", "get", "k"],
+                lines: &[("bad1", "failed"), ("ok1", "ok")],
+                code: 3,
+            },
+            Row {
+                name: "map: an unreachable host is 69",
+                line: &["--on", "ok1,down1", "--mode", "map", "kv", "get"],
+                lines: &[("down1", "unreachable"), ("ok1", "ok")],
+                code: 69,
+            },
+            Row {
+                name: "any (spelled some): the first success, the rest cancelled",
+                line: &["--on", "bad1,ok1,slow1", "--mode", "some", "kv", "get"],
+                lines: &[("ok1", "ok")],
+                code: 0,
+            },
+            Row {
+                name: "any: every target fails, every failure listed",
+                line: &["--on", "bad*", "--mode", "any", "kv", "get"],
+                lines: &[("bad1", "failed"), ("bad2", "failed")],
+                code: 3,
+            },
+            Row {
+                name: "first: a failure cancels the unfinished",
+                line: &["--on", "bad1,slow1", "--mode=first", "kv", "get"],
+                lines: &[("bad1", "failed"), ("slow1", "cancelled")],
+                code: 3,
+            },
+            Row {
+                name: "first: no failure is success",
+                line: &["--on", "ok*", "--mode", "first", "kv", "get"],
+                lines: &[("ok1", "ok"), ("ok2", "ok")],
+                code: 0,
+            },
+            Row {
+                name: "--only failed, trailing as in Drew's example",
+                line: &["--on", "all", "kv", "get", "k", "--only", "failed"],
+                lines: &[
+                    ("bad1", "failed"),
+                    ("bad2", "failed"),
+                    ("down1", "unreachable"),
+                ],
+                code: 3,
+            },
+            Row {
+                name: "--only ok",
+                line: &["--on", "ok1,bad1", "--only=ok", "kv", "get"],
+                lines: &[("ok1", "ok")],
+                code: 3,
+            },
+        ];
+        for row in &table {
+            let dir = tmpdir("fan");
+            // `all` must not reach the slow host in the --only row, or
+            // the row waits on it; select it out explicitly instead.
+            let aliases: &[&str] = if row.line.contains(&"all") {
+                &["ok1", "bad1", "bad2", "down1"]
+            } else {
+                &fleet
+            };
+            let (lines, _, code, elapsed) = run_fan(&dir, aliases, row.line);
+            if row.name.starts_with("--only failed") {
+                // Exit is the first non-zero code in arrival order:
+                // 3 or 69, whichever answered first.
+                assert!(code == 3 || code == 69, "{}: code {code}", row.name);
+            } else {
+                assert_eq!(code, row.code, "{}", row.name);
+            }
+            assert_eq!(outcomes(&lines), pairs(row.lines), "{}", row.name);
+            for l in &lines {
+                assert_eq!(l["schema_version"], "fleet.result/v1", "{}", row.name);
+                assert_eq!(l["depth"], 1);
+                assert_eq!(l["path"], json!([l["remote"]]));
+                if l["outcome"] == "ok" {
+                    assert_eq!(l["data"], json!({"v": l["remote"]}), "{}", row.name);
+                }
+            }
+            if row.lines.iter().all(|(a, _)| !a.starts_with("slow"))
+                && row.line.iter().any(|t| t.contains("slow"))
+            {
+                // The slow host was cancelled, not waited for.
+                assert!(elapsed.as_secs_f64() < 2.5, "{}: {elapsed:?}", row.name);
+            }
+            if row.lines.iter().any(|(_, o)| *o == "cancelled") {
+                assert!(elapsed.as_secs_f64() < 2.5, "{}: {elapsed:?}", row.name);
+            }
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        // collect: one array when every target has finished.
+        let dir = tmpdir("collect");
+        let (lines, _, code, _) = run_fan(
+            &dir,
+            &fleet,
+            &["--on", "ok1,bad1", "--mode", "collect", "x"],
+        );
+        assert_eq!(code, 3);
+        assert_eq!(lines.len(), 1);
+        let arr = lines[0].as_array().unwrap();
+        assert_eq!(outcomes(arr), pairs(&[("bad1", "failed"), ("ok1", "ok")]));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fan_out_parsing_and_selection() {
+        let fo = parse_fan_out(&args(&["--on", "a,b", "--", "kv", "--only", "x"])).unwrap();
+        assert_eq!(fo.argv, args(&["kv", "--only", "x"]));
+        assert_eq!((fo.mode, fo.only), (Mode::Map, None));
+        let fo = parse_fan_out(&args(&["--on=a", "--tee", "/tmp/t", "kv", "get"])).unwrap();
+        assert_eq!(fo.tee, Some(PathBuf::from("/tmp/t")));
+        assert_eq!(fo.argv, args(&["kv", "get"]));
+        // A trailing flag never eats the subcommand itself.
+        let fo = parse_fan_out(&args(&["--on", "a", "--only", "ok"])).unwrap_err();
+        assert!(matches!(fo, FanOutError::Usage(_)), "{fo:?}");
+        assert!(matches!(
+            parse_fan_out(&args(&["--on", "a", "--select", ".x", "kv"])),
+            Err(FanOutError::NotBuilt(_))
+        ));
+        assert!(matches!(
+            parse_fan_out(&args(&["--on", "a", "--mode", "all", "kv"])),
+            Err(FanOutError::Usage(_))
+        ));
+        assert!(matches!(
+            parse_fan_out(&args(&["--mode", "map", "kv"])),
+            Err(FanOutError::Usage(_))
+        ));
+
+        let fleet = fleet_of(&["box-1", "box-2", "far"]);
+        let names = |sel: &str| -> Vec<String> {
+            select(&fleet, sel)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.alias)
+                .collect()
+        };
+        assert_eq!(names("all"), vec!["box-1", "box-2", "far"]);
+        assert_eq!(names("far,box-?"), vec!["far", "box-1", "box-2"]);
+        assert_eq!(names("box-*,box-1"), vec!["box-1", "box-2"]);
+        assert!(select(&fleet, "nope").is_err());
+        assert!(select(&fleet, "z*").is_err());
+        assert!(select(&fleet, "far,").is_err());
+        assert!(select(&[], "all").is_err());
+    }
+
+    #[test]
+    fn fan_out_records_stats_per_target() {
+        let dir = tmpdir("fanstats");
+        let s = store(&dir);
+        let dialer = Dialer {
+            ssh_program: fan_ssh(&dir),
+            resolve: &resolve_secret,
+            connect_timeout_s: 5,
+            scratch_root: dir.clone(),
+        };
+        let fo = parse_fan_out(&args(&["--on", "all", "version"])).unwrap();
+        let targets = fleet_of(&["ok1", "down1"]);
+        let mut out = Vec::new();
+        let mut sink = Sink {
+            out: &mut out,
+            tee: None,
+        };
+        assert_eq!(fan_out(&dialer, Some(&s), &targets, &fo, "", &mut sink), 69);
+        let st = s.load_stats().unwrap();
+        assert_eq!((st["ok1"].calls, st["ok1"].ok), (1, 1));
+        assert_eq!((st["down1"].calls, st["down1"].unreachable), (1, 1));
+        assert!(st["ok1"].last_seen.is_some() && st["down1"].last_seen.is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 }
