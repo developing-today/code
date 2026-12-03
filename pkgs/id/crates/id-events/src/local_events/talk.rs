@@ -33,7 +33,7 @@ use id_store::chain::{ChainExt, sign};
 use id_store::talk_page::{PostDraft, TALK_POST_KIND, TalkPost};
 
 /// The refusal for an object this node cannot see, whether or not it exists.
-const NOT_VISIBLE: &str = "the object is not visible to this node";
+pub const NOT_VISIBLE: &str = "the object is not visible to this node";
 
 /// One post on an object's talk page, as this node reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
