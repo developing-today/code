@@ -141,6 +141,7 @@ impl Algorithm {
         match (self, format) {
             (Algorithm::RandomBytes { .. }, Format::Raw) => true,
             (Algorithm::AsciiPassword { .. }, Format::Ascii) => true,
+            _ => false,
         }
     }
 }
