@@ -199,6 +199,16 @@ updates:
       - dependency-name: "jni"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
+      # iroh-blobs and iroh-gossip must move with iroh-docs, which pins
+      # them: a grouped bump that moves them alone puts two iroh-blobs
+      # versions in the lock and id-store stops compiling (#18039, #19398).
+      # They are bumped by hand, together, once iroh-docs moves.
+      - dependency-name: "iroh-blobs"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "iroh-gossip"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
