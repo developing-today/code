@@ -1725,9 +1725,13 @@ async fn bench_session_roundtrip_ws(root: &Path, rounds: u64, reps: usize) -> Re
         blobs,
         counter_hash: module_hash(COUNTER_WASM),
     });
+    // The hub admin and the opener's per-service admin must be the
+    // same token: leasing/creating the world checks the hub admin,
+    // minting the invite checks the service admin, and the invite
+    // route passes one supplied token to both.
     let hub = WorldHub::new(
         opener,
-        Some("bench-roundtrip".to_owned()),
+        Some(MANY_WORLDS_ADMIN.to_owned()),
         "lobby",
         HubLimits::default(),
     );
