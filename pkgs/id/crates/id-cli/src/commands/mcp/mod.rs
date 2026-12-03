@@ -1,16 +1,17 @@
 //! `id mcp serve`: the stdio host for ID's general MCP gateway.
 
 use std::io;
+use std::sync::mpsc;
 
 use anyhow::Context;
 use id_caps::mcp_attach::{AttachOrigin, McpAttachRegistry, RemovabilityPolicy};
-use id_caps::mcp_gateway::McpGateway;
+use id_caps::mcp_gateway::{GatewayInput, McpGateway, read_client_lines};
 
 use crate::cli::McpCommand;
 
 pub mod stdio;
 
-use stdio::{StdioEndpointClient, StdioEndpoints};
+use stdio::{ChangeSignal, StdioEndpointClient, StdioEndpoints};
 
 /// Runs the general ID MCP gateway over newline-delimited JSON-RPC stdio.
 ///
@@ -18,6 +19,10 @@ use stdio::{StdioEndpointClient, StdioEndpoints};
 /// one that cannot be reached is reported in `id_mcp_status` and the rest still attach. The
 /// built-in management tools are enabled, and a runtime attach resolves only configured stdio
 /// names. Graph-backed publication resolution is not available yet.
+///
+/// The client is read on its own thread, so when an endpoint sends
+/// `notifications/tools/list_changed` the gateway re-reads tool lists at
+/// once and tells the client if the merged list changed.
 ///
 /// # Errors
 ///
@@ -30,13 +35,20 @@ pub fn cmd_mcp(command: McpCommand) -> anyhow::Result<()> {
             let mut registry = McpAttachRegistry::new(RemovabilityPolicy::default());
             // Every target is a configured name, so each one stages.
             let _ = registry.attach(endpoints.targets(), AttachOrigin::Flag, &endpoints);
-            let client = StdioEndpointClient::new(endpoints.clone());
+            let (inputs, events) = mpsc::channel();
+            let changes = inputs.clone();
+            let client = StdioEndpointClient::with_change_signal(
+                endpoints.clone(),
+                ChangeSignal::new(move || {
+                    let _ = changes.send(GatewayInput::UpstreamChanged);
+                }),
+            );
             let mut gateway =
                 McpGateway::new(registry, Box::new(endpoints), Box::new(client), true);
-            let stdin = io::stdin();
+            std::thread::spawn(move || read_client_lines(io::stdin().lock(), &inputs));
             let stdout = io::stdout();
             gateway
-                .serve_stdio(stdin.lock(), stdout.lock())
+                .serve_events(&events, stdout.lock())
                 .context("serving ID MCP gateway over stdio")
         }
     }
