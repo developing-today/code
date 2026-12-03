@@ -1606,6 +1606,102 @@ async fn d5_frame_shows_collections_as_nests_without_leaking_members() {
 }
 
 #[tokio::test]
+async fn core_graph_changes_show_what_changed_to_what_the_viewer_may_read() {
+    let (router, _dir) = make_router().await;
+    let changes = |viewer: &str, since: u64, limit: usize| {
+        let uri = format!("/api/core-graph/changes?viewer={viewer}&since={since}&limit={limit}");
+        let router = router.clone();
+        async move {
+            let (s, _, body) = get_req(&router, &uri).await;
+            assert_eq!(s, StatusCode::OK);
+            serde_json::from_slice::<Value>(&body).unwrap()
+        }
+    };
+    let seen = |j: &Value| -> Vec<(String, String)> {
+        j["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["id"].as_str().unwrap().to_owned(),
+                    c["what"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+
+    // Nothing has changed yet.
+    let start = changes("outsider", 0, 50).await;
+    assert_eq!(start["changes"], json!([]));
+    assert_eq!(start["next"], 0);
+
+    // Bob makes a public note, a private note, edits the public one, adds
+    // the private one to his collection, and links the public one.
+    for (id, policy) in [("ch-pub", "public"), ("ch-priv", "private")] {
+        let (s, _, _) = post_json(
+            &router,
+            "/api/core-graph/object",
+            json!({ "id": id, "body": "one", "owner": "bob", "object_policy": policy, "managers": ["bob"] }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/object",
+        json!({ "id": "ch-pub", "body": "two", "actor": "bob" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    for _ in 0..2 {
+        let (s, _, _) = post_json(
+            &router,
+            "/api/core-graph/collection/add",
+            json!({ "id": "col-mixed", "member_id": "ch-priv", "actor": "bob" }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/link",
+        json!({ "id": "ch-l", "verb": "mention", "source": "ch-priv", "target": "ch-pub", "actor": "bob" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // The outsider sees the public note's changes and the collection's new
+    // member, but not the private note, its link, or which member was added.
+    let j = changes("outsider", 0, 50).await;
+    assert_eq!(
+        seen(&j),
+        [
+            ("ch-pub".to_owned(), "created".to_owned()),
+            ("ch-pub".to_owned(), "edited".to_owned()),
+            ("col-mixed".to_owned(), "member_added".to_owned()),
+        ]
+    );
+    assert!(!j.to_string().contains("ch-priv"), "{j}");
+    assert_eq!(j["next"], 5);
+    assert_eq!(j["truncated"], false);
+
+    // Bob sees everything, once (adding a member twice is one change).
+    let j = changes("bob", 0, 50).await;
+    assert_eq!(seen(&j).len(), 5, "{j}");
+    assert!(seen(&j).contains(&("ch-l".to_owned(), "linked".to_owned())));
+
+    // Paging: the cursor picks up after the last change returned.
+    let first = changes("bob", 0, 2).await;
+    assert_eq!(seen(&first).len(), 2);
+    assert_eq!(first["next"], 2);
+    let rest = changes("bob", 2, 50).await;
+    assert_eq!(seen(&rest).len(), 3);
+    assert_eq!(rest["next"], 5);
+    assert_eq!(changes("bob", 5, 50).await["changes"], json!([]));
+}
+
+#[tokio::test]
 async fn core_graph_typed_links_show_in_frames_backlinks_and_bundles() {
     let (router, _dir) = make_router().await;
     let backlinks = |viewer: &str| {

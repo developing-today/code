@@ -2139,6 +2139,114 @@ pub async fn discover_world_updates(
     Ok((installed, discovery))
 }
 
+/// One bundle install a world's journal records (#8546).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundleInstallRecord {
+    /// The install event's journal sequence, or `None` for the active
+    /// install a checkpoint names when its install event was compacted
+    /// away.
+    pub sequence: Option<u64>,
+    /// The install record as written: identity, ABI, lineage, signature
+    /// and the policy chosen at that install.
+    pub provenance: crate::world::BundleProvenance,
+}
+
+/// A world's bundle install history as its journal still holds it (#8546).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BundleInstallHistory {
+    /// Bundle installs, oldest first.
+    pub installs: Vec<BundleInstallRecord>,
+    /// Whether the history reaches back to the world's creation. A
+    /// checkpoint keeps only a bounded window of earlier events, so after
+    /// compaction older installs may be missing.
+    pub complete: bool,
+}
+
+/// The bundle installs, oldest first, that a journal's entries record.
+///
+/// Live install events are read in order. A checkpoint replaces what came
+/// before it with its retained admin-history window; when that window
+/// holds no record of the checkpoint's active bundle install, the active
+/// install is listed without a sequence. Reads only.
+#[must_use]
+pub fn bundle_install_history(entries: &[JournalEntry]) -> BundleInstallHistory {
+    use crate::world::{ModuleProvenance, WorldEvent};
+
+    fn bundle_install(event: &WorldEvent) -> Option<BundleInstallRecord> {
+        match &event.kind {
+            WorldEventKind::ProgramInstalled {
+                provenance: Some(ModuleProvenance::Bundle(provenance)),
+                ..
+            } => Some(BundleInstallRecord {
+                sequence: Some(event.sequence),
+                provenance: provenance.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    let mut history = BundleInstallHistory {
+        installs: Vec::new(),
+        complete: true,
+    };
+    for entry in entries {
+        match entry {
+            JournalEntry::Committed { event } | JournalEntry::System { event } => {
+                if let Some(record) = bundle_install(event) {
+                    history.installs.push(record);
+                }
+            }
+            JournalEntry::Checkpoint {
+                sequence,
+                provenance,
+                admin_history,
+                ..
+            } => {
+                history.installs = admin_history
+                    .as_ref()
+                    .map(|window| {
+                        window
+                            .events()
+                            .iter()
+                            .filter(|event| event.sequence <= *sequence)
+                            .filter_map(bundle_install)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                history.complete = admin_history
+                    .as_ref()
+                    .is_some_and(crate::world::JournalAdminHistory::is_complete);
+                if let Some(ModuleProvenance::Bundle(active)) = provenance {
+                    let recorded = history
+                        .installs
+                        .last()
+                        .is_some_and(|last| last.provenance.program == active.program);
+                    if !recorded {
+                        history.installs.push(BundleInstallRecord {
+                            sequence: None,
+                            provenance: active.clone(),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    history
+}
+
+/// The bundle install history of the durable world in `dir` (#8546),
+/// read from its journal without opening the world.
+///
+/// # Errors
+///
+/// The journal cannot be read or does not parse.
+pub fn world_bundle_install_history(dir: &Path) -> Result<BundleInstallHistory> {
+    Ok(bundle_install_history(&read_journal_entries(
+        &dir.join("journal.jsonl"),
+    )?))
+}
+
 #[derive(Debug, Default)]
 struct EmptyProgram;
 impl WorldProgram for EmptyProgram {}
@@ -5984,7 +6092,7 @@ mod tests {
 }
 
 #[cfg(all(test, feature = "sandbox"))]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod offline_update_tests {
     use ed25519_dalek::SigningKey;
     use tempfile::TempDir;
@@ -6109,6 +6217,31 @@ mod offline_update_tests {
         let record = record.unwrap();
         assert_eq!(record.program, v2.identity());
         assert_eq!(record.policy, InstallPolicy::Tracking);
+
+        let history = world_bundle_install_history(dir.path()).unwrap();
+        assert!(history.complete);
+        let lines: Vec<_> = history
+            .installs
+            .iter()
+            .map(|install| {
+                (
+                    install.provenance.program.clone(),
+                    install.provenance.policy,
+                )
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                (v1.identity(), InstallPolicy::Pinned),
+                (v2.identity(), InstallPolicy::Tracking),
+            ]
+        );
+        let sequences: Vec<_> = history.installs.iter().map(|i| i.sequence).collect();
+        assert!(
+            sequences[0].unwrap() < sequences[1].unwrap(),
+            "installs are listed oldest first"
+        );
     }
 
     /// #8546: a world with no bundle install has no line, so the offline
@@ -6136,6 +6269,13 @@ mod offline_update_tests {
             discover_world_updates(dir.path(), &[v2.record()])
                 .await
                 .is_err()
+        );
+        assert_eq!(
+            world_bundle_install_history(dir.path()).unwrap(),
+            BundleInstallHistory {
+                installs: Vec::new(),
+                complete: true,
+            }
         );
     }
 }

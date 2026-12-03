@@ -1414,7 +1414,10 @@ async fn api_d5_export(State(state): State<AppState>, Json(req): Json<D5ExportRe
         carried.insert(node.shows.clone());
     }
     for edge in &frame.edges {
-        let link = edge.id.split('/').next().unwrap_or_default();
+        let link = edge
+            .id
+            .rsplit_once('/')
+            .map_or(edge.id.as_str(), |(link, _)| link);
         carried.insert(link.to_owned());
     }
     // Whole readable supersede chains, and the supersede links that join them.

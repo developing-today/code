@@ -18069,6 +18069,7 @@ mod http_fetch_sources_journal_tests {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod safety_records_journal_tests {
     //! Reports and blocks are world-journal records (#18853): the two
     //! audit entry kinds, their version requirement, replay-inert
