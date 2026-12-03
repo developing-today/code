@@ -15,6 +15,10 @@
 //! 5. Once both legs apply, the taker records the conversion with
 //!    [`GraphCurrencyClient::emit_swap_receipt`].
 //!
+//! Before either leg exists, both parties can call the swap off with
+//! [`GraphCurrencyClient::cancel_swap`]; once both have cancelled, the
+//! reservation is released without waiting for the window to close.
+//!
 //! [`GraphCurrencyClient::swap_state`] reports where a swap stands at any
 //! point. Like the rest of this client, these are local projections over the
 //! observed event set, not authorization for an external effect.
@@ -29,8 +33,9 @@ use crate::currency::offer::{
     sign_offer,
 };
 use crate::currency::swap::{
-    SWAP_AGREEMENT_KIND, SwapAgreement, SwapState, check_execution, check_offer_frontier,
-    reserved_against_offer, sign_swap_agreement, swap_state,
+    SWAP_AGREEMENT_KIND, SWAP_CANCEL_KIND, SwapAgreement, SwapCancel, SwapState,
+    check_offer_frontier, reserved_against_offer, sign_swap_agreement, sign_swap_cancel,
+    swap_state,
 };
 use crate::currency::{IssuerId, author_id, issuer_id};
 
@@ -211,6 +216,36 @@ impl GraphCurrencyClient {
         Ok(event_id)
     }
 
+    /// Call off an agreed or proposed swap from this client's side. A swap is
+    /// released only once both parties have cancelled and neither leg exists;
+    /// a cancellation never undoes a leg that landed. This client refuses to
+    /// cancel after signing its own leg. Calling it again returns the
+    /// cancellation already signed.
+    pub fn cancel_swap(&mut self, agreement: &SwapAgreement) -> Result<Hash, ClientError> {
+        let me = issuer_id(&self.key);
+        if me != agreement.taker && me != agreement.offerer {
+            return Err(ClientError::NotSwapParty);
+        }
+        let id = agreement.id()?;
+        if let Some(existing) = self.own_cancel(&id) {
+            return Ok(existing);
+        }
+        if self.own_leg(&id).is_some() {
+            return Err(ClientError::SwapLegAlreadySent);
+        }
+        let event = sign_swap_cancel(
+            &self.key,
+            self.next_seq()?,
+            self.backlink(),
+            agreement,
+            self.frontier()?,
+        )?;
+        let encoded = SwapCancel { agreement: id }.body()?;
+        let event_id = event.id;
+        self.record(event, encoded);
+        Ok(event_id)
+    }
+
     /// The cited offer and its author, if it is live at the author's
     /// frontier in this view (spec §5 steps 1–2).
     fn live_offer(&self, offer: &Hash) -> Result<(IssuerId, TokenOffer), ClientError> {
@@ -296,6 +331,15 @@ impl GraphCurrencyClient {
         .into_iter()
         .find(|(_, receipt)| receipt.conversion == *id)
         .map(|(event, _)| event)
+    }
+
+    /// A cancellation this client signed for the agreement.
+    fn own_cancel(&self, id: &Hash) -> Option<Hash> {
+        let me = issuer_id(&self.key);
+        self.decoded::<SwapCancel>(SWAP_CANCEL_KIND, Some(&me), SwapCancel::from_body)
+            .into_iter()
+            .find(|(_, cancel)| cancel.agreement == *id)
+            .map(|(event, _)| event)
     }
 
     fn latest_event_of(&self, author: &IssuerId) -> Option<Hash> {
@@ -500,6 +544,64 @@ mod tests {
             .taker
             .propose_swap(market.offer, 30, later, later + 600)
             .unwrap();
+    }
+
+    #[test]
+    fn a_mutual_cancellation_frees_the_cap_before_the_window_closes() {
+        let mut market = market();
+        let agreement = market
+            .taker
+            .propose_swap(market.offer, 30, NOW, WINDOW_ENDS)
+            .unwrap();
+        share(&market.taker, &mut market.offerer);
+        market.offerer.accept_swap(&agreement, NOW).unwrap();
+        share(&market.offerer, &mut market.taker);
+
+        let cancel = market.taker.cancel_swap(&agreement).unwrap();
+        assert_eq!(market.taker.cancel_swap(&agreement).unwrap(), cancel);
+        // One side alone does not release the reservation.
+        assert!(matches!(
+            market.taker.swap_state(&agreement, NOW).unwrap(),
+            SwapState::Open { .. }
+        ));
+        share(&market.taker, &mut market.offerer);
+        market.offerer.cancel_swap(&agreement).unwrap();
+        share(&market.offerer, &mut market.taker);
+
+        assert_eq!(
+            market.taker.swap_state(&agreement, NOW).unwrap(),
+            SwapState::Released
+        );
+        assert!(matches!(
+            market.taker.send_swap_leg(&agreement, NOW),
+            Err(ClientError::SwapWindowClosed)
+        ));
+        market
+            .taker
+            .propose_swap(market.offer, 30, NOW, WINDOW_ENDS)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_party_cannot_cancel_after_sending_its_leg() {
+        let mut market = market();
+        let agreement = market
+            .taker
+            .propose_swap(market.offer, 10, NOW, WINDOW_ENDS)
+            .unwrap();
+        share(&market.taker, &mut market.offerer);
+        market.offerer.accept_swap(&agreement, NOW).unwrap();
+        share(&market.offerer, &mut market.taker);
+        market.taker.send_swap_leg(&agreement, NOW).unwrap();
+        assert!(matches!(
+            market.taker.cancel_swap(&agreement),
+            Err(ClientError::SwapLegAlreadySent)
+        ));
+        let mut outsider = GraphCurrencyClient::new(key(9));
+        assert!(matches!(
+            outsider.cancel_swap(&agreement),
+            Err(ClientError::NotSwapParty)
+        ));
     }
 
     #[test]

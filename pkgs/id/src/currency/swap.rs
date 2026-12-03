@@ -22,10 +22,12 @@
 //! cap reservation, so [`reserved_against_offer`] counts every agreement that
 //! is not released, never receipts alone.
 //!
+//! Both parties may instead sign a [`SwapCancel`] before any leg applies,
+//! which releases the reservation while the window is still open (§5 step 6).
+//!
 //! Not yet covered: a spread leg (a graph-native agreement carries none; with
 //! the offerer as liquidity provider the spread credit nets against its own
-//! debit, §2), and a mutually signed cancellation, which §5 also accepts as a
-//! release.
+//! debit, §2).
 
 use std::collections::BTreeMap;
 
@@ -131,6 +133,53 @@ pub fn check_execution(
 ///
 /// The fold ignores this kind; it only participates in causality.
 pub const SWAP_AGREEMENT_KIND: &str = "token.swap_agreement";
+
+/// Event kind carrying one party's signature over a swap cancellation.
+///
+/// The fold ignores this kind; it only participates in causality.
+pub const SWAP_CANCEL_KIND: &str = "token.swap_cancel";
+
+/// One party's signature cancelling an agreement (spec §5 step 6). The
+/// cancellation releases the reservation only when both parties signed it and
+/// neither leg has applied; a party must not sign it after sending its leg.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SwapCancel {
+    /// ID of the cancelled agreement.
+    pub agreement: Hash,
+}
+
+impl SwapCancel {
+    /// Canonical CBOR body.
+    pub fn body(&self) -> Result<Vec<u8>, TokenError> {
+        Ok(canonical_body(self)?)
+    }
+
+    /// Decode a strict canonical-CBOR body.
+    pub fn from_body(bytes: &[u8]) -> Result<Self, TokenError> {
+        Ok(decode_body(bytes)?)
+    }
+}
+
+/// Sign one party's cancellation of an agreement. The signer must be the
+/// offerer or the taker.
+pub fn sign_swap_cancel(
+    key: &SigningKey,
+    seq_num: SeqNum,
+    backlink: Option<Hash>,
+    agreement: &SwapAgreement,
+    after: Vec<Hash>,
+) -> Result<Event, TokenError> {
+    let signer = issuer_id(key);
+    if signer != agreement.offerer && signer != agreement.taker {
+        return Err(OfferError::NotAParty.into());
+    }
+    let body = SwapCancel {
+        agreement: agreement.id()?,
+    }
+    .body()?;
+    sign_body(key, seq_num, backlink, &body, SWAP_CANCEL_KIND, after)
+}
 
 /// The bilateral agreement both parties sign before either leg exists
 /// (spec §5 step 5). For a graph-native swap it is the taker's intent and the
@@ -316,7 +365,8 @@ pub enum SwapState {
         /// Who failed to send their leg.
         defaulter: IssuerId,
     },
-    /// The window closed with neither leg applied: the reservation is released.
+    /// The window closed with neither leg applied, or both parties signed a
+    /// cancellation before either leg applied: the reservation is released.
     Released,
 }
 
@@ -346,6 +396,8 @@ pub fn swap_state(
     let id = Hash::digest(&body);
     let mut offerer_signed = false;
     let mut taker_signed = false;
+    let mut offerer_cancelled = false;
+    let mut taker_cancelled = false;
     let mut taker_leg = None;
     let mut offerer_leg = None;
 
@@ -361,6 +413,12 @@ pub fn swap_state(
             SWAP_AGREEMENT_KIND if event_body.as_slice() == body.as_slice() => {
                 offerer_signed |= author == agreement.offerer;
                 taker_signed |= author == agreement.taker;
+            }
+            SWAP_CANCEL_KIND => {
+                if SwapCancel::from_body(event_body).is_ok_and(|cancel| cancel.agreement == id) {
+                    offerer_cancelled |= author == agreement.offerer;
+                    taker_cancelled |= author == agreement.taker;
+                }
             }
             TRANSFER_KIND => {
                 let Ok(transfer) = TokenTransfer::from_body(event_body) else {
@@ -392,8 +450,10 @@ pub fn swap_state(
     if !(offerer_signed && taker_signed) {
         return Ok(SwapState::Proposed);
     }
+    let cancelled = offerer_cancelled && taker_cancelled;
     let window_open = now <= agreement.window_ends;
     Ok(match (taker_leg, offerer_leg) {
+        (None, None) if cancelled => SwapState::Released,
         (Some(taker_leg), Some(offerer_leg)) => SwapState::Executed {
             taker_leg,
             offerer_leg,
@@ -856,6 +916,59 @@ mod tests {
         assert_eq!(
             check_offer_frontier(&Hash::digest(b"missing"), offers),
             Err(ExecutionError::OfferNotFound)
+        );
+    }
+
+    #[test]
+    fn a_mutual_cancellation_releases_only_before_any_leg() {
+        let mut swap = swap();
+        let cancel_by = |swap: &mut Swap, key: &SigningKey, seq: u32, backlink: Hash| {
+            let event = sign_swap_cancel(key, seq, Some(backlink), &swap.agreement, vec![backlink])
+                .unwrap();
+            let body = SwapCancel {
+                agreement: swap.agreement.id().unwrap(),
+            }
+            .body()
+            .unwrap();
+            swap.bodies.insert(event.id, body);
+            swap.events.push(event.clone());
+            event.id
+        };
+        let taker_signature = swap.taker_signature;
+        cancel_by(&mut swap, &taker(), 1, taker_signature);
+        assert!(matches!(swap.state(NOW), SwapState::Open { .. }));
+        let offerer_signature = swap.offerer_signature;
+        cancel_by(&mut swap, &offerer(), 2, offerer_signature);
+        assert_eq!(swap.state(NOW), SwapState::Released);
+        assert!(matches!(
+            sign_swap_cancel(&issuer(), 0, None, &swap.agreement, vec![]),
+            Err(TokenError::Offer(OfferError::NotAParty))
+        ));
+    }
+
+    #[test]
+    fn a_cancellation_does_not_undo_a_landed_leg() {
+        let mut swap = swap();
+        let landed = swap.taker_leg();
+        let offerer_signature = swap.offerer_signature;
+        for (key, seq, backlink) in [(taker(), 2, landed), (offerer(), 2, offerer_signature)] {
+            let event =
+                sign_swap_cancel(&key, seq, Some(backlink), &swap.agreement, vec![backlink])
+                    .unwrap();
+            let body = SwapCancel {
+                agreement: swap.agreement.id().unwrap(),
+            }
+            .body()
+            .unwrap();
+            swap.bodies.insert(event.id, body);
+            swap.events.push(event);
+        }
+        assert_eq!(
+            swap.state(WINDOW_ENDS + 1),
+            SwapState::Defaulted {
+                landed,
+                defaulter: issuer_id(&offerer())
+            }
         );
     }
 }

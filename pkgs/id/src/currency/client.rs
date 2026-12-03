@@ -162,6 +162,40 @@ pub struct AcceptedPayment {
     pub receipt: Hash,
     /// The effect the receipt records.
     pub effect: String,
+    /// Whether the local fold had applied the payment when it was accepted.
+    /// `false` only for a payment a [`RiskTier`] let through while it was
+    /// still [`FoldOutcome::Pending`].
+    pub counted: bool,
+}
+
+/// How far [`GraphCurrencyClient::accept_payment_tiered`] acts on a payment
+/// the local fold has not applied yet (spec §4 graph binding, abuse case 2).
+///
+/// A payment is asserted but unfolded while its causal ancestry is missing
+/// from the observed set ([`FoldOutcome::Pending`]). A tier lets an app act
+/// on such a payment when it is small, accepting that it may later fold as
+/// overdrawn or forked. A payment the fold has judged `Invalid` or `Disputed`
+/// is never accepted, whatever the tier.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RiskTier {
+    /// Unfolded payments of strictly less than this amount are accepted.
+    /// Zero, the default, accepts applied payments only.
+    pub unfolded_below: u128,
+}
+
+impl RiskTier {
+    /// Accept only payments the local fold has applied.
+    pub const FOLDED_ONLY: Self = Self { unfolded_below: 0 };
+
+    /// Whether a payment with this fold verdict and amount may be acted on.
+    #[must_use]
+    pub fn admits(self, outcome: FoldOutcome, amount: u128) -> bool {
+        match outcome {
+            FoldOutcome::Applied => true,
+            FoldOutcome::Pending => amount < self.unfolded_below,
+            _ => false,
+        }
+    }
 }
 
 /// An in-memory graph-native view over a caller-provided signing key.
@@ -516,8 +550,8 @@ impl GraphCurrencyClient {
     /// observed set is skipped, so re-observing the chain after a restart does
     /// not fire an effect twice. Receipts move no funds: the fold ignores them.
     ///
-    /// Only payments the local fold applies are offered; asserted-but-unfolded
-    /// payments and value-threshold risk tiers are not handled here, and the
+    /// Only payments the local fold applies are offered; use
+    /// [`Self::accept_payment_tiered`] to act on small unfolded payments. The
     /// module's caveat on fold conformance applies to what counts as applied.
     ///
     /// # Errors
@@ -530,24 +564,70 @@ impl GraphCurrencyClient {
         currency: &CurrencyId,
         min_amount: u128,
         memo_contains: Option<&str>,
+        effect: F,
+    ) -> Result<Vec<AcceptedPayment>, ClientError>
+    where
+        F: FnMut(Hash, &TokenTransfer) -> Option<String>,
+    {
+        self.accept_payment_tiered(
+            currency,
+            min_amount,
+            memo_contains,
+            RiskTier::FOLDED_ONLY,
+            effect,
+        )
+    }
+
+    /// [`Self::accept_payment`] with a [`RiskTier`] for payments the local
+    /// fold has not applied yet. Each accepted payment reports whether it was
+    /// counted when accepted. A payment acted on while unfolded keeps its
+    /// receipt if it later folds as invalid: the receipt records what the app
+    /// did, and the tier is the app's bound on that exposure.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::accept_payment`].
+    pub fn accept_payment_tiered<F>(
+        &mut self,
+        currency: &CurrencyId,
+        min_amount: u128,
+        memo_contains: Option<&str>,
+        tier: RiskTier,
         mut effect: F,
     ) -> Result<Vec<AcceptedPayment>, ClientError>
     where
         F: FnMut(Hash, &TokenTransfer) -> Option<String>,
     {
+        self.require_graph(currency)?;
         let me = issuer_id(&self.key);
+        let id = currency.compact_hash();
+        let fold = self.fold();
         let receipted = self.receipted_payments();
-        let candidates: Vec<(Hash, TokenTransfer)> = self
-            .matching_payments(currency, min_amount, memo_contains)?
-            .into_iter()
-            .filter(|payment| !receipted.contains(payment))
-            .filter_map(|payment| {
-                let transfer = TokenTransfer::from_body(self.bodies.get(&payment)?).ok()?;
-                (transfer.to == me).then_some((payment, transfer))
+        let candidates: Vec<(Hash, TokenTransfer, bool)> = self
+            .events
+            .iter()
+            .filter(|event| {
+                event.header.extensions.kind == super::graph::TRANSFER_KIND
+                    && !receipted.contains(&event.id)
+            })
+            .filter_map(|event| {
+                let transfer = TokenTransfer::from_body(self.bodies.get(&event.id)?).ok()?;
+                let outcome = fold.outcome(&event.id)?;
+                let matches = transfer.currency == id
+                    && transfer.to == me
+                    && transfer.amount >= min_amount
+                    && memo_contains.is_none_or(|needle| {
+                        transfer
+                            .memo
+                            .as_deref()
+                            .is_some_and(|memo| memo.contains(needle))
+                    })
+                    && tier.admits(outcome, transfer.amount);
+                matches.then_some((event.id, transfer, outcome == FoldOutcome::Applied))
             })
             .collect();
         let mut accepted = Vec::new();
-        for (payment, transfer) in candidates {
+        for (payment, transfer, counted) in candidates {
             let Some(taken) = effect(payment, &transfer) else {
                 continue;
             };
@@ -565,6 +645,7 @@ impl GraphCurrencyClient {
                 payment,
                 receipt: receipt_id,
                 effect: receipt.effect,
+                counted,
             });
         }
         Ok(accepted)
@@ -1243,6 +1324,72 @@ mod tests {
         assert!(matches!(
             stranger.accept_payment(&currency, 1, None, |_, _| Some("x".to_owned())),
             Err(ClientError::UnknownCurrency)
+        ));
+    }
+
+    #[test]
+    fn a_risk_tier_admits_only_small_unfolded_payments() {
+        let (mut shop, mut customer, currency) = shop_with_paying_customer();
+        let shop_id = issuer_id(&key(7));
+        let first = customer.pay(&currency, shop_id, 40, None).unwrap();
+        let small = customer.pay(&currency, shop_id, 5, None).unwrap();
+        let large = customer.pay(&currency, shop_id, 50, None).unwrap();
+        // The shop sees the later payments but not the first, so their
+        // ancestry is missing and the fold holds them pending.
+        for event in customer.events().iter().cloned() {
+            if event.id != first.event_id {
+                let body = customer.bodies().get(&event.id).cloned();
+                shop.observe(event, body);
+            }
+        }
+        assert_eq!(
+            shop.fold().outcome(&small.event_id),
+            Some(FoldOutcome::Pending)
+        );
+
+        let folded_only = shop
+            .accept_payment(&currency, 1, None, |_, _| Some("ship".to_owned()))
+            .unwrap();
+        assert!(folded_only.is_empty());
+
+        let tier = RiskTier { unfolded_below: 10 };
+        let accepted = shop
+            .accept_payment_tiered(&currency, 1, None, tier, |_, _| Some("ship".to_owned()))
+            .unwrap();
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(accepted[0].payment, small.event_id);
+        assert!(!accepted[0].counted);
+
+        // Once the missing payment arrives, the large one applies and is
+        // accepted as counted; the small one is not offered again.
+        let body = customer.bodies().get(&first.event_id).cloned();
+        let event = customer
+            .events()
+            .iter()
+            .find(|event| event.id == first.event_id)
+            .cloned()
+            .unwrap();
+        shop.observe(event, body);
+        let later = shop
+            .accept_payment_tiered(&currency, 1, None, tier, |_, _| Some("ship".to_owned()))
+            .unwrap();
+        let payments: BTreeSet<_> = later.iter().map(|accepted| accepted.payment).collect();
+        assert_eq!(payments, BTreeSet::from([first.event_id, large.event_id]));
+        assert!(later.iter().all(|accepted| accepted.counted));
+    }
+
+    #[test]
+    fn a_risk_tier_never_admits_a_judged_payment() {
+        let tier = RiskTier {
+            unfolded_below: u128::MAX,
+        };
+        assert!(tier.admits(FoldOutcome::Applied, 1));
+        assert!(tier.admits(FoldOutcome::Pending, 1));
+        assert!(!RiskTier::FOLDED_ONLY.admits(FoldOutcome::Pending, 1));
+        assert!(!tier.admits(FoldOutcome::Ignored, 1));
+        assert!(!tier.admits(
+            FoldOutcome::Disputed(crate::currency::fold::DisputeReason::ForkedChain),
+            1
         ));
     }
 
