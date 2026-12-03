@@ -81,6 +81,10 @@ class RegistrationWiringTests(unittest.TestCase):
         cls.sandbox_tunnel = read(
             os.path.join(REPO_ROOT, "nixos", "services", "sandbox-link-tunnel", "default.nix")
         )
+        cls.iroh_pilot = read(
+            os.path.join(REPO_ROOT, "nixos", "services", "iroh-pilot", "default.nix")
+        )
+        cls.hosts = read(os.path.join(REPO_ROOT, "nixos", "hosts", "default.nix"))
 
     def entry_block(self):
         match = re.search(r"\n  iroh-dns-server = \{(.*?)\n  \};", self.services, re.S)
@@ -126,6 +130,19 @@ class RegistrationWiringTests(unittest.TestCase):
     def test_public_pkarr_hostname_uses_existing_sandbox_tunnel(self):
         self.assertIn("pkarr.security.cab", self.sandbox_tunnel)
         self.assertIn("http://localhost:8080", self.sandbox_tunnel)
+
+    def test_amd_has_a_fixed_root_activation_service_without_sudo(self):
+        # The host may install the system-scope service units only from
+        # the root deploy CLI. A no-argument, one-shot systemd service
+        # is exposed through a start-only Polkit rule; it is not an
+        # arbitrary root shell and does not use sudo.
+        self.assertIn('"services/iroh-pilot"', self.hosts)
+        self.assertIn('systemd.services.iroh-pilot-deploy', self.iroh_pilot)
+        self.assertIn('deploy iroh-relay', self.iroh_pilot)
+        self.assertIn('deploy iroh-dns-server', self.iroh_pilot)
+        self.assertIn('action.lookup("unit") == "iroh-pilot-deploy.service"', self.iroh_pilot)
+        self.assertIn('action.lookup("verb") == "start"', self.iroh_pilot)
+        self.assertNotIn('security.sudo.extraRules', self.iroh_pilot)
 
 
 if __name__ == "__main__":
