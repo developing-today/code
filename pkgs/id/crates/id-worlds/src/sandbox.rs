@@ -24,7 +24,7 @@ use wasmtime::{
 pub use crate::world_limits::SandboxLimits;
 
 /// One kind of guest invocation, as counted by [`CallMetrics`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GuestCall {
     /// Module start function plus `plaza_init`, run once at instantiation.
     Init,
