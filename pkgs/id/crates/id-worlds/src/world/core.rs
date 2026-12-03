@@ -85,8 +85,6 @@ pub(super) fn validate_entity_ref(entity_ref: &str) -> Result<()> {
     Ok(())
 }
 
-/// Mutable world state. Keep it behind one actor/mutex so event sequencing is serialized.
-#[derive(Debug)]
 /// One captured `http.fetch` response (#18993): the metadata record a
 /// `JournalEntry::HttpFetchCapture` entry carries into core state. The
 /// response body is deliberately not part of the record — it reaches
@@ -102,6 +100,8 @@ pub(crate) struct HttpFetchCapture {
     pub capture_lifetime_ms: Option<u64>,
 }
 
+/// Mutable world state. Keep it behind one actor/mutex so event sequencing is serialized.
+#[derive(Debug)]
 pub struct WorldCore {
     pub(crate) world_id: String,
     pub(crate) limits: WorldLimits,
