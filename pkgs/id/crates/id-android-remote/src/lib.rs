@@ -16,6 +16,39 @@ use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+/// The module the host reports active before the join, which the join
+/// names so admission binds to it (#19253).
+///
+/// The bridge echoes what the host reported; it does not verify the
+/// release signature itself (the web shell's release proof does that).
+/// What it buys is that an install landing between `info` and `join`
+/// refuses the join instead of attaching to a module never reported.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ActiveModule {
+    module_hash: Option<String>,
+    /// SHA-256 of the signed release manifest, present only for a
+    /// module installed from a program bundle that carries one.
+    release_identity: Option<String>,
+}
+
+impl ActiveModule {
+    fn from_module_info(frame: &Value) -> Self {
+        let module_hash = frame
+            .get("active_module_hash")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let provenance = &frame["active_module_provenance"];
+        let release_identity = (provenance["origin"] == "bundle")
+            .then(|| provenance["build"]["release_manifest"].as_str())
+            .flatten()
+            .map(id_worlds::program_bundle::release_manifest_identity);
+        Self {
+            module_hash,
+            release_identity,
+        }
+    }
+}
+
 /// Maximum time the initial join waits for a complete host view.
 pub const INITIAL_VIEW_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -160,7 +193,7 @@ impl RemoteWorldSession {
 
     /// Ask the host which module is active (`info`, answered by
     /// `module_info`), for the join to name it.
-    async fn active_module_hash(&mut self, capability: &str) -> Result<Option<String>> {
+    async fn active_module(&mut self, capability: &str) -> Result<ActiveModule> {
         let info_frame = json!({ "type": "info", "capability": capability });
         self.client
             .send_json(&info_frame)
@@ -176,12 +209,7 @@ impl RemoteWorldSession {
                 .context("world host closed before answering info")?;
             self.record("server", &frame);
             match frame.get("type").and_then(Value::as_str) {
-                Some("module_info") => {
-                    return Ok(frame
-                        .get("active_module_hash")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned));
-                }
+                Some("module_info") => return Ok(ActiveModule::from_module_info(&frame)),
                 Some("error") => bail!(
                     "world host refused the session: {}",
                     frame["message"].as_str().unwrap_or("unspecified error")
@@ -369,17 +397,19 @@ pub async fn join_world_session(
     // bridge asks which module is active with `info` and joins that
     // one; if an install lands in between, the join is refused rather
     // than attached to a module the bridge never saw.
-    let expected_module_hash =
-        tokio::time::timeout(INITIAL_VIEW_TIMEOUT, session.active_module_hash(capability))
-            .await
-            .context("timed out waiting for the host's module info")??;
+    let active = tokio::time::timeout(INITIAL_VIEW_TIMEOUT, session.active_module(capability))
+        .await
+        .context("timed out waiting for the host's module info")??;
     let mut join_frame = json!({
         "type": "join",
         "capability": capability,
         "after": null,
     });
-    if let Some(hash) = expected_module_hash {
+    if let Some(hash) = active.module_hash {
         join_frame["expected_module_hash"] = Value::String(hash);
+    }
+    if let Some(identity) = active.release_identity {
+        join_frame["expected_release_identity"] = Value::String(identity);
     }
     session
         .client
@@ -438,9 +468,40 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        RemoteView, TAP_CLICK_THRESHOLD_MS, check_client_frame, parse_endpoint_addr,
-        parse_view_frame, tap_pointer_frames,
+        ActiveModule, RemoteView, TAP_CLICK_THRESHOLD_MS, check_client_frame,
+        parse_endpoint_addr, parse_view_frame, tap_pointer_frames,
     };
+
+    #[test]
+    fn active_module_names_the_release_only_for_a_signed_bundle() {
+        // Oracle: #19253 / release-identity admission — the join names
+        // SHA-256 of the exact signed manifest bytes, and only a bundle
+        // install that carries a manifest has one.
+        let artifact = ActiveModule::from_module_info(&json!({
+            "type": "module_info",
+            "active_module_hash": "ab",
+            "active_module_provenance": {"origin": "artifact"},
+        }));
+        assert_eq!(artifact.module_hash.as_deref(), Some("ab"));
+        assert_eq!(artifact.release_identity, None);
+
+        let manifest = "signed manifest bytes";
+        let bundle = ActiveModule::from_module_info(&json!({
+            "type": "module_info",
+            "active_module_hash": "cd",
+            "active_module_provenance": {
+                "origin": "bundle",
+                "build": {"release_manifest": manifest},
+            },
+        }));
+        assert_eq!(
+            bundle.release_identity,
+            Some(id_worlds::program_bundle::release_manifest_identity(manifest))
+        );
+
+        let empty = ActiveModule::from_module_info(&json!({"type": "module_info"}));
+        assert_eq!(empty, ActiveModule::default());
+    }
 
     #[test]
     fn compact_node_and_socket_address_parses_to_direct_endpoint_address() {
