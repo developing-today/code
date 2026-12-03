@@ -1615,7 +1615,7 @@ async fn iter2_talk_page_core_graph_grants_acls_and_interchange_regressions() {
     let (s, _, _) = post_json(
         &router,
         "/api/core-graph/collection/add",
-        json!({ "id": "col-mixed", "member_id": "priv-member-new" }),
+        json!({ "id": "col-mixed", "member_id": "priv-member-new", "actor": "bob" }),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
@@ -3198,6 +3198,68 @@ async fn graph_app_page_serves_the_shared_renderer_under_a_strict_csp() {
 }
 
 #[tokio::test]
+async fn core_graph_collections_are_organised_only_by_their_owner_or_managers() {
+    let (router, _dir) = make_router().await;
+    let forbidden = json!({ "ok": false, "error": "write_forbidden" });
+
+    // Someone who is not bob's collection's owner or manager cannot add to it,
+    // and neither can a caller who names no one.
+    for body in [
+        json!({ "id": "col-mixed", "member_id": "planted", "actor": "mallory" }),
+        json!({ "id": "col-mixed", "member_id": "planted" }),
+    ] {
+        let (s, j, _) = post_json(&router, "/api/core-graph/collection/add", body).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert_eq!(j, forbidden);
+    }
+
+    // Nor can they replace the collection wholesale to take it over.
+    let (s, j, _) = post_json(
+        &router,
+        "/api/core-graph/collection",
+        json!({
+            "id": "col-mixed",
+            "owner": "mallory",
+            "managers": ["mallory"],
+            "members": ["planted"],
+            "actor": "mallory"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(j, forbidden);
+
+    // The owner still organises it, and adding a member twice changes nothing.
+    let (s, before, _) = post_json(
+        &router,
+        "/api/core-graph/collection/add",
+        json!({ "id": "col-mixed", "member_id": "pub-item", "actor": "bob" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let members = before["members"].as_array().unwrap();
+    assert!(!members.iter().any(|m| m == "planted"));
+    assert_eq!(members.iter().filter(|m| *m == "pub-item").count(), 1);
+
+    // A new collection is anyone's to make, and its owner can replace it.
+    let (s, _, _) = post_json(
+        &router,
+        "/api/core-graph/collection",
+        json!({ "id": "col-mallory", "owner": "mallory", "members": ["a"] }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, j, _) = post_json(
+        &router,
+        "/api/core-graph/collection",
+        json!({ "id": "col-mallory", "owner": "mallory", "members": ["b"], "actor": "mallory" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["members"], json!(["b"]));
+}
+
+#[tokio::test]
 async fn d5_frame_shows_collections_as_nests_without_leaking_members() {
     let (router, _dir) = make_router().await;
 
@@ -3240,7 +3302,7 @@ async fn d5_frame_shows_collections_as_nests_without_leaking_members() {
     let (s, _, _) = post_json(
         &router,
         "/api/core-graph/collection/add",
-        json!({ "id": "col-mixed", "member_id": "pub-focus" }),
+        json!({ "id": "col-mixed", "member_id": "pub-focus", "actor": "bob" }),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
@@ -3260,4 +3322,84 @@ async fn d5_frame_shows_collections_as_nests_without_leaking_members() {
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(j["error"], "focus_outside_within");
+}
+
+#[tokio::test]
+async fn d5_export_carries_only_what_the_viewer_sees_as_a_d4_bundle() {
+    let (router, _dir) = make_router().await;
+
+    let ids = |j: &Value| -> Vec<String> {
+        j["object_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // An outsider carries the collection, the member they may read, and the
+    // nest link between them; the private member is not in the bundle.
+    let (s, j, _) = post_json(
+        &router,
+        "/api/d5/export",
+        json!({ "focus": "col-mixed", "viewer": "outsider", "created_at": 1_700_000_000_000_u64 }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert_eq!(
+        ids(&j),
+        ["col-mixed", "col-mixed#member:pub-item", "pub-item"]
+    );
+    assert_eq!(j["object_count"], 3);
+    let raw = BASE64_STD
+        .decode(j["bundle_b64"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&raw[0..8], b"IDBUNDLE");
+    assert!(
+        !raw.windows(b"priv-doc".len()).any(|w| w == b"priv-doc"),
+        "a private member leaked into the outsider's bundle"
+    );
+
+    // The bundle passes D4's verify-before-merge reader as it stands.
+    let (s, imp, _) = post_json(
+        &router,
+        "/api/idbundle/import",
+        json!({ "bundle_b64": j["bundle_b64"], "peer_store_id": "lane3-export" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{imp}");
+    assert_eq!(imp["imported_count"], 3);
+
+    // The same export is byte-for-byte stable at a fixed time.
+    let (_, again, _) = post_json(
+        &router,
+        "/api/d5/export",
+        json!({ "focus": "col-mixed", "viewer": "outsider", "created_at": 1_700_000_000_000_u64 }),
+    )
+    .await;
+    assert_eq!(again["bundle_b64"], j["bundle_b64"]);
+
+    // The private member's owner carries both members.
+    let (s, j, _) = post_json(
+        &router,
+        "/api/d5/export",
+        json!({ "focus": "col-mixed", "viewer": "bob" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{j}");
+    assert!(ids(&j).contains(&"priv-doc".to_owned()));
+    assert!(ids(&j).contains(&"col-mixed#member:priv-doc".to_owned()));
+
+    // A focus the viewer can't read answers like a missing one.
+    for focus in ["priv-doc", "no-such-object"] {
+        let (s, j, _) = post_json(
+            &router,
+            "/api/d5/export",
+            json!({ "focus": focus, "viewer": "outsider" }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{focus}: {j}");
+        assert_eq!(j["error"], "focus_unavailable");
+        assert!(j.get("bundle_b64").is_none());
+    }
 }

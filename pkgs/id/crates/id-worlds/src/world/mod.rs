@@ -363,6 +363,9 @@ pub enum WorldEventKind {
         module_hash: String,
         /// Seed passed to the program's `init`; with the module and the
         /// inputs after this event it reproduces the program state exactly.
+        /// After an upgrade that carried state (#8546), replay starts from
+        /// the carried snapshot instead of `init(seed)`, then applies the
+        /// inputs after this event.
         /// Journal/admin only: join projections redact it to zero (#240).
         #[serde(default)]
         seed: u64,

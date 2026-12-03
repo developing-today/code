@@ -189,6 +189,15 @@ export class BridgeStore {
       });
   }
 
+  /** Waiting event ids in arrival order: the order a replay must
+   * hold them in to rebuild the same pool (#15538 rehome). */
+  waitingByArrival(): string[] {
+    return this.sql
+      .exec("SELECT id FROM bridge_waiting ORDER BY arrival ASC")
+      .toArray()
+      .map((r) => r.id as string);
+  }
+
   /** Events currently in the waiting pool (delivery pending: their
    * dependencies are unmet). Read by the custody surface (#19097). */
   waitingCount(): number {
