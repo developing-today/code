@@ -176,13 +176,13 @@ unchanged.
 
 ## Not in this PoC (the rollout this PoC is reviewed for)
 
-- Wiring into the live fleet queue client or the OpenChamber dispatcher
-  (the second named path) — that is the permanent rollout, gated on review
-  of this PoC per the #2024 program rule. The producer and the call shape
-  for that wiring are now named: the quota-current producer is the
-  gatherer's `quota-current.json` (read by `ReadQuotaCurrent`, with the
-  `--quota-current` / `--pool` flags on `placement-record`), and the
-  dispatcher invokes `placement-record` before seating and captures its
-  refusal stderr into the dispatcher log, where `placement-audit --log`
-  counts it. What remains is the invocation itself — the queue client or
-  dispatcher calling the tool on the seating path.
+- Wiring into the OpenChamber dispatcher (the second named path) — that is
+  the remaining permanent rollout, gated on review of this PoC per the
+  #2024 program rule. The queue-worker client now consumes the machine
+  registry reader for configured automatic claims (see the #2179 section
+  above). The quota-current producer is the gatherer's
+  `quota-current.json` (read by `ReadQuotaCurrent`, with the
+  `--quota-current` / `--pool` flags on `placement-record`). The OpenChamber
+  dispatcher still needs to invoke `placement-record` before seating and
+  capture refusal stderr into the dispatcher log, where
+  `placement-audit --log` counts it.
