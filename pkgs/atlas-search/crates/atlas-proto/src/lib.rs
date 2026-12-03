@@ -1122,18 +1122,54 @@ mod tests {
     }
 
     #[test]
-    fn effective_ceiling_reads_either_spelling_and_still_reports_legacy() {
-        // #13506 stage 4: readers accept the canonical ladder name
-        // (public < internal < private < sensitive) and the legacy
-        // one. Emission stays legacy until the atlas-search Worker's
-        // either-spelling ceiling check is deployed; a deployed Worker
-        // that only knows the legacy name would refuse every search.
+    fn effective_ceiling_reads_both_spellings_and_reports_canonical() {
+        // #13506 stage 4 oracle: the design record's rung map is the
+        // golden corpus for every effective_ceiling response field.
+        // Readers keep accepting both forms while emission is canonical.
         for (rung, legacy, canonical) in [
             (Sensitivity::Shareable, "shareable", "public"),
             (Sensitivity::Personal, "personal", "internal"),
             (Sensitivity::LocalOnly, "local-only", "private"),
             (Sensitivity::SecretBearing, "secret-bearing", "sensitive"),
         ] {
+            let created = JobCreated {
+                job_id: "j".into(),
+                job_token: "t".into(),
+                status: JobStatus::Done,
+                effective_ceiling: rung,
+                effective_corpora: Vec::new(),
+                queue_depth: 0,
+                queue_position: None,
+                submitted_at_ms: 0,
+                expires_at_ms: 1,
+            };
+            let status = JobStatusResponse {
+                job_id: "j".into(),
+                status: JobStatus::Done,
+                branch_states: BranchStates::default(),
+                effective_ceiling: rung,
+                effective_corpora: Vec::new(),
+                pool: 1,
+                queue_depth: 0,
+                queue_position: None,
+                notes: Vec::new(),
+                error: None,
+                result_count: None,
+                submitted_at_ms: 0,
+                started_at_ms: None,
+                completed_at_ms: None,
+                expires_at_ms: 1,
+            };
+            let page = SearchPage {
+                job_id: "j".into(),
+                status: JobStatus::Done,
+                effective_ceiling: rung,
+                effective_corpora: Vec::new(),
+                envelope: serde_json::json!({}),
+                results: Vec::new(),
+                next_cursor: None,
+                total_results: 0,
+            };
             let summary = JobSummary {
                 job_id: "j".into(),
                 status: JobStatus::Done,
@@ -1145,8 +1181,15 @@ mod tests {
                 expires_at_ms: 1,
                 queue_position: None,
             };
+            for wire in [
+                serde_json::to_value(&created).unwrap(),
+                serde_json::to_value(&status).unwrap(),
+                serde_json::to_value(&page).unwrap(),
+                serde_json::to_value(&summary).unwrap(),
+            ] {
+                assert_eq!(wire["effective_ceiling"], canonical);
+            }
             let wire = serde_json::to_value(&summary).unwrap();
-            assert_eq!(wire["effective_ceiling"], legacy);
             for spelling in [legacy, canonical] {
                 let mut w = wire.clone();
                 w["effective_ceiling"] = serde_json::json!(spelling);
