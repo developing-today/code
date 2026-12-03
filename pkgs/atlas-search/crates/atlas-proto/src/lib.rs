@@ -8,7 +8,7 @@
 //! this crate merely carries the requested ceiling and the server's
 //! reported effective ceiling.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -41,9 +41,9 @@ impl Sensitivity {
 
     /// Parse a requested ceiling (#13506): a legacy spelling or a
     /// canonical ladder name (`public < internal < private <
-    /// sensitive`). Stored and reported values stay on
-    /// [`Sensitivity::from_name`] and [`Sensitivity::name`]; reported
-    /// `effective_ceiling` fields are read in either spelling.
+    /// sensitive`). Stored labels stay on [`Sensitivity::from_name`];
+    /// reported `effective_ceiling` fields are read in either spelling
+    /// and serialize with [`Sensitivity::canonical_name`].
     pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
         Sensitivity::from_name(name).or(match name {
             "public" => Some(Sensitivity::Shareable),
@@ -95,10 +95,9 @@ const CEILING_NAMES: [&str; 8] = [
 /// Deserialize a ceiling, accepting either spelling. Request
 /// ceilings and the reported `effective_ceiling` fields use this, so
 /// a reader is ready for a service that reports canonical names
-/// (#13506 stage 4). The service itself keeps reporting the legacy
-/// name until the atlas-search Worker that checks it is redeployed
-/// with its either-spelling check; every other sensitivity field
-/// keeps the strict legacy serde names.
+/// (#13506 stage 4). Effective ceilings serialize canonically after
+/// the atlas-search Worker accepts either spelling; every other
+/// sensitivity field keeps the strict legacy serde names.
 fn deserialize_ceiling<'de, D>(deserializer: D) -> Result<Sensitivity, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -106,6 +105,19 @@ where
     let name = String::deserialize(deserializer)?;
     Sensitivity::from_ceiling_name(&name)
         .ok_or_else(|| serde::de::Error::unknown_variant(&name, &CEILING_NAMES))
+}
+
+/// Serialize only `effective_ceiling` protocol fields using the
+/// canonical rung spelling. Other sensitivity fields keep their
+/// legacy serde representation until their own stage-4 slice.
+fn serialize_canonical_ceiling<S>(
+    sensitivity: &Sensitivity,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_str(sensitivity.canonical_name())
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -829,7 +841,10 @@ pub struct JobCreated {
     /// credential and cannot submit work.
     pub job_token: String,
     pub status: JobStatus,
-    #[serde(deserialize_with = "deserialize_ceiling")]
+    #[serde(
+        deserialize_with = "deserialize_ceiling",
+        serialize_with = "serialize_canonical_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope the job runs under (#16880), in canonical
     /// (sorted, deduplicated) form; empty = unscoped.
@@ -895,7 +910,10 @@ pub struct JobStatusResponse {
     pub job_id: String,
     pub status: JobStatus,
     pub branch_states: BranchStates,
-    #[serde(deserialize_with = "deserialize_ceiling")]
+    #[serde(
+        deserialize_with = "deserialize_ceiling",
+        serialize_with = "serialize_canonical_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope the job runs under (#16880), canonical
     /// form; empty = unscoped.
@@ -929,7 +947,10 @@ pub struct JobStatusResponse {
 pub struct SearchPage {
     pub job_id: String,
     pub status: JobStatus,
-    #[serde(deserialize_with = "deserialize_ceiling")]
+    #[serde(
+        deserialize_with = "deserialize_ceiling",
+        serialize_with = "serialize_canonical_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope this page was computed under (#16880),
     /// canonical form; empty = unscoped. Callers that requested a
@@ -957,7 +978,10 @@ pub struct JobSummary {
     pub query: String,
     pub mode: SearchMode,
     pub pool: usize,
-    #[serde(deserialize_with = "deserialize_ceiling")]
+    #[serde(
+        deserialize_with = "deserialize_ceiling",
+        serialize_with = "serialize_canonical_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     pub submitted_at_ms: u64,
     pub expires_at_ms: u64,
