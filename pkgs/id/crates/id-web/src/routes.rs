@@ -2743,6 +2743,13 @@ mod save_publication_tests {
         )
         .await
         .unwrap();
+        // The events store's durable admission ledger (#17179) appends
+        // by path lazily at save-commit time, under a sibling of the
+        // identity file inside this tempdir. Dropping `dir` here would
+        // delete that tree before any save runs (the fail-closed
+        // ledger panic diagnosed on #15142), so keep the directory
+        // alive for the rest of the test process.
+        std::mem::forget(dir);
         (state, endpoint, docs)
     }
 
