@@ -186,7 +186,7 @@ fn sandbox_engine() -> Result<Engine> {
 /// the queue ([`crate::guest_burn::GuestBurnPermit::yield_turn`]): a
 /// light world queued behind a spinner waits about one quantum, not
 /// the spinner's whole fuel budget.
-const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_millis(1);
+const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_millis(2);
 
 /// Advance the epoch of `engine`, and of every other live sandbox
 /// engine, once per [`GUEST_QUANTUM`], from one background thread

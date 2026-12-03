@@ -68,9 +68,15 @@
 //! one waiting ahead of it costs a lock and nothing else — and
 //! starvation-free, since every turn charges the yielder and the
 //! least-attained waiter goes next.
+//!
+//! Waiters park their own blocking thread. When a permit becomes
+//! available, the budget unparks only the waiter selected by the
+//! grant rule; it does not wake every spinner to contend for the
+//! state lock. Changing the account bound wakes all waiters because
+//! it can make several previously ineligible accounts grantable.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Half-life of attained service for grant ordering: a key's settled
@@ -161,6 +167,7 @@ struct Waiter {
     ticket: u64,
     key: String,
     account: String,
+    thread: std::thread::Thread,
 }
 
 #[derive(Default)]
@@ -223,7 +230,6 @@ impl BudgetState {
 pub struct GuestBurnBudget {
     max_concurrent: usize,
     state: Mutex<BudgetState>,
-    available: Condvar,
 }
 
 impl std::fmt::Debug for GuestBurnBudget {
@@ -243,7 +249,6 @@ impl GuestBurnBudget {
         Self {
             max_concurrent: max_concurrent.max(1),
             state: Mutex::new(BudgetState::default()),
-            available: Condvar::new(),
         }
     }
 
@@ -271,8 +276,11 @@ impl GuestBurnBudget {
     pub fn set_account_bound(&self, max_concurrent_per_account: Option<usize>) {
         let mut state = self.lock_state();
         state.max_concurrent_per_account = max_concurrent_per_account.map(|bound| bound.max(1));
-        drop(state);
-        self.available.notify_all();
+        // Eligibility can change for any queued account, so wake every
+        // waiter to re-evaluate the updated per-account bound.
+        for waiter in &state.waiters {
+            waiter.thread.unpark();
+        }
     }
 
     /// The configured per-account concurrency bound, if any.
@@ -352,9 +360,11 @@ impl GuestBurnBudget {
         } else {
             state.key_mut(key).waits += 1;
             state.account_mut(account).waits += 1;
-            let ticket = Self::enqueue(&mut state, key, account);
-            let mut state = self.wait_for_grant(state, account, ticket);
+            let thread = std::thread::current();
+            let ticket = Self::enqueue(&mut state, key, account, thread.clone());
+            let mut state = self.wait_for_grant(state, account, ticket, &thread);
             Self::admit(&mut state, key, account);
+            self.notify_next(&state, Instant::now());
         }
         GuestBurnPermit {
             budget: Arc::clone(self),
@@ -367,13 +377,19 @@ impl GuestBurnBudget {
     }
 
     /// Queue a waiter for `key` and `account`, returning its ticket.
-    fn enqueue(state: &mut BudgetState, key: &str, account: &str) -> u64 {
+    fn enqueue(
+        state: &mut BudgetState,
+        key: &str,
+        account: &str,
+        thread: std::thread::Thread,
+    ) -> u64 {
         let ticket = state.next_ticket;
         state.next_ticket += 1;
         state.waiters.push_back(Waiter {
             ticket,
             key: key.to_owned(),
             account: account.to_owned(),
+            thread,
         });
         ticket
     }
@@ -385,6 +401,7 @@ impl GuestBurnBudget {
         mut state: MutexGuard<'a, BudgetState>,
         account: &str,
         ticket: u64,
+        thread: &std::thread::Thread,
     ) -> MutexGuard<'a, BudgetState> {
         loop {
             if state.in_flight < self.max_concurrent
@@ -394,10 +411,28 @@ impl GuestBurnBudget {
                 state.waiters.retain(|waiter| waiter.ticket != ticket);
                 return state;
             }
-            state = self
-                .available
-                .wait(state)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            drop(state);
+            // `unpark` stores a token if the scheduler signals between
+            // dropping the mutex and parking, so this wait cannot lose a
+            // grant notification. Spurious wakes re-check the ticket.
+            thread::park();
+            state = self.lock_state();
+        }
+    }
+
+    /// Wake only the waiter entitled to the next free permit. A shared
+    /// condition variable wakes every waiter on each turn, making busy
+    /// spinner worlds contend for the budget mutex before the victim can
+    /// observe its grant.
+    fn notify_next(&self, state: &BudgetState, now: Instant) {
+        if state.in_flight >= self.max_concurrent {
+            return;
+        }
+        let Some(ticket) = state.next_grant(now) else {
+            return;
+        };
+        if let Some(waiter) = state.waiters.iter().find(|waiter| waiter.ticket == ticket) {
+            waiter.thread.unpark();
         }
     }
 
@@ -416,18 +451,20 @@ impl GuestBurnBudget {
         let charge = state.account_mut(account);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel, now);
-        let ticket = Self::enqueue(&mut state, key, account);
+        let thread = std::thread::current();
+        let ticket = Self::enqueue(&mut state, key, account, thread.clone());
         let yielded = state.next_grant(now) != Some(ticket);
         if yielded {
             state.key_mut(key).yields += 1;
             state.account_mut(account).yields += 1;
-            self.available.notify_all();
+            self.notify_next(&state, now);
         }
-        let mut state = self.wait_for_grant(state, account, ticket);
+        let mut state = self.wait_for_grant(state, account, ticket, &thread);
         state.in_flight += 1;
         state.in_flight_max = state.in_flight_max.max(state.in_flight);
         state.key_mut(key).in_flight += 1;
         state.account_mut(account).in_flight += 1;
+        self.notify_next(&state, Instant::now());
         yielded
     }
 
@@ -451,8 +488,7 @@ impl GuestBurnBudget {
         let charge = state.account_mut(account);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel_charged, Instant::now());
-        drop(state);
-        self.available.notify_all();
+        self.notify_next(&state, Instant::now());
     }
 
     /// The current counters, for tests, metrics, and the future
