@@ -13,22 +13,22 @@ TARGET_DIR="targets/x64musl"
 mkdir -p "$TARGET_DIR"
 
 if [ -n "${MUSL_PIECES:-}" ]; then
-    for piece in crt1.o libc.a libzigc.a libcompiler_rt.a; do
-        cp "$MUSL_PIECES/$piece" "$TARGET_DIR/$piece"
-    done
+  for piece in crt1.o libc.a libzigc.a libcompiler_rt.a; do
+    cp "$MUSL_PIECES/$piece" "$TARGET_DIR/$piece"
+  done
 else
-    scratch="$(mktemp -d)"
-    trap 'rm -rf "$scratch"' EXIT
-    printf 'int main(void){return 0;}\n' > "$scratch/tiny.c"
-    zig_link_out="$("$ZIG" cc -v -target x86_64-linux-musl -static "$scratch/tiny.c" -o "$scratch/tiny" 2>&1)"
-    for piece in crt1.o libc.a libzigc.a libcompiler_rt.a; do
-        found="$(printf '%s\n' "$zig_link_out" | tr ' \t' '\n' | grep "/${piece}\$" | head -1 || true)"
-        if [ -z "$found" ] || [ ! -f "$found" ]; then
-            echo "could not stage $piece from zig cc -v output (set MUSL_PIECES=<dir>)" >&2
-            exit 1
-        fi
-        cp "$found" "$TARGET_DIR/$piece"
-    done
+  scratch="$(mktemp -d)"
+  trap 'rm -rf "$scratch"' EXIT
+  printf 'int main(void){return 0;}\n' >"$scratch/tiny.c"
+  zig_link_out="$("$ZIG" cc -v -target x86_64-linux-musl -static "$scratch/tiny.c" -o "$scratch/tiny" 2>&1)"
+  for piece in crt1.o libc.a libzigc.a libcompiler_rt.a; do
+    found="$(printf '%s\n' "$zig_link_out" | tr ' \t' '\n' | grep "/${piece}\$" | head -1 || true)"
+    if [ -z "$found" ] || [ ! -f "$found" ]; then
+      echo "could not stage $piece from zig cc -v output (set MUSL_PIECES=<dir>)" >&2
+      exit 1
+    fi
+    cp "$found" "$TARGET_DIR/$piece"
+  done
 fi
 
 (cd host && "$ZIG" build -Drelease)

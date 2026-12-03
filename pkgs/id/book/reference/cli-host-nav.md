@@ -106,7 +106,7 @@ Run a one-shot restore drill for a hosted world (#13744): replay the world, expo
 id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>] [--json]
 ```
 
-The missing-success alarm for restore drills (#13744). Reads `.drills.jsonl` and prints one line per world, `drill-status <world> <fresh|stale> last-pass=<age|never> last-attempt=<age|never> [pass|fail]`, for one world or every world the host file records (archived ones included). A world is fresh when its newest *passing* drill is no older than `--max-age` (default `7d`); a newer failed attempt is shown but does not hide an older pass inside the window. The command exits non-zero, naming the stale worlds, when any checked world has no passing drill in the window, so a timer or monitor can run it as-is. It only reads and never runs a drill.
+The missing-success alarm for restore drills (#13744). Reads `.drills.jsonl` and prints one line per world, `drill-status <world> <fresh|stale> last-pass=<age|never> last-attempt=<age|never> [pass|fail]`, for one world or every world the host file records (archived ones included). A world is fresh when its newest _passing_ drill is no older than `--max-age` (default `7d`); a newer failed attempt is shown but does not hide an older pass inside the window. The command exits non-zero, naming the stale worlds, when any checked world has no passing drill in the window, so a timer or monitor can run it as-is. It only reads and never runs a drill.
 
 ### `id host snapshots`
 

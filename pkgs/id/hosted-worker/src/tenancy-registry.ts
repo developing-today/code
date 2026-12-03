@@ -129,21 +129,24 @@ export class TenancyRegistry {
    * service-minted id, contact field, tier, or state. */
   async createOrGetAccount(input: AuthenticatedAccountRecord): Promise<RegistryAccount> {
     if (
-      !input.accountId || !input.sub || !input.createdAt || !input.tier ||
+      !input.accountId ||
+      !input.sub ||
+      !input.createdAt ||
+      !input.tier ||
       (input.emailContact !== null && typeof input.emailContact !== "string")
     ) {
       throw new FailClosed(400, "invalid_account_record", "authenticated account record is incomplete");
     }
     const database = this.requireDatabase();
-    const insert = database.prepare(INSERT_ACCOUNT).bind(
-      input.accountId,
-      input.sub,
-      input.emailContact,
-      input.createdAt,
-      input.tier,
-    );
+    const insert = database
+      .prepare(INSERT_ACCOUNT)
+      .bind(input.accountId, input.sub, input.emailContact, input.createdAt, input.tier);
     if (!insert.run) {
-      throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry cannot write accounts; failing closed");
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry cannot write accounts; failing closed",
+      );
     }
     try {
       await insert.run();
@@ -156,10 +159,18 @@ export class TenancyRegistry {
     try {
       row = await database.prepare(LOOKUP_ACCOUNT).bind(input.sub).first<AccountRow>();
     } catch {
-      throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed");
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry is unavailable; failing closed",
+      );
     }
     if (row === null) {
-      throw new FailClosed(503, "invalid_tenancy_registry_record", "account write did not produce an authoritative row; failing closed");
+      throw new FailClosed(
+        503,
+        "invalid_tenancy_registry_record",
+        "account write did not produce an authoritative row; failing closed",
+      );
     }
     if (
       typeof row.account_id !== "string" ||
@@ -168,7 +179,11 @@ export class TenancyRegistry {
       typeof row.state !== "string" ||
       typeof row.tier !== "string"
     ) {
-      throw new FailClosed(503, "invalid_tenancy_registry_record", "central tenancy registry returned an invalid account record; failing closed");
+      throw new FailClosed(
+        503,
+        "invalid_tenancy_registry_record",
+        "central tenancy registry returned an invalid account record; failing closed",
+      );
     }
     return { accountId: row.account_id, sub: row.sub, state: row.state, tier: row.tier };
   }
@@ -183,34 +198,49 @@ export class TenancyRegistry {
     }
     const bindingId = parseBindingId(input.bindingId);
     const database = this.requireDatabase();
-    const insert = database.prepare(INSERT_INITIAL_BINDING).bind(
-      bindingId,
-      input.irohId,
-      input.boundAt,
-      input.accountId,
-    );
+    const insert = database
+      .prepare(INSERT_INITIAL_BINDING)
+      .bind(bindingId, input.irohId, input.boundAt, input.accountId);
     if (!insert.run) {
-      throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry cannot write bindings; failing closed");
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry cannot write bindings; failing closed",
+      );
     }
     try {
       await insert.run();
     } catch {
-      throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry rejected a binding write; failing closed");
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry rejected a binding write; failing closed",
+      );
     }
 
     let row: BindingDetailsRow | null;
     try {
       row = await database.prepare(LOOKUP_BINDING_DETAILS).bind(bindingId).first<BindingDetailsRow>();
     } catch {
-      throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed");
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry is unavailable; failing closed",
+      );
     }
     if (row === null) {
       let account: (Record<string, unknown> & { state: string }) | null;
       try {
-        account = await database.prepare("SELECT state FROM account WHERE account_id = ?")
-          .bind(input.accountId).first<Record<string, unknown> & { state: string }>();
+        account = await database
+          .prepare("SELECT state FROM account WHERE account_id = ?")
+          .bind(input.accountId)
+          .first<Record<string, unknown> & { state: string }>();
       } catch {
-        throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed");
+        throw new FailClosed(
+          503,
+          "tenancy_registry_unavailable",
+          "central tenancy registry is unavailable; failing closed",
+        );
       }
       if (account === null || account.state !== "active") {
         throw new FailClosed(403, "registry_account_inactive", "an active central account is required before binding");
@@ -219,12 +249,20 @@ export class TenancyRegistry {
       try {
         existing = await database.prepare(LOOKUP_ACTIVE_BINDING).bind(input.accountId).first<Record<string, unknown>>();
       } catch {
-        throw new FailClosed(503, "tenancy_registry_unavailable", "central tenancy registry is unavailable; failing closed");
+        throw new FailClosed(
+          503,
+          "tenancy_registry_unavailable",
+          "central tenancy registry is unavailable; failing closed",
+        );
       }
       if (existing !== null) {
         throw new FailClosed(409, "registry_binding_conflict", "account already has an active binding");
       }
-      throw new FailClosed(503, "invalid_tenancy_registry_record", "binding write did not produce an authoritative row; failing closed");
+      throw new FailClosed(
+        503,
+        "invalid_tenancy_registry_record",
+        "binding write did not produce an authoritative row; failing closed",
+      );
     }
     if (
       row.binding_id !== bindingId ||
@@ -233,7 +271,11 @@ export class TenancyRegistry {
       row.binding_status !== "active" ||
       row.account_state !== "active"
     ) {
-      throw new FailClosed(409, "registry_binding_conflict", "binding id already names a different or inactive registry row");
+      throw new FailClosed(
+        409,
+        "registry_binding_conflict",
+        "binding id already names a different or inactive registry row",
+      );
     }
     return { bindingId: row.binding_id, bindingStatus: row.binding_status, accountState: row.account_state };
   }

@@ -260,15 +260,27 @@ async fn isolated_focused_input_mutates_each_live_wasm_pane_independently() {
         session.mux.session(&s_ttt).unwrap().last_lines.join("\n"),
         "X---O----  plays=2 next=X"
     );
-    assert_eq!(session.mux.session(&s_scr).unwrap().last_raw_view, scr_before);
-    assert_eq!(session.mux.session(&s_cnt).unwrap().last_raw_view, cnt_before);
+    assert_eq!(
+        session.mux.session(&s_scr).unwrap().last_raw_view,
+        scr_before
+    );
+    assert_eq!(
+        session.mux.session(&s_cnt).unwrap().last_raw_view,
+        cnt_before
+    );
 
     // Mutate roc-screen ("+") and text-counter ("inc") independently.
     session.mux.send_input_str(&s_scr, "+", vp).await.unwrap();
     session.mux.send_input_str(&s_cnt, "inc", vp).await.unwrap();
 
-    assert_ne!(session.mux.session(&s_scr).unwrap().last_raw_view, scr_before);
-    assert_ne!(session.mux.session(&s_cnt).unwrap().last_raw_view, cnt_before);
+    assert_ne!(
+        session.mux.session(&s_scr).unwrap().last_raw_view,
+        scr_before
+    );
+    assert_ne!(
+        session.mux.session(&s_cnt).unwrap().last_raw_view,
+        cnt_before
+    );
     assert_eq!(
         session.mux.session(&s_ttt).unwrap().last_lines.join("\n"),
         "X---O----  plays=2 next=X"
@@ -397,7 +409,10 @@ async fn real_repo_multi_app_suite_chess_qotd_default_view_and_tic_tac_toe() {
         "X---O----  plays=2 next=X",
         "restarts=0",
     ] {
-        assert!(rendered.contains(needle), "missing `{needle}` in 4-pane frame");
+        assert!(
+            rendered.contains(needle),
+            "missing `{needle}` in 4-pane frame"
+        );
     }
 
     let text_mode = session.render_text_mode_with_mux(140);
@@ -430,15 +445,25 @@ async fn assert_chess_and_qotd_live(
         session.handle_key_async(&key).await.unwrap();
     }
     let chess_text = session.mux.session(s_chess).unwrap().last_lines.join("\n");
-    assert!(chess_text.contains("your move: white to play"), "{chess_text}");
+    assert!(
+        chess_text.contains("your move: white to play"),
+        "{chess_text}"
+    );
     assert!(chess_text.contains("W:p1  B:AI"), "{chess_text}");
-    assert!(chess_text.contains("4     .     . [P] .     ."), "{chess_text}");
+    assert!(
+        chess_text.contains("4     .     . [P] .     ."),
+        "{chess_text}"
+    );
 
     // Drive qotd SemanticSurface ("next" / "prev" + viewport status bar).
     let qotd_init = session.mux.session(s_qotd).unwrap().last_lines.join("\n");
     assert!(qotd_init.contains("Alan Perlis"), "{qotd_init}");
     assert!(qotd_init.contains("vp="), "{qotd_init}");
-    session.mux.send_input_str(s_qotd, "next", vp).await.unwrap();
+    session
+        .mux
+        .send_input_str(s_qotd, "next", vp)
+        .await
+        .unwrap();
     assert!(
         session
             .mux
@@ -448,7 +473,11 @@ async fn assert_chess_and_qotd_live(
             .join("\n")
             .contains("Rob Pike")
     );
-    session.mux.send_input_str(s_qotd, "prev", vp).await.unwrap();
+    session
+        .mux
+        .send_input_str(s_qotd, "prev", vp)
+        .await
+        .unwrap();
     assert!(
         session
             .mux
@@ -543,7 +572,9 @@ async fn embed_isolation_purity_and_tier0_to_tier3_introspection_redaction() {
     mux.background_session(&s_bg).unwrap();
     mux.session_mut(&s_bg).unwrap().escalated = true;
 
-    let refusal = mux.check_pane_ipc(&s_pure, &s_impure, "state.write").unwrap_err();
+    let refusal = mux
+        .check_pane_ipc(&s_pure, &s_impure, "state.write")
+        .unwrap_err();
     assert_eq!(refusal.code, ISOLATION_BOUNDARY_VIOLATION);
 
     let parent_pure = CapabilityProfile::empty_pure();
@@ -649,7 +680,10 @@ async fn text_mode_emits_zero_esc_or_c1_and_handles_all_line_commands() {
         "status=BG",
         "restarts=0",
     ] {
-        assert!(txt.contains(needle), "missing `{needle}` in text mode:\n{txt}");
+        assert!(
+            txt.contains(needle),
+            "missing `{needle}` in text mode:\n{txt}"
+        );
     }
 
     session
@@ -769,7 +803,12 @@ async fn edge_case_slug_sanitization_and_max_depth_split_refusal() {
         slug_catalog.register_bytes(id, id, TIC_TAC_TOE_WASM, true);
     }
     let mut slug_mux = WorldPaneMux::new(slug_catalog);
-    for id in ["tic-tac-toe", "sticky-didit", "../My Upper! App", long_id.as_str()] {
+    for id in [
+        "tic-tac-toe",
+        "sticky-didit",
+        "../My Upper! App",
+        long_id.as_str(),
+    ] {
         let sid = slug_mux.launch_app(id, None, (80, 24)).await.unwrap();
         assert!(validate_world_name(&slug_mux.session(&sid).unwrap().world_name).is_ok());
     }
@@ -1001,7 +1040,10 @@ async fn launch_app_trapping_plaza_layout_rolls_back_atomically_with_zero_world_
     let mut mux = WorldPaneMux::new(catalog);
     let vp = (120, 36);
 
-    let s_ttt = mux.launch_app("tic-tac-toe", Some("main"), vp).await.unwrap();
+    let s_ttt = mux
+        .launch_app("tic-tac-toe", Some("main"), vp)
+        .await
+        .unwrap();
     mux.send_input_str(&s_ttt, "0", vp).await.unwrap();
     assert!(mux.enter_pane_input());
 
@@ -1010,7 +1052,11 @@ async fn launch_app_trapping_plaza_layout_rolls_back_atomically_with_zero_world_
     let input_before = mux.input_target().clone();
 
     // 1. Overwriting occupied slot must fail cleanly without leaking world or demoting occupant.
-    assert!(mux.launch_app("trap-layout", Some("main"), vp).await.is_err());
+    assert!(
+        mux.launch_app("trap-layout", Some("main"), vp)
+            .await
+            .is_err()
+    );
     assert_eq!(mux.open_world_count(), 1);
     assert_eq!(mux.session_count(), 1);
     assert_eq!(mux.workspace_tree(), &tree_before);
@@ -1025,7 +1071,11 @@ async fn launch_app_trapping_plaza_layout_rolls_back_atomically_with_zero_world_
     assert!(mux.launch_app("trap-layout", None, vp).await.is_err());
     assert_eq!(mux.open_world_count(), 1);
     assert_eq!(mux.workspace_tree(), &tree_before);
-    assert!(mux.split_slot(SplitDir::Horizontal, Some("trap-layout"), vp).await.is_err());
+    assert!(
+        mux.split_slot(SplitDir::Horizontal, Some("trap-layout"), vp)
+            .await
+            .is_err()
+    );
     assert_eq!(mux.open_world_count(), 1);
     assert_eq!(mux.workspace_tree(), &tree_before);
     assert_eq!(mux.focused_slot_id(), focus_before.as_deref());
@@ -1097,13 +1147,23 @@ fn confinement_rejects_toctou_app_dir_swap_missing_app_dir_dir_wasm_and_purity_s
         requested_caps: Vec::new(),
         supported_platforms: vec!["roc-world".to_owned()],
     });
-    assert!(manual.load_wasm("unpinned").unwrap_err().to_string().contains("confinement"));
+    assert!(
+        manual
+            .load_wasm("unpinned")
+            .unwrap_err()
+            .to_string()
+            .contains("confinement")
+    );
 
     #[cfg(unix)]
     {
         let evil_target = outside_dir.join("evil-app");
         fs::create_dir_all(evil_target.join("program")).unwrap();
-        fs::write(evil_target.join("program/toctou-app.wasm"), b"STOLEN_OUTSIDE_WASM").unwrap();
+        fs::write(
+            evil_target.join("program/toctou-app.wasm"),
+            b"STOLEN_OUTSIDE_WASM",
+        )
+        .unwrap();
         fs::rename(&toctou_app, apps_dir.join("toctou-app.bak")).unwrap();
         std::os::unix::fs::symlink(&evil_target, &toctou_app).unwrap();
         assert!(catalog.load_wasm("toctou-app").is_err());
@@ -1118,7 +1178,12 @@ fn confinement_rejects_toctou_app_dir_swap_missing_app_dir_dir_wasm_and_purity_s
         .unwrap();
         let rel_cat = AppCatalog::discover(&apps_dir);
         assert!(rel_cat.get("rel-escape").unwrap().wasm_path.is_none());
-        assert!(rel_cat.errors().iter().any(|e| e.contains("rel-escape") && e.contains("escapes")));
+        assert!(
+            rel_cat
+                .errors()
+                .iter()
+                .any(|e| e.contains("rel-escape") && e.contains("escapes"))
+        );
     }
 }
 
@@ -1132,9 +1197,21 @@ async fn tabbed_preset_switches_active_tab_and_preserves_real_viewport() {
     let vp = (120, 36);
     session.mux.switch_preset("tabbed", vp).await.unwrap();
 
-    let s_ttt = session.mux.launch_app("tic-tac-toe", None, vp).await.unwrap();
-    let s_cnt = session.mux.launch_app("text-counter", None, vp).await.unwrap();
-    let s_scr = session.mux.launch_app("roc-screen", None, vp).await.unwrap();
+    let s_ttt = session
+        .mux
+        .launch_app("tic-tac-toe", None, vp)
+        .await
+        .unwrap();
+    let s_cnt = session
+        .mux
+        .launch_app("text-counter", None, vp)
+        .await
+        .unwrap();
+    let s_scr = session
+        .mux
+        .launch_app("roc-screen", None, vp)
+        .await
+        .unwrap();
     session.mux.send_input_str(&s_ttt, "0", vp).await.unwrap();
     session.mux.send_input_str(&s_cnt, "inc", vp).await.unwrap();
     session.sync_state();
@@ -1149,16 +1226,25 @@ async fn tabbed_preset_switches_active_tab_and_preserves_real_viewport() {
 
     session.mux.send_input_str(&s_cnt, "inc", vp).await.unwrap();
     let cnt_vp = session.mux.session(&s_cnt).unwrap().last_viewport;
-    assert!(cnt_vp.0 > 1 && cnt_vp.1 > 1, "tab_2 viewport collapsed: {cnt_vp:?}");
+    assert!(
+        cnt_vp.0 > 1 && cnt_vp.1 > 1,
+        "tab_2 viewport collapsed: {cnt_vp:?}"
+    );
 
     let frame_tab2 = draw_to_string(&session, 140, 40);
-    assert!(frame_tab2.contains("count=2"), "tab_2 content missing:\n{frame_tab2}");
+    assert!(
+        frame_tab2.contains("count=2"),
+        "tab_2 content missing:\n{frame_tab2}"
+    );
 
     // Cycle focus via ']' to tab_3 (`roc-screen`) and verify it activates & renders.
     session.handle_key_async(&Key::Char(']')).await.unwrap();
     assert_eq!(session.mux.focused_slot_id(), Some("tab_3"));
     let scr_vp = session.mux.session(&s_scr).unwrap().last_viewport;
-    assert!(scr_vp.0 > 1 && scr_vp.1 > 1, "tab_3 viewport collapsed: {scr_vp:?}");
+    assert!(
+        scr_vp.0 > 1 && scr_vp.1 > 1,
+        "tab_3 viewport collapsed: {scr_vp:?}"
+    );
 
     // Line command `focus tab_1` switches back to tab_1 cleanly.
     session.handle_line_async("focus tab_1").await.unwrap();
@@ -1218,30 +1304,60 @@ async fn sm_non_explore_preset_switch_preserves_mounted_panes_over_backgrounded(
     );
     let vp = (120, 36);
     session.mux.switch_preset("split_h", vp).await.unwrap();
-    let s1 = session.mux.launch_app("tic-tac-toe", None, vp).await.unwrap();
-    let s2 = session.mux.launch_app("roc-screen", None, vp).await.unwrap();
+    let s1 = session
+        .mux
+        .launch_app("tic-tac-toe", None, vp)
+        .await
+        .unwrap();
+    let s2 = session
+        .mux
+        .launch_app("roc-screen", None, vp)
+        .await
+        .unwrap();
     session.mux.background_session(&s1).unwrap();
-    let s3 = session.mux.launch_app("text-counter", None, vp).await.unwrap();
+    let s3 = session
+        .mux
+        .launch_app("text-counter", None, vp)
+        .await
+        .unwrap();
     session.sync_state();
 
     // Switch to SM Page 2 (Stream), then change preset to split_v while ExploreGraph is hidden.
-    session.handle_key_async(&Key::Resize(48, 20)).await.unwrap();
+    session
+        .handle_key_async(&Key::Resize(48, 20))
+        .await
+        .unwrap();
     session.handle_key_async(&Key::Char('2')).await.unwrap();
     session.handle_line_async("preset split_v").await.unwrap();
 
     // Return to XL Page 1 (ExploreGraph): mounted s2 & s3 stay mounted; s1 stays backgrounded.
-    session.handle_key_async(&Key::Resize(140, 40)).await.unwrap();
+    session
+        .handle_key_async(&Key::Resize(140, 40))
+        .await
+        .unwrap();
     session.handle_key_async(&Key::Char('1')).await.unwrap();
-    assert_eq!(session.mux.session(&s1).unwrap().status, SessionStatus::Background);
+    assert_eq!(
+        session.mux.session(&s1).unwrap().status,
+        SessionStatus::Background
+    );
     assert!(session.mux.session(&s1).unwrap().slot_id.is_none());
-    assert_eq!(session.mux.session(&s2).unwrap().status, SessionStatus::Foreground);
+    assert_eq!(
+        session.mux.session(&s2).unwrap().status,
+        SessionStatus::Foreground
+    );
     assert!(session.mux.session(&s2).unwrap().slot_id.is_some());
-    assert_eq!(session.mux.session(&s3).unwrap().status, SessionStatus::Foreground);
+    assert_eq!(
+        session.mux.session(&s3).unwrap().status,
+        SessionStatus::Foreground
+    );
     assert!(session.mux.session(&s3).unwrap().slot_id.is_some());
     assert_eq!(session.mux.restarts(), 0);
 
     // LG drawer toggle ('d') cleanly updates drawer_open and keeps panes alive.
-    session.handle_key_async(&Key::Resize(100, 30)).await.unwrap();
+    session
+        .handle_key_async(&Key::Resize(100, 30))
+        .await
+        .unwrap();
     assert!(!session.state.drawer_open);
     session.handle_key_async(&Key::Char('d')).await.unwrap();
     assert!(session.state.drawer_open);
@@ -1251,8 +1367,18 @@ async fn sm_non_explore_preset_switch_preserves_mounted_panes_over_backgrounded(
 
 #[tokio::test]
 async fn render_screen_surface_guards_malformed_surfaces_and_sidebar_scrolls_to_selection() {
-    let degenerate_zero = ScreenSurface { version: 1, width: 0, height: 0, cells: Vec::new() };
-    let degenerate_empty = ScreenSurface { version: 1, width: 4, height: 2, cells: Vec::new() };
+    let degenerate_zero = ScreenSurface {
+        version: 1,
+        width: 0,
+        height: 0,
+        cells: Vec::new(),
+    };
+    let degenerate_empty = ScreenSurface {
+        version: 1,
+        width: 4,
+        height: 2,
+        cells: Vec::new(),
+    };
     let degenerate_short = ScreenSurface {
         version: 1,
         width: 4,
@@ -1277,12 +1403,21 @@ async fn render_screen_surface_guards_malformed_surfaces_and_sidebar_scrolls_to_
     // Explorer sidebar scrolls vertically so selected entry past visible rows stays rendered.
     let mut catalog = AppCatalog::empty();
     for idx in 0..30 {
-        catalog.register_bytes(format!("app-{idx:02}"), format!("App {idx}"), TEXT_COUNTER_WASM, true);
+        catalog.register_bytes(
+            format!("app-{idx:02}"),
+            format!("App {idx}"),
+            TEXT_COUNTER_WASM,
+            true,
+        );
     }
-    let mut session = DefaultViewMuxSession::new(DefaultViewState::new(), WorldPaneMux::new(catalog));
+    let mut session =
+        DefaultViewMuxSession::new(DefaultViewState::new(), WorldPaneMux::new(catalog));
     assert!(session.mux.select_catalog_app("app-25"));
     let frame = draw_to_string(&session, 130, 16);
-    assert!(frame.contains("> [P] app-25"), "scrolled selection missing:\n{frame}");
+    assert!(
+        frame.contains("> [P] app-25"),
+        "scrolled selection missing:\n{frame}"
+    );
     session.mux.shutdown_all().await;
 }
 
@@ -1358,17 +1493,28 @@ async fn sibling_narrow_trap_isolates_fault_and_preserves_launch_atomicity() {
     let mut catalog = built_in_catalog();
     catalog.register_bytes("trap-narrow", "Trap Narrow", TRAP_NARROW_WASM, true);
     catalog.register_bytes("trap-layout", "Trap Layout", TRAP_LAYOUT_WASM, true);
-    let mut session = DefaultViewMuxSession::new(DefaultViewState::new(), WorldPaneMux::new(catalog));
+    let mut session =
+        DefaultViewMuxSession::new(DefaultViewState::new(), WorldPaneMux::new(catalog));
     session.mux.set_explorer_open(false);
 
     // Launch narrow-sensitive sibling at wide viewport (>= 50 cols -> succeeds cleanly).
-    let s_narrow = session.mux.launch_app("trap-narrow", Some("main"), (120, 36)).await.unwrap();
+    let s_narrow = session
+        .mux
+        .launch_app("trap-narrow", Some("main"), (120, 36))
+        .await
+        .unwrap();
     assert!(session.mux.session(&s_narrow).unwrap().last_error.is_none());
-    session.handle_key_async(&Key::Resize(80, 24)).await.unwrap();
+    session
+        .handle_key_async(&Key::Resize(80, 24))
+        .await
+        .unwrap();
 
     // Auto-split launch `tic-tac-toe` at (80, 24): narrows `trap-narrow` below 50 cols,
     // triggering a sibling refresh trap that must be isolated onto `s_narrow.last_error`.
-    let action = session.handle_line_async("launch tic-tac-toe").await.unwrap();
+    let action = session
+        .handle_line_async("launch tic-tac-toe")
+        .await
+        .unwrap();
     assert_eq!(action, DefaultViewAction::Redraw);
     assert_eq!(session.mux.session_count(), 2);
     assert_eq!(session.mux.open_world_count(), 2);
@@ -1388,20 +1534,36 @@ async fn sibling_narrow_trap_isolates_fault_and_preserves_launch_atomicity() {
     let ttt_ticks_before = session.mux.session(&s_ttt).unwrap().tick_count;
 
     // Resize to (70, 20): misbehaving sibling must NOT starve healthy `tic-tac-toe`.
-    session.handle_key_async(&Key::Resize(70, 20)).await.unwrap();
+    session
+        .handle_key_async(&Key::Resize(70, 20))
+        .await
+        .unwrap();
     assert!(session.mux.session(&s_ttt).unwrap().tick_count > ttt_ticks_before);
-    session.mux.send_input_str(&s_ttt, "0", (70, 20)).await.unwrap();
+    session
+        .mux
+        .send_input_str(&s_ttt, "0", (70, 20))
+        .await
+        .unwrap();
     assert_eq!(
         session.mux.session(&s_ttt).unwrap().last_lines.join("\n"),
         "X--------  plays=1 next=O"
     );
 
     // Widening back to single full pane clears the recovered sibling's stale `last_error`.
-    session.mux.switch_preset("single", (120, 36)).await.unwrap();
+    session
+        .mux
+        .switch_preset("single", (120, 36))
+        .await
+        .unwrap();
     assert!(session.mux.session(&s_narrow).unwrap().last_error.is_none());
 
     // Broken launching app (`trap-layout`) still fails closed and rolls back atomically.
-    assert!(session.handle_line_async("launch trap-layout").await.is_err());
+    assert!(
+        session
+            .handle_line_async("launch trap-layout")
+            .await
+            .is_err()
+    );
     assert_eq!(session.mux.open_world_count(), 2);
     assert_eq!(session.mux.session_count(), 2);
     assert_eq!(session.state.sessions.len(), 2);
@@ -1425,35 +1587,68 @@ async fn inactive_tab_viewport_catalog_refresh_and_sidebar_purity_badge() {
         requested_caps: vec!["players".to_owned()],
         supported_platforms: vec!["roc-world".to_owned()],
     });
-    let mut session = DefaultViewMuxSession::new(DefaultViewState::new(), WorldPaneMux::new(catalog));
+    let mut session =
+        DefaultViewMuxSession::new(DefaultViewState::new(), WorldPaneMux::new(catalog));
 
     // 1. Contradictory in-memory entry displays `[I]` consistently with launch_app.
     let sidebar_frame = draw_to_string(&session, 130, 30);
-    assert!(sidebar_frame.contains("[I] spoof-mem"), "sidebar badge mismatch:\n{sidebar_frame}");
+    assert!(
+        sidebar_frame.contains("[I] spoof-mem"),
+        "sidebar badge mismatch:\n{sidebar_frame}"
+    );
     assert!(!sidebar_frame.contains("[P] spoof-mem"));
     assert!(sidebar_frame.contains("[P] tic-tac-toe"));
 
     // 2. `"catalog"` line command refreshes visible panes to the narrower sidebar-open viewport.
     session.mux.set_explorer_open(false);
-    session.handle_key_async(&Key::Resize(100, 30)).await.unwrap();
+    session
+        .handle_key_async(&Key::Resize(100, 30))
+        .await
+        .unwrap();
     let vp_initial = session.workspace_viewport();
-    let s_cnt = session.mux.launch_app("text-counter", Some("main"), vp_initial).await.unwrap();
+    let s_cnt = session
+        .mux
+        .launch_app("text-counter", Some("main"), vp_initial)
+        .await
+        .unwrap();
     session.sync_state();
     let vp_before = session.mux.session(&s_cnt).unwrap().last_viewport;
     let ticks_before = session.mux.session(&s_cnt).unwrap().tick_count;
     session.handle_line_async("catalog").await.unwrap();
     assert!(session.mux.is_explorer_open());
     let cnt_after = session.mux.session(&s_cnt).unwrap();
-    assert!(cnt_after.tick_count > ticks_before, "catalog command did not refresh visible pane");
-    assert!(cnt_after.last_viewport.0 < vp_before.0, "viewport did not narrow for sidebar");
+    assert!(
+        cnt_after.tick_count > ticks_before,
+        "catalog command did not refresh visible pane"
+    );
+    assert!(
+        cnt_after.last_viewport.0 < vp_before.0,
+        "viewport did not narrow for sidebar"
+    );
 
     // 3. Direct `send_input_str` on an inactive tab preserves real viewport (never collapses to 1x1).
-    session.mux.switch_preset("tabbed", (100, 30)).await.unwrap();
-    let s_tab2 = session.mux.launch_app("roc-screen", Some("tab_2"), (100, 30)).await.unwrap();
+    session
+        .mux
+        .switch_preset("tabbed", (100, 30))
+        .await
+        .unwrap();
+    let s_tab2 = session
+        .mux
+        .launch_app("roc-screen", Some("tab_2"), (100, 30))
+        .await
+        .unwrap();
     session.mux.focus_slot("tab_1").unwrap();
-    session.mux.send_input_str(&s_tab2, "x", (100, 30)).await.unwrap();
+    session
+        .mux
+        .send_input_str(&s_tab2, "x", (100, 30))
+        .await
+        .unwrap();
     let tab2_vp = session.mux.session(&s_tab2).unwrap().last_viewport;
-    assert_eq!(tab2_vp, (100, 30), "inactive tab send collapsed viewport: {tab2_vp:?}");
+    assert_eq!(
+        tab2_vp,
+        (100, 30),
+        "inactive tab send collapsed viewport: {tab2_vp:?}"
+    );
 
     session.mux.shutdown_all().await;
     assert_eq!(session.mux.open_world_count(), 0);

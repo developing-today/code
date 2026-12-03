@@ -30,7 +30,7 @@ REL_LAYOUT="$(realpath --relative-to="$SCRATCH" "$ID_DIR/packages/id-layout/pack
 REL_QR="$(realpath --relative-to="$SCRATCH" "$ID_DIR/packages/id-qr/package.roc")"
 REL_PDF="$(realpath --relative-to="$SCRATCH" "$ID_DIR/packages/id-pdf/package.roc")"
 
-cat > "$SCRATCH/main.roc" <<ROC
+cat >"$SCRATCH/main.roc" <<ROC
 app [program] {
     pf: platform "$REL_PF",
     world: "$REL_WORLD",
@@ -117,8 +117,8 @@ file "$SCRATCH/stdio-smoke"
 bash "$STDIO_DIR/demo/build.sh"
 
 echo "[3/5] Driving native stdio binary (ID_DISPLAY=text, C1 CSI/OSC stripping, 2/3/4-byte UTF-8 preservation)..."
-printf '/echo \033[31mred\033[0m mode=safe\r\n/layout id_default_home\n/qr HELLO\n/pdf Report\n/raw_esc\n/c1_csi\n/c1_osc' \
-    | ID_DISPLAY=text "$SCRATCH/stdio-smoke" > "$SCRATCH/stdout.bin"
+printf '/echo \033[31mred\033[0m mode=safe\r\n/layout id_default_home\n/qr HELLO\n/pdf Report\n/raw_esc\n/c1_csi\n/c1_osc' |
+  ID_DISPLAY=text "$SCRATCH/stdio-smoke" >"$SCRATCH/stdout.bin"
 
 "$PYTHON" - "$SCRATCH/stdout.bin" <<'PY'
 import sys
@@ -155,7 +155,7 @@ DEMO_BIN="$STDIO_DIR/demo/roc-stdio-demo"
 
 # 4a. Invalid ID_DISPLAY must fail closed with non-zero exit, canonical stderr, zero stdout, and no input echo
 set +e
-printf 'quit\n' | ID_DISPLAY=bogus_mode_xyz "$DEMO_BIN" > "$SCRATCH/bad.out" 2> "$SCRATCH/bad.err"
+printf 'quit\n' | ID_DISPLAY=bogus_mode_xyz "$DEMO_BIN" >"$SCRATCH/bad.out" 2>"$SCRATCH/bad.err"
 BAD_RC=$?
 set -e
 
@@ -173,8 +173,8 @@ print(f"PASS: invalid ID_DISPLAY rejected with exit={rc} and canonical stderr!")
 PY
 
 # 4b. demo/roc-stdio-demo under ID_DISPLAY=text (2/3/4-byte UTF-8 + padded quit -> BYE + exit 0)
-printf 'hello world ♛┛🚀\nFLÛTE děkuji cześć Λfoo Лондон\nÛ31mred\n  quit  \n' \
-    | ID_DISPLAY=text "$DEMO_BIN" > "$SCRATCH/demo.out"
+printf 'hello world ♛┛🚀\nFLÛTE děkuji cześć Λfoo Лондон\nÛ31mred\n  quit  \n' |
+  ID_DISPLAY=text "$DEMO_BIN" >"$SCRATCH/demo.out"
 "$PYTHON" - "$SCRATCH/demo.out" <<'PY'
 import sys
 
@@ -196,7 +196,7 @@ print("PASS: roc-stdio-demo passed READY mode=text / ACK 2/3/4-byte UTF-8 / padd
 PY
 
 echo "[5/5] Verifying raw-echo RFC 3629 UTF-8 soundness and C1 CSI smuggling defense..."
-cat > "$SCRATCH/raw_echo.roc" <<ROC
+cat >"$SCRATCH/raw_echo.roc" <<ROC
 app [program] {
     pf: platform "$REL_PF",
 }
@@ -296,5 +296,3 @@ for name, payload, expected_line in cases:
 
 print("PASS: raw-echo RFC 3629 UTF-8 + C1 CSI smuggling regression suite passed (8/8)!")
 PY
-
-

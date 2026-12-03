@@ -3,7 +3,8 @@
 Multi-platform Gemini client state machine with Gemtext parser, TLS SHA-256 TOFU pinning, and full Gemini status handling.
 
 ## Capabilities & Invariants
-- **Full Gemtext Parser**: Parses `#`, `##`, `###` headings, `=> url [label]` links, `* ` list items, `> ` quotes, ```` ``` ```` preformatted toggle blocks, and plain text paragraphs with zero ANSI ESC bytes.
+
+- **Full Gemtext Parser**: Parses `#`, `##`, `###` headings, `=> url [label]` links, `* ` list items, `> ` quotes, ` ``` ` preformatted toggle blocks, and plain text paragraphs with zero ANSI ESC bytes.
 - **TLS TOFU SHA-256 Trust Pinning**: Records `first_use` on first visit, `matched` on revisit with matching fingerprint, and halts loudly with `tofu_mismatch` (`halted: true`) on certificate rotation/mismatch without overwriting the pin.
 - **Complete Gemini Status Handling**:
   - `10` (input) & `11` (sensitive input — masks input with `*`, never stores or echoes cleartext).
@@ -12,6 +13,7 @@ Multi-platform Gemini client state machine with Gemtext parser, TLS SHA-256 TOFU
   - `40`..`49` (temporary failure, empty body), `50`..`59` (permanent failure e.g. `51`, empty body), `60`..`69` (client cert required, empty body).
 
 ## Commands
+
 - `open <url> [fp]` — Open Gemini capsule URL with TOFU fingerprint check.
 - `pin <host:port> <fp>` — Pin SHA-256 certificate fingerprint.
 - `verify_tofu <host:port> <fp>` — Verify fingerprint against TOFU store (`first_use` / `matched` / `tofu_mismatch`).
@@ -24,6 +26,7 @@ Multi-platform Gemini client state machine with Gemtext parser, TLS SHA-256 TOFU
 - `quit` — End session.
 
 ## Build & Test
+
 ```bash
 roc test pkgs/id/apps/gemini-viewer/core/main.roc
 bash pkgs/id/apps/gemini-viewer/program/build.sh

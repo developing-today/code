@@ -10358,8 +10358,7 @@ mod tests {
         let writers = assert_exactly_one_writer_per_epoch(&journal);
         assert_eq!(writers[&0], DO_WRITE_LEASE_HOLDER);
         assert_eq!(writers[&1], "native-1");
-        let restored =
-            WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
+        let restored = WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
         let lease = restored.core.write_lease();
         assert_eq!(lease.holder.as_deref(), Some("native-1"));
         assert_eq!(lease.epoch, 1);

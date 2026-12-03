@@ -96,7 +96,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use id_core::admission_gate::{AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection};
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
 use id_core::signed_envelope::{Envelope, EnvelopeError};
 use id_store::admission::{
     AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,

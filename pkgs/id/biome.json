@@ -9,7 +9,8 @@
       "!**/node_modules",
       "!**/test-results",
       "!**/playwright-report",
-      "!**/.iroh-meta"
+      "!**/.iroh-meta",
+      "!vendor"
     ]
   },
   "formatter": {

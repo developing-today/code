@@ -28,8 +28,8 @@ use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, FileOutboxJournal, HookId, MemoryOperationLedger, OperationId,
-    OutboxEvent, OutboxHook, OutboxJournal, PipelineOutcome, Reauthorizer,
+    AdmissionPipeline, FileOutboxJournal, HookId, MemoryOperationLedger, OperationId, OutboxEvent,
+    OutboxHook, OutboxJournal, PipelineOutcome, Reauthorizer,
 };
 use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -135,10 +135,7 @@ impl OutboxHook for FlakyHook {
         if *self.failing.lock().unwrap() {
             return Err("receiver unavailable".to_string());
         }
-        self.delivered
-            .lock()
-            .unwrap()
-            .push(event.event_id.clone());
+        self.delivered.lock().unwrap().push(event.event_id.clone());
         Ok(())
     }
 }

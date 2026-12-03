@@ -5,11 +5,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{PoisonError, RwLock};
 
-use axum::{Json, Router};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
+use axum::{Json, Router};
 use id_caps::cap_class::{CLASS_UNKNOWN, resolve_cap_class};
 use id_caps::cap_diff::{self, compare};
 use id_caps::cap_notice::{honesty_line_for_policy, notice_for_diff};
@@ -297,8 +297,8 @@ pub(crate) fn resolve_layout_node(
 ) -> Result<(LayoutNode, String), String> {
     if let Some(raw) = raw_tree {
         let normalized = normalize_layout_tree(raw, 0).map_err(str::to_owned)?;
-        let encoded = serde_json::to_string(&normalized)
-            .map_err(|_err| "invalid_layout_json".to_owned())?;
+        let encoded =
+            serde_json::to_string(&normalized).map_err(|_err| "invalid_layout_json".to_owned())?;
         let node = layout::decode(&encoded).map_err(|err| err.to_string())?;
         Ok((node, "custom".to_owned()))
     } else {

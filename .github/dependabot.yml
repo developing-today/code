@@ -186,6 +186,13 @@ updates:
       - dependency-name: "jni"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
+      # n0-mainline must match the version iroh-mainline-address-lookup is
+      # built on: tests/dht_testnet.rs hands its DhtBuilder to that crate,
+      # so a lone bump to a newer n0-mainline splits it in the lock and the
+      # test fails with E0308 (#15143, #13843). Move both together by hand.
+      - dependency-name: "n0-mainline"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
