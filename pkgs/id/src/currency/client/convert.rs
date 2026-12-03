@@ -33,7 +33,7 @@ use crate::currency::offer::{
     sign_offer,
 };
 use crate::currency::swap::{
-    SWAP_AGREEMENT_KIND, SWAP_CANCEL_KIND, SwapAgreement, SwapCancel, SwapState, check_execution,
+    SWAP_AGREEMENT_KIND, SWAP_CANCEL_KIND, SwapAgreement, SwapCancel, SwapState,
     check_offer_frontier, reserved_against_offer, sign_swap_agreement, sign_swap_cancel,
     swap_state,
 };

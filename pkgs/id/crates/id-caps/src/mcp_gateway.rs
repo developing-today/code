@@ -23,6 +23,14 @@
 //! [`UPSTREAM_TICK_GAP`] apart, so a noisy endpoint cannot keep the
 //! gateway re-reading tool lists.
 //!
+//! A host that holds a graph can also serve [`NAV_TOOL`], the agent
+//! surface of the native navigation API (#7612, record on #5831). It is a
+//! thin binding: the call's arguments are the one wire request, the one
+//! executor in `id_core::graph::navigation_wire` answers it, and the
+//! answer's JSON comes back as the tool result. The CLI and script/API
+//! surfaces run the same executor, so the three agree by construction
+//! (record Decision 3); only the envelope differs.
+//!
 //! This surface is separate from the agent-in-worlds bridge in
 //! [`crate::mcp_bridge`], which keeps its pinned v1 tool list.
 
@@ -31,6 +39,8 @@ use std::io::{self, BufRead, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use id_core::graph::navigation::{Bounds, NavGraph};
+use id_core::graph::navigation_wire;
 use serde_json::{Value, json};
 
 use crate::mcp_attach::{AttachOrigin, McpAttachRegistry, McpPublicationResolver, McpTickSnapshot};
@@ -44,6 +54,9 @@ pub const ATTACH_TOOL: &str = "id_mcp_attach";
 pub const DETACH_TOOL: &str = "id_mcp_detach";
 /// Admin tool: list attached entries with origin and removability.
 pub const STATUS_TOOL: &str = "id_mcp_status";
+/// Read-only tool: one call of the native navigation API (#7612), served
+/// when the host supplies a [`McpNavSource`].
+pub const NAV_TOOL: &str = "id_nav";
 
 const ALIAS_MAX: usize = 24;
 
@@ -115,6 +128,18 @@ pub trait McpEndpointClient {
     ) -> Result<Value, McpUpstreamError>;
 }
 
+/// The graph [`NAV_TOOL`] walks. The host decides where it comes from.
+pub trait McpNavSource {
+    /// The graph as this caller may see it, read fresh for each call so
+    /// one call reads one snapshot (record Decision 4). It must hold only
+    /// what the caller may see: the tool admits every node it is given.
+    ///
+    /// # Errors
+    ///
+    /// A message when the graph cannot be read or projected.
+    fn graph(&self) -> Result<NavGraph, String>;
+}
+
 /// Where a merged tool name routes, fixed at the tick it was taken in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct McpRoute {
@@ -163,6 +188,7 @@ pub struct McpGateway {
     resolver: Box<dyn McpPublicationResolver>,
     client: Box<dyn McpEndpointClient>,
     admin_tools: bool,
+    nav: Option<Box<dyn McpNavSource>>,
     snapshot: McpTickSnapshot,
     /// Each attached target's last successful tool list.
     inventories: BTreeMap<String, Vec<Value>>,
@@ -181,6 +207,7 @@ impl std::fmt::Debug for McpGateway {
             .field("attached", &self.snapshot.entries.len())
             .field("tools", &self.list.len())
             .field("admin_tools", &self.admin_tools)
+            .field("nav", &self.nav.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -199,6 +226,7 @@ impl McpGateway {
             resolver,
             client,
             admin_tools,
+            nav: None,
             snapshot: McpTickSnapshot {
                 tick: 0,
                 entries: BTreeMap::new(),
@@ -214,6 +242,16 @@ impl McpGateway {
         gateway.tick();
         gateway.changed_unsent = false;
         gateway
+    }
+
+    /// Serve [`NAV_TOOL`] over `source`. An attached endpoint tool that
+    /// would take the same merged name is skipped from the next tick on.
+    #[must_use]
+    pub fn with_navigation(mut self, source: Box<dyn McpNavSource>) -> Self {
+        self.nav = Some(source);
+        self.tick();
+        self.changed_unsent = false;
+        self
     }
 
     /// The registry, for hosts that attach at start (config, flags, fleet
@@ -260,7 +298,7 @@ impl McpGateway {
                     continue;
                 };
                 let name = format!("{alias}_{original}");
-                if routes.contains_key(&name) || self.is_admin_name(&name) {
+                if routes.contains_key(&name) || self.is_reserved_name(&name) {
                     lines.push(format!(
                         "{target}: skipped {original} (name {name} is taken)"
                     ));
@@ -299,8 +337,9 @@ impl McpGateway {
         changed
     }
 
-    fn is_admin_name(&self, name: &str) -> bool {
-        self.admin_tools && [ATTACH_TOOL, DETACH_TOOL, STATUS_TOOL].contains(&name)
+    fn is_reserved_name(&self, name: &str) -> bool {
+        (self.admin_tools && [ATTACH_TOOL, DETACH_TOOL, STATUS_TOOL].contains(&name))
+            || (self.nav.is_some() && name == NAV_TOOL)
     }
 
     /// Where `name` routes in the current snapshot. A host running calls
@@ -552,6 +591,9 @@ impl McpGateway {
                 "inputSchema": { "type": "object", "additionalProperties": false },
             }));
         }
+        if self.nav.is_some() {
+            tools.push(nav_tool());
+        }
         tools.extend(self.list.iter().cloned());
         json!({ "tools": tools })
     }
@@ -572,6 +614,11 @@ impl McpGateway {
                 STATUS_TOOL => return Ok(text_result(&self.status_text(), false)),
                 _ => {}
             }
+        }
+        if name == NAV_TOOL
+            && let Some(source) = &self.nav
+        {
+            return Ok(nav_call(source.as_ref(), &arguments));
         }
         let route = self
             .route(name)
@@ -670,6 +717,65 @@ fn same_routes(a: &BTreeMap<String, McpRoute>, b: &BTreeMap<String, McpRoute>) -
 enum CallError {
     Invalid(String),
     Upstream(Value),
+}
+
+/// The [`NAV_TOOL`] listing. Its input schema is the wire request.
+fn nav_tool() -> Value {
+    json!({
+        "name": NAV_TOOL,
+        "description": "Walk this node's graph with the native navigation API: neighbors, \
+            backlinks, threads-for-object, history-for-object or a bounded path. Answers \
+            come in (created_at, id) order, a page at a time; pass `next` back as `cursor` \
+            with the same request for the next page. A bound that cut the answer is named \
+            in `truncated`. Read only.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "op": {
+                    "type": "string",
+                    "enum": ["neighbors", "backlinks", "threads-for-object",
+                        "history-for-object", "path"],
+                },
+                "target": { "type": "string", "description": "The node to start from." },
+                "edge_kinds": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Edge kinds to follow, by record name; absent means all.",
+                },
+                "direction": { "type": "string", "enum": ["out", "in", "both"] },
+                "cursor": { "type": "string" },
+                "page_size": { "type": "integer", "minimum": 1 },
+                "to": { "type": "string", "description": "For path: the node to reach." },
+                "max_depth": { "type": "integer", "minimum": 1 },
+            },
+            "required": ["op", "target"],
+            "additionalProperties": false,
+        },
+        "annotations": { "readOnlyHint": true },
+    })
+}
+
+/// One [`NAV_TOOL`] call: the arguments are the wire request, and the
+/// answer's JSON is both the text and the structured content. A refusal
+/// is an answer (`isError`), as on every other surface.
+fn nav_call(source: &dyn McpNavSource, arguments: &Value) -> Value {
+    let graph = match source.graph() {
+        Ok(graph) => graph,
+        Err(e) => return text_result(&format!("{NAV_TOOL}: {e}"), true),
+    };
+    let text = navigation_wire::execute_json(
+        &graph,
+        &arguments.to_string(),
+        &|_| true,
+        &Bounds::default(),
+    );
+    let answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let is_error = answer.get("result").and_then(Value::as_str) == Some("error");
+    json!({
+        "content": [{ "type": "text", "text": text }],
+        "structuredContent": answer,
+        "isError": is_error,
+    })
 }
 
 fn text_result(text: &str, is_error: bool) -> Value {
@@ -1106,5 +1212,201 @@ mod tests {
             init["result"]["capabilities"]["tools"]["listChanged"],
             json!(true)
         );
+    }
+
+    /// The #7612 parity fixture the CLI test also walks: a note shared as
+    /// a post on a board, a reply anchored to the note, an edit, a fork,
+    /// an author, and a hidden note the navigation source never hands over.
+    const NAV_FIXTURE: &str = r#"{
+        "nodes": [
+            {"id": "note", "kind": "note", "created_at": 1},
+            {"id": "board", "kind": "board", "created_at": 2},
+            {"id": "post", "kind": "post", "created_at": 3},
+            {"id": "reply", "kind": "reply", "created_at": 4},
+            {"id": "v2", "kind": "version", "created_at": 6},
+            {"id": "fork", "kind": "fork", "created_at": 7},
+            {"id": "alice", "kind": "actor", "created_at": 0}
+        ],
+        "edges": [
+            {"kind": "shared-as", "from": "note", "to": "post", "created_at": 10},
+            {"kind": "contains", "from": "board", "to": "post", "created_at": 11},
+            {"kind": "contains", "from": "post", "to": "reply", "created_at": 12},
+            {"kind": "anchored-to", "from": "reply", "to": "note", "created_at": 13},
+            {"kind": "edited-as", "from": "note", "to": "v2", "created_at": 14},
+            {"kind": "forked-from", "from": "fork", "to": "note", "created_at": 15},
+            {"kind": "authored-by", "from": "note", "to": "alice", "created_at": 16}
+        ]
+    }"#;
+
+    struct Fixture;
+
+    impl McpNavSource for Fixture {
+        fn graph(&self) -> Result<NavGraph, String> {
+            let wire: navigation_wire::WireGraph =
+                serde_json::from_str(NAV_FIXTURE).map_err(|e| e.to_string())?;
+            wire.build().map_err(|e| format!("{e:?}"))
+        }
+    }
+
+    struct Broken;
+
+    impl McpNavSource for Broken {
+        fn graph(&self) -> Result<NavGraph, String> {
+            Err("event store unreadable".to_owned())
+        }
+    }
+
+    fn nav_gateway(client: &Client, source: Box<dyn McpNavSource>) -> McpGateway {
+        gateway(client).with_navigation(source)
+    }
+
+    #[test]
+    fn nav_tool_is_listed_only_when_a_source_is_given() {
+        let client = Client::default();
+        assert!(!names(&mut gateway(&client)).contains(&NAV_TOOL.to_owned()));
+        let mut gw = nav_gateway(&client, Box::new(Fixture));
+        let reply = gw
+            .handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+            .unwrap();
+        let tool = reply["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == NAV_TOOL)
+            .cloned()
+            .unwrap();
+        assert_eq!(tool["annotations"]["readOnlyHint"], json!(true));
+        assert_eq!(tool["inputSchema"]["required"], json!(["op", "target"]));
+    }
+
+    /// Oracle: the #5831 record, Decision 3. Every operation answers
+    /// through the tool exactly as through the JSON API, byte for byte.
+    #[test]
+    fn nav_tool_answers_as_the_json_api_does() {
+        let client = Client::default();
+        let mut gw = nav_gateway(&client, Box::new(Fixture));
+        let graph = Fixture.graph().unwrap();
+        let suite = [
+            json!({"op": "neighbors", "target": "note"}),
+            json!({"op": "neighbors", "target": "note", "direction": "out",
+                "edge_kinds": ["edited-as"]}),
+            json!({"op": "backlinks", "target": "note"}),
+            json!({"op": "threads-for-object", "target": "note"}),
+            json!({"op": "history-for-object", "target": "note"}),
+            json!({"op": "path", "target": "fork", "to": "board", "max_depth": 4}),
+            json!({"op": "neighbors", "target": "note", "page_size": 1}),
+        ];
+        for request in suite {
+            let via_api = navigation_wire::execute_json(
+                &graph,
+                &request.to_string(),
+                &|_| true,
+                &Bounds::default(),
+            );
+            let reply = call(&mut gw, NAV_TOOL, request.clone());
+            assert_eq!(text(&reply), via_api, "{request}");
+            assert_eq!(
+                reply["result"]["structuredContent"],
+                serde_json::from_str::<Value>(&via_api).unwrap()
+            );
+            assert_eq!(reply["result"]["isError"], json!(false), "{request}");
+        }
+    }
+
+    #[test]
+    fn nav_tool_cursor_walk_continues_with_next() {
+        let client = Client::default();
+        let mut gw = nav_gateway(&client, Box::new(Fixture));
+        let first = call(
+            &mut gw,
+            NAV_TOOL,
+            json!({"op": "neighbors", "target": "note", "page_size": 1}),
+        );
+        let next = first["result"]["structuredContent"]["next"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let second = call(
+            &mut gw,
+            NAV_TOOL,
+            json!({"op": "neighbors", "target": "note", "page_size": 1, "cursor": next}),
+        );
+        assert_eq!(second["result"]["isError"], json!(false));
+        assert_ne!(
+            first["result"]["structuredContent"]["items"],
+            second["result"]["structuredContent"]["items"]
+        );
+        // A cursor minted for one request is refused for another.
+        let other = call(
+            &mut gw,
+            NAV_TOOL,
+            json!({"op": "backlinks", "target": "note", "page_size": 1, "cursor": next}),
+        );
+        assert_eq!(other["result"]["isError"], json!(true));
+        assert_eq!(
+            other["result"]["structuredContent"]["code"],
+            json!("invalid-cursor")
+        );
+    }
+
+    #[test]
+    fn nav_tool_refusals_are_answers_not_rpc_errors() {
+        let client = Client::default();
+        let mut gw = nav_gateway(&client, Box::new(Fixture));
+        // A node the source never handed over is not found, as an unknown one is.
+        for target in ["secret", "nowhere"] {
+            let reply = call(
+                &mut gw,
+                NAV_TOOL,
+                json!({"op": "neighbors", "target": target}),
+            );
+            assert!(reply.get("error").is_none());
+            assert_eq!(reply["result"]["isError"], json!(true));
+            assert_eq!(
+                reply["result"]["structuredContent"]["code"],
+                json!("not-found")
+            );
+        }
+        let bad = call(
+            &mut gw,
+            NAV_TOOL,
+            json!({"op": "teleport", "target": "note"}),
+        );
+        assert_eq!(
+            bad["result"]["structuredContent"]["code"],
+            json!("bad-request")
+        );
+        let mut broken = nav_gateway(&client, Box::new(Broken));
+        let reply = call(
+            &mut broken,
+            NAV_TOOL,
+            json!({"op": "neighbors", "target": "note"}),
+        );
+        assert_eq!(reply["result"]["isError"], json!(true));
+        assert!(text(&reply).contains("event store unreadable"));
+    }
+
+    #[test]
+    fn an_endpoint_tool_cannot_shadow_the_nav_tool() {
+        let client = Client::default();
+        client.serve("iroh://ns/drew/id", &["nav", "other"]);
+        let mut gw = nav_gateway(&client, Box::new(Fixture));
+        call(&mut gw, ATTACH_TOOL, json!({ "targets": ["ns/drew/id"] }));
+        gw.tick();
+        assert_eq!(names(&mut gw), [NAV_TOOL, "id_other"]);
+        assert!(
+            gw.tick_lines()
+                .iter()
+                .any(|l| l.contains("skipped nav (name id_nav is taken)")),
+            "{:?}",
+            gw.tick_lines()
+        );
+        let reply = call(
+            &mut gw,
+            NAV_TOOL,
+            json!({"op": "neighbors", "target": "note"}),
+        );
+        assert_eq!(reply["result"]["isError"], json!(false));
+        assert!(client.calls.borrow().is_empty(), "the call stayed local");
     }
 }
