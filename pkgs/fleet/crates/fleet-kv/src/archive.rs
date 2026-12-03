@@ -338,7 +338,9 @@ pub fn checkpoint_with_blobs(
         let definition = definition(store, &dirty.namespace)?;
         let threshold = definition
             .as_ref()
-            .map_or(DEFAULT_BLOB_THRESHOLD, |definition| definition.blob_threshold);
+            .map_or(DEFAULT_BLOB_THRESHOLD, |definition| {
+                definition.blob_threshold
+            });
         let state = if dirty.state == "tombstone" {
             ArchivedState::Tombstone
         } else if dirty.working.is_some() || dirty.value.len() as u64 > threshold {
@@ -373,9 +375,7 @@ pub fn checkpoint_with_blobs(
                     Value::Text(incarnation.clone()),
                     Value::Integer(dirty.outbox_id),
                     Value::Integer(now_ms),
-                    Value::Text(
-                        definition.scope_for(identity.owner_user_id, identity.context_id),
-                    ),
+                    Value::Text(definition.scope_for(identity.owner_user_id, identity.context_id)),
                     Value::Text(definition.registry_id.clone()),
                     Value::Text(reference.partition.jurisdiction.clone()),
                     Value::Text(reference.partition.tier.clone()),
