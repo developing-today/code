@@ -478,28 +478,6 @@ impl WorldCore {
     /// passes and before any connection is made, so failed fetches
     /// spend the budget too.
     pub(crate) fn note_http_fetch_attempt(&mut self) {
-        // The standing capture's declared lifetime (#18888), the
-        // enforcement leg the capture record (#18993) was journaled
-        // for: the latest capture of this exact URL, when it carries
-        // a lifetime, bounds how long the world may keep fetching
-        // under it. Past the bound the capture may no longer be
-        // used — replayed from the journal or relied on for a fresh
-        // fetch — until the source set is re-declared (which retires
-        // standing captures) and the URL is captured afresh.
-        if let Some(capture) = self
-            .http_fetch_captures
-            .iter()
-            .rev()
-            .find(|capture| capture.url == url)
-            && let Some(lifetime_ms) = capture.capture_lifetime_ms
-        {
-            let now = self.clock.now_ms();
-            ensure!(
-                now <= capture.captured_at_ms.saturating_add(lifetime_ms),
-                "http_fetch_capture_expired: the standing capture of {url} was taken at {} and its declared lifetime of {lifetime_ms} ms has elapsed at {now}",
-                capture.captured_at_ms
-            );
-        }
         let now = self.clock.now_ms();
         let window_start = now.saturating_sub(crate::world_caps::HTTP_FETCH_RATE_WINDOW_MS);
         while self
