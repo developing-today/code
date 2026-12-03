@@ -77,11 +77,26 @@ the upstream's result or JSON-RPC error comes back unchanged. An attach
 that fails at start (the command exits, `initialize` is refused, answers
 a protocol revision fleet does not speak or takes more than 30 seconds,
 or the first `tools/list` fails) stops the server with exit 69 naming the
-alias. An `http://` or `https://` endpoint, or an option where the
-endpoint should be, is a usage error. Each endpoint runs in its own
+alias. An option where the endpoint should be is a usage error. Each
+command endpoint runs in its own
 process group, which gets SIGTERM and then SIGKILL when the server
 exits. Requests are served one at a time, so a slow upstream call holds
 the next request until it answers or times out (30 minutes).
+
+**HTTP endpoints.** An endpoint that starts with `http://` or `https://`
+is an MCP server reached over Streamable HTTP rather than a command.
+Each message is a `POST` of one JSON-RPC message; the answer may be a
+JSON body or an SSE stream, and a `notifications/tools/list_changed` in
+that stream counts as the upstream's own notification. The
+`Mcp-Session-Id` the server returns on `initialize` goes on every later
+message with the agreed `MCP-Protocol-Version`, and the session is ended
+with `DELETE` when the server exits. An answer that is not 2xx fails the
+request, and a 404 to a message that carried the session means the
+server ended it, so that upstream loses its tools. Certificates are
+checked against the platform's roots. Not yet: the optional `GET` stream
+for notifications the server starts on its own, and authorization
+headers. A build without the `mcp-http` feature refuses an HTTP endpoint
+at attach with exit 69.
 
 **Refresh.** With an attach, three things re-read `tools/list` from the
 upstreams attached at start: an upstream's own
@@ -98,4 +113,4 @@ told.
 
 **Not yet.** The `socket`, `url` and `off` registration targets
 (`mcp.register`, #10393 D1), registering fleet on an attached upstream,
-HTTP endpoints for `--attach-*`, and a loopback HTTP transport.
+and a loopback HTTP transport.
