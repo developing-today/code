@@ -936,7 +936,7 @@ route = "/tic-tac-toe"
         let source = format!("{MANIFEST}\n[accessibility]\nscent = \"mystery\"\n");
         let error = parse_app_manifest(&source, "tic-tac-toe").unwrap_err();
         assert!(
-            error.to_string().contains("unknown field"),
+            format!("{error:#}").contains("unknown field `scent`"),
             "unknown [accessibility] fields must fail closed: {error:#}"
         );
     }
