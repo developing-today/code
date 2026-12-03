@@ -6,7 +6,7 @@ import {
   sha256Hex,
   tursoSchemaRow,
 } from "../src/version_registry";
-import registrySql from "../migrations/0006_atlas_versions.sql?raw";
+import registrySql from "../migrations/0007_atlas_versions.sql?raw";
 import firstMigrationSql from "../migrations/0001_hot_cache.sql?raw";
 
 const db = (env as unknown as { HOT_CACHE: D1Database }).HOT_CACHE;
@@ -50,7 +50,7 @@ describe("atlas_versions registry (#18611, design #9099 §6.2)", () => {
     await registry.recordD1Migration("0001_hot_cache.sql", firstMigrationSql, T0 + 60_000, "test");
     expect(await registry.digest()).toBe(afterFirst);
 
-    await registry.recordD1Migration("0006_atlas_versions.sql", registrySql, T0 + 120_000, "test");
+    await registry.recordD1Migration("0007_atlas_versions.sql", registrySql, T0 + 120_000, "test");
     const afterSecond = await registry.digest();
     expect(afterSecond).not.toBe(afterFirst);
   });
