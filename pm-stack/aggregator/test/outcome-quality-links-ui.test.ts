@@ -65,7 +65,7 @@ describe("outcomes UI quality links (#2072 slice 3)", () => {
   test("empty qualityLinks render an honest empty state, not a silent section", () => {
     const section = renderQualityLinksSection(buildOutcomeView([], []));
     expect(section).toContain("No curated quality links recorded.");
-    expect(section).not.toContain("quality-link\"");
+    expect(section).not.toContain('quality-link"');
     const page = renderOutcomesPage(buildOutcomeView([], []), "2026-12-03T08:30:00Z");
     expect(page).toContain("No curated quality links recorded.");
     // The ledger's own empty state is stated too: absence is not zero.

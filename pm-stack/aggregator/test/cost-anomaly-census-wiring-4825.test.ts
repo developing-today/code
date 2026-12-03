@@ -159,7 +159,11 @@ describe("census store (#4825)", () => {
 
   test("the store is bounded and drops the oldest windows first", () => {
     const store = new CostAnomalyCensusStore(2);
-    const at = (start: string, end: string): CensusWindow => ({ windowKind: "week", windowStart: start, windowEnd: end });
+    const at = (start: string, end: string): CensusWindow => ({
+      windowKind: "week",
+      windowStart: start,
+      windowEnd: end,
+    });
     store.record(at("2026-11-16T00:00:00.000Z", "2026-11-23T00:00:00.000Z"), whole, [], []);
     store.record(at("2026-11-30T00:00:00.000Z", "2026-12-07T00:00:00.000Z"), whole, [], []);
     store.record(at("2026-11-23T00:00:00.000Z", "2026-11-30T00:00:00.000Z"), whole, [], []);
@@ -214,8 +218,7 @@ describe("ingestion records the censuses (#4825)", () => {
       const before = await loadCostAnomalyEvidence({ readRollups: async () => all });
       const after = await loadCostAnomalyEvidence({ readRollups: async () => all, ...costAnomalyCensusSeams(census) });
 
-      const dominance = (ev: typeof after) =>
-        ev.flatMap((e) => (e.kind === "single-session-dominance" ? [e] : []));
+      const dominance = (ev: typeof after) => ev.flatMap((e) => (e.kind === "single-session-dominance" ? [e] : []));
       expect(dominance(before).length).toBeGreaterThan(0);
       expect(dominance(before).every((e) => e.busiestRoot === null)).toBe(true);
       for (const e of dominance(after)) {

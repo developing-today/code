@@ -39,18 +39,17 @@ use atlas_core::shards::{ShardedBackend, TierCeiling, open_from_spec_with_option
 use atlas_core::turso::{TURSO_HOST, resolve_turso_token};
 use atlas_core::{
     AtlasEmbedder, CachingEmbedder, DisclosureContext, Error as CoreError, FeedbackInput,
-    FixedEmbedder, JsonlFeedbackSink, JsonlTraceSink, LocalBackend, QueryEmbedder,
-    QueryEmbedStore, QueryEmbeddingCache, SearchBackend, SearchMode, SearchOptions, TraceContext,
-    TraceDocument, TursoBackend, VectorBackend, Vote, aggregate_traces, feedback_for,
-    ingest_traces, load_feedback_dir, load_feedback_refs, load_feedback_votes,
-    load_query_feedback_votes, load_query_requesters, normalise_records, record_feedback,
-    run_get_chunk_with_context, run_retention, run_search_traced_with_query_embeds, search_traces,
-    valid_civil_date, weekly_report, write_normalised, write_report,
+    FixedEmbedder, JsonlFeedbackSink, JsonlTraceSink, LocalBackend, QueryEmbedStore, QueryEmbedder,
+    QueryEmbeddingCache, SearchBackend, SearchMode, SearchOptions, TraceContext, TraceDocument,
+    TursoBackend, VectorBackend, Vote, aggregate_traces, feedback_for, ingest_traces,
+    load_feedback_dir, load_feedback_refs, load_feedback_votes, load_query_feedback_votes,
+    load_query_requesters, normalise_records, record_feedback, run_get_chunk_with_context,
+    run_retention, run_search_traced_with_query_embeds, search_traces, valid_civil_date,
+    weekly_report, write_normalised, write_report,
 };
 use atlas_proto::{
-    FilterSpec, MAX_POOL_ENTRIES, QueryVariant, SearchMode as ProtoSearchMode,
-    SearchParametersV1, SearchRequest, Sensitivity as ProtoSensitivity,
-    VectorBackend as ProtoVectorBackend,
+    FilterSpec, MAX_POOL_ENTRIES, QueryVariant, SearchMode as ProtoSearchMode, SearchParametersV1,
+    SearchRequest, Sensitivity as ProtoSensitivity, VectorBackend as ProtoVectorBackend,
 };
 use clap::{
     Arg, ArgAction, Args, Command, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,
@@ -1226,10 +1225,9 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
             true,
         )
         .map_err(map_err)?;
-        let mut sharded = ShardedBackend::new(backend, set)
-            .with_model_embedder(std::sync::Arc::new(MandatedModelEmbedder::new(
-                embedder.clone(),
-            )));
+        let mut sharded = ShardedBackend::new(backend, set).with_model_embedder(
+            std::sync::Arc::new(MandatedModelEmbedder::new(embedder.clone())),
+        );
         if let Some(path) = args.source_registry.as_deref() {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             sharded = sharded.with_source_registry(conn);
@@ -1368,8 +1366,8 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
         // discovery admits a second recorded model, the backend
         // carries the mandated-model embedder, and refresh
         // re-opens with the same opt-in.
-        let set =
-            open_from_spec_with_options(spec, ceiling, &settings.vec_table, true).map_err(map_err)?;
+        let set = open_from_spec_with_options(spec, ceiling, &settings.vec_table, true)
+            .map_err(map_err)?;
         let mut backend = ShardedBackend::new(backend, set)
             .with_model_embedder(std::sync::Arc::new(MandatedModelEmbedder::new(
                 shared.clone(),

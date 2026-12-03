@@ -62,6 +62,7 @@ id-worlds = { path = "../id-worlds", default-features = false, features = [
   "test-utils",
 ] }
 proptest = "1.12"
+redb = "=5.0.0"
 
 [lints.rust]
 unsafe_code = "warn"

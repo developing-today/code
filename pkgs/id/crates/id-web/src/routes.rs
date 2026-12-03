@@ -610,6 +610,7 @@ fn create_router_inner(state: AppState) -> Router {
             get(talk_threads_page_handler).post(talk_thread_step_page_handler),
         )
         .route("/api/talk/threads/accept", post(talk_thread_accept_handler))
+        .route("/api/talk/object", get(talk_object_handler))
         .route(
             "/talk/threads/accept",
             post(talk_thread_accept_page_handler),
@@ -2360,6 +2361,7 @@ mod save_publication_tests {
                 State(state.clone()),
                 Query(TalkThreadsPageQuery {
                     group: group.map(str::to_owned),
+                    object: None,
                 }),
             )
         };
@@ -2389,6 +2391,93 @@ mod save_publication_tests {
         let stranger = page(Some(&group)).await;
         assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
         assert!(text(stranger).await.contains("not a member"));
+    }
+
+    #[tokio::test]
+    async fn talk_object_answers_by_the_object_and_never_confirms_an_unseen_one() {
+        let (state, _endpoint, _docs) = state().await;
+        let lookup = |object: &str| {
+            talk_object_handler(
+                State(state.clone()),
+                Query(TalkObjectQuery {
+                    object: object.to_owned(),
+                }),
+            )
+        };
+
+        let bad = lookup("not-hex").await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        assert!(response_json(bad).await["error"].is_string());
+
+        // An object this node has never seen gets the talk page's refusal, as a 404.
+        let unknown = lookup(&p2panda_core::Hash::digest(b"no such object").to_hex()).await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response_json(unknown).await["error"],
+            id_events::local_events::OBJECT_NOT_VISIBLE
+        );
+
+        // A note this node wrote, with no conversation bound to it, is unbound.
+        let note = state
+            .local_events
+            .lock()
+            .await
+            .create_note("text/plain", b"the object")
+            .unwrap();
+        let unbound = lookup(&note.to_hex()).await;
+        assert_eq!(unbound.status(), StatusCode::OK);
+        let body = response_json(unbound).await;
+        assert_eq!(body["state"], "unbound");
+        assert_eq!(body["object"], note.to_hex());
+        assert!(body["conversation"].is_null());
+    }
+
+    #[tokio::test]
+    async fn talk_threads_page_by_object_opens_no_conversation_without_a_canonical_binding() {
+        let (state, _endpoint, _docs) = state().await;
+        let page = |object: &str| {
+            talk_threads_page_handler(
+                State(state.clone()),
+                Query(TalkThreadsPageQuery {
+                    group: None,
+                    object: Some(object.to_owned()),
+                }),
+            )
+        };
+        let text = |response: Response| async move {
+            String::from_utf8(
+                to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+                    .to_vec(),
+            )
+            .unwrap()
+        };
+
+        let bad = page("<b>nope</b>").await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let body = text(bad).await;
+        assert!(body.contains("class=\"error\""));
+        assert!(!body.contains("<b>nope</b>"));
+
+        let unknown = page(&p2panda_core::Hash::digest(b"no such object").to_hex()).await;
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        assert!(text(unknown).await.contains("not visible"));
+
+        let note = state
+            .local_events
+            .lock()
+            .await
+            .create_note("text/plain", b"the object")
+            .unwrap();
+        let unbound = page(&note.to_hex()).await;
+        assert_eq!(unbound.status(), StatusCode::NOT_FOUND);
+        let body = text(unbound).await;
+        assert!(body.contains("No conversation this node can read is the talk page"));
+        // No conversation is opened: the page is the plain group form, without the
+        // step and accept forms a named group brings.
+        assert!(body.contains("action=\"/talk/threads\""));
+        assert!(!body.contains("action=\"/talk/threads/accept\""));
     }
 
     #[tokio::test]

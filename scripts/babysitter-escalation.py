@@ -215,7 +215,11 @@ def validate_record(record):
         errors.append("first_seen_at is not ISO-8601")
     if last is None:
         errors.append("last_activity_at is not ISO-8601")
-    if first is not None and last is not None and _is_nonneg_int(record["stall_minutes"]):
+    if (
+        first is not None
+        and last is not None
+        and _is_nonneg_int(record["stall_minutes"])
+    ):
         expected = int((last - first).total_seconds() // 60)
         if record["stall_minutes"] != expected:
             errors.append(
@@ -272,8 +276,10 @@ def main(argv):
     if fmt == "json":
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
-        print(f"{SCHEMA}: {report['records']} record(s), "
-              f"{report['valid']} valid, {report['invalid']} invalid")
+        print(
+            f"{SCHEMA}: {report['records']} record(s), "
+            f"{report['valid']} valid, {report['invalid']} invalid"
+        )
         for verdict, count in sorted(report["by_verdict"].items()):
             print(f"  verdict {verdict}: {count}")
         for step, count in sorted(report["by_ladder_step"].items()):
