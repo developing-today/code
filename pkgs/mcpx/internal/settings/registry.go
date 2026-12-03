@@ -370,6 +370,8 @@ func scriptSettings() []Setting {
 			EnumAliases: map[string][]string{"types": {"on"}},
 			FlagAliases: []string{"script-typecheck", "typecheck"},
 			EnvAliases:  []string{"MCPX_SCRIPT_TYPECHECK"},
+			LegacyFlags: []string{"script-typecheck", "typecheck"},
+			LegacyEnv:   []string{"MCPX_SCRIPT_TYPECHECK"},
 			Name:        "Script check",
 			Short:       "check the generated program before running it",
 			Long: "syntax asks the selected runtime's own parser whether it " +
