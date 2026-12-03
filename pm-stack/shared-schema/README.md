@@ -231,6 +231,23 @@ are preserved, while invalid files, duplicate IDs, or differing rows with
 the same ID stop before any write. The source file remains untouched as the
 rollback copy. Switch to `turso` and restart the aggregator after verification;
 there is no startup-time copy.
+
+For the append-only action history, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-actions-to-turso.ts --actions /path/to/actions.json
+bun run scripts/backfill-actions-to-turso.ts --actions /path/to/actions.json --apply
+```
+
+The default is read-only. Apply preserves remote-only rows, inserts only
+missing action IDs in creation order (for self-references), and verifies the
+entire source against a fresh database read. Conflicting IDs or duplicate
+source IDs stop the import; the source file is never modified. The current
+`agg_actions` contract does not store conversational `origin` metadata, so
+the importer rejects a file containing such a row before connecting to the
+database. If the aggregator is still writing this file backend, stop it for
+the apply so the import reads a stable snapshot.
 The migration test proves the paired PostgreSQL DDL and rollback on a
 disposable PostgreSQL 16 instance; it does not connect to any remote
 database.
