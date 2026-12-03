@@ -242,6 +242,9 @@ sha2 = "0.11"
 [dev-dependencies]
 # Paused-time session-driver tests. Dev only.
 tokio = { version = "1", features = ["test-util"] }
+# The world_bench WebSocket transport adapter (#18726) serves the
+# id-web world router on a loopback port; same axum major as id-web.
+axum = "0.8"
 # The root package's tests exercise dial deadlines using id-core's test-only helpers.
 id-core = { path = "crates/id-core", default-features = false, features = [
   "test-utils",

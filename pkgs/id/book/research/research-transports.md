@@ -136,6 +136,8 @@ Proposed guidance for app authors, once measured: a world that needs direct mani
 
 **Measurement plan.** Add transport adapters to the `world_bench` harness for iroh (loopback direct, and through a local relay), WebSocket and SSH exec, then record join latency and per-frame round trip at the existing S1 scale. Repeat over a real network path between two machines. Record the cells in `benches/baseline.jsonl` so `unsupported` turns into numbers, and only then write the budgets above into platform guidance as fact.
 
+_Update (2026-12-02, [#18726](https://github.com/developing-today/code/issues/18726)): the first adapter has landed. The `session_roundtrip` workload in `world_bench` serves the real WebSocket bridge on a loopback port and measures chat-frame round trips (join→snapshot printed as its own line), so the `websocket` cell for that workload is `measured` in web-feature builds. The iroh and SSH-exec adapters and the two-machine run remain open on [#18619](https://github.com/developing-today/code/issues/18619); the snapshot findings above are unchanged._
+
 ## Reflection: what a routine user would want next
 
 - **After 3 months**: an agent or script author wants a JSON HTTP door that holds a session and pushes frames, and a description they can generate a client from. Today they must reverse-engineer the WebSocket frames from the contract file.

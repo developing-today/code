@@ -28,7 +28,6 @@ use anyhow::{Result, anyhow, bail};
 use p2panda_core::Hash;
 
 use super::{LocalEvents, now_ms};
-use crate::event_store::Ingest;
 use id_core::id_shape::ContentId;
 use id_store::chain::{ChainExt, sign};
 use id_store::talk_page::{PostDraft, TALK_POST_KIND, TalkPost};
@@ -258,10 +257,7 @@ impl LocalEvents {
             thread: None,
         };
         let event = sign(&self.key, chain.next_seq, chain.head, Some(body), ext)?;
-        match self.store.ingest(&event.bytes, Some(body), now_ms())? {
-            Ingest::Accepted { id, .. } => Ok(id),
-            refused => bail!("the store did not apply the {TALK_POST_KIND} event: {refused:?}"),
-        }
+        self.admit_local_event(&event, Some(body))
     }
 }
 

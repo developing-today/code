@@ -583,6 +583,7 @@ mod tests {
                 licence: None,
                 description: Some("A test program."),
                 categories: &["test"],
+                http_fetch_sources: &[],
             },
             author,
         )
