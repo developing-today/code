@@ -4494,6 +4494,251 @@ mod tests {
         );
     }
 
+    /// #8546: a counter release line for the update tests. Version 2's
+    /// payload is the same counter with a custom section appended, so it
+    /// is a distinct module that takes version 1's state.
+    #[cfg(feature = "sandbox")]
+    fn counter_release(
+        author: &SigningKey,
+        name: &'static str,
+        version: u64,
+        wasm: Vec<u8>,
+    ) -> crate::program_bundle::ProgramBundle {
+        crate::program_bundle::export(
+            wasm,
+            crate::program_bundle::ProgramSpec {
+                name,
+                version,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            author,
+        )
+        .unwrap()
+    }
+
+    /// #8546: a world running version 1 of the counter line from a
+    /// trusted author, counted up twice, with the guest that counted.
+    #[cfg(feature = "sandbox")]
+    async fn counted_bundle_world(
+        author: &SigningKey,
+    ) -> (WorldService, WorldHandle, JoinCapability, String) {
+        use iroh_blobs::store::mem::MemStore;
+
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let service = WorldService::new(world.clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
+        let (v1_hash, _) = service
+            .install_bundle(
+                Some("admin"),
+                &counter_release(author, "counter", 1, wasm).to_bytes(),
+                5,
+            )
+            .await
+            .expect("version 1 installs");
+        let (_, guest) = world
+            .issue("ada".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+        world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+        (service, world, guest, v1_hash)
+    }
+
+    #[cfg(feature = "sandbox")]
+    async fn shows_count(world: &WorldHandle, guest: &JoinCapability, count: u64) -> bool {
+        world
+            .view(guest.clone())
+            .await
+            .unwrap()
+            .as_deref()
+            .is_some_and(|view| view.contains(&format!("count={count}")))
+    }
+
+    #[cfg(feature = "sandbox")]
+    fn counter_v2_payload() -> Vec<u8> {
+        let mut wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        // An empty custom section named "test": a new module hash, the
+        // same program.
+        wasm.extend_from_slice(b"\x00\x05\x04test");
+        wasm
+    }
+
+    /// #8546 acceptance: a pinned install is only reported on until the
+    /// owner approves; the approved update carries the running state, and
+    /// the install record names the new identity with the policy kept.
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn pinned_bundle_update_waits_for_approval_then_carries_the_running_state() {
+        use crate::program_update::BundleUpdate;
+
+        let author = SigningKey::from_bytes(&[44; 32]);
+        let (service, world, guest, v1_hash) = counted_bundle_world(&author).await;
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+
+        match service
+            .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+            .await
+        {
+            Ok(BundleUpdate::ApprovalRequired(summary)) => {
+                assert_eq!(summary.to, v2.identity());
+                assert_eq!(summary.policy, crate::world::InstallPolicy::Pinned);
+                assert!(summary.breaches.is_empty(), "{summary:?}");
+            }
+            other => panic!("a pinned install needs approval: {other:?}"),
+        }
+        assert_eq!(service.active_module_hash().await, Some(v1_hash));
+        assert!(shows_count(&world, &guest, 2).await, "nothing changed");
+
+        match service
+            .update_bundle(Some("admin"), &v2.to_bytes(), 5, true)
+            .await
+        {
+            Ok(BundleUpdate::Applied {
+                module_hash,
+                summary,
+                ..
+            }) => {
+                assert_eq!(module_hash, v2.identity().content_hash);
+                assert_eq!(summary.to, v2.identity());
+            }
+            other => panic!("the approved update applies: {other:?}"),
+        }
+        assert_eq!(
+            service.active_module_hash().await,
+            Some(v2.identity().content_hash)
+        );
+        let record = service
+            .active_bundle_provenance()
+            .await
+            .expect("the update is a bundle install");
+        assert_eq!(record.program, v2.identity());
+        assert_eq!(record.policy, crate::world::InstallPolicy::Pinned);
+        assert!(
+            shows_count(&world, &guest, 2).await,
+            "the running state carried into version 2"
+        );
+        world.input(guest.clone(), b"inc".to_vec()).await.unwrap();
+        assert!(shows_count(&world, &guest, 3).await, "version 2 runs on");
+    }
+
+    /// #8546 acceptance: a tracking install applies an in-envelope update
+    /// without an approval act and stays tracking.
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn tracking_bundle_update_applies_without_approval() {
+        use crate::program_update::BundleUpdate;
+
+        let author = SigningKey::from_bytes(&[45; 32]);
+        let (service, world, guest, _) = counted_bundle_world(&author).await;
+        // No owner act sets the policy yet; the record is what the update
+        // flow reads.
+        {
+            let mut provenance = service.module_provenance.write().await;
+            if let Some(crate::world::ModuleProvenance::Bundle(record)) = provenance.as_mut() {
+                record.policy = crate::world::InstallPolicy::Tracking;
+            }
+        }
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        assert!(matches!(
+            service
+                .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+                .await,
+            Ok(BundleUpdate::Applied { .. })
+        ));
+        let record = service.active_bundle_provenance().await.unwrap();
+        assert_eq!(record.program, v2.identity());
+        assert_eq!(record.policy, crate::world::InstallPolicy::Tracking);
+        assert!(shows_count(&world, &guest, 2).await);
+    }
+
+    /// #8546 acceptance: every refused or failed update leaves the prior
+    /// install, its state and its record untouched.
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn a_refused_or_failed_bundle_update_leaves_the_prior_install_untouched() {
+        use crate::program_update::{BundleUpdateError, UpdateRefusal};
+
+        let author = SigningKey::from_bytes(&[46; 32]);
+        let (service, world, guest, v1_hash) = counted_bundle_world(&author).await;
+        let before = service.active_bundle_provenance().await;
+        let unchanged = async || {
+            assert_eq!(service.active_module_hash().await, Some(v1_hash.clone()));
+            assert_eq!(service.active_bundle_provenance().await, before);
+            assert!(shows_count(&world, &guest, 2).await);
+        };
+
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        assert_eq!(
+            service
+                .update_bundle(Some("wrong"), &v2.to_bytes(), 5, true)
+                .await,
+            Err(BundleUpdateError::Install(InstallError::Unauthorized))
+        );
+        unchanged().await;
+
+        let fork = counter_release(&author, "counter-plus", 2, counter_v2_payload());
+        assert!(matches!(
+            service
+                .update_bundle(Some("admin"), &fork.to_bytes(), 5, true)
+                .await,
+            Err(BundleUpdateError::Refused(UpdateRefusal::WrongLine { .. }))
+        ));
+        unchanged().await;
+
+        let same = counter_release(&author, "counter", 1, counter_v2_payload());
+        assert!(matches!(
+            service
+                .update_bundle(Some("admin"), &same.to_bytes(), 5, true)
+                .await,
+            Err(BundleUpdateError::Refused(UpdateRefusal::NotNewer { .. }))
+        ));
+        unchanged().await;
+
+        // A grid cannot take the counter's state: restoring "2" into it
+        // snapshots as a padded grid, so the state does not carry.
+        let grid = include_bytes!("../../../../examples/roc-grid/roc-grid.wasm").to_vec();
+        let incompatible = counter_release(&author, "counter", 3, grid);
+        match service
+            .update_bundle(Some("admin"), &incompatible.to_bytes(), 5, true)
+            .await
+        {
+            Err(BundleUpdateError::RolledBack(summary)) => {
+                assert_eq!(summary.to, incompatible.identity());
+                assert!(
+                    summary
+                        .breaches
+                        .iter()
+                        .any(|breach| breach.term() == "migration_failure"),
+                    "{summary:?}"
+                );
+            }
+            other => panic!("a state that does not carry rolls back: {other:?}"),
+        }
+        unchanged().await;
+
+        let raw = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("raw", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        )
+        .with_blob_store(iroh_blobs::store::mem::MemStore::new().into());
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let hash = module_hash(&wasm);
+        raw.install_wasm(Some("admin"), wasm, 1, &hash)
+            .await
+            .expect("raw install");
+        assert_eq!(
+            raw.update_bundle(Some("admin"), &v2.to_bytes(), 5, true)
+                .await,
+            Err(BundleUpdateError::NotABundleInstall)
+        );
+    }
+
     #[cfg(feature = "sandbox")]
     #[tokio::test]
     async fn joined_guest_install_is_actor_denied_and_journals_nothing() {
