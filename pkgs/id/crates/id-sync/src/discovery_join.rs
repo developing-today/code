@@ -209,6 +209,7 @@ mod tests {
                 issued_at: NOW - 60,
                 expires_at: NOW + 3_600,
                 seq,
+            facts_hash: None,
             },
         )
         .unwrap()
@@ -382,6 +383,7 @@ mod tests {
                     content_hash: [5; 32],
                 },
                 ..announced(1, Visibility::Unlisted, None).announcement
+            facts_hash: None,
             },
         )
         .unwrap();
