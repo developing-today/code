@@ -1274,7 +1274,7 @@ impl WorldCore {
         let refused = std::mem::take(&mut tally.unjournaled);
         self.pending_chat_refusal = Some(JournalEntry::ChatRefused {
             participant: participant_id,
-            reason: super::refusal_reason_code(reason).to_owned(),
+            reason: refusal_reason_code(reason).to_owned(),
             refused,
         });
     }
