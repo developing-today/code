@@ -35,6 +35,8 @@
 //! | `interfaces.web.pages` | Gated (parse): exactly `multi` or `single` when present; absent means `multi`. |
 //! | `capabilities.request` | Gated (parse): the one entry rule. Vocabulary deliberately ungated: capability names are an open vocabulary; the gate guarantees only the exact-match shape (non-blank, unpadded, distinct). |
 //! | `resources.files` | Gated (parse): the one entry rule plus folder confinement: non-empty, relative, every component a plain name, no empty/`.`/`..` segment (`is_confined_relative_path`); glob segments are ordinary names. Empty `files = []` is deliberately legal (required disposition 2): the section is optional and packages nothing, and no consumer in this crate reads the list as a defect. |
+//! | `accessibility.input_modalities` | Gated (parse): the one entry rule (`ensure_distinct_entries`). Vocabulary deliberately ungated: modality names are an open vocabulary; auditing declared values against app sources is owned by the cross-shell gate (`pkgs/id/accessibility/gate.py`, IDEA-0511), not this parser. |
+//! | `accessibility.timing_pressure`, `accessibility.colour_dependence`, `accessibility.text_alternatives` | Deliberately ungated: optional free declaration strings, absent is legal; the named owner of auditing them against app sources is the cross-shell gate (`pkgs/id/accessibility/gate.py`, IDEA-0511). |
 //! | Unknown fields, any level | Gated (parse): `deny_unknown_fields` on every struct; missing required fields fail the TOML parse. |
 //! | Root read (discovery) | Gated: a root that cannot be canonicalized or read, missing included, is one named error entry naming the root, and zero apps; a readable empty root is zero apps and zero errors, so the three states stay distinguishable. |
 //! | Entry filtering (discovery) | Immediate children only, no recursion. Non-directories and folders without `app.toml` are skipped silently, deliberately: not every folder is an app. An entry that errors while iterating is a named error, not a silent skip. |
@@ -118,6 +120,10 @@ pub struct AppManifest {
     /// Optional multi-platform support and purity declarations (`[platforms]`).
     #[serde(default)]
     pub platforms: Option<Platforms>,
+    /// Optional accessibility declaration (`[accessibility]`): what the app
+    /// requires of a participant, disclosed before they join (IDEA-0511).
+    #[serde(default)]
+    pub accessibility: Option<Accessibility>,
 }
 
 /// Multi-platform support declaration (`[platforms]` in `app.toml`).
@@ -142,6 +148,28 @@ pub struct Platforms {
     /// Explicit permission / capability names declared for this app.
     #[serde(default)]
     pub permissions: Vec<String>,
+}
+
+/// Accessibility declaration (`[accessibility]` in `app.toml`, IDEA-0511):
+/// what an app requires of a participant, disclosed before they join.
+/// The values are audited against the app's own sources by the cross-shell
+/// gate (`pkgs/id/accessibility/gate.py`); this parser only gives the
+/// section a strict shape so a checked-in declaration parses.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Accessibility {
+    /// Input modalities the app requires (e.g. `keypad`).
+    #[serde(default)]
+    pub input_modalities: Vec<String>,
+    /// Timing pressure the app imposes (e.g. `blocking-wait`).
+    #[serde(default)]
+    pub timing_pressure: Option<String>,
+    /// How much the app depends on colour to carry information (e.g. `none`).
+    #[serde(default)]
+    pub colour_dependence: Option<String>,
+    /// Text alternatives the app provides (e.g. `full`).
+    #[serde(default)]
+    pub text_alternatives: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -391,6 +419,12 @@ pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest
                 web.route
             );
         }
+    }
+    if let Some(accessibility) = &manifest.accessibility {
+        ensure_distinct_entries(
+            &accessibility.input_modalities,
+            "accessibility.input_modalities",
+        )?;
     }
     if let Some(platforms) = &manifest.platforms {
         ensure_distinct_entries(&platforms.supported, "platforms.supported")?;
@@ -878,6 +912,32 @@ route = "/tic-tac-toe"
         assert_eq!(
             manifest.program.unwrap().source,
             Some(PathBuf::from("program/"))
+        );
+    }
+
+    #[test]
+    fn parses_accessibility_declaration() {
+        let source = format!(
+            "{MANIFEST}\n[accessibility]\ninput_modalities = [\"keypad\"]\ntiming_pressure = \"blocking-wait\"\ncolour_dependence = \"none\"\ntext_alternatives = \"full\"\n"
+        );
+        let manifest = parse_app_manifest(&source, "tic-tac-toe").unwrap();
+        let accessibility = manifest.accessibility.unwrap();
+        assert_eq!(accessibility.input_modalities, ["keypad"]);
+        assert_eq!(
+            accessibility.timing_pressure.as_deref(),
+            Some("blocking-wait")
+        );
+        assert_eq!(accessibility.colour_dependence.as_deref(), Some("none"));
+        assert_eq!(accessibility.text_alternatives.as_deref(), Some("full"));
+    }
+
+    #[test]
+    fn accessibility_declaration_rejects_unknown_fields() {
+        let source = format!("{MANIFEST}\n[accessibility]\nscent = \"mystery\"\n");
+        let error = parse_app_manifest(&source, "tic-tac-toe").unwrap_err();
+        assert!(
+            error.to_string().contains("unknown field"),
+            "unknown [accessibility] fields must fail closed: {error:#}"
         );
     }
 
