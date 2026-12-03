@@ -48,10 +48,18 @@ fn env_value(name: &str) -> Option<String> {
 
 /// Map a claiming lane to the placement option it runs on.
 /// `oc-*` lanes run OpenChamber sessions; `code-*` lanes run
-/// Muse sessions. Lanes with no family prefix (ad-hoc
-/// `agent-next-*`, fleet ops lanes) name no option and are skipped:
-/// a record with a guessed option is worse than none.
+/// Muse sessions. An explicit option supports lane names that do not
+/// encode a family; an unknown explicit value suppresses emission rather
+/// than falling back to a guess.
 pub fn lane_option(lane: &str) -> Option<&'static str> {
+    if let Some(option) = env_value("FLEET_PLACEMENT_OPTION") {
+        return match option.as_str() {
+            "opencode-session" => Some("opencode-session"),
+            "Muse" => Some("Muse"),
+            _ => None,
+        };
+    }
+
     if lane.starts_with("oc-") {
         Some("opencode-session")
     } else if lane.starts_with("code-") {
@@ -280,23 +288,43 @@ mod tests {
 
     #[test]
     fn lane_option_names_the_claiming_lanes_option() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let previous = std::env::var("FLEET_PLACEMENT_OPTION").ok();
+        remove_env("FLEET_PLACEMENT_OPTION");
+        let inferred = [
+            lane_option("oc-code-02"),
+            lane_option("oc-anything"),
+            lane_option("code-a"),
+            lane_option("code-j"),
+            lane_option("agent-next-23-local"),
+            lane_option(""),
+        ];
+        if let Some(value) = previous {
+            set_env("FLEET_PLACEMENT_OPTION", &value);
+        }
+
         // Oracle: the mapping function itself.
-        assert_eq!(lane_option("oc-code-02"), Some("opencode-session"));
-        assert_eq!(lane_option("oc-anything"), Some("opencode-session"));
-        assert_eq!(lane_option("code-a"), Some("Muse"));
-        assert_eq!(lane_option("code-j"), Some("Muse"));
-        assert_eq!(lane_option("agent-next-23-local"), None);
-        assert_eq!(lane_option(""), None);
+        assert_eq!(
+            inferred,
+            [
+                Some("opencode-session"),
+                Some("opencode-session"),
+                Some("Muse"),
+                Some("Muse"),
+                None,
+                None,
+            ]
+        );
     }
 
     #[test]
     fn explicit_option_records_machine_for_agent_next_lane() {
         let _guard = ENV_LOCK.lock().unwrap();
-        let previous = std::env::var_os("FLEET_PLACEMENT_OPTION");
+        let previous = std::env::var("FLEET_PLACEMENT_OPTION").ok();
         set_env("FLEET_PLACEMENT_OPTION", "opencode-session");
         let option = lane_option("agent-next-21-local");
         if let Some(value) = previous {
-            set_env("FLEET_PLACEMENT_OPTION", &value.to_string_lossy());
+            set_env("FLEET_PLACEMENT_OPTION", &value);
         } else {
             remove_env("FLEET_PLACEMENT_OPTION");
         }
@@ -320,6 +348,23 @@ mod tests {
         assert_eq!(answers["exception_option"], json!("opencode-session"));
         assert_eq!(answers["machine"], json!("amd-6"));
         assert_eq!(answers["machine_view"], json!("degraded, tier 2"));
+    }
+
+    #[test]
+    fn invalid_explicit_option_suppresses_lane_prefix_inference() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let previous = std::env::var("FLEET_PLACEMENT_OPTION").ok();
+        set_env("FLEET_PLACEMENT_OPTION", "unrecognized");
+        let option = lane_option("oc-code-02");
+        if let Some(value) = previous {
+            set_env("FLEET_PLACEMENT_OPTION", &value);
+        } else {
+            remove_env("FLEET_PLACEMENT_OPTION");
+        }
+
+        // Oracle: an explicit invalid declaration must not silently change
+        // the lane's inferred placement option.
+        assert_eq!(option, None);
     }
 
     #[test]
