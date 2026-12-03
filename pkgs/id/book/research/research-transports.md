@@ -136,12 +136,12 @@ Two facts about the carriers matter as well. iroh starts every connection throug
 
 | Carrier/configuration | Join median (5 reps) | Chat round-trip median (500 samples) | Minimum round trip |
 | --- | ---: | ---: | ---: |
-| iroh / direct (`standard-default`) | 1,437 µs | 1,082 µs | 631 µs |
-| iroh / local relay (`standard-relay-local`) | 2,162 µs | 1,222 µs | 764 µs |
-| WebSocket / loopback (`standard-default`) | 461 µs | 1,007 µs | 547 µs |
-| SSH exec / loopback (`standard-default`) | 598 µs | 1,022 µs | 619 µs |
+| iroh / direct (`standard-default`) | 1,654 µs | 1,137 µs | 639 µs |
+| iroh / local relay (`standard-relay-local`) | 1,839 µs | 1,312 µs | 785 µs |
+| WebSocket / loopback (`standard-default`) | 362 µs | 1,008 µs | 521 µs |
+| SSH exec / loopback (`standard-default`) | 723 µs | 1,056 µs | 642 µs |
 
-These are end-to-end loopback measurements on one CI runner, not one-way frame latency or a fleet-laptop reference. Each participant's chat frames are paced at 250 ms outside the RTT sample to stay below the default 50-messages-per-10-seconds abuse term. The raw S1 matrix and full run record are in [`benches/results/2026-12-03T18-33Z-world-transport-s1-ci/`](../../benches/results/2026-12-03T18-33Z-world-transport-s1-ci/).
+These are end-to-end loopback measurements on one CI runner, not one-way frame latency or a fleet-laptop reference. Each participant's chat frames are paced at 250 ms outside the RTT sample to stay below the default 50-messages-per-10-seconds abuse term. The raw S1 matrix and full run record are in [`benches/results/2026-12-03T19-31Z-world-transport-s1-ci/`](../../benches/results/2026-12-03T19-31Z-world-transport-s1-ci/).
 
 Proposed guidance for app authors, once measured: a world that needs direct manipulation (pointer drags, real-time movement) should declare that it needs a persistent stream; a world that is turn-based should declare that it tolerates HTTP push or long-poll; a world that works by mail should say so and accept the store-and-forward class. The declaration belongs in the capability-requirement language Track D designs, so a client can know before joining whether its transport is good enough.
 
@@ -153,7 +153,7 @@ _Update (2026-12-03, [#18619](https://github.com/developing-today/code/issues/18
 
 _Update (2026-12-03, [#18619](https://github.com/developing-today/code/issues/18619)): the SSH-exec adapter has landed. `session_roundtrip` now also serves the same hub with the world SSH server on a loopback port, opens a frame session over an exec channel, joins with a guest capability and measures chat-frame round trips. Its `ssh-exec` cell is `measured` in `ssh`-feature builds. A first smoke run (`--quick --features ssh`, 60 round trips each, GitHub-hosted runner, not a reference-class machine) gave a 528 µs median round trip and a 139 µs join over SSH exec. In the same run, iroh gave 576 µs and a 736 µs join. These are loopback smoke figures, not S1 baselines. Relayed iroh and the two-machine run remain open on #18619._
 
-_Update (2026-12-03, [#18619](https://github.com/developing-today/code/issues/18619), [S1 run 47168222064](https://github.com/developing-today/code/actions/runs/47168222064)): the direct `id-bench` workflow built web assets, passed the benchmark adapter and chat-pacing tests, and recorded all four loopback transport cells at S1. The run is `ci-runner` class; the join medians and 500-sample RTT medians are in the table above, with the raw matrix and log under `benches/results/2026-12-03T18-33Z-world-transport-s1-ci/`. The first attempts exposed two harness defects: the S1 sender exceeded the default chat rate, and the WebSocket adapter's join frame lacked a capability. The benchmark now paces sends below the rate limit, surfaces error frames with a timeout, and joins WebSocket with a guest capability. The real two-machine run and fleet-laptop reference baseline remain outstanding._
+_Update (2026-12-03, [#18619](https://github.com/developing-today/code/issues/18619), [S1 run 47179398320](https://github.com/developing-today/code/actions/runs/47179398320)): the direct `id-bench` workflow on main SHA `66a803760293` built web assets, passed the benchmark adapter and chat-pacing tests, and recorded all four loopback transport cells at S1. The run is `ci-runner` class; the join medians and 500-sample RTT medians are in the table above, with the raw matrix and log under `benches/results/2026-12-03T19-31Z-world-transport-s1-ci/`. The first attempts exposed two harness defects: the S1 sender exceeded the default chat rate, and the WebSocket adapter's join frame lacked a capability. The benchmark now paces sends below the rate limit, surfaces error frames with a timeout, and joins WebSocket with a guest capability. The real two-machine run and fleet-laptop reference baseline remain outstanding._
 
 ## Reflection: what a routine user would want next
 

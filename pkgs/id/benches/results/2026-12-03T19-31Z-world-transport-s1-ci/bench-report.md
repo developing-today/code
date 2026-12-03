@@ -11,14 +11,14 @@ Threshold: a benchmark is flagged when its median is more than 20% above baselin
 | many_worlds | ms_per_command | 1065.462 | — | — | incomparable (malformed bench line) |
 | fuel_spin_isolation | ms_per_command | 2.084 | — | — | incomparable (malformed bench line) |
 | fuel_spin_persistent | ms_per_command | 4.593 | — | — | incomparable (malformed bench line) |
-| session_roundtrip_join_iroh | us_per_join | — | 1437.000 | — | no baseline |
-| session_roundtrip_iroh | us_per_roundtrip | — | 1082.000 | — | no baseline |
-| session_roundtrip_join_iroh_relay | us_per_join | — | 2162.000 | — | no baseline |
-| session_roundtrip_iroh_relay | us_per_roundtrip | — | 1222.000 | — | no baseline |
-| session_roundtrip_join | us_per_join | — | 461.000 | — | no baseline |
-| session_roundtrip | us_per_roundtrip | — | 1007.000 | — | no baseline |
-| session_roundtrip_join_ssh | us_per_join | — | 598.000 | — | no baseline |
-| session_roundtrip_ssh | us_per_roundtrip | — | 1022.000 | — | no baseline |
+| session_roundtrip_join_iroh | us_per_join | — | 1654.000 | — | no baseline |
+| session_roundtrip_iroh | us_per_roundtrip | — | 1137.000 | — | no baseline |
+| session_roundtrip_join_iroh_relay | us_per_join | — | 1839.000 | — | no baseline |
+| session_roundtrip_iroh_relay | us_per_roundtrip | — | 1312.000 | — | no baseline |
+| session_roundtrip_join | us_per_join | — | 362.000 | — | no baseline |
+| session_roundtrip | us_per_roundtrip | — | 1008.000 | — | no baseline |
+| session_roundtrip_join_ssh | us_per_join | — | 723.000 | — | no baseline |
+| session_roundtrip_ssh | us_per_roundtrip | — | 1056.000 | — | no baseline |
 
 ✅ No benchmark regressed more than 20% against the committed baselines.
 ⚠️ **3 benchmark(s) had malformed bench lines:** many_worlds (baseline: duplicate bench line), fuel_spin_isolation (baseline: duplicate bench line), fuel_spin_persistent (baseline: duplicate bench line)
@@ -37,14 +37,14 @@ Identity: (machine_class, workload, interface, configuration, metric, statistic)
 | guest_replay/in_process/standard-default latency/min | us_per_event | 1.265 | — | — | incomparable (machine class differs) |
 | session_fanout/in_process/standard-default latency/median | us_per_delivery | 0.184 | — | — | incomparable (machine class differs) |
 | session_fanout/in_process/standard-default latency/min | us_per_delivery | 0.181 | — | — | incomparable (machine class differs) |
-| session_roundtrip/iroh/standard-default latency/median | us_per_roundtrip | — | 1082.000 | — | no baseline |
-| session_roundtrip/iroh/standard-default latency/min | us_per_roundtrip | — | 631.000 | — | no baseline |
-| session_roundtrip/iroh/standard-relay-local latency/median | us_per_roundtrip | — | 1222.000 | — | no baseline |
-| session_roundtrip/iroh/standard-relay-local latency/min | us_per_roundtrip | — | 764.000 | — | no baseline |
-| session_roundtrip/websocket/standard-default latency/median | us_per_roundtrip | — | 1007.000 | — | no baseline |
-| session_roundtrip/websocket/standard-default latency/min | us_per_roundtrip | — | 547.000 | — | no baseline |
-| session_roundtrip/ssh-exec/standard-default latency/median | us_per_roundtrip | — | 1022.000 | — | no baseline |
-| session_roundtrip/ssh-exec/standard-default latency/min | us_per_roundtrip | — | 619.000 | — | no baseline |
+| session_roundtrip/iroh/standard-default latency/median | us_per_roundtrip | — | 1137.000 | — | no baseline |
+| session_roundtrip/iroh/standard-default latency/min | us_per_roundtrip | — | 639.000 | — | no baseline |
+| session_roundtrip/iroh/standard-relay-local latency/median | us_per_roundtrip | — | 1312.000 | — | no baseline |
+| session_roundtrip/iroh/standard-relay-local latency/min | us_per_roundtrip | — | 785.000 | — | no baseline |
+| session_roundtrip/websocket/standard-default latency/median | us_per_roundtrip | — | 1008.000 | — | no baseline |
+| session_roundtrip/websocket/standard-default latency/min | us_per_roundtrip | — | 521.000 | — | no baseline |
+| session_roundtrip/ssh-exec/standard-default latency/median | us_per_roundtrip | — | 1056.000 | — | no baseline |
+| session_roundtrip/ssh-exec/standard-default latency/min | us_per_roundtrip | — | 642.000 | — | no baseline |
 
 ✅ No matrix cell regressed more than 20% against the committed baselines.
 ⚠️ **8 cell(s) could not be compared:** journal_append_fsync/in_process/standard-default latency/median (machine class differs: fleet-laptop → ci-runner), journal_append_fsync/in_process/standard-default latency/min (machine class differs: fleet-laptop → ci-runner), checkpoint_compaction/in_process/standard-default latency/median (machine class differs: fleet-laptop → ci-runner), checkpoint_compaction/in_process/standard-default latency/min (machine class differs: fleet-laptop → ci-runner), guest_replay/in_process/standard-default latency/median (machine class differs: fleet-laptop → ci-runner), guest_replay/in_process/standard-default latency/min (machine class differs: fleet-laptop → ci-runner), session_fanout/in_process/standard-default latency/median (machine class differs: fleet-laptop → ci-runner), session_fanout/in_process/standard-default latency/min (machine class differs: fleet-laptop → ci-runner)
