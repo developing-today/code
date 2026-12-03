@@ -2095,6 +2095,7 @@ mod tests {
         assert!(accepted_log.contains(&cert_hash), "{accepted_log}");
         assert!(accepted_log.contains(&token_hash), "{accepted_log}");
         assert!(!accepted_log.contains("secrets-token"), "{accepted_log}");
+        eprintln!("BT6_SYNTHETIC_EVIDENCE broker=secrets-broker {accepted_log}");
 
         let refused = send_request(client_config, "wrong-token");
         assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
@@ -2104,6 +2105,7 @@ mod tests {
             refused_log.contains("precheck=unauthorized"),
             "{refused_log}"
         );
+        eprintln!("BT6_SYNTHETIC_EVIDENCE broker=secrets-broker {refused_log}");
     }
 
     /// A fake put writer for the #18693 route tests: records every
