@@ -664,6 +664,25 @@ class CheckBooksTests(unittest.TestCase):
                 )
             )
 
+    def test_atlas_search_design_note_mention_is_not_a_copy(self) -> None:
+        # The #9101 design note shows the opening marker on its own
+        # (its section 2) before quoting the full section (section
+        # 3). The mention must not pair with the real section's
+        # closing marker: the file's only complete section is the
+        # verbatim one, so the repo passes.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_synthetic_repo(Path(tmp))
+            note = repo / "doc/design-note.md"
+            note.write_text(
+                "# Design\n\nThe marker is:\n\n```\n<!-- atlas-search-section r1 -->\n```\n\n"
+                "The section itself:\n\n```markdown\n"
+                + _ATLAS_SECTION_FIXTURE
+                + "```\n",
+                encoding="utf-8",
+            )
+            rc, out, err = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 0, msg=f"stderr={err}\nstdout={out}")
+
     def test_malformed_table_separator_caught(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = _create_synthetic_repo(Path(tmp))

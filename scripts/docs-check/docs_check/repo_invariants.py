@@ -169,19 +169,38 @@ def check_repo_invariants(repo_root: Path) -> list[ValidationFinding]:
 
 ATLAS_SEARCH_CANONICAL_REL = "doc/agents/atlas-search.md"
 ATLAS_SEARCH_SKILL_REL = ".agents/skills/fleet-operations/SKILL.md"
-_ATLAS_SECTION_RE = re.compile(
-    r"<!-- atlas-search-section r(\d+) -->.*?<!-- /atlas-search-section -->",
-    re.DOTALL,
-)
+_ATLAS_OPEN_RE = re.compile(r"<!-- atlas-search-section r(\d+) -->")
+_ATLAS_CLOSE_MARKER = "<!-- /atlas-search-section -->"
 _ATLAS_MARKER_PREFIX = "<!-- atlas-search-section r"
 
 
+def _atlas_sections(text: str) -> list[tuple[int, str]]:
+    """Every complete atlas-search section in a file, as
+    (revision, verbatim span) pairs. Each closing marker pairs
+    with the NEAREST preceding opening marker: documents that
+    mention the opening marker on its own (the #9101 design note
+    shows it in section 2 before the full text in section 3)
+    must not pair that mention with the real section's close."""
+    sections: list[tuple[int, str]] = []
+    openings = [(m.start(), int(m.group(1)), m.end()) for m in _ATLAS_OPEN_RE.finditer(text)]
+    pos = 0
+    while True:
+        close = text.find(_ATLAS_CLOSE_MARKER, pos)
+        if close < 0:
+            return sections
+        close_end = close + len(_ATLAS_CLOSE_MARKER)
+        preceding = [o for o in openings if o[0] < close]
+        if preceding:
+            start, rev, _ = preceding[-1]
+            sections.append((rev, text[start:close_end]))
+        pos = close_end
+
+
 def _atlas_section(text: str) -> tuple[int, str] | None:
-    """The (revision, verbatim span) of a file's atlas-search section."""
-    match = _ATLAS_SECTION_RE.search(text)
-    if match is None:
-        return None
-    return int(match.group(1)), match.group(0)
+    """The (revision, verbatim span) of a file's atlas-search
+    section, when it carries exactly the one canonical shape."""
+    sections = _atlas_sections(text)
+    return sections[0] if sections else None
 
 
 def _check_atlas_search_section(repo_root: Path) -> list[ValidationFinding]:
@@ -256,8 +275,8 @@ def _check_atlas_search_section(repo_root: Path) -> list[ValidationFinding]:
                 continue
             if rel == ATLAS_SEARCH_SKILL_REL:
                 skill_seen = True
-            found = _atlas_section(text)
-            if found is None:
+            found = _atlas_sections(text)
+            if not found:
                 findings.append(
                     ValidationFinding(
                         check="atlas-search-section",
@@ -270,32 +289,32 @@ def _check_atlas_search_section(repo_root: Path) -> list[ValidationFinding]:
                     )
                 )
                 continue
-            rev, span = found
-            if rev != canonical_rev:
-                findings.append(
-                    ValidationFinding(
-                        check="atlas-search-section",
-                        path=rel,
-                        line=None,
-                        message=(
-                            f"{rel} carries atlas-search-section r{rev}, older or newer "
-                            f"than the canonical r{canonical_rev} in "
-                            f"{ATLAS_SEARCH_CANONICAL_REL}: re-copy the canonical text"
-                        ),
+            for rev, span in found:
+                if rev != canonical_rev:
+                    findings.append(
+                        ValidationFinding(
+                            check="atlas-search-section",
+                            path=rel,
+                            line=None,
+                            message=(
+                                f"{rel} carries atlas-search-section r{rev}, older or newer "
+                                f"than the canonical r{canonical_rev} in "
+                                f"{ATLAS_SEARCH_CANONICAL_REL}: re-copy the canonical text"
+                            ),
+                        )
                     )
-                )
-            elif span != canonical_span:
-                findings.append(
-                    ValidationFinding(
-                        check="atlas-search-section",
-                        path=rel,
-                        line=None,
-                        message=(
-                            f"{rel} atlas-search-section differs from the canonical "
-                            f"text in {ATLAS_SEARCH_CANONICAL_REL}: copies are verbatim"
-                        ),
+                elif span != canonical_span:
+                    findings.append(
+                        ValidationFinding(
+                            check="atlas-search-section",
+                            path=rel,
+                            line=None,
+                            message=(
+                                f"{rel} atlas-search-section differs from the canonical "
+                                f"text in {ATLAS_SEARCH_CANONICAL_REL}: copies are verbatim"
+                            ),
+                        )
                     )
-                )
 
     if not skill_seen:
         findings.append(
