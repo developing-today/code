@@ -19,12 +19,11 @@ use std::time::Duration;
 use anyhow::Context as _;
 use futures_lite::StreamExt as _;
 use iroh_blobs::{
-    BlobFormat, Hash,
+    BlobFormat,
     api::{Store, blobs::AddBytesOptions},
 };
 use rand::RngExt as _;
 use serde::Serialize;
-use subtle::ConstantTimeEq as _;
 use tokio::sync::broadcast;
 
 use crate::directory_auth::Signed;
@@ -73,6 +72,8 @@ mod hex;
 mod install;
 /// Session core loop (split from this module, #8594).
 mod session_core;
+
+mod signing;
 /// View state and view sending (split from this module, #8594).
 mod view;
 pub use hex::{decode_hex, encode_hex};
@@ -104,59 +105,9 @@ pub use types::{
     SessionIo, WorldService, check_invite_bounds,
 };
 
-/// Canonical content identifier expected in an install-begin frame.
-#[must_use]
-pub fn module_hash(wasm: &[u8]) -> String {
-    Hash::new(wasm).to_string()
-}
 
-/// The exact message a [`ModuleSignature`] signs for `wasm`.
-///
-/// It is `b"developing-today/id-world-module/v1\0"` followed by the 32-byte
-/// BLAKE3 digest of the module bytes. Program bundles (#8280) sign their
-/// payload with this same message so a bundle installs into a trust-listed
-/// world.
-#[must_use]
-pub fn module_signing_message(wasm: &[u8]) -> Vec<u8> {
-    let mut message = b"developing-today/id-world-module/v1\0".to_vec();
-    message.extend_from_slice(blake3::hash(wasm).as_bytes());
-    message
-}
-
-/// Verify an upload against the configured publisher trust list. Signatures
-/// cover a domain-separated BLAKE3 digest, not a transport-specific encoding.
-pub(crate) fn verify_module_signature(
-    trusted_keys: &[[u8; 32]],
-    wasm: &[u8],
-    signature: Option<&ModuleSignature>,
-) -> Result<(), InstallError> {
-    if trusted_keys.is_empty() {
-        return Ok(());
-    }
-    let signature = signature.ok_or(InstallError::UntrustedModule)?;
-    let public_key = decode_hex(&signature.public_key).ok_or(InstallError::UntrustedModule)?;
-    let public_key: [u8; 32] = public_key
-        .try_into()
-        .map_err(|_| InstallError::UntrustedModule)?;
-    if !trusted_keys.contains(&public_key) {
-        return Err(InstallError::UntrustedModule);
-    }
-    let signature_bytes = decode_hex(&signature.signature).ok_or(InstallError::UntrustedModule)?;
-    let signature_bytes: [u8; 64] = signature_bytes
-        .try_into()
-        .map_err(|_| InstallError::UntrustedModule)?;
-    let key = ed25519_dalek::VerifyingKey::from_bytes(&public_key)
-        .map_err(|_| InstallError::UntrustedModule)?;
-    let signature = ed25519_dalek::Signature::from_bytes(&signature_bytes);
-    key.verify_strict(&module_signing_message(wasm), &signature)
-        .map_err(|_| InstallError::UntrustedModule)
-}
-
-/// Constant-time (for equal lengths) secret comparison.
-#[must_use]
-pub fn secret_eq(expected: &[u8], supplied: &[u8]) -> bool {
-    expected.len() == supplied.len() && bool::from(expected.ct_eq(supplied))
-}
+pub use signing::{module_hash, module_signing_message, secret_eq};
+pub(crate) use signing::verify_module_signature;
 
 /// Run one session to completion with default settings.
 pub async fn run_session<I: SessionIo>(hub: &WorldHub, io: &mut I) {
