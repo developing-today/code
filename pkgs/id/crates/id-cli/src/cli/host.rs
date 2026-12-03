@@ -237,6 +237,20 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Run a restore drill for every world in a data root (#13744 slice
+    /// 3): the single entrypoint a host timer invokes. Each world is
+    /// drilled in turn and every attempt is appended to `.drills.jsonl`,
+    /// exactly as `drill` records it; one world's failure never stops the
+    /// later worlds, and the command fails at the end naming every world
+    /// whose drill failed. Installing the timer itself stays a separate
+    /// slice.
+    DrillAll {
+        /// The data root.
+        root: PathBuf,
+        /// Print the drill records as a JSON array instead of lines.
+        #[arg(long)]
+        json: bool,
+    },
     /// The missing-success alarm for restore drills (#13744): one line per
     /// world with its newest passing drill and newest attempt, read from
     /// `.drills.jsonl`. Fails when any checked world has no passing drill
