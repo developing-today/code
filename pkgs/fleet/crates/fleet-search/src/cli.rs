@@ -91,10 +91,11 @@ translates to the wire request or to routing):
   --client CSV          client filter
   --since YYYY-MM-DD    sessions created on/after (inclusive)
   --until YYYY-MM-DD    sessions created on/before (inclusive)
-  --max-sensitivity LV  shareable | personal | local-only | secret-bearing
-                        (default personal; the server clamps it to this
-                        client's ceiling — drew-cli secret-bearing,
-                        sandbox-scripts personal)
+  --max-sensitivity LV  public | internal | private | sensitive
+                        (legacy aliases: shareable | personal | local-only |
+                         secret-bearing; default internal)
+                        (the server clamps it to this client's ceiling —
+                         drew-cli sensitive, sandbox-scripts internal)
   --group-by-session    roll chunk hits up to sessions
   --expand N            include N neighboring chunks around each hit
                         (0..=100, atlas-search's cap)
@@ -108,7 +109,7 @@ translates to the wire request or to routing):
                         fleet-internal (default) | hosted-per-user |
                         public-surface | local-owner. Use
                         public-surface for anything bound for GitHub:
-                        it returns only shareable results
+                        it returns only public results
   --no-wait             do not block: print the service job handle
                         and return (the one-shot default waits)
   --hydrate N           hydrate the top N results to full content
@@ -246,7 +247,7 @@ impl Default for SearchArgs {
             client_filter: None,
             since: None,
             until: None,
-            max_sensitivity: "personal".to_string(),
+            max_sensitivity: "internal".to_string(),
             group_by_session: false,
             expand: 0,
             with_message: false,
@@ -531,6 +532,12 @@ fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
             parsed.vector_backend
         ))
     })?;
+    let ceiling = Sensitivity::from_cli_name(&parsed.max_sensitivity).ok_or_else(|| {
+        usage_err(format!(
+            "--max-sensitivity: unknown sensitivity {:?}",
+            parsed.max_sensitivity
+        ))
+    })?;
     match parsed.embedder.as_str() {
         "auto" | "fastembed" | "st" => {}
         other => {
@@ -549,11 +556,10 @@ fn proto_request(parsed: &SearchArgs) -> Result<SearchRequest, CliError> {
             until: parsed.until.clone(),
             dimensions: Default::default(),
         },
-        // An unrecognized ceiling name is NOT silently clamped
-        // here: atlas-search declines the via-service attempt and
-        // lets the standalone path produce its exact validation
-        // fatal. The caller checks this case before submitting.
-        ceiling: Sensitivity::from_name(&parsed.max_sensitivity).unwrap_or(Sensitivity::Personal),
+        // Unknown ceiling names reject here before a via-service
+        // request is submitted. Standalone routing delegates the same
+        // names to atlas-search's validator.
+        ceiling,
         corpora: Vec::new(),
         k,
         pool,
@@ -672,11 +678,6 @@ fn cmd_search(config: &Config, raw: &[String]) -> i32 {
                     return code;
                 }
             };
-            if Sensitivity::from_name(&parsed.max_sensitivity).is_none() {
-                // Let the standalone path produce atlas-search's
-                // exact validation fatal rather than clamping here.
-                return delegate(&standalone_search_argv(body));
-            }
             let base = parsed
                 .service_url
                 .clone()
@@ -880,13 +881,63 @@ mod tests {
     }
 
     #[test]
+    fn fleet_search_cli_sensitivity_names_are_canonical_and_legacy_inputs_match() {
+        // Oracle: #13506's four-rung golden map. Each canonical name and
+        // retired CLI alias must produce the same effective enum rung.
+        let golden = [
+            ("public", "shareable", Sensitivity::Shareable),
+            ("internal", "personal", Sensitivity::Personal),
+            ("private", "local-only", Sensitivity::LocalOnly),
+            ("sensitive", "secret-bearing", Sensitivity::SecretBearing),
+        ];
+
+        let help = SEARCH_USAGE
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(help.contains("public | internal | private | sensitive"));
+        assert!(help.contains("legacy aliases: shareable | personal | local-only | secret-bearing"));
+        assert!(help.contains("default internal"));
+
+        let defaults = parse_search_args(&args(&["q"])).unwrap();
+        assert_eq!(defaults.max_sensitivity, "internal");
+        assert_eq!(
+            proto_request(&defaults).unwrap().ceiling,
+            Sensitivity::Personal
+        );
+
+        for (canonical, legacy, expected) in golden {
+            let canonical_args = args(&["q", "--max-sensitivity", canonical]);
+            let legacy_args = args(&["q", "--max-sensitivity", legacy]);
+            let canonical_request =
+                proto_request(&parse_search_args(&canonical_args).unwrap()).unwrap();
+            let legacy_request = proto_request(&parse_search_args(&legacy_args).unwrap()).unwrap();
+            assert_eq!(canonical_request.ceiling, expected, "canonical {canonical}");
+            assert_eq!(legacy_request.ceiling, expected, "legacy {legacy}");
+        }
+
+        let unknown = parse_search_args(&args(&["q", "--max-sensitivity", "bogus"])).unwrap();
+        assert!(
+            proto_request(&unknown).is_err(),
+            "unknown CLI ceilings reject before service use"
+        );
+
+        // Stored-label interpretation remains on its historical spellings.
+        assert_eq!(
+            Sensitivity::from_name("personal"),
+            Some(Sensitivity::Personal)
+        );
+        assert_eq!(Sensitivity::from_name("internal"), None);
+    }
+
+    #[test]
     fn parse_defaults_match_atlas_search() {
         let p = parse_search_args(&args(&["rust error handling"])).unwrap();
         assert_eq!(p.query, "rust error handling");
         assert_eq!(p.k, 10);
         assert_eq!(p.pool, 100);
         assert_eq!(p.mode, "hybrid");
-        assert_eq!(p.max_sensitivity, "personal");
+        assert_eq!(p.max_sensitivity, "internal");
         let req = proto_request(&p).unwrap();
         assert_eq!(req.k, 10);
         assert_eq!(req.pool, 100);
