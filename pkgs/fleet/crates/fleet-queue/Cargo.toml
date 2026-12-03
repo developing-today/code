@@ -36,11 +36,13 @@ queue-broker = [
 ]
 secrets-broker = [
   "dep:chunked_transfer",
+  "dep:fleet-cert",
   "dep:fleet-config",
   "dep:libc",
   "dep:ureq",
   "dep:rustls",
   "dep:rustls-pki-types",
+  "dep:x509-parser",
 ]
 
 [dependencies]
