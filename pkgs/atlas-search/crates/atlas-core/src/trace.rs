@@ -331,10 +331,14 @@ impl ToolProvenance {
 /// call; until it lands, this returns null (recorded with its
 /// source, as the design allows for unreadable values), and later
 /// searches pick the finished hash up.
-fn executable_hash() -> Option<String> {
+fn executable_hash_state() -> &'static std::sync::Mutex<Option<Option<String>>> {
     static CACHE: OnceLock<std::sync::Mutex<Option<Option<String>>>> = OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn executable_hash() -> Option<String> {
     static SPAWNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let cache = executable_hash_state();
     if let Ok(guard) = cache.lock()
         && let Some(value) = &*guard
     {
@@ -345,8 +349,7 @@ fn executable_hash() -> Option<String> {
             let value = std::fs::read("/proc/self/exe")
                 .ok()
                 .map(|bytes| sha256_hex(&bytes));
-            let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
-            if let Ok(mut guard) = cache.lock() {
+            if let Ok(mut guard) = executable_hash_state().lock() {
                 *guard = Some(value);
             }
         });
@@ -1060,11 +1063,22 @@ mod tests {
         // the hash eventually becomes available as 64 hex chars.
         let first = executable_hash();
         assert!(first.as_ref().is_none_or(|h| h.len() == 64));
+        // The background computation must finish without any caller
+        // waiting on it. Its result is a 64-hex hash where the
+        // executable is readable, or a finished null where it is not
+        // (some runner sandboxes hide /proc/self/exe) — either is a
+        // landed state; never landing is the failure.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
-            if let Some(hash) = executable_hash() {
-                assert_eq!(hash.len(), 64);
-                assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
+            let landed = executable_hash_state()
+                .lock()
+                .map(|guard| guard.clone())
+                .unwrap_or(None);
+            if let Some(value) = landed {
+                if let Some(hash) = value {
+                    assert_eq!(hash.len(), 64);
+                    assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
+                }
                 break;
             }
             assert!(
