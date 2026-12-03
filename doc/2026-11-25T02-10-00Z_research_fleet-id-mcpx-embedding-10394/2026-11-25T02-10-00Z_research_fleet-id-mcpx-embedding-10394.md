@@ -162,3 +162,29 @@ What it costs:
 - The size and build-time numbers for (a): a `full` fleet build with
   `id-client` embedded, compared with today's, measured on a remote
   builder.
+
+## 7. Real-binary build attempts (2026-12-03)
+
+Two remote attempts reached the package check phases but produced no
+measurements:
+
+- Fleet run [`developing-today-forks/fleet#47061864526`](https://github.com/developing-today-forks/fleet/actions/runs/47061864526)
+  failed building the standalone ID default package. Its `ci-check`
+  phase passed 95 tests and failed
+  `cli_tests::test_world_verify_rejects_agree_but_mismatch_header` with
+  `the replayed records differ from the fixture's`. The script exited
+  before reaching mcpx.
+- Fleet run [`developing-today-forks/fleet#47071060277`](https://github.com/developing-today-forks/fleet/actions/runs/47071060277)
+  skipped ID and reached the standalone mcpx package check. Its Go check
+  failed because `MCPX_STATE_DIR` is written into a child environment but
+  is not listed as a `ScriptEnv` setter in `scriptenv_test.go`. It produced
+  no mcpx measurements.
+
+These are failed package checks, not performance results. The current
+measurement script selects the root `id-web` runtime package, whose flake
+sets `checkRuntimePackages = false`, and the `mcpx` derivation from the
+NixOS `amd` environment, whose `doCheck = false`; the standalone checks
+remain separate CI responsibilities. Fleet follow-up
+`fp_28ed41b8d16aefb81d4c2baef9acd9bd` is queued to run the measurements
+against those production package derivations. No real-binary numbers are
+available yet.
