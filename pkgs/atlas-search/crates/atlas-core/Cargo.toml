@@ -26,6 +26,10 @@ libc = "0.2"
 # Read-only ZIP access for the ChatGPT export adapter (chatgpt.rs, #14162):
 # ChatGPT exports download as .zip archives of conversations*.json shards.
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# The embedded-replica sync engine (`turso::replica_sync`, #11213): the
+# Turso sync SDK the stage-1 harness measured (#18548). Optional for the
+# same reason as lance: path consumers must not inherit its tree.
+turso = { version = "=0.8.4", features = ["sync"], optional = true }
 
 [features]
 # The native memory-lancedb reader (`memory::read_lancedb_store` and
@@ -34,6 +38,8 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # default-on reader would put lance into the fleet workspace's lockfile
 # and nix build. atlas-search's own CI and the atlas-stage CLI turn it on.
 lancedb = ["dep:arrow", "dep:lance", "dep:tokio"]
+# The production embedded-replica engine (`turso::replica_sync`).
+replica-sync = ["dep:turso", "dep:tokio"]
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }

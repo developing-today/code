@@ -15,6 +15,13 @@
 //! claim `a=rw` regardless), so minting goes through the `turso`
 //! CLI, whose tokens carry `a=ro`, and the named Bitwarden
 //! secrets hold CLI-minted tokens (#13284).
+//!
+//! [`ReplicaTransport`] is the embedded-replica form of the same seam
+//! (design 5.5, decision #12868): one process owns a pull-only local
+//! replica of a public or internal scan shard and reads it in-process.
+//! A secret-tier replica is refused before any token, file or network
+//! access. The Turso sync SDK engine is behind the `replica-sync`
+//! feature.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -33,6 +40,7 @@ use crate::filters::{
     turso_allowed_session_stmt, vector_top_k_stmt,
 };
 use crate::manifest::{LoadedManifest, Manifest, builtin_manifest, parse_manifest_rows};
+use crate::shards::{Tier, parse_shard_name};
 use crate::types::{
     BranchHit, BranchPools, BranchQuery, ChunkDetail, MessageRow, NeighborRow, Row, Stmt, Value,
     detail_from_row,
@@ -293,6 +301,274 @@ fn parse_pipeline_response(out: &Json) -> Result<(Vec<Vec<Row>>, Vec<Option<Stat
         usage.push(meter);
     }
     Ok((results, usage))
+}
+
+// --------------------------------------------------- embedded replica ---
+
+/// The named refusal for a secret-tier replica (decision #12868,
+/// design 5.5). A secret shard never leaves its home node, so a
+/// request for its replica fails with this message before any token
+/// is read, any replica file is opened, or any network call is made.
+pub const REPLICA_SECRET_TIER_REFUSED: &str = "replica: secret tier refused";
+
+/// One pull-only embedded replica of a scan shard: the tier the caller
+/// asked for, the shard's database name, its remote URL, and the
+/// absolute path of the local replica file the sync owner keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplicaTarget {
+    pub tier: Tier,
+    pub database: String,
+    pub remote_url: String,
+    pub local_path: PathBuf,
+}
+
+/// Check a replica request before anything touches a credential, a file
+/// or the network. The secret-tier refusal comes first, so a later
+/// field that is also wrong cannot mask it; then the database must name
+/// a scan shard of the requested tier (never a content store or the
+/// monolith), the URL must point at that same database, and the local
+/// path must be absolute.
+pub fn validate_replica_target(target: &ReplicaTarget) -> Result<()> {
+    let named_tier = parse_shard_name(&target.database).map(|(tier, _, _)| tier);
+    if target.tier == Tier::Secret || named_tier == Some(Tier::Secret) {
+        return Err(Error::fatal(REPLICA_SECRET_TIER_REFUSED));
+    }
+    if named_tier != Some(target.tier) {
+        return Err(Error::fatal(format!(
+            "replica: {} is not a {}-tier scan shard",
+            target.database, target.tier
+        )));
+    }
+    let url = target.remote_url.trim();
+    let host_prefix = format!("{}-", target.database);
+    let matches = ["libsql://", "turso://", "https://"]
+        .iter()
+        .filter_map(|scheme| url.strip_prefix(scheme))
+        .any(|host| host.starts_with(&host_prefix));
+    if !matches {
+        return Err(Error::fatal(format!(
+            "replica: remote URL does not name {}",
+            target.database
+        )));
+    }
+    if !target.local_path.is_absolute() {
+        return Err(Error::fatal("replica: local path must be absolute"));
+    }
+    Ok(())
+}
+
+/// The sync engine behind a replica. `open` bootstraps a new replica
+/// file or resumes an existing one; it is the only call that receives
+/// the token.
+pub trait ReplicaConnector {
+    type Replica: ReplicaHandle;
+    fn open(&self, target: &ReplicaTarget, token: &str) -> Result<Self::Replica>;
+}
+
+/// An open replica. Reads run on the local copy; `pull` is the one
+/// network operation and fetches remote changes, returning whether any
+/// arrived. Nothing here pushes: replicas are pull-only.
+pub trait ReplicaHandle: Send {
+    fn pull(&mut self) -> Result<bool>;
+    fn query(&mut self, stmt: &Stmt) -> Result<Vec<Row>>;
+}
+
+/// A [`PipelineTransport`] over an embedded replica, owned by the one
+/// process that syncs it (decision #12868). Reads and pulls share one
+/// handle behind a mutex, so no read overlaps a pull and no second
+/// connection reads a replica while it syncs. Being `Send + Sync`, it
+/// serves as a [`crate::shards::ShardTransport`] in the fan-out like the
+/// HTTP and local transports.
+pub struct ReplicaTransport<R: ReplicaHandle> {
+    target: ReplicaTarget,
+    replica: std::sync::Mutex<R>,
+}
+
+impl<R: ReplicaHandle> ReplicaTransport<R> {
+    /// Validate `target`, then ask `token` for the tier's credential,
+    /// then open the replica through `connector`, in that order. A
+    /// refused target never reaches the token source or the connector.
+    pub fn open<C>(
+        connector: &C,
+        target: ReplicaTarget,
+        token: impl FnOnce(Tier) -> Result<String>,
+    ) -> Result<ReplicaTransport<R>>
+    where
+        C: ReplicaConnector<Replica = R>,
+    {
+        validate_replica_target(&target)?;
+        let token = token(target.tier)?;
+        let replica = connector.open(&target, &token)?;
+        Ok(ReplicaTransport {
+            target,
+            replica: std::sync::Mutex::new(replica),
+        })
+    }
+
+    pub fn target(&self) -> &ReplicaTarget {
+        &self.target
+    }
+
+    /// One incremental pull from the remote shard; true when rows
+    /// changed.
+    pub fn pull(&self) -> Result<bool> {
+        self.lock()?.pull()
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, R>> {
+        self.replica
+            .lock()
+            .map_err(|_| Error::backend(format!("replica {}: lock poisoned", self.target.database)))
+    }
+}
+
+impl<R: ReplicaHandle> PipelineTransport for ReplicaTransport<R> {
+    fn pipeline(&self, stmts: &[Stmt]) -> Result<Vec<Vec<Row>>> {
+        let mut replica = self.lock()?;
+        stmts.iter().map(|s| replica.query(s)).collect()
+    }
+}
+
+/// The production replica engine: the Turso sync SDK (the same
+/// `turso` 0.8.4 sync builder the stage-1 harness measured, #18548).
+/// Off by default, like `lancedb`, so path consumers of atlas-core do
+/// not inherit its dependency tree.
+#[cfg(feature = "replica-sync")]
+pub mod replica_sync {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use super::{ReplicaConnector, ReplicaHandle, ReplicaTarget};
+    use crate::error::{Error, Result};
+    use crate::types::{Row, Stmt, Value};
+
+    fn sdk(e: impl std::fmt::Display) -> Error {
+        Error::backend(format!("replica: {e}"))
+    }
+
+    pub struct TursoSyncConnector {
+        runtime: Arc<tokio::runtime::Runtime>,
+    }
+
+    impl TursoSyncConnector {
+        pub fn new() -> Result<TursoSyncConnector> {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(sdk)?;
+            Ok(TursoSyncConnector {
+                runtime: Arc::new(runtime),
+            })
+        }
+    }
+
+    /// A new replica file is created mode 0600 before the SDK fills
+    /// it; an existing one is resumed only if it is a regular file
+    /// that only its owner can read.
+    fn prepare_replica_file(path: &Path) -> Result<()> {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        match std::fs::metadata(path) {
+            Ok(meta) => {
+                if !meta.is_file() || meta.mode() & 0o077 != 0 {
+                    return Err(Error::fatal(format!(
+                        "replica: {} must be a regular file with mode 0600",
+                        path.display()
+                    )));
+                }
+                Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(path)
+                    .map_err(sdk)?;
+                Ok(())
+            }
+            Err(e) => Err(sdk(e)),
+        }
+    }
+
+    pub struct TursoSyncReplica {
+        runtime: Arc<tokio::runtime::Runtime>,
+        database: turso::sync::Database,
+        connection: turso::Connection,
+    }
+
+    impl ReplicaConnector for TursoSyncConnector {
+        type Replica = TursoSyncReplica;
+
+        fn open(&self, target: &ReplicaTarget, token: &str) -> Result<TursoSyncReplica> {
+            prepare_replica_file(&target.local_path)?;
+            let path = target.local_path.to_string_lossy().to_string();
+            let (database, connection) = self.runtime.block_on(async {
+                let database = turso::sync::Builder::new_remote(&path)
+                    .with_remote_url(&target.remote_url)
+                    .with_auth_token(token.to_string())
+                    .with_client_name("atlas-core")
+                    .build()
+                    .await
+                    .map_err(sdk)?;
+                let connection = database.connect().await.map_err(sdk)?;
+                Ok::<_, Error>((database, connection))
+            })?;
+            Ok(TursoSyncReplica {
+                runtime: self.runtime.clone(),
+                database,
+                connection,
+            })
+        }
+    }
+
+    fn to_sdk(v: &Value) -> turso::Value {
+        match v {
+            Value::Null => turso::Value::Null,
+            Value::Integer(i) => turso::Value::Integer(*i),
+            Value::Float(f) => turso::Value::Real(*f),
+            Value::Text(t) => turso::Value::Text(t.clone()),
+            Value::Blob(b) => turso::Value::Blob(b.clone()),
+        }
+    }
+
+    fn from_sdk(v: turso::Value) -> Value {
+        match v {
+            turso::Value::Null => Value::Null,
+            turso::Value::Integer(i) => Value::Integer(i),
+            turso::Value::Real(f) => Value::Float(f),
+            turso::Value::Text(t) => Value::Text(t),
+            turso::Value::Blob(b) => Value::Blob(b),
+        }
+    }
+
+    impl ReplicaHandle for TursoSyncReplica {
+        fn pull(&mut self) -> Result<bool> {
+            self.runtime.block_on(self.database.pull()).map_err(sdk)
+        }
+
+        fn query(&mut self, stmt: &Stmt) -> Result<Vec<Row>> {
+            let connection = &self.connection;
+            self.runtime.block_on(async {
+                let mut prepared = connection.prepare(&stmt.sql).await.map_err(sdk)?;
+                let names: Vec<String> = prepared
+                    .columns()
+                    .iter()
+                    .map(|c| c.name().to_string())
+                    .collect();
+                let params: Vec<turso::Value> = stmt.args.iter().map(to_sdk).collect();
+                let mut rows = prepared.query(params).await.map_err(sdk)?;
+                let mut out = Vec::new();
+                while let Some(row) = rows.next().await.map_err(sdk)? {
+                    let mut pairs = Vec::with_capacity(names.len());
+                    for (i, name) in names.iter().enumerate() {
+                        pairs.push((name.clone(), from_sdk(row.get_value(i).map_err(sdk)?)));
+                    }
+                    out.push(Row::new(pairs));
+                }
+                Ok(out)
+            })
+        }
+    }
 }
 
 // ------------------------------------------------------------- token ----
