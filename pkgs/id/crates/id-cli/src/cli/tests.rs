@@ -3486,6 +3486,13 @@ fn world_program_subcommands_parse() {
         }
         other => panic!("unexpected: {other:?}"),
     }
+    match program(&["history", "/tmp/w"]) {
+        ProgramCommand::History { dir, json } => {
+            assert_eq!(dir, std::path::PathBuf::from("/tmp/w"));
+            assert!(!json);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
     assert!(Cli::try_parse_from(["id", "world", "program", "policy", "/tmp/w", "loose"]).is_err());
     assert!(Cli::try_parse_from(["id", "world", "program", "update", "/tmp/w"]).is_err());
 }

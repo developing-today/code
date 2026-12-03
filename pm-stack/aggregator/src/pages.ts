@@ -226,6 +226,15 @@ export const PAGES: PageDef[] = [
     nav: "dropdown",
   },
   {
+    id: "outcomes",
+    title: "Outcomes",
+    route: "/outcomes",
+    api: "/api/outcomes.json",
+    blurb: "Outcome facts rolled up by job, model and session, with quality links and drill-through to the exact facts.",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
     id: "comments-queue",
     title: "Comments queue",
     route: "/comments",

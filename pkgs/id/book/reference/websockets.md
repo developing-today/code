@@ -123,7 +123,7 @@ Rules that apply to every frame:
 
 | Kind                       | Notes                                                                                                                        |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `join`                     | Fields: `capability`, optional `after`, `screen_patches`, `screen_msgpack`, `resume_token`, `agent_profile`, `device_input`. |
+| `join`                     | Fields: `capability`, optional `expected_module_hash`, `after`, `screen_patches`, `screen_msgpack`, `resume_token`, `agent_profile`, `device_input`. A browser sends the expected module hash only after verifying the signed current-release declaration and exact module bytes over HTTP. If a module is active, the actor compares this hash with the active hash in the same serialized command that admits the participant; a missing, stale, or mismatched hash refuses the join before admission. |
 | `info`                     | Session information request.                                                                                                 |
 | `metrics`                  | Metrics request.                                                                                                             |
 | `records`                  | Records request.                                                                                                             |

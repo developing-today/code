@@ -515,6 +515,15 @@ mod tests {
             .is_none()
         );
         assert!(bare_claim_refusal(&mk(&["--handoff"]), &None).is_none());
+        // #19313: a directed claim that carries a manual override is
+        // still claim intent, not a bare claim.
+        assert!(
+            bare_claim_refusal(
+                &mk(&["--task", "123", "--manual-override", "verified"]),
+                &None
+            )
+            .is_none()
+        );
     }
 
     #[test]

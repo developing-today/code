@@ -95,7 +95,7 @@ describe("world page invite/view/error frame shapes (#7924)", () => {
     root = document.querySelector<HTMLElement>("[data-world-app]") as HTMLElement;
     expect(root.dataset.initialized).toBe("true");
     capability().value = "guest-capability";
-    clickWorldJoin(root);
+    await clickWorldJoin(root);
     expect(FakeSocket.all).toHaveLength(1);
     socket = FakeSocket.all[0];
     socket.open();

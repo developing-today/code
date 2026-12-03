@@ -180,6 +180,7 @@ One file is the single source for every search-parameter default shared by the C
   "variant": "raw",
   "raw": false,
   "no_cache": false,
+  "realtime": false,
   "wait": false,
   "hydrate": 0,
   "raw_mode": "off"

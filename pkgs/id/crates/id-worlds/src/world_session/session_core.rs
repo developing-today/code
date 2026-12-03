@@ -19,6 +19,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
     match frame {
         ClientFrame::Join {
             capability,
+            expected_module_hash,
             after,
             screen_patches,
             screen_msgpack,
@@ -36,6 +37,7 @@ pub(crate) async fn run_world_session<I: SessionIo>(
                 io,
                 world_name,
                 JoinCapability::from_wire(capability),
+                expected_module_hash,
                 after,
                 screen_patches,
                 screen_msgpack,
@@ -577,6 +579,7 @@ async fn query_session<I: SessionIo>(
         match frame {
             ClientFrame::Join {
                 capability,
+                expected_module_hash,
                 after,
                 screen_patches,
                 screen_msgpack,
@@ -594,6 +597,7 @@ async fn query_session<I: SessionIo>(
                     io,
                     world_name,
                     JoinCapability::from_wire(capability),
+                    expected_module_hash,
                     after,
                     screen_patches,
                     screen_msgpack,

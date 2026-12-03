@@ -26,6 +26,8 @@ use crate::currency::snapshot::{self, SnapshotError, TokenSnapshot, sign_snapsho
 use crate::currency::{IssuerId, issuer_id};
 use crate::issuer_rotation::ChainStatus;
 
+mod convert;
+
 /// Errors from graph-native client operations.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -54,6 +56,27 @@ pub enum ClientError {
     /// retried into a second operation.
     #[error("idempotency ID was already used for a different intent")]
     IdempotencyConflict,
+    /// A conversion failed the spec §5 pre-execution checks.
+    #[error(transparent)]
+    Execution(#[from] crate::currency::swap::ExecutionError),
+    /// This client's key is not the party the swap call needs.
+    #[error("client key is not the right party to this swap")]
+    NotSwapParty,
+    /// The swap agreement is not signed by the parties it needs yet.
+    #[error("swap agreement is not signed by both parties")]
+    SwapNotAgreed,
+    /// The agreement's terms are not what the cited offer yields.
+    #[error("swap agreement terms do not match the offer")]
+    SwapMismatch,
+    /// This client already signed its leg of the swap.
+    #[error("this client already sent its swap leg")]
+    SwapLegAlreadySent,
+    /// The swap's completion window has closed.
+    #[error("swap completion window has closed")]
+    SwapWindowClosed,
+    /// The swap has not executed, so no receipt may be emitted.
+    #[error("swap has not executed")]
+    SwapNotExecuted,
 }
 
 /// A mutating call the client can replay safely under an idempotency ID.
@@ -576,6 +599,7 @@ impl GraphCurrencyClient {
             to,
             seq_ref: u64::from(seq),
             memo,
+            agreement: None,
         };
         let encoded = body.body()?;
         let event = sign_transfer(&self.key, seq, self.backlink(), &body, self.frontier()?)?;

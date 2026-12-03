@@ -1368,6 +1368,16 @@ pub enum ProgramCommand {
         #[arg(long)]
         json: bool,
     },
+    /// List the world's bundle installs, oldest first, as its journal
+    /// records them: each version, its journal sequence and the policy
+    /// chosen at that install. Reads only; the world is not opened.
+    History {
+        /// Directory of the world (the one holding `journal.jsonl`).
+        dir: PathBuf,
+        /// Print one JSON object instead of text lines.
+        #[arg(long)]
+        json: bool,
+    },
     /// Set how the world's bundle install follows later versions. The
     /// change is journaled and survives a restart.
     Policy {

@@ -160,6 +160,8 @@ pub(crate) const HOST_RESERVED_ROUTES: &[&str] = &[
     "/explore/act",
     "/invite",
     "/api/world/invite",
+    "/api/world/current-release",
+    "/api/world/current-release/module",
     "/api/world/host-view",
     "/api/world/metrics",
     "/api/world/directory",

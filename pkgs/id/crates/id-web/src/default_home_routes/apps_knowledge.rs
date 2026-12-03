@@ -1,7 +1,7 @@
 //! Notion workspace & importer, Obsidian vault & `#17070`/`#1369` editor,
 //! Core Graph D2 transclusion (`A1–A10` + live/snapshot), and Interchange export/import routes.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::sync::{PoisonError, RwLock};
 
@@ -109,14 +109,64 @@ struct CoreGraphLink {
 /// members), so they are not taken here.
 const CORE_GRAPH_LINK_VERBS: [&str; 5] = ["reply", "quote", "mention", "attach", "supersede"];
 
+/// What a change touched, so a reader of the journal sees only changes to
+/// what they may read now.
+#[derive(Debug, Clone)]
+enum CoreGraphChangeOf {
+    /// An object or a collection, by its own id.
+    Item,
+    /// A typed link, seen by whoever may read its source.
+    Link { source: String },
+}
+
+/// One entry of the core graph's change journal.
+#[derive(Debug, Clone)]
+struct CoreGraphChange {
+    seq: u64,
+    id: String,
+    what: &'static str,
+    of: CoreGraphChangeOf,
+}
+
+/// The most changes the journal keeps; older ones fall off the front.
+const CORE_GRAPH_JOURNAL_CAP: usize = 4096;
+
 #[derive(Debug)]
 struct CoreGraphState {
     objects: HashMap<String, CoreGraphObject>,
     collections: HashMap<String, CoreGraphCollection>,
     links: HashMap<String, CoreGraphLink>,
+    /// Recent changes, oldest first, for "what changed" discovery.
+    journal: VecDeque<CoreGraphChange>,
+    next_seq: u64,
 }
 
 impl CoreGraphState {
+    /// Record that `id` changed. Sequence numbers start at 1 and only grow.
+    fn note_change(&mut self, id: &str, what: &'static str, of: CoreGraphChangeOf) {
+        self.next_seq += 1;
+        self.journal.push_back(CoreGraphChange {
+            seq: self.next_seq,
+            id: id.to_owned(),
+            what,
+            of,
+        });
+        while self.journal.len() > CORE_GRAPH_JOURNAL_CAP {
+            self.journal.pop_front();
+        }
+    }
+
+    /// Whether `viewer` may see a journal entry: the item as it is now, or
+    /// the link's source as it is now.
+    fn change_visible(&self, change: &CoreGraphChange, viewer: &str) -> bool {
+        match &change.of {
+            CoreGraphChangeOf::Item => self.source_readable(&change.id, viewer),
+            CoreGraphChangeOf::Link { source } => {
+                self.links.contains_key(&change.id) && self.source_readable(source, viewer)
+            }
+        }
+    }
+
     /// Whether `viewer` may see what hangs off `id`: a readable object, or
     /// any collection (collections are containers anyone may see).
     fn source_readable(&self, id: &str, viewer: &str) -> bool {
@@ -315,6 +365,8 @@ impl Default for CoreGraphState {
             objects,
             collections,
             links: HashMap::new(),
+            journal: VecDeque::new(),
+            next_seq: 0,
         }
     }
 }
@@ -649,6 +701,7 @@ impl KnowledgeState {
                     },
                 );
             }
+            cg.note_change(&id, "imported", CoreGraphChangeOf::Item);
             new_ids.insert(id.clone());
             imported.push(id);
         }
@@ -692,6 +745,13 @@ impl KnowledgeState {
                             source: source.clone(),
                             target: target.clone(),
                             author: actor.to_owned(),
+                        },
+                    );
+                    cg.note_change(
+                        &id,
+                        "linked",
+                        CoreGraphChangeOf::Link {
+                            source: source.clone(),
                         },
                     );
                     true
@@ -848,6 +908,7 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/api/core-graph/link", post(api_core_graph_link))
         .route("/api/core-graph/backlinks", get(api_core_graph_backlinks))
+        .route("/api/core-graph/changes", get(api_core_graph_changes))
         .route("/api/core-graph/direct", get(api_core_graph_direct))
         .route("/api/core-graph/transclude", post(api_core_graph_transclude))
         // Interchange
@@ -1674,6 +1735,12 @@ async fn api_core_graph_object_post(
             pinned_snapshot_body,
         },
     );
+    let what = if existing.is_some() {
+        "edited"
+    } else {
+        "created"
+    };
+    cg.note_change(&req.id, what, CoreGraphChangeOf::Item);
 
     json_nosniff(
         StatusCode::OK,
@@ -1772,6 +1839,7 @@ async fn api_core_graph_edit(
         }
         doc.body.clone_from(&req.body);
         doc.version.clone_from(&version);
+        cg.note_change(&id, "edited", CoreGraphChangeOf::Item);
     } else {
         cg.objects.insert(
             id.clone(),
@@ -1789,6 +1857,7 @@ async fn api_core_graph_edit(
                 pinned_snapshot_body: "Initial Cobweb source paragraph".to_owned(),
             },
         );
+        cg.note_change(&id, "created", CoreGraphChangeOf::Item);
     }
     json_nosniff(
         StatusCode::OK,
@@ -1839,6 +1908,7 @@ async fn api_core_graph_collection(
         .core_graph
         .write()
         .unwrap_or_else(PoisonError::into_inner);
+    let replacing = cg.collections.get(&req.id).is_some();
     if let Some(existing) = cg.collections.get(&req.id) {
         let actor = req.actor.as_deref().unwrap_or("outsider");
         if !can_organise_cg_collection(existing, actor) {
@@ -1855,6 +1925,8 @@ async fn api_core_graph_collection(
             members: members.clone(),
         },
     );
+    let what = if replacing { "replaced" } else { "created" };
+    cg.note_change(&req.id, what, CoreGraphChangeOf::Item);
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "id": req.id, "members": members }),
@@ -1888,10 +1960,14 @@ async fn api_core_graph_collection_add(
         return organise_forbidden();
     }
     // Adding a member twice changes nothing.
-    if !col.members.contains(&req.member_id) {
+    let added = !col.members.contains(&req.member_id);
+    if added {
         col.members.push(req.member_id);
     }
     let members = col.members.clone();
+    if added {
+        cg.note_change(&req.id, "member_added", CoreGraphChangeOf::Item);
+    }
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "id": req.id, "members": members }),
@@ -1970,6 +2046,13 @@ async fn api_core_graph_link(
             author: actor.to_owned(),
         },
     );
+    cg.note_change(
+        &req.id,
+        "linked",
+        CoreGraphChangeOf::Link {
+            source: req.source.clone(),
+        },
+    );
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "id": req.id, "verb": req.verb }),
@@ -2035,6 +2118,50 @@ async fn api_core_graph_backlinks(
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "id": query.id, "links": links }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+struct CoreGraphChangesQuery {
+    viewer: Option<String>,
+    /// Return only changes after this sequence number (0 for all kept).
+    since: Option<u64>,
+    /// At most this many changes (default 50, at most 200).
+    limit: Option<usize>,
+}
+
+/// What changed: the journal's entries after `since` that the viewer may
+/// read now, oldest first. `next` is the cursor to pass as `since` next
+/// time; `truncated` says older changes after `since` have fallen off the
+/// journal. An entry names the item and what happened to it, never what
+/// was added to it, so a collection's new member is not named here.
+async fn api_core_graph_changes(
+    State(state): State<AppState>,
+    Query(query): Query<CoreGraphChangesQuery>,
+) -> Response {
+    let viewer = query.viewer.as_deref().unwrap_or("outsider");
+    let since = query.since.unwrap_or(0);
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let kn = &state.default_home.routes_state().knowledge;
+    let cg = kn.core_graph.read().unwrap_or_else(PoisonError::into_inner);
+    let truncated = cg
+        .journal
+        .front()
+        .is_some_and(|c| c.seq > since.saturating_add(1));
+    let mut changes = Vec::new();
+    let mut next = since;
+    for change in cg.journal.iter().filter(|c| c.seq > since) {
+        if changes.len() == limit {
+            break;
+        }
+        next = change.seq;
+        if cg.change_visible(change, viewer) {
+            changes.push(json!({ "seq": change.seq, "id": change.id, "what": change.what }));
+        }
+    }
+    json_nosniff(
+        StatusCode::OK,
+        json!({ "ok": true, "changes": changes, "next": next, "truncated": truncated }),
     )
 }
 
