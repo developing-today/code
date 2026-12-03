@@ -119,6 +119,15 @@
 #                             never a fresh anonymous mktemp dir
 #                             (darwin-nix#373). Created mode 0700:
 #                             it holds minted database tokens.
+#   TURSO_EXPORT_ONLY       optional mesh seam: export exactly this
+#                             class-A database instead of the full
+#                             inventory. Requires the two output paths
+#                             below; an unknown database is an error.
+#   TURSO_EXPORT_SQL_OUT    optional mesh seam: write the repaired,
+#                             validated SQL dump here instead of filing
+#                             a cold-store backup.
+#   TURSO_EXPORT_SQLITE_OUT optional mesh seam: write the rebuilt,
+#                             integrity-checked SQLite file here.
 #
 # A database that fails any stage prints a loud ERROR line naming it;
 # the run continues with the remaining databases and exits non-zero
@@ -132,7 +141,41 @@ if (($# > 0)); then
   exit 2
 fi
 
+EXPORT_ONLY="${TURSO_EXPORT_ONLY:-}"
+EXPORT_SQL_OUT="${TURSO_EXPORT_SQL_OUT:-}"
+EXPORT_SQLITE_OUT="${TURSO_EXPORT_SQLITE_OUT:-}"
+MESH_OUTPUT_MODE=0
+if [[ -n ${EXPORT_ONLY} || -n ${EXPORT_SQL_OUT} || -n ${EXPORT_SQLITE_OUT} ]]; then
+  if [[ -z ${EXPORT_ONLY} || -z ${EXPORT_SQL_OUT} || -z ${EXPORT_SQLITE_OUT} ]]; then
+    echo "turso export: TURSO_EXPORT_ONLY, TURSO_EXPORT_SQL_OUT and TURSO_EXPORT_SQLITE_OUT must be set together" >&2
+    exit 2
+  fi
+  case "${EXPORT_ONLY}" in
+  atlas | fleet-platform | fleet-queue) ;;
+  *) echo "turso export: unsupported class-A database name" >&2; exit 2 ;;
+  esac
+  if [[ ${EXPORT_SQL_OUT} == "${EXPORT_SQLITE_OUT}" ]]; then
+    echo "turso export: SQL dump and SQLite output paths must differ" >&2
+    exit 2
+  fi
+  for output in "${EXPORT_SQL_OUT}" "${EXPORT_SQLITE_OUT}"; do
+    if [[ ${output} != /* || ${output%/*} == "${output}" || ! -d ${output%/*} ]]; then
+      echo "turso export: mesh output paths must be absolute paths in existing directories" >&2
+      exit 2
+    fi
+    if [[ -e ${output} || -L ${output} ]]; then
+      echo "turso export: refusing to overwrite an existing mesh output file" >&2
+      exit 2
+    fi
+  done
+  MESH_OUTPUT_MODE=1
+fi
+
 if [[ -z ${TURSO_PLATFORM_API_TOKEN:-} ]]; then
+  if [[ ${MESH_OUTPUT_MODE} -eq 1 ]]; then
+    echo "turso export: ERROR: TURSO_PLATFORM_API_TOKEN not set for class-A mesh export" >&2
+    exit 1
+  fi
   echo "turso export: skipped (TURSO_PLATFORM_API_TOKEN not set)"
   exit 0
 fi
@@ -269,9 +312,22 @@ if [[ ${#DB_ROWS[@]} -eq 0 ]]; then
   echo "turso export: ERROR: Platform API returned no databases for org ${ORG}" >&2
   exit 1
 fi
+if [[ ${MESH_OUTPUT_MODE} -eq 1 ]]; then
+  selected_rows=()
+  for row in "${DB_ROWS[@]}"; do
+    if [[ ${row%%$'\t'*} == "${EXPORT_ONLY}" ]]; then
+      selected_rows+=("${row}")
+    fi
+  done
+  if [[ ${#selected_rows[@]} -ne 1 ]]; then
+    echo "turso export: ERROR: class-A database ${EXPORT_ONLY} is not present exactly once in the Platform API inventory" >&2
+    exit 1
+  fi
+  DB_ROWS=("${selected_rows[@]}")
+fi
 # TURSO_EXPORT_LAST: move the named (largest) databases to the end so
 # a slow one cannot keep the rest from being filed.
-if [[ -n ${EXPORT_LAST// /} ]]; then
+if [[ ${MESH_OUTPUT_MODE} -eq 0 && -n ${EXPORT_LAST// /} ]]; then
   ROWS_FIRST=()
   ROWS_LAST=()
   for row in "${DB_ROWS[@]}"; do
@@ -434,6 +490,16 @@ PY
     [[ ! ${user_tables} =~ ^[0-9]+$ ]] || [[ ${user_tables} -lt 1 ]]; then
     echo "turso export: ERROR: ${name}: rebuilt file has no user tables (dump may be truncated or empty)" >&2
     return 1
+  fi
+
+  if [[ ${MESH_OUTPUT_MODE} -eq 1 ]]; then
+    if ! cp -- "${filtered_sql}" "${EXPORT_SQL_OUT}" ||
+      ! cp -- "${db_file}" "${EXPORT_SQLITE_OUT}"; then
+      echo "turso export: ERROR: ${name}: could not write the validated mesh export artifacts" >&2
+      return 1
+    fi
+    echo "turso export: ${name}: validated mesh artifacts ready (tables=${user_tables})"
+    return 0
   fi
 
   if ! gzip -6 -f "${db_file}"; then
