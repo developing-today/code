@@ -12,6 +12,7 @@ pub(crate) mod apps_social_feed;
 pub(crate) mod apps_talk_collab;
 pub(crate) mod layout_caps;
 pub(crate) mod viewers_media;
+pub(crate) mod viewers_wasm;
 
 /// Aggregate per-[`AppState`] mutable state for all modular `default_home_routes`
 /// submodules (strictly isolated per server instance; zero process-wide statics).

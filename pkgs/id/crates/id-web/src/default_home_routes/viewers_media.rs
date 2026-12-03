@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{PoisonError, RwLock};
 
@@ -28,6 +27,7 @@ use super::apps_common::{
     blake3_bytes, blake3_hex, detect_image_magic, evaluate_read_authority, hex_encode,
     html_nosniff, image_magic_matches, json_nosniff, parse_png_ihdr_dims, unix_now_ms,
 };
+use super::viewers_wasm::{apps_wasm_file_handler, static_wasm_file_handler};
 
 const MAX_IMAGE_PIXELS: u64 = 67_108_864;
 const MAX_BUNDLE_MANIFEST_BYTES: usize = 1_048_576;
@@ -2349,171 +2349,4 @@ async fn api_transport_receive(
             "authenticated_sender": env.authenticated_sender,
         }),
     )
-}
-
-// =============================================================================
-// Real Disk-Compiled Web ABI v1 `.wasm` Asset Delivery
-// =============================================================================
-
-fn is_valid_wasm_app_slug(slug: &str) -> bool {
-    !slug.is_empty()
-        && slug.len() <= 64
-        && !slug.contains("..")
-        && slug
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
-fn read_valid_wasm_file(path: &std::path::Path) -> Option<Vec<u8>> {
-    let bytes = std::fs::read(path).ok()?;
-    bytes
-        .starts_with(&[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])
-        .then_some(bytes)
-}
-
-fn find_disk_web_wasm(app: &str) -> Option<Vec<u8>> {
-    // If `ID_APPS_DIR` is explicitly set (non-empty), search ONLY inside it
-    // (canonicalized confinement) and fail closed with 404 when missing.
-    if let Some(dir) = std::env::var_os("ID_APPS_DIR").filter(|v| !v.is_empty()) {
-        let base = PathBuf::from(dir);
-        let base_real = std::fs::canonicalize(&base).ok()?;
-        let scoped = [
-            base_real
-                .join(app)
-                .join("web")
-                .join(format!("{app}-web.wasm")),
-            base_real.join(format!("{app}-web.wasm")),
-        ];
-        for cand in scoped {
-            if let Ok(cand_real) = std::fs::canonicalize(&cand)
-                && cand_real.starts_with(&base_real)
-                && cand_real.is_file()
-                && let Some(bytes) = read_valid_wasm_file(&cand_real)
-            {
-                return Some(bytes);
-            }
-        }
-        return None;
-    }
-
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    let filename = format!("{app}-web.wasm");
-
-    // 1. Relative to current working directory (repo root or `pkgs/id`)
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(
-            cwd.join("pkgs")
-                .join("id")
-                .join("apps")
-                .join(app)
-                .join("web")
-                .join(&filename),
-        );
-        candidates.push(cwd.join("apps").join(app).join("web").join(&filename));
-        candidates.push(
-            cwd.join("pkgs")
-                .join("id")
-                .join("examples")
-                .join("roc-web-wasm")
-                .join("web")
-                .join("apps")
-                .join(&filename),
-        );
-        candidates.push(
-            cwd.join("examples")
-                .join("roc-web-wasm")
-                .join("web")
-                .join("apps")
-                .join(&filename),
-        );
-    }
-
-    // 2. Relative to current executable ancestors (works when `id serve` runs from `/tmp/...`)
-    if let Ok(exe) = std::env::current_exe() {
-        for ancestor in exe.ancestors().skip(1).take(5) {
-            candidates.push(ancestor.join("apps").join(app).join("web").join(&filename));
-            candidates.push(
-                ancestor
-                    .join("pkgs")
-                    .join("id")
-                    .join("apps")
-                    .join(app)
-                    .join("web")
-                    .join(&filename),
-            );
-            candidates.push(
-                ancestor
-                    .join("examples")
-                    .join("roc-web-wasm")
-                    .join("web")
-                    .join("apps")
-                    .join(&filename),
-            );
-        }
-    }
-
-    // 3. Compile-time `CARGO_MANIFEST_DIR` fallback (`.../pkgs/id/crates/id-web` -> `.../pkgs/id`)
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    if let Some(pkgs_id_dir) = manifest_dir.parent().and_then(|p| p.parent()) {
-        candidates.push(
-            pkgs_id_dir
-                .join("apps")
-                .join(app)
-                .join("web")
-                .join(&filename),
-        );
-        candidates.push(
-            pkgs_id_dir
-                .join("examples")
-                .join("roc-web-wasm")
-                .join("web")
-                .join("apps")
-                .join(&filename),
-        );
-    }
-
-    for path in candidates {
-        if let Some(bytes) = read_valid_wasm_file(&path) {
-            return Some(bytes);
-        }
-    }
-    None
-}
-
-fn serve_web_wasm_file(file: &str) -> Response {
-    let Some(raw_app) = file.strip_suffix("-web.wasm") else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "not_found" }),
-        );
-    };
-    if !is_valid_wasm_app_slug(raw_app) {
-        return json_nosniff(
-            StatusCode::BAD_REQUEST,
-            json!({ "ok": false, "error": "invalid_wasm_slug" }),
-        );
-    }
-    let Some(bytes) = find_disk_web_wasm(raw_app) else {
-        return json_nosniff(
-            StatusCode::NOT_FOUND,
-            json!({ "ok": false, "error": "wasm_not_found" }),
-        );
-    };
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, "application/wasm"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        ],
-        bytes,
-    )
-        .into_response()
-}
-
-async fn static_wasm_file_handler(Path(file): Path<String>) -> Response {
-    serve_web_wasm_file(&file)
-}
-
-async fn apps_wasm_file_handler(Path(file): Path<String>) -> Response {
-    serve_web_wasm_file(&file)
 }
