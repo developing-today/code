@@ -45,7 +45,16 @@ func TestLiveRegistrySearchReachesTheOfficialRegistry(t *testing.T) {
 		t.Fatalf("the official registry returned no servers for a broad name search; the client reached something that is not the live catalogue:\n%s", out)
 	}
 	for _, entry := range doc.Servers {
+		// The CLI emits each result as the server object itself; the
+		// registry API's wrapped {server: ...} envelope is unwrapped
+		// before printing (firsthand from run 47190846412's failure
+		// output, where every entry carried name/version at top level
+		// and none carried a "server" key). Accept either shape so the
+		// leg asserts on the catalogue, not on the envelope.
 		server, _ := entry["server"].(map[string]any)
+		if server == nil {
+			server = entry
+		}
 		name, _ := server["name"].(string)
 		version, _ := server["version"].(string)
 		if strings.TrimSpace(name) == "" || strings.TrimSpace(version) == "" {
