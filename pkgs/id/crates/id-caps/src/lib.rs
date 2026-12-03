@@ -38,6 +38,7 @@ pub mod platform_declaration;
 pub mod portal;
 pub mod preflight;
 pub mod query_cap;
+pub mod query_ceiling;
 pub mod role_config;
 pub mod shared_review;
 pub mod surface_host;
