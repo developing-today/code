@@ -907,7 +907,22 @@ fn parse_module(path: &Path, text: &str) -> Result<Module, UsedCapsError> {
     if let Some(kw @ ("app" | "package" | "platform" | "module")) = ident(tokens.first()) {
         module.kind = Some(kw.to_owned());
         i = 1;
-        while i < tokens.len() && !(tokens[i].line_start && tokens[i].col == 0) {
+        // The header runs until the first depth-0 column-0 token past
+        // its opening line. Depth matters: a multi-line header whose
+        // closing brace sits in column 0 (the starter apps' `app`
+        // headers, which add package entries beside `pf: platform`)
+        // is still header, not a top-level item.
+        let mut depth = 0isize;
+        while i < tokens.len() {
+            let t = &tokens[i];
+            if depth == 0 && i > 1 && t.line_start && t.col == 0 {
+                break;
+            }
+            match t.tok {
+                Tok::Op("(" | "[" | "{") => depth += 1,
+                Tok::Op(")" | "]" | "}") => depth -= 1,
+                _ => {}
+            }
             i += 1;
         }
         module.header = tokens[..i].to_vec();
@@ -1828,6 +1843,31 @@ Cap := { next : U64 }.{
             used.entry_points(),
             &names(&["main.init", "main.update", "main.wants"])
         );
+    }
+
+    // The starter apps' header shape: multi-line, a package entry
+    // beside `pf: platform`, and the closing brace in column 0. The
+    // header skip must consume that brace as header, not fail on it
+    // as an unrecognised top-level item (#18877 fixture evidence).
+    #[test]
+    fn multiline_app_header_with_package_entry_scans() {
+        let mut files = tree(&app("init = |_seed| 0\n"));
+        files.insert(
+            PathBuf::from("/fx/app/main.roc"),
+            "app [program] {\n    pf: platform \"../pf/platform.roc\",\n    lib: \"../lib/main.roc\",\n}\n\nimport pf.Cap\nimport lib.Lib\n\nprogram = { init, update, wants }\n\ninit = |_seed| Lib.greet(Cap.read_request(\"r0\"))\n\nupdate = |model, _pid, _ev| model\n\nwants = |_model| \"{}\"\n"
+                .to_owned(),
+        );
+        files.insert(
+            PathBuf::from("/fx/lib/main.roc"),
+            "package [Lib] {}\n".to_owned(),
+        );
+        files.insert(
+            PathBuf::from("/fx/lib/Lib.roc"),
+            "greet = |n| n\n".to_owned(),
+        );
+        let used = derive_used_caps(&files, Path::new("/fx/app/main.roc"), None).unwrap();
+        assert_eq!(used.used(), &names(&["records.read"]));
+        assert!(used.certified());
     }
 
     // §9.2
