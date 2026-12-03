@@ -262,6 +262,24 @@ pub enum JournalEntry {
         /// The seed the program was installed with.
         seed: u64,
     },
+    /// The state an upgraded program starts from (#8546). Written in the
+    /// same transaction as, and immediately after, the `Committed`
+    /// `ProgramInstalled` event at `sequence`. The install event stays the
+    /// ordinary one, so every reader that finds installs by it is
+    /// unchanged; this entry only tells restore to start that replacement
+    /// from `snapshot` instead of from `init(seed)`, because the upgrade
+    /// carried the running program's state across. The snapshot already
+    /// reflects every input and transfer the previous program applied, so
+    /// restore replays nothing from before it. Requires
+    /// [`JOURNAL_VERSION_PROGRAM_UPGRADE`].
+    ProgramStateCarried {
+        /// Sequence of the `ProgramInstalled` event this state belongs to.
+        sequence: u64,
+        /// Module hash of the program the state was carried from.
+        from_module_hash: String,
+        /// The replacement's starting state, as program snapshot text.
+        snapshot: String,
+    },
     /// The world was forked from another world (F12.2). Journal-only: the
     /// copied entries already reproduce the parent's state, and this entry
     /// records the origin so a fork can trace its provenance.
@@ -987,10 +1005,17 @@ pub const JOURNAL_VERSION_APPEND_STAMP: u32 = 19;
 /// containing one must be refused at the header check instead.
 pub const JOURNAL_VERSION_MIRROR_RECEIPT: u32 = 20;
 
+/// Journal version 21 (#8546): a [`JournalEntry::ProgramStateCarried`]
+/// entry. A version-20 binary cannot parse the entry kind, and if it
+/// skipped it the upgraded program would restart from `init(seed)` and
+/// silently lose the state the upgrade carried, so a journal containing
+/// one must be refused at the header check instead.
+pub const JOURNAL_VERSION_PROGRAM_UPGRADE: u32 = 21;
+
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
 /// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_MIRROR_RECEIPT;
+pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_PROGRAM_UPGRADE;
 
 /// The header version a journal must carry once it contains `entry`: version 2
 /// for execution-profile entries, version 3 for region-handoff entries,
@@ -1002,7 +1027,8 @@ pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_MIRROR_RECEIPT;
 /// lease history carries one; unstamped lease entries keep version 7.
 /// A presentation-policy entry requires version 17. A template-roles
 /// entry requires version 18. An append-stamp entry requires
-/// version 19. A mirror-position-receipt entry requires version 20.
+/// version 19. A mirror-position-receipt entry requires version 20. A
+/// carried-program-state entry requires version 21.
 ///
 /// Any entry that records a program-bundle install additionally requires
 /// [`JOURNAL_VERSION_PROGRAM_BUNDLE`].
@@ -1115,6 +1141,7 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         JournalEntry::TemplateRolesSet { .. } => JOURNAL_VERSION_TEMPLATE_ROLES,
         JournalEntry::AppendStamp { .. } => JOURNAL_VERSION_APPEND_STAMP,
         JournalEntry::MirrorPositionReceipt { .. } => JOURNAL_VERSION_MIRROR_RECEIPT,
+        JournalEntry::ProgramStateCarried { .. } => JOURNAL_VERSION_PROGRAM_UPGRADE,
         JournalEntry::Checkpoint {
             transfers,
             lease,

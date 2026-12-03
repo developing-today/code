@@ -10360,8 +10360,7 @@ mod tests {
         let writers = assert_exactly_one_writer_per_epoch(&journal);
         assert_eq!(writers[&0], DO_WRITE_LEASE_HOLDER);
         assert_eq!(writers[&1], "native-1");
-        let restored =
-            WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
+        let restored = WorldCore::restore("w", WorldLimits::default(), journal.entries()).unwrap();
         let lease = restored.core.write_lease();
         assert_eq!(lease.holder.as_deref(), Some("native-1"));
         assert_eq!(lease.epoch, 1);
@@ -10780,6 +10779,268 @@ mod tests {
             .await
             .unwrap_err();
         assert!(format!("{again:#}").contains("storage failed"), "{again:#}");
+    }
+
+    // ---- #8546: upgrade a world's program while carrying its state ----
+
+    /// Counts inputs, adding `step` per input; its state is the count as
+    /// decimal text, so it snapshots and restores like a Roc guest.
+    struct StatefulCounter {
+        count: u64,
+        step: u64,
+        snapshots: bool,
+    }
+
+    impl StatefulCounter {
+        fn boxed(step: u64) -> Box<dyn WorldProgram> {
+            Box::new(Self {
+                count: 0,
+                step,
+                snapshots: true,
+            })
+        }
+    }
+
+    impl WorldProgram for StatefulCounter {
+        fn update(&mut self, event: &WorldEvent) -> Result<()> {
+            if let WorldEventKind::Input(_) = &event.kind {
+                self.count += self.step;
+            }
+            Ok(())
+        }
+
+        fn records(&mut self) -> Result<Option<String>> {
+            Ok(Some(format!("{{\"count\":{}}}", self.count)))
+        }
+
+        fn snapshot(&mut self) -> Result<Option<String>> {
+            Ok(self.snapshots.then(|| self.count.to_string()))
+        }
+
+        fn restore_state(&mut self, snapshot: &str) -> Result<()> {
+            anyhow::ensure!(self.snapshots, "this counter cannot restore");
+            self.count = snapshot.parse()?;
+            Ok(())
+        }
+    }
+
+    /// A durable world running `StatefulCounter` v1 after three inputs.
+    async fn upgrade_world() -> (WorldHandle, JoinCapability, TransferJournal) {
+        let journal = TransferJournal::for_world("w");
+        let handle = WorldHandle::spawn_durable(
+            WorldCore::new("w", WorldLimits::default()).unwrap(),
+            Box::<EmptyWorldProgram>::default(),
+            Some(Box::new(journal.clone())),
+        );
+        handle
+            .install_program("counter-v1".to_owned(), 7, StatefulCounter::boxed(1))
+            .await
+            .unwrap();
+        let (_, token) = handle.issue("ann", WorldScopes::GUEST).await.unwrap();
+        for _ in 0..3 {
+            handle.input(token.clone(), b"tick".to_vec()).await.unwrap();
+        }
+        assert_eq!(handle.records().1["count"], 3);
+        (handle, token, journal)
+    }
+
+    #[tokio::test]
+    async fn upgrade_carries_program_state_live_and_across_restore() {
+        let (handle, token, journal) = upgrade_world().await;
+        let event = handle
+            .upgrade_program(
+                "counter-v2".to_owned(),
+                9,
+                None,
+                Some(4),
+                None,
+                StatefulCounter::boxed(10),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            &event.kind,
+            WorldEventKind::ProgramInstalled { module_hash, .. } if module_hash == "counter-v2"
+        ));
+        // The replacement starts from the carried count, not from zero,
+        // and runs its own logic from there.
+        assert_eq!(handle.records().1["count"], 3);
+        handle.input(token, b"tick".to_vec()).await.unwrap();
+        assert_eq!(handle.records().1["count"], 13);
+
+        let entries = journal.entries();
+        let carried = entries
+            .iter()
+            .position(|entry| matches!(entry, JournalEntry::ProgramStateCarried { .. }))
+            .expect("the upgrade journals the carried state");
+        assert!(matches!(
+            &entries[carried],
+            JournalEntry::ProgramStateCarried { sequence, from_module_hash, snapshot }
+                if *sequence == event.sequence && from_module_hash == "counter-v1" && snapshot == "3"
+        ));
+        assert!(matches!(
+            &entries[carried - 1],
+            JournalEntry::BuilderInstalled { by: 4, .. }
+        ));
+        assert!(matches!(
+            entries.first(),
+            Some(JournalEntry::Created { version, .. }) if *version == JOURNAL_VERSION_PROGRAM_UPGRADE
+        ));
+
+        // A restart restores the upgraded program in the carried state and
+        // replays only what came after the upgrade.
+        let restored = WorldCore::restore("w", WorldLimits::default(), entries).unwrap();
+        let program = restored.program.expect("an installed program");
+        assert_eq!(program.module_hash, "counter-v2");
+        assert_eq!(program.seed, 9);
+        assert_eq!(program.snapshot.as_deref(), Some("3"));
+        assert_eq!(restored.replay.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn upgrade_is_refused_when_the_replacement_cannot_take_the_state() {
+        let (handle, token, journal) = upgrade_world().await;
+        let before = journal.entries();
+        let refusing = Box::new(StatefulCounter {
+            count: 0,
+            step: 10,
+            snapshots: false,
+        });
+        assert!(
+            handle
+                .upgrade_program("counter-v2".to_owned(), 9, None, None, None, refusing)
+                .await
+                .is_err()
+        );
+        // Nothing was journaled, and the old program is still running with
+        // its own state and logic.
+        assert_eq!(journal.entries(), before);
+        assert_eq!(handle.records().1["count"], 3);
+        handle.input(token, b"tick".to_vec()).await.unwrap();
+        assert_eq!(handle.records().1["count"], 4);
+    }
+
+    #[tokio::test]
+    async fn upgrade_is_refused_when_the_running_program_cannot_snapshot() {
+        let journal = TransferJournal::for_world("w");
+        let handle = WorldHandle::spawn_durable(
+            WorldCore::new("w", WorldLimits::default()).unwrap(),
+            Box::<EmptyWorldProgram>::default(),
+            Some(Box::new(journal.clone())),
+        );
+        handle
+            .install_program(
+                "counter-v1".to_owned(),
+                7,
+                Box::new(StatefulCounter {
+                    count: 0,
+                    step: 1,
+                    snapshots: false,
+                }),
+            )
+            .await
+            .unwrap();
+        let before = journal.entries();
+        let error = handle
+            .upgrade_program(
+                "counter-v2".to_owned(),
+                9,
+                None,
+                None,
+                None,
+                StatefulCounter::boxed(10),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("cannot snapshot"),
+            "{error:#}"
+        );
+        assert_eq!(journal.entries(), before);
+    }
+
+    #[test]
+    fn carried_state_must_follow_the_install_it_belongs_to() {
+        let header = JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version: JOURNAL_VERSION_PROGRAM_UPGRADE,
+        };
+        let install = |sequence: u64, module_hash: &str| JournalEntry::Committed {
+            event: WorldEvent {
+                sequence,
+                participant_id: 0,
+                kind: WorldEventKind::ProgramInstalled {
+                    module_hash: module_hash.to_owned(),
+                    seed: 0,
+                    provenance: None,
+                    trust: None,
+                },
+            },
+        };
+        let carried = |sequence: u64, from: &str| JournalEntry::ProgramStateCarried {
+            sequence,
+            from_module_hash: from.to_owned(),
+            snapshot: "3".to_owned(),
+        };
+        assert_eq!(
+            journal_version_required_by(&carried(1, "a")),
+            JOURNAL_VERSION_PROGRAM_UPGRADE
+        );
+
+        // The well-formed upgrade restores.
+        let good = vec![
+            header.clone(),
+            install(1, "a"),
+            install(2, "b"),
+            carried(2, "a"),
+        ];
+        let restored = WorldCore::restore("w", WorldLimits::default(), good).unwrap();
+        assert_eq!(restored.program.unwrap().snapshot.as_deref(), Some("3"));
+
+        // A stray entry, one naming another install, one naming a module
+        // the install did not replace, a first install (nothing replaced),
+        // and a second carried state are all refused.
+        let refused = [
+            vec![
+                header.clone(),
+                install(1, "a"),
+                install(2, "b"),
+                carried(2, "a"),
+                carried(2, "a"),
+            ],
+            vec![
+                header.clone(),
+                install(1, "a"),
+                install(2, "b"),
+                carried(1, "a"),
+            ],
+            vec![
+                header.clone(),
+                install(1, "a"),
+                install(2, "b"),
+                carried(2, "z"),
+            ],
+            vec![header.clone(), install(1, "a"), carried(1, "a")],
+            vec![header.clone(), carried(0, "a")],
+        ];
+        for entries in refused {
+            assert!(
+                WorldCore::restore("w", WorldLimits::default(), entries.clone()).is_err(),
+                "{entries:?}"
+            );
+        }
+
+        // An older header cannot carry the entry.
+        let old = vec![
+            JournalEntry::Created {
+                world_id: "w".to_owned(),
+                version: JOURNAL_VERSION_MIRROR_RECEIPT,
+            },
+            install(1, "a"),
+            install(2, "b"),
+            carried(2, "a"),
+        ];
+        assert!(WorldCore::restore("w", WorldLimits::default(), old).is_err());
     }
 }
 

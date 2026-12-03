@@ -2075,6 +2075,42 @@ impl WorldHandle {
             .context("world actor dropped install response")?
     }
 
+    /// Replace the running program with `program`, carrying the running
+    /// program's state into it instead of starting it fresh (#8546).
+    ///
+    /// The running program's verified snapshot becomes the replacement's
+    /// starting state, journaled with the install so a restart restores
+    /// the same state. The upgrade is refused, and the old program keeps
+    /// running byte for byte, when the running program cannot snapshot,
+    /// the replacement cannot start from that state, or the state does
+    /// not carry across exactly.
+    pub async fn upgrade_program(
+        &self,
+        module_hash: String,
+        seed: u64,
+        provenance: Option<ModuleProvenance>,
+        upgraded_by: Option<u64>,
+        trust: Option<crate::world::TrustDecision>,
+        program: Box<dyn WorldProgram>,
+    ) -> Result<WorldEvent> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::UpgradeProgram {
+                module_hash,
+                seed,
+                provenance,
+                upgraded_by,
+                trust,
+                program,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped upgrade response")?
+    }
+
     /// Stop the actor after processing all commands queued before shutdown.
     pub async fn shutdown(&self) -> Result<()> {
         let (reply, response) = oneshot::channel();

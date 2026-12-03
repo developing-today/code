@@ -42,6 +42,7 @@ impl WorldCommand {
             Self::ViewAt { .. } => "ViewAt",
             Self::InstallProgram { .. } => "InstallProgram",
             Self::InstallProgramAuthorized { .. } => "InstallProgramAuthorized",
+            Self::UpgradeProgram { .. } => "UpgradeProgram",
             Self::Presence { .. } => "Presence",
             Self::SubmitFormResult { .. } => "SubmitFormResult",
             Self::UpdateCaps { .. } => "UpdateCaps",
@@ -281,6 +282,21 @@ pub(crate) enum WorldCommand {
         installed_by: Option<u64>,
         /// The trust decision that admitted the module, for the audit
         /// journal (#1069). `None` records no decision.
+        trust: Option<crate::world::TrustDecision>,
+        program: Box<dyn WorldProgram>,
+        reply: oneshot::Sender<Result<WorldEvent>>,
+    },
+    /// Replace the running program with `program` while carrying the
+    /// running program's state into it (#8546). Refused, with the old
+    /// program left running untouched, when the state cannot be carried.
+    UpgradeProgram {
+        module_hash: String,
+        seed: u64,
+        provenance: Option<ModuleProvenance>,
+        /// The builder participant who ordered the upgrade, for the audit
+        /// journal. `None` means the admin upgraded.
+        upgraded_by: Option<u64>,
+        /// The trust decision that admitted the module (#1069).
         trust: Option<crate::world::TrustDecision>,
         program: Box<dyn WorldProgram>,
         reply: oneshot::Sender<Result<WorldEvent>>,
