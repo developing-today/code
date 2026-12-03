@@ -3364,8 +3364,9 @@ async fn core_graph_typed_links_show_in_frames_backlinks_and_bundles() {
     .await;
     assert_eq!(s, StatusCode::OK, "{j}");
 
-    // Refusals: no actor, someone who can't change the source, a verb the
-    // core graph does not keep here, a missing source, a taken id.
+    // Refusals: no actor, someone who can't change the source (bob's
+    // private document; a public object is open to anyone's edits), a verb
+    // the core graph does not keep here, a missing source, a taken id.
     for (body, status, code) in [
         (
             json!({ "id": "l-x", "verb": "reply", "source": "bob-reply", "target": "pub-item" }),
@@ -3373,7 +3374,7 @@ async fn core_graph_typed_links_show_in_frames_backlinks_and_bundles() {
             "actor_required",
         ),
         (
-            json!({ "id": "l-x", "verb": "reply", "source": "bob-reply", "target": "pub-item", "actor": "mallory" }),
+            json!({ "id": "l-x", "verb": "reply", "source": "priv-doc", "target": "pub-item", "actor": "mallory" }),
             StatusCode::FORBIDDEN,
             "write_forbidden",
         ),
