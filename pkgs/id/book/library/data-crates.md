@@ -56,7 +56,7 @@ Features: `default = []`; `dht = ["dep:iroh-mainline-address-lookup"]`, off by d
 
 Embedding example: `id-cli`'s serve code wires this crate's surfaces into the running node, and the facade re-exports `transfer` at `id::transfer`; the `id send` command in [Tutorial: store, share and fetch a file between two nodes](../tutorials/share-a-file.md) is the user-visible end of that module.
 
-## id-directory — 16 public modules
+## id-directory — 17 public modules
 
 Purpose (from its `Cargo.toml`): "Directory layer of the id crate: home-server directory, views, auth, mail, invites and seitan admission (pkgs/id crate split step 6b, #4409)". It depends downward on `id-core`, `id-caps`, `id-events`, and `id-sync`, and never on `id-worlds`; the dependency runs the other way because `WorldCore` holds a `directory::Directory` as persisted state. The directory cluster used to live in `id-worlds`, which now re-exports these modules from this crate (disagreement LIB-8, covered in [Worlds and capabilities as a library](worlds-and-caps.md)).
 
