@@ -1,6 +1,7 @@
-//! Resumable generation-conditional large-object collector (slice
-//! C9137-02, issue #10170; design part C §"#9137 GC (S2.14–S2.15,
-//! S2.19)"), built on the authoritative generation fence of
+//! Resumable generation-conditional large-object collector.
+//!
+//! Slice C9137-02, issue #10170; design part C §"#9137 GC (S2.14–S2.15,
+//! S2.19)". It is built on the authoritative generation fence of
 //! [`crate::reference_generation`] (slice C9137-01, #10156).
 //!
 //! A collection is a [`CollectionManifest`]: the candidates chosen at
@@ -446,16 +447,16 @@ impl CollectionManifest {
         // delete resumes with the physical delete alone.
         let recorded =
             authority.phase(&fence.content, fence.generation) == Ok(Some(GenerationPhase::Deleted));
-        if !recorded {
-            if let Err(error) = authority.delete_object(&fence.key, &fence, now_tick, grace_ticks) {
-                if error == GenerationError::DeletionDisabled {
-                    report.retry += 1;
-                    return false;
-                }
-                entry.state = CandidateState::Kept(KeepReason::DeleteRefused);
-                *report.kept.entry(KeepReason::DeleteRefused).or_default() += 1;
+        if !recorded
+            && let Err(error) = authority.delete_object(&fence.key, &fence, now_tick, grace_ticks)
+        {
+            if error == GenerationError::DeletionDisabled {
+                report.retry += 1;
                 return false;
             }
+            entry.state = CandidateState::Kept(KeepReason::DeleteRefused);
+            *report.kept.entry(KeepReason::DeleteRefused).or_default() += 1;
+            return false;
         }
         if store.delete(&fence.key).is_err() {
             report.retry += 1;
