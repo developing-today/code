@@ -6271,3 +6271,211 @@ status = "recorded"
 sources = ["pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)"]
 depends_on = "IDEA-0468; Track F gatherer app kinds"
 unblocks = "replayable gatherer pipelines"
+
+[[idea]]
+id = "IDEA-0476"
+title = "Lease namespace and directory registrations"
+statement = "Namespace registrations and world-directory listings carry a lease term and expire unless renewed, reusing the expiry discipline of the expiring delegation grants in id-caps, so directories reflect what is alive without administrator garbage collection (the Jini leasing lesson)."
+area = "namespaces"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "namespace design (Track B); agent_delegation expiry in id-caps"
+unblocks = "live directories; name-squatting resistance"
+
+[[idea]]
+id = "IDEA-0477"
+title = "Governance as declared capabilities"
+statement = "Moderation, dispute and appeal actions in a world are declared, journaled capability uses with records, not operator shell access or wizard omnipotence (the LambdaMOO governance lesson)."
+area = "governance"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "capability model; world journal"
+unblocks = "legitimate world governance; Track I abuse pass"
+
+[[idea]]
+id = "IDEA-0478"
+title = "Operator-as-participant tooling"
+statement = "World operators intervene as participants with bounded, visible in-world powers (the Habitat Oracle model), distinct from host administration and visible to the world's members."
+area = "governance"
+kind = "idea"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "IDEA-0477"
+unblocks = "operable worlds without wizard omnipotence"
+
+[[idea]]
+id = "IDEA-0479"
+title = "Pre-join world facts"
+statement = "Before a join capability is exercised, the client shows the world's operator identity, ruleset/facet, capability set and persistence policy (the Ultima Online facet lesson), so joining is an informed act."
+area = "clients"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "Track D specialization declarations; IDEA-0471 declared levels"
+unblocks = "informed joining; per-world rule legibility"
+
+[[idea]]
+id = "IDEA-0480"
+title = "Platforms as assembled namespaces"
+statement = "State the platform model as Plan 9 namespace assembly: a platform declaration is the set of resources bound for a world, diffable between two worlds on one host."
+area = "platform-and-language"
+kind = "idea"
+size = "S"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "composition_purity Embed/Integrate; Track D platform declarations"
+unblocks = "platform introspection and diffing"
+
+[[idea]]
+id = "IDEA-0481"
+title = "An explicit authoring gradient for ID apps"
+statement = "Specify HyperCard's five-level ramp for ID — browse, annotate, assemble, configure, program — with each level a supported surface, so the distance from user to programmer is a ramp, not a wall."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "Track F starter library"
+unblocks = "author recruitment; starter-library design"
+
+[[idea]]
+id = "IDEA-0482"
+title = "Presence, chat and notes as guaranteed platform services"
+statement = "Every world gets presence, chat and threaded notes from the platform over the shell contract (the PLATO lesson), rather than each app inventing or omitting them."
+area = "platform-and-language"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "shell contract; world session protocol"
+unblocks = "uniform social layer across worlds"
+
+[[idea]]
+id = "IDEA-0483"
+title = "Host succession for worlds"
+statement = "A journaled handover protocol moves a world's hosting and registration to a new operator, so worlds and their communities outlive their first host (the PLATO/Furcadia contrast)."
+area = "hosting"
+kind = "idea"
+size = "L"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-history.md (Track A, 2026-12-03)"]
+depends_on = "IDEA-0476; world journal; restore drills (#13744)"
+unblocks = "world longevity; operator exit without community death"
+
+[[idea]]
+id = "IDEA-0484"
+title = "Starter-library catalogue as a living conformance record"
+statement = "The starter library is catalogued as a table pairing each app with the one platform property it proves; a landed app flips its catalogue row in the same PR, so a platform regression always has a named witness."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0452"
+unblocks = "platform conformance evidence; starter-library build order"
+
+[[idea]]
+id = "IDEA-0485"
+title = "Hidden-information games as the privacy witness"
+statement = "A poker-class game with hidden state is the platform's privacy witness: a client must be unable to read state its capability does not grant. No app in the current tree proves this property."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0484; capability-filtered graph reads (Track C)"
+unblocks = "private-state apps generally"
+
+[[idea]]
+id = "IDEA-0486"
+title = "Live-query apps over scoped graph subscriptions"
+statement = "Apps may subscribe to a graph query over a declared subgraph; results are filtered by the querier's capabilities, and the subscription is journaled so it survives the app's restarts."
+area = "apps"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "Track C live queries; world journal"
+unblocks = "dashboards; world-directory boards; market tickers"
+
+[[idea]]
+id = "IDEA-0487"
+title = "Curator apps: scoped creation with travelling provenance"
+statement = "Apps may create objects and links in other namespaces under a capability scoped by namespace and kind; provenance travels with the created object, and creation is quota-limited."
+area = "apps"
+kind = "proposal"
+size = "L"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0473 (declared fetch sources); namespace design (Track B)"
+unblocks = "librarian/linker apps; filed web content"
+
+[[idea]]
+id = "IDEA-0488"
+title = "Moderation apps with a declared mandate"
+statement = "A moderation app's mandate — which surfaces it watches, which actions (flag/hide only) it may take — is declared in its manifest, and every action is journaled in the watched world."
+area = "governance"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0477"
+unblocks = "trustworthy automated moderation"
+
+[[idea]]
+id = "IDEA-0489"
+title = "First outward-kind exemplars: a filing viewer and a reference bridge"
+statement = "Promote gemini-viewer into a curator that files what it fetches as citable graph objects, and irc into a two-way reference bridge, as the first exemplars of the outward app kinds."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0487; IDEA-0473"
+unblocks = "evidence for the outward-kinds design"
+
+[[idea]]
+id = "IDEA-0490"
+title = "A research gatherer as the first phase-record citizen"
+statement = "Build the first gatherer end to end — declared sources, captures filed as graph objects, a pure summariser core — so the phase record of IDEA-0475 has a real pipeline to describe."
+area = "apps"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0475; IDEA-0487"
+unblocks = "replayable gatherer pipelines"
+
+[[idea]]
+id = "IDEA-0491"
+title = "Fantasy-console platform declarations: WASM-4, then CHIP-8"
+statement = "Write the WASM-4 contract as ID's first fantasy-console platform declaration (fixed components, fixed caps, four-player input), and run the existing chip8 app under a declared CHIP-8 contract as the second — both small enough to check by hand."
+area = "clients-and-shells"
+kind = "proposal"
+size = "M"
+tier = 2
+status = "recorded"
+sources = ["pkgs/id/book/research/research-apps.md (Track F, 2026-12-03)"]
+depends_on = "IDEA-0453; Track D declaration format"
+unblocks = "declaration-format proof; console platforms"
