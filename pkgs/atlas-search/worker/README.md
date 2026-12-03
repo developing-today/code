@@ -106,10 +106,10 @@ it outside tests, so the flag alone does not activate the cache —
 with the flag on and the binding present, the Worker still never
 touches D1 and the read path is unchanged. Freshness
 (#13101), admission/eviction (#13103), measurement (#13107),
-and read-path integration (#13105) are separate follow-ons. The committed `database_id` is a
-local placeholder: the real `atlas-hot-cache` database is created at
-deploy time and its id replaces the placeholder in both
-`wrangler.toml` and `cloudflare.config.ts`.
+and read-path integration (#13105) are separate follow-ons. The
+`atlas-hot-cache` database is provisioned as
+`38a3e95d-163b-49f9-abf4-eeea4cf77cbb`; the same real id is committed
+in `wrangler.toml` and `cloudflare.config.ts`.
 
 Invalidation (§8 item 5, #13106) is implemented in
 `src/invalidation.ts` over the tenant-state and purge-audit tables
@@ -233,15 +233,17 @@ npm test        # vitest + @cloudflare/vitest-pool-workers
 
 ## Deploy (cf versions flow)
 
-Deploys go through the sanctioned `cf` binary's versions flow —
-the same one `pkgs/pkarr-worker` and `pkgs/message-bridge` use —
-never a silent overwrite. `cloudflare.config.ts` is the deploy
-source of truth; `wrangler.toml` drives local dev and tests.
-Keep the two in step.
+Deploys use the Atlas programme's `cf` Versions flow through
+`.github/workflows/atlas-search-worker-deploy.yml`; the shared generic
+Worker release workflow is not used. The workflow tests the source,
+uploads with the pinned `cf` tool, stages the candidate at 0%, verifies
+the exact `/version` commit, and promotes only after that gate.
+`cloudflare.config.ts` is the deploy source of truth; `wrangler.toml`
+drives local dev, tests, and D1 migrations. Keep the two in step.
 
 ```sh
-# CLOUDFLARE_API_TOKEN from the fleet secrets route
-# (cloudflare.api-token-account-wide), exported transiently.
+# Operator recovery continues to use the same pinned versions tools;
+# routine main-branch releases use the automated workflow above.
 cf workers versions create --tag git-<sha12> --message "<sha + summary>" \
   --secrets-file <file holding GATE_TOKEN, SERVICE_TOKEN,
                   ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET>
@@ -271,13 +273,17 @@ atlas-hot-cache database; the row it appends is the one
 `VersionRegistry.recordWorkerDeploy` builds in
 `src/version_registry.ts`.
 
-The secrets file is a throwaway `.env` assembled from fleet
-secrets (`atlas.search-worker-gate-token`,
-`atlas.search-cf-worker-token`,
-`cloudflare.access-atlas-search-client-id`,
-`cloudflare.access-atlas-search-client-secret`) and deleted
-after the upload; values never land in the repo. Rollback is a
-new deployment at the previous version id — no upload needed.
+The main-push workflow is restricted by the `atlas-search-production`
+GitHub environment's `main` branch policy. Its environment secrets are
+sourced by name from Fleet: `GATE_TOKEN` from
+`atlas.search-worker-gate-token`, `SERVICE_TOKEN` from
+`atlas.search-cf-worker-token`, and the Access pair from
+`cloudflare.access-atlas-search-client-id` and
+`cloudflare.access-atlas-search-client-secret`. Each run writes these
+values to a mode-0600 temporary JSON file for `cf workers versions
+create` and removes it when upload finishes; no value lands in the repo.
+Rollback is a new deployment at the previous version id — no upload
+needed.
 
 ## Service dependency
 
