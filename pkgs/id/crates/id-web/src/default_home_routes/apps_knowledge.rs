@@ -1629,6 +1629,23 @@ struct CoreGraphColReq {
     owner: Option<String>,
     area: Option<String>,
     managers: Option<Vec<String>>,
+    /// Who is asking. Replacing a collection that already exists needs its
+    /// owner or one of its managers; a missing actor is an outsider.
+    actor: Option<String>,
+}
+
+/// Whether `actor` may organise `col`: change its members or replace it.
+/// Only the collection's owner and its managers may, whatever the actor can
+/// read inside it.
+fn can_organise_cg_collection(col: &CoreGraphCollection, actor: &str) -> bool {
+    col.owner == actor || col.managers.iter().any(|m| m == actor)
+}
+
+fn organise_forbidden() -> Response {
+    json_nosniff(
+        StatusCode::FORBIDDEN,
+        json!({ "ok": false, "error": "write_forbidden" }),
+    )
 }
 
 async fn api_core_graph_collection(
@@ -1639,20 +1656,26 @@ async fn api_core_graph_collection(
     let members = req.members.unwrap_or_default();
     let managers = req.managers.unwrap_or_else(|| vec![owner.clone()]);
     let kn = &state.default_home.routes_state().knowledge;
-    kn.core_graph
+    let mut cg = kn
+        .core_graph
         .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .collections
-        .insert(
-            req.id.clone(),
-            CoreGraphCollection {
-                id: req.id.clone(),
-                owner,
-                area: req.area.unwrap_or_else(|| "area:public".to_owned()),
-                managers,
-                members: members.clone(),
-            },
-        );
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(existing) = cg.collections.get(&req.id) {
+        let actor = req.actor.as_deref().unwrap_or("outsider");
+        if !can_organise_cg_collection(existing, actor) {
+            return organise_forbidden();
+        }
+    }
+    cg.collections.insert(
+        req.id.clone(),
+        CoreGraphCollection {
+            id: req.id.clone(),
+            owner,
+            area: req.area.unwrap_or_else(|| "area:public".to_owned()),
+            managers,
+            members: members.clone(),
+        },
+    );
     json_nosniff(
         StatusCode::OK,
         json!({ "ok": true, "id": req.id, "members": members }),
@@ -1663,6 +1686,8 @@ async fn api_core_graph_collection(
 struct CoreGraphColAddReq {
     id: String,
     member_id: String,
+    /// Who is asking; only the collection's owner or a manager may add.
+    actor: Option<String>,
 }
 
 async fn api_core_graph_collection_add(
@@ -1680,7 +1705,13 @@ async fn api_core_graph_collection_add(
             json!({ "ok": false, "error": "not_found" }),
         );
     };
-    col.members.push(req.member_id);
+    if !can_organise_cg_collection(col, req.actor.as_deref().unwrap_or("outsider")) {
+        return organise_forbidden();
+    }
+    // Adding a member twice changes nothing.
+    if !col.members.contains(&req.member_id) {
+        col.members.push(req.member_id);
+    }
     let members = col.members.clone();
     json_nosniff(
         StatusCode::OK,
