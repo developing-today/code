@@ -291,14 +291,53 @@ impl WorldCore {
         Ok(())
     }
 
+    /// Set the world's declared `http.fetch` source set (#18746),
+    /// taken from the program's signed bundle manifest at install
+    /// time. `None` clears the declaration (the allowlist alone
+    /// decides); `Some` binds the intersection rule in
+    /// [`check_http_fetch`](Self::check_http_fetch), including an
+    /// empty set, which declares that the program fetches nothing.
+    /// Every entry is validated and canonicalized here, so a stored
+    /// set is always in the allowlist's exact-match form.
+    ///
+    /// # Errors
+    ///
+    /// A source entry that is not a host with an optional port, or
+    /// a set over
+    /// [`MAX_HTTP_FETCH_SOURCES`](crate::world_caps::MAX_HTTP_FETCH_SOURCES).
+    pub(crate) fn set_http_fetch_sources(
+        &mut self,
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    ) -> Result<()> {
+        let Some(mut sources) = sources else {
+            self.http_fetch_sources = None;
+            return Ok(());
+        };
+        ensure!(
+            sources.len() <= crate::world_caps::MAX_HTTP_FETCH_SOURCES,
+            "http fetch source set has {} entries; the limit is {}",
+            sources.len(),
+            crate::world_caps::MAX_HTTP_FETCH_SOURCES
+        );
+        for source in &mut sources {
+            source.entry = crate::world_caps::validate_http_fetch_entry(&source.entry)?;
+        }
+        self.http_fetch_sources = Some(sources);
+        Ok(())
+    }
+
     /// Whether an `http.fetch` of `url` may be attempted (#1062),
     /// and the normalized host it would connect to. The error says
-    /// why; the program sees only `bad_args`. Three refusals, in
+    /// why; the program sees only `bad_args`. The refusals, in
     /// order: the URL's form (the `id-caps` rule), the admin
     /// allowlist (`limits.http_fetch_hosts`, exact match on the
     /// normalized host — no wildcards, no implied subdomains — and
     /// on the port: a bare host admits only the scheme's default
-    /// port, `host:port` admits that port), and
+    /// port, `host:port` admits that port; refusal code
+    /// `http_fetch_not_allowlisted`), the app's declared source set
+    /// when it declared one (#18746; refusal code
+    /// `http_fetch_undeclared_source`, distinct from the allowlist
+    /// code so the two refusals are tellable apart), and
     /// the rolling rate window. Checking spends nothing: the
     /// executor records the attempt with
     /// [`note_http_fetch_attempt`](Self::note_http_fetch_attempt)
@@ -307,8 +346,9 @@ impl WorldCore {
     ///
     /// # Errors
     ///
-    /// A malformed URL, a host outside the allowlist, or a rate
-    /// window already holding `MAX_HTTP_FETCH_BURST` attempts.
+    /// A malformed URL, a host outside the allowlist, a host the
+    /// app did not declare, or a rate window already holding
+    /// `MAX_HTTP_FETCH_BURST` attempts.
     pub(crate) fn check_http_fetch(&self, url: &str) -> Result<String> {
         let host = crate::world_caps::validate_http_fetch_url(url)?;
         ensure!(
@@ -316,8 +356,22 @@ impl WorldCore {
                 .http_fetch_hosts
                 .iter()
                 .any(|listed| crate::world_caps::http_fetch_entry_admits(listed, url)),
-            "http fetch host {host} at this port is not in the allowlist"
+            "http_fetch_not_allowlisted: http fetch host {host} at this port is not in the allowlist"
         );
+        // The app's declared source set (#18746), when the program
+        // declared one: the intersection rule. The refusal carries
+        // its own stable reason code, distinct from the allowlist
+        // refusal above, so an operator can tell "I never granted
+        // this origin" from "the app never said it would fetch
+        // this origin" without reading the sets.
+        if let Some(declared) = &self.http_fetch_sources {
+            ensure!(
+                declared
+                    .iter()
+                    .any(|source| crate::world_caps::http_fetch_source_admits(source, url)),
+                "http_fetch_undeclared_source: http fetch host {host} at this port is not in the app's declared source set"
+            );
+        }
         let now = self.clock.now_ms();
         let window_start = now.saturating_sub(crate::world_caps::HTTP_FETCH_RATE_WINDOW_MS);
         let recent = self
