@@ -595,7 +595,10 @@ default `./results.jsonl` in the working directory):
   harness measures) and the shell-contract transports `iroh`,
   `websocket`, `ssh-exec`; the configuration is #5894's
   `standard-default`, with the scale (`S1` for full runs, `smoke`
-  for `--quick`) recorded as provenance. A cell with no adapter in
+  for `--quick`) recorded as provenance. One extra configuration
+  exists: `session_roundtrip`'s `iroh` interface is also recorded
+  as `standard-relay-local`, the same session through an in-process
+  local relay with IP transports cleared (#18619). A cell with no adapter in
   this harness is `unsupported` with a reason — never omitted, never
   zero. A measured cell carries metric entries with metric,
   statistic, unit, value, sample count and the raw samples.

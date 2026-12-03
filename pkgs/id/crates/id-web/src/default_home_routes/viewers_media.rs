@@ -1700,14 +1700,14 @@ fn verify_idbundle_v1(buf: &[u8]) -> Result<VerifiedBundle, &'static str> {
     })
 }
 
-struct PackedBundle {
-    bytes: Vec<u8>,
-    bundle_uri: String,
-    manifest_digest: String,
-    object_digests: Vec<String>,
+pub(super) struct PackedBundle {
+    pub(super) bytes: Vec<u8>,
+    pub(super) bundle_uri: String,
+    pub(super) manifest_digest: String,
+    pub(super) object_digests: Vec<String>,
 }
 
-fn pack_idbundle_v1(
+pub(super) fn pack_idbundle_v1(
     signing_key: &SigningKey,
     creator_identity: &str,
     created_at: u64,

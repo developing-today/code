@@ -42,6 +42,49 @@ Pre-flight compares three claims:
 
 This is a library function, not yet a command or wired serve-admission step: a caller must gather the three records and invoke it. It is not an authorization grant or a transport negotiation. The host still enforces the world's manifest and capability policy at runtime. Pre-flight tells an author which component or capability is missing before execution, while the host remains the authority that refuses an ungranted effect.
 
+## Build a tiny platform
+
+The smallest useful platform is one component and two capabilities. This example — the `tiny-notes` fixture in `preflight.rs` — builds that declaration from the current V1 fields only, signs it with a test/operator-held key, validates it, and runs pre-flight twice: once for an app that stays inside the offer, and once for an app that also reaches a capability the platform does not offer.
+
+```rust
+let declaration = PlatformDeclaration {
+    format_version: PLATFORM_FORMAT_VERSION,
+    platform: "tiny-notes".to_string(),
+    identity: ProviderIdentity::from_verifying_key(&signing_key.verifying_key()),
+    epoch: 1,
+    version: ContractVersion { major: 1, minor: 0 },
+    issued_at: 1_700_000_000,
+    expires_at: None,
+    components: vec!["note-wall".to_string()],
+    offered_capabilities: vec!["chat.say".to_string(), "records.read".to_string()],
+    reserved_extensions: RESERVED_EXTENSIONS
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect(),
+};
+let signed = SignedPlatformDeclaration::sign(declaration, &signing_key);
+signed.verify_and_validate(None)?;
+```
+
+Every offered name is a `world_caps` catalogue capability, as the validator requires, and the reserved-extension set is the full V1 set. The fixed key in the fixture only exercises the signing path deterministically; a real platform signs with its own protected operator key.
+
+Pre-flight then takes the offered side from the signed declaration itself — `preflight_against_declaration` copies the declaration's components and offered capabilities, so the check runs against exactly what the platform signed:
+
+```rust
+// Declared and scanned: the app needs `chat.say` on the `note-wall`
+// component, and its scan reaches exactly that. This passes.
+let report = preflight_against_declaration(&declared, &scanned, &signed.declaration);
+assert!(report.passes());
+
+// The same app also reaching `time.tick` is refused, and the one
+// blocking disagreement names it: subject `time.tick`, kind
+// `NotOffered`, present on the scanned side.
+let report = preflight_against_declaration(&declared, &scanned_with_tick, &signed.declaration);
+assert!(!report.passes());
+```
+
+This fixture demonstrates the pure declaration/pre-flight API only. It does not register the platform, admit a guest, or grant anything at runtime: registration, admission, and host enforcement remain the separate steps described above.
+
 ## Verify the examples
 
 The declaration and pre-flight tests use two oracles: the signed declaration must verify against its public-key identity, and the three-way fixture comparison must name every mismatch while passing the compatible case.
@@ -49,7 +92,10 @@ The declaration and pre-flight tests use two oracles: the signed declaration mus
 ```sh
 cargo test -p id-caps gemini_declaration_validates_and_verifies
 cargo test -p id-caps starter_apps_fixture_acceptance
+cargo test -p id-caps tiny_platform_fixture
 ```
+
+The third command runs the tiny-platform fixture above: the signed `tiny-notes` declaration validates, the inside-the-offer app passes with no disagreements, and the `time.tick` app is refused with exactly the one named `NotOffered` disagreement.
 
 The first test pins the Gemini declaration to the format and signature checks. The second scans real starter apps and compares their declared and used capabilities with the existing Roc world platform declaration. The module-level tests also pin the Roc world's component and capability catalogue to `platform.roc` and `ABI.md`.
 
@@ -57,4 +103,4 @@ The first test pins the Gemini declaration to the format and signature checks. T
 
 The broader platform chapter will add component translatability, declared specializations, capability composition, a reusable conformance kit, performance guidance for ECS-style simulations, and the terminal-plus-companion process. V1 reserves extension names for specializations, companion processes, and performance class; this chapter does not describe them as shipped features. The research synthesis and proposals are in [Platforms: declarations, translatability, and pre-flight](../research/research-platforms.md) and [Platform composition](../research/research-platform-composition.md). The first document is a dated snapshot against commit `f85a41c42d`; platform declaration #18876 and pre-flight #18877 landed afterward and are documented here from current code.
 
-The tutorial's next step is to build a tiny platform from this declaration and pre-flight foundation, then grow it against the web shell's shared component contract. The current implementation details are in [`platform_declaration.rs`](../../crates/id-caps/src/platform_declaration.rs), [`preflight.rs`](../../crates/id-caps/src/preflight.rs), and the [shell contract](../../contract/shell-contract.v1.json).
+The tiny platform above is built from this declaration and pre-flight foundation; the tutorial's next step is to grow it against the web shell's shared component contract. The current implementation details are in [`platform_declaration.rs`](../../crates/id-caps/src/platform_declaration.rs), [`preflight.rs`](../../crates/id-caps/src/preflight.rs), and the [shell contract](../../contract/shell-contract.v1.json).
