@@ -129,6 +129,10 @@ struct ServiceConfigFile {
     /// occurrence attribution (#3125 slice 7). Requires
     /// `shards`; absent = occurrence rows stay unattributed.
     source_registry: Option<String>,
+    /// Path to the staging registry database whose corpus
+    /// watermark the service reports (#18630). Requires `shards`;
+    /// absent = `versions.corpus_watermark` stays null.
+    stage_registry: Option<String>,
     limits: Option<RuntimeLimitsFile>,
     clients: Vec<RawClientConfig>,
 }
@@ -154,6 +158,14 @@ pub struct ServeSettings {
     /// locators. Requires `shards`; `None` = unattributed rows,
     /// exactly as before slice 7.
     pub source_registry: Option<PathBuf>,
+    /// Path to the staging registry database for the corpus
+    /// watermark (#18630, design #9092 section 5.1): opened at
+    /// serve start and attached to the shard fan-out, so every
+    /// search response reports the promote gate's current
+    /// watermark as `versions.corpus_watermark`. Requires
+    /// `shards`; `None` = the field stays null, exactly as
+    /// before A4.
+    pub stage_registry: Option<PathBuf>,
 }
 
 /// Default shard re-discovery interval for serve mode (#6666).
@@ -263,6 +275,19 @@ pub fn load_service_settings(
                 .to_string(),
         );
     }
+    let stage_registry = match raw.stage_registry {
+        Some(p) if !p.trim().is_empty() => Some(PathBuf::from(p)),
+        Some(_) => {
+            return Err("service config stage_registry path must not be empty".to_string());
+        }
+        None => None,
+    };
+    if stage_registry.is_some() && shards.is_none() {
+        return Err(
+            "service config stage_registry requires shards: the corpus watermark rides the shard fan-out (#18630)"
+                .to_string(),
+        );
+    }
     Ok(ServeSettings {
         listen,
         clients,
@@ -273,6 +298,7 @@ pub fn load_service_settings(
         shards,
         shard_refresh: Duration::from_secs(shard_refresh_seconds),
         source_registry,
+        stage_registry,
     })
 }
 
