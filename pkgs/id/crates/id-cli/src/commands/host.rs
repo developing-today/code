@@ -144,6 +144,7 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             json,
         } => import_act(&root, &file, &source, actor, json).await,
         HostCommand::Drill { root, world, json } => drill_act(&root, &world, json).await,
+        HostCommand::DrillAll { root, json } => drill_all_act(&root, json).await,
         HostCommand::DrillStatus {
             root,
             world,
@@ -447,10 +448,91 @@ async fn drill_act(root: &std::path::Path, world: &str, json: bool) -> Result<()
     }
 }
 
+/// Run a restore drill for every world the host file records in `root`
+/// (#13744 slice 3), printing one `drilled ...` line per world (or the
+/// records as a JSON array with `--json`). Every attempt is recorded by
+/// the drill itself in `.drills.jsonl`; a world whose drill fails —
+/// including one whose round trip errors after recording the attempt —
+/// never stops the later worlds, and the command fails at the end
+/// naming every failed world, so a host timer can invoke this one
+/// entrypoint and alert on its exit code.
+async fn drill_all_act(root: &std::path::Path, json: bool) -> Result<()> {
+    let file = HostFile::read_or_rebuild(root)
+        .with_context(|| format!("reading data root {}", root.display()))?;
+    let mut worlds: Vec<String> = file.worlds.keys().cloned().collect();
+    worlds.sort();
+    let key = host_key(root).await?;
+    let mut records: Vec<serde_json::Value> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    for world in &worlds {
+        let report = id_worlds::host_drill::run_restore_drill(
+            root,
+            world,
+            &key,
+            id_worlds::host_drill::now_secs(),
+        )
+        .await;
+        match report {
+            Ok(report) => {
+                if !report.pass() {
+                    failed.push(world.clone());
+                }
+                if json {
+                    records.push(serde_json::to_value(&report.record)?);
+                } else {
+                    print!("{}", drill_line(&report));
+                }
+            }
+            Err(error) => {
+                failed.push(world.clone());
+                // A round trip that fails records the attempt before
+                // returning the error; read that record back so the
+                // world still gets its line. A failure before any
+                // record exists is reported on stderr instead.
+                let record = id_worlds::host_drill::read_drill_records(root)
+                    .ok()
+                    .and_then(|all| all.into_iter().rev().find(|record| &record.world == world));
+                match record {
+                    Some(record) => {
+                        if json {
+                            records.push(serde_json::to_value(&record)?);
+                        } else {
+                            print!(
+                                "{}",
+                                drill_record_line(
+                                    &record,
+                                    &root.join(id_worlds::host_drill::DRILL_RECORD_FILE_NAME),
+                                )
+                            );
+                        }
+                    }
+                    None => eprintln!("drilled {world} fail error={error:#}"),
+                }
+            }
+        }
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&records)?);
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        anyhow::bail!("restore drill failed for: {}", failed.join(", "))
+    }
+}
+
 /// `drilled <world> <pass|fail> source-entries=<n> restored-entries=<m>
 /// journal-identical=<bool> <record-path>`.
 fn drill_line(report: &id_worlds::host_drill::DrillReport) -> String {
-    let record = &report.record;
+    drill_record_line(&report.record, &report.record_path)
+}
+
+/// [`drill_line`] over a bare record and its record file path, for a
+/// drill whose report was lost to the error it returned.
+fn drill_record_line(
+    record: &id_worlds::host_drill::DrillRecord,
+    record_path: &std::path::Path,
+) -> String {
     let outcome = match record.outcome {
         id_worlds::host_drill::DrillOutcome::Pass => "pass",
         id_worlds::host_drill::DrillOutcome::Fail => "fail",
@@ -468,7 +550,7 @@ fn drill_line(report: &id_worlds::host_drill::DrillReport) -> String {
          restored-entries={restored_entries} journal-identical={} {}\n",
         record.world,
         record.journal_identical,
-        report.record_path.display(),
+        record_path.display(),
     )
 }
 
@@ -1402,6 +1484,77 @@ mod tests {
         drill_status_act(root.path(), Some("w"), "100000d", true).unwrap();
         assert!(drill_status_act(root.path(), None, "soon", false).is_err());
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
+    }
+
+    #[tokio::test]
+    async fn host_drill_all_attempts_every_world_and_aggregates_failures() {
+        use id_worlds::host_drill::{self, DrillOutcome};
+        use id_worlds::world::{WorldLimits, WorldScopes};
+        use id_worlds::world_limits::RuntimeLimits;
+        use id_worlds::world_session::WorldService;
+        use id_worlds::world_store::open_world;
+
+        async fn make_world(root: &std::path::Path, name: &str) {
+            let dir = root.join(name);
+            let (service, _) = open_world(
+                &dir,
+                name,
+                WorldLimits::default(),
+                RuntimeLimits::default(),
+                |world| WorldService::new(world, None),
+            )
+            .await
+            .unwrap();
+            let (_, ann) = service
+                .world()
+                .issue("ann", WorldScopes::GUEST)
+                .await
+                .unwrap();
+            service.world().chat(ann, "hello").await.unwrap();
+            service.world().shutdown().await.unwrap();
+        }
+
+        // A root of only good worlds: every world is drilled, every
+        // attempt is recorded, and the aggregate command succeeds. The
+        // oracle is the same replay-equality check as the one-shot
+        // drill: each record is a pass with an identical journal.
+        let root = tempfile::TempDir::new().unwrap();
+        make_world(root.path(), "a").await;
+        make_world(root.path(), "z").await;
+        drill_all_act(root.path(), true).await.unwrap();
+        let records = host_drill::read_drill_records(root.path()).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].world, "a");
+        assert_eq!(records[1].world, "z");
+        assert!(
+            records
+                .iter()
+                .all(|record| record.outcome == DrillOutcome::Pass && record.journal_identical)
+        );
+
+        // A broken world between two good ones (sorted order a, bad,
+        // z): the failure is recorded, the later world is still
+        // attempted, and the aggregate command fails naming only the
+        // broken world.
+        let root = tempfile::TempDir::new().unwrap();
+        make_world(root.path(), "a").await;
+        let bad = root.path().join("bad");
+        std::fs::create_dir(&bad).unwrap();
+        std::fs::write(bad.join("journal.jsonl"), b"not a journal\n").unwrap();
+        make_world(root.path(), "z").await;
+        let error = drill_all_act(root.path(), false).await.unwrap_err();
+        assert!(
+            format!("{error:#}").contains("failed for: bad"),
+            "got {error:#}"
+        );
+        let records = host_drill::read_drill_records(root.path()).unwrap();
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[0].world, "a");
+        assert_eq!(records[0].outcome, DrillOutcome::Pass);
+        assert_eq!(records[1].world, "bad");
+        assert_eq!(records[1].outcome, DrillOutcome::Fail);
+        assert_eq!(records[2].world, "z");
+        assert_eq!(records[2].outcome, DrillOutcome::Pass);
     }
 
     #[test]

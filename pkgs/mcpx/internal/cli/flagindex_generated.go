@@ -192,8 +192,8 @@ var handFlagIndex = map[string][]HandFlag{
 		{Name: "run", Usage: "run the script instead of returning it, the same as --autonomy run"},
 		{Name: "autonomy", Usage: "propose returns the script; run executes it (default: prompt.autonomy)"},
 		{Name: "session", Usage: "session key"},
-		{Name: "provider", Usage: "model provider to generate with, overriding the daemon's repair.provider for this request"},
-		{Name: "model", Usage: "model to generate with, overriding the daemon's repair.model for this request"},
+		{Name: "provider", Usage: "model provider to generate with, overriding legacy repair.provider for this request"},
+		{Name: "model", Usage: "model or profile for this prompt, overriding prompt.model/model.default; repair.model may override script repair"},
 		{Name: "set", Usage: "placeholder value for a matched recipe, key=value; repeatable"},
 	},
 	"prompts": {

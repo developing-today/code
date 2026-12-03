@@ -353,10 +353,24 @@ async function setup() {
 }
 
 const JSON_FIELDS = new Set(["payload", "metadata", "progress", "result", "ready_condition", "blocked_deps"]);
+// The shared engine's TaskRow includes native lifecycle metadata the hosted
+// DO row intentionally does not store. Compare their shared projection.
+const NATIVE_ONLY_TASK_FIELDS = new Set([
+  "resume_session_id",
+  "labels",
+  "labels_synced_at",
+  "resolution",
+  "resolution_category",
+  "resolution_substatus",
+  "resolution_reason",
+  "resolution_ref",
+  "resolved_by",
+  "resolved_at",
+]);
 const normalize = (rows: Row[]) =>
   rows.map((row) =>
     Object.fromEntries(
-      Object.entries(row).map(([name, value]) => {
+      Object.entries(row).filter(([name]) => !NATIVE_ONLY_TASK_FIELDS.has(name)).map(([name, value]) => {
         if (name === "manual_only") return [name, value === 1 || value === true];
         if (JSON_FIELDS.has(name) && typeof value === "string") return [name, JSON.parse(value)];
         return [name, value];
@@ -418,7 +432,7 @@ describe("Edge prompt queue door (#13490)", () => {
         }),
       ),
     );
-    expect(rows).toEqual(await oracle.allTasks());
+    expect(normalize(rows)).toEqual(normalize(await oracle.allTasks()));
     expect(rows).toHaveLength(1);
     expect(w.queue.events).toEqual(await oracle.allEvents());
     expect(w.queue.transactions).toEqual(["BEGIN IMMEDIATE", "COMMIT"]);
@@ -482,7 +496,7 @@ describe("Edge task cancel and unblock door (#13490)", () => {
     expect(await response.json()).toEqual({ ok: true, result: { task: 1, action: "cancel" } });
     expect(w.queue.tasks).toHaveLength(1);
     expect(w.queue.tasks[0]).toMatchObject({ status: "cancelled", worker_id: null, lease_until: null });
-    expect(normalize(w.queue.tasks)).toEqual(await oracle.allTasks());
+    expect(normalize(w.queue.tasks)).toEqual(normalize(await oracle.allTasks()));
     expect(w.queue.events).toEqual(await oracle.allEvents());
     expect(w.queue.events.map((event) => event.kind)).toEqual(["enqueued", "cancelled"]);
     expect(w.queue.transactions).toEqual(["BEGIN IMMEDIATE", "COMMIT"]);
@@ -504,7 +518,7 @@ describe("Edge task cancel and unblock door (#13490)", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, result: { task: 1, action: "unblock" } });
     expect(w.queue.tasks[0]).toMatchObject({ status: "queued", blocked_deps: null });
-    expect(normalize(w.queue.tasks)).toEqual(await oracle.allTasks());
+    expect(normalize(w.queue.tasks)).toEqual(normalize(await oracle.allTasks()));
     expect(w.queue.events).toEqual(await oracle.allEvents());
     expect(w.queue.events.map((event) => event.kind)).toEqual(["enqueued", "unblocked"]);
     expect(w.queue.transactions).toEqual(["BEGIN IMMEDIATE", "COMMIT"]);

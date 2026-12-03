@@ -866,6 +866,12 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain('data-recpreset="fast"');
     expect(html).toContain("function tuneBlock(band)"); // per-band tuning (#1400)
     expect(html).toContain("S.recBand");
+    expect(html).toContain("data-band-split");
+    expect(html).toContain("data-band-merge");
+    expect(html).toContain("Use even widths");
+    expect(html).toContain("xpl-band-topology-status");
+    expect(html).toContain("bandFractions: S.bandFractions"); // custom boundaries round-trip in saved setups
+    expect(html).toContain("st.bandFractions === undefined ? null"); // older setups restore uniform bands
     expect(html).toContain('id="xpl-bandgroups"'); // band comparisons
     expect(html).toContain('id="xf-bandscale"');
     expect(html).toContain('bandGroup("Fastest within each score band"');
