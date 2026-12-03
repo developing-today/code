@@ -1785,10 +1785,15 @@ describe("the owner, at the edge", () => {
     // Oracle: real sign-in verification gates upstream calls; storage writes
     // and host relays are counted at the platform boundaries.
     const seen: Request[] = [];
-    const w = await setup({ decisionEvents: {
-      secret: "decision-server-secret",
-      fetch: async (request) => { seen.push(request); return Response.json({ sets: [] }); },
-    } });
+    const w = await setup({
+      decisionEvents: {
+        secret: "decision-server-secret",
+        fetch: async (request) => {
+          seen.push(request);
+          return Response.json({ sets: [] });
+        },
+      },
+    });
     await w.hostReads();
     await w.link.now.once();
     w.puts.length = 0;
@@ -5287,7 +5292,12 @@ describe("the edge does the core itself", () => {
   test("what the owner does is done here at once, laptop in reach or not, and never sent to the laptop", async () => {
     const w = await primary();
     const reply = await w.act("ask.reply", { issue: 201, text: "Thanks — noted." });
-    expect(await reply.json()).toEqual({ ok: true, result: { issue: 201, queued: true } });
+    // (This world's queue store does not answer a filing, so its task is
+    // held for a machine, and the answer says so.)
+    expect(await reply.json()).toEqual({
+      ok: true,
+      result: { issue: 201, queued: true, held: "the queue's store did not answer" },
+    });
     const comments = () => w.githubCalls.filter((c) => c.method === "POST" && c.url.includes("/issues/201/comments"));
     expect(comments()).toHaveLength(1);
     expect(JSON.parse(comments()[0].body ?? "{}").body).toContain("Thanks — noted.");
@@ -5485,13 +5495,14 @@ describe("the edge does the core itself", () => {
     const id = "0b000000-0000-4000-8000-000000000001";
     const comments = () =>
       w.githubCalls.filter((c) => c.method === "POST" && c.url.includes("/issues/201/comments")).length;
+    const once = { issue: 201, queued: true, held: "the queue's store did not answer" };
     const first = await w.act("ask.reply", { issue: 201, text: "Only once." }, id);
-    expect(await first.json()).toEqual({ ok: true, result: { issue: 201, queued: true } });
+    expect(await first.json()).toEqual({ ok: true, result: once });
     const second = await w.act("ask.reply", { issue: 201, text: "Only once." }, id);
-    expect(await second.json()).toEqual({ ok: true, result: { issue: 201, queued: true }, again: true });
+    expect(await second.json()).toEqual({ ok: true, result: once, again: true });
     w.edge.now = w.makeEdge();
     const third = await w.act("ask.reply", { issue: 201, text: "Only once." }, id);
-    expect(await third.json()).toEqual({ ok: true, result: { issue: 201, queued: true }, again: true });
+    expect(await third.json()).toEqual({ ok: true, result: once, again: true });
     expect(comments()).toBe(1);
     // Its queue task is waiting for a machine once, too.
     expect((heldStored(w) as { kind: string }[]).map((h) => h.kind)).toEqual(["prompt.enqueue"]);
@@ -6208,7 +6219,13 @@ describe("the edge does the core itself", () => {
     const res = await w.act("ask.send", { text: "File this from the edge" });
     expect(await res.json()).toEqual({
       ok: true,
-      result: { issue: 500, url: "https://github.com/developing-today/code/issues/500", queued: true },
+      result: {
+        issue: 500,
+        url: "https://github.com/developing-today/code/issues/500",
+        priority: 10,
+        queued: true,
+        held: "the queue's store did not answer",
+      },
     });
     expect(w.githubCalls.filter((c) => c.method === "POST" && c.url.endsWith("/issues"))).toHaveLength(1);
     const held = heldStored(w) as { kind: string; args: Record<string, unknown> }[];
@@ -6227,6 +6244,66 @@ describe("the edge does the core itself", () => {
     expect(w.ran.filter((r) => r.kind === "prompt.enqueue")).toHaveLength(1);
     expect(w.githubCalls.filter((c) => c.method === "POST" && c.url.endsWith("/issues"))).toHaveLength(1);
     expect((await w.core()).doc.edge).toEqual({ held: 0, primary: true });
+  });
+
+  // What he chose when he sent it goes with a task that is held: the
+  // machine that files it is handed his choices, checks them again, and
+  // files the task where he said, waiting for what he named. The oracle
+  // is what the machine was handed and the issue as GitHub was given it.
+  test("a prompt held for a machine carries what he chose, and what is not a choice is refused before anything is filed", async () => {
+    const w = await primary();
+    w.net.hostUp = false;
+    w.net.edgeUp = false;
+    const res = await w.act("ask.send", {
+      text: "Check the join slice",
+      intent: "question",
+      urgency: "week",
+      importance: "normal",
+      due: "2026-12-01",
+      blockers: ["#12", "PR #45", "task 6789"],
+      note: "after the docs",
+      metadata: { area: "join" },
+    });
+    expect(((await res.json()) as { result: unknown }).result).toEqual({
+      issue: 500,
+      url: "https://github.com/developing-today/code/issues/500",
+      priority: 50,
+      queued: true,
+      // Held, so nothing is said of waiting yet: the machine that files
+      // it sees to that.
+      held: "the queue's store did not answer",
+    });
+    expect(w.ghLabels[500]).toEqual(["owner/prompt", "priority/normal"]);
+    expect(w.ghIssues[500].body).toContain("**Urgency:** This week · **Importance:** Normal · queue priority 50");
+    expect(w.ghIssues[500].body).toContain("**Waits for:** #12, pull request #45, task 6789");
+    const held = heldStored(w) as { kind: string; args: Record<string, unknown> }[];
+    expect(held).toHaveLength(1);
+    const { at: _at, ...handed } = held[0].args;
+    expect([held[0].kind, handed]).toEqual([
+      "prompt.enqueue",
+      {
+        issue: 500,
+        text: "Check the join slice",
+        intent: "question",
+        urgency: "week",
+        importance: "normal",
+        due: "2026-12-01",
+        blockers: ["#12", "PR #45", "task 6789"],
+        note: "after the docs",
+        metadata: { area: "join" },
+      },
+    ]);
+    const before = w.githubCalls.filter((c) => c.method === "POST" && c.url.endsWith("/issues")).length;
+    for (const odd of [
+      { urgency: "yesterday" },
+      { due: "soon" },
+      { blockers: ["the thing"] },
+      { metadata: { "a b": "c" } },
+    ]) {
+      expect((await w.act("ask.send", { text: "x", ...odd })).status).toBe(400);
+    }
+    expect(w.githubCalls.filter((c) => c.method === "POST" && c.url.endsWith("/issues")).length).toBe(before);
+    expect(heldStored(w)).toHaveLength(1);
   });
 
   // A question or a standing instruction is filed here as what it is,

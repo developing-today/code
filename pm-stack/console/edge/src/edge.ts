@@ -34,6 +34,7 @@ import {
   type GitHubMemory,
   githubMemory,
   type Outward,
+  type QueueWait,
   QUIET_MOST_MS,
   READ_FROM,
 } from "./direct.ts";
@@ -120,7 +121,9 @@ import {
   sameSiteWrite,
 } from "../../src/http.ts";
 import { plain } from "../../src/plain.ts";
+import { DEFAULT_OPTIONS, type FilingOptions, optionArgs, waiting } from "../../src/filing.ts";
 import type { Later } from "../../src/plan.ts";
+import type { Filed } from "../../src/work.ts";
 import { platformRead } from "../../src/reads.ts";
 import { Notifier, WATCHED as NOTIFIED } from "../../src/notify.ts";
 import {
@@ -1295,21 +1298,34 @@ export class Edge {
     // On the record under the name it was sent with, so the device that
     // sent it can find how it came out.
     const entry = { id: id ?? crypto.randomUUID(), kind, at: base.at, by, note: "" };
-    /** The task of a prompt: the packet carries the issue's number, and
-     * the text is the owner's own. */
-    const prompt = async (packet: unknown, intent?: string) => {
-      let queued: { code: number; stdout: string; stderr: string };
+    /** A task is filed here, through the queue's own enqueue verb,
+     * straight into the queue's store. One that cannot be (the store did
+     * not answer, or the work is the native broker's to judge) is held
+     * for a machine, which files it when one is back: a filed issue is
+     * never left without its task, and the answer says which it was. */
+    const fileOrHold = async (packet: unknown, later: Later, wait?: QueueWait): Promise<Filed> => {
+      let queued: Filed;
       try {
-        queued = await direct.queueEnqueue(packet);
+        queued = await direct.queueEnqueue(packet, wait);
       } catch {
-        // A store that cannot be reached is the same as one that refused:
-        // the issue is filed, and its task goes to the machine instead.
+        // A store that cannot be reached is the same as one that refused.
         queued = { code: 1, stdout: "", stderr: "queue store unreachable" };
       }
       if (queued.code === 0) return queued;
-      // Keep the established machine fallback if the direct store is
-      // unavailable; a filed issue must never be left without its task.
-      return this.holdLater(
+      // Said to the owner in plain words; the filer's own are for the log.
+      console.error(`pm-edge: a task is held for a machine: ${queued.stderr.slice(0, 300)}`);
+      const why = /requires (the )?native/.test(queued.stderr)
+        ? "this one is the queue broker's to file"
+        : "the queue's store did not answer";
+      const held = await this.holdLater(later, by);
+      return held.code === 0 ? { ...held, held: why } : held;
+    };
+    /** The task of a prompt: the packet carries the issue's number, and
+     * the text is the owner's own. Held for a machine, it carries what
+     * he chose, so it is filed as he asked. */
+    const prompt = (packet: unknown, intent?: string, options: FilingOptions = DEFAULT_OPTIONS) =>
+      fileOrHold(
+        packet,
         {
           kind: "prompt.enqueue",
           args: {
@@ -1317,18 +1333,18 @@ export class Edge {
             text: String(args.text ?? ""),
             at: new Date(this.now()).toISOString(),
             ...(intent !== undefined && intent !== "task" ? { intent } : {}),
+            ...optionArgs(options, direct.ops.cfg.repo),
           },
         },
-        by,
+        options.blockers.length ? waiting(options.blockers, direct.ops.cfg.repo, new Date(this.now())) : undefined,
       );
-    };
     const from = this.outwardN;
     try {
       let result: unknown;
       if (kind === "ask.send") result = await direct.work.ask(args, prompt);
       else if (kind === "ask.reply") result = await direct.work.askReply(args, prompt);
       else if (kind === "intake.send")
-        result = await direct.plan.intake(args, (_packet, later) => this.holdLater(later, by));
+        result = await direct.plan.intake(args, (packet, later) => fileOrHold(packet, later));
       else result = await action.run(args);
       await this.acts.audit({ ...base, phase: "done", ok: true });
       await this.acts.log({ ...entry, status: "done" });
