@@ -29,6 +29,8 @@ mod announce;
 mod journal;
 mod manifest_apply;
 mod owner;
+#[cfg(feature = "sandbox")]
+mod program;
 mod scaffold;
 mod template;
 #[cfg(test)]
@@ -1106,6 +1108,8 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
             JournalCommand::Check { dir, json } => print_journal_check(&dir, json),
             JournalCommand::Backup { dir, out } => journal_backup(&dir, &out),
         },
+        #[cfg(feature = "sandbox")]
+        WorldCommand::Program(args) => program::run(args.action).await,
         WorldCommand::Announce(args) => announce::announce(args).await,
         WorldCommand::Lookup(args) => announce::lookup(args).await,
     }

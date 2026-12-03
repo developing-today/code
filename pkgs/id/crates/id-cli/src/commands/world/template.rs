@@ -82,7 +82,7 @@ fn read_bundles(
 
 /// Parse `--trust-key` values: each exactly 32 bytes of hex.
 #[cfg(feature = "sandbox")]
-fn parse_trust_keys(keys: &[String]) -> Result<Vec<[u8; 32]>> {
+pub(super) fn parse_trust_keys(keys: &[String]) -> Result<Vec<[u8; 32]>> {
     keys.iter()
         .map(|key| {
             id_worlds::world_session::decode_hex(key)

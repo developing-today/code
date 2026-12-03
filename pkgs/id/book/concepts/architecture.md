@@ -60,7 +60,7 @@ The hosted Worker is a scaffold, not a deployed service. `pkgs/id/hosted-worker/
 
 The shells are clients of one contract. The shell contract of record is `pkgs/id/contract/shell-contract.v1.json`: contract `id-shell`, version 1, revision 18, ALPN `/id-world/1`. Five shells are named in its conformance suite: terminal, browser, native, hardware and tui. The native shell is the Bevy crate `id-native-shell`; the hardware shell is the single-file crate `id-hw-shell` (996 lines, no submodules). Both consume the facade as library consumers, with `default-features = false, features = ["world"]`. See [Shells: terminal, web, native and hardware](shells.md) and [Worlds and the Roc guest runtime](worlds.md).
 
-The general MCP gateway has a stdio host at `id mcp serve`; it exposes built-in management tools but has no graph publication resolver or endpoint transport yet. The separate `id_caps::mcp_bridge` translates one MCP tool call into a shell-contract client frame, and `id_caps::mcp_policy` is the host-side policy point for agents in worlds. See [Agents in worlds: the MCP bridge and policy](mcp-and-agents.md) and [The MCP bridge](../reference/mcp.md).
+The general MCP gateway has a stdio host at `id mcp serve`; it exposes built-in management tools and forwards to local MCP servers named with `--stdio NAME=COMMAND`, but has no graph publication resolver yet. The separate `id_caps::mcp_bridge` translates one MCP tool call into a shell-contract client frame, and `id_caps::mcp_policy` is the host-side policy point for agents in worlds. See [Agents in worlds: the MCP bridge and policy](mcp-and-agents.md) and [The MCP bridge](../reference/mcp.md).
 
 ## Data flow of a file
 

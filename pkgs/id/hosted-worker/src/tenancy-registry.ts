@@ -40,6 +40,17 @@ export interface TenantGateProjection {
   deletedAt: string | null;
 }
 
+/** Where a tenant's event log lives (#15538, migration 0004). The
+ * central row is where this fact is read from: 'do' until a
+ * verified rehome flips it to 'd1'. */
+export type EventLogResidency = "do" | "d1";
+
+export interface EventLogResidencyRecord {
+  eventLog: EventLogResidency;
+  /** When the flip to 'd1' was recorded; null while DO-resident. */
+  rehomedAt: string | null;
+}
+
 export interface RegistryAccount {
   accountId: string;
   sub: string;
@@ -110,6 +121,17 @@ const UPSERT_TENANT_GATE = `
     state = excluded.state,
     schema_version = excluded.schema_version,
     deleted_at = excluded.deleted_at
+`;
+
+// The flip moves only the residency columns of an existing central
+// row: the lifecycle publish (above) is what creates the row, and a
+// tenant that was never published has no residency to flip.
+const SET_EVENT_LOG_RESIDENCY = `
+  UPDATE tenant_db SET event_log = ?, event_log_rehomed_at = ? WHERE tenant_id = ?
+`;
+
+const LOOKUP_EVENT_LOG_RESIDENCY = `
+  SELECT event_log, event_log_rehomed_at FROM tenant_db WHERE tenant_id = ?
 `;
 
 const INSERT_ACCOUNT = `
@@ -395,6 +417,73 @@ export class TenancyRegistry {
         "central tenancy registry rejected a tenant state write; retry",
       );
     }
+  }
+
+  /** Publish where a tenant's event log lives to its central row
+   * (#15538). The row must already exist: the lifecycle publish
+   * creates it, so a missing row fails closed instead of inventing
+   * one. Throws a retryable 503 when the registry cannot take the
+   * write. */
+  async publishEventLogResidency(tenantId: string, record: EventLogResidencyRecord): Promise<void> {
+    const id = parseBindingId(tenantId);
+    if (record.eventLog !== "do" && record.eventLog !== "d1") {
+      throw new FailClosed(400, "invalid_event_log", "event-log residency must be do or d1");
+    }
+    const database = this.requireDatabase();
+    const update = database.prepare(SET_EVENT_LOG_RESIDENCY).bind(record.eventLog, record.rehomedAt, id);
+    if (!update.run) {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry cannot write event-log residency; failing closed",
+      );
+    }
+    try {
+      await update.run();
+    } catch {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry rejected an event-log residency write; retry",
+      );
+    }
+    const stored = await this.eventLogResidency(id);
+    if (stored === null || stored.eventLog !== record.eventLog || stored.rehomedAt !== record.rehomedAt) {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry did not record the event-log residency; retry",
+      );
+    }
+  }
+
+  /** Read where a tenant's event log lives from its central row, or
+   * null when the tenant has no row. A row whose residency is not
+   * do | d1 fails closed. */
+  async eventLogResidency(tenantId: string): Promise<EventLogResidencyRecord | null> {
+    const id = parseBindingId(tenantId);
+    const database = this.requireDatabase();
+    let row: Record<string, unknown> | null;
+    try {
+      row = await database.prepare(LOOKUP_EVENT_LOG_RESIDENCY).bind(id).first<Record<string, unknown>>();
+    } catch {
+      throw new FailClosed(
+        503,
+        "tenancy_registry_unavailable",
+        "central tenancy registry is unavailable; failing closed",
+      );
+    }
+    if (row === null) return null;
+    const eventLog = row.event_log;
+    const rehomedAt = row.event_log_rehomed_at ?? null;
+    if ((eventLog !== "do" && eventLog !== "d1") || (rehomedAt !== null && typeof rehomedAt !== "string")) {
+      throw new FailClosed(
+        503,
+        "invalid_tenancy_registry_record",
+        "central tenancy registry returned an invalid event-log residency; failing closed",
+      );
+    }
+    return { eventLog, rehomedAt };
   }
 
   private requireDatabase(): TenancyDatabase {

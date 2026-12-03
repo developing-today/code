@@ -28,7 +28,18 @@ import {
 } from "../src/auth.ts";
 import { type Config, ConfigError, type Issuer, readConfig } from "../src/config.ts";
 import { HOLDABLE, subjectOf } from "../src/edge-proto.ts";
-import { manageable, OpError, Ops, parseUnitFiles, parseUnits, type Run, triagePacket } from "../src/ops.ts";
+import { filingOptions } from "../src/filing.ts";
+import {
+  type Fetch,
+  manageable,
+  OpError,
+  Ops,
+  parseUnitFiles,
+  parseUnits,
+  type Run,
+  triagePacket,
+} from "../src/ops.ts";
+import { promptPacket } from "../src/work.ts";
 import { assetLinks, type Deps, handle, releaseSaid } from "../src/server.ts";
 
 const NOW = 1_800_000_000_000;
@@ -600,6 +611,75 @@ describe("operations", () => {
       await expect(
         table["prompt.enqueue"].run({ issue: 201, text: "x", at: "2026-11-22T12:00:00Z", intent }),
       ).rejects.toThrow(/intent: one of task, question, directive/);
+    }
+    expect(packets.length).toBe(filed);
+  });
+
+  // What he chose when he sent it, handed to the machine with the held
+  // task: checked again, filed where he said, and left waiting for what
+  // he named by one guarded change once the fleet binary has filed it.
+  // The oracles: the packet the queue's own command was handed, and the
+  // statements the queue store was sent.
+  test("a held prompt is filed as he chose, waits for what he named, and a choice that is none is refused", async () => {
+    const packets: unknown[] = [];
+    const run: Run = async (argv) => {
+      if (argv[1] === "queue" && argv[2] === "enqueue") packets.push(JSON.parse(readFileSync(argv[3], "utf8")));
+      return { code: 0, stdout: argv[1] === "secrets" ? "token\n" : "", stderr: "" };
+    };
+    const sent: { sql: string; args: unknown[] }[] = [];
+    const store: Fetch = async (_url, init) => {
+      const requests = (
+        JSON.parse(init.body as string).requests as { stmt?: { sql: string; args: { value?: string }[] } }[]
+      )
+        .filter((r) => r.stmt)
+        .map((r) => ({ sql: r.stmt?.sql ?? "", args: (r.stmt?.args ?? []).map((a) => a.value) }));
+      sent.push(...requests);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          results: requests.map(() => ({
+            type: "ok",
+            response: { result: { cols: [], rows: [], affected_row_count: 1 } },
+          })),
+        }),
+      };
+    };
+    const table = actions(new Ops(CFG, run, store), {} as never);
+    const chosen = {
+      urgency: "today",
+      importance: "high",
+      due: "2026-12-01",
+      blockers: ["#12", "PR #45"],
+      note: "after the docs",
+      metadata: { area: "join" },
+    };
+    const held = { issue: 201, text: "Check the join slice", at: "2026-11-22T12:00:00Z" };
+    await expect(table["prompt.enqueue"].run({ ...held, ...chosen })).resolves.toEqual({ issue: 201, queued: true });
+    expect(packets).toEqual([
+      promptPacket(CFG.repo, CFG.queue, 201, held.text, held.at, "task", filingOptions(chosen, CFG.repo)),
+    ]);
+    expect((packets[0] as { priority: number }).priority).toBe(30);
+    expect(sent.map((st) => st.sql.split(" ").slice(0, 3).join(" "))).toEqual([
+      "UPDATE tasks SET",
+      "INSERT INTO events",
+    ]);
+    expect(sent[0].args.slice(-2)).toEqual([CFG.queue, `repo-health:v1:triage:${CFG.repo}:issue:201`]);
+    expect(
+      JSON.parse(String(sent[0].args[2])).map((d: { kind: string; number: number }) => [d.kind, d.number]),
+    ).toEqual([
+      ["issue", 12],
+      ["pr", 45],
+    ]);
+    // Nothing named to wait for: the store is not written at all.
+    sent.length = 0;
+    await table["prompt.enqueue"].run({ ...held, urgency: "later" });
+    expect((packets.at(-1) as { priority: number }).priority).toBe(40);
+    expect(sent).toEqual([]);
+    // A choice that is none of them is refused, and nothing is filed for it.
+    const filed = packets.length;
+    for (const odd of [{ urgency: "soon" }, { importance: 1 }, { due: "tomorrow" }, { blockers: ["x"] }, { note: 5 }]) {
+      await expect(table["prompt.enqueue"].run({ ...held, ...odd })).rejects.toThrow(OpError);
     }
     expect(packets.length).toBe(filed);
   });

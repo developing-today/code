@@ -6,7 +6,7 @@ This chapter documents the MCP bridge **as it stands**. ID also has a separate g
 
 ## What does not exist
 
-- `id mcp serve` provides newline-delimited JSON-RPC stdio for the general `id_caps::mcp_gateway` surface. It answers initialization, tool listing and built-in management tools.
+- `id mcp serve` provides newline-delimited JSON-RPC stdio for the general `id_caps::mcp_gateway` surface. It answers initialization, tool listing and built-in management tools, and forwards calls to local MCP servers named with `--stdio`.
 - The stdio host has **no graph-backed publication resolver or endpoint transport yet**. Attach requests fail closed as unresolved, and published endpoint tools cannot be listed or called.
 - There is **no HTTP MCP transport** and no mcpx or home wiring for ID. Searching `home/common/mcpx-settings.nix` finds no ID or world MCP server; its remote MCP entry is Atlas Search. Neither `home/` nor `nixos/` contains an ID MCP entry.
 - There is **no mcpx or home wiring** for ID. Searching `home/common/mcpx-settings.nix` finds no ID or world MCP server at all; its remote MCP entry is Atlas Search, with a gate token from `services.mcpx.environmentFile`. Neither `home/` nor `nixos/` contains an ID MCP entry.
@@ -14,11 +14,11 @@ This chapter documents the MCP bridge **as it stands**. ID also has a separate g
 
 ## General gateway command
 
-Run `id mcp serve` as an MCP client's stdio child process. It reads one JSON-RPC message per input line, writes each response as one output line and exits cleanly at EOF. Its built-in `id_mcp_status`, `id_mcp_attach` and `id_mcp_detach` tools manage the runtime attach registry. Since this host does not yet resolve graph publications or connect to endpoints, attach calls return unresolved targets and no endpoint tools become available. This command does not expose the agents-in-worlds tools described below.
+Run `id mcp serve` as an MCP client's stdio child process. It reads one JSON-RPC message per input line, writes each response as one output line and exits cleanly at EOF. Its built-in `id_mcp_status`, `id_mcp_attach` and `id_mcp_detach` tools manage the runtime attach registry. Each `--stdio NAME=COMMAND` (repeatable) names a local MCP server that `id` starts with `sh -c` on first use and speaks to over its stdin and stdout. It attaches at start as `stdio:NAME`, and its tools are listed as `<name>_<tool>`. When one of these servers sends `notifications/tools/list_changed`, the gateway re-reads tool lists straight away and sends its own `notifications/tools/list_changed` to the client if the merged list changed. Changes that arrive within half a second of each other share one re-read. A runtime `id_mcp_attach` resolves only names configured this way, so it can never start a command of its own. Since this host does not yet resolve graph publications, any other attach target is reported as unresolved. This command does not expose the agents-in-worlds tools described below.
 
 ### What a reader would need for a live MCP client
 
-A client can connect to `id mcp serve` over stdio and discover the gateway's built-in management tools. Published MCP endpoints are not usable until graph resolution and endpoint transport are implemented. To use an agent with an ID world, the agent still needs to speak the world session protocol directly — the frames in [WebSocket protocols](websockets.md) — or be driven through the library translator below by a host that supplies its own world-session transport. This general gateway does not implement the agents-in-worlds server or policy design.
+A client can connect to `id mcp serve` over stdio and discover the gateway's built-in management tools. Local stdio MCP servers are usable through `--stdio`; graph-published MCP endpoints are not usable until graph resolution is implemented. To use an agent with an ID world, the agent still needs to speak the world session protocol directly — the frames in [WebSocket protocols](websockets.md) — or be driven through the library translator below by a host that supplies its own world-session transport. This general gateway does not implement the agents-in-worlds server or policy design.
 
 ## What exists: the id-caps translator
 

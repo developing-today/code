@@ -33,8 +33,9 @@ import {
 } from "./routing.ts";
 import { issueNonce, verifyProof, type AuthContext } from "./bridge-auth.ts";
 import { BRIDGE_SCHEMA, BridgeStore, DEFAULT_WAITING_LIMITS, type WaitingLimits } from "./bridge-store.ts";
-import { D1BlobRefStore } from "./d1-blob-refs.ts";
-import type { D1Binding } from "./d1-bridge-store.ts";
+import { BlobRefRehomeError, D1BlobRefStore, rehomeBlobRefs, type BlobRef } from "./d1-blob-refs.ts";
+import { D1BridgeStore, type D1Binding } from "./d1-bridge-store.ts";
+import { RehomeError, rehomeEventLog, verifyRehomed } from "./d1-rehome.ts";
 import {
   BridgeSessionServer,
   parseSessionSnapshot,
@@ -46,11 +47,12 @@ import {
   encodedEventBytes,
   DEFAULT_BRIDGE_LIMITS,
   type FrameTransport,
+  type SyncEventStore,
 } from "./bridge-session.ts";
 import type { IngestOutcome } from "./bridge-store.ts";
 import { custodyReport } from "./custody.ts";
-import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict } from "./sync-coord.ts";
-import { ExportProductionError, exportSetsToWire, produceExportSets } from "./export.ts";
+import { SYNC_COORD_SCHEMA, SyncCoord, SyncCoordConflict, type SyncWatermark } from "./sync-coord.ts";
+import { ExportProductionError, exportSetsToWire, produceTwoSourceExport } from "./export.ts";
 import {
   FENCE_RETRY_AFTER_SECONDS,
   HDR_MIGRATION,
@@ -776,6 +778,94 @@ export class UserDO {
     return json({ staged: record, idempotent: false });
   }
 
+  /** #15538: copy this object's event log and blob references into
+   * the tenant's bound D1 database and verify both. The event log is
+   * replayed (every event signature-checked again, snapshot then
+   * delta) and compared; the blob references are copied and compared.
+   * Nothing here writes to this object or flips anything: the report
+   * this returns is what the platform hands TenantOpsDO's flip, and
+   * the DO keeps its tables until the drain. Run again after a success,
+   * it confirms the earlier copy instead of refusing the non-empty
+   * target. */
+  private async rehomeToTenantD1(): Promise<{
+    events: { snapshot: number; delta: number; authors: number; already_rehomed: boolean };
+    blobs: { recorded: number; present: number };
+  }> {
+    const db = this.env.TENANT_DB;
+    if (!db) {
+      throw new FailClosed(
+        503,
+        "tenant_db_unbound",
+        "no tenant D1 database is bound to this object; nothing was rehomed",
+      );
+    }
+    const source = this.bridgeStore();
+    const target = new D1BridgeStore(db, this.bridgeLimits());
+    try {
+      await target.ensureSchema();
+      let events: { snapshot: number; delta: number; authors: number; already_rehomed: boolean };
+      try {
+        events = { ...(await rehomeEventLog(source, target, Date.now())), already_rehomed: false };
+      } catch (e) {
+        if (!(e instanceof RehomeError) || e.code !== "rehome_target_not_empty") throw e;
+        events = { snapshot: 0, delta: 0, authors: await verifyRehomed(source, target), already_rehomed: true };
+      }
+      const record = await this.tenantBlobRefs();
+      if (record === null) throw tenantDbUnavailable();
+      const index: BlobRef[] = this.state.storage.sql
+        .exec("SELECT hash, size, owner, created_at FROM blobs ORDER BY hash")
+        .toArray()
+        .map((r) => ({
+          hash: String(r.hash),
+          size: Number(r.size),
+          owner: String(r.owner),
+          created_at: String(r.created_at),
+        }));
+      const blobs = await rehomeBlobRefs(index, record);
+      return { events, blobs };
+    } catch (e) {
+      if (e instanceof RehomeError || e instanceof BlobRefRehomeError) throw new FailClosed(409, e.code, e.message);
+      if (e instanceof FailClosed) throw e;
+      throw tenantDbUnavailable();
+    }
+  }
+
+  /** #15538: start serving this object's event log from the tenant's
+   * D1 database. The D1 copy is verified against this object's log
+   * while no other request can run, and the switch is recorded in the
+   * same block, so no event lands in the old log after the check: one
+   * write path, never both. Run after rehome-d1; a log that moved on
+   * since then refuses with 409 and the rehome runs again. The tables
+   * here stay until the drain. */
+  private async serveEventLogFromD1(): Promise<{ residency: "d1"; authors: number; already_serving: boolean }> {
+    if (this.eventLogResidency() === "d1") {
+      return { residency: "d1", authors: (await this.eventLog().store.heads()).length, already_serving: true };
+    }
+    const db = this.env.TENANT_DB;
+    if (!db) {
+      throw new FailClosed(
+        503,
+        "tenant_db_unbound",
+        "no tenant D1 database is bound to this object; the event log stays here",
+      );
+    }
+    const source = this.bridgeStore();
+    const target = new D1BridgeStore(db, this.bridgeLimits());
+    return await this.state.blockConcurrencyWhile(async () => {
+      let authors: number;
+      try {
+        await target.ensureSchema();
+        authors = await verifyRehomed(source, target);
+      } catch (e) {
+        if (e instanceof RehomeError) throw new FailClosed(409, e.code, e.message);
+        if (e instanceof FailClosed) throw e;
+        throw tenantDbUnavailable();
+      }
+      this.setMeta("event_log_residency", "d1");
+      return { residency: "d1" as const, authors, already_serving: false };
+    });
+  }
+
   /** The migration control routes (#3404 slices 1 and 3). Only the
    * migration principal reaches them; the front door strips its header. */
   private async migrationControl(
@@ -795,6 +885,19 @@ export class UserDO {
     }
     if (url.pathname === "/v1/migration/import" && req.method === "POST") {
       return await this.importSnapshot(req, identity);
+    }
+    if (url.pathname === "/v1/migration/rehome-d1" && req.method === "POST") {
+      if (this.eventLogResidency() === "d1") {
+        throw new FailClosed(
+          409,
+          "event_log_serving_d1",
+          "this event log is already served from the tenant D1 database; there is nothing to rehome",
+        );
+      }
+      return json(await this.rehomeToTenantD1());
+    }
+    if (url.pathname === "/v1/migration/event-log/serve-d1" && req.method === "POST") {
+      return json(await this.serveEventLogFromD1());
     }
     const status = () => {
       const fence = this.sourceFence();
@@ -985,6 +1088,31 @@ export class UserDO {
     return new BridgeStore(this.state.storage.sql, this.bridgeLimits());
   }
 
+  /** Where this object's event log of record lives (#15538): "do"
+   * until the migration principal switches it to the tenant's D1
+   * after a verified rehome. One write path at a time, never both. */
+  private eventLogResidency(): "do" | "d1" {
+    return this.meta("event_log_residency") === "d1" ? "d1" : "do";
+  }
+
+  /** The event log of record: this object's own store, or the
+   * tenant's D1 store once the log was switched there. Session nonces
+   * and resume tokens stay in this object either way. A D1-resident
+   * log with no binding fails closed rather than serving the stale
+   * copy this object still holds until the drain. */
+  private eventLog(): { residency: "do"; store: BridgeStore } | { residency: "d1"; store: D1BridgeStore } {
+    if (this.eventLogResidency() === "do") return { residency: "do", store: this.bridgeStore() };
+    const db = this.env.TENANT_DB;
+    if (!db) {
+      throw new FailClosed(
+        503,
+        "tenant_db_unbound",
+        "this event log lives in the tenant D1 database, which is not bound to this object",
+      );
+    }
+    return { residency: "d1", store: new D1BridgeStore(db, this.bridgeLimits()) };
+  }
+
   private syncCoord(bindingId: string): SyncCoord {
     return new SyncCoord(this.state.storage.sql, bindingId);
   }
@@ -1137,8 +1265,11 @@ export class UserDO {
   ): HibernatingTransport {
     const transport = new HibernatingTransport(socket, () => this.forgetBridgeSession(socket, attachment.sid));
     this.liveSessions.set(socket, transport);
+    const log = this.eventLog();
+    const events: SyncEventStore = log.store;
     const session = new BridgeSessionServer({
       store: this.bridgeStore(),
+      events: log.residency === "d1" ? log.store : undefined,
       bindingId: attachment.bindingId,
       irohHex: attachment.irohHex,
       transport,
@@ -1148,10 +1279,20 @@ export class UserDO {
           const coord = this.syncCoord(attachment.bindingId);
           if (snapshot.closed) {
             coord.end(attachment.irohHex, attachment.sid);
-          } else if (coord.get(attachment.irohHex)?.session_id === attachment.sid) {
-            coord.advance(attachment.irohHex, attachment.sid, this.bridgeStore().heads());
           } else {
-            coord.own(attachment.irohHex, attachment.sid, this.bridgeStore().heads());
+            const record = (heads: SyncWatermark[]) => {
+              if (coord.get(attachment.irohHex)?.session_id === attachment.sid) {
+                coord.advance(attachment.irohHex, attachment.sid, heads);
+              } else {
+                coord.own(attachment.irohHex, attachment.sid, heads);
+              }
+            };
+            // A D1-resident log answers asynchronously; the watermark
+            // is recorded when the heads arrive. A failed read leaves
+            // the previous watermark, which only resumes from earlier.
+            const heads = events.heads();
+            if (heads instanceof Promise) heads.then(record, () => {});
+            else record(heads);
           }
         }
         this.saveBridgeSession(attachment.sid, snapshot);
@@ -1429,12 +1570,12 @@ export class UserDO {
         // plane yet, so retainedUntil stays null here: the vocabulary
         // and the derivation already carry `retained-until` for when
         // a commitment source lands.
-        const store = this.bridgeStore();
+        const { store } = this.eventLog();
         const custody = custodyReport(
           {
             committed: true,
-            pendingDelivery: store.waitingCount() > 0,
-            acceptedBy: store.heads().some((h) => h.next_seq > 0) ? bindingId : null,
+            pendingDelivery: (await store.waitingCount()) > 0,
+            acceptedBy: (await store.heads()).some((h) => h.next_seq > 0) ? bindingId : null,
             retainedUntil: null,
           },
           new Date().toISOString(),
@@ -1453,8 +1594,8 @@ export class UserDO {
       }
       if (url.pathname === "/v1/bridge/heads" && req.method === "GET") {
         const irohHex = this.requireIroh(req);
-        const store = await this.bridgeProof(req, bindingId, irohHex, "heads", new Uint8Array(0));
-        return json({ heads: store.heads() });
+        await this.bridgeProof(req, bindingId, irohHex, "heads", new Uint8Array(0));
+        return json({ heads: await this.eventLog().store.heads() });
       }
       if (url.pathname === "/v1/bridge/push" && req.method === "POST") {
         const irohHex = this.requireIroh(req);
@@ -1466,7 +1607,8 @@ export class UserDO {
             `push body is larger than the ${DEFAULT_BRIDGE_LIMITS.maxBatchBytes}-byte batch bound`,
           );
         }
-        const store = await this.bridgeProof(req, bindingId, irohHex, "push", body);
+        await this.bridgeProof(req, bindingId, irohHex, "push", body);
+        const store: SyncEventStore = this.eventLog().store;
         const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
         const entries = await decodeEntries(rawEvents);
         // The ceiling is checked before anything is written, over
@@ -1475,27 +1617,28 @@ export class UserDO {
         let newBytes = 0;
         for (const entry of entries) {
           if ("malformed" in entry) continue;
-          if (!store.heldEvent(entry.id)) newBytes += entry.bytes.length;
+          if (!(await store.heldEvent(entry.id))) newBytes += entry.bytes.length;
         }
         // Signed journal appends: allowed at every ladder step, refused
         // only at the hard ceiling (#5868 decision 4 (d)).
         this.admitWrite("journal_append", newBytes);
         this.commitPoint();
-        const outcomes = store.ingestBatch(entries, Date.now());
+        const outcomes = await store.ingestBatch(entries, Date.now());
         if (outcomes.some((o) => o.kind === "accepted" || o.kind === "waiting" || o.kind === "fork")) this.commit();
         // Fork proofs remain stored as evidence and are returned as
         // durable conflict reports; this path never selects a branch.
         return json({
           outcomes: outcomes.map(serializeOutcome),
-          heads: store.heads(),
-          conflicts: store.conflictReports(),
+          heads: await store.heads(),
+          conflicts: await store.conflictReports(),
         });
       }
       if (url.pathname === "/v1/bridge/pull" && req.method === "POST") {
         const irohHex = this.requireIroh(req);
         const text = await readTextUpTo(req, 64 * 1024);
         if (text === null) throw bodyTooLarge(64 * 1024);
-        const store = await this.bridgeProof(req, bindingId, irohHex, "pull", new TextEncoder().encode(text));
+        await this.bridgeProof(req, bindingId, irohHex, "pull", new TextEncoder().encode(text));
+        const store: SyncEventStore = this.eventLog().store;
         let positions = new Map<string, number>();
         let maxEvents = DEFAULT_BRIDGE_LIMITS.maxBatchEvents;
         try {
@@ -1514,15 +1657,14 @@ export class UserDO {
         // key order, bounded in count and bytes. Positions are the
         // resumption mechanism: a caller that lost state pulls from
         // zero and replays into its empty store.
-        const entries = store
-          .syncEntries()
+        const entries = (await store.syncEntries())
           .filter((e) => e.seq >= (positions.get(e.author) ?? 0))
           .sort((a, b) => (a.author < b.author ? -1 : a.author > b.author ? 1 : a.seq - b.seq));
         const batch: Uint8Array[] = [];
         let batchBytes = 4; // the encoded count prefix encodeBatch writes
         let more = false;
         for (const entry of entries) {
-          const held = store.heldEvent(entry.id);
+          const held = await store.heldEvent(entry.id);
           if (!held) continue;
           if (
             batch.length >= maxEvents ||
@@ -1550,7 +1692,7 @@ export class UserDO {
           headers: {
             "content-type": "application/octet-stream",
             "x-bridge-more": more ? "1" : "0",
-            "x-bridge-heads": JSON.stringify(store.heads()),
+            "x-bridge-heads": JSON.stringify(await store.heads()),
           },
         });
       }
@@ -1563,19 +1705,29 @@ export class UserDO {
         // the export loudly (502 naming the hash), never silently
         // incomplete.
         const irohHex = this.requireIroh(req);
-        const store = await this.bridgeProof(req, bindingId, irohHex, "export", new Uint8Array(0));
+        await this.bridgeProof(req, bindingId, irohHex, "export", new Uint8Array(0));
+        const log = this.eventLog();
         const bucket = blobsBindingFor(this.env, jurisdiction as Jurisdiction);
         const blobRows = this.state.storage.sql
           .exec("SELECT hash FROM blobs ORDER BY hash")
           .toArray()
           .map((r) => ({ hash: String(r.hash) }));
         try {
-          const sets = await produceExportSets(store.appliedEvents(), blobRows, async (hash) => {
-            const obj = await bucket.get(blobObjectKey(bindingId, hash, clientSideEncryption));
-            if (!obj) return null;
-            return new Uint8Array(await new Response(obj.body).arrayBuffer());
-          });
-          return json(exportSetsToWire(sets));
+          // Two-source (#15538): the events come from wherever the
+          // log lives — this DO until a rehome flips it to D1 — and
+          // the bundle stamps the event watermark beside the DO's
+          // state watermark, so an import knows both halves replayed.
+          const { watermarks, ...sets } = await produceTwoSourceExport(
+            { residency: log.residency, appliedEvents: () => log.store.appliedEvents() },
+            this.head().watermark,
+            blobRows,
+            async (hash) => {
+              const obj = await bucket.get(blobObjectKey(bindingId, hash, clientSideEncryption));
+              if (!obj) return null;
+              return new Uint8Array(await new Response(obj.body).arrayBuffer());
+            },
+          );
+          return json({ ...exportSetsToWire(sets), watermarks });
         } catch (e) {
           if (e instanceof ExportProductionError) {
             throw new FailClosed(502, "export_production_failed", e.message);

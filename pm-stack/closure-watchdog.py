@@ -41,6 +41,7 @@ Run (gh CLI only, on the Muse sandbox):
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -411,7 +412,22 @@ def load_state(path):
 
 def save_state(path, state):
     if path:
-        Path(path).write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
+        # Atomic write (#19279): write a sibling temp file, fsync,
+        # then rename over the target — the same temp-file + rename
+        # pattern as host-health-collector / invariant-sweeper. A
+        # truncate-in-place write here could leave the watermark
+        # file empty or half-written if the run is killed mid-save,
+        # and load_state would then raise on the unparsable file,
+        # defeating the per-repo crash-resume design (#18151). A
+        # leftover .tmp from a crashed save is ignored by load_state
+        # (it reads only the target path) and overwritten next save.
+        target = Path(path)
+        tmp = target.with_name(target.name + ".tmp")
+        with tmp.open("w") as fh:
+            fh.write(json.dumps(state, indent=2, sort_keys=True) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(target)
 
 
 def main(argv=None):
