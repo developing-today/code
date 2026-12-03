@@ -396,11 +396,16 @@ impl WorldActor {
                 seed,
             });
         }
-        entries.push(JournalEntry::ProgramStateCarried {
+        let carried_entry = JournalEntry::ProgramStateCarried {
             sequence,
             from_module_hash,
             snapshot: carried,
-        });
+        };
+        let carried_line = serde_json::to_vec(&carried_entry)
+            .context("encode the carried program state")?
+            .len()
+            + 1;
+        entries.push(carried_entry);
         self.persist_transaction(&entries)?;
         let event = self.core.commit_prepared(candidate)?;
         self.core.active_module_hash = Some(module_hash);
@@ -414,7 +419,48 @@ impl WorldActor {
         self.compaction_off = false;
         self.republished(records, event.sequence);
         let _ = self.event_sender.send(event.clone());
+        if carried_line > super::replication::MAX_REPLICATION_PAYLOAD_BYTES {
+            self.fold_oversized_carried_state(carried_line);
+        }
         Ok(event)
+    }
+
+    /// Fold a carried state too large for one replication payload into a
+    /// checkpoint straight away (#8546). A checkpoint's parts are bounded
+    /// below the payload limit, so a replica never meets the oversized
+    /// entry. The upgrade itself already committed: a checkpoint that
+    /// cannot be taken leaves the complete journal in place, and the feed's
+    /// own compaction-on-demand still applies.
+    fn fold_oversized_carried_state(&mut self, encoded_size: usize) {
+        if self.read_only || self.storage_failed {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let Some(journal) = self.journal.as_mut() else {
+            return;
+        };
+        match compact_journal(&mut self.core, self.program.as_mut(), journal.as_mut()) {
+            Ok(true) => {
+                self.metrics.record_checkpoint(started.elapsed());
+                self.publish_replication_reset();
+            }
+            Ok(false) => {
+                tracing::warn!(
+                    "world {}: carried program state of {encoded_size} encoded bytes was not \
+                     checkpointed: the program cannot snapshot",
+                    self.core.world_id
+                );
+                self.compaction_off = true;
+            }
+            Err(error) => {
+                tracing::warn!(
+                    "world {}: carried program state of {encoded_size} encoded bytes was not \
+                     checkpointed: {error:#}",
+                    self.core.world_id
+                );
+                self.compaction_off = true;
+            }
+        }
     }
 
     fn audit_provider_decision(&self, capability: &str, decision: &Decision, actor: String) {
@@ -1971,6 +2017,12 @@ impl WorldActor {
             }
             WorldCommand::HttpFetchSourcesInfo { reply } => {
                 let _ = reply.send(self.core.http_fetch_sources.clone());
+            }
+            WorldCommand::ActiveInstallInfo { reply } => {
+                let _ = reply.send((
+                    self.core.active_module_hash.clone(),
+                    self.core.active_module_provenance.clone(),
+                ));
             }
             WorldCommand::ManifestState { reply } => {
                 let state = (self.core.active_seed, self.core.schedule_times());

@@ -1366,8 +1366,8 @@ mod tests {
     /// #8546: the active-install query reports exactly the provenance the
     /// install recorded — nothing before an install, `Artifact` for a raw
     /// upload, the bundle record for a sideloaded bundle — and an adopted
-    /// (restored) module, whose install the service never observed,
-    /// honestly reports none.
+    /// (restored) module reports the record its world journaled, or none
+    /// when the world records no install for those bytes.
     #[cfg(feature = "sandbox")]
     #[tokio::test]
     async fn active_install_query_reports_the_recorded_provenance() {
@@ -1427,9 +1427,26 @@ mod tests {
             Some(bundle.provenance())
         );
 
-        service.adopt_module(wasm).await.unwrap();
-        assert_eq!(service.active_module_provenance().await, None);
-        assert_eq!(service.active_bundle_provenance().await, None);
+        // A service that did not observe the install (as after a restart)
+        // adopts the active bytes with the record the world journaled.
+        let restarted = WorldService::new(trusted.world().clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into());
+        restarted.adopt_module(wasm.clone()).await.unwrap();
+        assert_eq!(
+            restarted.active_bundle_provenance().await,
+            Some(bundle.provenance())
+        );
+
+        // Bytes the world does not record as its active install carry no
+        // record at all.
+        let fresh = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("fresh", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        )
+        .with_blob_store(MemStore::new().into());
+        fresh.adopt_module(wasm).await.unwrap();
+        assert_eq!(fresh.active_module_provenance().await, None);
+        assert_eq!(fresh.active_bundle_provenance().await, None);
     }
 
     #[tokio::test]
