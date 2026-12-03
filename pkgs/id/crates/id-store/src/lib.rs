@@ -47,6 +47,7 @@ pub mod default_home_store;
 pub mod documents;
 pub mod event_rows;
 pub mod event_types;
+pub mod gc;
 pub mod grant_authority;
 pub mod graph_gc;
 pub mod graph_index;
