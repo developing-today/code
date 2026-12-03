@@ -802,7 +802,11 @@ pub async fn passkeys_login_finish(
     };
     // The same establishment path as a door login: per-identity
     // rate limit, the shared session store, the same cookie.
-    let Some(cookie) = flow.establish_session_cookie(&identity_key, &row.account_id) else {
+    let Some(cookie) = flow.establish_session_cookie(
+        &identity_key,
+        &row.account_id,
+        vec![crate::factors::Factor::passkey(&row.credential_id)],
+    ) else {
         return denied(
             flow,
             "account/passkeys/login/finish",
