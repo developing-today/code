@@ -5038,7 +5038,7 @@ func TestModelProfilesResolvesANamedChainFromTheEnvironment(t *testing.T) {
 func TestRepairModelOverridesGeneratedModel(t *testing.T) {
 	modelsFor := func(env ...string) []string {
 		t.Helper()
-		m := newFakeModel(t, "A", 0)
+		m := newFakeModelWithAnswer(t, "await tools.demo.echo();")
 		e := newEnv(t, oneServer)
 		e.setenv(append(append(modelAt(m), "MCPX_PROMPT_SAMPLE=ask"), env...)...)
 		e.run("ls")
