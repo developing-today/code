@@ -81,6 +81,7 @@ import { FailClosed, parseBindingId, parseJurisdiction, type Jurisdiction } from
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { issueCredential, revokeCredential, type TenantTokenIssuer } from "./credentials.ts";
 import { linkDoor, listIdentityLinks, unlinkDoor, type DoorProof } from "./identity-link.ts";
+import { cloudflareD1ProviderFromEnv } from "./d1-provider.ts";
 
 export const TENANT_STATES = [
   "requested",
@@ -198,6 +199,13 @@ interface DOState {
 }
 interface Env {
   TENANT_DB_PROVIDER?: TenantDatabaseProvider;
+  /** The Cloudflare account the D1 provider creates tenant databases
+   * in (a plain var). With the token below it builds the D1 provider
+   * when no TENANT_DB_PROVIDER is injected (d1-provider.ts). */
+  D1_PROVISIONING_ACCOUNT_ID?: string;
+  /** The account-level API token, a Worker secret referenced by name
+   * only. Held by the tenancy plane alone (#15538). */
+  D1_PROVISIONING_API_TOKEN?: string;
   TENANT_DELETION_COOLING_OFF_MS?: string;
   TENANCY_DB?: TenancyDatabase;
   /** The E4 token signer (§7: the only seam that handles the
@@ -426,7 +434,7 @@ export class TenantOpsDO {
   }
 
   private provider(step: string): TenantDatabaseProvider {
-    const provider = this.env.TENANT_DB_PROVIDER;
+    const provider = this.env.TENANT_DB_PROVIDER ?? cloudflareD1ProviderFromEnv(this.env);
     if (!provider) {
       throw new FailClosed(
         503,
