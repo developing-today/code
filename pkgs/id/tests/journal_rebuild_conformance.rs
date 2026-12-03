@@ -17,17 +17,25 @@
 //! the blob store — and the missing-blob test below proves it
 //! fails when the blobs do not back the journal.
 //!
-//! Scope honesty: the adapters under test are the simulated
+//! Scope honesty: the first leg below drives the simulated
 //! adapters driven by the declared profiles, in the style of
 //! `conformance.rs` (#10191) and `store_adapter_profiles.rs`
-//! (#10174). This leg proves the harness and the profile
-//! declarations; exercising the real redb adapter is the named
-//! follow-on in #18872. Slice 2 (the corruption cases: a flipped
-//! blob byte and a tampered journal record must each fail the
-//! proof) is included below; slice 3 (the admission wire: the set
-//! of profiles the #18871 binding point admits is exactly the
-//! set this leg proves, and an unknown profile is refused at
-//! admission) closes the file.
+//! (#10174). The follow-on section then exercises the REAL
+//! redb adapter: the same op stream committed through real
+//! `redb` write transactions into an on-disk database, with the
+//! rebuild read back from a freshly opened database file — no
+//! in-memory state is shared between commit and rebuild. Turso
+//! has no in-process real backend to exercise here (its adapter
+//! is a remote HTTP service), so its leg stays simulated; what
+//! "live state" means for an `UnknownUntilReadback` profile
+//! mid-rebuild is pinned by an explicit accounting test below:
+//! the journal, resolved by stable-ID readback, is the truth —
+//! never the lost response. Slice 2 (the corruption cases: a
+//! flipped blob byte and a tampered journal record must each
+//! fail the proof) is included below; slice 3 (the admission
+//! wire: the set of profiles the #18871 binding point admits is
+//! exactly the set this leg proves, and an unknown profile is
+//! refused at admission) closes the file.
 //!
 //! Profile coverage is keyed to the binding point #18871 landed:
 //! a namespace definition may bind only a profile named in
@@ -645,6 +653,442 @@ fn rebuild_proof_fails_when_a_journal_record_is_tampered() {
         state_digest(&rebuilt, adapter.journal.epoch()),
         state_digest(&adapter.live, adapter.journal.epoch()),
         "tampered journal must not rebuild to the live digest"
+    );
+}
+
+// ----------------------------------------------------------------
+// The real-redb-adapter exercise (the #18872 follow-on named by
+// the scoping verdict 7370248020 and B-HN's resolution
+// 7374517242): the redb profile against the real `redb` backend,
+// on disk. Journal, blobs, and live state are three tables in one
+// redb database file; a commit is ONE redb write transaction
+// (blobs, journal entry, op-ID record, live writes, epoch —
+// atomic, matching the profile's declared Definitive ambiguity
+// and whole-database scope). The rebuild opens a FRESH database
+// handle on the file and folds only the journal table plus the
+// blob table, so the proof cannot consult the committing
+// handle's memory: what is proven is what is on disk.
+// ----------------------------------------------------------------
+
+const REDB_JOURNAL: redb::TableDefinition<u64, &[u8]> = redb::TableDefinition::new("journal");
+const REDB_BLOBS: redb::TableDefinition<&str, &[u8]> = redb::TableDefinition::new("blobs");
+const REDB_LIVE: redb::TableDefinition<&str, &[u8]> = redb::TableDefinition::new("live");
+const REDB_OPS: redb::TableDefinition<&str, u64> = redb::TableDefinition::new("ops");
+const REDB_META: redb::TableDefinition<&str, u64> = redb::TableDefinition::new("meta");
+
+/// Encode one journal entry: the writes, values as content
+/// addresses only — the same record shape as the harness journal.
+fn encode_journal_entry(writes: &[JournalWrite]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&(writes.len() as u32).to_le_bytes());
+    for write in writes {
+        out.extend_from_slice(&(write.namespace.len() as u32).to_le_bytes());
+        out.extend_from_slice(write.namespace.as_bytes());
+        out.extend_from_slice(&(write.id.len() as u32).to_le_bytes());
+        out.extend_from_slice(write.id.as_bytes());
+        match &write.value {
+            Some(address) => {
+                out.push(1);
+                out.extend_from_slice(&(address.len() as u32).to_le_bytes());
+                out.extend_from_slice(address.as_bytes());
+            }
+            None => out.push(0),
+        }
+    }
+    out
+}
+
+fn take_u32(bytes: &[u8], cursor: &mut usize) -> usize {
+    let value = u32::from_le_bytes(
+        bytes[*cursor..*cursor + 4]
+            .try_into()
+            .expect("journal entry truncated"),
+    ) as usize;
+    *cursor += 4;
+    value
+}
+
+fn take_str(bytes: &[u8], cursor: &mut usize) -> String {
+    let len = take_u32(bytes, cursor);
+    let text = String::from_utf8(bytes[*cursor..*cursor + len].to_vec())
+        .expect("journal entry holds invalid UTF-8");
+    *cursor += len;
+    text
+}
+
+fn decode_journal_entry(bytes: &[u8]) -> Vec<JournalWrite> {
+    let mut cursor = 0;
+    let count = take_u32(bytes, &mut cursor);
+    let mut writes = Vec::with_capacity(count);
+    for _ in 0..count {
+        let namespace = take_str(bytes, &mut cursor);
+        let id = take_str(bytes, &mut cursor);
+        let value = match bytes[cursor] {
+            1 => {
+                cursor += 1;
+                Some(take_str(bytes, &mut cursor))
+            }
+            0 => {
+                cursor += 1;
+                None
+            }
+            other => panic!("journal entry holds unknown value tag {other}"),
+        };
+        writes.push(JournalWrite {
+            namespace,
+            id,
+            value,
+        });
+    }
+    writes
+}
+
+/// The live-state key in the redb live table: namespace and id
+/// joined by NUL, the same separator the state digest uses.
+fn live_key(namespace: &str, id: &str) -> String {
+    format!("{namespace}\u{0}{id}")
+}
+
+/// The real redb adapter: the declared redb profile in front of
+/// an on-disk redb database. Each commit opens the database,
+/// runs one write transaction, and drops the handle, so no
+/// state is carried in memory between operations.
+struct RealRedbAdapter {
+    profile: StoreProfile,
+    _dir: tempfile::TempDir,
+    path: std::path::PathBuf,
+}
+
+impl RealRedbAdapter {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal-rebuild.redb");
+        Self {
+            profile: redb_profile(),
+            _dir: dir,
+            path,
+        }
+    }
+
+    fn commit(
+        &self,
+        op_id: &str,
+        writes: &[Write],
+        interactive: bool,
+    ) -> Result<CommitOutcome, PortError> {
+        // The profile's declared-scope check precedes any side
+        // effect, exactly as on the simulated adapter.
+        self.profile.check_commit(scope_of(writes), interactive)?;
+        let db = redb::Database::create(&self.path).unwrap();
+        let txn = db.begin_write().unwrap();
+        {
+            let mut ops = txn.open_table(REDB_OPS).unwrap();
+            if ops.get(op_id).unwrap().is_some() {
+                // Stable op ID already applied: exactly once. The
+                // transaction is dropped uncommitted — nothing
+                // about this re-commit reaches disk.
+                return Ok(CommitOutcome::Committed);
+            }
+            let mut blobs = txn.open_table(REDB_BLOBS).unwrap();
+            let mut journal_writes = Vec::with_capacity(writes.len());
+            for write in writes {
+                let address = write.value.as_ref().map(|value| {
+                    let address = digest(value);
+                    blobs.insert(address.as_str(), value.as_slice()).unwrap();
+                    address
+                });
+                journal_writes.push(JournalWrite {
+                    namespace: write.namespace.clone(),
+                    id: write.id.clone(),
+                    value: address,
+                });
+            }
+            let mut meta = txn.open_table(REDB_META).unwrap();
+            let seq = meta.get("epoch").unwrap().map_or(0, |value| value.value());
+            let mut journal = txn.open_table(REDB_JOURNAL).unwrap();
+            journal
+                .insert(seq, encode_journal_entry(&journal_writes).as_slice())
+                .unwrap();
+            ops.insert(op_id, seq).unwrap();
+            let mut live = txn.open_table(REDB_LIVE).unwrap();
+            for write in writes {
+                let key = live_key(&write.namespace, &write.id);
+                match &write.value {
+                    Some(value) => {
+                        live.insert(key.as_str(), value.as_slice()).unwrap();
+                    }
+                    None => {
+                        live.remove(key.as_str()).unwrap();
+                    }
+                }
+            }
+            meta.insert("epoch", seq + 1).unwrap();
+        }
+        txn.commit().unwrap();
+        Ok(CommitOutcome::Committed)
+    }
+
+    fn epoch(&self) -> u64 {
+        let db = redb::Database::create(&self.path).unwrap();
+        let txn = db.begin_read().unwrap();
+        let meta = txn.open_table(REDB_META).unwrap();
+        meta.get("epoch").unwrap().map_or(0, |value| value.value())
+    }
+}
+
+/// Live state read from a freshly opened handle on the file —
+/// the disk's own record, not the committing handle's memory.
+fn real_redb_live_state(path: &std::path::Path) -> State {
+    use redb::ReadableTable;
+    let db = redb::Database::create(path).unwrap();
+    let txn = db.begin_read().unwrap();
+    let live = txn.open_table(REDB_LIVE).unwrap();
+    let mut state = State::new();
+    for entry in live.iter().unwrap() {
+        let (key, value) = entry.unwrap();
+        let (namespace, id) = key
+            .value()
+            .split_once('\u{0}')
+            .expect("live key holds no separator");
+        state.insert(
+            (namespace.to_string(), id.to_string()),
+            value.value().to_vec(),
+        );
+    }
+    state
+}
+
+/// Rebuild from a freshly opened handle on the file, folding
+/// only the journal table and the blob table — the same proof
+/// as `rebuild`, against the real backend's on-disk records.
+fn real_redb_rebuild(path: &std::path::Path) -> Result<(State, u64), RebuildError> {
+    use redb::ReadableTable;
+    let db = redb::Database::create(path).unwrap();
+    let txn = db.begin_read().unwrap();
+    let journal = txn.open_table(REDB_JOURNAL).unwrap();
+    let blobs = txn.open_table(REDB_BLOBS).unwrap();
+    let mut state = State::new();
+    let mut epoch = 0u64;
+    for entry in journal.iter().unwrap() {
+        let (seq, bytes) = entry.unwrap();
+        let seq = seq.value();
+        assert_eq!(seq, epoch, "journal epochs must be contiguous from 0");
+        for write in decode_journal_entry(bytes.value()) {
+            let key = (write.namespace.clone(), write.id.clone());
+            match &write.value {
+                Some(address) => {
+                    let stored = blobs
+                        .get(address.as_str())
+                        .unwrap()
+                        .ok_or_else(|| RebuildError::MissingBlob {
+                            address: address.clone(),
+                            seq,
+                        })?;
+                    let bytes = stored.value();
+                    if digest(bytes) != *address {
+                        return Err(RebuildError::CorruptBlob {
+                            address: address.clone(),
+                            seq,
+                        });
+                    }
+                    state.insert(key, bytes.to_vec());
+                }
+                None => {
+                    state.remove(&key);
+                }
+            }
+        }
+        epoch += 1;
+    }
+    Ok((state, epoch))
+}
+
+/// The rebuild proof for the real adapter: rebuilt-from-disk
+/// equals live-on-disk equals the reference model, digests
+/// included, at the journal's current epoch.
+fn assert_real_redb_proof(adapter: &RealRedbAdapter, model: &ReferenceModel, step: &str) {
+    let (rebuilt, epoch) = real_redb_rebuild(&adapter.path)
+        .unwrap_or_else(|error| panic!("step {step}: real redb rebuild failed: {error:?}"));
+    let live = real_redb_live_state(&adapter.path);
+    assert_eq!(epoch, adapter.epoch(), "step {step}: epoch diverged");
+    assert_eq!(
+        rebuilt, live,
+        "step {step}: rebuilt state diverged from the real adapter's live state"
+    );
+    assert_eq!(
+        rebuilt, model.records,
+        "step {step}: rebuilt state diverged from the reference model"
+    );
+    assert_eq!(
+        state_digest(&rebuilt, epoch),
+        state_digest(&live, epoch),
+        "step {step}: rebuilt digest diverged at epoch {epoch}"
+    );
+}
+
+#[test]
+fn real_redb_adapter_rebuild_matches_live_state_at_every_epoch() {
+    // The same deterministic op stream as the simulated leg,
+    // committed through the real redb backend. The proof is
+    // checked after every commit, from a fresh handle on the
+    // database file.
+    let adapter = RealRedbAdapter::new();
+    let mut model = ReferenceModel::default();
+    macro_rules! step {
+        ($name:expr, $op:expr, $writes:expr, $interactive:expr) => {{
+            let outcome = adapter
+                .commit($op, $writes, $interactive)
+                .unwrap_or_else(|error| panic!("step {}: unexpected refusal {error:?}", $name));
+            assert_eq!(outcome, CommitOutcome::Committed, "step {}", $name);
+            model.apply($op, $writes);
+            assert_real_redb_proof(&adapter, &model, $name);
+        }};
+    }
+    step!("single put", "op-1", &[put("groups", "g1", b"alpha")], false);
+    step!(
+        "single-namespace batch",
+        "op-2",
+        &[put("groups", "g2", b"beta"), put("groups", "g3", b"gamma")],
+        false
+    );
+    // Whole-database scope: redb declares it unconditionally,
+    // and the real backend commits it as one transaction.
+    step!(
+        "cross-namespace batch",
+        "op-3",
+        &[put("groups", "g4", b"delta"), put("tags", "t1", b"red")],
+        true
+    );
+    step!("overwrite", "op-4", &[put("groups", "g1", b"alpha-2")], false);
+    step!("delete", "op-5", &[delete("groups", "g2")], false);
+    step!(
+        "re-put after delete",
+        "op-6",
+        &[put("groups", "g2", b"beta-2")],
+        false
+    );
+    // A re-committed stable op ID appends no journal entry on
+    // the real backend either: epoch and proof unchanged.
+    let epoch_before = adapter.epoch();
+    step!(
+        "duplicate op id",
+        "op-3",
+        &[put("groups", "g4", b"delta"), put("tags", "t1", b"red")],
+        true
+    );
+    assert_eq!(
+        adapter.epoch(),
+        epoch_before,
+        "duplicate op ID must not append a journal entry on the real backend"
+    );
+}
+
+#[test]
+fn real_redb_rebuild_fails_when_a_blob_byte_is_flipped_on_disk() {
+    // Corruption case 1 against the real backend: flip a byte
+    // inside a blob stored in the redb blob table. The rebuild
+    // from a fresh handle must fail the proof as CorruptBlob,
+    // naming the epoch whose journal entry references it.
+    let adapter = RealRedbAdapter::new();
+    adapter
+        .commit("op-1", &[put("groups", "g1", b"alpha")], false)
+        .unwrap();
+    adapter
+        .commit("op-2", &[put("groups", "g2", b"beta")], false)
+        .unwrap();
+    let address = digest(b"beta");
+    let db = redb::Database::create(&adapter.path).unwrap();
+    let txn = db.begin_write().unwrap();
+    {
+        let mut blobs = txn.open_table(REDB_BLOBS).unwrap();
+        let mut corrupted = blobs.get(address.as_str()).unwrap().unwrap().value().to_vec();
+        corrupted[0] ^= 0xff;
+        blobs
+            .insert(address.as_str(), corrupted.as_slice())
+            .unwrap();
+    }
+    txn.commit().unwrap();
+    drop(db);
+    assert_eq!(
+        real_redb_rebuild(&adapter.path),
+        Err(RebuildError::CorruptBlob {
+            address,
+            seq: 1,
+        })
+    );
+}
+
+#[test]
+fn real_redb_rebuild_fails_when_a_blob_is_missing_on_disk() {
+    // Corruption case 2 against the real backend: remove a blob
+    // row the journal references. The rebuild must fail as
+    // MissingBlob, naming the epoch — the negative control that
+    // the real-backend proof reads journal + blobs only.
+    let adapter = RealRedbAdapter::new();
+    adapter
+        .commit("op-1", &[put("groups", "g1", b"alpha")], false)
+        .unwrap();
+    let address = digest(b"alpha");
+    let db = redb::Database::create(&adapter.path).unwrap();
+    let txn = db.begin_write().unwrap();
+    {
+        let mut blobs = txn.open_table(REDB_BLOBS).unwrap();
+        blobs.remove(address.as_str()).unwrap();
+    }
+    txn.commit().unwrap();
+    drop(db);
+    assert_eq!(
+        real_redb_rebuild(&adapter.path),
+        Err(RebuildError::MissingBlob {
+            address,
+            seq: 0,
+        })
+    );
+}
+
+#[test]
+fn turso_live_state_mid_rebuild_is_defined_by_journal_readback() {
+    // The `UnknownUntilReadback` accounting the scoping verdict
+    // requires. For the turso profile there is no moment where a
+    // commit's truth is its response: mid-rebuild, "live state"
+    // for a commit whose response was lost is exactly the state
+    // the journal resolves to by stable-ID readback. A dropped
+    // response over an applied commit rebuilds as committed; a
+    // dropped request rebuilds as absent. The response itself
+    // decides nothing in either case.
+    let mut adapter = SimulatedAdapter::new(turso_profile());
+
+    adapter.faults.drop_response_after_apply = true;
+    let writes = [put("tags", "t2", b"blue")];
+    let reported = adapter.commit("op-lost-response", &writes, false).unwrap();
+    assert_eq!(reported, CommitOutcome::Unknown);
+    // The journal — not the lost response — is the live truth:
+    // the op is journaled, and a rebuild already contains it.
+    assert!(adapter.journal.contains_op("op-lost-response"));
+    let rebuilt = rebuild(&adapter.journal, &adapter.blobs).unwrap();
+    assert_eq!(
+        rebuilt.get(&("tags".to_string(), "t2".to_string())),
+        Some(&b"blue".to_vec()),
+        "an applied commit under a lost response is live state mid-rebuild"
+    );
+    assert_eq!(
+        adapter.resolve("op-lost-response", reported),
+        CommitOutcome::Committed
+    );
+
+    adapter.faults.drop_request_before_apply = true;
+    let writes = [put("tags", "t3", b"green")];
+    let reported = adapter.commit("op-lost-request", &writes, false).unwrap();
+    assert_eq!(reported, CommitOutcome::Unknown);
+    // Same Unknown, opposite truth: nothing was journaled, so
+    // the op is not live state mid-rebuild, and readback says
+    // NotCommitted. Only the journal distinguishes the two.
+    assert!(!adapter.journal.contains_op("op-lost-request"));
+    let rebuilt = rebuild(&adapter.journal, &adapter.blobs).unwrap();
+    assert!(!rebuilt.contains_key(&("tags".to_string(), "t3".to_string())));
+    assert_eq!(
+        adapter.resolve("op-lost-request", reported),
+        CommitOutcome::NotCommitted
     );
 }
 
