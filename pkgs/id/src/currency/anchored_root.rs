@@ -257,7 +257,7 @@ pub fn read_ledger_accounts<B: LedgerBackend>(
         .into_iter()
         .map(|account| {
             let balance = backend.try_account_balance(account.id)?.unwrap_or_default();
-            Ok((account.id, balance))
+            Ok::<_, anyhow::Error>((account.id, balance))
         })
         .collect()
 }
