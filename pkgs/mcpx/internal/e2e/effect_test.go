@@ -694,11 +694,41 @@ func TestScriptCheckOnErrorDecidesOnACheckError(t *testing.T) {
 // TestScriptCompileAlwaysBundlesUnderWorkRoot is the effect probe for
 // script.compile. The oracle is the emitted MCPX_ENTRY path and the file it
 // names: always must run a bundled .mjs artifact from the existing exec
-// WorkRoot, while leaving the selected Node runtime in place.
+// WorkRoot, while leaving the selected Node runtime in place. Fake runtime
+// executables keep the probe deterministic on CI hosts with no Deno or Node.
+func installCompileRuntimeStubs(t *testing.T, e *env) {
+	t.Helper()
+	binDir := filepath.Join(e.dir, "compile-runtimes")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deno := "#!/bin/sh\n" +
+		"while [ $# -gt 0 ]; do\n" +
+		"  if [ \"$1\" = --output ]; then shift; out=\"$1\"; fi\n" +
+		"  shift\n" +
+		"done\n" +
+		"[ -n \"$out\" ] || exit 2\n" +
+		"printf 'export {};\\n' > \"$out\"\n"
+	node := "#!/bin/sh\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = -e ]; then\n" +
+		"    for last do :; done\n" +
+		"    grep -q 'enum Flavor' \"$last\" && exit 0\n" +
+		"    exit 1\n" +
+		"  fi\n" +
+		"done\n" +
+		"printf '{\"entry\":\"%s\",\"value\":\"native-ok\"}\\n' \"$MCPX_ENTRY\"\n"
+	for name, body := range map[string]string{"deno": deno, "node": node} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.setenv("PATH=" + binDir + ":" + os.Getenv("PATH"))
+}
+
 func TestScriptCompileAlwaysBundlesUnderWorkRoot(t *testing.T) {
-	testsupport.RequireBinary(t, "deno")
-	testsupport.RequireBinary(t, "node")
 	e := newEnv(t, oneServer)
+	installCompileRuntimeStubs(t, e)
 	e.setenv("MCPX_SCRIPT_RUNTIME=node")
 	e.setenv("MCPX_SCRIPT_IMPORTS=off")
 	e.setenv("MCPX_SCRIPT_COMPILE=always")
@@ -723,16 +753,8 @@ func TestScriptCompileAlwaysBundlesUnderWorkRoot(t *testing.T) {
 // Node's transform-types parser accepts an enum, so auto must run the source
 // directly rather than create a compiled bundle.
 func TestScriptCompileAutoLeavesNativeNodeTypesDirect(t *testing.T) {
-	testsupport.RequireBinary(t, "node")
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Fatal(err)
-	}
-	probe := exec.Command(node, "--no-warnings", "--experimental-transform-types", "-e", "enum Probe { A }; console.log(Probe.A)")
-	if out, err := probe.CombinedOutput(); err != nil {
-		t.Skipf("node lacks transform-types support: %v: %s", err, out)
-	}
 	e := newEnv(t, oneServer)
+	installCompileRuntimeStubs(t, e)
 	e.setenv("MCPX_SCRIPT_RUNTIME=node")
 	e.setenv("MCPX_SCRIPT_IMPORTS=off")
 	e.setenv("MCPX_SCRIPT_COMPILE=auto")

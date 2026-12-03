@@ -97,6 +97,7 @@ func TestCompilePolicyUsesNodeCapabilityOnlyForAuto(t *testing.T) {
 	dir := t.TempDir()
 	bin, _, _ := fakeSyntaxRuntime(t, dir, "fake-node")
 	unsupported := writeProgram(t, dir, "old.ts", "OLD\n")
+	nativeEnum := writeProgram(t, dir, "native-enum.ts", "enum Flavor { Vanilla };\n")
 	broken := writeProgram(t, dir, "bad.ts", "BAD\n")
 	plainJS := writeProgram(t, dir, "plain.js", "OLD\n")
 	for _, tc := range []struct {
@@ -106,6 +107,7 @@ func TestCompilePolicyUsesNodeCapabilityOnlyForAuto(t *testing.T) {
 		want  bool
 	}{
 		{"auto unsupported TypeScript", "auto", unsupported, true},
+		{"auto native non-erasable TypeScript", "auto", nativeEnum, false},
 		{"auto syntax error", "auto", broken, false},
 		{"auto JavaScript", "auto", plainJS, false},
 		{"off unsupported TypeScript", "off", unsupported, false},
