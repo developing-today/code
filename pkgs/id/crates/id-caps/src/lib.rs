@@ -35,6 +35,7 @@ pub mod mcp_policy;
 pub mod owner_review;
 pub mod platform_declaration;
 pub mod portal;
+pub mod preflight;
 pub mod role_config;
 pub mod shared_review;
 pub mod surface_host;
