@@ -201,13 +201,6 @@ impl PipelineTransport for SqliteTransport {
     }
 }
 
-type ServingStore = TursoStore<SqliteTransport>;
-
-fn open_store(path: &PathBuf, tenant_scope: &str) -> ServingStore {
-    TursoStore::open(SqliteTransport::file(path), NAMESPACE, tenant_scope).unwrap()
-}
-
-
 type DurableBackend = TursoRecordBackend<SqliteTransport>;
 
 fn open_backend(path: &PathBuf) -> DurableBackend {
