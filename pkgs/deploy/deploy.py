@@ -164,6 +164,10 @@ FIELDS = {
 # the kit: pkgs/id/tests/fixtures/relay/iroh-relay.service).
 # workingDirectory and environmentFiles carry machine-local systemd
 # runtime paths; EnvironmentFile contents remain outside the registry.
+# execStartPre carries typed argv plus an explicit ignore-failure flag.
+# execStartPrefix prepends a transparent wrapper argv to the profile-linked
+# executable; both fields are systemd-only and each argument is quoted as
+# one systemd token, never evaluated by a shell.
 OPTIONAL_FIELDS = {
     "healthTimeoutSeconds",
     "timer",
@@ -173,6 +177,8 @@ OPTIONAL_FIELDS = {
     "killSignal",
     "workingDirectory",
     "environmentFiles",
+    "execStartPre",
+    "execStartPrefix",
 }
 TIMER_FIELDS = {"onCalendar", "persistent", "randomizedDelaySec"}
 DEFAULT_HEALTH_TIMEOUT_SECONDS = 120
@@ -305,6 +311,61 @@ def validate(registry):
                         )
                 if len(set(environment_files)) != len(environment_files):
                     errors.append(f"{where}: environmentFiles must not repeat a path")
+        if "execStartPrefix" in defn:
+            prefix = defn["execStartPrefix"]
+            if not (
+                isinstance(prefix, list)
+                and prefix
+                and all(
+                    isinstance(arg, str)
+                    and arg
+                    and not any(ord(ch) < 32 or ord(ch) == 127 for ch in arg)
+                    for arg in prefix
+                )
+            ):
+                errors.append(
+                    f"{where}: execStartPrefix must be a non-empty list of "
+                    "non-empty single-line arguments"
+                )
+        if "execStartPre" in defn:
+            pre_commands = defn["execStartPre"]
+            if not isinstance(pre_commands, list) or not pre_commands:
+                errors.append(
+                    f"{where}: execStartPre must be a non-empty list of command objects"
+                )
+            else:
+                for index, command in enumerate(pre_commands):
+                    pre_where = f"{where}: execStartPre[{index}]"
+                    if not isinstance(command, dict):
+                        errors.append(f"{pre_where} must be an object")
+                        continue
+                    missing = {"argv", "ignoreFailure"} - command.keys()
+                    extra = command.keys() - {"argv", "ignoreFailure"}
+                    if missing:
+                        errors.append(
+                            f"{pre_where} missing field(s): {', '.join(sorted(missing))}"
+                        )
+                    if extra:
+                        errors.append(
+                            f"{pre_where} unknown field(s): {', '.join(sorted(extra))}"
+                        )
+                    argv = command.get("argv")
+                    if not (
+                        isinstance(argv, list)
+                        and argv
+                        and all(
+                            isinstance(arg, str)
+                            and arg
+                            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in arg)
+                            for arg in argv
+                        )
+                    ):
+                        errors.append(
+                            f"{pre_where}.argv must be a non-empty list of "
+                            "non-empty single-line arguments"
+                        )
+                    if not isinstance(command.get("ignoreFailure"), bool):
+                        errors.append(f"{pre_where}.ignoreFailure must be a boolean")
         if "secrets" in defn and not (
             isinstance(defn["secrets"], list)
             and all(isinstance(s, str) and s for s in defn["secrets"])
@@ -482,6 +543,13 @@ def validate(registry):
             errors.append(
                 f"{where}: workingDirectory and environmentFiles require a systemd or sandbox class"
             )
+        if (
+            {"execStartPre", "execStartPrefix"} & defn.keys()
+            and defn.get("class") != "systemd"
+        ):
+            errors.append(
+                f"{where}: execStartPre and execStartPrefix require a systemd class"
+            )
     return errors
 
 
@@ -564,7 +632,10 @@ def render_unit(name, defn, base=None):
     """Render the systemd unit for a definition (design §4.1)."""
     link = profile_link(name, base)
     exec_start = os.path.join(link, "current", defn["entryPoint"])
-    argv = " ".join(_systemd_quote(a) for a in [exec_start, *defn["args"]])
+    argv = " ".join(
+        _systemd_quote(a)
+        for a in [*defn.get("execStartPrefix", []), exec_start, *defn["args"]]
+    )
     lines = [
         "[Unit]",
         f"Description=deploy target {name} (issue #5766)",
@@ -575,13 +646,13 @@ def render_unit(name, defn, base=None):
         # start rate limiting for this unit — see the field note at
         # OPTIONAL_FIELDS. Absent keeps the manager default.
         lines.append(f"StartLimitIntervalSec={defn['startLimitIntervalSec']}")
-    lines += [
-        "",
-        "[Service]",
-        f"ExecStart={argv}",
-        f"User={defn['user']}",
-        f"Restart={defn['restart']}",
-    ]
+    lines += ["", "[Service]"]
+    for command in defn.get("execStartPre", []):
+        pre_argv = " ".join(_systemd_quote(arg) for arg in command["argv"])
+        if command["ignoreFailure"]:
+            pre_argv = "-" + pre_argv
+        lines.append(f"ExecStartPre={pre_argv}")
+    lines += [f"ExecStart={argv}", f"User={defn['user']}", f"Restart={defn['restart']}"]
     if "workingDirectory" in defn:
         lines.append(f"WorkingDirectory={_systemd_quote(defn['workingDirectory'])}")
     for path in defn.get("environmentFiles", []):

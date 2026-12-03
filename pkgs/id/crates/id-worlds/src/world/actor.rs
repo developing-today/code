@@ -1173,6 +1173,18 @@ impl WorldActor {
                         })
                     })
                 };
+                // A refused chat leaves a journaled audit record
+                // (#18853): persist the coalesced refusal entry the
+                // core stashed, if any. A persist failure here does
+                // not change the reply — the refusal stands either
+                // way, and the world has already turned read-only
+                // inside `persist` if the journal is broken.
+                if result.is_err()
+                    && let Some(entry) = self.core.take_chat_refusal_entry()
+                    && let Err(error) = self.persist(entry)
+                {
+                    tracing::warn!("world chat refusal was not journaled: {error:#}");
+                }
                 if let Ok(event) = &result {
                     let _ = self.event_sender.send(event.clone());
                 }

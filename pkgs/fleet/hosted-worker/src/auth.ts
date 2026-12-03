@@ -33,6 +33,7 @@
 //     client-controlled).
 
 import type { ActionsExecStore } from "./actions-exec-store.ts";
+import type { AinventorySourcesStore } from "./ainventory-sources.ts";
 import type { BackfillRunStore } from "./backfill.ts";
 import type { BridgeSurface } from "./bridge.ts";
 import type { HostedConfig } from "./config.ts";
@@ -187,6 +188,8 @@ export interface AuthDeps {
    * published fleet-feed projection. Absent → the feed door
    * fails closed with 503, like unconfigured auth. */
   feedStore?: FeedStore;
+  /** Fixed read-only Artificial Analysis registry projection from fleet-config D1. */
+  ainventorySources?: AinventorySourcesStore;
 }
 
 export async function sha256Hex(text: string): Promise<string> {
