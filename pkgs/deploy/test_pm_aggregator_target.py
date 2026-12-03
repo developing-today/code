@@ -29,6 +29,7 @@ class PmAggregatorTargetTests(unittest.TestCase):
             os.path.join(HERE, "../../nixos/services/pm-stack/default.nix")
         )
         cls.deploy_package = read(os.path.join(HERE, "default.nix"))
+        cls.hosts = read(os.path.join(HERE, "../../nixos/hosts/default.nix"))
 
     def target(self):
         match = re.search(r"\n  pm-aggregator = \{(.*?)\n  \};", self.services, re.S)
@@ -67,6 +68,28 @@ class PmAggregatorTargetTests(unittest.TestCase):
             "sigtermWitness = callPackage ../../pkgs/sigterm-witness/package.nix { };",
             self.deploy_package,
         )
+        self.assertIn('"${coreutils}/bin/env"', block)
+        self.assertIn('"PM_AGG_HOSTS=127.0.0.1"', block)
+        self.assertIn('"PM_AGG_PORT=14870"', block)
+        self.assertIn('"PM_AGG_FRESHNESS_PORT=14871"', block)
+        self.assertIn('aggregatorBackendPort = lib.mkOption', self.pm_stack)
+        self.assertIn('default = 14870;', self.pm_stack)
+        self.assertIn('default = 14871;', self.pm_stack)
+
+    def test_amd_hands_pm_aggregator_unit_to_deploy(self):
+        # Oracle: the ownership handoff from design PR #5764 §7 removes
+        # only pm-aggregator's Home Manager unit, leaving the socket proxies
+        # and every other PM service under their existing owners.
+        self.assertIn(
+            'aggregatorDeployManaged = lib.mkEnableOption', self.pm_stack
+        )
+        self.assertIn(
+            'systemd.user.services = lib.filterAttrs', self.pm_stack
+        )
+        self.assertIn(
+            'name == "pm-aggregator"', self.pm_stack
+        )
+        self.assertIn('aggregatorDeployManaged = true;', self.hosts)
 
     def test_deploy_environment_covers_the_active_aggregator_unit(self):
         # Oracle: every explicit Environment assignment in the active
