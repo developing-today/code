@@ -146,6 +146,8 @@ pub(crate) enum WorldCommand {
     },
     ParticipantId {
         token: JoinCapability,
+        expected_module_hash: Option<String>,
+        require_expected_module: bool,
         reply: oneshot::Sender<Result<u64>>,
     },
     /// Authorize a live capability for a scope set without performing
@@ -246,6 +248,8 @@ pub(crate) enum WorldCommand {
     },
     Snapshot {
         token: JoinCapability,
+        expected_module_hash: Option<String>,
+        require_expected_module: bool,
         reply: oneshot::Sender<Result<WorldSnapshot>>,
     },
     /// Admin-authorized web rendering; the caller must validate the admin

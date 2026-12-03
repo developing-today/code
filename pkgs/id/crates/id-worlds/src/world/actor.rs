@@ -902,6 +902,18 @@ impl WorldActor {
             })
     }
 
+    /// Bind a browser join to the exact active module it checked before
+    /// connecting. Called in the same actor command as participant admission
+    /// or snapshot creation, so an intervening install cannot pass on stale
+    /// preflight state.
+    fn check_expected_module_hash(&self, expected: Option<&str>) -> Result<()> {
+        if self.core.active_module_hash.as_deref() == expected {
+            Ok(())
+        } else {
+            Err(anyhow::anyhow!("active module differs from verified join"))
+        }
+    }
+
     fn record_issued(
         &mut self,
         issued: (Participant, JoinCapability),
@@ -1145,13 +1157,19 @@ impl WorldActor {
                 };
                 let _ = reply.send(result);
             }
-            WorldCommand::ParticipantId { token, reply } => {
-                let result =
-                    self.core
-                        .authorize(&token, WorldScopes::JOIN)
-                        .and_then(|participant| {
-                            self.check_admission(participant).map(|()| participant)
-                        });
+            WorldCommand::ParticipantId {
+                token,
+                expected_module_hash,
+                require_expected_module,
+                reply,
+            } => {
+                let result = if require_expected_module {
+                    self.check_expected_module_hash(expected_module_hash.as_deref())
+                } else {
+                    Ok(())
+                }
+                .and_then(|()| self.core.authorize(&token, WorldScopes::JOIN))
+                .and_then(|participant| self.check_admission(participant).map(|()| participant));
                 let _ = reply.send(result);
             }
             WorldCommand::AuthorizeScope {
@@ -1474,15 +1492,23 @@ impl WorldActor {
                 );
                 let _ = reply.send(result);
             }
-            WorldCommand::Snapshot { token, reply } => {
+            WorldCommand::Snapshot {
+                token,
+                expected_module_hash,
+                require_expected_module,
+                reply,
+            } => {
                 // Admission resolves the same JOIN authorization the
                 // snapshot itself performs, so the gate sees exactly
                 // the participant the snapshot would serve.
-                let result = self
-                    .core
-                    .authorize(&token, WorldScopes::JOIN)
-                    .and_then(|participant| self.check_admission(participant))
-                    .and_then(|()| self.core.snapshot(&token));
+                let result = (if require_expected_module {
+                    self.check_expected_module_hash(expected_module_hash.as_deref())
+                } else {
+                    Ok(())
+                })
+                .and_then(|()| self.core.authorize(&token, WorldScopes::JOIN))
+                .and_then(|participant| self.check_admission(participant))
+                .and_then(|()| self.core.snapshot(&token));
                 let _ = reply.send(result);
             }
             WorldCommand::HostView { reply } => {

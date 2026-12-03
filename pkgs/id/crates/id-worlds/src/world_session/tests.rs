@@ -3923,6 +3923,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn join_requires_the_module_identity_checked_before_connect() {
+        // Oracle: the actor's active module hash is the only accepted expected
+        // identity, and the comparison is serialized with join authorization
+        // and snapshot creation.
+        let service = service(None);
+        let world = service.world().clone();
+        let (_, guest) = world
+            .issue("guest".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let preflight_hash = "a".repeat(64);
+        world
+            .install_program(preflight_hash.clone(), 1, Box::new(NoProgram))
+            .await
+            .unwrap();
+
+        let mut current = Peer::connect(service.clone(), SessionConfig::default());
+        current
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": guest.expose(),
+                "expected_module_hash": preflight_hash,
+            }))
+            .await;
+        assert_eq!(current.next().await.unwrap()["type"], "snapshot");
+        current.close().await;
+
+        // Model the preflight/join race: a successful preflight observed the
+        // previous hash, but the actor has installed a different module by the
+        // time it processes the join frame. It must refuse before snapshot.
+        world
+            .install_program("b".repeat(64), 2, Box::new(NoProgram))
+            .await
+            .unwrap();
+        let mut stale = Peer::connect(service.clone(), SessionConfig::default());
+        stale
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": guest.expose(),
+                "expected_module_hash": "a".repeat(64),
+            }))
+            .await;
+        let refused = stale.next().await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        stale.close().await;
+
+        let mut missing = Peer::connect(service, SessionConfig::default());
+        missing
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": guest.expose(),
+            }))
+            .await;
+        let refused = missing.next().await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        missing.close().await;
+    }
+
+    #[tokio::test]
     async fn chat_visibility_the_live_stream_follows_the_viewers_scopes() {
         let svc = service(None);
         let world = svc.world();
