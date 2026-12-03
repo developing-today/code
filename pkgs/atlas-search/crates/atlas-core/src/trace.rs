@@ -322,13 +322,35 @@ impl ToolProvenance {
 /// (design section 5: hashes are computed once, never per query).
 /// Null where the executable cannot be read (non-Linux hosts, a
 /// deleted binary); the caller records the null with its source.
-fn executable_hash() -> Option<&'static str> {
+///
+/// The hash is computed OFF the search path (#18718): reading and
+/// hashing `/proc/self/exe` — a large debug/test binary — inside a
+/// `OnceLock::get_or_init` blocked every concurrent first search
+/// behind it, blowing the server tests' job-completion window (and
+/// stalling the first searches of every fresh serve process). The
+/// first caller spawns one background thread that fills the cell;
+/// until it lands, callers record a null hash with its source, as
+/// the design allows — a search never waits on this hash.
+fn executable_hash() -> Option<String> {
     static HASH: OnceLock<Option<String>> = OnceLock::new();
-    HASH.get_or_init(|| {
-        let bytes = std::fs::read("/proc/self/exe").ok()?;
-        Some(sha256_hex(&bytes))
-    })
-    .as_deref()
+    static SPAWNED: OnceLock<()> = OnceLock::new();
+    if let Some(hash) = HASH.get() {
+        return hash.clone();
+    }
+    SPAWNED.get_or_init(|| {
+        // A failed spawn leaves the hash null for the process;
+        // that is an explainable null (source is recorded), never
+        // a reason to block or fail a search.
+        let _ = std::thread::Builder::new()
+            .name("atlas-exe-hash".to_string())
+            .spawn(|| {
+                let computed = std::fs::read("/proc/self/exe")
+                    .ok()
+                    .map(|bytes| sha256_hex(&bytes));
+                let _ = HASH.set(computed);
+            });
+    });
+    HASH.get().cloned().flatten()
 }
 
 /// The `provenance` block (design section 5): one entry per tool
@@ -393,8 +415,8 @@ impl Provenance {
         Provenance {
             search_build: ToolProvenance::readable(
                 Some(build_version),
-                executable_hash().map(str::to_string),
-                "build stamp; /proc/self/exe",
+                executable_hash(),
+                "build stamp; /proc/self/exe (hashed off the search path, #18718; null until the background hash lands)",
             ),
             worker: ToolProvenance::readable(
                 None,
@@ -1026,6 +1048,40 @@ mod tests {
         let v = Provenance::gather(&opts, &pools).versions_short_form();
         assert_eq!(v["corpus_watermark"], json!(7));
         assert!(v["corpus_watermark"].is_number());
+    }
+
+    #[test]
+    fn executable_hash_never_blocks_the_search_path() {
+        // Oracle (#18718): gathering provenance must return
+        // without waiting for the /proc/self/exe hash — the first
+        // call kicks off the background computation and records
+        // either a null hash (not ready yet) or a full SHA-256
+        // hex digest, never a partial value; the recorded source
+        // explains the null case.
+        let started = std::time::Instant::now();
+        let hash = executable_hash();
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "executable_hash blocked the caller: {:?}",
+            started.elapsed()
+        );
+        if let Some(h) = &hash {
+            assert_eq!(h.len(), 64);
+            assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+        let opts = SearchOptions::new("provenance query");
+        let pools = BranchPools {
+            fts: Vec::new(),
+            vector: Vec::new(),
+            candidate_models: Default::default(),
+            candidate_corpora: Default::default(),
+            corpus_watermark: None,
+        };
+        let prov = Provenance::gather(&opts, &pools);
+        assert!(prov.search_build.source.contains("/proc/self/exe"));
+        if let Some(h) = &prov.search_build.hash {
+            assert_eq!(h.len(), 64);
+        }
     }
 
     #[test]
