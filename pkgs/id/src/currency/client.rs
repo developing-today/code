@@ -101,9 +101,10 @@ pub enum Intent {
     },
 }
 
-/// The binding of one idempotency ID to the intent it named and the event
-/// signed for it. Persist these beside the client's events to keep retries
-/// safe across restarts, and hand them back with
+/// One idempotency ID bound to its intent and signed event.
+///
+/// Persist these beside the client's events to keep retries safe across
+/// restarts, and hand them back with
 /// [`GraphCurrencyClient::restore_idempotency`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IdempotencyRecord {
@@ -1153,7 +1154,7 @@ mod tests {
                 panic!("an acknowledged payment must not be offered again")
             })
             .unwrap();
-        assert!(again.is_empty());
+        assert_eq!(again.len(), 0);
 
         let mut restarted = GraphCurrencyClient::new(key(7));
         copy_new_events(&shop, &mut restarted);
@@ -1162,7 +1163,7 @@ mod tests {
                 panic!("a receipt on the chain must survive a restart")
             })
             .unwrap();
-        assert!(after_restart.is_empty());
+        assert_eq!(after_restart.len(), 0);
     }
 
     #[test]
@@ -1181,7 +1182,7 @@ mod tests {
         let declined = shop
             .accept_payment(&currency, 1, None, |_, _| None)
             .unwrap();
-        assert!(declined.is_empty());
+        assert_eq!(declined.len(), 0);
         assert!(
             shop.events()
                 .iter()
@@ -1248,7 +1249,7 @@ mod tests {
         assert_eq!(bob_wallet.supply(&currency).unwrap(), (10_000, 0, 10_000));
         let snapshot = alice.snapshot(&currency).unwrap();
         assert_eq!((snapshot.issued, snapshot.burned), (10_000, 0));
-        assert!(!snapshot.frontier.is_empty());
+        assert_ne!(snapshot.frontier.len(), 0);
     }
 
     #[test]
@@ -1317,7 +1318,7 @@ mod tests {
             currency,
             amount: 5,
         };
-        let burned = customer.submit(request, burn.clone()).unwrap();
+        let burned = customer.submit(request, burn).unwrap();
         assert_eq!(burned.outcome, FoldOutcome::Applied);
         let held = customer.idempotency_records().next().unwrap().clone();
         assert_eq!(held.event_id, burned.event_id);
