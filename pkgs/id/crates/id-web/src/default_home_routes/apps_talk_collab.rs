@@ -12,6 +12,9 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use ed25519_dalek::{Signature, Signer as _};
+use id_core::graph::link_display::{
+    FrameError, Graph, QueryIn, build_frame, floor_lines, sanitise,
+};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_store::talk_page::{
     CHANGELOG_ENTRY_DOMAIN, MAX_BODY_BYTES, MAX_OBJECT_ID_BYTES, TALK_POST_DOMAIN, TALK_POST_KIND,
@@ -178,6 +181,8 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/d2/grant", post(api_d2_grant))
         // D5 graph query (`/api/d5/graph/query`)
         .route("/api/d5/graph/query", post(api_d5_graph_query))
+        // D5 frame over the core graph, built by the shared frame builder
+        .route("/api/d5/frame", post(api_d5_frame))
 }
 
 // =============================================================================
@@ -1120,7 +1125,7 @@ struct D5GraphQueryReq {
 /// Labels go through the D5 floor sanitiser, so C0/C1 controls, line and
 /// paragraph separators, and bidi controls never reach a renderer.
 fn sanitize_d5_label(raw: &str) -> String {
-    id_core::graph::link_display::sanitise(raw)
+    sanitise(raw)
 }
 
 async fn api_d5_graph_query(
@@ -1308,4 +1313,48 @@ async fn api_d5_graph_query(
             "claims_untrusted": claims_untrusted,
         }),
     )
+}
+
+// =============================================================================
+// D5 Frame (`/api/d5/frame`)
+// =============================================================================
+
+#[derive(Debug, Deserialize)]
+struct D5FrameReq {
+    viewer: Option<String>,
+    #[serde(flatten)]
+    query: QueryIn,
+}
+
+/// Build a D5 frame over the core graph with `id_core`'s frame builder: the
+/// same layout, cuts and floor lines as the design's reference. A focus the
+/// viewer can't read answers exactly like a missing one.
+async fn api_d5_frame(State(state): State<AppState>, Json(req): Json<D5FrameReq>) -> Response {
+    let viewer = req.viewer.as_deref().unwrap_or("outsider");
+    let data = state
+        .default_home
+        .routes_state()
+        .knowledge
+        .d5_link_graph(viewer);
+    let graph = Graph::new(data);
+    match build_frame(&graph, viewer, &req.query) {
+        Ok(mut frame) => {
+            let floor = floor_lines(&frame);
+            for node in &mut frame.nodes {
+                node.label = sanitise(&node.label);
+            }
+            json_nosniff(
+                StatusCode::OK,
+                json!({ "ok": true, "frame": frame, "floor": floor }),
+            )
+        }
+        Err(err) => {
+            let status = if err == FrameError::FocusUnavailable {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            json_nosniff(status, json!({ "ok": false, "error": err.code() }))
+        }
+    }
 }
