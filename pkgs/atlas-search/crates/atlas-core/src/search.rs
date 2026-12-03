@@ -1867,3 +1867,64 @@ mod jaccard_tests {
         assert!(notes.contains("1 near-exact"), "{notes}");
     }
 }
+
+#[cfg(test)]
+mod session_obj_tests {
+    use super::*;
+
+    fn detail(sensitivity: Option<&str>) -> ChunkDetail {
+        ChunkDetail {
+            chunk_id: 1,
+            text: "text".into(),
+            chunk_idx: 0,
+            message_id: "m1".into(),
+            m_role: None,
+            session_id: "s1".into(),
+            s_title: None,
+            s_client: None,
+            s_created_at: None,
+            l_kind: None,
+            l_topics: None,
+            l_projects: None,
+            eff_sensitivity: sensitivity.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn session_obj_emits_canonical_sensitivity() {
+        // Oracle: the four-rung golden correspondence is
+        // shareable->public, personal->internal, local-only->private,
+        // and secret-bearing->sensitive. Published labels can already
+        // carry either spelling, so both forms must emit that same name.
+        let cases = [
+            ("shareable", "public"),
+            ("personal", "internal"),
+            ("local-only", "private"),
+            ("secret-bearing", "sensitive"),
+            ("public", "public"),
+            ("internal", "internal"),
+            ("private", "private"),
+            ("sensitive", "sensitive"),
+        ];
+
+        for (stored, expected) in cases {
+            let detail = detail(Some(stored));
+            let session = session_obj(&detail);
+            assert_eq!(
+                session["sensitivity"].as_str(),
+                Some(expected),
+                "stored {stored:?} should emit canonical {expected:?}"
+            );
+            assert_eq!(detail.eff_sensitivity.as_deref(), Some(stored));
+        }
+    }
+
+    #[test]
+    fn session_obj_preserves_unknown_and_absent_sensitivity() {
+        let unknown = session_obj(&detail(Some("unclassified")));
+        assert_eq!(unknown["sensitivity"].as_str(), Some("unclassified"));
+
+        let absent = session_obj(&detail(None));
+        assert_eq!(absent["sensitivity"], Json::Null);
+    }
+}
