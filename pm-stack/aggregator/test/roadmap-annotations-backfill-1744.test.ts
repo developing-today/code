@@ -90,6 +90,11 @@ describe("agg_roadmap_annotations backfill", () => {
       .toThrow(/duplicate annotation id/);
     expect(() => parseRoadmapAnnotationsBackfillFile({ version: 1, annotations: [], aliases: { "": "canonical:1" } }))
       .toThrow(/invalid alias/);
+    expect(parseRoadmapAnnotationsBackfillFile({
+      version: 1,
+      annotations: [{ ...annotation("session-author"), author: { kind: "agent", id: "fixture", label: "Fixture", sessionId: "session-1" } }],
+      aliases: {},
+    }).annotations[0]?.author.sessionId).toBe("session-1");
   });
 
   test("Turso adapter reads the row contract and uses immutable conflict handling", async () => {
