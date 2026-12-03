@@ -151,6 +151,9 @@ pub async fn cmd_host(command: HostCommand) -> Result<()> {
             max_age,
             json,
         } => drill_status_act(&root, world.as_deref(), &max_age, json),
+        HostCommand::DeleteWorld { root, world, json } => {
+            delete_world_act(&root, &world, json).await
+        }
         HostCommand::Snapshots {
             root,
             world,
@@ -448,6 +451,44 @@ async fn drill_act(root: &std::path::Path, world: &str, json: bool) -> Result<()
     }
 }
 
+/// Delete `world` everywhere the host holds it (#18856, contract §3)
+/// and print the report: `deleted <world> head=<n> sets-removed=<k>
+/// live-removed=<bool>` (or the report as JSON with `--json`). The
+/// deletion itself records the tombstone in `.drills.jsonl` before
+/// removing anything, so a printed report means the tombstone stands.
+async fn delete_world_act(root: &std::path::Path, world: &str, json: bool) -> Result<()> {
+    let key = host_key(root).await?;
+    let deletion = id_worlds::host_drill::delete_world(
+        root,
+        world,
+        &key,
+        id_worlds::host_drill::now_secs(),
+    )
+    .await?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "world": deletion.world,
+                "journal_head": deletion.tombstone.journal_head,
+                "journal_digest": deletion.tombstone.journal_digest,
+                "tombstone_at_secs": deletion.tombstone.at_secs,
+                "snapshot_sets_removed": deletion.snapshot_sets_removed,
+                "live_state_removed": deletion.live_state_removed,
+            }))?
+        );
+    } else {
+        println!(
+            "deleted {} head={} sets-removed={} live-removed={}",
+            deletion.world,
+            deletion.tombstone.journal_head,
+            deletion.snapshot_sets_removed,
+            deletion.live_state_removed
+        );
+    }
+    Ok(())
+}
+
 /// Run a restore drill for every world the host file records in `root`
 /// (#13744 slice 3), printing one `drilled ...` line per world (or the
 /// records as a JSON array with `--json`). Every attempt is recorded by
@@ -575,7 +616,7 @@ fn drill_status_act(
     }
     let stale: Vec<&str> = statuses
         .iter()
-        .filter(|status| !status.fresh)
+        .filter(|status| !status.fresh && !status.deleted)
         .map(|status| status.world.as_str())
         .collect();
     if stale.is_empty() {
@@ -588,9 +629,10 @@ fn drill_status_act(
     }
 }
 
-/// `drill-status <world> <fresh|stale> last-pass=<age|never>
+/// `drill-status <world> <fresh|stale|deleted> last-pass=<age|never>
 /// last-attempt=<age|never>[ <pass|fail>]`, ages as whole seconds before
-/// `now` (`0s` for a record stamped after `now`).
+/// `now` (`0s` for a record stamped after `now`). A deleted world
+/// (#18856 contract §3.5) reads `deleted`, never `stale`.
 fn drill_status_line(status: &id_worlds::host_drill::DrillFreshness, now: u64) -> String {
     let age = |at: Option<u64>| {
         at.map_or_else(
@@ -598,7 +640,13 @@ fn drill_status_line(status: &id_worlds::host_drill::DrillFreshness, now: u64) -
             |at| format!("{}s", now.saturating_sub(at)),
         )
     };
-    let verdict = if status.fresh { "fresh" } else { "stale" };
+    let verdict = if status.deleted {
+        "deleted"
+    } else if status.fresh {
+        "fresh"
+    } else {
+        "stale"
+    };
     let outcome = match status.last_attempt_outcome {
         Some(id_worlds::host_drill::DrillOutcome::Pass) => " pass",
         Some(id_worlds::host_drill::DrillOutcome::Fail) => " fail",

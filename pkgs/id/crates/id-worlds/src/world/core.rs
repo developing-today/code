@@ -1627,6 +1627,26 @@ impl WorldCore {
                     installed.snapshot = Some(snapshot);
                     replay.clear();
                 }
+                // The owner's policy change (#8546) applies to the install
+                // record of the active bundle install it names.
+                JournalEntry::InstallPolicySet {
+                    module_hash,
+                    policy,
+                } => {
+                    ensure!(
+                        core.active_module_hash.as_deref() == Some(module_hash.as_str()),
+                        "install policy names a module that is not the active install"
+                    );
+                    let Some(ModuleProvenance::Bundle(record)) =
+                        core.active_module_provenance.as_mut()
+                    else {
+                        anyhow::bail!("install policy follows an install with no bundle record");
+                    };
+                    record.policy = policy;
+                    if let Some(installed) = program.as_mut() {
+                        installed.provenance = core.active_module_provenance.clone();
+                    }
+                }
                 // Audit-only: the copied entries already reproduce the parent.
                 JournalEntry::Forked { .. } => {}
                 // Audit-only (#18853): the refusal record changes no

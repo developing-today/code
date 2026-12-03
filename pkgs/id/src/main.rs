@@ -474,7 +474,7 @@ async fn main() -> Result<()> {
         Some(Command::Claim { json, command }) => {
             id::commands::cmd_claim(cli.event_store, json, command).await
         }
-        Some(Command::Nav(args)) => id::commands::cmd_nav(&args),
+        Some(Command::Nav(args)) => id::commands::cmd_nav(cli.event_store, &args).await,
         Some(Command::Talk { json, command }) => {
             id::commands::cmd_talk(cli.event_store, json, command).await
         }

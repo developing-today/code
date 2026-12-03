@@ -54,6 +54,7 @@ impl WorldCommand {
             Self::SetHttpFetchSources { .. } => "SetHttpFetchSources",
             Self::HttpFetchSourcesInfo { .. } => "HttpFetchSourcesInfo",
             Self::ActiveInstallInfo { .. } => "ActiveInstallInfo",
+            Self::SetInstallPolicy { .. } => "SetInstallPolicy",
             Self::ManifestState { .. } => "ManifestState",
             Self::AdminScheduleAt { .. } => "AdminScheduleAt",
             Self::AdminCancelSchedule { .. } => "AdminCancelSchedule",
@@ -382,6 +383,12 @@ pub(crate) enum WorldCommand {
     /// module hash and its recorded provenance.
     ActiveInstallInfo {
         reply: oneshot::Sender<(Option<String>, Option<ModuleProvenance>)>,
+    },
+    /// Host: change how the active bundle install follows later versions
+    /// (#8546), journaled before the reply. Replies whether it changed.
+    SetInstallPolicy {
+        policy: crate::world::InstallPolicy,
+        reply: oneshot::Sender<Result<bool>>,
     },
     /// Admin: read the manifest-reconciliation state — the active install
     /// seed and the pending schedules. The seed stays inside the actor and

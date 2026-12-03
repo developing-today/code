@@ -280,6 +280,19 @@ pub enum JournalEntry {
         /// The replacement's starting state, as program snapshot text.
         snapshot: String,
     },
+    /// The owner changed how the active bundle install follows later
+    /// versions (#8546). Restore sets the policy on the install record of
+    /// the install named by `module_hash`, and refuses an entry that names
+    /// another module or follows an install with no bundle record. A
+    /// checkpoint carries the record whole, so compaction keeps the policy
+    /// without re-emitting this entry. Requires
+    /// [`JOURNAL_VERSION_INSTALL_POLICY`].
+    InstallPolicySet {
+        /// Module hash of the active install the policy applies to.
+        module_hash: String,
+        /// The install's new policy.
+        policy: super::InstallPolicy,
+    },
     /// The world was forked from another world (F12.2). Journal-only: the
     /// copied entries already reproduce the parent's state, and this entry
     /// records the origin so a fork can trace its provenance.
@@ -1196,10 +1209,17 @@ pub const JOURNAL_VERSION_CHAT_REFUSAL: u32 = 24;
 /// constant is the next integer after it.)
 pub const JOURNAL_VERSION_SAFETY_RECORDS: u32 = 25;
 
+/// Journal version 26 (#8546): a [`JournalEntry::InstallPolicySet`]
+/// entry. A version-25 binary cannot parse the entry kind, and if it
+/// skipped it the install would restore with the policy it had before the
+/// owner changed it, so a journal containing one must be refused at the
+/// header check instead.
+pub const JOURNAL_VERSION_INSTALL_POLICY: u32 = 26;
+
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
 /// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_SAFETY_RECORDS;
+pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_INSTALL_POLICY;
 
 /// The header version a journal must carry once it contains `entry`: version 2
 /// for execution-profile entries, version 3 for region-handoff entries,
@@ -1336,6 +1356,7 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         JournalEntry::SafetyReportFiled { .. } | JournalEntry::BlockRecorded { .. } => {
             JOURNAL_VERSION_SAFETY_RECORDS
         }
+        JournalEntry::InstallPolicySet { .. } => JOURNAL_VERSION_INSTALL_POLICY,
         JournalEntry::Checkpoint {
             transfers,
             lease,

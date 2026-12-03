@@ -4731,6 +4731,157 @@ mod tests {
         assert!(shows_count(&world, &guest, 2).await);
     }
 
+    /// #8546 acceptance: a tracking install discovers a later release in a
+    /// registry and applies it; the same release offered as a local file
+    /// to an identical world produces the identical outcome; and a pinned
+    /// install's discovery only reports availability.
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn a_registry_update_and_a_file_update_end_the_same_way() {
+        use crate::program_registry::{AdmitAll, ListQuery, Registry};
+        use crate::program_update::{BundleUpdate, BundleUpdateError};
+        use crate::world::InstallPolicy;
+
+        let author = SigningKey::from_bytes(&[49; 32]);
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        // Version 1 is in the registry too, but it is not a later release.
+        let v1 = counter_release(
+            &author,
+            "counter",
+            1,
+            include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec(),
+        );
+        let mut registry = Registry::in_memory(AdmitAll);
+        registry.publish(&v1.to_bytes()).unwrap();
+        registry.publish(&v2.to_bytes()).unwrap();
+        let listed = registry.list(&ListQuery::default());
+
+        // The registry path: discover, fetch the candidate, apply it.
+        let (by_registry, registry_world, registry_guest, _) =
+            counted_bundle_world(&author, InstallPolicy::Tracking).await;
+        let discovery = by_registry.discover_updates(&listed).await.unwrap();
+        assert_eq!(discovery.candidates, vec![v2.identity()]);
+        assert!(discovery.unverified.is_empty());
+        let fetched = registry
+            .fetch(&discovery.candidates[0].content_hash)
+            .unwrap();
+        let from_registry = by_registry
+            .update_bundle(Some("admin"), &fetched, 5, false)
+            .await;
+        assert!(matches!(from_registry, Ok(BundleUpdate::Applied { .. })));
+
+        // The file path: the same release's bytes, straight from disk.
+        let (by_file, file_world, file_guest, _) =
+            counted_bundle_world(&author, InstallPolicy::Tracking).await;
+        let from_file = by_file
+            .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+            .await;
+        assert_eq!(from_registry, from_file);
+        assert_eq!(
+            by_registry.active_bundle_provenance().await,
+            by_file.active_bundle_provenance().await
+        );
+        assert_eq!(
+            by_registry.active_module_hash().await,
+            by_file.active_module_hash().await
+        );
+        assert_eq!(
+            registry_world.view(registry_guest).await.unwrap(),
+            file_world.view(file_guest).await.unwrap()
+        );
+
+        // A pinned install sees the same candidate and stays as it was.
+        let (pinned, pinned_world, pinned_guest, v1_hash) =
+            counted_bundle_world(&author, InstallPolicy::Pinned).await;
+        let before = pinned.active_bundle_provenance().await;
+        let discovery = pinned.discover_updates(&listed).await.unwrap();
+        assert_eq!(discovery.candidates, vec![v2.identity()]);
+        assert_eq!(pinned.active_module_hash().await, Some(v1_hash));
+        assert_eq!(pinned.active_bundle_provenance().await, before);
+        assert!(shows_count(&pinned_world, &pinned_guest, 2).await);
+
+        // A world with no bundle install has no line to discover on.
+        let raw = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("raw", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        );
+        assert_eq!(
+            raw.discover_updates(&listed).await,
+            Err(BundleUpdateError::NotABundleInstall)
+        );
+    }
+
+    /// #8546: the owner changes an installed bundle's policy; the change is
+    /// journaled, so a tracked update then applies without approval, in this
+    /// service and in one that adopts the module after a restart.
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn the_owner_changes_an_installed_bundle_policy() {
+        use crate::program_update::BundleUpdate;
+        use crate::world::InstallPolicy;
+        use iroh_blobs::store::mem::MemStore;
+
+        let author = SigningKey::from_bytes(&[48; 32]);
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let (service, world, guest, _) = counted_bundle_world(&author, InstallPolicy::Pinned).await;
+
+        assert!(
+            service
+                .set_install_policy(Some("wrong"), InstallPolicy::Tracking)
+                .await
+                .is_err()
+        );
+        assert!(
+            service
+                .set_install_policy(Some("admin"), InstallPolicy::Tracking)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !service
+                .set_install_policy(Some("admin"), InstallPolicy::Tracking)
+                .await
+                .unwrap()
+        );
+
+        let restarted = WorldService::new(world.clone(), Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
+        restarted.adopt_module(wasm.clone()).await.unwrap();
+        assert_eq!(
+            restarted
+                .active_bundle_provenance()
+                .await
+                .map(|record| record.policy),
+            Some(InstallPolicy::Tracking)
+        );
+
+        let v2 = counter_release(&author, "counter", 2, counter_v2_payload());
+        assert!(matches!(
+            service
+                .update_bundle(Some("admin"), &v2.to_bytes(), 5, false)
+                .await,
+            Ok(BundleUpdate::Applied { .. })
+        ));
+        assert!(shows_count(&world, &guest, 2).await);
+
+        // A raw upload has no update line, so it has no policy to change.
+        let raw = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("raw", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        )
+        .with_blob_store(MemStore::new().into());
+        let hash = module_hash(&wasm);
+        raw.install_wasm(Some("admin"), wasm, 1, &hash)
+            .await
+            .expect("raw install");
+        assert!(
+            raw.set_install_policy(Some("admin"), InstallPolicy::Tracking)
+                .await
+                .is_err()
+        );
+    }
+
     /// #8546: the owner's policy chosen at install is journaled with the
     /// install, so a service that adopts the module after a restart still
     /// applies a tracked update without approval.

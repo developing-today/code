@@ -2,7 +2,7 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/host.rs`, `pkgs/id/crates/id-cli/src/cli/nav.rs`, and the `Host`/`Nav` variants in `pkgs/id/crates/id-cli/src/cli/mod.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
-Two top-level families sit outside the file/world/group families: `host`, which operates a data root of world directories, and `nav`, which walks a typed graph snapshot. The global flags from [The id command line](cli.md) apply as usual.
+Two top-level families sit outside the file/world/group families: `host`, which operates a data root of world directories, and `nav`, which walks a typed graph: a snapshot file, or the note graph of this node's event store. The global flags from [The id command line](cli.md) apply as usual.
 
 ## `id host` — host mode over a data root
 
@@ -114,7 +114,15 @@ The host-wide restore-drill entrypoint for a timer (#13744): run a restore drill
 id host drill-status <ROOT> [<WORLD>] [--max-age <DURATION>] [--json]
 ```
 
-The missing-success alarm for restore drills (#13744). Reads `.drills.jsonl` and prints one line per world, `drill-status <world> <fresh|stale> last-pass=<age|never> last-attempt=<age|never> [pass|fail]`, for one world or every world the host file records (archived ones included). A world is fresh when its newest *passing* drill is no older than `--max-age` (default `7d`); a newer failed attempt is shown but does not hide an older pass inside the window. The command exits non-zero, naming the stale worlds, when any checked world has no passing drill in the window, so a timer or monitor can run it as-is. It only reads and never runs a drill.
+The missing-success alarm for restore drills (#13744). Reads `.drills.jsonl` and prints one line per world, `drill-status <world> <fresh|stale|deleted> last-pass=<age|never> last-attempt=<age|never> [pass|fail]`, for one world or every world the host file records (archived ones included) plus every world a deletion tombstone names. A world is fresh when its newest *passing* drill is no older than `--max-age` (default `7d`); a newer failed attempt is shown but does not hide an older pass inside the window. The command exits non-zero, naming the stale worlds, when any checked world has no passing drill in the window, so a timer or monitor can run it as-is. A deleted world reads `deleted` and never fails the alarm. It only reads and never runs a drill.
+
+### `id host delete-world`
+
+```
+id host delete-world <ROOT> <WORLD> [--json]
+```
+
+Delete a world everywhere the host holds it (#18856, world-archive contract §3): the one operation allowed to reach further than pruning. It first exports the live journal, signed by the host key, and appends the deletion tombstone (the world's identity, journal head and journal digest from that export's manifest) to `.drills.jsonl` — a deletion that cannot record its tombstone does not proceed. It then removes every snapshot set under the host's snapshot root, the world's live directory, and the host file's record of it, and prints `deleted <world> head=<n> sets-removed=<k> live-removed=<bool>` (or the report as JSON). Like the drills, it opens the data root itself rather than asking a running host: stop the host first.
 
 ### `id host snapshots`
 
@@ -147,11 +155,16 @@ The census shows `demo` asleep; `run` brings the host up and starts it; `pin` ke
 ## `id nav` — native graph navigation
 
 ```
-id nav <OP> <TARGET> --graph <FILE> [--edge <KIND>]... [--direction <DIR>]
+id nav <OP> <TARGET> [--graph <FILE>] [--edge <KIND>]... [--direction <DIR>]
        [--cursor <CURSOR>] [--page-size <N>] [--to <NODE>] [--max-depth <N>] [--json]
 ```
 
-`nav` is the CLI surface of the native graph navigation API (#7612; API v1 as landed in #15469). It walks a **graph snapshot**: a JSON file of `nodes`, `edges`, and the viewer's `hidden` ids, given with `--graph`. The arguments map one-to-one onto the wire request (`id_core::graph::navigation_wire::WireRequest`), and the CLI runs the same executor as the script/API and agent surfaces, so answers match them item for item; only the printing differs.
+`nav` is the CLI surface of the native graph navigation API (#7612; API v1 as landed in #15469). It walks one of two graphs:
+
+- **A graph snapshot**, given with `--graph`: a JSON file of `nodes`, `edges`, and the viewer's `hidden` ids.
+- **This node's note graph**, when `--graph` is absent: the event store named by the global `--event-store` (or the default store) projected by `LocalEvents::note_navigation` (#7612 slice 3). It holds the notes this node's key may read under the #5678 read order (a note's recorded policy, else public; a group grant admits roster members), each note's versions and authors, and the `references` edges asserted by current head revisions, each link pinned to a version when it pins one. A node or edge is ordered by the first receipt time of the event that made it; events stored before receipt times were recorded sort after every timestamped one, by event ID. Note node IDs are the note's stable ID in hex; versions are `version:<revision hex>` and authors `actor:<key hex>`. A note the node may not read leaves no node, edge or link behind.
+
+The arguments map one-to-one onto the wire request (`id_core::graph::navigation_wire::WireRequest`), and the CLI runs the same executor as the script/API and agent surfaces, so answers match them item for item; only the printing differs.
 
 The five operations:
 
@@ -167,7 +180,7 @@ Flags:
 
 | Flag          | Argument | Default          | Meaning                                                                                     |
 | ------------- | -------- | ---------------- | ------------------------------------------------------------------------------------------- |
-| `--graph`     | `FILE`   | — (required)     | The graph snapshot JSON file.                                                               |
+| `--graph`     | `FILE`   | the event store  | The graph snapshot JSON file. Without it, the note graph of this node's event store.        |
 | `--edge`      | `KIND`   | all kinds        | Follow only this edge kind, by record name such as `references` or `shared-as`. Repeatable. |
 | `--direction` | `DIR`    | `both`           | `out`, `in`, or `both`.                                                                     |
 | `--cursor`    | `CURSOR` | none             | Resume after this cursor, from the `next:` line of an earlier page.                         |
@@ -184,4 +197,5 @@ Worked example (toy data):
 $ id nav neighbors NOTE --graph graph.json
 $ id nav backlinks NOTE --graph graph.json --edge references
 $ id nav path NOTE --to REPLY --max-depth 4 --graph graph.json --json
+$ id nav backlinks NOTE_ID_HEX
 ```

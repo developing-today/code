@@ -146,6 +146,7 @@ test("rehome replays the whole event log and serves identically", async () => {
   assert.equal(report.snapshot, src.store.syncEntries().length);
   assert.equal(report.authors, 4);
   assert.deepEqual(await d1.canonical(), shape);
+  assert.equal(await d1.storedBytes(), src.store.storedBytes(), "the D1 plane meters the same bytes");
   assert.deepEqual(await d1.heads(), src.store.heads());
   assert.deepEqual(await d1.conflictReports(), src.store.conflictReports());
   for (const entry of src.store.syncEntries()) {
