@@ -584,6 +584,7 @@ mod tests {
                 description: Some("A test program."),
                 categories: &["test"],
                 http_fetch_sources: &[],
+                level: None,
             },
             author,
         )
