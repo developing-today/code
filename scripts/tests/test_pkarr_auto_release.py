@@ -28,6 +28,7 @@ class PkarrAutoReleaseContract(unittest.TestCase):
         self.assertIn('group: pkarr-worker-production', workflow)
         self.assertIn('PKARR_WORKER_CLOUDFLARE_API_TOKEN', workflow)
         self.assertIn('cf -q workers versions create', workflow)
+        self.assertIn('--worker pkarr --prebuilt --dry-run', workflow)
         self.assertIn('WRANGLER_OUTPUT_FILE_PATH', workflow)
         self.assertIn('gha-publish.mjs upload-id', workflow)
         self.assertIn('--version-id "$version_id"', workflow)

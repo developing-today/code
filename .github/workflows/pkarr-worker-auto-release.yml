@@ -67,7 +67,8 @@ jobs:
           test "$(./node_modules/.bin/cf --version)" = 1.0.0-rc.6
           test "$(node -p "require('./node_modules/wrangler/package.json').version")" = 4.169.0
           ./node_modules/.bin/cf -q build
-          jq -e '.name == "pkarr"' .cloudflare/output/v0/workers/default/worker.config.json > /dev/null
+          ./node_modules/.bin/cf -q workers versions create \
+            --worker pkarr --prebuilt --dry-run > /dev/null
 
       - name: Upload exact candidate, stage at 0%, health-gate, and promote
         id: release
