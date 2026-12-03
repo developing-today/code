@@ -659,23 +659,23 @@ impl Dialer<'_> {
     /// Check a remote and resolve its auth route, on the calling
     /// thread, as its connection is about to open. A remote that cannot
     /// be dialled comes back as its final result.
-    pub(crate) fn prepare(&self, remote: &Remote) -> Result<Prepared, DialResult> {
+    pub(crate) fn prepare(&self, remote: &Remote) -> Result<Prepared, Box<DialResult>> {
         let endpoint = Endpoint::parse(&remote.endpoint)
-            .map_err(|why| DialResult::without_dial(Outcome::Failed, why))?;
+            .map_err(|why| Box::new(DialResult::without_dial(Outcome::Failed, why)))?;
         let Endpoint::Ssh { user, host, port } = endpoint else {
-            return Err(DialResult::without_dial(
+            return Err(Box::new(DialResult::without_dial(
                 Outcome::Unreachable,
                 format!(
                     "{} endpoints are recorded but not dialled until pass 2's identity code lands",
                     endpoint.kind()
                 ),
-            ));
+            )));
         };
         let Some(identity) = remote.identity.clone() else {
-            return Err(DialResult::without_dial(
+            return Err(Box::new(DialResult::without_dial(
                 Outcome::Unreachable,
                 "no expected identity is pinned, and a dial never trusts a key on first use".into(),
-            ));
+            )));
         };
         let ssh = Endpoint::Ssh {
             user: None,
@@ -683,15 +683,15 @@ impl Dialer<'_> {
             port,
         };
         check_identity(&ssh, &identity)
-            .map_err(|why| DialResult::without_dial(Outcome::Failed, why))?;
+            .map_err(|why| Box::new(DialResult::without_dial(Outcome::Failed, why)))?;
         // The auth route resolves now, per connection, before any dial.
         let key = match remote.auth.as_deref() {
             None => None,
             Some(route) => Some((self.resolve)(route).map_err(|why| {
-                DialResult::without_dial(
+                Box::new(DialResult::without_dial(
                     Outcome::Failed,
                     format!("auth route `{route}` did not resolve: {why}"),
-                )
+                ))
             })?),
         };
         Ok(Prepared {
@@ -715,7 +715,7 @@ impl Dialer<'_> {
     pub(crate) fn dial(&self, remote: &Remote, ctx_prefix: &str, argv: &[String]) -> DialResult {
         match self.prepare(remote) {
             Ok(p) => p.run(ctx_prefix, argv, None),
-            Err(r) => r,
+            Err(r) => *r,
         }
     }
 }
@@ -1524,7 +1524,7 @@ fn run_level(
     mut on: impl FnMut(usize, DialResult) -> bool,
 ) {
     let cancel = AtomicBool::new(false);
-    let prepared: Vec<Result<Prepared, DialResult>> =
+    let prepared: Vec<Result<Prepared, Box<DialResult>>> =
         targets.iter().map(|t| dialer.prepare(&t.first)).collect();
     let (tx, rx) = mpsc::channel::<(usize, DialResult)>();
     std::thread::scope(|s| {
@@ -1535,7 +1535,7 @@ fn run_level(
             s.spawn(move || {
                 let r = match p {
                     Ok(p) => p.run(ctx_prefix, argv, Some(cancel)),
-                    Err(r) => r,
+                    Err(r) => *r,
                 };
                 let _ = tx.send((i, r));
             });
@@ -2032,7 +2032,7 @@ fn promote(store: &Store, dialer: &Dialer, args: &[String]) -> Result<String, St
         let mut r = unwrap_hops(
             match dialer.prepare(&head) {
                 Ok(p) => p.run("", &argv, None),
-                Err(r) => r,
+                Err(r) => *r,
             },
             &owner.path,
         );
