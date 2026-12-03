@@ -2817,7 +2817,7 @@ mod tests {
         };
         assert_eq!(
             records(&mut world),
-            r#"{"board":"---------","plays":0,"winner":""}"#
+            r#"{"board":"---------","plays":0,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (0 plays)"}}"#
         );
 
         // X plays 0, O plays 3, X 1, O 4, X 2 — top row for X.
@@ -2826,7 +2826,7 @@ mod tests {
         }
         assert_eq!(
             records(&mut world),
-            r#"{"board":"XXXOO----","plays":5,"winner":"X"}"#
+            r#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#
         );
         assert!(
             String::from_utf8(world.view().unwrap())
@@ -2838,7 +2838,7 @@ mod tests {
         world.update(2, b"5").unwrap();
         assert_eq!(
             records(&mut world),
-            r#"{"board":"XXXOO----","plays":5,"winner":"X"}"#
+            r#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#
         );
 
         // Occupied cells, off-board cells, and non-digits are all ignored.
@@ -2849,7 +2849,7 @@ mod tests {
         world.update(2, b"banana").unwrap();
         assert_eq!(
             records(&mut world),
-            r#"{"board":"X--------","plays":1,"winner":""}"#
+            r#"{"board":"X--------","plays":1,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (1 plays)"}}"#
         );
     }
 
@@ -2901,7 +2901,7 @@ mod tests {
         restored.update(2, b"5").unwrap();
         assert_eq!(
             restored.records().unwrap().unwrap(),
-            br#"{"board":"XXXOO----","plays":5,"winner":"X"}"#,
+            br#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#,
             "the restored game is still won"
         );
         assert_eq!(live.snapshot_via_trait(), Some("XXXOO----".to_owned()));
@@ -2909,7 +2909,7 @@ mod tests {
         bad.restore(b"short").unwrap();
         assert_eq!(
             bad.records().unwrap().unwrap(),
-            br#"{"board":"---------","plays":0,"winner":""}"#
+            br#"{"board":"---------","plays":0,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (0 plays)"}}"#
         );
     }
 
@@ -4646,7 +4646,7 @@ mod tests {
         ("tic-tac-toe", GuestCall::Update, 100_000), // baseline 7839
         ("tic-tac-toe", GuestCall::View, 100_000), // baseline 5329
         ("tic-tac-toe", GuestCall::Layout, 100_000), // baseline 6265
-        ("tic-tac-toe", GuestCall::Records, 100_000), // baseline 7347
+        ("tic-tac-toe", GuestCall::Records, 500_000), // baseline 335783 (app_result record, #18751 rebuild)
         ("tic-tac-toe", GuestCall::Wants, 100_000), // baseline 1664
         ("tic-tac-toe", GuestCall::Snapshot, 100_000), // baseline 769
         ("tic-tac-toe", GuestCall::Restore, 100_000), // baseline 14204
