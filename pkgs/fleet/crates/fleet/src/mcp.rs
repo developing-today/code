@@ -339,6 +339,12 @@ pub fn run(args: &[String], tools: Vec<Tool>, invoked_as: &str, mcpx_setting: Op
     )
 }
 
+/// Whether an `--attach-*` endpoint names an HTTP server rather than a
+/// command.
+fn is_http_endpoint(endpoint: &str) -> bool {
+    endpoint.starts_with("http://") || endpoint.starts_with("https://")
+}
+
 /// Attach one `--attach-*` endpoint: a URL over Streamable HTTP, any
 /// other text as a stdio command.
 fn attach_upstream(
@@ -346,7 +352,7 @@ fn attach_upstream(
     endpoint: &str,
     events: mpsc::Sender<Event>,
 ) -> Result<Box<dyn Upstream>, String> {
-    if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
+    if is_http_endpoint(endpoint) {
         return attach_http(alias, endpoint, events);
     }
     StdioUpstream::attach(alias, endpoint, events).map(|u| Box::new(u) as Box<dyn Upstream>)

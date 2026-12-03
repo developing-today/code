@@ -30,12 +30,6 @@ use super::{
 /// it.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Whether an `--attach-*` endpoint names an HTTP server rather than a
-/// command.
-pub fn is_http_endpoint(endpoint: &str) -> bool {
-    endpoint.starts_with("http://") || endpoint.starts_with("https://")
-}
-
 /// One HTTP response, as far as this client reads it.
 struct Reply {
     status: u16,
@@ -307,6 +301,7 @@ impl Drop for HttpUpstream {
 
 #[cfg(test)]
 mod tests {
+    use super::super::is_http_endpoint;
     use super::*;
 
     #[test]
