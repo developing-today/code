@@ -114,7 +114,7 @@ Track I is the gap pass: the seven areas the other tracks assume but none owns. 
 
 ## Candidate items from this track
 
-Recorded in the idea inventory as IDEA-0484–IDEA-0491 (appended, never renumbered; if a sibling track lands first, these renumber on rebase to stay appended and sequential):
+Recorded in the idea inventory as IDEA-0500–IDEA-0507 (renumbered on rebase from IDEA-0484–IDEA-0491 after Track F landed those numbers first; appended and sequential):
 
 1. Journal-format support window stated in the release manifest, with refuse-silent-rollback semantics (§1).
 2. Unknown-schema-version reader contract: preserve bytes, surface unresolved, retry after upgrade (§1).
