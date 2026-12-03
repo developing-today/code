@@ -54,6 +54,12 @@ The migration the mapping implies, stated as obligations:
 
 Governance grants attenuate like every other capability in `id-caps`: a holder may pass on a subset, never a superset — the rule `WorldScopes::attenuate` already enforces for scope bits (`None` unless the holder includes `DELEGATE` and the requested set is a subset). Applied to the named set: a moderator grant covering **flag** and **close-report** cannot be attenuated into one covering **decide-appeal** or **expel**, and **succeed** is never implied by any combination of the other seven — succession is granted explicitly or not at all.
 
+## Authority mapping
+
+`Authority::governance_scopes` (`id-worlds`, `world/mod.rs`) says which governance actions a request's authority carries. The process admin token carries `Authority::OPERATOR_GOVERNANCE`: every recognized action except **succeed**, because an operator token that silently carried succession would break the rule above. A signed key whose account the directory marks moderator carries the transitional moderator preset (`GovernanceScopes::MODERATION`, actions 1 to 5), and any other key carries nothing. `WorldActor::require_governance` refuses a request whose authority lacks an action and names the missing action in the refusal.
+
+The three world-policy changes that `require_moderation` guards (isolation, cross-world writes, file scope) are policy, not governance actions, so they stay on the whole moderation neighbourhood: `require_moderation` is `require_governance` over `GovernanceScopes::MODERATION`, with the same refusal text as before. The capability path (`WorldScopes::MODERATOR` on a presented token) is unchanged.
+
 ## What this record is not
 
 - **Not the code slice.** The follow-up this record scopes is one code change: the governance actions as a capability vocabulary in `id-caps` alongside `WorldScopes`, with `require_moderation` gated on the presented grant. Admit/expel/succeed runtime work is filed separately from this record, after that slice.
