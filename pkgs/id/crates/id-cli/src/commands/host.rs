@@ -491,11 +491,7 @@ async fn drill_all_act(root: &std::path::Path, json: bool) -> Result<()> {
                 // record exists is reported on stderr instead.
                 let record = id_worlds::host_drill::read_drill_records(root)
                     .ok()
-                    .and_then(|all| {
-                        all.into_iter()
-                            .rev()
-                            .find(|record| &record.world == world)
-                    });
+                    .and_then(|all| all.into_iter().rev().find(|record| &record.world == world));
                 match record {
                     Some(record) => {
                         if json {
@@ -1533,8 +1529,7 @@ mod tests {
         assert!(
             records
                 .iter()
-                .all(|record| record.outcome == DrillOutcome::Pass
-                    && record.journal_identical)
+                .all(|record| record.outcome == DrillOutcome::Pass && record.journal_identical)
         );
 
         // A broken world between two good ones (sorted order a, bad,
