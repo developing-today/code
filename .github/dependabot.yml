@@ -186,6 +186,12 @@ updates:
       - dependency-name: "jni"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
+      # iroh-mainline-address-lookup 0.6 is built on n0-mainline 0.7, and
+      # tests/dht_testnet.rs passes a DhtBuilder into it, so n0-mainline moves
+      # only when the lookup crate does (#15143, #13843).
+      - dependency-name: "n0-mainline"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
