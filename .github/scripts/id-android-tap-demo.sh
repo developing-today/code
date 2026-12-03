@@ -104,7 +104,9 @@ start_host() {
 
 # ui desc|text|exact <needle>: print "x1 y1 x2 y2 text" for the first node
 # whose content-desc equals (or, for an empty field, whose hint or shown
-# hint contains), whose text contains, or whose text equals the needle.
+# hint contains), whose text contains, or whose text equals the needle,
+# ignoring case: a Button's all-caps style reaches uiautomator as the
+# transformed text ("CONNECT" for "Connect"; run 47075590393).
 # The last dump is kept in $out/ui-dump.xml for a failed run.
 ui() {
   timeout 60 adb exec-out uiautomator dump /dev/tty 2>/dev/null >"$out/ui-dump.raw" || true
@@ -125,7 +127,7 @@ for node in root.iter("node"):
     text = node.get("text") or ""
     desc = node.get("content-desc") or ""
     hint = node.get("hint") or ""
-    hit = {"desc": desc == needle or (needle and needle in hint), "text": needle in text, "exact": text == needle}[kind]
+    hit = {"desc": desc == needle or (needle and needle in hint), "text": needle in text, "exact": text.casefold() == needle.casefold()}[kind]
     if hit:
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds") or ""))
         print(x1, y1, x2, y2, (node.get("text") or "").replace("\n", "\\n"))
