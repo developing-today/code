@@ -509,6 +509,7 @@ async fn main() -> Result<()> {
         Some(Command::Gallery(args)) => id::commands::cmd_gallery(args),
         Some(Command::Registry(args)) => id::commands::cmd_registry(&args),
         Some(Command::Petname { json, command }) => id::commands::cmd_petname(command, json),
+        Some(Command::Login { json, command }) => id::commands::cmd_login(command, json).await,
         #[cfg(feature = "sandbox")]
         Some(Command::MatchAudit(command)) => id::commands::cmd_match_audit(command),
         #[cfg(not(feature = "sandbox"))]
