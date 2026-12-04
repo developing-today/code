@@ -33,11 +33,6 @@ pub fn discover_forecast_contracts(body: &str, source_url: &str) -> Result<Vec<D
         .get("contracts")
         .and_then(Value::as_array)
         .ok_or_else(|| Error::backend("C8 forecast source: contracts must be an array"))?;
-    let observed_at = response
-        .get("generatedAt")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| Error::backend("C8 forecast source: generatedAt is required"))?;
     let mut items = Vec::with_capacity(contracts.len());
     let mut source_ids = HashSet::with_capacity(contracts.len());
 
@@ -78,8 +73,8 @@ pub fn discover_forecast_contracts(body: &str, source_url: &str) -> Result<Vec<D
             source_id.clone(),
             revision,
             source_url,
-            observed_at,
-            Some(as_of.to_owned()),
+            as_of,
+            None,
         )
         .ok_or_else(|| Error::backend("C8 forecast source: source URL must be absolute"))?;
         let page = C8Page::from_url(PageKind::Report, source_url)
@@ -94,11 +89,12 @@ pub fn discover_forecast_contracts(body: &str, source_url: &str) -> Result<Vec<D
             .collect::<Result<Vec<_>>>()?
             .join("\n");
         let text = format!(
-            "C4 forecast report\nSource kind: {}\nSource ID: {}\nRevision: {}\nSource URL: {}\nPage kind: report\nPage path: {}\nType: {}\nSubject: {}\nScope: {}\nAs of: {}\nTyped links:\n{}\nForecast contract:\n{}",
+            "C4 forecast report\nSource kind: {}\nSource ID: {}\nRevision: {}\nSource URL: {}\nObserved at: {}\nPage kind: report\nPage path: {}\nType: {}\nSubject: {}\nScope: {}\nAs of: {}\nTyped links:\n{}\nForecast contract:\n{}",
             source.kind,
             source.id,
             source.revision,
             source.url,
+            source.observed_at,
             page.url_parts.path,
             forecast_type,
             subject_ref,
