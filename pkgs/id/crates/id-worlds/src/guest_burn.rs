@@ -982,6 +982,32 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_call_offers_its_permit_at_the_measured_epoch_fuel_delta() {
+        // #15577: the hardware profile observed 4,890 fuel in one
+        // 125us epoch. Unknown calls must yield at that scale when a
+        // lighter waiter is queued, rather than waiting for 125k fuel.
+        let budget = Arc::new(GuestBurnBudget::new(1));
+        let mut spinner = budget
+            .acquire_charged_with_classification("spinner", "account", 10_000_000, true);
+        assert_eq!(spinner.call_class, CallClass::Unknown);
+        let victim_budget = Arc::clone(&budget);
+        let victim = thread::spawn(move || victim_budget.acquire("victim", 10).settle(10));
+        wait_until(|| budget.waiting() == 1);
+        let spinner = thread::spawn(move || {
+            let gave_way = spinner.yield_turn_adaptively(4_890, 2_000, SHORT_GUEST_CALL_FUEL);
+            spinner.settle(4_890);
+            gave_way
+        });
+        victim.join().unwrap();
+        assert!(spinner.join().unwrap(), "the unknown call gave way");
+        let snapshot = budget.snapshot();
+        assert_eq!(snapshot.in_flight_max, 1, "the bound held throughout");
+        assert_eq!(snapshot.keys["spinner"].yields, 1);
+        assert_eq!(snapshot.keys["spinner"].max_turn_fuel_spent, 4_890);
+        assert_eq!(snapshot.keys["victim"].settled_fuel, 10);
+    }
+
+    #[test]
     fn a_heavier_waiter_does_not_take_the_turn_of_a_lighter_holder() {
         // #15577: the boundary uses the grant rule, not round-robin: a
         // waiter with more attained service than the holder waits for
