@@ -89,8 +89,8 @@ describe("priority mapping", () => {
       expect(() => resolvePriority(name)).toThrow(/unknown name/);
     }
     // The four real names still resolve.
-    expect(resolvePriority("critical")).toBe(1);
-    expect(resolvePriority(" low ")).toBe(7);
+    expect(resolvePriority("critical")).toBe(10);
+    expect(resolvePriority(" low ")).toBe(70);
   });
 });
 
@@ -145,30 +145,28 @@ describe("model parsing", () => {
 describe("request validation", () => {
   test("action-shaped priority strings resolve for both request types", () => {
     for (const [priority, expected] of [
-      ["1", 1],
-      ["2", 2],
-      ["5", 5],
-      ["9", 9],
-      ["high", 2],
-      [undefined, 4],
+      ["15", 15],
+      ["25", 25],
+      ["42", 42],
+      ["999", 999],
+      ["high", 20],
+      [undefined, 40],
     ] as const) {
       // Both actions use jq --arg, which serializes priority as a JSON string.
       const payload = JSON.parse(JSON.stringify({ repo: "developing-today/code", title: "t", prompt: "p", priority }));
       expect(parseTaskRequest(payload).priority).toBe(expected);
       expect(parseSessionRequest(payload).priority).toBe(expected);
     }
-    // The dispatch surface carries the same fleet.queue v2 profile
-    // contract as every other producer boundary (#19177): stored
-    // values are exact, never snapped. An out-of-range action string
-    // like "45" is rejected by both request parsers, not resolved
-    // to a scale step.
+    // The dispatch surface carries the free-integer queue contract
+    // (#19177): in-range values pass through exactly and values above
+    // 999 are rejected by both request parsers.
     const offProfile = JSON.parse(
-      JSON.stringify({ repo: "developing-today/code", title: "t", prompt: "p", priority: "45" }),
+      JSON.stringify({ repo: "developing-today/code", title: "t", prompt: "p", priority: "1000" }),
     );
     expect(() => parseTaskRequest(offProfile)).toThrow(ValidationError);
-    expect(() => parseTaskRequest(offProfile)).toThrow(/out of range on the fleet\.queue v2 profile scale/);
+    expect(() => parseTaskRequest(offProfile)).toThrow(/integer 1-999/);
     expect(() => parseSessionRequest(offProfile)).toThrow(ValidationError);
-    expect(() => parseSessionRequest(offProfile)).toThrow(/out of range on the fleet\.queue v2 profile scale/);
+    expect(() => parseSessionRequest(offProfile)).toThrow(/integer 1-999/);
   });
   test("sessions require repo and prompt; defaults issue+wait on", () => {
     const r = parseSessionRequest({
@@ -177,7 +175,7 @@ describe("request validation", () => {
     });
     expect(r.issue).toBe(true);
     expect(r.wait).toBe(true);
-    expect(r.priority).toBe(4);
+    expect(r.priority).toBe(40);
     expect(() => parseSessionRequest({ prompt: "x" })).toThrow(/repo/);
     expect(() => parseSessionRequest({ repo: "developing-today/code" })).toThrow(/prompt/);
     expect(() => parseSessionRequest("nope")).toThrow(ValidationError);
@@ -214,7 +212,7 @@ describe("request validation", () => {
     // A valid named priority still parses to a number.
     expect(
       parseSessionRequest({ repo: "developing-today/code", prompt: "x", title: "t", priority: "high" }).priority,
-    ).toBe(2);
+    ).toBe(20);
   });
 
   test("tasks accept prompt or body, default kind triage and issue off", () => {
