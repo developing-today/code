@@ -67,7 +67,7 @@ Reversi := {}.{
                     Ok({
                         state: { board, status, ply: state.ply + 1 },
                         flipped: List.len(captures),
-                        opponent_passed: opponent_can_move == Bool.False and current_can_move,
+                        opponent_passed: (opponent_can_move == Bool.False) and current_can_move,
                     })
                 }
             }
@@ -200,7 +200,7 @@ expect match Reversi.play(Reversi.start, black_move(3, 2)) {
     Ok(entry) => {
         totals = Reversi.score(entry.state)
         match entry.state.status {
-            Reversi.Status.ToMove(Reversi.Player.White) => totals.black == 4 and totals.white == 1 and entry.flipped == 1 and entry.opponent_passed == Bool.False
+            Reversi.Status.ToMove(Reversi.Player.White) => totals.black == 4 and totals.white == 1 and entry.flipped == 1 and (entry.opponent_passed == Bool.False)
             _ => Bool.False
         }
     }
@@ -241,7 +241,7 @@ multi_board = [
 expect match Reversi.play({ board: multi_board, ply: 0, status: Reversi.Status.ToMove(Reversi.Player.Black) }, black_move(3, 3)) {
     Err(_) => Bool.False
     Ok(entry) => match entry.state.status {
-        Reversi.Status.Won(Reversi.Player.Black) => entry.flipped == 8 and (Reversi.score(entry.state)).black == 17 and not entry.opponent_passed
+        Reversi.Status.Won(Reversi.Player.Black) => entry.flipped == 8 and (Reversi.score(entry.state)).black == 17 and (entry.opponent_passed == Bool.False)
         _ => Bool.False
     }
 }
@@ -281,7 +281,7 @@ expect match Reversi.play({ board: pass_board, ply: 58, status: Reversi.Status.T
         Reversi.Status.ToMove(Reversi.Player.Black) => match Reversi.play(passed.state, black_move(0, 7)) {
             Err(_) => Bool.False
             Ok(finished) => match finished.state.status {
-                Reversi.Status.Won(Reversi.Player.Black) => passed.opponent_passed and finished.opponent_passed == Bool.False and (Reversi.score(finished.state)).black == 64
+                Reversi.Status.Won(Reversi.Player.Black) => passed.opponent_passed and (finished.opponent_passed == Bool.False) and (Reversi.score(finished.state)).black == 64
                 _ => Bool.False
             }
         }
