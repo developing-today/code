@@ -24,17 +24,28 @@ ENV = {
     "PATH": "/usr/bin",
     "TURSO_MESH_RESTIC_REPOSITORY": "r2",
     "TURSO_MESH_DRIVE_REPOSITORY": "drive",
+    "TURSO_MESH_LAPTOP_REPOSITORY": "laptop",
     "TURSO_MESH_RESTIC_PASSWORD_ENV": "RESTIC_PASSWORD",
     "RESTIC_PASSWORD": "test-password",
 }
 
 
 class FakeRestic:
-    def __init__(self, source=("a", "b"), drive=(), copy_returncode=0, copied=None):
+    def __init__(
+        self,
+        source=("a", "b"),
+        drive=(),
+        copy_returncode=0,
+        copied=None,
+        source_after_copy=None,
+    ):
         self.source = set(source)
         self.drive = set(drive)
         self.copy_returncode = copy_returncode
         self.copied = None if copied is None else set(copied)
+        self.source_after_copy = (
+            None if source_after_copy is None else set(source_after_copy)
+        )
         self.calls = []
 
     def __call__(self, argv, **kwargs):
@@ -42,16 +53,30 @@ class FakeRestic:
         if argv[1] == "copy":
             if self.copy_returncode == 0:
                 self.drive |= self.source if self.copied is None else self.copied
-            return type("Result", (), {"returncode": self.copy_returncode, "stdout": "", "stderr": ""})()
+                if self.source_after_copy is not None:
+                    self.source = self.source_after_copy
+            return type(
+                "Result",
+                (),
+                {"returncode": self.copy_returncode, "stdout": "", "stderr": ""},
+            )()
         if argv[1] == "snapshots":
             repository = argv[argv.index("--repo") + 1]
             ids = self.source if repository in ("r2", "r2-canonical") else self.drive
             return type(
                 "Result",
                 (),
-                {"returncode": 0, "stdout": json.dumps([{"id": value} for value in sorted(ids)]), "stderr": ""},
+                {
+                    "returncode": 0,
+                    "stdout": json.dumps([{"id": value} for value in sorted(ids)]),
+                    "stderr": "",
+                },
             )()
-        return type("Result", (), {"returncode": 2, "stdout": "", "stderr": "unexpected command"})()
+        return type(
+            "Result",
+            (),
+            {"returncode": 2, "stdout": "", "stderr": "unexpected command"},
+        )()
 
 
 def run(fake, environ=None, argv=()):
@@ -59,7 +84,11 @@ def run(fake, environ=None, argv=()):
     err = io.StringIO()
     with patch.object(MODULE.shutil, "which", return_value="/usr/bin/restic"):
         result = MODULE.main(
-            argv=list(argv), environ=ENV if environ is None else environ, runner=fake, out=out, err=err
+            argv=list(argv),
+            environ=ENV if environ is None else environ,
+            runner=fake,
+            out=out,
+            err=err,
         )
     return result, out.getvalue(), err.getvalue()
 
@@ -75,8 +104,13 @@ class DriveReplicationTests(unittest.TestCase):
         fake = FakeRestic()
         result, output, error = run(fake)
         self.assertEqual(result, 0, error)
-        self.assertEqual(json.loads(output), {"status": "copied", "source": "r2", "target": "drive", "snapshots": 2})
-        self.assertEqual(fake.calls[1][0][1:], ["copy", "--from-repo", "r2", "--repo", "drive"])
+        self.assertEqual(
+            json.loads(output),
+            {"status": "copied", "source": "r2", "target": "drive", "snapshots": 2},
+        )
+        self.assertEqual(
+            fake.calls[1][0][1:], ["copy", "--from-repo", "r2", "--repo", "drive"]
+        )
         self.assertEqual(fake.source, {"a", "b"})
         self.assertEqual(fake.drive, fake.source)
         for _argv, kwargs in fake.calls:
@@ -93,7 +127,9 @@ class DriveReplicationTests(unittest.TestCase):
         self.assertEqual(output, "")
         self.assertIn("drive", error)
         self.assertEqual(fake.source, original_source)
-        self.assertEqual([argv[1] for argv, _kwargs in fake.calls], ["snapshots", "copy"])
+        self.assertEqual(
+            [argv[1] for argv, _kwargs in fake.calls], ["snapshots", "copy"]
+        )
         assert_no_maintenance(self, fake)
 
     def test_copy_does_not_prune_extra_drive_snapshot_ids(self):
@@ -105,6 +141,15 @@ class DriveReplicationTests(unittest.TestCase):
         self.assertIn("extra snapshot IDs ['extra']", error)
         self.assertEqual(fake.drive, {"a", "b", "extra"})
         self.assertEqual(fake.source, {"a", "b"})
+        assert_no_maintenance(self, fake)
+
+    def test_source_change_during_copy_is_reported_as_r2_failure(self):
+        fake = FakeRestic(source=("a",), source_after_copy=("a", "new"))
+        result, output, error = run(fake)
+        self.assertEqual(result, 1)
+        self.assertEqual(output, "")
+        self.assertIn("r2", error)
+        self.assertIn("source snapshot set changed", error)
         assert_no_maintenance(self, fake)
 
     def test_snapshot_set_oracle_for_all_small_source_and_drive_sets(self):
@@ -127,18 +172,40 @@ class DriveReplicationTests(unittest.TestCase):
         fake = FakeRestic()
         invalid = dict(ENV)
         invalid.pop("TURSO_MESH_DRIVE_REPOSITORY")
-        with patch.object(MODULE.shutil, "which", side_effect=AssertionError("restic lookup")):
+        with patch.object(
+            MODULE.shutil, "which", side_effect=AssertionError("restic lookup")
+        ):
             out = io.StringIO()
             err = io.StringIO()
-            result = MODULE.main(argv=[], environ=invalid, runner=fake, out=out, err=err)
+            result = MODULE.main(
+                argv=[], environ=invalid, runner=fake, out=out, err=err
+            )
         self.assertEqual(result, 1)
         self.assertEqual(out.getvalue(), "")
         self.assertIn("TURSO_MESH_DRIVE_REPOSITORY", err.getvalue())
         self.assertEqual(fake.calls, [])
 
+    def test_drive_alias_of_laptop_is_rejected_before_restic_runs(self):
+        fake = FakeRestic()
+        invalid = dict(ENV, TURSO_MESH_DRIVE_REPOSITORY="laptop")
+        with patch.object(
+            MODULE.shutil, "which", side_effect=AssertionError("restic lookup")
+        ):
+            out = io.StringIO()
+            err = io.StringIO()
+            result = MODULE.main(
+                argv=[], environ=invalid, runner=fake, out=out, err=err
+            )
+        self.assertEqual(result, 1)
+        self.assertEqual(out.getvalue(), "")
+        self.assertIn("Drive and laptop repositories must be distinct", err.getvalue())
+        self.assertEqual(fake.calls, [])
+
     def test_unknown_argument_is_rejected_before_restic_runs(self):
         fake = FakeRestic()
-        with patch.object(MODULE.shutil, "which", side_effect=AssertionError("restic lookup")):
+        with patch.object(
+            MODULE.shutil, "which", side_effect=AssertionError("restic lookup")
+        ):
             with self.assertRaises(SystemExit) as error:
                 MODULE.main(argv=["--typo"], environ=ENV, runner=fake)
         self.assertEqual(error.exception.code, 2)
