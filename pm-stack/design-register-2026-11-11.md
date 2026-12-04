@@ -368,11 +368,11 @@ Field key per entry:
 #### F3.1 OpenCode 2 fleet migration directive
 
 - first_asked: 2026-10-24 — "my fleet should be exclusively using opencode2. please immediately fix anywhere that isn't" — migrate every fleet surface (sandbox server, laptop standalone, repo configs, plugins) from OpenCode v1 to v2.
-- tracking: NEVER-ISSUED (searched "opencode 2 migration fleet" and "v2 migration" in the opencode fork — the record says an origin tracking issue was part of coordinator 3's launch, but no such issue is findable) — triage **(b) DONE-WITHOUT-ISSUE for the migration core** (the fleet demonstrably runs OpenCode 2.x everywhere in the November records), **with one (a) STILL-LIVE follow-up** (plugin ports + fork rebase, below).
+- tracking: developing-today-forks/opencode#2295 (closed 2026-12-04 as completed tracking record); the broader origin tracker is developing-today-forks/opencode#374.
 - design_artifact: none found; recon facts (three breaking changes: plugin API, /api/* contracts, tui.json→cli.json) in the 2026-10-24 day-file
 - design_status: decided (directive)
-- implementation_status: partial — three coordinators launched the same night (sandbox server → 2.1.4; laptop standalone → 2.1.4 with OpenChamber's embedded v1 as a named exception; repo workstreams).
-- followups_open: **v1 plugin ports (mcpx bridge, mcpx-session, subtask2) and the fork rebase were explicitly left unstarted in the record** — no later slice records them done → STILL-LIVE follow-up, in the manifest.
+- implementation_status: complete for the recorded migration and follow-through. Launch versions were sandbox server 2.1.4 and laptop standalone 2.1.4; the sandbox server was later retired during the single-laptop-server consolidation. Current code flake pin (checked 2026-12-04) is OpenCode 2.4.1 at `062e66928a4e4be8b01a9129000d9e4b6ba01e26`; OpenChamber follows that input. These are configured pins, not a live host process check.
+- followups_open: none on #2295. Plugin ports + fork rebase are complete under developing-today-forks/opencode#2290 (closed 2026-11-30); OpenChamber's embedded v2 update is complete under developing-today-forks/openchamber#384 (closed 2026-11-27). The broader origin tracker is developing-today-forks/opencode#374.
 
 #### F3.2 One shared OpenCode serve — consolidation, ACP↔HTTP adapter, T3 Code attach
 
