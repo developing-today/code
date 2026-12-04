@@ -1,4 +1,5 @@
 import calc.Arithmetic
+import calc.Presentation
 
 Consumer := {}.{}
 
@@ -20,5 +21,13 @@ expect match Arithmetic.eval(add, 5, 7) {
 
 expect match zero_error {
     Err(Arithmetic.ArithmeticError.DivisionByZero) => Bool.True
+    _ => Bool.False
+}
+
+view : Presentation.Response
+view = Presentation.submit("multiply", "-6", "7")
+
+expect match view.outcome {
+    Ok(value) => value == "-42" and view.summary == "Result: -42"
     _ => Bool.False
 }
