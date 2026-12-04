@@ -108,10 +108,11 @@ impl CallClass {
     }
 }
 
-/// Default concurrency bound for the shared budget. Use one quarter of
+/// Default concurrency bound for the shared budget. Use one eighth of
 /// the logical CPUs, rounded down and clamped to one, for guest calls;
 /// the remaining capacity serves async actors, input drivers, journal
-/// work and the OS.
+/// work and the OS. This tighter cap follows the reference-host p99
+/// measurements: the quarter-core cap left the isolation ratio at 5.58x.
 pub fn default_max_concurrent() -> usize {
     let logical_cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     default_max_concurrent_for(logical_cpus)
@@ -121,7 +122,7 @@ pub fn default_max_concurrent() -> usize {
 /// Keep this pure so the reserved-capacity invariant can be tested across
 /// small and large machines without depending on the CI host's CPU count.
 fn default_max_concurrent_for(logical_cpus: usize) -> usize {
-    (logical_cpus / 4).max(1)
+    (logical_cpus / 8).max(1)
 }
 
 /// Per-key charge counters, as read by [`GuestBurnBudget::snapshot`].
