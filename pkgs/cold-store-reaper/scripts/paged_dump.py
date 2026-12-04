@@ -40,6 +40,7 @@ The database token is read from the first line of stdin, never from
 argv or the environment, and is never printed.
 
 Usage: paged_dump.py --base URL --out PATH [--deadline-seconds N]
+Optional environment: TURSO_PAGED_PAGE_ROWS (positive integer; default 500).
 Exit: 0 written; 1 failed (network, server or write error); 2 usage;
 3 the schema needs the `/dump` path.
 """
@@ -324,6 +325,25 @@ def main(argv=None, stdin=None):
     parser.add_argument("--out", required=True, help="where to write the dump")
     parser.add_argument("--deadline-seconds", type=int, default=3600)
     args = parser.parse_args(argv)
+    configured_page_rows = os.environ.get("TURSO_PAGED_PAGE_ROWS")
+    if configured_page_rows is not None:
+        if not configured_page_rows or any(
+            char < "0" or char > "9" for char in configured_page_rows
+        ):
+            print(
+                "paged_dump: TURSO_PAGED_PAGE_ROWS must be a positive integer",
+                file=sys.stderr,
+            )
+            return 2
+        page_rows = int(configured_page_rows)
+        if page_rows < 1:
+            print(
+                "paged_dump: TURSO_PAGED_PAGE_ROWS must be a positive integer",
+                file=sys.stderr,
+            )
+            return 2
+        global PAGE_ROWS
+        PAGE_ROWS = page_rows
     token = (stdin or sys.stdin).readline().strip()
     if not token:
         print("paged_dump: no database token on stdin", file=sys.stderr)
