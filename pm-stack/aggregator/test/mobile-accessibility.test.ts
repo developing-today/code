@@ -111,12 +111,14 @@ describe("MOB-04 shared accessible interaction components", () => {
       submitLabel: "Apply",
     });
     const iconButton = renderUi("uiButton", { label: "Open filters", icon: "☰", iconOnly: true });
+    const forbidden = renderUi("uiButton", { label: "Delete key", disabledReason: "Your role cannot delete project keys." });
     const status = renderUi("uiStatusRegion");
     const alert = (UI.uiAlertRegion as (message?: string) => string)("Update failed");
     const result = renderUi("uiResult", {
       stages: [
         { label: "Comment", status: "delivered" },
         { label: "Project update", status: "pending" },
+        { label: "Cleanup", status: "partial" },
       ],
     });
     const skip = renderUi("uiSkipLink");
@@ -130,6 +132,9 @@ describe("MOB-04 shared accessible interaction components", () => {
     expect(filter).toContain('<option value="ready" selected>Ready</option>');
     expect(iconButton).toContain('aria-label="Open filters"');
     expect(iconButton).toContain('type="submit"');
+    expect(forbidden).toContain('aria-describedby="ui-disabled-reason-delete-key"');
+    expect(forbidden).toContain("disabled");
+    expect(forbidden).toContain("Your role cannot delete project keys.");
     expect(status).toContain('role="status"');
     expect(status).toContain('aria-live="polite"');
     expect(alert).toContain('role="alert"');
@@ -137,6 +142,8 @@ describe("MOB-04 shared accessible interaction components", () => {
     expect(alert).toContain("Update failed");
     expect(result).toContain("Delivered");
     expect(result).toContain("Pending");
+    expect(result).toContain("Partial");
+    expect(result).not.toContain("Done");
     expect(result).toContain('<ol');
     expect(skip).toContain('href="#main"');
     expect(skip).toContain("Skip to main content");
