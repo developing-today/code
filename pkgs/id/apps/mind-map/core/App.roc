@@ -510,7 +510,8 @@ expect {
     })
     root = { id: "R", name: "Root", parent: "", x: 0, y: 0 }
     root_first = { ..initial, nodes: List.concat([root], descendants) }
-    leaf_first = { ..initial, nodes: List.reverse(root_first.nodes) }
+    reversed = List.fold(root_first.nodes, [], |acc, node| List.concat([node], acc))
+    leaf_first = { ..initial, nodes: reversed }
     restore(snapshot(root_first)).nodes == root_first.nodes
     and restore(snapshot(leaf_first)).nodes == leaf_first.nodes
 }
