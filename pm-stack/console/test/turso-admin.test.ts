@@ -26,7 +26,8 @@ const WORKFLOW = readFileSync(join(ROOT, ".github", "workflows", TURSO_ADMIN_WOR
 function workflowRunScript(stepName: string): string {
   const lines = WORKFLOW.split("\n");
   const start = lines.findIndex((line) => line.trim() === `- name: ${stepName}`);
-  const end = lines.findIndex((line, index) => index > start && /^      - name: /.test(line));
+  const nextStep = lines.findIndex((line, index) => index > start && /^      - name: /.test(line));
+  const end = nextStep < 0 ? lines.length : nextStep;
   const run = lines.findIndex((line, index) => index > start && index < end && line.trim() === "run: |");
   if (start < 0 || end < 0 || run < 0) throw new Error(`workflow step ${stepName} has no run block`);
   return lines
