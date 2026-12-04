@@ -253,7 +253,9 @@ class PagedDumpTests(unittest.TestCase):
                 stdin=io.StringIO(TOKEN + "\n"),
             )
         self.assertEqual(rc, 2)
-        self.assertIn("TURSO_PAGED_PAGE_ROWS must be a positive integer", err.getvalue())
+        self.assertIn(
+            "TURSO_PAGED_PAGE_ROWS must be a positive integer", err.getvalue()
+        )
         self.assertEqual(self.server.requests, 0)
         self.assertFalse(self.out.exists())
 
@@ -317,9 +319,7 @@ class PagedDumpTests(unittest.TestCase):
         conn = sqlite3.connect(rebuilt)
         try:
             self.assertEqual(
-                conn.execute(
-                    "SELECT id, text FROM chunks ORDER BY id"
-                ).fetchall(),
+                conn.execute("SELECT id, text FROM chunks ORDER BY id").fetchall(),
                 [(1, "alpha one"), (2, "beta two"), (3, "alpha three")],
             )
             self.assertEqual(

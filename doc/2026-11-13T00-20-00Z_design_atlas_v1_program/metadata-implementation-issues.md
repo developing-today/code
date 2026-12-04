@@ -16,14 +16,14 @@ corpus reader dispatch is #19503. Do not file C07 as written.
 
 ## Mapped to existing issues
 
-| Existing | Already covers | Amendment this program leaves |
-| --- | --- | --- |
-| #9095 | Design record, doctrine, parking lot | Link the five filed Atlas slices from §7.1; no schema change |
-| #9073 | PM `fleet gh` create/stamp path (closed) | None; PM reader/stamp already landed |
-| #9074 | PM metadata store + query adapter (closed) | None |
-| #14177 / #18487 | VFS `atlas.vfs-location/v1` registry + reader (closed) | None; the VFS reader proves the projection pattern |
-| #12405 | `classify::review_schema_change`: changed-section selection, skipped unchanged sections and breaking-event handling | Reuse, not duplicate. Corpus version dispatch is #19503; graph closure needs a separately demonstrated gap and input contract before any new ticket. |
-| #13527 | Conformance fixture set (closed) | C-META-03 extends its test, does not replace it |
+| Existing        | Already covers                                                                                                      | Amendment this program leaves                                                                                                                        |
+| --------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #9095           | Design record, doctrine, parking lot                                                                                | Link the five filed Atlas slices from §7.1; no schema change                                                                                         |
+| #9073           | PM `fleet gh` create/stamp path (closed)                                                                            | None; PM reader/stamp already landed                                                                                                                 |
+| #9074           | PM metadata store + query adapter (closed)                                                                          | None                                                                                                                                                 |
+| #14177 / #18487 | VFS `atlas.vfs-location/v1` registry + reader (closed)                                                              | None; the VFS reader proves the projection pattern                                                                                                   |
+| #12405          | `classify::review_schema_change`: changed-section selection, skipped unchanged sections and breaking-event handling | Reuse, not duplicate. Corpus version dispatch is #19503; graph closure needs a separately demonstrated gap and input contract before any new ticket. |
+| #13527          | Conformance fixture set (closed)                                                                                    | C-META-03 extends its test, does not replace it                                                                                                      |
 
 ## ISSUE C-META-01: design(atlas): freeze the Atlas corpus metadata v1 field registry
 
@@ -218,7 +218,7 @@ consumer.
 - [ ] Changing either fixture copy alone fails the drift guard.
 - [ ] Both digest vectors reproduce byte-exactly.
 - [ ] `cargo test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core
-      --test metadata_conformance` runs the integration target and passes in
+    --test metadata_conformance` runs the integration target and passes in
       the package Nix sandbox. Assert seven cases ran; a zero-test filtered
       invocation is not evidence.
 

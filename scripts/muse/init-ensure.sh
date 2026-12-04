@@ -69,9 +69,9 @@ run_laptop_channel_heal() {
     [ -r "$environ" ] || return 2
     while IFS= read -r -d '' entry; do
       case "$entry" in
-        HTTPS_PROXY=* | https_proxy=* | HTTP_PROXY=* | http_proxy=* | ALL_PROXY=* | all_proxy=* | NO_PROXY=* | no_proxy=*)
-          broker_proxy_env+=("$entry")
-          ;;
+      HTTPS_PROXY=* | https_proxy=* | HTTP_PROXY=* | http_proxy=* | ALL_PROXY=* | all_proxy=* | NO_PROXY=* | no_proxy=*)
+        broker_proxy_env+=("$entry")
+        ;;
       esac
     done <"$environ" || return 2
     env \

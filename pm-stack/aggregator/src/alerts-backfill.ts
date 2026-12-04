@@ -235,7 +235,8 @@ function rejectDuplicateKeys<T>(rows: readonly T[], key: (row: T) => string, wha
  * the agg tables' foreign keys at insert time, so it is refused
  * here, before any write. */
 export function parseAlertsBackfillFile(value: unknown): AlertsExport {
-  if (!isRecord(value)) throw new Error("alerts export must be an object with incidents, incident_events and notification_sends");
+  if (!isRecord(value))
+    throw new Error("alerts export must be an object with incidents, incident_events and notification_sends");
   const parsed: AlertsExport = {
     incidents: parseTable(value.incidents, "incidents", parseIncident),
     incident_events: parseTable(value.incident_events, "incident_events", parseIncidentEvent),

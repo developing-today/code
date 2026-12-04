@@ -442,9 +442,7 @@ export interface ProjectedPmMetadata {
   coercions: PmCoercionApplication[];
 }
 
-export type ProjectPmMetadataResult =
-  | { ok: true; value: ProjectedPmMetadata }
-  | { ok: false; error: string };
+export type ProjectPmMetadataResult = { ok: true; value: ProjectedPmMetadata } | { ok: false; error: string };
 
 interface PmCoercion {
   convert: (value: unknown) => { ok: true; value: unknown } | { ok: false };

@@ -169,7 +169,10 @@ if [[ -n ${EXPORT_ONLY} || -n ${EXPORT_SQL_OUT} || -n ${EXPORT_SQLITE_OUT} ]]; t
   fi
   case "${EXPORT_ONLY}" in
   atlas | fleet-platform | fleet-queue) ;;
-  *) echo "turso export: unsupported class-A database name" >&2; exit 2 ;;
+  *)
+    echo "turso export: unsupported class-A database name" >&2
+    exit 2
+    ;;
   esac
   if [[ ${EXPORT_SQL_OUT} == "${EXPORT_SQLITE_OUT}" ]]; then
     echo "turso export: SQL dump and SQLite output paths must differ" >&2

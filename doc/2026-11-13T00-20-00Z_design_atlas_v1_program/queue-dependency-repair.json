@@ -40,51 +40,29 @@
     {
       "task": 27336,
       "issue": 19502,
-      "desired_deps": [
-        "issue:developing-today/code#19497"
-      ],
-      "actual_deps": [
-        "issue:developing-today/code#19497"
-      ],
+      "desired_deps": ["issue:developing-today/code#19497"],
+      "actual_deps": ["issue:developing-today/code#19497"],
       "match": true
     },
     {
       "task": 27338,
       "issue": 19503,
-      "desired_deps": [
-        "issue:developing-today/code#19497",
-        "issue:developing-today/code#19502"
-      ],
-      "actual_deps": [
-        "issue:developing-today/code#19497",
-        "issue:developing-today/code#19502"
-      ],
+      "desired_deps": ["issue:developing-today/code#19497", "issue:developing-today/code#19502"],
+      "actual_deps": ["issue:developing-today/code#19497", "issue:developing-today/code#19502"],
       "match": true
     },
     {
       "task": 27339,
       "issue": 19505,
-      "desired_deps": [
-        "issue:developing-today/code#19503",
-        "issue:developing-today/code#19502"
-      ],
-      "actual_deps": [
-        "issue:developing-today/code#19503",
-        "issue:developing-today/code#19502"
-      ],
+      "desired_deps": ["issue:developing-today/code#19503", "issue:developing-today/code#19502"],
+      "actual_deps": ["issue:developing-today/code#19503", "issue:developing-today/code#19502"],
       "match": true
     },
     {
       "task": 27340,
       "issue": 19506,
-      "desired_deps": [
-        "issue:developing-today/code#19497",
-        "issue:developing-today/code#19503"
-      ],
-      "actual_deps": [
-        "issue:developing-today/code#19497",
-        "issue:developing-today/code#19503"
-      ],
+      "desired_deps": ["issue:developing-today/code#19497", "issue:developing-today/code#19503"],
+      "actual_deps": ["issue:developing-today/code#19497", "issue:developing-today/code#19503"],
       "match": true
     }
   ],
@@ -95,9 +73,7 @@
       "status": "blocked",
       "worker_id": null,
       "lane_id": "agent-next-20-local",
-      "blocked_deps": [
-        "issue:developing-today/code#19497"
-      ],
+      "blocked_deps": ["issue:developing-today/code#19497"],
       "dep_next_recheck_at": "2026-12-04T06:33:00Z",
       "dep_blocked_until": "2026-12-07T06:17:41Z",
       "dep_recheck_seconds": null,
@@ -111,10 +87,7 @@
       "status": "blocked",
       "worker_id": null,
       "lane_id": "agent-next-20-local",
-      "blocked_deps": [
-        "issue:developing-today/code#19497",
-        "issue:developing-today/code#19502"
-      ],
+      "blocked_deps": ["issue:developing-today/code#19497", "issue:developing-today/code#19502"],
       "dep_next_recheck_at": "2026-12-04T06:34:00Z",
       "dep_blocked_until": "2026-12-07T06:18:42Z",
       "dep_recheck_seconds": null,
@@ -127,10 +100,7 @@
       "status": "blocked",
       "worker_id": null,
       "lane_id": "agent-next-20-local",
-      "blocked_deps": [
-        "issue:developing-today/code#19503",
-        "issue:developing-today/code#19502"
-      ],
+      "blocked_deps": ["issue:developing-today/code#19503", "issue:developing-today/code#19502"],
       "dep_next_recheck_at": "2026-12-04T06:34:00Z",
       "dep_blocked_until": "2026-12-07T06:18:46Z",
       "dep_recheck_seconds": null,
@@ -143,10 +113,7 @@
       "status": "blocked",
       "worker_id": null,
       "lane_id": "agent-next-20-local",
-      "blocked_deps": [
-        "issue:developing-today/code#19497",
-        "issue:developing-today/code#19503"
-      ],
+      "blocked_deps": ["issue:developing-today/code#19497", "issue:developing-today/code#19503"],
       "dep_next_recheck_at": "2026-12-04T06:34:00Z",
       "dep_blocked_until": "2026-12-07T06:18:54Z",
       "dep_recheck_seconds": null,
@@ -179,9 +146,7 @@
     "no_requeue_cancel_or_new_ticket": true,
     "git_commits": 0,
     "github_changes": 0,
-    "files_written": [
-      "doc/2026-11-13T00-20-00Z_design_atlas_v1_program/queue-dependency-repair.json"
-    ],
+    "files_written": ["doc/2026-11-13T00-20-00Z_design_atlas_v1_program/queue-dependency-repair.json"],
     "fleet_session_id_file_preserved": true
   },
   "steering_received": {

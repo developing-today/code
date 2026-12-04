@@ -352,6 +352,27 @@ defaulted send-time column (`at`, the #14419 legacy shape), and
 `created_at` is the explicit value when present, else the resolved
 `sent_at` — a send with no timestamp at all is refused, never
 stamped with an invented one.
+
+For the saved dashboard views, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-views-to-turso.ts --views /path/to/views.json
+bun run scripts/backfill-views-to-turso.ts --views /path/to/views.json --apply
+```
+
+The file is the views store's own envelope — the literal `version: 1`
+and a `views` array of SavedView records. The default is read-only.
+Apply preserves remote-only rows, inserts only missing id-keyed
+rows, and verifies the entire source against a fresh database read.
+A differing row under an existing id is a conflict and stops the
+import before any write — views mutate in place in the live store
+(rename, set-default, delete), so the backfill never overwrites a
+row a live mutation may have advanced. The import refuses a file
+the table itself would refuse: duplicate ids, a duplicate
+per-owner name in trimmed case-insensitive form, or a second
+default view for one owner. If the aggregator is still writing the
+file, stop it for the apply so the import reads a stable snapshot.
 The migration test proves the paired PostgreSQL DDL and rollback on a
 disposable PostgreSQL 16 instance; it does not connect to any remote
 database.
