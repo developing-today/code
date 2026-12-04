@@ -2,7 +2,9 @@ import cal.Agenda
 import cal.AgendaText
 import cal.Anniversary
 import cal.EditText
+import cal.Icalendar
 import cal.Journal
+import cal.Merge
 import cal.Recurrence
 
 Consumer := {}.{}
@@ -103,4 +105,62 @@ expect match countdown {
     Ok(answer) =>
         answer.occurrence.year == 2100 and answer.occurrence.month == 3 and
         answer.occurrence.day == 1 and answer.days == 2
+}
+
+external_event : Icalendar.Event
+external_event = {
+    uid: "renewal-2027", title: "Renewal",
+    start: { year: 2027, month: 1, day: 2 },
+    end: Icalendar.End.Exclusive({ year: 2027, month: 1, day: 4 }),
+}
+
+calendar_file : Try(Str, Icalendar.Failure)
+calendar_file = Icalendar.export({ date: { year: 2027, month: 1, day: 1 }, hour: 0, minute: 0, second: 0 }, [external_event])
+
+expect match calendar_file {
+    Err(_) => Bool.False
+    Ok(result) =>
+        Str.starts_with(result, "BEGIN:VCALENDAR\r\n") and
+        Str.contains(result, "DTSTAMP:20270101T000000Z\r\nDTSTART;VALUE=DATE:20270102\r\nDTEND;VALUE=DATE:20270104\r\n") and
+        Str.ends_with(result, "END:VCALENDAR\r\n")
+}
+
+read_calendar : Str -> Try(Icalendar.Imported, Icalendar.ImportFailure)
+read_calendar = |text| Icalendar.parse(text)
+
+expect match calendar_file {
+    Err(_) => Bool.False
+    Ok(text) => match read_calendar(text) {
+        Err(_) => Bool.False
+        Ok(parsed) => match List.first(parsed.events) {
+            Err(_) => Bool.False
+            Ok(event) => match event.end {
+                Icalendar.End.NoEnd => Bool.False
+                Icalendar.End.Exclusive(ending) =>
+                    List.len(parsed.events) == 1 and event.uid == "renewal-2027" and event.title == "Renewal" and
+                    event.start.day == 2 and ending.day == 4 and parsed.stamp.date.year == 2027
+            }
+        }
+    }
+}
+
+origin_event : Journal.Event
+origin_event = {
+    id: "external", title: "Original",
+    schedule: Journal.Schedule.OneOff({ year: 2027, month: 1, day: 2 }),
+}
+
+merge_from_caller : Try(Merge.Snapshot, Merge.Conflict)
+merge_from_caller = Merge.reconcile(
+    Merge.Snapshot.Present(origin_event),
+    Merge.Snapshot.Present({ ..origin_event, title: "Updated" }),
+    Merge.Snapshot.Present({ ..origin_event, schedule: Journal.Schedule.OneOff({ year: 2027, month: 1, day: 3 }) }),
+)
+
+expect match merge_from_caller {
+    Ok(Merge.Snapshot.Present(event)) => match event.schedule {
+        Journal.Schedule.OneOff(date) => event.id == "external" and event.title == "Updated" and date.day == 3
+        _ => Bool.False
+    }
+    _ => Bool.False
 }

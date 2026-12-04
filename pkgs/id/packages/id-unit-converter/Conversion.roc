@@ -3,6 +3,8 @@
 ## reduced rational in whole destination units with positive denominator.
 Conversion := {}.{
     Unit := [Millimeter, Centimeter, Meter, Kilometer, Inch, Foot, Mile, Milligram, Gram, Kilogram, Ounce, Pound].{}
+    TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
+    TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
     Rational := { numerator : I64, denominator : I64 }.{}
     Failure := [OutOfRange, DifferentDimensions].{}
 
@@ -29,6 +31,34 @@ Conversion := {}.{
                 reduced = raw_numerator / divisor
                 numerator = if thousandths < 0 { 0 - reduced } else { reduced }
                 Ok({ numerator, denominator: raw_denominator / divisor })
+            }
+        }
+    }
+
+    ## Convert signed thousandths of a source degree; output is the exact
+    ## number of whole destination degrees as a reduced signed fraction.
+    ## Both source signs are bounded to 1,000,000,000 thousandths; actual
+    ## physical validity is then checked at absolute zero.
+    convert_temperature : I64, TemperatureUnit, TemperatureUnit -> Try(Rational, TemperatureFailure)
+    convert_temperature = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000000) or thousandths > 1000000000 {
+            Err(TemperatureFailure.TemperatureOutOfRange)
+        } else {
+            # Scale Kelvin millidegrees by 9 to hold exact F→K without division.
+            kelvin_ninths = match source {
+                TemperatureUnit.Kelvin => thousandths * 9
+                TemperatureUnit.Celsius => (thousandths + 273150) * 9
+                TemperatureUnit.Fahrenheit => (thousandths - 32000) * 5 + 2458350
+            }
+            if kelvin_ninths < 0 { Err(TemperatureFailure.BelowAbsoluteZero) }
+            else {
+                celsius_ninths = kelvin_ninths - 2458350
+                output = match destination {
+                    TemperatureUnit.Kelvin => temperature_ratio(kelvin_ninths, 9000)
+                    TemperatureUnit.Celsius => temperature_ratio(celsius_ninths, 9000)
+                    TemperatureUnit.Fahrenheit => temperature_ratio(celsius_ninths + 160000, 5000)
+                }
+                Ok(output)
             }
         }
     }
@@ -89,5 +119,53 @@ expect match Conversion.convert(1000001, Conversion.Unit.Mile, Conversion.Unit.M
 
 expect match Conversion.convert(0 - 1000001, Conversion.Unit.Pound, Conversion.Unit.Gram) {
     Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
+
+
+# The public guard limits the largest intermediate to less than 10^10,
+# so absolute value and reduction cannot overflow the I64 accumulator.
+temperature_ratio : I64, I64 -> Conversion.Rational
+temperature_ratio = |numerator, denominator| {
+    magnitude = if numerator < 0 { 0 - numerator } else { numerator }
+    divisor = gcd(magnitude, denominator)
+    { numerator: numerator / divisor, denominator: denominator / divisor }
+}
+
+temperature_is : Try(Conversion.Rational, Conversion.TemperatureFailure), I64, I64 -> Bool
+temperature_is = |result, expected_numerator, expected_denominator| match result {
+    Ok(value) => value.numerator == expected_numerator and value.denominator == expected_denominator
+    Err(_) => Bool.False
+}
+
+below_zero : Try(Conversion.Rational, Conversion.TemperatureFailure) -> Bool
+below_zero = |result| match result {
+    Err(Conversion.TemperatureFailure.BelowAbsoluteZero) => Bool.True
+    _ => Bool.False
+}
+
+expect temperature_is(Conversion.convert_temperature(0, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Fahrenheit), 32, 1)
+expect temperature_is(Conversion.convert_temperature(100000, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Fahrenheit), 212, 1)
+expect temperature_is(Conversion.convert_temperature(212000, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Celsius), 100, 1)
+expect temperature_is(Conversion.convert_temperature(0 - 40000, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Celsius), 0 - 40, 1)
+expect temperature_is(Conversion.convert_temperature(0 - 40000, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Fahrenheit), 0 - 40, 1)
+expect temperature_is(Conversion.convert_temperature(0, Conversion.TemperatureUnit.Kelvin, Conversion.TemperatureUnit.Fahrenheit), 0 - 45967, 100)
+expect temperature_is(Conversion.convert_temperature(0 - 459670, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Kelvin), 0, 1)
+expect temperature_is(Conversion.convert_temperature(0 - 273150, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Kelvin), 0, 1)
+expect below_zero(Conversion.convert_temperature(0 - 273151, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Fahrenheit))
+expect below_zero(Conversion.convert_temperature(0 - 459671, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Celsius))
+expect below_zero(Conversion.convert_temperature(0 - 1, Conversion.TemperatureUnit.Kelvin, Conversion.TemperatureUnit.Fahrenheit))
+expect temperature_is(Conversion.convert_temperature(32001, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Celsius), 1, 1800)
+expect temperature_is(Conversion.convert_temperature(31999, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Celsius), 0 - 1, 1800)
+expect temperature_is(Conversion.convert_temperature(273151, Conversion.TemperatureUnit.Kelvin, Conversion.TemperatureUnit.Kelvin), 273151, 1000)
+expect temperature_is(Conversion.convert_temperature(1000000000, Conversion.TemperatureUnit.Kelvin, Conversion.TemperatureUnit.Kelvin), 1000000, 1)
+
+expect match Conversion.convert_temperature(1000000001, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Kelvin) {
+    Err(Conversion.TemperatureFailure.TemperatureOutOfRange) => Bool.True
+    _ => Bool.False
+}
+
+expect match Conversion.convert_temperature(0 - 1000000001, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Kelvin) {
+    Err(Conversion.TemperatureFailure.TemperatureOutOfRange) => Bool.True
     _ => Bool.False
 }
