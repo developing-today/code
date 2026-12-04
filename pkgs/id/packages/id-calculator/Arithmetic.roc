@@ -4,11 +4,10 @@
 ## product is 10^18, which fits I64. Division truncates toward zero.
 ## The core has no platform imports, state, effects, or memoization.
 
-Operation := [Add, Subtract, Multiply, Divide].{}
-
-ArithmeticError := [DivisionByZero, OutOfRange].{}
-
 Arithmetic := {}.{
+    Operation := [Add, Subtract, Multiply, Divide].{}
+
+    ArithmeticError := [DivisionByZero, OutOfRange].{}
     eval : Operation, I64, I64 -> Try(I64, ArithmeticError)
     eval = |op, left, right| {
         if !within_range(left) or !within_range(right) {
