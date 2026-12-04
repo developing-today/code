@@ -1,8 +1,9 @@
 //! `LogSync` between two stores, over iroh (P3.2).
 //!
-//! A session is one stream pair on [`SYNC_ALPN`]. The initiator sends a [`Request`] with the topic
-//! and the method it chose ([`choose`]), and the responder answers with an [`Answer`]. If both agree
-//! on `LogSync`, each side runs `p2panda-sync`'s `LogSync` on its [`SharedEventStore`] over the stream;
+//! A session is one stream pair on the raw-header [`SYNC_ALPN`] compatibility ALPN or the
+//! signed-carrier [`SYNC_ALPN_V2`] ALPN. The initiator sends a [`Request`] with the topic and the
+//! method it chose ([`choose`]), and the responder answers with an [`Answer`]. If both agree on
+//! `LogSync`, each side runs `p2panda-sync`'s `LogSync` on its [`SharedEventStore`] over the stream;
 //! if both agree on range sync, each side runs a range session (`event_store::sync`) on the same
 //! stream pair, over the same store (#179).
 //!
@@ -64,12 +65,17 @@ use id_store::store_traits::{ChainLog, EventStoreBackend, SharedEventStore};
 
 use crate::admission::{SYNC_DOMAIN, SyncAdmission, SyncAdmissionOutcome};
 
-/// The ALPN for sync sessions. Range sync joins as a method of the same session, and the
-/// first frame of every session is the [`Request`]: one session shape on this ALPN.
+/// The ALPN for raw-header compatibility sessions. Range sync joins as a method of the same
+/// session, and the first frame is the [`Request`]. New admitted sessions use [`SYNC_ALPN_V2`].
 /// `serve`'s own range sessions (P3.1) run on their own ALPN, `/id-range-sync/1`
 /// ([`id_events::event_store::sync::ALPN`]) — a deliberate, documented split (#179), so no
 /// second, unlabelled session shape shares this one either.
 pub const SYNC_ALPN: &[u8] = b"/id-sync/1";
+
+/// Versioned ALPN for signed-carrier LogSync sessions. Peers that only implement
+/// [`SYNC_ALPN`] fail during protocol negotiation instead of agreeing to an incompatible
+/// raw-header session.
+pub const SYNC_ALPN_V2: &[u8] = b"/id-sync/2";
 
 /// How long one side may spend on a session. A peer that stops answering ends it at this deadline.
 pub const SESSION_DEADLINE: Duration = Duration::from_secs(60);
@@ -283,8 +289,8 @@ struct AdmissionSession {
     inbound_context: AdmissionContext,
 }
 
-/// Serves sync sessions on [`SYNC_ALPN`]. Use [`Self::new`] for signed carrier admission, or
-/// [`Self::new_legacy`] only for peers that still require raw-header compatibility.
+/// Serves sync sessions on [`SYNC_ALPN_V2`] when built with [`Self::new`], or [`SYNC_ALPN`] with
+/// [`Self::new_legacy`] for peers that still require raw-header compatibility.
 #[derive(Clone, Debug)]
 pub struct SyncProtocol<S> {
     store: SharedEventStore<S>,
@@ -435,7 +441,15 @@ where
 {
     let method = choose(stats);
     let session = async {
-        let conn = connect(endpoint, peer, SYNC_ALPN)
+        let alpn = if admission.is_some() {
+            SYNC_ALPN_V2
+        } else {
+            SYNC_ALPN
+        };
+        if admission.is_some() && method != SyncMethod::Log {
+            return Err(SyncError::Refused(method));
+        }
+        let conn = connect(endpoint, peer, alpn)
             .await
             .map_err(|error| SyncError::Connect(format!("{error:#}")))?;
         let admission_session = match (method, admission) {
@@ -565,6 +579,11 @@ where
             return Err(SyncError::PullRefused);
         }
         if !support.supports(request.method) {
+            send_message(&mut send, &Answer::Refuse).await?;
+            finish_stream(&mut send, &mut recv).await;
+            return Err(SyncError::Refused(request.method));
+        }
+        if admission.is_some() && request.method != SyncMethod::Log {
             send_message(&mut send, &Answer::Refuse).await?;
             finish_stream(&mut send, &mut recv).await;
             return Err(SyncError::Refused(request.method));
@@ -1558,7 +1577,7 @@ mod tests {
             deadline: DEADLINE,
         };
         let router = Router::builder(ep.clone())
-            .accept(SYNC_ALPN, handler)
+            .accept(SYNC_ALPN_V2, handler)
             .spawn();
         (ep, router, rx)
     }
@@ -2503,7 +2522,7 @@ mod tests {
         let server_admission = admitted_config("relay-25", 25, client.id(), "relay-24", 24, topic);
         let server_router = Router::builder(server.clone())
             .accept(
-                SYNC_ALPN,
+                SYNC_ALPN_V2,
                 SyncProtocol::new(
                     target_store.clone(),
                     LogSyncOnly,
@@ -2562,7 +2581,7 @@ mod tests {
         let client = endpoint_as(iroh_base::SecretKey::from_bytes(&[24; 32])).await;
         let admission = admitted_config("relay-25", 25, client.id(), "relay-24", 24, topic);
         let (server, _router, mut results) = responder_admitted(&store, admission).await;
-        let conn = connect(&client, loopback(&server), SYNC_ALPN)
+        let conn = connect(&client, loopback(&server), SYNC_ALPN_V2)
             .await
             .unwrap();
         let (mut send, mut recv) = conn.open_bi().await.unwrap();
@@ -2653,7 +2672,7 @@ mod tests {
             group(99).to_string(),
         );
         let (server, _router, mut results) = responder_admitted(&store, admission).await;
-        let conn = connect(&client, loopback(&server), SYNC_ALPN)
+        let conn = connect(&client, loopback(&server), SYNC_ALPN_V2)
             .await
             .unwrap();
         let (mut send, mut recv) = conn.open_bi().await.unwrap();
@@ -2736,7 +2755,7 @@ mod tests {
         let (server, _router, mut results) = responder_admitted(&store, admission).await;
 
         for _ in 0..2 {
-            let conn = connect(&client, loopback(&server), SYNC_ALPN)
+            let conn = connect(&client, loopback(&server), SYNC_ALPN_V2)
                 .await
                 .unwrap();
             let (mut send, mut recv) = conn.open_bi().await.unwrap();
@@ -2768,6 +2787,44 @@ mod tests {
             before,
             "a committed refusal stays absent and the replay is not reported as stored"
         );
+    }
+
+    #[tokio::test]
+    async fn test_signed_session_rejects_a_legacy_alpn_before_ingest() {
+        let topic = group(28);
+        let author = key(28);
+        let event = chain_of(&author, 1, topic).remove(0);
+        let (_source_dir, source_store) = open();
+        let (_target_dir, target_store) = open();
+        ingest_all(&source_store, std::slice::from_ref(&event));
+        let before = applied(&target_store, &[&author], 0);
+
+        let (legacy_server, _router, _results) = responder(&target_store).await;
+        let client = endpoint_as(iroh_base::SecretKey::from_bytes(&[24; 32])).await;
+        let admission = admitted_config(
+            "relay-24",
+            24,
+            legacy_server.id(),
+            "legacy-server",
+            25,
+            topic,
+        );
+        let result = sync_with(
+            &client,
+            loopback(&legacy_server),
+            &source_store,
+            topic,
+            &bootstrap(),
+            DEADLINE,
+            admission,
+        )
+        .await;
+
+        assert!(
+            matches!(result, Err(SyncError::Connect(_))),
+            "a v1-only peer is rejected at ALPN negotiation"
+        );
+        assert_eq!(applied(&target_store, &[&author], 0), before);
     }
 
     proptest! {
