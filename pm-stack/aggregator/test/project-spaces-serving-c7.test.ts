@@ -12,6 +12,7 @@ import {
 } from "../src/report-periods.ts";
 import { SPACES, type ProjectSpace } from "../src/project-spaces-timeline.ts";
 import type { TimelineIndex, TimelineIndexEntry } from "../src/project-spaces-timeline.ts";
+import type { ProjectPoolItem } from "../src/model.ts";
 
 // C7 leaf 4 serving integration (#12351): the pure spaces/timeline
 // module (slice 1, PR #15887) read back through the aggregator's real
@@ -115,6 +116,57 @@ afterAll(() => {
 });
 
 describe("project spaces serving (#12351)", () => {
+  test("PM stack in-progress space comes from its live Project #4 area feed", async () => {
+    const { source } = await import("../src/server-wiring.ts");
+    const { handleSpacesTimelineRead } = await import("../src/server-write-routes.ts");
+    const originalProjects = source.projects;
+    const projectItem = (
+      number: number,
+      area: string | null,
+      status: string | null,
+      title: string,
+    ): ProjectPoolItem => ({
+      id: `project-item-${number}`,
+      url: `https://github.com/orgs/developing-today/projects/4?pane=issue&itemId=${number}`,
+      projectUrl: "https://github.com/orgs/developing-today/projects/4",
+      ref: `developing-today/code#${number}`,
+      repo: "developing-today/code",
+      number,
+      issueUrl: `https://github.com/developing-today/code/issues/${number}`,
+      title,
+      state: "open",
+      contentKind: "issue",
+      status,
+      area,
+      horizon: null,
+      kind: "Task",
+    });
+
+    source.projects = async () => [
+      projectItem(9501, "pm-dashboard", "In Progress", "Report source feed"),
+      projectItem(9502, "pm-dashboard", "Done", "Completed report source feed"),
+      projectItem(9503, "fleet-ops", "In Progress", "Unrelated fleet work"),
+    ];
+    try {
+      const response = await handleSpacesTimelineRead(
+        new Request("https://pm.example.test/api/spaces.json"),
+        "/api/spaces.json",
+      );
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { spaces: ProjectSpace[] };
+      const pmStack = body.spaces.find((space) => space.key === "PM stack")!;
+      const inProgress = pmStack.sections.find((section) => section.name === "in-progress")!;
+
+      expect(inProgress.available).toBe(true);
+      expect(inProgress.text).toContain("GitHub Project #4");
+      expect(inProgress.text).toContain("developing-today/code#9501");
+      expect(inProgress.text).not.toContain("developing-today/code#9502");
+      expect(inProgress.text).not.toContain("developing-today/code#9503");
+    } finally {
+      source.projects = originalProjects;
+    }
+  });
+
   test("the four stable landings are served; missing sections stay visibly unavailable", async () => {
     const res = await get("/api/spaces.json");
     expect(res.status).toBe(200);
