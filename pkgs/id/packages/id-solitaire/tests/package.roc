@@ -1,1 +1,1 @@
-package [Consumer] { sol: "../package.roc" }
+package [Consumer, Replay] { sol: "../package.roc" }
