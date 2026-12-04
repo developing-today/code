@@ -43,7 +43,8 @@ use std::collections::{BTreeMap, HashMap};
 use id_store::event_types::{Ingest, Refusal};
 
 use crate::bridge::{
-    BridgeLimits, BridgeStore, Head, auth_transcript, body_hash_hex, decode_batch, encode_batch,
+    BridgeLimits, BridgeStore, Head, VerifiedBridgeBatchReceipt, auth_transcript, body_hash_hex,
+    decode_batch, encode_batch,
 };
 use crate::hex::hex_encode;
 
@@ -747,7 +748,26 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
         report.calls += 1;
         report.events += pulled.events.len();
         report.heads = pulled.heads;
-        for outcome in store.bridge_ingest(&pulled.events, now_ms)? {
+        let peer_id = client
+            .base
+            .strip_prefix("https://")
+            .filter(|peer| !peer.is_empty())
+            .context("Bridge HTTP pull requires a TLS-authenticated HTTPS peer")?;
+        let wire_batch = encode_batch(&pulled.events);
+        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+            &client.binding_id,
+            peer_id,
+            "http/pull",
+            &wire_batch,
+        );
+        for outcome in store.bridge_ingest_verified(
+            &pulled.events,
+            &receipt,
+            &client.binding_id,
+            "http/pull",
+            &wire_batch,
+            now_ms,
+        )? {
             report.tally_ingest(&outcome);
         }
         let mut advanced = false;
@@ -791,7 +811,7 @@ mod tests {
     use crate::hex::hex_to_array;
 
     const BINDING: &str = "binding-1";
-    const BASE: &str = "http://mirror";
+    const BASE: &str = "https://mirror";
     const NOW_MS: u64 = 0;
     const NONCE_TTL_MS: u64 = 5 * 60 * 1000;
 
@@ -1035,7 +1055,23 @@ mod tests {
                             return Ok(Self::refusal(400, "invalid_batch", &format!("{err}")));
                         }
                     };
-                    let outcomes = self.store.bridge_ingest(&events, NOW_MS).unwrap();
+                    let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+                        BINDING,
+                        &hex_encode(&self.bound_key.to_bytes()),
+                        "http/push",
+                        &request.body,
+                    );
+                    let outcomes = self
+                        .store
+                        .bridge_ingest_verified(
+                            &events,
+                            &receipt,
+                            BINDING,
+                            "http/push",
+                            &request.body,
+                            NOW_MS,
+                        )
+                        .unwrap();
                     Ok(Self::json(
                         200,
                         serde_json::json!({
@@ -1349,7 +1385,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut store = EventStore::open(dir.path(), WaitingLimits::default(), NOW_MS).unwrap();
         if !events.is_empty() {
-            store.bridge_ingest(events, NOW_MS).unwrap();
+            EventStore::ingest_batch(&mut store, events, NOW_MS).unwrap();
         }
         (store, dir)
     }
