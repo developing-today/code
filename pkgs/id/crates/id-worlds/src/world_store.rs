@@ -4861,7 +4861,11 @@ mod tests {
         let journal_path = dir.path().join("journal.jsonl");
         let views = Arc::new(AtomicUsize::new(0));
         let intent_ticks = Arc::new(Mutex::new(Vec::new()));
-        let mut core = WorldCore::new(WORLD_ID, WorldLimits::default()).unwrap();
+        let limits = WorldLimits {
+            min_tick_ms: 20,
+            ..WorldLimits::default()
+        };
+        let mut core = WorldCore::new(WORLD_ID, limits).unwrap();
         core.ledger
             .set_granted(std::collections::BTreeSet::from(["time.tick".to_owned()]));
         let (journal, _) = FileJournal::open(&journal_path, WORLD_ID).unwrap();
@@ -4880,7 +4884,7 @@ mod tests {
         live.shutdown().await.unwrap();
 
         let (journal, entries) = FileJournal::open(&journal_path, WORLD_ID).unwrap();
-        let mut restored = WorldCore::restore(WORLD_ID, WorldLimits::default(), entries).unwrap();
+        let mut restored = WorldCore::restore(WORLD_ID, limits, entries).unwrap();
         restored
             .core
             .ledger
