@@ -1081,7 +1081,7 @@ impl WorldActor {
                                         }
                                     }
                                 };
-                                persisted
+                                let committed = persisted
                                     .and_then(|()| self.core.commit_prepared(candidate))
                                     .and_then(|event| {
                                         if let Some(signed) = &signed {
@@ -1092,7 +1092,11 @@ impl WorldActor {
                                     .inspect(|event| {
                                         let records = records.unwrap_or_default();
                                         self.republished(records, event.sequence);
-                                    })
+                                    });
+                                if committed.is_err() {
+                                    self.program_healthy = false;
+                                }
+                                committed
                             }
                             Err(error) => {
                                 if is_fuel_rate_refusal(&error) {
@@ -1155,16 +1159,21 @@ impl WorldActor {
                                         "world entity input lost admission after program preparation",
                                     ))
                                 } else {
-                                    self.persist(JournalEntry::Committed {
-                                        event: candidate.clone(),
-                                    })
-                                    .and_then(|()| self.core.commit_prepared(candidate))
-                                    .inspect(|event| {
-                                        self.republished(
-                                            records.unwrap_or_default(),
-                                            event.sequence,
-                                        );
-                                    })
+                                    let committed = self
+                                        .persist(JournalEntry::Committed {
+                                            event: candidate.clone(),
+                                        })
+                                        .and_then(|()| self.core.commit_prepared(candidate))
+                                        .inspect(|event| {
+                                            self.republished(
+                                                records.unwrap_or_default(),
+                                                event.sequence,
+                                            );
+                                        });
+                                    if committed.is_err() {
+                                        self.program_healthy = false;
+                                    }
+                                    committed
                                 }
                             }
                             Err(error) => {

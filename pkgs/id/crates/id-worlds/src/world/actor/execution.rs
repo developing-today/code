@@ -412,6 +412,10 @@ impl WorldActor {
                     }
                 }
                 Err(error) => {
+                    // The staged prefix ran through the program but was not
+                    // committed, regardless of whether admission or journal
+                    // persistence refused it.
+                    self.program_healthy = false;
                     if self.storage_failed {
                         // persist_batch has marked storage failed; no staged
                         // input may be acknowledged. The first reply carries
