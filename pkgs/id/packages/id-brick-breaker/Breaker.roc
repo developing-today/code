@@ -153,7 +153,7 @@ expect match Breaker.tick({ ..fixture, bricks: [target, { x: 7, y: 1 }], ball: {
         _ => Bool.False
     }
 }
-expect match Breaker.tick({ ..fixture, center: 6, ball: { x: 7, y: 5, vx: 0 - 1, vy: 1 } }, Breaker.Move.Right) {
+expect match Breaker.tick({ ..fixture, center: 6, ball: { x: 5, y: 5, vx: 1, vy: 1 } }, Breaker.Move.Right) {
     Err(_) => Bool.False
     Ok(entry) => match entry.event {
         Breaker.Event.PaddleHit => entry.state.lives == 2 and entry.state.ball.x == 6 and entry.state.ball.y == 6 and
