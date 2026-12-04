@@ -327,6 +327,31 @@ without provenance imports with the load filter's effective value
 (`asserted-legacy`, the provenance migration's default). If the
 registry merge is still writing the file, stop it for the apply so
 the import reads a stable snapshot.
+
+For the alerts incident ledger, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-alerts-to-turso.ts --alerts /path/to/alerts-export.json
+bun run scripts/backfill-alerts-to-turso.ts --alerts /path/to/alerts-export.json --apply
+```
+
+The export is one JSON object — `incidents`, `incident_events` and
+`notification_sends` in the alerts store's own row shapes, ids
+preserved (the sends carry their live row id explicitly; the reader
+shape declares none). The default is read-only. Apply preserves
+remote-only rows, inserts only missing id-keyed rows — incidents
+before their events and sends, as the foreign keys require — and
+verifies the entire source against a fresh database read. A
+differing row under an existing id is a conflict and stops the
+import before any write; incidents mutate in place in the live
+store, so the backfill never overwrites a row a live update may
+have advanced. Send timestamps land resolved: `sent_at` is the
+row's explicit `sent_at` when present, else the live table's
+defaulted send-time column (`at`, the #14419 legacy shape), and
+`created_at` is the explicit value when present, else the resolved
+`sent_at` — a send with no timestamp at all is refused, never
+stamped with an invented one.
 The migration test proves the paired PostgreSQL DDL and rollback on a
 disposable PostgreSQL 16 instance; it does not connect to any remote
 database.
