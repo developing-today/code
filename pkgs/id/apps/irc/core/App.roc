@@ -582,7 +582,17 @@ expect {
     missing_world = update(posted, 1, "{\"channel\":\"#imaginary\",\"text\":\"dangling\",\"link\":{\"verb\":\"reply\",\"target\":\"msg-99\"}}")
     replied = stdio_update(missing_line, "/reply msg-1 line response")
     resumed = restore(snapshot(replied))
-    world_replied = update(resumed, 1, "{\"text\":\"world response\",\"link\":{\"verb\":\"reply\",\"target\":\"msg-1\"}}")
+    world_replied = update(resumed, 1, "{\"channel\":\"#general\",\"text\":\"world response\",\"link\":{\"verb\":\"reply\",\"target\":\"msg-1\"}}")
+    line_link_ok = match List.last(resumed.messages) {
+        Ok(msg) => msg.text == "line response" and msg.link_verb == "reply" and msg.link_target == "msg-1"
+        Err(_) => Bool.False
+    }
+    world_link_ok = match List.last(world_replied.messages) {
+        Ok(msg) =>
+            msg.channel == "#general" and msg.text == "world response"
+            and msg.link_verb == "reply" and msg.link_target == "msg-1"
+        Err(_) => Bool.False
+    }
     stdio_view(missing_line) == "ERR: reply_target_not_found"
     and missing_line.messages == posted.messages
     and missing_world.outcome == "reply-target-missing"
@@ -590,5 +600,5 @@ expect {
     and stdio_view(replied) == "REPLY #lobby ->msg-1 line response"
     and resumed.messages == replied.messages
     and List.len(world_replied.messages) == 3
-    and Str.contains(records(world_replied), "world response")
+    and line_link_ok and world_link_ok
 }
