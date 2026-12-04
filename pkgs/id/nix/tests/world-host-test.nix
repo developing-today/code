@@ -9,7 +9,7 @@
   name = "id-world-host";
 
   nodes.server =
-    { lib, ... }:
+    { ... }:
     {
       imports = [ ../id-module.nix ];
 
@@ -45,10 +45,6 @@
         };
       };
 
-      # Start the second root only for the copy-in scenario so the v1
-      # power-cut test has one active host process per node.
-      systemd.services.id-secondary.wantedBy = lib.mkForce [ ];
-
       environment.systemPackages = [ idPackage ];
     };
 
@@ -71,6 +67,9 @@
 
     start_all()
     wait_for_node()
+    # Keep the second root available as a real NixOS service, but stop it
+    # while primary-only power-cut recovery is under test.
+    server.systemctl("stop", "id-secondary.service")
 
     # The default world opens at startup and is recorded live.
     census = json.loads(server.succeed(f"id host list {ROOT} --json"))
@@ -135,6 +134,7 @@
     server.crash()
     server.start()
     wait_for_node()
+    server.systemctl("stop", "id-secondary.service")
     assert state("lobby") == "live"
 
     # An asleep world remains asleep across an unclean termination; the
