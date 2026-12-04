@@ -31,6 +31,7 @@ import type {
 } from "./coverage-backfill.ts";
 import type { FeedRemote, FeedSnapshotRow } from "./feed-backfill.ts";
 import type { IdentityRegistryRemote, IdentitySessionRow } from "./identity-registry-backfill.ts";
+import type { SavedViewRow, ViewsRemote } from "./views-backfill.ts";
 import type {
   AlertIncidentEventRow,
   AlertIncidentRow,
@@ -1073,6 +1074,76 @@ export function createTursoIdentityRegistryRemote(
           .join(",\n");
         await db.query(
           `insert into public.agg_identity_sessions (${IDENTITY_SESSION_COLUMNS}) values\n${values}\non conflict (source, id) do nothing`,
+        );
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------
+// views.json -> public.agg_views
+// ---------------------------------------------------------------------
+
+// The saved dashboard views table (migration 20261129_0002). Backfill
+// and the later live writer share this narrow remote contract. Views
+// mutate in place in the live store (rename, set-default) and are
+// deleted, so this remote is insert-only for the backfill: a row
+// already present under its id is never rewritten here.
+const VIEW_COLUMNS = "id, name, owner, filters, is_default, created_at, updated_at";
+
+export function viewFromRow(row: Record<string, unknown>): SavedViewRow {
+  let filters: unknown = row.filters;
+  if (typeof filters === "string") {
+    try {
+      filters = JSON.parse(filters);
+    } catch {
+      throw new Error(`agg_views row ${String(row.id)} has an unparseable filters`);
+    }
+  }
+  if (typeof filters !== "object" || filters === null || Array.isArray(filters)) {
+    throw new Error(`agg_views row ${String(row.id)} has a non-object filters`);
+  }
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    owner: String(row.owner),
+    filters: filters as SavedViewRow["filters"],
+    isDefault: row.is_default === true || row.is_default === 1,
+    createdAt: isoRequired(row.created_at, "created_at"),
+    updatedAt: isoRequired(row.updated_at, "updated_at"),
+  };
+}
+
+export function createTursoViewsRemote(getClient: GetClient = getTursoStoreClient): ViewsRemote {
+  return {
+    async loadAll(): Promise<SavedViewRow[]> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `select ${VIEW_COLUMNS} from public.agg_views order by id asc`,
+      );
+      return rows.map(viewFromRow);
+    },
+
+    async insertViews(views: readonly SavedViewRow[]): Promise<void> {
+      if (views.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(views)) {
+        const values = chunk
+          .map(
+            (view) =>
+              `(${[
+                sqlStr(view.id),
+                sqlStr(view.name),
+                sqlStr(view.owner),
+                sqlJson(view.filters),
+                view.isDefault ? "true" : "false",
+                `${sqlStr(view.createdAt)}::timestamptz`,
+                `${sqlStr(view.updatedAt)}::timestamptz`,
+              ].join(", ")})`,
+          )
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_views (${VIEW_COLUMNS}) values\n${values}\non conflict (id) do nothing`,
         );
       }
     },
