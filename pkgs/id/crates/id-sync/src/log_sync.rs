@@ -2799,8 +2799,23 @@ mod tests {
         ingest_all(&source_store, std::slice::from_ref(&event));
         let before = applied(&target_store, &[&author], 0);
 
-        let (legacy_server, _router, _results) = responder(&target_store).await;
+        let (legacy_server, _router, mut results) = responder(&target_store).await;
         let client = endpoint_as(iroh_base::SecretKey::from_bytes(&[24; 32])).await;
+        let (_probe_dir, probe_store) = open();
+        let legacy_client_result = sync_with_legacy(
+            &client,
+            loopback(&legacy_server),
+            &probe_store,
+            topic,
+            &bootstrap(),
+            DEADLINE,
+        )
+        .await
+        .unwrap();
+        let legacy_server_result = results.recv().await.unwrap().unwrap();
+        assert_eq!(legacy_client_result.method, SyncMethod::Log);
+        assert_eq!(legacy_server_result.method, SyncMethod::Log);
+
         let admission = admitted_config(
             "relay-24",
             24,
