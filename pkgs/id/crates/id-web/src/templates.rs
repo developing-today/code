@@ -146,10 +146,11 @@ pub fn render_file_list(page: &FileListPage) -> String {
     html.push_str("<form id=\"new-file-form\" onsubmit=\"window.idApp?.createFile?.(event); return false;\" class=\"contents\">");
     html.push_str("<input type=\"text\" id=\"new-file-name\" name=\"name\" aria-label=\"New file name\" placeholder=\"filename.md\" required class=\"input input-bordered input-xs flex-1 bg-base-100\" />");
     html.push_str(
-        "<button type=\"submit\" class=\"btn btn-ghost btn-xs font-mono\">create</button>",
+        "<button type=\"submit\" disabled class=\"btn btn-ghost btn-xs font-mono\">create</button>",
     );
     html.push_str("</form>");
     html.push_str("</div>");
+    html.push_str("<p id=\"new-file-status\" role=\"status\" class=\"px-3 text-xs text-error\"></p>");
     html.push_str("</div>");
 
     // File list card

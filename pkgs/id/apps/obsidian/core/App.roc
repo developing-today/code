@@ -259,6 +259,11 @@ extract_wikilinks_bytes : List(U8), U64, U64, List(Str) -> List(Str)
 extract_wikilinks_bytes = |bytes, idx, len, acc| {
     if idx + 3 >= len {
         acc
+    } else if single_backtick_at(bytes, idx) and !backtick_escaped(bytes, idx, Bool.False) {
+        match find_single_backtick(bytes, idx + 1, len) {
+            Ok(close) => extract_wikilinks_bytes(bytes, close + 1, len, acc)
+            Err(_) => extract_wikilinks_bytes(bytes, idx + 1, len, acc)
+        }
     } else if byte_at(bytes, idx) == 91 and byte_at(bytes, idx + 1) == 91 {
         match find_close_brackets(bytes, idx + 2, len, len) {
             Ok(link) => {
@@ -275,6 +280,34 @@ extract_wikilinks_bytes = |bytes, idx, len, acc| {
         }
     } else {
         extract_wikilinks_bytes(bytes, idx + 1, len, acc)
+    }
+}
+
+# Only the common single-backtick, same-line code span is in this parser.
+# An unmatched opener does not suppress a real link later on the line.
+single_backtick_at : List(U8), U64 -> Bool
+single_backtick_at = |bytes, idx|
+    byte_at(bytes, idx) == 96
+    and (idx == 0 or byte_at(bytes, idx - 1) != 96)
+    and byte_at(bytes, idx + 1) != 96
+
+backtick_escaped : List(U8), U64, Bool -> Bool
+backtick_escaped = |bytes, idx, escaped|
+    if idx > 0 and byte_at(bytes, idx - 1) == 92 {
+        backtick_escaped(bytes, idx - 1, !escaped)
+    } else {
+        escaped
+    }
+
+find_single_backtick : List(U8), U64, U64 -> Try(U64, [NotFound])
+find_single_backtick = |bytes, idx, len| {
+    b = byte_at(bytes, idx)
+    if idx >= len or b == 10 or b == 13 {
+        Err(NotFound)
+    } else if single_backtick_at(bytes, idx) {
+        Ok(idx)
+    } else {
+        find_single_backtick(bytes, idx + 1, len)
     }
 }
 
@@ -569,4 +602,19 @@ expect {
     and backlinks_for(restored.notes, "Café") == ["source"]
     and List.is_empty(backlinks_for(restored.notes, "Café|東京 🚀"))
     and stdio_view(stdio_update(restored, "backlinks Café")) == "BACKLINKS Café count=1 sources=source"
+}
+
+expect {
+    text = "Use `[[Example]]` then [[Real|here]]; an unmatched ` before [[Another]]."
+    note = stdio_update(stdio_init(0), "note sample ${text}")
+    restored = restore(snapshot(note))
+    indexed = match find_note(restored.notes, "sample") {
+        Ok(saved) => saved.content == text and saved.links == ["Real", "Another"]
+        Err(_) => Bool.False
+    }
+    indexed
+    and List.is_empty(backlinks_for(note.notes, "Example"))
+    and List.is_empty(backlinks_for(restored.notes, "Example"))
+    and stdio_view(stdio_update(restored, "backlinks Real")) == "BACKLINKS Real count=1 sources=sample"
+    and backlinks_for(restored.notes, "Another") == ["sample"]
 }
