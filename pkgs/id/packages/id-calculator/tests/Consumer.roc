@@ -1,5 +1,7 @@
 import calc.Arithmetic
 
+Consumer := {}.{}
+
 ## These signatures must remain usable through the package URL, not merely
 ## from the Arithmetic module that declares the nominal types.
 add : Arithmetic.Operation
