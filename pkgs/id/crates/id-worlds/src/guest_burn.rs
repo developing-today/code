@@ -1137,6 +1137,66 @@ mod tests {
     }
 
     #[test]
+    fn fresh_accounts_tied_on_attained_service_go_in_arrival_order() {
+        // Kept order (#19350): accounts with no attained service tie,
+        // and the tie goes to the earlier call, not to the account
+        // whose name sorts first.
+        let budget = Arc::new(GuestBurnBudget::new(1));
+        let held = budget.acquire_charged("world-holder", "acct-holder", 1_000);
+        let grants = Arc::new(Mutex::new(Vec::new()));
+        let spawn_waiter = |key: &'static str, account: &'static str| {
+            let budget = Arc::clone(&budget);
+            let grants = Arc::clone(&grants);
+            thread::spawn(move || {
+                let permit = budget.acquire_charged(key, account, 1_000);
+                grants.lock().unwrap().push(account);
+                permit.settle(1_000);
+            })
+        };
+        let first = spawn_waiter("world-z", "acct-z");
+        wait_until(|| budget.waiting() == 1);
+        let second = spawn_waiter("world-a", "acct-a");
+        wait_until(|| budget.waiting() == 2);
+
+        held.settle(1_000);
+        first.join().unwrap();
+        second.join().unwrap();
+        assert_eq!(*grants.lock().unwrap(), ["acct-z", "acct-a"]);
+    }
+
+    #[test]
+    fn a_queued_call_moves_back_when_its_account_settles_while_it_waits() {
+        // Refiling (#19350): the queue is kept in grant order, so a
+        // settle by an account with a call already queued must move
+        // that call behind a lighter account's.
+        let budget = Arc::new(GuestBurnBudget::new(2));
+        let heavy_holder = budget.acquire_charged("world-x-holder", "acct-x", 20_000_000);
+        let other_holder = budget.acquire_charged("world-y-holder", "acct-y", 1_000);
+        let grants = Arc::new(Mutex::new(Vec::new()));
+        let spawn_waiter = |key: &'static str, account: &'static str| {
+            let budget = Arc::clone(&budget);
+            let grants = Arc::clone(&grants);
+            thread::spawn(move || {
+                let permit = budget.acquire_charged(key, account, 1_000);
+                grants.lock().unwrap().push(account);
+                permit.settle(1_000);
+            })
+        };
+        let x_waiter = spawn_waiter("world-x", "acct-x");
+        wait_until(|| budget.waiting() == 1);
+        let y_waiter = spawn_waiter("world-y", "acct-y");
+        wait_until(|| budget.waiting() == 2);
+
+        // acct-x settles heavily while its call is queued; the freed
+        // permit goes to acct-y's later call.
+        heavy_holder.settle(20_000_000);
+        x_waiter.join().unwrap();
+        y_waiter.join().unwrap();
+        other_holder.settle(1_000);
+        assert_eq!(*grants.lock().unwrap(), ["acct-y", "acct-x"]);
+    }
+
+    #[test]
     fn account_charges_settle_by_actual_fuel_and_an_unsettled_permit_charges_its_allowance() {
         let budget = Arc::new(GuestBurnBudget::new(4));
         budget
