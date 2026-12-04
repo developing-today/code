@@ -70,6 +70,7 @@ import {
   platformCounts,
   prCheck,
   runSaid,
+  rememberPushDeviceId,
   sharedGoal,
   sharedGoalSaid,
   sentSaid,
@@ -117,6 +118,17 @@ test("a device is labelled by what it runs on, not by the engine's name", () => 
   );
   expect(deviceLabel("curl/8.5.0")).toBe("curl/8.5.0");
   expect(deviceLabel(`(${"x".repeat(100)})`)).toHaveLength(60);
+});
+
+test("the TWA remembers the linked phone id handed off by native link completion", () => {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  };
+  expect(rememberPushDeviceId("?theme=dark&pm_device_id=device-1", storage)).toBe("device-1");
+  expect(rememberPushDeviceId("?theme=dark", storage)).toBe("device-1");
+  expect(rememberPushDeviceId("?pm_device_id=not%20an%20id", storage)).toBe("device-1");
 });
 
 test("priority bands in words", () => {
@@ -224,7 +236,7 @@ test("an authorized TWA renews against the shared registry without asking permis
     globalThis.fetch = previousFetch;
     for (const [name, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else delete (globalThis as Record<string, unknown>)[name];
+      else Reflect.deleteProperty(globalThis, name);
     }
   }
 });
