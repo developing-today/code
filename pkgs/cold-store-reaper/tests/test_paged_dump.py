@@ -205,6 +205,44 @@ class PagedDumpTests(unittest.TestCase):
             self.assertEqual(paged_dump.PAGE_ROWS, 2)
         self.assertEqual(table_contents(self.rebuild()), table_contents(self.source))
 
+    def test_incomplete_page_halves_its_row_limit_and_continues(self):
+        class TruncatedPage(paged_dump.ExportError):
+            pass
+
+        class Client:
+            def __init__(self):
+                self.limits = []
+
+            def execute(self, sql, args=()):
+                if sql.endswith("LIMIT 0"):
+                    return ["body"], []
+                limit = int(sql.rsplit("LIMIT ", 1)[1].split()[0])
+                self.limits.append(limit)
+                if "ORDER BY _rowid_" in sql and "WHERE _rowid_" not in sql:
+                    if limit == 5:
+                        raise TruncatedPage("server closed a large page")
+                    return ["_rowid_", "quote(body)"], [
+                        (1, "'one'"),
+                        (2, "'two'"),
+                    ]
+                if "WHERE _rowid_ > ?" in sql:
+                    return ["_rowid_", "quote(body)"], [(3, "'three'")]
+                if "OFFSET" in sql:
+                    return ["quote(body)"], [
+                        ("'one'",),
+                        ("'two'",),
+                        ("'three'",),
+                    ]
+                raise AssertionError(f"unexpected query: {sql}")
+
+        client = Client()
+        with mock.patch.object(
+            paged_dump, "IncompletePageError", TruncatedPage, create=True
+        ):
+            rows = list(paged_dump.table_rows(client, "docs"))
+        self.assertEqual(rows, [("'one'",), ("'two'",), ("'three'",)])
+        self.assertEqual(client.limits, [5, 2, 2])
+
     def test_invalid_page_row_limit_fails_before_network_or_output(self):
         with (
             mock.patch.dict(os.environ, {"TURSO_PAGED_PAGE_ROWS": "0"}),
