@@ -3,8 +3,15 @@ Recurrence := {}.{
     Date := { year : U64, month : U64, day : U64 }.{}
     MonthEnd := [SkipMonth, LastDay].{}
     Weekday := [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday].{}
+    Rule := [Monthly({ anchor : U64, month_end : MonthEnd }), Weekly(List(Weekday))].{}
+    Preview := { dates : List(Date), truncated : Bool }.{}
+    PreviewFailure := [InvalidDate, ReversedWindow, InvalidLimit, InvalidAnchor, NoWeekdays].{}
     WeeklyFailure := [InvalidDate, NoWeekdays, NoLaterDate].{}
     Failure := [InvalidDate, InvalidAnchor, NoLaterDate].{}
+
+    ## Validate a civil date without selecting a recurrence rule.
+    is_valid_date : Date -> Bool
+    is_valid_date = |date| valid_date(date)
 
     next_monthly : Date, U64, MonthEnd -> Try(Date, Failure)
     next_monthly = |after, anchor, policy| {
@@ -27,6 +34,21 @@ Recurrence := {}.{
         } else {
             selected = List.map(days, weekday_number)
             seek_week(after, civil_weekday(after), selected, 7)
+        }
+    }
+
+    ## Return at most limit occurrences in (after, through].
+    ## Truncation is true only when another occurrence is inside that window.
+    preview : Date, Date, Rule, U64 -> Try(Preview, PreviewFailure)
+    preview = |after, through, rule, limit| {
+        if !valid_date(after) or !valid_date(through) {
+            Err(PreviewFailure.InvalidDate)
+        } else if date_key(after) > date_key(through) {
+            Err(PreviewFailure.ReversedWindow)
+        } else if limit < 1 or limit > 366 {
+            Err(PreviewFailure.InvalidLimit)
+        } else {
+            collect_preview(after, date_key(through), rule, limit, [])
         }
     }
 }
@@ -170,5 +192,96 @@ expect match Recurrence.next_weekly({ year: 2100, month: 2, day: 29 }, [Recurren
 }
 expect match Recurrence.next_weekly({ year: 9999, month: 12, day: 31 }, [Recurrence.Weekday.Saturday]) {
     Err(Recurrence.WeeklyFailure.NoLaterDate) => Bool.True
+    _ => Bool.False
+}
+
+# Numeric order matches civil order for validated dates.
+date_key : Recurrence.Date -> U64
+date_key = |date| date.year * 10000 + date.month * 100 + date.day
+
+next_for_rule : Recurrence.Date, Recurrence.Rule -> Try([Occurrence(Recurrence.Date), Done], Recurrence.PreviewFailure)
+next_for_rule = |after, rule| match rule {
+    Recurrence.Rule.Monthly(monthly) => match Recurrence.next_monthly(after, monthly.anchor, monthly.month_end) {
+        Ok(date) => Ok(Occurrence(date))
+        Err(Recurrence.Failure.NoLaterDate) => Ok(Done)
+        Err(Recurrence.Failure.InvalidDate) => Err(Recurrence.PreviewFailure.InvalidDate)
+        Err(Recurrence.Failure.InvalidAnchor) => Err(Recurrence.PreviewFailure.InvalidAnchor)
+    }
+    Recurrence.Rule.Weekly(days) => match Recurrence.next_weekly(after, days) {
+        Ok(date) => Ok(Occurrence(date))
+        Err(Recurrence.WeeklyFailure.NoLaterDate) => Ok(Done)
+        Err(Recurrence.WeeklyFailure.InvalidDate) => Err(Recurrence.PreviewFailure.InvalidDate)
+        Err(Recurrence.WeeklyFailure.NoWeekdays) => Err(Recurrence.PreviewFailure.NoWeekdays)
+    }
+}
+
+collect_preview : Recurrence.Date, U64, Recurrence.Rule, U64, List(Recurrence.Date) -> Try(Recurrence.Preview, Recurrence.PreviewFailure)
+collect_preview = |after, through, rule, remaining, dates| match next_for_rule(after, rule) {
+    Err(problem) => Err(problem)
+    Ok(Done) => Ok({ dates, truncated: Bool.False })
+    Ok(Occurrence(next)) => {
+        if date_key(next) > through {
+            Ok({ dates, truncated: Bool.False })
+        } else if remaining == 0 {
+            Ok({ dates, truncated: Bool.True })
+        } else {
+            collect_preview(next, through, rule, remaining - 1, List.append(dates, next))
+        }
+    }
+}
+
+preview_is : Try(Recurrence.Preview, Recurrence.PreviewFailure), List(U64), Bool -> Bool
+preview_is = |result, expected, truncated| match result {
+    Ok(page) => List.map(page.dates, date_key) == expected and page.truncated == truncated
+    Err(_) => Bool.False
+}
+
+preview_jan : Recurrence.Date
+preview_jan = { year: 2026, month: 1, day: 31 }
+
+preview_apr : Recurrence.Date
+preview_apr = { year: 2026, month: 4, day: 30 }
+
+end_month : Recurrence.Rule
+end_month = Recurrence.Rule.Monthly({ anchor: 31, month_end: Recurrence.MonthEnd.LastDay })
+
+preview_fridays : Recurrence.Rule
+preview_fridays = Recurrence.Rule.Weekly([Recurrence.Weekday.Friday])
+
+expect preview_is(Recurrence.preview(preview_jan, preview_apr, end_month, 3), [20260228, 20260331, 20260430], Bool.False)
+expect preview_is(Recurrence.preview(preview_jan, preview_apr, end_month, 2), [20260228, 20260331], Bool.True)
+expect preview_is(Recurrence.preview(preview_jan, { year: 2026, month: 4, day: 29 }, end_month, 2), [20260228, 20260331], Bool.False)
+expect preview_is(Recurrence.preview(preview_jan, preview_apr, Recurrence.Rule.Monthly({ anchor: 31, month_end: Recurrence.MonthEnd.SkipMonth }), 366), [20260331], Bool.False)
+expect preview_is(Recurrence.preview({ year: 2026, month: 1, day: 2 }, { year: 2026, month: 1, day: 16 }, preview_fridays, 2), [20260109, 20260116], Bool.False)
+expect preview_is(Recurrence.preview(preview_jan, preview_jan, end_month, 1), [], Bool.False)
+expect preview_is(Recurrence.preview({ year: 9999, month: 12, day: 30 }, { year: 9999, month: 12, day: 31 }, end_month, 1), [99991231], Bool.False)
+expect preview_is(Recurrence.preview({ year: 9999, month: 12, day: 31 }, { year: 9999, month: 12, day: 31 }, preview_fridays, 1), [], Bool.False)
+
+expect match Recurrence.preview(preview_apr, preview_jan, end_month, 1) {
+    Err(Recurrence.PreviewFailure.ReversedWindow) => Bool.True
+    _ => Bool.False
+}
+expect match Recurrence.preview(preview_jan, { year: 2100, month: 2, day: 29 }, end_month, 1) {
+    Err(Recurrence.PreviewFailure.InvalidDate) => Bool.True
+    _ => Bool.False
+}
+expect match Recurrence.preview({ year: 0, month: 1, day: 1 }, preview_apr, end_month, 1) {
+    Err(Recurrence.PreviewFailure.InvalidDate) => Bool.True
+    _ => Bool.False
+}
+expect match Recurrence.preview(preview_jan, preview_apr, end_month, 0) {
+    Err(Recurrence.PreviewFailure.InvalidLimit) => Bool.True
+    _ => Bool.False
+}
+expect match Recurrence.preview(preview_jan, preview_apr, end_month, 367) {
+    Err(Recurrence.PreviewFailure.InvalidLimit) => Bool.True
+    _ => Bool.False
+}
+expect match Recurrence.preview(preview_jan, preview_jan, Recurrence.Rule.Weekly([]), 1) {
+    Err(Recurrence.PreviewFailure.NoWeekdays) => Bool.True
+    _ => Bool.False
+}
+expect match Recurrence.preview(preview_jan, preview_jan, Recurrence.Rule.Monthly({ anchor: 32, month_end: Recurrence.MonthEnd.LastDay }), 1) {
+    Err(Recurrence.PreviewFailure.InvalidAnchor) => Bool.True
     _ => Bool.False
 }
