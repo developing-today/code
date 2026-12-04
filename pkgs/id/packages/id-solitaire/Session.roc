@@ -112,6 +112,9 @@ expect match Session.start(fixture_deal) {
                 continued.shown.waste_count == uninterrupted.shown.waste_count and
                 continued.shown.waste_face == uninterrupted.shown.waste_face and
                 continued.shown.foundations == uninterrupted.shown.foundations and
+                !continued.shown.won and continued.shown.won == uninterrupted.shown.won and
+                !continued.shown.can_recycle and continued.shown.can_recycle == uninterrupted.shown.can_recycle and
+                List.map(continued.shown.tableau, |pile| pile.hidden_count) == List.map(uninterrupted.shown.tableau, |pile| pile.hidden_count) and
                 List.map(continued.shown.tableau, |pile| pile.visible) == List.map(uninterrupted.shown.tableau, |pile| pile.visible) and
                 List.len(Session.saved(continued.next).accepted) == 3
             }
