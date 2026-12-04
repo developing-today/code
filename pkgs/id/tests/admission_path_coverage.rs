@@ -289,3 +289,27 @@ fn bridge_v2_receivers_route_receipts_through_the_fixed_lifecycle() {
         "hosted and compatibility paths still remain"
     );
 }
+
+#[test]
+fn hosted_bridge_production_receivers_use_the_shared_lifecycle_adapter() {
+    let root = manifest_dir();
+    // Oracle: neither hosted production entry point may reach the
+    // event store directly after receipt verification; both hand the
+    // exact receipt-bound batch to the same ordered lifecycle adapter.
+    for path in [
+        "hosted-worker/src/user-do.ts",
+        "hosted-worker/src/bridge-session.ts",
+    ] {
+        let source_path = root.join(path);
+        let source = fs::read_to_string(&source_path).unwrap_or_else(|e| {
+            panic!(
+                "hosted Bridge receiver source {} must exist: {e}",
+                source_path.display()
+            )
+        });
+        assert!(
+            source.contains("admitHostedBridgeBatch"),
+            "{path}: production ingress must route through admitHostedBridgeBatch"
+        );
+    }
+}
