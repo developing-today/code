@@ -1059,6 +1059,95 @@ mod tests {
     }
 
     #[test]
+    fn bridge_pipeline_refuses_disabled_peer_before_store_mutation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let event = chain_event(31);
+        let event_id = *event.id.as_bytes();
+        let peer = SigningKey::from_bytes(&[22; 32]);
+        let peer_id = crate::hex::hex_encode(peer.verifying_key().as_bytes());
+        let mut registry = RevocationRegistry::new();
+        registry
+            .apply_revocation(RevocationRecord {
+                record_id: "disabled-bridge-peer".to_owned(),
+                subject: RevocationSubject::Peer(peer_id.clone()),
+                effective_from: 0,
+                effective_until: None,
+                reason: RevocationReason::PeerCompromise,
+                recorded_at: 0,
+            })
+            .unwrap();
+        let admission = bridge_batch_admission(TENANT, Arc::new(Mutex::new(registry)));
+        let wire = bridge_wire_batch(std::slice::from_ref(&event));
+        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+            TENANT,
+            &peer_id,
+            "http/pull",
+            &wire,
+        );
+
+        let rejected = admission.admit(&mut store, &receipt, TENANT, "http/pull", &wire, 10);
+        assert!(matches!(
+            rejected,
+            Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. }))
+        ));
+        assert_eq!(store.bridge_event_bytes(&event_id).unwrap(), None);
+    }
+
+    #[test]
+    fn bridge_pipeline_refuses_bytes_that_do_not_match_the_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let event = chain_event(31);
+        let event_id = *event.id.as_bytes();
+        let wire = bridge_wire_batch(std::slice::from_ref(&event));
+        let altered = bridge_wire_batch(&[chain_event(32)]);
+        let peer = SigningKey::from_bytes(&[22; 32]);
+        let peer_id = crate::hex::hex_encode(peer.verifying_key().as_bytes());
+        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+            TENANT,
+            &peer_id,
+            "http/pull",
+            &wire,
+        );
+        let admission =
+            bridge_batch_admission(TENANT, Arc::new(Mutex::new(RevocationRegistry::new())));
+
+        let rejected = admission.admit(&mut store, &receipt, TENANT, "http/pull", &altered, 10);
+        assert!(matches!(
+            rejected,
+            Err(LifecycleRejection::Gate(AdmissionRejection::Policy { .. }))
+        ));
+        assert_eq!(store.bridge_event_bytes(&event_id).unwrap(), None);
+    }
+
+    #[test]
+    fn bridge_pipeline_refuses_invalid_event_bytes_before_store_mutation() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let peer = SigningKey::from_bytes(&[22; 32]);
+        let peer_id = crate::hex::hex_encode(peer.verifying_key().as_bytes());
+        let mut invalid = chain_event(31);
+        invalid.bytes = vec![0, 1, 2];
+        let wire = bridge_wire_batch(&[invalid]);
+        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+            TENANT,
+            &peer_id,
+            "http/pull",
+            &wire,
+        );
+        let admission =
+            bridge_batch_admission(TENANT, Arc::new(Mutex::new(RevocationRegistry::new())));
+
+        let rejected = admission.admit(&mut store, &receipt, TENANT, "http/pull", &wire, 10);
+        assert!(matches!(
+            rejected,
+            Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(_)))
+        ));
+        assert!(store.bridge_heads().unwrap().is_empty());
+    }
+
+    #[test]
     fn bridge_pipeline_rechecks_author_revocation_after_prepare() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
