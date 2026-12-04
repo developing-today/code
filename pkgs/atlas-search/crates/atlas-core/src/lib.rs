@@ -44,6 +44,7 @@ pub mod boundary;
 pub mod c8_fingerprint;
 pub mod c8_first_observed;
 pub mod c8_profile;
+pub mod c8_report_sources;
 pub mod c8_provenance;
 pub mod c8_unpushed;
 pub mod catalog;
