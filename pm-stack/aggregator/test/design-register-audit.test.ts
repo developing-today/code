@@ -6,6 +6,11 @@ import {
   type RegisterAuditInput,
   type RegisterCandidate,
 } from "../src/design-register-audit.ts";
+import {
+  exitCodeForAuditStatus,
+  parseDesignRegisterAuditArgs,
+  reportPaths,
+} from "../src/design-register-audit-cli.ts";
 
 const CODE = "https://github.com/developing-today/code/issues/";
 const runAt = "2026-12-02T12:00:00.000Z";
@@ -300,9 +305,64 @@ test("cli_exit_nonzero_on_incomplete_audit", async () => {
   // though its dated report is still written for recovery inspection.
   const report = auditDesignRegister(input([candidate(8843)], { board: null }));
   expect(report.status).toBe("incomplete");
+  expect(exitCodeForAuditStatus(report.status)).toBe(1);
+  expect(exitCodeForAuditStatus("clean")).toBe(0);
+  expect(exitCodeForAuditStatus("findings")).toBe(0);
+});
 
-  const cli = (await import(new URL("../src/design-register-audit-cli.ts", import.meta.url).href).catch(
-    () => null,
-  )) as { exitCodeForAuditStatus?: (status: string) => number } | null;
-  expect(cli?.exitCodeForAuditStatus?.(report.status) ?? 0).toBeGreaterThan(0);
+test("audit CLI parses the complete command before any work", () => {
+  expect(
+    parseDesignRegisterAuditArgs([
+      "--feed",
+      "feed.json",
+      "--repo-root",
+      "/repo",
+      "--out-dir",
+      "reports",
+    ]),
+  ).toEqual({
+    ok: true,
+    args: { feedPath: "feed.json", repoRoot: "/repo", outDir: "reports" },
+  });
+  expect(
+    parseDesignRegisterAuditArgs(["--feed", "feed.json", "--repo-root", "/repo", "--out", "x.md", "--typo"])
+      .ok,
+  ).toBe(false);
+  expect(parseDesignRegisterAuditArgs(["--feed", "--repo-root", "/repo", "--out", "x.md"]).ok).toBe(false);
+  expect(
+    parseDesignRegisterAuditArgs(["--feed", "a", "--feed", "b", "--repo-root", "/repo", "--out", "x.md"])
+      .ok,
+  ).toBe(false);
+  expect(
+    parseDesignRegisterAuditArgs([
+      "--feed",
+      "feed.json",
+      "--repo-root",
+      "/repo",
+      "--out",
+      "x.md",
+      "--out-dir",
+      "reports",
+    ]).ok,
+  ).toBe(false);
+});
+
+test("dated audit reports are stable by day and status", () => {
+  const parsed = parseDesignRegisterAuditArgs([
+    "--feed",
+    "feed.json",
+    "--repo-root",
+    "/repo",
+    "--out-dir",
+    "reports",
+  ]);
+  if (!parsed.ok) throw new Error(parsed.error);
+  const runAt = "2026-12-04T10:00:00.000Z";
+  expect(reportPaths(parsed.args, "incomplete", runAt)).toEqual({
+    markdown: "reports/design-register-audit-2026-12-04-incomplete.md",
+    json: "reports/design-register-audit-2026-12-04-incomplete.json",
+  });
+  expect(reportPaths(parsed.args, "clean", runAt).markdown).toBe(
+    "reports/design-register-audit-2026-12-04-clean.md",
+  );
 });

@@ -471,6 +471,25 @@ in
           Install.WantedBy = [ "default.target" ];
         };
 
+        design-register-audit = {
+          Unit = {
+            Description = "Read-only design-register audit (#8986, slice 5)";
+            After = [ "network-online.target" "pm-aggregator.service" ];
+          };
+          Service = {
+            Type = "oneshot";
+            TimeoutStartSec = 20 * 60;
+            WorkingDirectory = aggState;
+            # The projector App is read-only for repository issues; the
+            # CLI only uses its installation token for GET requests. If
+            # credentials are unavailable, the audit writes an incomplete
+            # report and exits nonzero rather than claiming a clean run.
+            EnvironmentFile = "-${projState}/.env";
+            UMask = "0077";
+            ExecStart = "${pkgs.bun}/bin/bun run ${pmAggregator}/libexec/pm-aggregator/scripts/design-register-audit.ts --feed ${aggState}/fleet-feed.json --repo-root ${home}/git/code --out-dir ${aggState}/design-register-audits";
+          };
+        };
+
         pm-dispatch = {
           Unit = {
             Description = "pm-dispatch — authenticated intake: launch/track OpenCode sessions + queue intake (NixOS; packaged, pkgs/pm-dispatch)";
@@ -897,6 +916,17 @@ in
             RandomizedDelaySec = 60;
             Persistent = true;
             Unit = "pm-digest-weekly.service";
+          };
+          Install.WantedBy = [ "timers.target" ];
+        };
+
+        design-register-audit = {
+          Unit.Description = "Run the read-only design-register audit every Sunday at 03:45 local (#8986)";
+          Timer = {
+            OnCalendar = "Sun *-*-* 03:45:00";
+            RandomizedDelaySec = 600;
+            Persistent = true;
+            Unit = "design-register-audit.service";
           };
           Install.WantedBy = [ "timers.target" ];
         };
