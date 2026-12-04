@@ -1,5 +1,6 @@
 import cal.Agenda
 import cal.AgendaText
+import cal.EditText
 import cal.Journal
 import cal.Recurrence
 
@@ -76,5 +77,16 @@ expect match journal {
     Ok(state) => match agenda_text(state) {
         Err(_) => Bool.False
         Ok(result) => result == "2027-01-02\n- Renewal"
+    }
+}
+
+add_from_text : Journal.State -> Try(Journal.State, EditText.Failure)
+add_from_text = |state| EditText.apply(state, "add|external|once|2027-01-02|External")
+
+expect match add_from_text(Journal.empty) {
+    Err(_) => Bool.False
+    Ok(state) => match agenda_text(state) {
+        Err(_) => Bool.False
+        Ok(result) => state.sequence == 1 and result == "2027-01-02\n- External"
     }
 }
