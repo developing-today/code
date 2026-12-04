@@ -1202,7 +1202,7 @@ mod tests {
         let key = SigningKey::from_bytes(&[9; 32]);
         let password = b"correct horse battery";
 
-        let start = |authorizer: id_store::login_authorizer::LoginAuthorizer| async move {
+        let start = |authorizer: LoginAuthorizer| async move {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let task = tokio::spawn(async move {
