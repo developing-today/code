@@ -1,0 +1,25 @@
+import { defineConfig, devices } from "@playwright/test";
+
+// Opt-in: the regular Playwright config and shared VM fixtures stay unchanged.
+const executable = process.env.ID_SIGNED_WORLD_E2E_BIN;
+if (!executable) throw new Error("Set ID_SIGNED_WORLD_E2E_BIN to the built signed_world_e2e example");
+const port = Number(process.env.ID_SIGNED_WORLD_E2E_PORT ?? "4187");
+if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error("Invalid loopback port");
+const baseURL = `http://127.0.0.1:${port}`;
+const quoted = "'" + executable.replaceAll("'", "'\\''") + "'";
+
+export default defineConfig({
+  testDir: "./signed-world",
+  workers: 1,
+  retries: 0,
+  reporter: "list",
+  timeout: 45_000,
+  projects: [{ name: "firefox", use: { ...devices["Desktop Firefox"], baseURL } }],
+  webServer: {
+    command: `${quoted} ${port}`,
+    url: `${baseURL}/world`,
+    reuseExistingServer: false,
+    timeout: 60_000,
+    gracefulShutdown: { signal: "SIGINT", timeout: 5_000 },
+  },
+});
