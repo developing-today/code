@@ -250,6 +250,7 @@ def run(
     exported_at=None,
     retention=True,
     snapshot_class="a",
+    status_stream=None,
 ):
     """Back up each database independently; returns a per-db report.
 
@@ -258,6 +259,7 @@ def run(
     """
     if snapshot_class not in SNAPSHOT_CLASSES:
         raise ValueError("snapshot_class must be 'a' or 'b'")
+    status_stream = status_stream or sys.stdout
     if password_env not in os.environ:
         # Named, never valued: say which variable is missing, nothing more.
         print(
@@ -315,7 +317,7 @@ def run(
                 if stage.exists() and not stage.is_symlink():
                     shutil.rmtree(stage)
             report[db] = "ok"
-            print("turso-mesh-restic: %s: snapshot filed" % db)
+            print("turso-mesh-restic: %s: snapshot filed" % db, file=status_stream)
         except Exception as exc:  # per-db isolation is the contract
             report[db] = "failed: %s" % exc
             print("turso-mesh-restic: %s: ERROR: %s" % (db, exc), file=sys.stderr)
@@ -402,6 +404,7 @@ def main(argv=None):
         exported_at=exported_at,
         retention=not args.no_retention,
         snapshot_class="b" if plan else "a",
+        status_stream=sys.stderr if plan else sys.stdout,
     )
     if plan:
         record = {
