@@ -157,7 +157,10 @@ describe("reconcile engine invariants over every fixture", () => {
 });
 
 describe("non-record-writer check (#19428)", () => {
-  const epic = { item: poolItem({ ref: "developing-today/code#1", kind: "Epic", labels: ["kind/epic", "epic/alpha"] }), metadata: null };
+  const epic = {
+    item: poolItem({ ref: "developing-today/code#1", kind: "Epic", labels: ["kind/epic", "epic/alpha"] }),
+    metadata: null,
+  };
   const stamped = (writer: string, epoch: number) => ({
     item: poolItem({ ref: "developing-today/code#2", parentRef: "developing-today/code#1" }),
     metadata: {
@@ -189,7 +192,13 @@ describe("non-record-writer check (#19428)", () => {
   });
 
   test("without a lease the check does not run", () => {
-    const report = reconcileBoard({ boardId: "b", writer: "hosted", epoch: 4, now: NOW, items: [epic, stamped("laptop", 9)] });
+    const report = reconcileBoard({
+      boardId: "b",
+      writer: "hosted",
+      epoch: 4,
+      now: NOW,
+      items: [epic, stamped("laptop", 9)],
+    });
     expect(report.findings.filter((finding) => finding.kind === "non-record-writer")).toEqual([]);
   });
 });

@@ -63,9 +63,10 @@ function item(number: number, extra: Partial<ProjectPoolItem> = {}): ProjectPool
 
 /** An in-memory board: the epic #1 and children #2..#5 with no Metadata. */
 function board() {
-  const items = [item(1, { kind: "Epic", labels: ["kind/epic", "epic/drill"] }), ...[2, 3, 4, 5].map((n) =>
-    item(n, { parentRef: `${REPO}#1` }),
-  )];
+  const items = [
+    item(1, { kind: "Epic", labels: ["kind/epic", "epic/drill"] }),
+    ...[2, 3, 4, 5].map((n) => item(n, { parentRef: `${REPO}#1` })),
+  ];
   const metadata = new Map<string, unknown>(items.map((entry) => [entry.ref, null]));
   metadata.set(`${REPO}#1`, {
     pm_meta: 1,
@@ -93,12 +94,20 @@ describe("two-writer drill (#19428)", () => {
     const db = await leaseDb();
     const lease = await acquireWriterLease(db, BOARD, "hosted", now());
     const b = board();
-    const report = reconcileBoard({ boardId: BOARD, writer: "hosted", epoch: lease.epoch, now: T0, items: b.snapshot() });
+    const report = reconcileBoard({
+      boardId: BOARD,
+      writer: "hosted",
+      epoch: lease.epoch,
+      now: T0,
+      items: b.snapshot(),
+    });
     expect(report.plan).toHaveLength(4);
     const result = await applyReconcilePlan(report, { db, apply: b.applier("hosted", lease.epoch), now, batchSize: 2 });
     expect(result).toMatchObject({ applied: 4, batches: 2, aborted: null });
     expect((await currentWriterLease(db, BOARD))?.heartbeatAt).not.toEqual(lease.heartbeatAt);
-    console.log(`DRILL record-writer ${JSON.stringify({ applied: result.applied, batches: result.batches, log: b.log })}`);
+    console.log(
+      `DRILL record-writer ${JSON.stringify({ applied: result.applied, batches: result.batches, log: b.log })}`,
+    );
   });
 
   test("a non-record writer aborts at its first lease check and writes nothing", async () => {
@@ -106,7 +115,13 @@ describe("two-writer drill (#19428)", () => {
     const stale = await acquireWriterLease(db, BOARD, "laptop", now());
     const current = await acquireWriterLease(db, BOARD, "hosted", now());
     const b = board();
-    const report = reconcileBoard({ boardId: BOARD, writer: "laptop", epoch: stale.epoch, now: T0, items: b.snapshot() });
+    const report = reconcileBoard({
+      boardId: BOARD,
+      writer: "laptop",
+      epoch: stale.epoch,
+      now: T0,
+      items: b.snapshot(),
+    });
     const result = await applyReconcilePlan(report, { db, apply: b.applier("laptop", stale.epoch), now, batchSize: 2 });
     expect(result.applied).toBe(0);
     expect(result.aborted).toEqual({
@@ -125,7 +140,13 @@ describe("two-writer drill (#19428)", () => {
     const db = await leaseDb();
     const hosted = await acquireWriterLease(db, BOARD, "hosted", now());
     const b = board();
-    const report = reconcileBoard({ boardId: BOARD, writer: "hosted", epoch: hosted.epoch, now: T0, items: b.snapshot() });
+    const report = reconcileBoard({
+      boardId: BOARD,
+      writer: "hosted",
+      epoch: hosted.epoch,
+      now: T0,
+      items: b.snapshot(),
+    });
     const write = b.applier("hosted", hosted.epoch);
     let flipped: Awaited<ReturnType<typeof acquireWriterLease>> | null = null;
     const result = await applyReconcilePlan(report, {
@@ -149,10 +170,22 @@ describe("two-writer drill (#19428)", () => {
     // written at its own epoch is not a non-record write.
     const laptop = flipped as unknown as { epoch: number };
     const lease = await currentWriterLease(db, BOARD);
-    const followUp = reconcileBoard({ boardId: BOARD, writer: "laptop", epoch: laptop.epoch, now: T0, items: b.snapshot(), lease });
+    const followUp = reconcileBoard({
+      boardId: BOARD,
+      writer: "laptop",
+      epoch: laptop.epoch,
+      now: T0,
+      items: b.snapshot(),
+      lease,
+    });
     expect(followUp.findings.filter((finding) => finding.kind === "non-record-writer")).toEqual([]);
     expect(followUp.plan).toHaveLength(3);
-    const rest = await applyReconcilePlan(followUp, { db, apply: b.applier("laptop", laptop.epoch), now, batchSize: 2 });
+    const rest = await applyReconcilePlan(followUp, {
+      db,
+      apply: b.applier("laptop", laptop.epoch),
+      now,
+      batchSize: 2,
+    });
     expect(rest).toMatchObject({ applied: 3, aborted: null });
   });
 
@@ -163,10 +196,23 @@ describe("two-writer drill (#19428)", () => {
     const b = board();
     // A hosted run that never checks the lease writes #2 under the
     // current epoch, which the laptop holds.
-    const rogue = reconcileBoard({ boardId: BOARD, writer: "hosted", epoch: laptop.epoch, now: T0, items: b.snapshot() });
+    const rogue = reconcileBoard({
+      boardId: BOARD,
+      writer: "hosted",
+      epoch: laptop.epoch,
+      now: T0,
+      items: b.snapshot(),
+    });
     await b.applier("hosted", laptop.epoch)(rogue.plan.filter((mutation) => mutation.ref === `${REPO}#2`));
     const lease = await currentWriterLease(db, BOARD);
-    const check = reconcileBoard({ boardId: BOARD, writer: "laptop", epoch: laptop.epoch, now: T0, items: b.snapshot(), lease });
+    const check = reconcileBoard({
+      boardId: BOARD,
+      writer: "laptop",
+      epoch: laptop.epoch,
+      now: T0,
+      items: b.snapshot(),
+      lease,
+    });
     const flagged = check.findings.filter((finding) => finding.kind === "non-record-writer");
     expect(flagged.map((finding) => finding.subjectRef)).toEqual([`${REPO}#2`]);
     expect(flagged[0]?.detail).toEqual({
@@ -189,13 +235,20 @@ describe("two-writer drill (#19428)", () => {
     const db = await leaseDb();
     const hosted = await acquireWriterLease(db, BOARD, "hosted", now());
     const b = board();
-    const report = reconcileBoard({ boardId: BOARD, writer: "hosted", epoch: hosted.epoch, now: T0, items: b.snapshot() });
+    const report = reconcileBoard({
+      boardId: BOARD,
+      writer: "hosted",
+      epoch: hosted.epoch,
+      now: T0,
+      items: b.snapshot(),
+    });
     let reads = 0;
     // The flip lands right after the applier's lease read for batch 0.
     const racing: AsyncSqlDb = {
       all: async <T>(statement: string, params: readonly (string | number | null)[] = []) => {
         const rows = await db.all<T>(statement, params);
-        if (statement.trimStart().startsWith("SELECT") && ++reads === 1) await acquireWriterLease(db, BOARD, "laptop", now());
+        if (statement.trimStart().startsWith("SELECT") && ++reads === 1)
+          await acquireWriterLease(db, BOARD, "laptop", now());
         return rows;
       },
     };
