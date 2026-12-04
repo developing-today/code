@@ -691,13 +691,14 @@ parse_vtt_timestamp_ms = |bytes| {
                         mm_part = List.get(parts, 1) ?? []
                         ss_part = List.get(parts, 2) ?? []
                         match (parse_digits_strict(hours), parse_vtt_clock_part(mm_part), parse_vtt_clock_part(ss_part)) {
-                            (Ok(hh), Ok(mm), Ok(ss)) =>
+                            (Ok(hh), Ok(mm), Ok(ss)) => {
                                 rest = ((mm * 60) + ss) * 1000 + ms
                                 if List.len(hours) >= 2 and hh <= (18446744073709551615.U64 - rest) / 3600000 {
                                     Ok(hh * 3600000 + rest)
                                 } else {
                                     Err(BadTime)
                                 }
+                            }
                             _ => Err(BadTime)
                         }
                     } else if pcount == 2 {
