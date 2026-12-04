@@ -17,6 +17,12 @@
 //! are given. On a reopen there is no composed comment, so
 //! `--comment` forwards to gh unchanged, as real gh accepts it there.
 //!
+//! Every record carries a non-null run ID (FDR-0005, #19493): an
+//! inherited `FLEET_RUN_ID` when a Fleet execution supplies one,
+//! otherwise a unique opaque ID minted for this closure operation.
+//! There is no general `fleet init` contract; the closure record is
+//! the attribution artifact.
+//!
 //! The composed comment is also accepted back as input (#16150):
 //! when a close carries no `--reason` but its folded comment text is
 //! exactly a composed comment (`Closed as <reason>.` plus the
@@ -30,6 +36,7 @@
 use fleet_config::Config;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const POLICY_ERROR: &str = "Please give a reason. This is required by policy.";
@@ -283,7 +290,7 @@ impl Intent {
             "successor": self.successor,
             "at_unix": at_unix,
             "binding": {
-                "run_id": null,
+                "run_id": binding.run_id_or_generated(),
                 "worker": binding.worker,
                 "lane": binding.lane,
                 "task_id": binding.task_id,
@@ -295,15 +302,53 @@ impl Intent {
 }
 
 /// Who is acting, as far as the environment says. Every field is
-/// optional; `run_id` stays null until the fleet-init stamp (#9178)
-/// lands and is then filled by that stamp rather than here.
+/// optional except the run ID: FDR-0005 (#19493) gives every closure
+/// operation a non-null run ID — the inherited `FLEET_RUN_ID` when a
+/// Fleet execution supplies one, otherwise an ID minted for the
+/// operation. Construction through `from_session_id` always resolves
+/// one; a hand-built binding may still leave it `None`, in which case
+/// `Intent::record` mints at write time so a persisted record never
+/// carries null.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Binding {
+    pub run_id: Option<String>,
     pub worker: Option<String>,
     pub lane: Option<String>,
     pub task_id: Option<String>,
     pub session_id: Option<String>,
     pub user: Option<String>,
+}
+
+impl Binding {
+    /// The run ID to persist: this binding's resolved ID, or a fresh
+    /// minted one when the binding was built without resolution.
+    pub fn run_id_or_generated(&self) -> String {
+        resolve_run_id(self.run_id.clone())
+    }
+}
+
+/// The run ID for one closure operation (FDR-0005, #19493): an
+/// inherited `FLEET_RUN_ID` wins verbatim; a missing or blank one is
+/// replaced by a freshly minted ID.
+pub fn resolve_run_id(inherited: Option<String>) -> String {
+    match inherited {
+        Some(v) if !v.trim().is_empty() => v.trim().to_owned(),
+        _ => mint_run_id(),
+    }
+}
+
+/// Mint a unique opaque run ID from std-only entropy — wall-clock
+/// nanoseconds, the process id, and a process-local counter — so
+/// separately invoked closure operations, in one process or across
+/// processes, receive distinct IDs.
+pub fn mint_run_id() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("run-{nanos:032x}-{}-{n}", std::process::id())
 }
 
 impl Binding {
@@ -328,6 +373,15 @@ impl Binding {
                 .filter(|value| !value.is_empty())
         };
         Binding {
+            // FDR-0005: honor an inherited FLEET_RUN_ID only on the
+            // ordinary path; after a failed session resolution the raw
+            // environment is not trusted (same rule as the session id
+            // below), so a fresh ID is minted instead.
+            run_id: Some(resolve_run_id(if allow_env_fallback {
+                get("FLEET_RUN_ID")
+            } else {
+                None
+            })),
             worker: get("FLEET_WORKER"),
             lane: get("FLEET_LANE"),
             task_id: get("FLEET_TASK_ID"),
@@ -653,6 +707,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let b = Binding {
+            run_id: Some("run-test-1".into()),
             worker: Some("repo-worker-code".into()),
             lane: Some("code-f".into()),
             task_id: Some("20372".into()),
@@ -667,7 +722,61 @@ mod tests {
         assert_eq!(r["reason"], "implemented");
         assert_eq!(r["at_unix"], 1700000000u64);
         assert_eq!(r["binding"]["task_id"], "20372");
-        assert!(r["binding"]["run_id"].is_null());
+        assert_eq!(r["binding"]["run_id"], "run-test-1");
+    }
+
+    // oracle: FDR-0005 / #19493 — an inherited FLEET_RUN_ID is
+    // preserved verbatim in the closure record.
+    #[test]
+    fn inherited_run_id_is_preserved() {
+        assert_eq!(
+            resolve_run_id(Some("run-inherited-42".into())),
+            "run-inherited-42"
+        );
+        let i = parse(&s(&["pr", "close", "9", "--reason", "cancelled"]))
+            .unwrap()
+            .unwrap();
+        let b = Binding {
+            run_id: Some("run-inherited-42".into()),
+            ..Binding::default()
+        };
+        let r = i.record(&b, 1700000001);
+        assert_eq!(r["binding"]["run_id"], "run-inherited-42");
+    }
+
+    // oracle: FDR-0005 / #19493 — absent inherited context, a run ID
+    // is generated: a record written from a binding that never
+    // resolved one still carries a non-null ID.
+    #[test]
+    fn missing_run_id_is_generated_non_null() {
+        let generated = resolve_run_id(None);
+        assert!(!generated.is_empty());
+        assert!(generated.starts_with("run-"), "{generated}");
+        let blank = resolve_run_id(Some("  ".into()));
+        assert!(blank.starts_with("run-"), "{blank}");
+        let i = parse(&s(&["issue", "reopen", "9221"])).unwrap().unwrap();
+        let r = i.record(&Binding::default(), 1700000002);
+        let run_id = r["binding"]["run_id"].as_str().expect("run_id string");
+        assert!(run_id.starts_with("run-"), "{run_id}");
+    }
+
+    // oracle: FDR-0005 / #19493 — separately invoked closes without
+    // inherited context receive distinct generated IDs.
+    #[test]
+    fn separately_minted_run_ids_are_distinct() {
+        let a = mint_run_id();
+        let b = mint_run_id();
+        assert_ne!(a, b);
+        assert_ne!(resolve_run_id(None), resolve_run_id(None));
+        // Distinct too at the record level, same binding reused.
+        let i = parse(&s(&["issue", "close", "5", "--reason", "implemented"]))
+            .unwrap()
+            .unwrap();
+        let binding = Binding::default();
+        assert_ne!(
+            i.record(&binding, 1700000003)["binding"]["run_id"],
+            i.record(&binding, 1700000004)["binding"]["run_id"]
+        );
     }
 
     #[test]
