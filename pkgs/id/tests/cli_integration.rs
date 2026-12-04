@@ -5829,38 +5829,6 @@ mod serve_tests {
     }
 }
 
-/// State-only builds keep the world CLI surface visible and explain why
-/// operations that need program execution cannot run.
-#[cfg(all(feature = "world", not(feature = "sandbox")))]
-mod world_execution_unavailable_tests {
-    use super::*;
-
-    #[test]
-    fn template_create_reports_execution_unavailable() {
-        // Oracle: the CLI must recognize the execution operation and return
-        // the capability-unavailable message, not hide the command or try
-        // to execute a bundle in a state-only build.
-        let temp = TempDir::new().unwrap();
-        let output = run_cmd(
-            &[
-                "world",
-                "template-create",
-                "template.json",
-                ".",
-                "--bundle",
-                "program.idb",
-            ],
-            temp.path(),
-        );
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(!output.status.success());
-        assert!(
-            stderr.contains("execution is unavailable"),
-            "state-only CLI should explain that world execution is unavailable; got: {stderr}"
-        );
-    }
-}
-
 // =============================================================================
 // Tag CLI integration tests
 // =============================================================================

@@ -2125,6 +2125,35 @@ mod tests {
         world_provenance,
     };
 
+    #[cfg(all(feature = "world", not(feature = "sandbox")))]
+    #[tokio::test]
+    async fn template_create_is_visible_and_reports_execution_unavailable() {
+        use clap::Parser;
+
+        // Oracle: in a state-only package build, Clap still recognizes the
+        // execution command and dispatch returns a capability-unavailable
+        // error before reading the template or bundle paths.
+        let parsed = crate::cli::Cli::try_parse_from([
+            "id",
+            "world",
+            "template-create",
+            "template.json",
+            ".",
+            "--bundle",
+            "program.idb",
+        ]);
+        assert!(parsed.is_ok(), "template-create should remain visible: {parsed:?}");
+        let cli = parsed.unwrap();
+        let Some(crate::cli::Command::World(command)) = cli.command else {
+            panic!("world template-create parsed to a different command");
+        };
+        let error = cmd_world(*command).await.unwrap_err();
+        assert!(
+            error.to_string().contains("world execution is unavailable"),
+            "state-only dispatch should explain the unavailable execution capability: {error:#}"
+        );
+    }
+
     #[test]
     fn a_presentation_policy_file_is_read_checked_and_refused_when_bad() {
         let dir = tempfile::tempdir().unwrap();
