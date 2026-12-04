@@ -12,7 +12,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ProjectPoolItem } from "../src/collector/pool.ts";
-import { RECONCILE_ENGINE, findingRow, reconcileBoard, type ReconcileInput } from "../src/reconcile/engine.ts";
+import { findingRow, RECONCILE_ENGINE, type ReconcileInput, reconcileBoard } from "../src/reconcile/engine.ts";
 import { validateMetadataBlock } from "../src/tenant-store/schema.ts";
 import fixtures from "./fixtures/reconcile-conformance.json";
 
@@ -153,5 +153,52 @@ describe("reconcile engine invariants over every fixture", () => {
       recorded_at: NOW,
     });
     expect(JSON.parse(rows[0]?.detail_json ?? "{}")).toHaveProperty("blockers");
+  });
+});
+
+describe("non-record-writer check (#19428)", () => {
+  const epic = {
+    item: poolItem({ ref: "developing-today/code#1", kind: "Epic", labels: ["kind/epic", "epic/alpha"] }),
+    metadata: null,
+  };
+  const stamped = (writer: string, epoch: number) => ({
+    item: poolItem({ ref: "developing-today/code#2", parentRef: "developing-today/code#1" }),
+    metadata: {
+      pm_meta: 1,
+      direct_parent: { repo: "developing-today/code", number: 1, kind: "epic" },
+      links: [],
+      lineage: { design: null, roadmap_item: null, priority: null },
+      provenance: { writer, epoch },
+    },
+  });
+  const run = (writer: string, epoch: number) =>
+    reconcileBoard({
+      boardId: "fixture-board",
+      writer: "hosted",
+      epoch: 4,
+      now: NOW,
+      items: [epic, stamped(writer, epoch)],
+      lease: { boardId: "fixture-board", writer: "hosted", epoch: 4, heartbeatAt: NOW },
+    }).findings.filter((finding) => finding.kind === "non-record-writer");
+
+  test("the writer of record at the current epoch, or any writer at an earlier epoch, is not flagged", () => {
+    expect(run("hosted", 4)).toEqual([]);
+    expect(run("laptop", 3)).toEqual([]);
+  });
+
+  test("another writer at the current epoch, or any writer at a later epoch, is flagged", () => {
+    expect(run("laptop", 4).map((finding) => finding.subjectRef)).toEqual(["developing-today/code#2"]);
+    expect(run("hosted", 5)).toHaveLength(1);
+  });
+
+  test("without a lease the check does not run", () => {
+    const report = reconcileBoard({
+      boardId: "b",
+      writer: "hosted",
+      epoch: 4,
+      now: NOW,
+      items: [epic, stamped("laptop", 9)],
+    });
+    expect(report.findings.filter((finding) => finding.kind === "non-record-writer")).toEqual([]);
   });
 });

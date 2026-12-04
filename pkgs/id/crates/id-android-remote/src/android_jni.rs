@@ -7,6 +7,7 @@ use std::sync::{
     atomic::{AtomicI64, Ordering},
 };
 use std::thread;
+use std::time::Instant;
 
 use jni::JNIEnv;
 use jni::objects::{JObject, JString};
@@ -14,6 +15,8 @@ use jni::sys::{jboolean, jint, jlong, jstring};
 use serde::Serialize;
 use tokio::sync::watch;
 use zeroize::{Zeroize, Zeroizing};
+
+use id_worlds::world_session::{AndroidGestures, TouchInput};
 
 use crate::{RemoteView, bind_public_client_endpoint, join_world_session, parse_endpoint_addr};
 
@@ -26,14 +29,72 @@ struct SessionSnapshot {
     status: String,
     view: Option<RemoteView>,
     error: Option<String>,
+    /// The last gesture the v1 subset refused producer-side (for
+    /// example a second finger), so the shell can say why nothing
+    /// happened instead of leaving the user to guess.
+    notice: Option<String>,
 }
 
 struct SessionControl {
     snapshot: Mutex<SessionSnapshot>,
     cancel: watch::Sender<bool>,
-    /// Taps queued by the UI thread (`nativeTap`), drained and sent
-    /// by the session worker thread that owns the live session.
-    taps: Mutex<VecDeque<(u16, u16, u64)>>,
+    /// Raw touch samples queued by the UI thread (`nativeTouch`),
+    /// drained in order by the session worker thread, which owns the
+    /// gesture translator and the live session.
+    touches: Mutex<VecDeque<TouchInput>>,
+    /// The session's monotonic clock origin: `Down` and `Up` samples
+    /// and the long-press timer are stamped against it.
+    started: Instant,
+}
+
+impl SessionControl {
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+}
+
+/// `nativeTouch` action codes, mirrored in `NativeBridge.kt`.
+const TOUCH_DOWN: jint = 0;
+const TOUCH_MOVE: jint = 1;
+const TOUCH_UP: jint = 2;
+const TOUCH_CANCEL: jint = 3;
+
+/// The raw touch sample one `nativeTouch` call describes, or `None`
+/// for an unknown action or out-of-range coordinates.
+fn touch_sample(
+    action: jint,
+    pointer_id: jint,
+    x: jint,
+    y: jint,
+    at_ms: u64,
+) -> Option<TouchInput> {
+    let pointer_id = u32::try_from(pointer_id).ok()?;
+    let (x, y) = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
+    match action {
+        TOUCH_DOWN => Some(TouchInput::Down {
+            pointer_id,
+            x,
+            y,
+            at_ms,
+        }),
+        TOUCH_MOVE => Some(TouchInput::Move { pointer_id, x, y }),
+        TOUCH_UP => Some(TouchInput::Up {
+            pointer_id,
+            x,
+            y,
+            at_ms,
+        }),
+        TOUCH_CANCEL => Some(TouchInput::Cancel { pointer_id }),
+        _ => None,
+    }
+}
+
+fn note_refusals(control: &SessionControl, refusals: Vec<String>) {
+    if let Some(last) = refusals.into_iter().last() {
+        if let Ok(mut snapshot) = control.snapshot.lock() {
+            snapshot.notice = Some(last);
+        }
+    }
 }
 
 fn update(control: &SessionControl, status: &str, view: Option<RemoteView>, error: Option<String>) {
@@ -61,9 +122,11 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             status: "connecting".to_owned(),
             view: None,
             error: None,
+            notice: None,
         }),
         cancel,
-        taps: Mutex::new(VecDeque::new()),
+        touches: Mutex::new(VecDeque::new()),
+        started: Instant::now(),
     });
     let Ok(mut sessions) = SESSIONS.lock() else {
         return 0;
@@ -106,6 +169,12 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                         return Ok::<(), anyhow::Error>(());
                     }
                     let mut result: anyhow::Result<()> = Ok(());
+                    // #1831 slice S3d: the design's gesture translator
+                    // turns the UI's raw touch samples into pointer
+                    // frames (tap, drag, long press, cancel), so a drag
+                    // or a hold reaches the host as itself instead of
+                    // as a bare release.
+                    let mut gestures = AndroidGestures::new();
                     loop {
                         tokio::select! {
                             changed = cancel_rx.changed() => {
@@ -113,22 +182,27 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                                     break;
                                 }
                             }
-                            // Poll the UI tap queue: a tap is relayed
-                            // as soon as it lands, between host views.
+                            // Poll the UI touch queue: samples are
+                            // relayed as soon as they land, between host
+                            // views, and the open press's long-press
+                            // timer is advanced on the same tick.
                             () = tokio::time::sleep(std::time::Duration::from_millis(25)) => {
-                                let queued: Vec<(u16, u16, u64)> = session_control
-                                    .taps
+                                let queued: Vec<TouchInput> = session_control
+                                    .touches
                                     .lock()
-                                    .map(|mut taps| taps.drain(..).collect())
+                                    .map(|mut touches| touches.drain(..).collect())
                                     .unwrap_or_default();
-                                for (x, y, held_ms) in queued {
-                                    if let Err(error) = session.send_tap(x, y, held_ms).await {
+                                let mut outputs = Vec::new();
+                                for sample in queued {
+                                    outputs.extend(gestures.handle(sample));
+                                }
+                                outputs.extend(gestures.advance_time(session_control.now_ms()));
+                                match session.send_gesture_outputs(outputs).await {
+                                    Ok(refusals) => note_refusals(&session_control, refusals),
+                                    Err(error) => {
                                         result = Err(error);
                                         break;
                                     }
-                                }
-                                if result.is_err() {
-                                    break;
                                 }
                             }
                             next = session.next_view() => match next {
@@ -139,6 +213,11 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                                 }
                             }
                         }
+                    }
+                    if result.is_ok() {
+                        // A press still open ends with `cancel`, so no
+                        // pressed state outlives the session.
+                        let _ = session.send_gesture_outputs(gestures.disconnect()).await;
                     }
                     endpoint.close().await;
                     result
@@ -219,6 +298,7 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 status: "closed".to_owned(),
                 view: None,
                 error: None,
+                notice: None,
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"
@@ -244,37 +324,35 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeStop(
     }
 }
 
-/// Queue one tap from the Android UI for the session worker to
-/// relay through the live `/id-world/1` session (#1831 slice S3c).
-/// Coordinates are surface cells (the shell maps device pixels to
-/// cells at its edge); `held_ms` is the producer-measured hold time
-/// the release frame's click classification derives from. Returns
-/// true when the tap was queued for a live session.
+/// Queue one raw touch sample from the Android UI for the session
+/// worker to translate and relay through the live `/id-world/1`
+/// session (#1831 slice S3d). `action` is one of the `TOUCH_*` codes
+/// (down, move, up, cancel); coordinates are surface cells (the shell
+/// maps device pixels to cells at its edge). The sample is stamped
+/// with the session's clock here, on arrival. Returns true when the
+/// sample was queued for a live session.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeTap(
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeTouch(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
     id: jlong,
+    action: jint,
+    pointer_id: jint,
     x: jint,
     y: jint,
-    held_ms: jlong,
 ) -> jboolean {
     catch_unwind(AssertUnwindSafe(|| {
-        let (Ok(x), Ok(y), Ok(held_ms)) =
-            (u16::try_from(x), u16::try_from(y), u64::try_from(held_ms))
-        else {
-            return 0;
-        };
         let queued = SESSIONS
             .lock()
             .ok()
             .and_then(|sessions| sessions.get(&id).cloned())
             .and_then(|control| {
+                let sample = touch_sample(action, pointer_id, x, y, control.now_ms())?;
                 control
-                    .taps
+                    .touches
                     .lock()
                     .ok()
-                    .map(|mut taps| taps.push_back((x, y, held_ms)))
+                    .map(|mut touches| touches.push_back(sample))
             });
         u8::from(queued.is_some())
     }))

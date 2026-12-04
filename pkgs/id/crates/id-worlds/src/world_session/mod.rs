@@ -61,10 +61,8 @@ mod audit;
 /// Document store API (split from this module, #8594).
 mod documents;
 
-/// Producer-side Android gesture translation (#1831 slice S3a). Inert
-/// until the S3 app shell wires it to a live session (slice S3b); its
-/// translation contract is proven by its own tests.
-#[allow(dead_code)]
+/// Producer-side Android gesture translation (#1831 slice S3a), used by
+/// the Android shell bridge through [`AndroidGestures`] (slice S3d).
 mod gesture;
 /// Bounded hex encoding (split from this module, #12671).
 mod hex;
@@ -78,6 +76,7 @@ mod read_only;
 mod signing;
 /// View state and view sending (split from this module, #8594).
 mod view;
+pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
 pub use hex::{decode_hex, encode_hex};
 pub(crate) use install::{ACTOR_DENIED, install_module_session, install_module_session_joined};
 pub(crate) use read_only::ReadOnlyIo;
