@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Tests for scripts/paged_dump.py (#19455) against a loopback stand-in
+for the libsql pipeline API backed by real SQLite.
+
+Run:  python3 -m unittest discover -s pkgs/cold-store-reaper/tests -v
+"""
+
+import importlib.util
+import io
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import fake_pipeline
+
+SCRIPT = HERE.parent / "scripts" / "paged_dump.py"
+_spec = importlib.util.spec_from_file_location("paged_dump", SCRIPT)
+paged_dump = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(paged_dump)
+
+TOKEN = "fake-db-jwt-SECRET"
+NO_PROXY = {"NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
+
+SOURCE_SCHEMA = """
+CREATE TABLE plain (id INTEGER PRIMARY KEY, label TEXT, score REAL, payload BLOB, note TEXT);
+CREATE TABLE seq (id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT);
+CREATE TABLE keyed (k TEXT PRIMARY KEY, v INTEGER) WITHOUT ROWID;
+CREATE TABLE odd ("rowid" TEXT, "we""ird" INTEGER);
+CREATE TABLE "space name" (a TEXT);
+CREATE INDEX plain_label ON plain(label);
+CREATE VIEW plain_view AS SELECT id, label FROM plain;
+CREATE TRIGGER seq_touch AFTER INSERT ON seq BEGIN UPDATE plain SET note = 'touched' WHERE id = -1; END;
+"""
+
+
+def build_source(path, rows=12):
+    conn = sqlite3.connect(path)
+    conn.executescript(SOURCE_SCHEMA)
+    for i in range(rows):
+        conn.execute(
+            "INSERT INTO plain VALUES (?, ?, ?, ?, ?)",
+            (
+                i * 3 + 1,
+                f"it's row {i}\nwith a newline; and 'quotes'",
+                i / 7,
+                bytes([i, 0, 255]),
+                None if i % 2 else "x",
+            ),
+        )
+        conn.execute("INSERT INTO seq (v) VALUES (?)", (f"v{i}",))
+        conn.execute("INSERT INTO keyed VALUES (?, ?)", (f"k{i:03d}", i))
+        conn.execute("INSERT INTO odd VALUES (?, ?)", (f"r{i}", -(2**62) + i))
+    conn.execute("DELETE FROM seq WHERE id = 3")
+    conn.execute('INSERT INTO "space name" VALUES (?)', ("",))
+    conn.commit()
+    conn.close()
+
+
+def table_contents(path):
+    conn = sqlite3.connect(path)
+    try:
+        names = [
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"
+            )
+        ]
+        out = {}
+        for name in names:
+            quoted = '"' + name.replace('"', '""') + '"'
+            out[name] = sorted(
+                conn.execute(f"SELECT * FROM {quoted}").fetchall(), key=repr
+            )
+        schema = sorted(
+            conn.execute("SELECT type, name, tbl_name FROM sqlite_schema").fetchall()
+        )
+        return out, schema
+    finally:
+        conn.close()
+
+
+class PagedDumpTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.source = self.root / "source.db"
+        build_source(self.source)
+        self.server = fake_pipeline.start({"db1": str(self.source)}, TOKEN)
+        self.base = self.server.base + "/db1"
+        self.out = self.root / "dump.sql"
+        patches = [
+            mock.patch.dict(os.environ, NO_PROXY),
+            # Small pages so every table spans several of them.
+            mock.patch.object(paged_dump, "PAGE_ROWS", 5),
+            mock.patch.object(paged_dump, "RETRY_BASE_DELAY_SECONDS", 0),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def run_main(self, *extra, token=TOKEN, base=None):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(sys, "stdout", stdout),
+            mock.patch.object(sys, "stderr", stderr),
+        ):
+            rc = paged_dump.main(
+                ["--base", base or self.base, "--out", str(self.out), *extra],
+                stdin=io.StringIO(token + "\n"),
+            )
+        return rc, stdout.getvalue(), stderr.getvalue()
+
+    def rebuild(self):
+        rebuilt = self.root / "rebuilt.db"
+        conn = sqlite3.connect(rebuilt)
+        try:
+            conn.executescript(self.out.read_text())
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        finally:
+            conn.close()
+        return rebuilt
+
+    def test_dump_rebuilds_every_table_row_and_schema_object(self):
+        rc, stdout, stderr = self.run_main()
+        self.assertEqual(rc, 0, stderr)
+        self.assertIn("wrote 5 table(s)", stdout)
+        text = self.out.read_text()
+        self.assertTrue(
+            text.startswith("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n")
+        )
+        self.assertEqual(text.splitlines()[-1], "COMMIT;")
+        rebuilt = self.rebuild()
+        self.assertEqual(table_contents(rebuilt), table_contents(self.source))
+        conn = sqlite3.connect(rebuilt)
+        try:
+            # AUTOINCREMENT state carried: the next id continues, not reuses.
+            conn.execute("INSERT INTO seq (v) VALUES ('next')")
+            self.assertEqual(conn.execute("SELECT max(id) FROM seq").fetchone()[0], 13)
+        finally:
+            conn.close()
+
+    def test_matches_the_sqlite3_dump_of_the_same_database(self):
+        rc, _out, stderr = self.run_main()
+        self.assertEqual(rc, 0, stderr)
+        reference = self.root / "reference.db"
+        src = sqlite3.connect(self.source)
+        ref = sqlite3.connect(reference)
+        try:
+            ref.executescript("\n".join(src.iterdump()))
+        finally:
+            src.close()
+            ref.close()
+        self.assertEqual(table_contents(self.rebuild()), table_contents(reference))
+
+    def test_transient_server_errors_are_retried_page_by_page(self):
+        self.server.fail = lambda n: 503 if n % 2 else None
+        rc, _out, stderr = self.run_main()
+        self.assertEqual(rc, 0, stderr)
+        self.assertEqual(table_contents(self.rebuild()), table_contents(self.source))
+
+    def test_a_page_that_keeps_failing_leaves_no_output(self):
+        self.server.fail = lambda n: 502 if n > 8 else None
+        rc, _out, stderr = self.run_main()
+        self.assertEqual(rc, 1)
+        self.assertIn("export failed", stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_a_refused_token_fails_without_retrying(self):
+        rc, _out, stderr = self.run_main(token="wrong-token")
+        self.assertEqual(rc, 1)
+        self.assertIn("HTTP 401", stderr)
+        self.assertEqual(self.server.requests, 1)
+        self.assertFalse(self.out.exists())
+
+    def test_the_token_is_never_printed(self):
+        self.server.fail = lambda n: 500 if n > 3 else None
+        rc, stdout, stderr = self.run_main()
+        self.assertEqual(rc, 1)
+        self.assertNotIn(TOKEN, stdout + stderr)
+
+    def test_refuses_to_overwrite_an_existing_output(self):
+        self.out.write_text("keep me")
+        rc, _out, stderr = self.run_main()
+        self.assertEqual(rc, 2)
+        self.assertIn("refusing to overwrite", stderr)
+        self.assertEqual(self.out.read_text(), "keep me")
+        self.assertEqual(self.server.requests, 0)
+
+    def test_an_empty_token_is_a_usage_error(self):
+        rc, _out, stderr = self.run_main(token="")
+        self.assertEqual(rc, 2)
+        self.assertIn("no database token", stderr)
+        self.assertFalse(self.out.exists())
+
+
+class SchemaRefusalTests(unittest.TestCase):
+    """A schema stock sqlite3 cannot rebuild is refused, not half-written."""
+
+    class Client:
+        def __init__(self, schema):
+            self.schema = schema
+
+        def execute(self, sql, args=()):
+            return ["type", "name", "tbl_name", "sql"], self.schema
+
+    def test_virtual_table_is_refused(self):
+        client = self.Client(
+            [("table", "docs", "docs", "CREATE VIRTUAL TABLE docs USING fts5(body)")]
+        )
+        with self.assertRaises(paged_dump.Unsupported):
+            paged_dump.read_schema(client)
+
+    def test_libsql_vector_index_is_refused(self):
+        client = self.Client(
+            [
+                ("table", "emb", "emb", "CREATE TABLE emb (v F32_BLOB(3))"),
+                (
+                    "index",
+                    "emb_idx",
+                    "emb",
+                    "CREATE INDEX emb_idx ON emb (libsql_vector_idx(v))",
+                ),
+            ]
+        )
+        with self.assertRaises(paged_dump.Unsupported):
+            paged_dump.read_schema(client)
+
+    def test_plain_schema_passes(self):
+        client = self.Client([("table", "t", "t", "CREATE TABLE t (x)")])
+        self.assertEqual(len(paged_dump.read_schema(client)), 1)
+
+    def test_main_exits_3_and_writes_nothing_for_a_virtual_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "fts.db"
+            conn = sqlite3.connect(source)
+            try:
+                conn.execute("CREATE VIRTUAL TABLE docs USING fts5(body)")
+            except sqlite3.OperationalError:
+                conn.close()
+                self.skipTest("this sqlite3 build has no fts5")
+            conn.commit()
+            conn.close()
+            server = fake_pipeline.start({"fts": str(source)}, TOKEN)
+            try:
+                out = Path(tmp) / "dump.sql"
+                with (
+                    mock.patch.dict(os.environ, NO_PROXY),
+                    mock.patch.object(sys, "stderr", io.StringIO()) as err,
+                ):
+                    rc = paged_dump.main(
+                        ["--base", server.base + "/fts", "--out", str(out)],
+                        stdin=io.StringIO(TOKEN + "\n"),
+                    )
+                self.assertEqual(rc, 3)
+                self.assertIn("needs the /dump path", err.getvalue())
+                self.assertFalse(out.exists())
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()
