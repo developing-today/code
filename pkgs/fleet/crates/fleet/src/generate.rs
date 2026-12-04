@@ -30,9 +30,10 @@
 //! narrow seams so tests can inject deterministic or failing fixtures;
 //! no production path constructs one of those fixtures.
 //!
-//! Out of scope here (later slices): password, passphrase and token
-//! algorithms, encodings, key pairs and formats, CLI or MCP
-//! registration, persistence and provider writes. The existing
+//! The versioned format registry starts with raw bytes and canonical
+//! RFC 4648 Base16-lower and Base64URL-no-pad output. Other encodings,
+//! ID display profiles, key pairs and formats, CLI or MCP registration,
+//! persistence and provider writes remain later slices. The existing
 //! `fleet secrets get/list` resolver is untouched, and the module is
 //! linked only into builds with the `generate` feature (full).
 
@@ -43,6 +44,9 @@ use zeroize::Zeroizing;
 /// The contract version this module implements. A request naming any
 /// other version is refused before entropy is drawn.
 pub const CONTRACT_VERSION: u16 = 1;
+
+/// Version of the stable byte-encoding names returned by [`Format::as_str`].
+pub const ENCODING_REGISTRY_VERSION: u16 = 1;
 
 /// The largest [`Algorithm::RandomBytes`] length accepted, in bytes.
 /// Larger requests are a policy the contract will not satisfy.
@@ -195,6 +199,14 @@ impl Format {
             Format::Raw => "raw",
             Format::Base16Lower => "base16-lower",
             Format::Base64UrlNoPad => "base64url-nopad",
+        }
+    }
+
+    /// The registry version for an encoded format, or `None` for raw bytes.
+    pub const fn encoding_registry_version(self) -> Option<u16> {
+        match self {
+            Format::Raw => None,
+            Format::Base16Lower | Format::Base64UrlNoPad => Some(ENCODING_REGISTRY_VERSION),
         }
     }
 }
@@ -421,6 +433,7 @@ impl GeneratedArtifact {
             "id": self.id.to_string(),
             "algorithm": self.algorithm.as_str(),
             "format": self.format.as_str(),
+            "encoding_registry_version": self.format.encoding_registry_version(),
             "classification": self.classification().as_str(),
             "locator": self.locator,
             "length": self.material.len(),
@@ -516,6 +529,11 @@ pub fn generate(
             "material length differs from the request",
         ));
     }
+    let bytes = match request.format {
+        Format::Raw => bytes,
+        Format::Base16Lower => encode_base16_lower(&bytes),
+        Format::Base64UrlNoPad => Zeroizing::new(encode_base64url_nopad(&bytes).into_bytes()),
+    };
     let material = match request.classification {
         Classification::Secret => Material::Secret(SecretBytes(bytes)),
         Classification::Public => Material::Public(bytes.to_vec()),
@@ -528,6 +546,19 @@ pub fn generate(
         locator: request.locator.clone(),
         material,
     })
+}
+
+/// Encode bytes as lowercase RFC 4648 Base16. The returned buffer is
+/// zeroizing because it may contain a textual representation of secret
+/// material.
+fn encode_base16_lower(bytes: &[u8]) -> Zeroizing<Vec<u8>> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = Zeroizing::new(Vec::with_capacity(bytes.len() * 2));
+    for byte in bytes {
+        out.push(HEX[usize::from(byte >> 4)]);
+        out.push(HEX[usize::from(byte & 0x0f)]);
+    }
+    out
 }
 
 /// What [`materialize`] may hand a sink.
@@ -1280,6 +1311,11 @@ mod tests {
         draws: usize,
     }
 
+    struct InputEntropy {
+        material: Vec<u8>,
+        draws: usize,
+    }
+
     impl CountingEntropy {
         fn new(start: u8) -> Self {
             CountingEntropy {
@@ -1295,6 +1331,21 @@ mod tests {
             for b in buf.iter_mut() {
                 *b = self.next;
                 self.next = self.next.wrapping_add(1);
+            }
+            Ok(())
+        }
+    }
+
+    impl EntropySource for InputEntropy {
+        fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError> {
+            self.draws += 1;
+            if self.draws == 1 {
+                if buf.len() != self.material.len() {
+                    return Err(EntropyError);
+                }
+                buf.copy_from_slice(&self.material);
+            } else {
+                buf.fill(0xa5);
             }
             Ok(())
         }
@@ -1425,7 +1476,16 @@ mod tests {
         assert_eq!(artifact.secret().unwrap().expose(), b"00010203");
         assert_eq!(artifact.format(), Format::Base16Lower);
         assert_eq!(artifact.receipt()["format"], "base16-lower");
+        assert_eq!(
+            artifact.receipt()["encoding_registry_version"],
+            ENCODING_REGISTRY_VERSION
+        );
         assert_eq!(artifact.receipt()["length"], 8);
+        assert_eq!(artifact.classification(), Classification::Secret);
+        assert_no_material(
+            &format!("{:?}", artifact),
+            artifact.secret().unwrap().expose(),
+        );
     }
 
     /// Oracle: RFC 4648 §5's independent decoder recovers the original
@@ -1450,8 +1510,13 @@ mod tests {
         /// Oracle: this test's independent nibble encoder and decoder.
         #[test]
         fn random_bytes_base16_round_trip_is_canonical(source in proptest::collection::vec(any::<u8>(), 1..128)) {
-            let encoded = base16_lower_oracle(&source);
-            prop_assert_eq!(encoded.len(), source.len() * 2);
+            let mut entropy = InputEntropy { material: source.clone(), draws: 0 };
+            let artifact = generate(
+                &encoded_random_bytes_request(source.len(), Format::Base16Lower),
+                &mut entropy,
+                None,
+            ).expect("valid Base16 request");
+            let encoded = artifact.secret().expect("secret output").expose();
             let decoded: Result<Vec<u8>, _> = encoded.chunks_exact(2).map(|pair| {
                 let nibble = |c: u8| match c {
                     b'0'..=b'9' => Ok(c - b'0'),
@@ -1461,6 +1526,9 @@ mod tests {
                 Ok((nibble(pair[0])? << 4) | nibble(pair[1])?)
             }).collect();
             prop_assert_eq!(decoded.unwrap(), source);
+            prop_assert_eq!(encoded.len(), source.len() * 2);
+            prop_assert_eq!(encoded, base16_lower_oracle(&source));
+            prop_assert_eq!(artifact.format().encoding_registry_version(), Some(ENCODING_REGISTRY_VERSION));
         }
     }
 
