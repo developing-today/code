@@ -195,6 +195,7 @@ pub(super) struct ServeWorlds {
     pub(super) admin_token: Option<String>,
     pub(super) boundary_config: Option<crate::server_config::Boundaries>,
     pub(super) boundary_server: String,
+    pub(super) envelope_boundary_gate: Option<Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>>,
     pub(super) blobs: iroh_blobs::api::Store,
     pub(super) docs: Docs,
     pub(super) checkpoint_every: u64,
@@ -341,12 +342,17 @@ impl ServeWorlds {
             let mail = self.mail.clone();
             let source_only = self.source_only;
             let trusted_module_keys = self.trusted_module_keys.clone();
+            let envelope_boundary_gate = self.envelope_boundary_gate.clone();
             move |handle| {
                 let service = WorldService::new(handle, admin_token)
                     .with_blob_store(blobs)
                     .with_runtime_limits(runtime)
                     .with_source_only(source_only)
                     .with_module_trust_keys(trusted_module_keys);
+                let service = match &envelope_boundary_gate {
+                    Some(gate) => service.with_envelope_boundary_gate(Arc::clone(gate)),
+                    None => service,
+                };
                 match &mail {
                     Some(sink) => service.with_mail(Arc::clone(sink)),
                     None => service,

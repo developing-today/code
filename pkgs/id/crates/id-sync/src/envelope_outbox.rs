@@ -5,12 +5,13 @@
 //! on open, so an entry that was not finished survives a restart. A line cut
 //! short by a crash was never acknowledged, so it is dropped on open.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[cfg(unix)]
 use std::fs::File;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,7 @@ use iroh_tickets::endpoint::EndpointTicket;
 
 use crate::artifact::{self, SignedArtifact};
 use crate::envelope::Envelope;
-use crate::envelope_net::deliver;
+use crate::envelope_net::{EnvelopeBoundaryGate, deliver};
 
 /// Deliveries attempted before an envelope is given up.
 pub const MAX_ATTEMPTS: u32 = 12;
@@ -128,6 +129,7 @@ pub struct Outbox {
     path: PathBuf,
     entries: BTreeMap<String, Entry>,
     finished_order: VecDeque<String>,
+    boundary_gate: Option<Arc<dyn EnvelopeBoundaryGate>>,
 }
 
 impl Outbox {
@@ -142,6 +144,7 @@ impl Outbox {
             path: path.into(),
             entries: BTreeMap::new(),
             finished_order: VecDeque::new(),
+            boundary_gate: None,
         };
         let bytes = match fs::read(&outbox.path) {
             Ok(bytes) => bytes,
@@ -218,7 +221,48 @@ impl Outbox {
         self.enqueue_payload(&Payload::Artifact(artifact), target)
     }
 
+    /// Install the live server boundary policy for new entries and retries.
+    /// This is runtime wiring; it is deliberately not written to the journal.
+    pub fn set_boundary_gate(&mut self, gate: Arc<dyn EnvelopeBoundaryGate>) {
+        self.boundary_gate = Some(gate);
+    }
+
+    /// Queue a batch after checking every target and current boundary outcome.
+    /// Boundary denials are found before the first journal write.
+    pub fn enqueue_many(&mut self, payloads: Vec<(String, Payload)>) -> Result<Vec<String>> {
+        let mut keys = Vec::with_capacity(payloads.len());
+        let mut unique = BTreeSet::new();
+        for (target, payload) in &payloads {
+            check_target(target)?;
+            self.ensure_boundary_allows(payload)?;
+            let key = payload.key(target);
+            ensure!(!self.entries.contains_key(&key), "{key} is already queued");
+            ensure!(
+                unique.insert(key.clone()),
+                "{key} is duplicated in the enqueue batch"
+            );
+            keys.push(key);
+        }
+
+        let mut committed = Vec::new();
+        for ((target, payload), key) in payloads.into_iter().zip(&keys) {
+            let record = match payload {
+                Payload::Envelope(envelope) => Record::Queued { target, envelope },
+                Payload::Artifact(artifact) => Record::QueuedArtifact { target, artifact },
+            };
+            if let Err(error) = self.commit(record) {
+                for id in &committed {
+                    let _ = self.withdraw(id);
+                }
+                return Err(error);
+            }
+            committed.push(key.clone());
+        }
+        Ok(keys)
+    }
+
     fn enqueue_payload(&mut self, payload: &Payload, target: &str) -> Result<()> {
+        self.ensure_boundary_allows(payload)?;
         let key = payload.key(target);
         ensure!(!self.entries.contains_key(&key), "{key} is already queued");
         let record = match payload {
@@ -232,6 +276,29 @@ impl Outbox {
             },
         };
         self.commit(record)
+    }
+
+    fn ensure_boundary_allows(&self, payload: &Payload) -> Result<()> {
+        if let Some(outcome) = self.boundary_outcome(payload) {
+            ensure!(
+                outcome.is_allow(),
+                "outbox payload refused by boundary ({})",
+                outcome.name()
+            );
+        }
+        Ok(())
+    }
+
+    fn boundary_outcome(
+        &self,
+        payload: &Payload,
+    ) -> Option<id_core::boundary_surfaces::FrameworkOutcome> {
+        self.boundary_gate.as_ref().map(|gate| match payload {
+            Payload::Envelope(envelope) => {
+                gate.check_envelope(&envelope.from, Some(&envelope.audience))
+            }
+            Payload::Artifact(artifact) => gate.check_envelope(&artifact.author, None),
+        })
     }
 
     /// The IDs of envelopes that are queued and due at `now`.
@@ -262,7 +329,10 @@ impl Outbox {
         let mut denied = Vec::new();
         for id in self.due(now) {
             if let Some(entry) = self.entries.get(&id) {
-                if check(entry) {
+                let boundary_allows = self
+                    .boundary_outcome(&entry.payload)
+                    .is_none_or(|outcome| outcome.is_allow());
+                if check(entry) && boundary_allows {
                     admitted.push(id);
                 } else {
                     denied.push(id);
@@ -740,6 +810,68 @@ fn backoff_ms(attempts: u32) -> u64 {
 mod tests {
     use super::*;
     use crate::envelope::EnvelopeKind;
+    use iroh::address_lookup::MemoryLookup;
+    use iroh::endpoint::Connection;
+    use iroh::endpoint::{RelayMode, presets};
+    use iroh::protocol::{AcceptError, ProtocolHandler, Router};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[derive(Debug)]
+    struct ToggleBoundaryGate {
+        allowed: Arc<AtomicBool>,
+        checks: Arc<AtomicUsize>,
+    }
+
+    impl EnvelopeBoundaryGate for ToggleBoundaryGate {
+        fn check_envelope(
+            &self,
+            _: &str,
+            _: Option<&str>,
+        ) -> id_core::boundary_surfaces::FrameworkOutcome {
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            if self.allowed.load(Ordering::SeqCst) {
+                id_core::boundary_surfaces::FrameworkOutcome::Allow
+            } else {
+                id_core::boundary_surfaces::FrameworkOutcome::Deny {
+                    placement: Vec::new(),
+                    assurance: Vec::new(),
+                }
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct BlockOneSubject;
+
+    impl EnvelopeBoundaryGate for BlockOneSubject {
+        fn check_envelope(
+            &self,
+            subject: &str,
+            _: Option<&str>,
+        ) -> id_core::boundary_surfaces::FrameworkOutcome {
+            if subject == "blocked" {
+                id_core::boundary_surfaces::FrameworkOutcome::Deny {
+                    placement: Vec::new(),
+                    assurance: Vec::new(),
+                }
+            } else {
+                id_core::boundary_surfaces::FrameworkOutcome::Allow
+            }
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    struct CountingEnvelopeProtocol(Arc<AtomicUsize>);
+
+    impl ProtocolHandler for CountingEnvelopeProtocol {
+        async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            crate::envelope_net::answer_frames(&conn, |_| async {
+                crate::envelope_net::Reply::Applied
+            })
+            .await
+        }
+    }
 
     const NOW: u64 = 1_000_000_000;
     const MINUTE: u64 = 60_000;
@@ -763,6 +895,140 @@ mod tests {
 
     fn path(dir: &tempfile::TempDir) -> PathBuf {
         dir.path().join("outbox.jsonl")
+    }
+
+    async fn endpoint(lookup: Option<&MemoryLookup>) -> Endpoint {
+        let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled);
+        match lookup {
+            Some(lookup) => builder.address_lookup(lookup.clone()).bind().await.unwrap(),
+            None => builder.bind().await.unwrap(),
+        }
+    }
+
+    fn loopback_addr(ep: &Endpoint) -> EndpointAddr {
+        EndpointAddr::from_parts(
+            ep.id(),
+            ep.bound_sockets().iter().map(|addr| {
+                let ip = if addr.ip().is_unspecified() {
+                    std::net::Ipv4Addr::LOCALHOST.into()
+                } else {
+                    addr.ip()
+                };
+                iroh::TransportAddr::Ip(std::net::SocketAddr::new(ip, addr.port()))
+            }),
+        )
+    }
+
+    #[test]
+    fn boundary_denial_prevents_durable_outbox_enqueue() {
+        // Oracle: a denied outbound envelope leaves neither an in-memory entry
+        // nor a journal file that could be replayed after restart.
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+        let mut outbox = Outbox::open(&journal).unwrap();
+        let checks = Arc::new(AtomicUsize::new(0));
+        outbox.set_boundary_gate(Arc::new(ToggleBoundaryGate {
+            allowed: Arc::new(AtomicBool::new(false)),
+            checks: Arc::clone(&checks),
+        }));
+
+        assert!(outbox.enqueue(&target(), envelope("denied")).is_err());
+
+        assert_eq!(outbox.entries().count(), 0);
+        assert!(!journal.exists());
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn denied_payload_in_a_batch_prevents_all_durable_enqueues() {
+        // Oracle: the full batch is boundary-checked before the first journal
+        // append, so a later denied payload leaves earlier allowed payloads
+        // absent from durable storage too.
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+        let mut outbox = Outbox::open(&journal).unwrap();
+        outbox.set_boundary_gate(Arc::new(BlockOneSubject));
+        let mut allowed = envelope("allowed");
+        allowed.from = "ann".to_owned();
+        let mut denied = envelope("denied");
+        denied.from = "blocked".to_owned();
+        let target = target();
+
+        assert!(
+            outbox
+                .enqueue_many(vec![
+                    (target.clone(), Payload::Envelope(allowed)),
+                    (target, Payload::Envelope(denied)),
+                ])
+                .is_err()
+        );
+
+        assert_eq!(outbox.entries().count(), 0);
+        assert!(!journal.exists());
+    }
+
+    #[test]
+    fn boundary_is_rechecked_before_each_outbox_retry() {
+        // Oracle: an envelope queued while allowed is withheld from the due
+        // send set when the current BridgeFederation decision changes to deny.
+        let dir = tempfile::tempdir().unwrap();
+        let mut outbox = Outbox::open(path(&dir)).unwrap();
+        let allowed = Arc::new(AtomicBool::new(true));
+        let checks = Arc::new(AtomicUsize::new(0));
+        outbox.set_boundary_gate(Arc::new(ToggleBoundaryGate {
+            allowed: Arc::clone(&allowed),
+            checks: Arc::clone(&checks),
+        }));
+        let target = target();
+        let id = Payload::Envelope(envelope("queued")).key(&target);
+        outbox.enqueue(&target, envelope("queued")).unwrap();
+        allowed.store(false, Ordering::SeqCst);
+
+        let (admitted, denied) = outbox.due_checked(NOW, |_| true);
+
+        assert!(admitted.is_empty());
+        assert_eq!(denied, vec![id]);
+        assert_eq!(checks.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn boundary_denial_keeps_a_queued_envelope_off_the_transport() {
+        // Oracle: a payload admitted at enqueue but denied at retry makes no
+        // transport connection and consumes no attempt.
+        let server = endpoint(None).await;
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let _router = Router::builder(server.clone())
+            .accept(
+                crate::envelope_net::ENVELOPE_ALPN,
+                CountingEnvelopeProtocol(Arc::clone(&accepted)),
+            )
+            .spawn();
+        let lookup = MemoryLookup::new();
+        let addr = loopback_addr(&server);
+        lookup.add_endpoint_info(addr);
+        let client = endpoint(Some(&lookup)).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut outbox = Outbox::open(path(&dir)).unwrap();
+        let allowed = Arc::new(AtomicBool::new(true));
+        outbox.set_boundary_gate(Arc::new(ToggleBoundaryGate {
+            allowed: Arc::clone(&allowed),
+            checks: Arc::new(AtomicUsize::new(0)),
+        }));
+        let target = server.id().to_string();
+        outbox
+            .enqueue(&target, envelope("queued-for-retry"))
+            .unwrap();
+        allowed.store(false, Ordering::SeqCst);
+        let outbox = Mutex::new(outbox);
+
+        assert_eq!(flush(&outbox, &client, NOW).await.unwrap(), 0);
+
+        assert_eq!(accepted.load(Ordering::SeqCst), 0);
+        let queue = outbox.lock().await;
+        let entry = queue.entries().next().unwrap();
+        assert_eq!(entry.attempts, 0);
+        assert_eq!(entry.finish, None);
     }
 
     fn queued_line(id: &str) -> String {

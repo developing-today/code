@@ -6,6 +6,7 @@
 //! [`Reply`]. The payload's signature is what makes it trusted, not the iroh
 //! node that delivered it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -210,7 +211,7 @@ async fn receive<H: SessionHost>(hub: &H, body: &[u8]) -> Reply {
 
 async fn receive_with_boundary_gate<H: SessionHost>(
     hub: &H,
-    _boundary_gate: Option<&dyn EnvelopeBoundaryGate>,
+    boundary_gate: Option<&dyn EnvelopeBoundaryGate>,
     body: &[u8],
 ) -> Reply {
     let envelope: Envelope = match crate::checked_json::from_slice_unique(body) {
@@ -221,6 +222,19 @@ async fn receive_with_boundary_gate<H: SessionHost>(
             };
         }
     };
+    if let Err(error) = envelope.verify() {
+        return Reply::Refused {
+            message: format!("invalid envelope: {error:#}"),
+        };
+    }
+    if let Some(boundary_gate) = boundary_gate {
+        let outcome = boundary_gate.check_envelope(&envelope.from, Some(&envelope.audience));
+        if !outcome.is_allow() {
+            return Reply::Refused {
+                message: format!("envelope boundary refused ({})", outcome.name()),
+            };
+        }
+    }
     match hub.receive_envelope(envelope).await {
         Ok(Availability::Busy) => Reply::Retry {
             message: "the server is busy; try again".to_owned(),

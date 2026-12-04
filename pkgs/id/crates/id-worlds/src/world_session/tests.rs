@@ -18,9 +18,27 @@ mod tests {
     use crate::world_session::*;
     use std::collections::BTreeSet;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     const SESSION_FRAME_TIMEOUT: Duration = Duration::from_secs(60);
+
+    #[derive(Debug)]
+    struct DenyEnvelopeBoundary(Arc<AtomicUsize>);
+
+    impl id_sync::envelope_net::EnvelopeBoundaryGate for DenyEnvelopeBoundary {
+        fn check_envelope(
+            &self,
+            _: &str,
+            _: Option<&str>,
+        ) -> id_core::boundary_surfaces::FrameworkOutcome {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            id_core::boundary_surfaces::FrameworkOutcome::Deny {
+                placement: Vec::new(),
+                assurance: Vec::new(),
+            }
+        }
+    }
 
     /// In-memory transport: tests push frames in and read frames out.
     struct ChannelIo {
@@ -1699,6 +1717,32 @@ mod tests {
             "{refused:#}"
         );
         assert_eq!(friends_of_ann(&svc, &ann).await, Some(vec![bo]));
+    }
+
+    #[tokio::test]
+    async fn bridge_federation_denial_leaves_world_and_durable_outbox_untouched() {
+        // Oracle: a denied outbound envelope is rejected before the pending
+        // directory entry is applied and before an outbox journal is created.
+        let (base, ann, bo) = friends_without_outbox(true).await;
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("outbox.jsonl");
+        let outbox = crate::envelope_outbox::Outbox::open(&journal).unwrap();
+        let checks = Arc::new(AtomicUsize::new(0));
+        let service = WorldService::new(base.world.clone(), None)
+            .with_envelope_boundary_gate(Arc::new(DenyEnvelopeBoundary(Arc::clone(&checks))))
+            .with_outbox(outbox);
+
+        let result = service
+            .directory(
+                ann.clone(),
+                crate::directory_view::DirectoryAction::RemoveFriend { other: bo.clone() },
+            )
+            .await;
+
+        assert!(result.is_err());
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
+        assert_eq!(friends_of_ann(&service, &ann).await, Some(vec![bo]));
+        assert!(!journal.exists());
     }
 
     #[tokio::test]

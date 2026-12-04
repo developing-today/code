@@ -1346,6 +1346,18 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     // Every world lives in one hub, shared by the Iroh protocol and the web
     // bridge. The default world opens now so a bad journal fails startup.
     // The serving node's answer on `host.sock` (#10697), stopped at exit.
+    #[cfg(feature = "world")]
+    let envelope_boundary_gate: Option<Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>> =
+        started_server_config.as_ref().map(|started| {
+            Arc::new(
+                crate::boundary_gate::ServerBoundaryGate::without_hop_evidence(
+                    started.config.boundaries().clone(),
+                    node_id.to_string(),
+                    None,
+                    Arc::new(crate::boundary_evidence::AppEvidenceVerifier::default()),
+                ),
+            ) as Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>
+        });
     #[cfg(all(feature = "world", unix))]
     let mut host_control: Option<tokio::task::JoinHandle<()>> = None;
     #[cfg(feature = "world")]
@@ -1401,6 +1413,7 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
                 .as_ref()
                 .map(|started| started.config.boundaries().clone()),
             boundary_server: node_id.to_string(),
+            envelope_boundary_gate: envelope_boundary_gate.clone(),
             blobs: store_handle.clone(),
             docs: docs.clone(),
             checkpoint_every: world_checkpoint_every,
@@ -1672,27 +1685,31 @@ pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     };
     #[cfg(feature = "world")]
     let router_builder = match (world_hub.as_ref(), world_protocol) {
-        (Some(hub), Some(world_protocol)) => router_builder
-            .accept(id_worlds::world_net::WORLD_ALPN, world_protocol)
-            .accept(
-                id_worlds::world_replication_net::REPLICATION_ALPN,
-                id_worlds::world_replication_net::WorldReplicationProtocol::new(
-                    hub.clone(),
-                    ed25519_dalek::SigningKey::from_bytes(&key.to_bytes()),
-                ),
-            )
-            .accept(
-                id_sync::envelope_net::ENVELOPE_ALPN,
-                id_sync::envelope_net::EnvelopeProtocol::new(hub.clone()),
-            )
-            .accept(
-                id_sync::artifact::PUSH_ALPN,
-                id_sync::artifact::ArtifactPushProtocol::new(hub.clone()),
-            )
-            .accept(
-                id_sync::artifact::PULL_ALPN,
-                id_sync::artifact::ArtifactPullProtocol::new(hub.clone()),
-            ),
+        (Some(hub), Some(world_protocol)) => {
+            let envelope_protocol = id_sync::envelope_net::EnvelopeProtocol::new(hub.clone());
+            let envelope_protocol = match &envelope_boundary_gate {
+                Some(gate) => envelope_protocol.with_boundary_gate(Arc::clone(gate)),
+                None => envelope_protocol,
+            };
+            router_builder
+                .accept(id_worlds::world_net::WORLD_ALPN, world_protocol)
+                .accept(
+                    id_worlds::world_replication_net::REPLICATION_ALPN,
+                    id_worlds::world_replication_net::WorldReplicationProtocol::new(
+                        hub.clone(),
+                        ed25519_dalek::SigningKey::from_bytes(&key.to_bytes()),
+                    ),
+                )
+                .accept(id_sync::envelope_net::ENVELOPE_ALPN, envelope_protocol)
+                .accept(
+                    id_sync::artifact::PUSH_ALPN,
+                    id_sync::artifact::ArtifactPushProtocol::new(hub.clone()),
+                )
+                .accept(
+                    id_sync::artifact::PULL_ALPN,
+                    id_sync::artifact::ArtifactPullProtocol::new(hub.clone()),
+                )
+        }
         _ => router_builder,
     };
     #[cfg(all(feature = "world", feature = "ssh"))]
