@@ -101,6 +101,7 @@ class TestDedupeDump(unittest.TestCase):
 
     def test_create_text_inside_multiline_value_is_not_a_table(self):
         dump = (
+            "BEGIN TRANSACTION;\n"
             "CREATE TABLE documents (body TEXT);\n"
             "INSERT INTO documents VALUES('prefix\n"
             "CREATE TABLE nodes (id TEXT);\n"
