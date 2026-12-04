@@ -33,8 +33,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::sandbox::SandboxLimits;
 use crate::world_function_host::{
-    BindingBoundary, BudgetScope, CallOutcome, FunctionHost, rotation_start,
+    BindingBoundary, BudgetScope, CallOutcome, CheckpointError, FunctionHost,
+    FunctionHostCheckpoint, rotation_start,
 };
 use crate::world_functions::{BoundaryOutcome, Version};
 
@@ -186,6 +188,40 @@ pub struct FunctionTickDriver {
     strike_limit: u32,
 }
 
+/// Serializable host-owned state for rebuilding a [`FunctionTickDriver`].
+///
+/// Module bytes remain content-addressed in the world cache; restore resolves
+/// each saved module hash through the caller-provided store.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FunctionTickDriverCheckpoint {
+    host: FunctionHostCheckpoint,
+    bindings: Vec<FunctionTickBindingCheckpoint>,
+    strike_limit: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct FunctionTickBindingCheckpoint {
+    user: String,
+    name: String,
+    record: BindingRecord,
+}
+
+/// A saved function tick runtime could not be restored.
+#[derive(Debug, thiserror::Error)]
+pub enum FunctionTickDriverCheckpointError {
+    /// The underlying function host could not resolve or instantiate a
+    /// checkpointed artifact.
+    #[error(transparent)]
+    Host(#[from] CheckpointError),
+    /// A checkpoint must use the same positive strike limit accepted by the
+    /// live driver.
+    #[error("function tick checkpoint has a zero strike limit")]
+    ZeroStrikeLimit,
+    /// A checkpoint listed one (user, binding) record more than once.
+    #[error("function tick checkpoint repeats binding {user}/{name}")]
+    DuplicateBinding { user: String, name: String },
+}
+
 impl FunctionTickDriver {
     /// A driver over `host` with no bound bindings and the default strike
     /// limit.
@@ -196,6 +232,63 @@ impl FunctionTickDriver {
             bindings: BTreeMap::new(),
             strike_limit: DEFAULT_STRIKE_LIMIT,
         }
+    }
+
+    /// Capture the host's durable state together with the mapper records and
+    /// strike policy that `FunctionHostCheckpoint` does not own.
+    #[must_use]
+    pub fn checkpoint(&self) -> FunctionTickDriverCheckpoint {
+        FunctionTickDriverCheckpoint {
+            host: self.host.checkpoint(),
+            bindings: self
+                .bindings
+                .iter()
+                .map(|((user, name), record)| FunctionTickBindingCheckpoint {
+                    user: user.clone(),
+                    name: name.clone(),
+                    record: *record,
+                })
+                .collect(),
+            strike_limit: self.strike_limit,
+        }
+    }
+
+    /// Rebuild a driver from a checkpoint, resolving module bytes by their
+    /// content hash. The mapper's order, suspension records, and strike
+    /// threshold are restored exactly.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the host cannot rebuild a module, if the saved
+    /// strike threshold is zero, or if the checkpoint repeats a binding.
+    pub fn from_checkpoint(
+        limits: SandboxLimits,
+        checkpoint: FunctionTickDriverCheckpoint,
+        modules: impl FnMut(&str) -> Option<Vec<u8>>,
+    ) -> Result<Self, FunctionTickDriverCheckpointError> {
+        let FunctionTickDriverCheckpoint {
+            host,
+            bindings: saved_bindings,
+            strike_limit,
+        } = checkpoint;
+        if strike_limit == 0 {
+            return Err(FunctionTickDriverCheckpointError::ZeroStrikeLimit);
+        }
+        let mut bindings = BTreeMap::new();
+        for saved in saved_bindings {
+            let key = (saved.user.clone(), saved.name.clone());
+            if bindings.insert(key, saved.record).is_some() {
+                return Err(FunctionTickDriverCheckpointError::DuplicateBinding {
+                    user: saved.user,
+                    name: saved.name,
+                });
+            }
+        }
+        Ok(Self {
+            host: FunctionHost::from_checkpoint(limits, host, modules)?,
+            bindings,
+            strike_limit,
+        })
     }
 
     /// Set the strike limit; 0 is read as 1, so one strike suspends.
@@ -445,6 +538,37 @@ mod tests {
         assert!(driver.resume("bob", NAME));
         assert_eq!(driver.record("bob", NAME), Some(BindingRecord::default()));
         assert!(!driver.resume("dave", NAME));
+    }
+
+    #[test]
+    fn function_tick_checkpoint_preserves_binding_state() {
+        // Oracle: design #5964 §3.2 and §4 — a host checkpoint must carry
+        // the mapper's strike/suspension record along with FunctionHost's
+        // active version, so a restart does not re-enable a suspended user
+        // function.
+        let mut driver = driver();
+        driver.set_strike_limit(1);
+        let module = counter(1, Fault::UpdateTraps);
+        deploy(&mut driver, "alice", module.clone());
+        let log = driver.step(0, |_, _| b"tick".to_vec());
+        assert!(log.bindings[0].suspended);
+        let record = driver.record("alice", NAME).unwrap();
+
+        // The host checkpoint is serialized with the mapping state and
+        // strike policy; restore must not re-enable the suspended binding.
+        let module_hash = crate::world_cache::artifact_hash(&module);
+        let json = serde_json::to_vec(&driver.checkpoint()).unwrap();
+        let checkpoint: FunctionTickDriverCheckpoint = serde_json::from_slice(&json).unwrap();
+        assert_eq!(checkpoint, driver.checkpoint());
+        let mut restored =
+            FunctionTickDriver::from_checkpoint(SandboxLimits::default(), checkpoint, |hash| {
+                (hash == module_hash).then(|| module.clone())
+            })
+            .unwrap();
+        assert_eq!(restored.record("alice", NAME), Some(record));
+        let log = restored.step(1, |_, _| b"tick".to_vec());
+        assert_eq!(log.bindings[0].row, OutcomeRow::Suspended);
+        assert_eq!(log.bindings[0].fuel, 0);
     }
 
     #[test]
