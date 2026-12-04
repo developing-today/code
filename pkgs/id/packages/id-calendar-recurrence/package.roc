@@ -1,1 +1,1 @@
-package [Recurrence, Journal, Agenda, AgendaText, EditText, Anniversary, Icalendar, Merge, BatchMerge, Portable] {}
+package [Recurrence, Journal, Agenda, AgendaText, EditText, Anniversary, Icalendar, Merge, BatchMerge, Portable, ImportPreview] {}
