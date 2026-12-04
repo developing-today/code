@@ -114,7 +114,7 @@ digits = |bytes, has_sign| List.fold_with_index(bytes, Ok(0), |total, byte, inde
         Err(problem) => Err(problem)
         Ok(value) => {
             # Keep parsing all digits after saturating beyond both core bounds.
-            next = value * 10 + (byte - 48).to_i64_wrap()
+            next = value * 10 + (byte - 48).to_i64()
             Ok(if next > 1000001 { 1000001 } else { next })
         }
     })
