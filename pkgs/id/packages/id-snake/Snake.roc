@@ -187,12 +187,12 @@ expect match Snake.replay(4, 4, 1, [Snake.Turn.Keep, Snake.Turn.Keep, Snake.Turn
 
 tail_fixture : Snake.State
 tail_fixture = {
-    width: 4, height: 4, facing: Snake.Direction.East, food: Snake.Food.At({ x: 3, y: 3 }),
+    width: 4, height: 4, facing: Snake.Direction.North, food: Snake.Food.At({ x: 3, y: 3 }),
     body: [{ x: 1, y: 1 }, { x: 1, y: 2 }, { x: 2, y: 2 }, { x: 2, y: 1 }],
     rng: 16807, ticks: 4, status: Snake.Status.Running,
 }
 
-expect match Snake.step(tail_fixture, Snake.Turn.Keep) {
+expect match Snake.step(tail_fixture, Snake.Turn.Steer(Snake.Direction.East)) {
     Err(_) => Bool.False
     Ok(tick) => match tick.state.status {
         Snake.Status.Running => !tick.ate and List.len(tick.state.body) == 4 and tick.state.rng == 16807
@@ -202,7 +202,7 @@ expect match Snake.step(tail_fixture, Snake.Turn.Keep) {
 
 expect match Snake.step(
     { ..tail_fixture, body: List.append(tail_fixture.body, { x: 2, y: 0 }) },
-    Snake.Turn.Keep,
+    Snake.Turn.Steer(Snake.Direction.East),
 ) {
     Err(_) => Bool.False
     Ok(tick) => match tick.state.status {
@@ -244,6 +244,35 @@ expect match Snake.start(4, 4, 3) {
     }
 }
 
+boards_equal : List(Snake.Position), List(Snake.Position), U64 -> Bool
+boards_equal = |a, b, cursor| match (List.get(a, cursor), List.get(b, cursor)) {
+    (Err(_), Err(_)) => Bool.True
+    (Ok(left), Ok(right)) => same(left, right) and boards_equal(a, b, cursor + 1)
+    _ => Bool.False
+}
+
+food_equal : Snake.Food, Snake.Food -> Bool
+food_equal = |a, b| match (a, b) {
+    (Snake.Food.None, Snake.Food.None) => Bool.True
+    (Snake.Food.At(left), Snake.Food.At(right)) => same(left, right)
+    _ => Bool.False
+}
+
+status_code : Snake.Status -> U64
+status_code = |status| match status {
+    Snake.Status.Running => 0
+    Snake.Status.Wall => 1
+    Snake.Status.SelfCollision => 2
+    Snake.Status.Won => 3
+}
+
+same_state : Snake.State, Snake.State -> Bool
+same_state = |a, b| {
+    a.width == b.width and a.height == b.height and a.rng == b.rng and a.ticks == b.ticks and
+    heading(a.facing) == heading(b.facing) and status_code(a.status) == status_code(b.status) and
+    boards_equal(a.body, b.body, 0) and food_equal(a.food, b.food)
+}
+
 history : List(Snake.Turn)
 history = [Snake.Turn.Keep, Snake.Turn.Steer(Snake.Direction.South), Snake.Turn.Steer(Snake.Direction.West)]
 
@@ -251,8 +280,8 @@ expect match Snake.replay(4, 4, 1, history) {
     Err(_) => Bool.False
     Ok(played) => match Snake.replay(4, 4, 1, history) {
         Err(_) => Bool.False
-        Ok(repeated) => match (List.first(played.body), List.first(repeated.body)) {
-            (Ok(a), Ok(b)) => same(a, b) and same(a, { x: 2, y: 2 }) and played.rng == repeated.rng and played.ticks == 3 and repeated.ticks == 3
+        Ok(repeated) => match List.first(played.body) {
+            Ok(head) => same_state(played, repeated) and same(head, { x: 2, y: 2 }) and played.ticks == 3
             _ => Bool.False
         }
     }
