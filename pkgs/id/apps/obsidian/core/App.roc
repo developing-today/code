@@ -254,22 +254,22 @@ find_closing_fence = |bytes, idx, len| {
     }
 }
 
-## Extract distinct `[[target]]` wikilink targets from raw UTF-8 bytes.
+## Extract distinct `[[target]]` and `[[target|label]]` targets from UTF-8.
 extract_wikilinks_bytes : List(U8), U64, U64, List(Str) -> List(Str)
 extract_wikilinks_bytes = |bytes, idx, len, acc| {
     if idx + 3 >= len {
         acc
     } else if byte_at(bytes, idx) == 91 and byte_at(bytes, idx + 1) == 91 {
-        match find_close_brackets(bytes, idx + 2, len) {
-            Ok(close_idx) => {
-                target_bytes = List.sublist(bytes, { start: idx + 2, len: close_idx - (idx + 2) })
+        match find_close_brackets(bytes, idx + 2, len, len) {
+            Ok(link) => {
+                target_bytes = List.sublist(bytes, { start: idx + 2, len: link.target_end - (idx + 2) })
                 target = bytes_to_str(target_bytes)
                 next_acc = if target != "" and !List.any(acc, |x| x == target) {
                     List.append(acc, target)
                 } else {
                     acc
                 }
-                extract_wikilinks_bytes(bytes, close_idx + 2, len, next_acc)
+                extract_wikilinks_bytes(bytes, link.close + 2, len, next_acc)
             }
             Err(_) => acc
         }
@@ -278,8 +278,8 @@ extract_wikilinks_bytes = |bytes, idx, len, acc| {
     }
 }
 
-find_close_brackets : List(U8), U64, U64 -> Try(U64, [NotFound])
-find_close_brackets = |bytes, idx, len| {
+find_close_brackets : List(U8), U64, U64, U64 -> Try({ close : U64, target_end : U64 }, [NotFound])
+find_close_brackets = |bytes, idx, len, alias| {
     if idx + 1 >= len {
         Err(NotFound)
     } else {
@@ -287,9 +287,10 @@ find_close_brackets = |bytes, idx, len| {
         if b == 10 or b == 13 or b == 91 {
             Err(NotFound)
         } else if b == 93 and byte_at(bytes, idx + 1) == 93 {
-            Ok(idx)
+            Ok({ close: idx, target_end: if alias == len { idx } else { alias } })
         } else {
-            find_close_brackets(bytes, idx + 1, len)
+            first_alias = if b == 124 and alias == len { idx } else { alias }
+            find_close_brackets(bytes, idx + 1, len, first_alias)
         }
     }
 }
@@ -553,4 +554,19 @@ expect {
 expect {
     bad = restore("<<<malformed>>>")
     bad.events == 0 and List.is_empty(bad.notes)
+}
+
+expect {
+    target = stdio_update(stdio_init(0), "note Café definition")
+    text = "See [[Café|東京 🚀]] and [[Café]] or [[Café|again]], not [[|empty]]."
+    saved = stdio_update(target, "note source ${text}")
+    restored = restore(snapshot(saved))
+    indexed = match find_note(restored.notes, "source") {
+        Ok(note) => note.content == text and note.links == ["Café"]
+        Err(_) => Bool.False
+    }
+    indexed
+    and backlinks_for(restored.notes, "Café") == ["source"]
+    and List.is_empty(backlinks_for(restored.notes, "Café|東京 🚀"))
+    and stdio_view(stdio_update(restored, "backlinks Café")) == "BACKLINKS Café count=1 sources=source"
 }
