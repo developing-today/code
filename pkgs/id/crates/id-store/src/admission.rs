@@ -912,6 +912,7 @@ impl AdmissionPipeline {
             .gate
             .admit(envelope, context)
             .map_err(LifecycleRejection::Gate)?;
+        let claims = AdmissionClaims::default();
 
         // Stage 2 — replay / idempotency against the ledger.
         let mut entry = match self.ledger.entry(&operation_id) {
@@ -960,6 +961,7 @@ impl AdmissionPipeline {
                 receipt: &receipt,
                 envelope,
                 context,
+                claims: &claims,
                 annotations: &entry.annotations,
                 follow_ups: &follow_ups,
             };
@@ -998,6 +1000,7 @@ impl AdmissionPipeline {
             operation_id: &operation_id,
             receipt: &receipt,
             context,
+            claims: &claims,
             annotations: &entry.annotations,
         };
         if let Err(problem) = commit(&commit_input).await {
