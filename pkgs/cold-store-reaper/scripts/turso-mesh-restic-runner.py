@@ -129,8 +129,7 @@ def validate_class_b_plan(plan):
     cohort = plan.get("cohort")
     if type(cohort) is not int or not 0 <= cohort < COHORT_PLANNER.COHORTS:
         raise ValueError(
-            "class-B cohort plan cohort must be 0..%d"
-            % (COHORT_PLANNER.COHORTS - 1)
+            "class-B cohort plan cohort must be 0..%d" % (COHORT_PLANNER.COHORTS - 1)
         )
     expected = COHORT_PLANNER.cohort_for_date(day)
     if cohort != expected:
@@ -330,9 +329,7 @@ def run(
                 compress_dump(dump, stage / ("%s.sql.zst" % db), compress_cmd)
                 dump.unlink()
                 sqlite.unlink()
-                restic_backup(
-                    db, stage, repo, restic_bin, env, snapshot_class
-                )
+                restic_backup(db, stage, repo, restic_bin, env, snapshot_class)
             finally:
                 if stage.exists() and not stage.is_symlink():
                     shutil.rmtree(stage)
@@ -408,7 +405,10 @@ def main(argv=None):
     run_p.add_argument("--no-retention", action="store_true")
     args = parser.parse_args(argv)
     if (args.plan or args.inventory) and args.db:
-        print("turso-mesh-restic: --db cannot be combined with class-B input", file=sys.stderr)
+        print(
+            "turso-mesh-restic: --db cannot be combined with class-B input",
+            file=sys.stderr,
+        )
         return 2
     if args.inventory and not args.date:
         print("turso-mesh-restic: --inventory requires --date", file=sys.stderr)
@@ -431,7 +431,10 @@ def main(argv=None):
                 with open(args.inventory, encoding="utf-8") as handle:
                     plan = plan_class_b_from_inventory(handle, args.date)
         except (OSError, ValueError) as exc:
-            print("turso-mesh-restic: invalid class-B inventory: %s" % exc, file=sys.stderr)
+            print(
+                "turso-mesh-restic: invalid class-B inventory: %s" % exc,
+                file=sys.stderr,
+            )
             return 2
     exported_at = args.exported_at or datetime.now(timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ"

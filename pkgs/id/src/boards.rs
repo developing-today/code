@@ -114,6 +114,8 @@ mod feed;
 pub use feed::*;
 mod projection;
 pub use projection::*;
+mod receipts;
+pub use receipts::*;
 mod render;
 pub use render::*;
 mod object;

@@ -1,3 +1,7 @@
+import cal.Agenda
+import cal.AgendaText
+import cal.Anniversary
+import cal.EditText
 import cal.Journal
 import cal.Recurrence
 
@@ -48,4 +52,55 @@ journal = Journal.replay([journal_edit])
 expect match journal {
     Ok(state) => state.sequence == 1 and List.map(state.events, |event| event.title) == ["Renewal"]
     Err(_) => Bool.False
+}
+
+read_agenda : Journal.State -> Try(Agenda.Page, Agenda.Failure)
+read_agenda = |state| Agenda.between(state, { year: 2027, month: 1, day: 1 }, { year: 2027, month: 1, day: 2 }, 1)
+
+expect match journal {
+    Err(_) => Bool.False
+    Ok(state) => match read_agenda(state) {
+        Err(_) => Bool.False
+        Ok(page) =>
+            !page.truncated and List.map(page.entries, |entry| { id: entry.event_id, day: entry.date.day }) ==
+                [{ id: "renewal", day: 2 }]
+    }
+}
+
+agenda_text : Journal.State -> Try(Str, Agenda.Failure)
+agenda_text = |state| match read_agenda(state) {
+    Err(problem) => Err(problem)
+    Ok(page) => Ok(AgendaText.render(page))
+}
+
+expect match journal {
+    Err(_) => Bool.False
+    Ok(state) => match agenda_text(state) {
+        Err(_) => Bool.False
+        Ok(result) => result == "2027-01-02\n- Renewal"
+    }
+}
+
+add_from_text : Journal.State -> Try(Journal.State, EditText.Failure)
+add_from_text = |state| EditText.apply(state, "add|external|once|2027-01-02|External")
+
+expect match add_from_text(Journal.empty) {
+    Err(_) => Bool.False
+    Ok(state) => match agenda_text(state) {
+        Err(_) => Bool.False
+        Ok(result) => state.sequence == 1 and result == "2027-01-02\n- External"
+    }
+}
+
+annual : Anniversary.Annual
+annual = { month: 2, day: 29, feb29: Anniversary.Feb29Policy.Mar1 }
+
+countdown : Try(Anniversary.Countdown, Anniversary.Failure)
+countdown = Anniversary.next({ year: 2100, month: 2, day: 27 }, annual)
+
+expect match countdown {
+    Err(_) => Bool.False
+    Ok(answer) =>
+        answer.occurrence.year == 2100 and answer.occurrence.month == 3 and
+        answer.occurrence.day == 1 and answer.days == 2
 }

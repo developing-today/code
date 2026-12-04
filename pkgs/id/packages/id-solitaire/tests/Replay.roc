@@ -1,4 +1,8 @@
+import sol.Archive
+import sol.Command
 import sol.Game
+import sol.Session
+import sol.Text
 
 Replay := {}.{}
 
@@ -60,5 +64,103 @@ expect match Game.start(winning_deal) {
                     uninterrupted.supply.may_recycle == resumed.supply.may_recycle
             }
         }
+    }
+}
+
+# Play the same known full deal through the human-facing text route. Captured
+# history is trusted-local archive data, never used as the display.
+tableau_text : List(Str)
+tableau_text = List.fold_with_index([1, 2, 3, 4, 5, 6, 7], [], |lines, count, column|
+    List.concat(lines, List.repeat(Str.join_with(["foundation", (column + 1).to_str()], " "), count)))
+
+stock_text : List(Str)
+stock_text = List.fold(List.repeat(0, 24), [], |lines, _|
+    List.concat(lines, ["draw", "waste-foundation"]))
+
+play_text : Session.State, List(Str) -> Try(Session.State, Command.Failure)
+play_text = |initial, commands| List.fold(commands, Ok(initial), |result, text|
+    match result {
+        Err(problem) => Err(problem)
+        Ok(position) => match Session.submit(position, text) {
+            Err(problem) => Err(problem)
+            Ok(turn) => Ok(turn.next)
+        }
+    })
+
+round_trip : Session.State -> Try(Session.State, {})
+round_trip = |state| match Archive.encode(Session.saved(state)) {
+    Err(_) => Err({})
+    Ok(encoded) => match Archive.decode(encoded) {
+        Err(_) => Err({})
+        Ok(archive) => match Session.resume(winning_deal, archive) {
+            Err(_) => Err({})
+            Ok(resumed) => Ok(resumed)
+        }
+    }
+}
+
+same_archive : Session.State, Session.State -> Bool
+same_archive = |first, second| match Archive.encode(Session.saved(first)) {
+    Err(_) => Bool.False
+    Ok(first_text) => match Archive.encode(Session.saved(second)) {
+        Err(_) => Bool.False
+        Ok(second_text) => first_text == second_text
+    }
+}
+
+rejected_at_checkpoint : Session.State -> Bool
+rejected_at_checkpoint = |state| {
+    malformed = match Session.submit(state, "draw extra") {
+        Err(Command.Failure.Input(Command.ParseFailure.Syntax)) => Bool.True
+        _ => Bool.False
+    }
+    illegal = match Session.submit(state, "foundation 1") {
+        Err(Command.Failure.Refused(Game.Failure.InvalidMove)) => Bool.True
+        _ => Bool.False
+    }
+    malformed and illegal and List.len(Session.saved(state).accepted) == 28
+}
+
+verify_text_finish : Session.State, Session.State -> Bool
+verify_text_finish = |continued, uninterrupted| {
+    shown = Session.shown(continued)
+    rendered = Text.render(shown)
+    shown.won and shown.sequence == 76 and
+    shown.stock_count == 0 and shown.waste_count == 0 and
+    List.len(shown.tableau) == 7 and List.all(shown.tableau, |column|
+        column.hidden_count == 0 and List.is_empty(column.visible)) and
+    shown.foundations == [13, 13, 13, 13] and
+    List.len(Session.saved(continued).accepted) == 76 and same_archive(continued, uninterrupted) and
+    rendered == Text.render(Session.shown(uninterrupted)) and
+    Str.starts_with(rendered, "Solitaire | turn 76 | won") and
+    Str.contains(rendered, "Foundations: C:K D:K H:K S:K") and
+    !Str.contains(rendered, "Commands:")
+}
+
+verify_saved_continuation : Session.State, Session.State -> Bool
+verify_saved_continuation = |initial, checkpoint| match round_trip(checkpoint) {
+    Err(_) => Bool.False
+    Ok(restarted) => match play_text(restarted, stock_text) {
+        Err(_) => Bool.False
+        Ok(continued) => match play_text(initial, List.concat(tableau_text, stock_text)) {
+            Err(_) => Bool.False
+            Ok(uninterrupted) => {
+                checkpoint_view = Session.shown(checkpoint)
+                checkpoint_text = Text.render(checkpoint_view)
+                checkpoint_view.sequence == 28 and checkpoint_view.foundations == [7, 7, 7, 7] and
+                checkpoint_view.stock_count == 24 and checkpoint_view.waste_count == 0 and
+                !Str.contains(checkpoint_text, "SK") and rejected_at_checkpoint(checkpoint) and
+                checkpoint_text == Text.render(Session.shown(restarted)) and same_archive(checkpoint, restarted) and
+                verify_text_finish(continued, uninterrupted)
+            }
+        }
+    }
+}
+
+expect match Session.start(winning_deal) {
+    Err(_) => Bool.False
+    Ok(initial) => match play_text(initial, tableau_text) {
+        Err(_) => Bool.False
+        Ok(checkpoint) => verify_saved_continuation(initial, checkpoint)
     }
 }

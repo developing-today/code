@@ -11,13 +11,13 @@ is linked (exceptions for #1335/#1338/#1340/#1342, parented under #1334).
 
 ## Evidence (verified firsthand via GraphQL, 2026-12-04)
 
-| Child | State | Carries `epic/pool-routing` |
-|-------|-------|------------------------------|
-| #1334 | OPEN | yes |
-| #1335 | CLOSED | yes |
-| #1338 | CLOSED | yes |
-| #1340 | OPEN | yes |
-| #1342 | OPEN | yes |
+| Child | State  | Carries `epic/pool-routing` |
+| ----- | ------ | --------------------------- |
+| #1334 | OPEN   | yes                         |
+| #1335 | CLOSED | yes                         |
+| #1338 | CLOSED | yes                         |
+| #1340 | OPEN   | yes                         |
+| #1342 | OPEN   | yes                         |
 
 All five children carry the label; states match the epic's checklist
 marks exactly (#1335 and #1338 closed; #1334, #1340, #1342 open).

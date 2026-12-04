@@ -12,11 +12,7 @@ import { apiTokenFor } from "../../projector/src/github.ts";
 import { auditDesignRegister } from "../src/design-register-audit.ts";
 import { collectRegisterInput } from "../src/design-register-collect.ts";
 import { renderRegisterReport } from "../src/design-register-report.ts";
-import {
-  exitCodeForAuditStatus,
-  parseDesignRegisterAuditArgs,
-  reportPaths,
-} from "../src/design-register-audit-cli.ts";
+import { exitCodeForAuditStatus, parseDesignRegisterAuditArgs, reportPaths } from "../src/design-register-audit-cli.ts";
 import type { BoardSnapshot } from "../src/design-boards.ts";
 
 const parsed = parseDesignRegisterAuditArgs(process.argv.slice(2));

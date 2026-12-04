@@ -13,15 +13,15 @@ Two frontier changes since lane 2052-H's verdict at 2026-12-04T03:15:54Z, which 
 
 2. **H6 #14264 was rechecked at 2026-12-04T10:23:13Z** (queue task 22922, parked). It remains gated on both hard dependencies: H3 #14261 (sole remaining acceptance = Drew's live linked-door OAuth sign-in — a genuine §5(a)/(b) stop for a lane) and H4 #14262 (production token signer still not wired). One framing change: the #1182 retirement half is no longer decision-blocked — #1182 now carries a recorded health-only workers.dev decision with follow-up #19525 / queue task 27357 for code verification; the retirement itself completes only after H6's first-consumer proof succeeds.
 
-| Child | State | updated_at | Verdict |
-| --- | --- | --- | --- |
-| #14259 H1 claim-shape contract + front-door library | CLOSED | 2026-11-25T09:06:59Z | Unchanged. |
-| #14260 H2 identity_link table + link/unlink API | CLOSED | 2026-11-26T17:56:17Z | Unchanged. |
-| #14261 H3 surface A browser login Code+PKCE + session cookie | OPEN | 2026-12-03T22:40:59Z | Deterministic work merged (PRs #15091 / #15799 / #15958); sole remainder is the live production OAuth pass — genuine stop, verified by lane 1607-J. Not drawn. |
-| #14262 H4 agent credentials + surface C integration | OPEN | 2026-12-01T20:09:05Z | Browser issuance UI merged (PR #18171); production token signer not wired; waiting on H3 + provider gates. Not drawn. |
-| #14263 H5 native sync peer-auth confirmation | CLOSED | 2026-11-26T15:18:22Z | Unchanged. |
-| #14264 H6 first-consumer full loop + #1182 retirement | OPEN | 2026-12-04T10:23:13Z | **Moved — recheck only.** Correctly blocked on H3/H4 per task 22922; #1182 decision recorded (follow-up #19525 / task 27357). No independently testable code slice exists until H3/H4 surfaces land. Not drawn. |
-| #14265 H7 gate-relaxation drill | CLOSED | 2026-11-27T20:31:27Z | Unchanged. |
+| Child                                                        | State  | updated_at           | Verdict                                                                                                                                                                                                         |
+| ------------------------------------------------------------ | ------ | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| #14259 H1 claim-shape contract + front-door library          | CLOSED | 2026-11-25T09:06:59Z | Unchanged.                                                                                                                                                                                                      |
+| #14260 H2 identity_link table + link/unlink API              | CLOSED | 2026-11-26T17:56:17Z | Unchanged.                                                                                                                                                                                                      |
+| #14261 H3 surface A browser login Code+PKCE + session cookie | OPEN   | 2026-12-03T22:40:59Z | Deterministic work merged (PRs #15091 / #15799 / #15958); sole remainder is the live production OAuth pass — genuine stop, verified by lane 1607-J. Not drawn.                                                  |
+| #14262 H4 agent credentials + surface C integration          | OPEN   | 2026-12-01T20:09:05Z | Browser issuance UI merged (PR #18171); production token signer not wired; waiting on H3 + provider gates. Not drawn.                                                                                           |
+| #14263 H5 native sync peer-auth confirmation                 | CLOSED | 2026-11-26T15:18:22Z | Unchanged.                                                                                                                                                                                                      |
+| #14264 H6 first-consumer full loop + #1182 retirement        | OPEN   | 2026-12-04T10:23:13Z | **Moved — recheck only.** Correctly blocked on H3/H4 per task 22922; #1182 decision recorded (follow-up #19525 / task 27357). No independently testable code slice exists until H3/H4 surfaces land. Not drawn. |
+| #14265 H7 gate-relaxation drill                              | CLOSED | 2026-11-27T20:31:27Z | Unchanged.                                                                                                                                                                                                      |
 
 Roster: 8 native children with this slice added (4 closed / 4 open at filing; 5 closed / 3 open once this slice closes).
 

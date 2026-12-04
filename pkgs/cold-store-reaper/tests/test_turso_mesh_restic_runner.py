@@ -191,7 +191,9 @@ class RunnerFixture(unittest.TestCase):
         ]
         return self.run_cli(args, extra_env=extra_env)
 
-    def run_inventory(self, inventory, date_text=None, file_input=False, extra_env=None):
+    def run_inventory(
+        self, inventory, date_text=None, file_input=False, extra_env=None
+    ):
         if file_input:
             inventory_path = self.repo.parent / "inventory.txt"
             inventory_path.write_text(inventory, encoding="utf-8")
@@ -352,13 +354,18 @@ class RunnerAcceptance(RunnerFixture):
         backups = [entry for entry in self.entries() if "backup" in entry["argv"]]
         self.assertEqual(len(backups), 2)
         self.assertEqual(
-            {next(arg[3:] for arg in entry["argv"] if arg.startswith("db=")) for entry in backups},
+            {
+                next(arg[3:] for arg in entry["argv"] if arg.startswith("db="))
+                for entry in backups
+            },
             {"general-5", "general-18"},
         )
         for entry in backups:
             self.assertIn("class-b", entry["argv"])
             self.assertIn("mesh=turso-mesh", entry["argv"])
-        forget = next(entry["argv"] for entry in self.entries() if "forget" in entry["argv"])
+        forget = next(
+            entry["argv"] for entry in self.entries() if "forget" in entry["argv"]
+        )
         self.assertIn("class-b", forget)
         self.assertNotIn("class-a", forget)
 
@@ -436,7 +443,9 @@ class RunnerAcceptance(RunnerFixture):
         self.assertEqual(self.entries(), [])
 
     def test_runtime_stdin_inventory_builds_due_only_class_b_run(self):
-        inventory = "general-5\ngeneral-18\noff-day-db\natlas\nfleet-platform\nfleet-queue\n"
+        inventory = (
+            "general-5\ngeneral-18\noff-day-db\natlas\nfleet-platform\nfleet-queue\n"
+        )
         status, output, error = self.run_inventory(inventory, "2026-12-04")
         self.assertEqual(status, 0, error)
         record = json.loads(output)
@@ -447,9 +456,7 @@ class RunnerAcceptance(RunnerFixture):
         self.assertEqual(
             record["excluded_class_a"], ["atlas", "fleet-platform", "fleet-queue"]
         )
-        self.assertEqual(
-            record["outcomes"], {"general-18": "ok", "general-5": "ok"}
-        )
+        self.assertEqual(record["outcomes"], {"general-18": "ok", "general-5": "ok"})
         self.assertEqual(self.export_calls(), ["general-18", "general-5"])
         backups = [entry for entry in self.entries() if "backup" in entry["argv"]]
         self.assertEqual(len(backups), 2)
