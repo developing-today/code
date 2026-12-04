@@ -208,7 +208,17 @@
     "queue_next_recheck_at": "2026-12-04T06:34:00Z",
     "queue_blocked_until": "2026-12-07T06:18:46Z",
     "queue_recheck_seconds_raw": null,
-    "queue_effective_recheck_seconds": 900
+    "queue_effective_recheck_seconds": 900,
+    "acceptance_contract": {
+      "authority": "Current issue #19505 acceptance and authored task note 30 override the stale payload.slice.done_check",
+      "payload_done_check_authoritative": false,
+      "effective_done_check": "cargo test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --test metadata_conformance",
+      "required_fixture_cases": 7,
+      "reject_zero_tests": true,
+      "source": "https://github.com/developing-today/code/issues/19505",
+      "no_payload_patch_available": true
+    },
+    "acceptance_contract_verified_at": "2026-12-04T06:30:54.679775+00:00"
   },
   "C-META-05": {
     "issue": 19506,
