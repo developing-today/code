@@ -131,7 +131,14 @@ describe("agg_coverage backfill", () => {
     const remote = remoteWith(EMPTY, calls);
     const result = await backfillCoverageToRemote(snapshot(), remote, true);
 
-    expect(result).toMatchObject({ mode: "apply", sourceCount: 2, sourceRepoCount: 3, imported: 2, reposImported: 3, verified: true });
+    expect(result).toMatchObject({
+      mode: "apply",
+      sourceCount: 2,
+      sourceRepoCount: 3,
+      imported: 2,
+      reposImported: 3,
+      verified: true,
+    });
     expect(calls).toEqual(["reports", "repos"]);
     const after = await remote.loadAll();
     expect(after.reports.map(({ slot }) => slot).sort()).toEqual(["baseline", "current"]);
@@ -141,7 +148,9 @@ describe("agg_coverage backfill", () => {
   test("a null-count row (unavailable, not zero) round-trips as null", async () => {
     const remote = remoteWith(EMPTY);
     const withNulls = snapshot({
-      current: report("2026-11-30T12:00:00Z", [{ ...repoRow("developing-today/code"), openIssues: null, gateNow: null, gateNext: null }]),
+      current: report("2026-11-30T12:00:00Z", [
+        { ...repoRow("developing-today/code"), openIssues: null, gateNow: null, gateNext: null },
+      ]),
     });
     const result = await backfillCoverageToRemote(withNulls, remote, true);
     expect(result.verified).toBe(true);

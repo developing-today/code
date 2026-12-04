@@ -53,10 +53,9 @@ describe("pm-service workers.dev health-only gate (#19525)", () => {
 
   test("POST /health on workers.dev is 404 — health is GET-only", async () => {
     const d1 = new CountingD1();
-    const response = await handlePmServiceFetch(
-      new Request(`${WORKERS_DEV}/health`, { method: "POST" }),
-      { PM_TENANT_D1: d1 },
-    );
+    const response = await handlePmServiceFetch(new Request(`${WORKERS_DEV}/health`, { method: "POST" }), {
+      PM_TENANT_D1: d1,
+    });
     expect(response.status).toBe(404);
     expect(d1.prepares).toBe(0);
   });
@@ -72,7 +71,7 @@ describe("pm-service workers.dev health-only gate (#19525)", () => {
 
   test("the same API path on a non-workers.dev host still reaches the tenant store", async () => {
     const d1 = new CountingD1();
-    const response = await handlePmServiceFetch(new Request("https://pm.security.cab/api/projects"), {
+    const response = await handlePmServiceFetch(new Request("https://pm.security.cab/api/projects.json"), {
       PM_TENANT_D1: d1,
     });
     expect(response.status).not.toBe(404);

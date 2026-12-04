@@ -9,17 +9,17 @@ prices or limits are invented here.
 
 ## Owning sources (folded, not replaced)
 
-| Workstream | Authoritative design/research used below |
-| --- | --- |
-| A | [Search §0/§4–7](../2026-12-02T23-02-56Z_design_atlas_search_v1_9092/note.md) |
-| B | [Mesh](../2026-11-23T16-34-18Z_design_backup_mesh/note.md) and [measured #9094 study](../2026-11-24T17-45-00Z_research_opencode-db-backup-economics-9094/2026-11-24T17-45-00Z_research_opencode-db-backup-economics-9094.md) |
-| C | [Metadata doctrine](../2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/note.md), fixtures and [code audit](metadata-gap-audit.md) |
-| D | [Classification model](../2026-11-21T21-32-00Z_design_atlas_classification_model_v1.md) |
-| E | [Continuous ingestion](../2026-12-03T03-25-00Z_design_atlas_continuous_ingestion_9097/note.md) and [sources inventory](../atlas-sources-inventory.md) |
-| F | [Composition census](../2026-11-25T11-33-10Z_report_atlas_embed_storage_composition_9098/2026-11-25T11-33-10Z_report_atlas_embed_storage_composition_9098.md), [hydration contract](../2026-11-27T04-30-00Z_bench_atlas_hydration_9098/2026-11-27T04-30-00Z_bench_atlas_hydration_9098.md), [Part C fold](../2026-11-13T03-40-00Z_design_id-atlas-summit/part-c/versioned-design.md) |
-| G | [Query-as-data](../2026-12-02T22-57-34Z_design_atlas_query_as_data_9099/note.md) |
-| H | [VFS evaluation](../2026-11-24_design_atlas_vfs_workstream_h_9100.md) |
-| I | [Worker instructions](../2026-12-03T08-10-00Z_design_atlas_worker_search_instructions_9101/note.md) |
+| Workstream | Authoritative design/research used below                                                                                                                                                                                                                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A          | [Search §0/§4–7](../2026-12-02T23-02-56Z_design_atlas_search_v1_9092/note.md)                                                                                                                                                                                                                                                                                                        |
+| B          | [Mesh](../2026-11-23T16-34-18Z_design_backup_mesh/note.md) and [measured #9094 study](../2026-11-24T17-45-00Z_research_opencode-db-backup-economics-9094/2026-11-24T17-45-00Z_research_opencode-db-backup-economics-9094.md)                                                                                                                                                         |
+| C          | [Metadata doctrine](../2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/note.md), fixtures and [code audit](metadata-gap-audit.md)                                                                                                                                                                                                                                               |
+| D          | [Classification model](../2026-11-21T21-32-00Z_design_atlas_classification_model_v1.md)                                                                                                                                                                                                                                                                                              |
+| E          | [Continuous ingestion](../2026-12-03T03-25-00Z_design_atlas_continuous_ingestion_9097/note.md) and [sources inventory](../atlas-sources-inventory.md)                                                                                                                                                                                                                                |
+| F          | [Composition census](../2026-11-25T11-33-10Z_report_atlas_embed_storage_composition_9098/2026-11-25T11-33-10Z_report_atlas_embed_storage_composition_9098.md), [hydration contract](../2026-11-27T04-30-00Z_bench_atlas_hydration_9098/2026-11-27T04-30-00Z_bench_atlas_hydration_9098.md), [Part C fold](../2026-11-13T03-40-00Z_design_id-atlas-summit/part-c/versioned-design.md) |
+| G          | [Query-as-data](../2026-12-02T22-57-34Z_design_atlas_query_as_data_9099/note.md)                                                                                                                                                                                                                                                                                                     |
+| H          | [VFS evaluation](../2026-11-24_design_atlas_vfs_workstream_h_9100.md)                                                                                                                                                                                                                                                                                                                |
+| I          | [Worker instructions](../2026-12-03T08-10-00Z_design_atlas_worker_search_instructions_9101/note.md)                                                                                                                                                                                                                                                                                  |
 
 The [ledger §2.1](../living/atlas-v1-design-set-ledger.md#21-version-crosswalk-2026-12-04-reconciliation)
 links V1 dated observations, V2 targets and already-owned later horizons.
@@ -30,7 +30,7 @@ these workstream-specific evidence/measurement owners.
 
 - **Research:** #10157 second-embedder matrix (5 candidates, **closed, no
   winner**); design §4 benchmark protocol (frozen corpus digest, `golden-311`
-  + held-out, 5 arms); ID/Atlas summit Part C #9133 `WorkloadSpec`.
+  - held-out, 5 arms); ID/Atlas summit Part C #9133 `WorkloadSpec`.
 - **Options:** monolith vs service fan-out vs Worker fan-out/hot-shard DO vs
   D1 (Vectorize/brute-force not comparable); indefinite DO cache vs
   watermark-bounded fresh/stale/fail-closed with `realtime`/`no_cache`; stay

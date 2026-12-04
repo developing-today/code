@@ -40,7 +40,7 @@ Confirmed:
   lossless coercions [code: atlas-core/src/classification.rs:60-137].
 - Atlas producers still write unversioned open JSON bags:
   `stage_artifact` writes `{repo,path,commit_sha,kind,language,unit,
-  embedded_at,chunks}` with no `schema_version` [code: stage.rs:491-501];
+embedded_at,chunks}` with no `schema_version` [code: stage.rs:491-501];
   `session_stage` writes `MessageMeta` with no version [code:
   session_stage.rs:107-131]; `repo_docs`, `notes`, `memory`, `reports`
   likewise build versionless `meta` bags [code: repo_docs.rs:82-87,
@@ -70,7 +70,7 @@ Corrections:
    `doctrine_projection` are explicitly unasserted ("no current reader
    projects") [code: pm-metadata-v1.json; README "Doctrine-projection
    cases"; gh_metadata.rs:2454-2456]. PM parse/preserve/reject conformance
-   *is* asserted; PM full projection is not.
+   _is_ asserted; PM full projection is not.
 
 Additional concrete finding: the Atlas conformance test has **no drift
 guard** between the vendored fixture and its design copy, unlike the PM
@@ -79,14 +79,14 @@ together" but nothing enforces it [code: metadata_conformance.rs:27-33].
 
 ## 2. Slice → state map (design note §7)
 
-| Slice | What §7 asks | Current state | Owner |
-| --- | --- | --- | --- |
-| 1 | Freeze PM and Atlas registries, enums, examples, hash vectors, extras/coercion cases | PM registry/doctrine landed (#9095, PR #12259). Atlas corpus field registry **does not exist**; the note says it "is owned by its corpus producer profile" but no such registry was filed. VFS location registry exists (#14177/#18487). Digest vectors file exists (2 vectors) but **no test consumes it**. | unowned |
-| 2 | Shared readers/writers: version dispatch, preserve unknowns, mismatch reporting, lossless coercions, exact-byte identity, immutable reads | PM reader landed (#9073/#9074) minus coercions. VFS profile reader landed (#18487). **Atlas corpus envelope reader absent.** | unowned |
-| 3 | PM `fleet gh` create/update | Landed (#9073, closed 2026-11-24) | #9073 |
-| 4 | Metadata store/query | Landed (#9074, closed 2026-11-24) | #9074 |
-| 5 | Compatibility adapters + reclassification | Fresh-review correction: #12405 / `review_schema_change` already own changed-section selection and no-restamp. Corpus published-version dispatch is C-META-02. Do not duplicate those owners. | #12405 + #19503 |
-| 6 | Conformance and safety: exact-byte IDs, parse/serialize, enums, coercion, prior-version, links, signatures | PM executable cases asserted; **Atlas 3 projection cases unasserted**; digest vectors unasserted; drift guard missing | unowned |
+| Slice | What §7 asks                                                                                                                              | Current state                                                                                                                                                                                                                                                                                                | Owner           |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------- |
+| 1     | Freeze PM and Atlas registries, enums, examples, hash vectors, extras/coercion cases                                                      | PM registry/doctrine landed (#9095, PR #12259). Atlas corpus field registry **does not exist**; the note says it "is owned by its corpus producer profile" but no such registry was filed. VFS location registry exists (#14177/#18487). Digest vectors file exists (2 vectors) but **no test consumes it**. | unowned         |
+| 2     | Shared readers/writers: version dispatch, preserve unknowns, mismatch reporting, lossless coercions, exact-byte identity, immutable reads | PM reader landed (#9073/#9074) minus coercions. VFS profile reader landed (#18487). **Atlas corpus envelope reader absent.**                                                                                                                                                                                 | unowned         |
+| 3     | PM `fleet gh` create/update                                                                                                               | Landed (#9073, closed 2026-11-24)                                                                                                                                                                                                                                                                            | #9073           |
+| 4     | Metadata store/query                                                                                                                      | Landed (#9074, closed 2026-11-24)                                                                                                                                                                                                                                                                            | #9074           |
+| 5     | Compatibility adapters + reclassification                                                                                                 | Fresh-review correction: #12405 / `review_schema_change` already own changed-section selection and no-restamp. Corpus published-version dispatch is C-META-02. Do not duplicate those owners.                                                                                                                | #12405 + #19503 |
+| 6     | Conformance and safety: exact-byte IDs, parse/serialize, enums, coercion, prior-version, links, signatures                                | PM executable cases asserted; **Atlas 3 projection cases unasserted**; digest vectors unasserted; drift guard missing                                                                                                                                                                                        | unowned         |
 
 ## 3. Live issue and PR state (2026-12-04)
 

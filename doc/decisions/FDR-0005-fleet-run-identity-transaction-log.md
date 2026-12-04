@@ -30,12 +30,12 @@ A direct GitHub UI/API close is outside this Fleet-specific guarantee. If a clos
 
 ## Options considered
 
-| Option | Decision |
-| --- | --- |
-| Full proposal: general init, run identity on every mutation, complete transaction log and Atlas ingestion | Rejected as broader than the incident and the existing closure-specific path. |
-| Mutations-only run identity and a complete log for all writes | Rejected for the same reason; unrelated comments, edits, and reads do not help identify a Fleet close. |
-| Closure-specific record with an operation ID and existing actor/task/session binding | Accepted. It records the operation that caused the incident and uses the existing reason, query, and backup machinery. |
-| No attribution record | Rejected; it leaves future Fleet closes as timeline-only events. |
+| Option                                                                                                    | Decision                                                                                                               |
+| --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Full proposal: general init, run identity on every mutation, complete transaction log and Atlas ingestion | Rejected as broader than the incident and the existing closure-specific path.                                          |
+| Mutations-only run identity and a complete log for all writes                                             | Rejected for the same reason; unrelated comments, edits, and reads do not help identify a Fleet close.                 |
+| Closure-specific record with an operation ID and existing actor/task/session binding                      | Accepted. It records the operation that caused the incident and uses the existing reason, query, and backup machinery. |
+| No attribution record                                                                                     | Rejected; it leaves future Fleet closes as timeline-only events.                                                       |
 
 ## Evidence and rationale
 

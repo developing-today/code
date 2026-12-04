@@ -1769,3 +1769,22 @@ expect {
         and !Line.has_escape(st)
         and wants(m1) == "{}"
 }
+
+expect {
+    # A blank interior cell is part of a two-dimensional dependency range
+    # even when its endpoints are reversed.
+    a = update(update(init(0), 1, "CLEAR"), 1, "SET A1 2")
+    b = update(a, 1, "SET B3 8")
+    c = update(b, 1, "SET D1 =SUM(B3:A1)")
+    d = update(c, 1, "SET D2 =COUNT(B3:A1)")
+    sparse = update(d, 1, "SET D3 =SUM(A1:B3)")
+    filled = update(sparse, 1, "SET A2 5")
+    resumed = restore(snapshot(filled))
+    val_to_str(lookup_val(sparse.cells, "D1")) == "10"
+        and val_to_str(lookup_val(sparse.cells, "D2")) == "2"
+        and val_to_str(lookup_val(sparse.cells, "D3")) == "10"
+        and val_to_str(lookup_val(filled.cells, "D1")) == "15"
+        and val_to_str(lookup_val(filled.cells, "D2")) == "3"
+        and val_to_str(lookup_val(filled.cells, "D3")) == "15"
+        and records(resumed) == records(filled)
+}

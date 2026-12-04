@@ -441,7 +441,9 @@ class TestLaunch(unittest.TestCase):
         self.assertTrue(rec["ok"], rec)
         self.assertEqual(rec["routing"]["tier"], "frontier")
         self.assertFalse(rec["routing"]["escalation_reason_recorded"])
-        rec2, _d2 = self.run_launch(rows_kw={"claimed": [claimed_row()]}, fq=FakeQueue())
+        rec2, _d2 = self.run_launch(
+            rows_kw={"claimed": [claimed_row()]}, fq=FakeQueue()
+        )
         self.assertEqual(rec2["routing"]["tier"], "workhorse")
 
     def test_sink_claim_failure_launches_nothing(self):

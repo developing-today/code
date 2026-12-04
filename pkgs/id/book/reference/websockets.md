@@ -212,10 +212,12 @@ Rules that apply to every frame:
 
 ### Contract revisions
 
-Two contract revisions are referenced in the code:
+The world WebSocket uses version 1 of the [shell contract](https://github.com/developing-today/code/blob/main/pkgs/id/contract/shell-contract.v1.json). Its `revision` field tracks additive changes; refer to that file for the current complete schema. Selected milestones relevant to WebSocket clients:
 
 - **Revision 11** — agent profiles and semantic diffs. The subscribable event classes are `chat_posted`, `input_applied`, `object_changed`, `system_event` and `program_changed`. Two further change kinds exist and are not subscribable: `region_changed` and `notification`.
 - **Revision 12** — negotiated binary MessagePack screen patches. This revision applies only on byte-capable transports.
+- **Revision 19** — `join.expected_module_hash` optionally binds admission to the expected executable bytes.
+- **Revision 21** — `join.expected_release_identity` optionally also binds admission to the digest of the exact signed manifest. That distinguishes releases that share executable bytes but differ in their declarations.
 
 ### Worked example
 
