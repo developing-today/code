@@ -27,6 +27,7 @@ import {
   testRunsFromSheetRows,
   type AaRawPayload,
 } from "../src/aa.ts";
+import { toggleCompareSelection } from "../src/assets/aa-explorer-computations.js";
 import { PAGES } from "../src/pages.ts";
 import { renderAa } from "../src/render.ts";
 import { FIXTURE_AA, fixtureSource } from "../src/sources/fixtures.ts";
@@ -903,6 +904,11 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain('id="xpl-compare-tray"');
     expect(html).toContain("Compare up to six catalog models side by side");
     expect(html).toContain("data-compare-model");
+    expect(html).toContain("data-compare-remove");
+    expect(html).toContain("aria-pressed=");
+    expect(html).toContain("The tray is full; remove a model to add another");
+    expect(html).toContain("Add to compare");
+    expect(html).toContain("Side-by-side model comparison, in selected order");
   });
 
   test("null and absent sections render honest banners, no tables", () => {
@@ -943,6 +949,42 @@ describe("aa-explorer manifest + render", () => {
   test("fixtureSource().aa() returns the fixture section", async () => {
     const section = await fixtureSource().aa();
     expect(section?.status).toBe("ok");
+  });
+});
+
+describe("Site 2 compare-tray selection model", () => {
+  test("generated toggle traces match an ordered reference model and never exceed six distinct catalog keys", () => {
+    const referenceToggle = (selected: string[], id: string, limit: number): string[] => {
+      const index = selected.indexOf(id);
+      if (index >= 0) return selected.filter((candidate) => candidate !== id);
+      return selected.length < limit ? [...selected, id] : selected;
+    };
+    let seed = 0x53495432;
+    const draw = (limit: number) => {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      return Math.floor((seed / 2 ** 32) * limit);
+    };
+    const ids = Array.from({ length: 9 }, (_, index) => `provider/model-${index}`);
+    let observed: string[] = [];
+    let expected: string[] = [];
+
+    for (let step = 0; step < 1_000; step++) {
+      const id = ids[draw(ids.length)];
+      observed = toggleCompareSelection(observed, id, 6);
+      expected = referenceToggle(expected, id, 6);
+      expect(observed).toEqual(expected);
+      expect(observed.length).toBeLessThanOrEqual(6);
+      expect(new Set(observed).size).toBe(observed.length);
+    }
+
+    expect(toggleCompareSelection(["a", "a", "b", "c", "d", "e", "f", "g"], "h", 6)).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+    ]);
   });
 });
 
