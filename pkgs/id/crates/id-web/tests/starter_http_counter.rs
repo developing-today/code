@@ -74,7 +74,7 @@ async fn shipped_text_counter_accepts_input_on_held_http_session() {
     let service = WorldService::new(world.clone(), Some("admin".to_owned())).with_blob_store(blobs);
     let wasm = include_bytes!("../../../examples/roc-text-counter/text-counter.wasm");
     let hash = Hash::new(wasm).to_string();
-    service
+    let (installed_hash, _) = service
         .install_wasm(Some("admin"), wasm.to_vec(), 7, &hash)
         .await
         .unwrap();
@@ -90,7 +90,11 @@ async fn shipped_text_counter_accepts_input_on_held_http_session() {
 
     post(
         &router,
-        json!({"type": "join", "capability": capability.expose()}),
+        json!({
+            "type": "join",
+            "capability": capability.expose(),
+            "expected_module_hash": installed_hash,
+        }),
     )
     .await;
     let response = router
