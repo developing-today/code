@@ -3473,10 +3473,10 @@ mod tests {
         );
         // Oscillation nets out: a raise then a lower is no drift.
         let wobble = [
-            applied("700", 50, 40, MoveOrigin::Automatic, NOW - 20 * DAY),
-            applied("700", 40, 50, MoveOrigin::Automatic, NOW - 10 * DAY),
+            applied("700", 50, 49, MoveOrigin::Automatic, NOW - 20 * DAY),
+            applied("700", 49, 50, MoveOrigin::Automatic, NOW - 10 * DAY),
         ];
-        let lower = proposed("700", 50, 40, MoveOrigin::Automatic, 90);
+        let lower = proposed("700", 50, 49, MoveOrigin::Automatic, 90);
         assert_eq!(decide(&lower, &wobble, None).unwrap(), allow);
         // Moves outside the window no longer count.
         let old = [
