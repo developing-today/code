@@ -20,7 +20,8 @@ Oracles:
   log are compared with the supplied due-cohort plan; only its names
   are exported, all snapshots/retention carry the class-B tag, an
   injected sibling failure is recorded without stopping a successful
-  database, and a class-A name in the plan is rejected before commands.
+  database, and class-A/off-cohort names in the plan are rejected before
+  commands.
 
 Run:  python3 -m pytest pkgs/cold-store-reaper/tests/test_turso_mesh_restic_runner.py
 """
@@ -376,6 +377,21 @@ class RunnerAcceptance(RunnerFixture):
         status, _, error = self.run_plan(plan)
         self.assertEqual(status, 2)
         self.assertIn("class-A database atlas is not allowed", error)
+        self.assertEqual(self.export_calls(), [])
+        self.assertEqual(self.entries(), [])
+
+    def test_off_cohort_database_is_rejected_before_external_commands(self):
+        plan = {
+            "date": "2026-12-04",
+            "cohort": 1,
+            "databases": ["off-day-db"],
+            "excluded_class_a": ["atlas", "fleet-platform", "fleet-queue"],
+            "class_b_total": 1,
+            "cohorts": 14,
+        }
+        status, _, error = self.run_plan(plan)
+        self.assertEqual(status, 2)
+        self.assertIn("database off-day-db is not assigned to due cohort 1", error)
         self.assertEqual(self.export_calls(), [])
         self.assertEqual(self.entries(), [])
 
