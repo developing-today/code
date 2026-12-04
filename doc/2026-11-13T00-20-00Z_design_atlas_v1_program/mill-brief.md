@@ -40,11 +40,11 @@ You own exactly one directory, named in your launch prompt, of the form
 `doc/2026-11-13T00-30-00Z_design_atlas_v1_<slug>/`. You write exactly
 three files in it and no file anywhere else:
 
-| File          | Content                                                                                 |
-| ------------- | --------------------------------------------------------------------------------------- |
+| File          | Content                                                                                        |
+| ------------- | ---------------------------------------------------------------------------------------------- |
 | `research.md` | State-of-the-art expansion: evidence, prior art, options with what makes each better or worse. |
-| `note.md`     | The versioned design.                                                                   |
-| `issues.md`   | Granular implementation issue specifications, in the exact format of §6.                |
+| `note.md`     | The versioned design.                                                                          |
+| `issues.md`   | Granular implementation issue specifications, in the exact format of §6.                       |
 
 Do not run `git add`, `git commit`, `git push`, `git stash` or any other
 command that changes Git state. Do not create, edit, close or comment on
@@ -252,19 +252,19 @@ cross workstream boundaries, and state in your Interfaces section what
 you need from each. The owning workstream fixes the exact field names;
 the summit reconciles them afterwards.
 
-| Term                   | Meaning                                                                                                                               | Owner         |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| **Metadata object**    | The versioned metadata carried by every item, embed and query. It has a schema version and an `extras` dictionary.                   | C (#9095)     |
-| **schema version**     | The version carried inside every Metadata object.                                                                                     | C (#9095)     |
-| **sensitivity**        | The strict safety enum on every embed; today `shareable < personal < local-only < secret-bearing`.                                    | D (#9096)     |
-| **disclosure context** | The surface a result is going to (for example a fleet task agent, or a public GitHub comment). Search filters by it; queries record it. | D (#9096)     |
-| **corpus watermark**   | The value that changes whenever the corpus changes. Ingestion advances it; the cache keys on it; query records store it.              | E (#9097)     |
-| **embedder identity**  | What names the model that produced a vector: model, revision, dimensions, prompt policy.                                              | A3 (#9092)    |
-| **content address**    | The hash that names immutable bytes in the content-addressed store. The store itself is #9084's.                                      | #9084; F, H consume |
-| **location record**    | One place where given bytes were seen: path, host, date, originating process. A reference in #9084's sense.                           | H (#9100)     |
-| **query record**       | The stored record of one query: text, every flag and parameter, disclosure context, tool hashes and versions, corpus watermark.       | G (#9099)     |
-| **shard manifest**     | The self-describing `atlas_manifest` of a shard, which exists today.                                                                  | A2 (#9092)    |
-| **search surface**     | Any of: CLI, service protocol (`fleet serve search`), hosted Worker, MCP namespace.                                                    | A1 (#9092)    |
+| Term                   | Meaning                                                                                                                                 | Owner               |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| **Metadata object**    | The versioned metadata carried by every item, embed and query. It has a schema version and an `extras` dictionary.                      | C (#9095)           |
+| **schema version**     | The version carried inside every Metadata object.                                                                                       | C (#9095)           |
+| **sensitivity**        | The strict safety enum on every embed; today `shareable < personal < local-only < secret-bearing`.                                      | D (#9096)           |
+| **disclosure context** | The surface a result is going to (for example a fleet task agent, or a public GitHub comment). Search filters by it; queries record it. | D (#9096)           |
+| **corpus watermark**   | The value that changes whenever the corpus changes. Ingestion advances it; the cache keys on it; query records store it.                | E (#9097)           |
+| **embedder identity**  | What names the model that produced a vector: model, revision, dimensions, prompt policy.                                                | A3 (#9092)          |
+| **content address**    | The hash that names immutable bytes in the content-addressed store. The store itself is #9084's.                                        | #9084; F, H consume |
+| **location record**    | One place where given bytes were seen: path, host, date, originating process. A reference in #9084's sense.                             | H (#9100)           |
+| **query record**       | The stored record of one query: text, every flag and parameter, disclosure context, tool hashes and versions, corpus watermark.         | G (#9099)           |
+| **shard manifest**     | The self-describing `atlas_manifest` of a shard, which exists today.                                                                    | A2 (#9092)          |
+| **search surface**     | Any of: CLI, service protocol (`fleet serve search`), hosted Worker, MCP namespace.                                                     | A1 (#9092)          |
 
 Workstream prefixes: A1 search contract, query understanding and cache;
 A2 fan-out, Durable Objects and shard benchmarks; A3 second embedder and

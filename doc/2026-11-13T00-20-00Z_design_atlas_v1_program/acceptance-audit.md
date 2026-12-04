@@ -22,19 +22,19 @@ filing state; do not treat the snapshot's parentless counts as live state.
 
 ## Census
 
-| # | § | State | Native children | Other key issues | Design (merged) |
-|---|---|---|---|---|---|
-| 9091 | starter | OPEN/REOPENED | 0 | — | §J; ledger r8; Drew batch |
-| 9092 | A | OPEN | 8; A1–A5,A8 closed; **A6 #18632, A7 #18633 open** | #10154/#10166; #9133 | #18616; harness #18889 |
-| 9093 | B | OPEN | **0** (legs prose-only) | #13461,#13463 open; see list | #13467; #9094 folded; #19269 |
-| 9094 | B-research | CLOSED | 0 | — | measured study |
-| 9095 | C | OPEN | **0** | #9073/#9074; #9060 §12; #14177/#18487 closed | #12259; #13527 fixtures |
-| 9096 | D | CLOSED | 4 all closed | #12406 (`#8479`) open, parentless | #12399 |
-| 9097 | E | OPEN | 10 **all closed** | #6023/#8622/#8626/#14162 closed | #18770 + inventory |
-| 9098 | F | OPEN | **0** | #13107 open, parentless; #9084 closed | composition/cost/hydration records |
-| 9099 | G | OPEN | 8 **all closed** | #8245/#8246/#7647 | #18605; G7 report |
-| 9100 | H | CLOSED | 4 all closed | #9115,#9084,#3125 | #14176 + H1–H4 |
-| 9101 | I | CLOSED | 6 **all closed** | — | #18944 |
+| #    | §          | State         | Native children                                   | Other key issues                             | Design (merged)                    |
+| ---- | ---------- | ------------- | ------------------------------------------------- | -------------------------------------------- | ---------------------------------- |
+| 9091 | starter    | OPEN/REOPENED | 0                                                 | —                                            | §J; ledger r8; Drew batch          |
+| 9092 | A          | OPEN          | 8; A1–A5,A8 closed; **A6 #18632, A7 #18633 open** | #10154/#10166; #9133                         | #18616; harness #18889             |
+| 9093 | B          | OPEN          | **0** (legs prose-only)                           | #13461,#13463 open; see list                 | #13467; #9094 folded; #19269       |
+| 9094 | B-research | CLOSED        | 0                                                 | —                                            | measured study                     |
+| 9095 | C          | OPEN          | **0**                                             | #9073/#9074; #9060 §12; #14177/#18487 closed | #12259; #13527 fixtures            |
+| 9096 | D          | CLOSED        | 4 all closed                                      | #12406 (`#8479`) open, parentless            | #12399                             |
+| 9097 | E          | OPEN          | 10 **all closed**                                 | #6023/#8622/#8626/#14162 closed              | #18770 + inventory                 |
+| 9098 | F          | OPEN          | **0**                                             | #13107 open, parentless; #9084 closed        | composition/cost/hydration records |
+| 9099 | G          | OPEN          | 8 **all closed**                                  | #8245/#8246/#7647                            | #18605; G7 report                  |
+| 9100 | H          | CLOSED        | 4 all closed                                      | #9115,#9084,#3125                            | #14176 + H1–H4                     |
+| 9101 | I          | CLOSED        | 6 **all closed**                                  | —                                            | #18944                             |
 
 **B readback (2026-12-04):** #13455, #13456, #13457, #13458, #13461, #13463,
 #14250, #14251 **OPEN**; #13459, #13462, #14247, #17628 **CLOSED**; #17643
@@ -171,13 +171,13 @@ measurement evidence, C fixtures an oracle, not a reader.
 
 ### Remaining five-box gate
 
-| Box | Evidence now | Remaining action |
-| --- | --- | --- |
-| 1 — statement inventory | 34/34 exact, #19504 merged | final judge confirm no regression |
-| 2 — versioned designs/folds | A/B/C/D/E/G/H/I on main; F amendment + crosswalk reviewed in diff | merge fold/reconciliation; read back main links |
+| Box                                | Evidence now                                                                                                                        | Remaining action                                                                  |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| 1 — statement inventory            | 34/34 exact, #19504 merged                                                                                                          | final judge confirm no regression                                                 |
+| 2 — versioned designs/folds        | A/B/C/D/E/G/H/I on main; F amendment + crosswalk reviewed in diff                                                                   | merge fold/reconciliation; read back main links                                   |
 | 3 — granular implementation issues | existing A–I slices plus five Atlas C issues and one PM parity tail; labels/parents/oracles and GitHub + queue hard edges read back | final judge and merge Metadata routing/receipts; no implementation-complete claim |
-| 4 — answered/batched questions | Q1–Q10 register: Q1–Q9 on main via #19504; Q10 Metadata ownership decision/evidence in this follow-through | merge Q10; no person wait or operation grant |
-| 5 — current checklist | r9 and this audit reflect live census | merge; update #9091 with exact PR/issue/task evidence |
+| 4 — answered/batched questions     | Q1–Q10 register: Q1–Q9 on main via #19504; Q10 Metadata ownership decision/evidence in this follow-through                          | merge Q10; no person wait or operation grant                                      |
+| 5 — current checklist              | r9 and this audit reflect live census                                                                                               | merge; update #9091 with exact PR/issue/task evidence                             |
 
 Compact native-child/closure-comment readback additionally confirms A:8,
 B:13, C:6, D:5, E:10, F:1, G:8, H:4 and I:6 native children. E/G design closure

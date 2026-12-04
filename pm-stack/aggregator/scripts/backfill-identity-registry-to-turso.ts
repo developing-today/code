@@ -6,7 +6,10 @@
 // reads or Turso network access.
 import { readFile } from "node:fs/promises";
 import { createTursoIdentityRegistryRemote } from "../src/remote-stores.ts";
-import { backfillIdentityRegistryToRemote, parseIdentityRegistryBackfillFile } from "../src/identity-registry-backfill.ts";
+import {
+  backfillIdentityRegistryToRemote,
+  parseIdentityRegistryBackfillFile,
+} from "../src/identity-registry-backfill.ts";
 
 interface Args {
   registry?: string;

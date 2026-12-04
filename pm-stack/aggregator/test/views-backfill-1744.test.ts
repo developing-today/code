@@ -92,18 +92,13 @@ describe("agg_views backfill", () => {
       /duplicate view name/,
     );
     expect(() =>
-      parseViewsBackfillFile(
-        file([view({ isDefault: true }), view({ id: "vw-def", name: "Other", isDefault: true })]),
-      ),
+      parseViewsBackfillFile(file([view({ isDefault: true }), view({ id: "vw-def", name: "Other", isDefault: true })])),
     ).toThrow(/second default view/);
   });
 
   test("the same name under different owners and defaults for different owners are fine", () => {
     const rows = parseViewsBackfillFile(
-      file([
-        view({ isDefault: true }),
-        view({ id: "vw-def", owner: "agent:archer", isDefault: true }),
-      ]),
+      file([view({ isDefault: true }), view({ id: "vw-def", owner: "agent:archer", isDefault: true })]),
     );
     expect(rows).toHaveLength(2);
   });

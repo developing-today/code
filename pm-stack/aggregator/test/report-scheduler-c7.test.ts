@@ -2,12 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { chicagoCalendarDate, ensureCurrentDailyReport, ensureDailyReport } from "../src/report-scheduler.ts";
 import {
-  chicagoCalendarDate,
-  ensureCurrentDailyReport,
-  ensureDailyReport,
-} from "../src/report-scheduler.ts";
-import { appendReportRecord, makeReportRecord, readCurrentReportRecords, readReportRecords } from "../src/report-records.ts";
+  appendReportRecord,
+  makeReportRecord,
+  readCurrentReportRecords,
+  readReportRecords,
+} from "../src/report-records.ts";
 import { dailyReportPeriod } from "../src/report-periods.ts";
 
 const tempDirs: string[] = [];

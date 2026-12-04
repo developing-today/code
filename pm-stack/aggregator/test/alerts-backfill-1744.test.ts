@@ -85,9 +85,7 @@ function remoteWith(initial: AlertsExport, calls: string[] = []): AlertsRemote {
     },
     async insertIncidentEvents(rows) {
       calls.push("events");
-      state.incident_events.push(
-        ...rows.map((row) => ({ ...row, detail: row.detail ? { ...row.detail } : null })),
-      );
+      state.incident_events.push(...rows.map((row) => ({ ...row, detail: row.detail ? { ...row.detail } : null })));
     },
     async insertNotificationSends(rows) {
       calls.push("sends");
@@ -178,14 +176,16 @@ describe("agg_alerts_* backfill", () => {
     expect(() => parseAlertsBackfillFile(envelope({ incident_events: [event({ incident_id: "inc_nope" })] }))).toThrow(
       /names unknown incident/,
     );
-    expect(() => parseAlertsBackfillFile(envelope({ notification_sends: [send({ incident_id: "inc_nope" })] }))).toThrow(
-      /names unknown incident/,
-    );
+    expect(() =>
+      parseAlertsBackfillFile(envelope({ notification_sends: [send({ incident_id: "inc_nope" })] })),
+    ).toThrow(/names unknown incident/);
   });
 
   test("rejects a send with no timestamp to resolve and a non-integer id", () => {
     const { sent_at: _s, created_at: _c, ...bare } = send();
-    expect(() => parseAlertsBackfillFile(envelope({ notification_sends: [bare] }))).toThrow(/no sent_at, at or created_at/);
+    expect(() => parseAlertsBackfillFile(envelope({ notification_sends: [bare] }))).toThrow(
+      /no sent_at, at or created_at/,
+    );
     expect(() => parseAlertsBackfillFile(envelope({ incident_events: [event({ id: 1.5 })] }))).toThrow(
       /id must be an integer/,
     );
