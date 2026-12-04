@@ -243,7 +243,20 @@ next_completion_id : List(CompletionRec), U64 -> Str
 next_completion_id = |completions, candidate| {
     cid = "rec-${U64.to_str(candidate)}"
     if List.any(completions, |c| c.id == cid) {
-        next_completion_id(completions, candidate + 1)
+        # The collision path builds one index rather than rescanning the
+        # completions list for every reserved numeric suffix.
+        used = Dict.from_list(List.map_with_index(completions, |c, idx| (c.id, idx)))
+        first_unused_completion_id(used, candidate + 1)
+    } else {
+        cid
+    }
+}
+
+first_unused_completion_id : Dict(Str, U64), U64 -> Str
+first_unused_completion_id = |used, candidate| {
+    cid = "rec-${U64.to_str(candidate)}"
+    if Dict.contains(used, cid) {
+        first_unused_completion_id(used, candidate + 1)
     } else {
         cid
     }
@@ -526,4 +539,16 @@ expect {
     and List.map(generated.expectations, |e| e.streak) == [1]
     and conflicting.outcome == "completion-already-recorded"
     and conflicting.completions == generated.completions and conflicting.expectations == generated.expectations
+}
+
+expect {
+    started = update(init(0), 1, "{\"kind\":\"expectation\",\"id\":\"reading\",\"target_count\":5}")
+    a = update(started, 1, "{\"kind\":\"record\",\"id\":\"rec-4\",\"expectation_id\":\"reading\",\"author\":\"A\"}")
+    b = update(a, 1, "{\"kind\":\"record\",\"id\":\"rec-5\",\"expectation_id\":\"reading\",\"author\":\"A\"}")
+    c = update(b, 1, "{\"kind\":\"record\",\"id\":\"rec-6\",\"expectation_id\":\"reading\",\"author\":\"A\"}")
+    d = stdio_update(c, "didit reading A")
+    e = stdio_update(d, "didit reading A")
+    List.map(e.completions, |r| r.id) == ["rec-4", "rec-5", "rec-6", "rec-7", "rec-8"]
+    and evaluate_expectation(d, "reading") == { listed: 4, trusted: 4, verdict: "due" }
+    and evaluate_expectation(e, "reading") == { listed: 5, trusted: 5, verdict: "satisfied" }
 }
