@@ -2914,7 +2914,7 @@ fn test_cli_parse_world_new_and_stats() {
         },
         other => panic!("unexpected: {other:?}"),
     }
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     {
         let cli = Cli::parse_from([
             "id", "world", "measure", "--module", "a.wasm", "--input", "ff", "--input", "00",
@@ -3059,7 +3059,7 @@ fn test_cli_parse_world_record() {
     }
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 #[test]
 fn test_cli_parse_world_replay() {
     let cli = Cli::parse_from([
@@ -3108,7 +3108,7 @@ fn test_cli_parse_world_replay() {
     );
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 #[test]
 fn test_cli_parse_world_verify() {
     let cli = Cli::parse_from([
@@ -3436,7 +3436,7 @@ fn world_journal_subcommands_parse() {
 
 /// #8546: `id world program updates|update|policy` parse through the CLI
 /// surface, with `update` changing nothing unless `--approve` is given.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 #[test]
 fn world_program_subcommands_parse() {
     let program = |argv: &[&str]| {

@@ -39,7 +39,7 @@ use std::io::{self, BufRead, Read};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 use crate::sandbox::CallMetrics;
 use crate::world::{
     JournalEntry, MAX_JOURNAL_VERSION, MetricsSnapshot, journal_version_required_by,
@@ -309,7 +309,7 @@ pub struct ProgramCallCounts {
     pub since_unix_ms: Option<u64>,
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 impl ProgramCallCounts {
     /// The counts from a program instance's call metrics.
     #[must_use]

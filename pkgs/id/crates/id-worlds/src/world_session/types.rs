@@ -238,7 +238,7 @@ pub(crate) const SEMANTIC_EVENT_CLASSES: &[&str] = &[
 ];
 
 // Install frames are only produced/consumed with the `sandbox` feature.
-#[cfg_attr(not(feature = "sandbox"), allow(dead_code))]
+#[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ClientFrame {
@@ -642,7 +642,7 @@ pub struct ModuleSignature {
 }
 
 // Install frames are only produced/consumed with the `sandbox` feature.
-#[cfg_attr(not(feature = "sandbox"), allow(dead_code))]
+#[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ServerFrame<'a> {
@@ -984,7 +984,7 @@ pub enum InstallError {
 
 /// One source file in a compile request.
 #[derive(Debug, Deserialize)]
-#[cfg_attr(not(feature = "sandbox"), allow(dead_code))]
+#[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 pub(crate) struct CompileFile {
     pub(crate) name: String,
     pub(crate) content: String,
