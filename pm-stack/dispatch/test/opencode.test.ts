@@ -253,6 +253,18 @@ describe("OpenCodeClient.listSessions completeness (#13149)", () => {
     expect(sessions[200]).toEqual({ id: "ses-200", directory: "/worktrees/occupied" });
   });
 
+  test("follows an explicit next cursor even when the current page is short", async () => {
+    requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "none";
+    totalSessions = 150;
+    const client = new OpenCodeClient(stubUrl, authFile("ls-short-page-next.json", JSON.stringify({ password: "pw" })));
+    const sessions = await collectSessions(client);
+    expect(requestedLimits).toEqual([200, 200]);
+    expect(requestedCursors).toEqual([null, "cursor-150"]);
+    expect(sessions).toHaveLength(150);
+  });
+
   test("fails closed when a full page has no next cursor", async () => {
     requestedLimits = [];
     requestedCursors = [];
