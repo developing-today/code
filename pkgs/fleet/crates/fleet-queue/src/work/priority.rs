@@ -10,12 +10,11 @@
 //!
 //! What this module fixes, stated once:
 //!
-//! * **Ratified values are exact.** Drew's #7030 bands
-//!   (`expedite = 15`, `next-up = 25`) are first-class members of the
-//!   queue profile. A value is either a member of its profile or a
-//!   typed [`PriorityError::OffProfile`] — it is never snapped to the
-//!   nearest scale value (the adapter defect the design names:
-//!   `15 → 10`, `25 → 20`).
+//! * **Queue priorities are free integers.** Every `fleet.queue` value
+//!   from 1 through 999 is valid and stored unchanged. Drew's #7030
+//!   anchors (`expedite = 15`, `next-up = 25`) are named projections;
+//!   they do not restrict other integers. Custom profiles may still be
+//!   discrete, and values are never snapped to another anchor.
 //! * **Profiles are versioned and never compared across.** A
 //!   [`PriorityValue`] carries its profile identity and version;
 //!   comparing values from different profiles is a typed
@@ -287,9 +286,10 @@ pub struct ProfileEntry {
     pub evidence_refs: Vec<String>,
 }
 
-/// A versioned priority profile (`fleet.priority-profile/v1`): the
-/// closed set of values a producer may store and a consumer must
-/// read back unchanged. Lower values claim sooner.
+/// A versioned priority profile (`fleet.priority-profile/v1`) and its
+/// named anchors. `fleet.queue` accepts every integer from 1 through
+/// 999; other profiles may restrict values to their entries. Lower
+/// values claim sooner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriorityProfile {
     /// `fleet.priority-profile/v1`.
@@ -825,8 +825,8 @@ pub fn check_priority_write(
     }
 }
 
-/// Golden ordering of the queue profile, value → name, for fixtures
-/// and adapters that must agree on the exact member set.
+/// Golden ordering of the queue profile's named anchors, value → name,
+/// for fixtures and adapters that need the shared label projections.
 pub fn queue_v1_golden() -> BTreeMap<i64, &'static str> {
     BTreeMap::from([
         (10, "critical"),
