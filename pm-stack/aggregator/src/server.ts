@@ -58,6 +58,7 @@ import { requireHome } from "./home.ts";
 import { createPromptWsSession, type PromptWsSession } from "./prompt-ws.ts";
 import { readHostHealthSnapshot } from "./host-health.ts";
 import { startPmCoreSchedulers } from "./pm-core-wiring.ts";
+import { startPmCoreProjectorListener } from "./pm-core-projector-listener.ts";
 import { startNotifyRelay } from "./notify-relay.ts";
 import { applyEdgeAnswer } from "./needs-drew-answer.ts";
 import { alertsIntakeAuthorized } from "./server-alert-routes.ts";
@@ -2126,6 +2127,16 @@ async function fetchHandler(req: Request, remoteAddress?: string): Promise<Respo
 interface PromptWsData {
   promptId: string;
   session?: PromptWsSession;
+}
+
+// #8570: optionally host the Projector listener in pm-aggregator. It has a
+// distinct loopback port and shares the configured projector store; the
+// standalone service remains the deployment default until the next slice.
+const pmCoreProjectorServer = await startPmCoreProjectorListener(process.env, [cfg.port, cfg.freshnessPort]);
+if (pmCoreProjectorServer) {
+  console.log(
+    `pm-core projector listening on http://${pmCoreProjectorServer.hostname}:${pmCoreProjectorServer.port}`,
+  );
 }
 
 /**
