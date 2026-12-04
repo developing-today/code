@@ -106,6 +106,8 @@ beforeAll(async () => {
   expect(stored.map((r) => r.id)).toContain(dailyRecordId);
 
   feedFile = join(dir, "fleet-feed.json");
+  const feedPauseFile = join(dir, "fleet-feed.pause");
+  await writeFile(feedPauseFile, "test owns the seeded Project #4 feed");
   const now = new Date().toISOString();
   await writeFile(
     feedFile,
@@ -146,6 +148,7 @@ beforeAll(async () => {
       PM_AGG_FRESHNESS_PORT: String(port + 1000),
       PM_AGG_SOURCE: "live",
       PM_AGG_FEED_FILE: feedFile,
+      PM_CORE_FEED_PAUSE_FILE: feedPauseFile,
       PM_PROJECTOR_URL: "off",
       PM_AGG_STORE_BACKEND: "file",
       PM_AGG_ACTIONS_FILE: join(dir, "actions.json"),
