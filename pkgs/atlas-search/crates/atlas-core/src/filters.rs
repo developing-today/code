@@ -686,8 +686,8 @@ mod tests {
     #[test]
     fn sensitivity_debug_names_match_the_canonical_ladder() {
         // Oracle: a golden map of Rust Debug output to the public
-        // identifier names. The persisted and wire spellings remain
-        // covered by the parsing and serde tests below.
+        // identifier names. Separate parser and serde tests pin the
+        // persisted and wire spellings.
         let expected = [
             (Sensitivity::Public, "Public"),
             (Sensitivity::Internal, "Internal"),
