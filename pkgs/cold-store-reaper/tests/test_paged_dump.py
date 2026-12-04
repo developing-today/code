@@ -6,11 +6,13 @@ Run:  python3 -m unittest discover -s pkgs/cold-store-reaper/tests -v
 """
 
 import importlib.util
+import http.client
 import io
 import os
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -168,6 +170,33 @@ class PagedDumpTests(unittest.TestCase):
         rc, _out, stderr = self.run_main()
         self.assertEqual(rc, 0, stderr)
         self.assertEqual(table_contents(self.rebuild()), table_contents(self.source))
+
+    def test_incomplete_http_response_is_retried_as_a_page_failure(self):
+        client = paged_dump.LibsqlHttp(
+            self.base, TOKEN, time.monotonic() + 30, sleep=lambda _delay: None
+        )
+        complete = {
+            "results": [
+                {
+                    "type": "ok",
+                    "response": {
+                        "type": "execute",
+                        "result": {
+                            "cols": [{"name": "n"}],
+                            "rows": [[{"type": "integer", "value": "42"}]],
+                        },
+                    },
+                }
+            ]
+        }
+        post = mock.Mock(
+            side_effect=[http.client.IncompleteRead(b"partial", 16), complete]
+        )
+        with mock.patch.object(client, "_post", post):
+            cols, rows = client.execute("SELECT 42")
+        self.assertEqual(cols, ["n"])
+        self.assertEqual(rows, [(42,)])
+        self.assertEqual(post.call_count, 2)
 
     def test_a_page_that_keeps_failing_leaves_no_output(self):
         self.server.fail = lambda n: 502 if n > 8 else None

@@ -45,6 +45,7 @@ Exit: 0 written; 1 failed (network, server or write error); 2 usage;
 """
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -100,7 +101,12 @@ class LibsqlHttp:
                         f"HTTP {exc.code} from the pipeline API"
                     ) from None
                 last = f"HTTP {exc.code}"
-            except (urllib.error.URLError, OSError, ValueError) as exc:
+            except (
+                urllib.error.URLError,
+                OSError,
+                ValueError,
+                http.client.HTTPException,
+            ) as exc:
                 last = type(exc).__name__
             else:
                 return _result(data, sql)
