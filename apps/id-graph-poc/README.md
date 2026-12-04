@@ -15,6 +15,7 @@ Run the done checks from the repo root:
     python3 -I apps/id-graph-poc/check_core_app.py
     python3 -I apps/id-graph-poc/check_terminal.py
     python3 -I apps/id-graph-poc/check_web_app.py   # needs node on PATH
+    python3 -I apps/id-graph-poc/check_organise_panel.py   # needs node on PATH
     python3 -I apps/id-graph-poc/check_probe.py
 
 ## What it shows
@@ -129,6 +130,23 @@ threshold), keyboard order and floor lines, on the demo thread and on D5's
 400-node synthetic graph. It also checks that hostile titles stay text, that
 the page carries nothing the viewer cannot read, the frame cap, and a gesture
 script. Live terminal probes and use from the ID apps surface remain.
+
+## The organising panel on the live page
+
+id-web's `/apps/graph` page now carries the Rummager half under the graph.
+`d5_graph_organise.js` follows the renderer's selection (falling back to the
+focus) and, as the page's viewer, shows what links to it
+(`/api/core-graph/backlinks`) and what changed (`/api/core-graph/changes`,
+paged from its cursor). Its controls add the selection to a collection,
+start a collection holding it, and hang a kept typed link off it. "Start
+collection" posts `create_only`, so it is refused with `id_taken` rather
+than replacing a collection or an object. A refusal is said in words and
+leaves the page as it was; a change redraws from a fresh frame and keeps
+the selection when the frame still holds it.
+
+`check_organise_panel.py` mounts the renderer and the panel under Node on a
+fake DOM over a scripted API, and checks what each control posts, the
+refusals, the redraw and that API text reaches the page only as text.
 
 ## Slice 3d: probing the live terminal
 

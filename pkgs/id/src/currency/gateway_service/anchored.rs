@@ -35,9 +35,10 @@
 //! **Findings, never repairs.** These refuse a snapshot, beside the root
 //! check's own findings:
 //!
-//! - a posted intent whose graph object this gateway instance does not
-//!   hold. The graph log is in memory, so after a restart every earlier
-//!   posted intent reads this way until the log is replayed;
+//! - a posted intent whose graph object the gateway does not hold. The
+//!   intent store persists every graph object the gateway records and
+//!   [`GatewayService::open`] rebuilds the log from it, so this is a store
+//!   that lost the object, not a restart;
 //! - a graph object that is not the op's body for this currency at the
 //!   intent's amount;
 //! - a posted conversion with a leg on the currency's ledger: the

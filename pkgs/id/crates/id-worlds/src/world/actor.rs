@@ -888,7 +888,9 @@ impl WorldActor {
                 let result = if require_expected_module {
                     self.check_expected_module_hash(expected_module_hash.as_deref())
                         .and_then(|()| {
-                            self.check_expected_release_identity(expected_release_identity.as_deref())
+                            self.check_expected_release_identity(
+                                expected_release_identity.as_deref(),
+                            )
                         })
                 } else {
                     Ok(())
@@ -1230,7 +1232,9 @@ impl WorldActor {
                 let result = (if require_expected_module {
                     self.check_expected_module_hash(expected_module_hash.as_deref())
                         .and_then(|()| {
-                            self.check_expected_release_identity(expected_release_identity.as_deref())
+                            self.check_expected_release_identity(
+                                expected_release_identity.as_deref(),
+                            )
                         })
                 } else {
                     Ok(())
