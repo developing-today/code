@@ -229,7 +229,7 @@ export async function handlePmServiceFetch(
   // already refreshed by authenticateBrowserSession.
   const withSessionCookie = (response: Response): Response => {
     if (sessionSetCookie === null) return response;
-    if (response.status === 101 || "webSocket" in response) return response;
+    if (response.status === 101 || Object.hasOwn(response, "webSocket")) return response;
     const headers = new Headers(response.headers);
     headers.append("set-cookie", sessionSetCookie);
     return new Response(response.body, {
