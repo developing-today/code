@@ -13,6 +13,22 @@ Recurrence := {}.{
     is_valid_date : Date -> Bool
     is_valid_date = |date| valid_date(date)
 
+    ## Whether a valid civil date itself matches the selected rule.
+    occurs_on : Date, Rule -> Bool
+    occurs_on = |date, rule| {
+        if !valid_date(date) {
+            Bool.False
+        } else {
+            match rule {
+                Rule.Monthly(monthly) =>
+                    monthly.anchor > 0 and monthly.anchor <= 31 and
+                    date.day == monthly_day(date.year, date.month, monthly.anchor, monthly.month_end)
+                Rule.Weekly(days) =>
+                    List.any(days, |day| weekday_number(day) == civil_weekday(date))
+            }
+        }
+    }
+
     next_monthly : Date, U64, MonthEnd -> Try(Date, Failure)
     next_monthly = |after, anchor, policy| {
         if !valid_date(after) {
@@ -65,18 +81,22 @@ month_days = |year, month| match month {
     _ => 31
 }
 
+monthly_day : U64, U64, U64, Recurrence.MonthEnd -> U64
+monthly_day = |year, month, anchor, policy| {
+    end = month_days(year, month)
+    if anchor <= end {
+        anchor
+    } else {
+        match policy {
+            Recurrence.MonthEnd.SkipMonth => 0
+            Recurrence.MonthEnd.LastDay => end
+        }
+    }
+}
+
 seek : U64, U64, U64, U64, Recurrence.MonthEnd -> Try(Recurrence.Date, Recurrence.Failure)
 seek = |year, month, minimum_day, anchor, policy| {
-    end = month_days(year, month)
-    candidate =
-        if anchor <= end {
-            anchor
-        } else {
-            match policy {
-                Recurrence.MonthEnd.SkipMonth => 0
-                Recurrence.MonthEnd.LastDay => end
-            }
-        }
+    candidate = monthly_day(year, month, anchor, policy)
     if candidate > minimum_day {
         Ok({ year, month, day: candidate })
     } else if month < 12 {
