@@ -23,6 +23,14 @@ import type {
   QuotaCurrentSnapshot,
   QuotaCurrentWindowRow,
 } from "./quota-current-backfill.ts";
+import type {
+  CoverageRemote,
+  CoverageRepoRow,
+  CoverageReportRow,
+  CoverageSnapshot,
+} from "./coverage-backfill.ts";
+import type { FeedRemote, FeedSnapshotRow } from "./feed-backfill.ts";
+import type { IdentityRegistryRemote, IdentitySessionRow } from "./identity-registry-backfill.ts";
 import { snapshotKey } from "./snapshots.ts";
 import { storeWriterIdentity } from "./store-backend.ts";
 import { sqlJson, sqlStr, type SqlClient } from "./sql-client.ts";
@@ -757,6 +765,307 @@ export function createTursoQuotaCurrentRemote(
           .join(",\n");
         await db.query(
           `insert into public.agg_quota_current_windows (${QUOTA_CURRENT_WINDOW_COLUMNS}) values\n${values}\non conflict (service_id, provider_id, name) do nothing`,
+        );
+      }
+    },
+  };
+}
+
+
+// ---------------------------------------------------------------------
+// coverage-snapshot.json -> public.agg_coverage_reports + repos
+// ---------------------------------------------------------------------
+
+// The coverage snapshot cache (migration 20261129_0006). Backfill
+// and the later live writer share this narrow remote contract.
+const COVERAGE_REPORT_COLUMNS = "slot, generated_at, anchor_at";
+const COVERAGE_REPO_COLUMNS =
+  "slot, repo, open_issues, gate_now, gate_next, stale_open_issues, stale_issues_collected_at, " +
+  "stale_issues_error, pool_items, pool_unset_status, pool_unset_area";
+
+const COVERAGE_SLOTS: ReadonlySet<string> = new Set(["baseline", "current", "weekly"]);
+
+function intOrNull(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) ? v : null;
+}
+
+function sqlInt(v: number | null): string {
+  return v === null ? "null" : String(v);
+}
+
+export function coverageReportFromRow(row: Record<string, unknown>): CoverageReportRow {
+  const slot = row.slot;
+  if (typeof slot !== "string" || !COVERAGE_SLOTS.has(slot)) {
+    throw new Error(`agg_coverage_reports row has an invalid slot: ${JSON.stringify(slot)}`);
+  }
+  return {
+    slot: slot as CoverageReportRow["slot"],
+    generatedAt: isoRequired(row.generated_at, "generated_at"),
+    anchorAt: isoOrUndefined(row.anchor_at) ?? null,
+  };
+}
+
+export function coverageRepoFromRow(row: Record<string, unknown>): CoverageRepoRow {
+  const slot = row.slot;
+  if (typeof slot !== "string" || !COVERAGE_SLOTS.has(slot)) {
+    throw new Error(`agg_coverage_repos row has an invalid slot: ${JSON.stringify(slot)}`);
+  }
+  return {
+    slot: slot as CoverageRepoRow["slot"],
+    repo: String(row.repo),
+    openIssues: intOrNull(row.open_issues),
+    gateNow: intOrNull(row.gate_now),
+    gateNext: intOrNull(row.gate_next),
+    staleOpenIssues: intOrNull(row.stale_open_issues),
+    staleIssuesCollectedAt: isoOrUndefined(row.stale_issues_collected_at) ?? null,
+    staleIssuesError: typeof row.stale_issues_error === "string" ? row.stale_issues_error : null,
+    poolItems: intOrNull(row.pool_items),
+    poolUnsetStatus: intOrNull(row.pool_unset_status),
+    poolUnsetArea: intOrNull(row.pool_unset_area),
+  };
+}
+
+export function createTursoCoverageRemote(getClient: GetClient = getTursoStoreClient): CoverageRemote {
+  return {
+    async loadAll(): Promise<CoverageSnapshot> {
+      const db = await requireClient(getClient);
+      const reportRows = await db.query<Record<string, unknown>>(
+        `select ${COVERAGE_REPORT_COLUMNS} from public.agg_coverage_reports order by slot asc`,
+      );
+      const repoRows = await db.query<Record<string, unknown>>(
+        `select ${COVERAGE_REPO_COLUMNS} from public.agg_coverage_repos order by slot asc, repo asc`,
+      );
+      return {
+        reports: reportRows.map(coverageReportFromRow),
+        repos: repoRows.map(coverageRepoFromRow),
+      };
+    },
+
+    async insertReports(reports: readonly CoverageReportRow[]): Promise<void> {
+      if (reports.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(reports)) {
+        const values = chunk
+          .map(
+            (report) =>
+              `(${[
+                sqlStr(report.slot),
+                `${sqlStr(report.generatedAt)}::timestamptz`,
+                optTs(report.anchorAt ?? undefined),
+              ].join(", ")})`,
+          )
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_coverage_reports (${COVERAGE_REPORT_COLUMNS}) values\n${values}\non conflict (slot) do nothing`,
+        );
+      }
+    },
+
+    async insertRepos(repos: readonly CoverageRepoRow[]): Promise<void> {
+      if (repos.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(repos)) {
+        const values = chunk
+          .map(
+            (repo) =>
+              `(${[
+                sqlStr(repo.slot),
+                sqlStr(repo.repo),
+                sqlInt(repo.openIssues),
+                sqlInt(repo.gateNow),
+                sqlInt(repo.gateNext),
+                sqlInt(repo.staleOpenIssues),
+                optTs(repo.staleIssuesCollectedAt ?? undefined),
+                nullableStr(repo.staleIssuesError),
+                sqlInt(repo.poolItems),
+                sqlInt(repo.poolUnsetStatus),
+                sqlInt(repo.poolUnsetArea),
+              ].join(", ")})`,
+          )
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_coverage_repos (${COVERAGE_REPO_COLUMNS}) values\n${values}\non conflict (slot, repo) do nothing`,
+        );
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------
+// fleet-feed.json -> public.agg_feed_snapshots
+// ---------------------------------------------------------------------
+
+// The fleet-feed snapshot table (migration 20261129_0007). Backfill
+// and the later live writer share this narrow remote contract. A
+// published snapshot is immutable (its hash covers its bytes), so
+// inserts are insert-only: no update path exists on this remote.
+const FEED_SNAPSHOT_COLUMNS = "generated_at, version, hash, payload";
+
+const FEED_HASH_SHAPE = /^[0-9a-f]{64}$/;
+
+export function feedSnapshotFromRow(row: Record<string, unknown>): FeedSnapshotRow {
+  if (Number(row.version) !== 1) {
+    throw new Error(`agg_feed_snapshots row ${String(row.generated_at)} has an invalid version: ${JSON.stringify(row.version)}`);
+  }
+  if (typeof row.hash !== "string" || !FEED_HASH_SHAPE.test(row.hash)) {
+    throw new Error(`agg_feed_snapshots row ${String(row.generated_at)} has an invalid hash`);
+  }
+  let payload: unknown = row.payload;
+  if (typeof payload === "string") {
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      throw new Error(`agg_feed_snapshots row ${String(row.generated_at)} has an unparseable payload`);
+    }
+  }
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+    throw new Error(`agg_feed_snapshots row ${String(row.generated_at)} has a non-object payload`);
+  }
+  return {
+    generatedAt: isoRequired(row.generated_at, "generated_at"),
+    version: 1,
+    hash: row.hash,
+    payload: payload as Record<string, unknown>,
+  };
+}
+
+export function createTursoFeedRemote(getClient: GetClient = getTursoStoreClient): FeedRemote {
+  return {
+    async loadAll(): Promise<FeedSnapshotRow[]> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `select ${FEED_SNAPSHOT_COLUMNS} from public.agg_feed_snapshots order by generated_at asc`,
+      );
+      return rows.map(feedSnapshotFromRow);
+    },
+
+    async insertSnapshots(snapshots: readonly FeedSnapshotRow[]): Promise<void> {
+      if (snapshots.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(snapshots)) {
+        const values = chunk
+          .map(
+            (snapshot) =>
+              `(${[
+                `${sqlStr(snapshot.generatedAt)}::timestamptz`,
+                "1",
+                sqlStr(snapshot.hash),
+                sqlJson(snapshot.payload),
+              ].join(", ")})`,
+          )
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_feed_snapshots (${FEED_SNAPSHOT_COLUMNS}) values\n${values}\non conflict (generated_at) do nothing`,
+        );
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------
+// registry.json -> public.agg_identity_sessions
+// ---------------------------------------------------------------------
+
+// The session identity registry (migration 20261129_0008). Backfill
+// and the later live writer share this narrow remote contract.
+// Records merge in place under their (source, id) key in the live
+// store and are never deleted, so this remote is insert-only for the
+// backfill: a key already present is never rewritten here.
+const IDENTITY_SESSION_COLUMNS =
+  "source, id, label, agent_id, agent_label, provenance, parent_id, started_at, last_seen_at, " +
+  "status, model, title, directory, tokens_total, task_refs";
+
+const IDENTITY_SOURCES: ReadonlySet<string> = new Set([
+  "opencode-sandbox",
+  "opencode-laptop",
+  "jules",
+  "claude-code",
+  "cron",
+]);
+
+export function identitySessionFromRow(row: Record<string, unknown>): IdentitySessionRow {
+  const source = row.source;
+  if (typeof source !== "string" || !IDENTITY_SOURCES.has(source)) {
+    throw new Error(`agg_identity_sessions row has an invalid source: ${JSON.stringify(source)}`);
+  }
+  const provenance = row.provenance;
+  if (provenance !== null && provenance !== undefined && provenance !== "verified" && provenance !== "asserted-legacy") {
+    throw new Error(
+      `agg_identity_sessions row ${source}/${String(row.id)} has an invalid provenance: ${JSON.stringify(provenance)}`,
+    );
+  }
+  let taskRefs: unknown = row.task_refs;
+  if (typeof taskRefs === "string") {
+    try {
+      taskRefs = JSON.parse(taskRefs);
+    } catch {
+      throw new Error(`agg_identity_sessions row ${source}/${String(row.id)} has an unparseable task_refs`);
+    }
+  }
+  if (!Array.isArray(taskRefs) || !taskRefs.every((ref) => typeof ref === "string")) {
+    throw new Error(`agg_identity_sessions row ${source}/${String(row.id)} has an invalid task_refs`);
+  }
+  return {
+    source,
+    id: String(row.id),
+    label: String(row.label),
+    agentId: String(row.agent_id),
+    agentLabel: String(row.agent_label),
+    // A stored NULL is a pre-migration record: its effective
+    // provenance is the load filter's asserted-legacy default.
+    provenance: provenance === "verified" ? "verified" : "asserted-legacy",
+    parentId: typeof row.parent_id === "string" ? row.parent_id : null,
+    startedAt: isoOrUndefined(row.started_at) ?? null,
+    lastSeenAt: isoOrUndefined(row.last_seen_at) ?? null,
+    status: String(row.status),
+    model: typeof row.model === "string" ? row.model : null,
+    title: typeof row.title === "string" ? row.title : null,
+    directory: typeof row.directory === "string" ? row.directory : null,
+    tokensTotal: numOrNull(row.tokens_total),
+    taskRefs: taskRefs as string[],
+  };
+}
+
+export function createTursoIdentityRegistryRemote(
+  getClient: GetClient = getTursoStoreClient,
+): IdentityRegistryRemote {
+  return {
+    async loadAll(): Promise<IdentitySessionRow[]> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `select ${IDENTITY_SESSION_COLUMNS} from public.agg_identity_sessions order by source asc, id asc`,
+      );
+      return rows.map(identitySessionFromRow);
+    },
+
+    async insertSessions(sessions: readonly IdentitySessionRow[]): Promise<void> {
+      if (sessions.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(sessions)) {
+        const values = chunk
+          .map(
+            (session) =>
+              `(${[
+                sqlStr(session.source),
+                sqlStr(session.id),
+                sqlStr(session.label),
+                sqlStr(session.agentId),
+                sqlStr(session.agentLabel),
+                sqlStr(session.provenance),
+                nullableStr(session.parentId),
+                optTs(session.startedAt ?? undefined),
+                optTs(session.lastSeenAt ?? undefined),
+                sqlStr(session.status),
+                nullableStr(session.model),
+                nullableStr(session.title),
+                nullableStr(session.directory),
+                session.tokensTotal === null ? "null" : sqlNum(session.tokensTotal),
+                textArray(session.taskRefs),
+              ].join(", ")})`,
+          )
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_identity_sessions (${IDENTITY_SESSION_COLUMNS}) values\n${values}\non conflict (source, id) do nothing`,
         );
       }
     },
