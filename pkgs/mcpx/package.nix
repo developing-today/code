@@ -105,7 +105,7 @@ buildMcpxGoModule {
   #
   # Everything else -- the MCP client, the process pools, the JSON Schema to
   # TypeScript compiler, the CLI -- is standard library.
-  vendorHash = lib.fakeHash;
+  vendorHash = "sha256-m056qvhituPwWR2JO3FWT5drBRHJk4ySce77ZVD11ZQ=";
 
   subPackages = [ "cmd/mcpx" ];
 
