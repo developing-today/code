@@ -1,3 +1,4 @@
+import sol.Checkpoint
 import sol.Deal
 import sol.Game
 import sol.Stock
@@ -41,4 +42,12 @@ expect {
         won: Bool.False,
     })
     shown.stock_count == 1 and List.map(shown.tableau, |pile| pile.visible) == [["S3"]]
+}
+
+read_saved : Checkpoint.Record -> Try(Game.State, Checkpoint.Failure)
+read_saved = |record| Checkpoint.restore([], record)
+
+expect match read_saved({ version: Checkpoint.rules_version, deal: [], accepted: [] }) {
+    Err(Checkpoint.Failure.InvalidDeal(Deal.Failure.BadSize(0))) => Bool.True
+    _ => Bool.False
 }
