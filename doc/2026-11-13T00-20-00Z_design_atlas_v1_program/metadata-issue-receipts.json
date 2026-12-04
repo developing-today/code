@@ -218,7 +218,11 @@
       "source": "https://github.com/developing-today/code/issues/19505",
       "no_payload_patch_available": true
     },
-    "acceptance_contract_verified_at": "2026-12-04T06:30:54.679775+00:00"
+    "acceptance_contract_verified_at": "2026-12-04T06:30:54.679775+00:00",
+    "done_check_authority_notes": [
+      30,
+      35
+    ]
   },
   "C-META-05": {
     "issue": 19506,
