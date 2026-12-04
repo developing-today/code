@@ -811,17 +811,27 @@ mod tests {
             budget.acquire_charged_with_classification("spinner", "account", 10_000_000, true);
         assert_eq!(first.call_class, CallClass::Unknown);
         first.settle(2_000_000);
-        assert_eq!(budget.lock_state().keys["spinner"].call_class, CallClass::Short);
+        assert_eq!(
+            budget.lock_state().keys["spinner"].call_class,
+            CallClass::Short
+        );
 
         let mut short =
             budget.acquire_charged_with_classification("spinner", "account", 10_000_000, true);
         assert_eq!(short.call_class, CallClass::Short);
         assert!(!short.yield_turn_adaptively(2_499_999, 250_000, SHORT_GUEST_CALL_FUEL));
         assert_eq!(budget.snapshot().keys["spinner"].settled_fuel, 2_000_000);
-        assert!(!short.yield_turn_adaptively(SHORT_GUEST_CALL_FUEL, 250_000, SHORT_GUEST_CALL_FUEL));
+        assert!(!short.yield_turn_adaptively(
+            SHORT_GUEST_CALL_FUEL,
+            250_000,
+            SHORT_GUEST_CALL_FUEL
+        ));
         assert_eq!(short.call_class, CallClass::Long);
         short.settle(3_000_000);
-        assert_eq!(budget.lock_state().keys["spinner"].call_class, CallClass::Long);
+        assert_eq!(
+            budget.lock_state().keys["spinner"].call_class,
+            CallClass::Long
+        );
 
         let mut long =
             budget.acquire_charged_with_classification("spinner", "account", 10_000_000, true);
