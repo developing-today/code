@@ -1,9 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, type Subprocess } from "bun";
 import { mkdtempSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendReportRecord, makeReportRecord, readReportRecords } from "../src/report-records.ts";
+import { loadFeed } from "../src/feed.ts";
+import { loadConfig } from "../src/config.ts";
+import { liveSource } from "../src/sources/live.ts";
 import {
   dailyReportPeriod,
   monthlyReportPeriod,
@@ -12,6 +16,8 @@ import {
 } from "../src/report-periods.ts";
 import { SPACES, type ProjectSpace } from "../src/project-spaces-timeline.ts";
 import type { TimelineIndex, TimelineIndexEntry } from "../src/project-spaces-timeline.ts";
+import type { ProjectPoolItem } from "../src/model.ts";
+import { buildProjectSpaces } from "../src/project-spaces-serving.ts";
 
 // C7 leaf 4 serving integration (#12351): the pure spaces/timeline
 // module (slice 1, PR #15887) read back through the aggregator's real
@@ -33,7 +39,34 @@ import type { TimelineIndex, TimelineIndexEntry } from "../src/project-spaces-ti
 let proc: Subprocess<"ignore", "pipe", "inherit"> | null = null;
 let port = 0;
 let recordsFile = "";
+let feedFile = "";
 let dailyRecordId = "";
+const PROJECT_4_URL = "https://github.com/orgs/developing-today/projects/4";
+
+function projectItem(
+  number: number,
+  area: string | null,
+  status: string | null,
+  title: string,
+  projectUrl = PROJECT_4_URL,
+): ProjectPoolItem {
+  return {
+    id: `project-item-${number}`,
+    url: `${projectUrl}?pane=issue&itemId=${number}`,
+    projectUrl,
+    ref: `developing-today/code#${number}`,
+    repo: "developing-today/code",
+    number,
+    issueUrl: `https://github.com/developing-today/code/issues/${number}`,
+    title,
+    state: "open",
+    contentKind: "issue",
+    status,
+    area,
+    horizon: null,
+    kind: "Task",
+  };
+}
 
 function record(kind: "daily" | "weekly" | "monthly" | "quarterly", id: string, cursor: string) {
   const period =
@@ -72,6 +105,39 @@ beforeAll(async () => {
   const stored = await readReportRecords(recordsFile);
   expect(stored.map((r) => r.id)).toContain(dailyRecordId);
 
+  feedFile = join(dir, "fleet-feed.json");
+  const feedPauseFile = join(dir, "fleet-feed.pause");
+  await writeFile(feedPauseFile, "test owns the seeded Project #4 feed");
+  const now = new Date().toISOString();
+  await writeFile(
+    feedFile,
+    JSON.stringify({
+      version: 1,
+      generatedAt: now,
+      quota: { pools: [], burn: [], choices: { hasHeadroom: [], burnBeforeReset: [], doNotStart: [] } },
+      attention: [],
+      orchestration: {
+        version: 1,
+        generatedAt: now,
+        runId: "project-spaces-serving-c7",
+        provenance: { sources: ["project-spaces-serving-c7"], runId: "project-spaces-serving-c7" },
+        tiers: { needsDrew: [], needsOrchestrator: [] },
+        dependencies: [],
+        goals: [],
+        actions: [],
+      },
+      registry: [],
+      projects: [
+        projectItem(9501, "pm-dashboard", "In Progress", "Report source feed"),
+        projectItem(9502, "pm-dashboard", "Done", "Completed report source feed"),
+        projectItem(9503, "fleet-ops", "In Progress", "Unrelated fleet work"),
+        projectItem(9504, "pm-dashboard", "In Review", "Report review"),
+        projectItem(9505, "pm-dashboard", "In progress", "Noncanonical status"),
+        projectItem(9506, "pm-dashboard", "In Progress", "Another project", "https://github.com/orgs/developing-today/projects/6"),
+      ],
+    }),
+  );
+
   port = 6300 + Math.floor(Math.random() * 700);
   proc = spawn({
     cmd: ["bun", "run", "src/server.ts"],
@@ -80,7 +146,10 @@ beforeAll(async () => {
       ...Bun.env,
       PM_AGG_PORT: String(port),
       PM_AGG_FRESHNESS_PORT: String(port + 1000),
-      PM_AGG_SOURCE: "fixtures",
+      PM_AGG_SOURCE: "live",
+      PM_AGG_FEED_FILE: feedFile,
+      PM_CORE_FEED_PAUSE_FILE: feedPauseFile,
+      PM_PROJECTOR_URL: "off",
       PM_AGG_STORE_BACKEND: "file",
       PM_AGG_ACTIONS_FILE: join(dir, "actions.json"),
       PM_AGG_OUTAGE_QUEUE_FILE: join(dir, "outage-queue.json"),
@@ -93,7 +162,7 @@ beforeAll(async () => {
     stdout: "pipe",
     stderr: "inherit",
   });
-  const deadline = Date.now() + 8000;
+  const deadline = Date.now() + 20_000;
   let ready = false;
   while (Date.now() < deadline) {
     try {
@@ -115,6 +184,56 @@ afterAll(() => {
 });
 
 describe("project spaces serving (#12351)", () => {
+  test("PM stack in-progress space can be source-fed from its Project #4 area pool", () => {
+    const spaces = buildProjectSpaces(
+      [
+        projectItem(9501, "pm-dashboard", "In Progress", "Report source feed"),
+        projectItem(9502, "pm-dashboard", "Done", "Completed report source feed"),
+        projectItem(9503, "fleet-ops", "In Progress", "Unrelated fleet work"),
+      ],
+      true,
+    );
+    const pmStack = spaces.find((space) => space.key === "PM stack")!;
+    const inProgress = pmStack.sections.find((section) => section.name === "in-progress")!;
+
+    expect(inProgress.available).toBe(true);
+    expect(inProgress.text).toContain("GitHub Project #4");
+    expect(inProgress.text).toContain("developing-today/code#9501");
+    expect(inProgress.text).not.toContain("developing-today/code#9502");
+    expect(inProgress.text).not.toContain("developing-today/code#9503");
+  });
+
+  test("the live source reads the seeded Project #4 pool", async () => {
+    const raw = JSON.parse(await readFile(feedFile, "utf8")) as { projects?: unknown[] };
+    expect(raw.projects).toHaveLength(6);
+
+    const feed = await loadFeed(feedFile);
+    expect(feed).not.toBeNull();
+    expect(feed?.projects).toHaveLength(6);
+
+    const src = liveSource(
+      loadConfig({ ...Bun.env, PM_AGG_SOURCE: "live", PM_AGG_FEED_FILE: feedFile, PM_PROJECTOR_URL: "off" }),
+    );
+    expect(await src.projectsAvailable()).toBe(true);
+    expect((await src.projects()).map((item) => item.ref)).toContain("developing-today/code#9501");
+  });
+
+  test("the spaces API serves only active pm-dashboard items from Project #4", async () => {
+    const res = await get("/api/spaces.json");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { spaces: ProjectSpace[] };
+    const pmStack = body.spaces.find((space) => space.key === "PM stack")!;
+    const inProgress = pmStack.sections.find((section) => section.name === "in-progress")!;
+
+    expect(inProgress.available).toBe(true);
+    expect(inProgress.text).toContain("developing-today/code#9501");
+    expect(inProgress.text).toContain("developing-today/code#9504");
+    expect(inProgress.text).not.toContain("developing-today/code#9502");
+    expect(inProgress.text).not.toContain("developing-today/code#9503");
+    expect(inProgress.text).not.toContain("developing-today/code#9505");
+    expect(inProgress.text).not.toContain("developing-today/code#9506");
+  });
+
   test("the four stable landings are served; missing sections stay visibly unavailable", async () => {
     const res = await get("/api/spaces.json");
     expect(res.status).toBe(200);
