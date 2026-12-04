@@ -29,6 +29,7 @@ import type {
   CoverageReportRow,
   CoverageSnapshot,
 } from "./coverage-backfill.ts";
+import type { FeedRemote, FeedSnapshotRow } from "./feed-backfill.ts";
 import { snapshotKey } from "./snapshots.ts";
 import { storeWriterIdentity } from "./store-backend.ts";
 import { sqlJson, sqlStr, type SqlClient } from "./sql-client.ts";
@@ -883,6 +884,77 @@ export function createTursoCoverageRemote(getClient: GetClient = getTursoStoreCl
           .join(",\n");
         await db.query(
           `insert into public.agg_coverage_repos (${COVERAGE_REPO_COLUMNS}) values\n${values}\non conflict (slot, repo) do nothing`,
+        );
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------
+// fleet-feed.json -> public.agg_feed_snapshots
+// ---------------------------------------------------------------------
+
+// The fleet-feed snapshot table (migration 20261129_0007). Backfill
+// and the later live writer share this narrow remote contract. A
+// published snapshot is immutable (its hash covers its bytes), so
+// inserts are insert-only: no update path exists on this remote.
+const FEED_SNAPSHOT_COLUMNS = "generated_at, version, hash, payload";
+
+const FEED_HASH_SHAPE = /^[0-9a-f]{64}$/;
+
+export function feedSnapshotFromRow(row: Record<string, unknown>): FeedSnapshotRow {
+  if (Number(row.version) !== 1) {
+    throw new Error(`agg_feed_snapshots row ${String(row.generated_at)} has an invalid version: ${JSON.stringify(row.version)}`);
+  }
+  if (typeof row.hash !== "string" || !FEED_HASH_SHAPE.test(row.hash)) {
+    throw new Error(`agg_feed_snapshots row ${String(row.generated_at)} has an invalid hash`);
+  }
+  let payload: unknown = row.payload;
+  if (typeof payload === "string") {
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      throw new Error(`agg_feed_snapshots row ${String(row.generated_at)} has an unparseable payload`);
+    }
+  }
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+    throw new Error(`agg_feed_snapshots row ${String(row.generated_at)} has a non-object payload`);
+  }
+  return {
+    generatedAt: isoRequired(row.generated_at, "generated_at"),
+    version: 1,
+    hash: row.hash,
+    payload: payload as Record<string, unknown>,
+  };
+}
+
+export function createTursoFeedRemote(getClient: GetClient = getTursoStoreClient): FeedRemote {
+  return {
+    async loadAll(): Promise<FeedSnapshotRow[]> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `select ${FEED_SNAPSHOT_COLUMNS} from public.agg_feed_snapshots order by generated_at asc`,
+      );
+      return rows.map(feedSnapshotFromRow);
+    },
+
+    async insertSnapshots(snapshots: readonly FeedSnapshotRow[]): Promise<void> {
+      if (snapshots.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(snapshots)) {
+        const values = chunk
+          .map(
+            (snapshot) =>
+              `(${[
+                `${sqlStr(snapshot.generatedAt)}::timestamptz`,
+                "1",
+                sqlStr(snapshot.hash),
+                sqlJson(snapshot.payload),
+              ].join(", ")})`,
+          )
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_feed_snapshots (${FEED_SNAPSHOT_COLUMNS}) values\n${values}\non conflict (generated_at) do nothing`,
         );
       }
     },
