@@ -57,7 +57,7 @@ const registration: TrialRegistration = {
     expectedDirection: "lower",
   },
   safety: {
-    maxTreatmentAssignments: 500,
+    maxTreatmentAssignments: 5000,
     maxSpendUsd: 10000,
     maxRequestsPerMinute: 100,
     healthMaxAgeSeconds: 300,
