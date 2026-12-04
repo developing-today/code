@@ -608,11 +608,7 @@ mod tests {
             version: ContractVersion { major: 1, minor: 0 },
             issued_at: 1_700_000_000,
             expires_at: None,
-            components: vec![
-                "screen".to_string(),
-                "text".to_string(),
-                "form".to_string(),
-            ],
+            components: vec!["screen".to_string(), "text".to_string(), "form".to_string()],
             offered_capabilities: vec!["chat.say".to_string(), "records.read".to_string()],
             reserved_extensions: RESERVED_EXTENSIONS
                 .iter()

@@ -941,7 +941,11 @@ async fn joined<I: SessionIo>(
         return;
     };
     let Ok(snapshot) = world
-        .snapshot_for_module(token.clone(), expected_module_hash, expected_release_identity)
+        .snapshot_for_module(
+            token.clone(),
+            expected_module_hash,
+            expected_release_identity,
+        )
         .await
     else {
         let _ = send_error(service.frame_meter(), io, "join denied").await;
