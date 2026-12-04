@@ -40,8 +40,24 @@ function palette(selector: string): Record<string, string> {
   return tokenValues(block ?? "");
 }
 
+function generatedMarkupPayloads(): string[] {
+  const alphabet = ["<", ">", "&", "\"", "'", "/", "x", "0"];
+  let state = 0x4d4f4234;
+  return Array.from({ length: 128 }, (_, index) => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const length = (state % 24) + 1;
+    let value = "";
+    for (let offset = 0; offset < length; offset += 1) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      value += alphabet[state % alphabet.length];
+    }
+    return index % 2 === 0 ? `<${value}` : value;
+  });
+}
+
 describe("MOB-04 shared accessible interaction components", () => {
   test("mobile_primary_controls_are_keyboard_and_target_sized", () => {
+    // Oracle: the MOB-04 D2 contract requires native named controls and a 44px primary target.
     const button = renderUi("uiButton", { label: "Apply filter", primary: true });
     const operation = renderUi("uiOperationForm", {
       action: "/api/operations",
@@ -76,6 +92,7 @@ describe("MOB-04 shared accessible interaction components", () => {
   });
 
   test("mobile_component_helpers_have_native_names_and_safe_fallbacks", () => {
+    // Oracle: the rendered HTML must expose native form semantics, labels and text states.
     const card = renderUi("uiCard", {
       href: "/work/item-1",
       title: "Review deployment",
@@ -122,6 +139,7 @@ describe("MOB-04 shared accessible interaction components", () => {
   });
 
   test("mobile_tokens_meet_contrast_pairs", () => {
+    // Oracle: relative luminance contrast ratios from the WCAG formula meet D1 thresholds.
     const dark = palette(":root");
     const light = palette('html[data-theme="light"]');
     for (const colors of [dark, light]) {
@@ -140,11 +158,13 @@ describe("MOB-04 shared accessible interaction components", () => {
   });
 
   test("mobile_css_never_removes_focus_without_replacement", () => {
+    // Oracle: the global focus-visible rule exists and no outline is removed.
     expect(CSS).toMatch(/:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus\)/s);
     expect(CSS).not.toMatch(/outline\s*:\s*(?:none|0)\s*;/i);
   });
 
   test("mobile_css_has_reduced_motion_rule", () => {
+    // Oracle: the reduced-motion media rule disables animation/transition and smooth scroll.
     const reduced = CSS.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([^]*?)\n\}/)?.[1] ?? "";
     expect(reduced).toContain("transition: none");
     expect(reduced).toContain("animation: none");
@@ -152,6 +172,7 @@ describe("MOB-04 shared accessible interaction components", () => {
   });
 
   test("mobile_exception_register_names_live_classes", () => {
+    // Oracle: every registered selector remains in the stylesheet or renderer.
     expect(DOCS).toContain("## Manual review checklist");
     expect(DOCS).toContain("VoiceOver");
     expect(DOCS).toContain("TalkBack");
@@ -163,6 +184,7 @@ describe("MOB-04 shared accessible interaction components", () => {
   });
 
   test("mobile_confirm_dialog_names_target_and_effect", () => {
+    // Oracle: the native dialog heading and description identify the exact target and effect.
     const dialog = renderUi("uiConfirmDialog", {
       id: "confirm-key-2",
       triggerLabel: "Review removal",
@@ -178,5 +200,17 @@ describe("MOB-04 shared accessible interaction components", () => {
     expect(dialog).toContain('data-ui-dialog-open="confirm-key-2"');
     expect(dialog).toContain('data-ui-dialog-cancel');
     expect(dialog).toContain("Remove key");
+  });
+
+  test("mobile_render_helpers_escape_generated_text", () => {
+    // Property oracle: untrusted text must remain text in title/body labels for every generated metacharacter string.
+    for (const value of generatedMarkupPayloads()) {
+      const card = renderUi("uiCard", { href: `/work/${value}`, title: value, bodyHtml: "<p>trusted fixture</p>" });
+      const title = card.match(/<h2><a[^>]*>([\s\S]*?)<\/a><\/h2>/)?.[1] ?? "";
+      expect(title).not.toContain("<");
+      expect(card).toContain("<p>trusted fixture</p>");
+      const button = renderUi("uiButton", { label: value });
+      expect(button.match(/<button[^>]*>([\s\S]*?)<\/button>/)?.[1] ?? "").not.toContain("<");
+    }
   });
 });

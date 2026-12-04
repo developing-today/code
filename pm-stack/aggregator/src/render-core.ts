@@ -109,14 +109,15 @@ export interface UiResultOptions {
 const uiButtonHtml = (options: UiButtonOptions): string => {
   const label = options.label.trim();
   if (!label) throw new Error("uiButton requires a non-empty accessible label");
-  const classes = ["ui-button", options.primary ? "ui-button-primary" : "", options.disabled ? "is-disabled" : ""]
+  const disabled = options.disabled || !!options.disabledReason;
+  const classes = ["ui-button", options.primary ? "ui-button-primary" : "", disabled ? "is-disabled" : ""]
     .filter(Boolean)
     .join(" ");
   const reasonKey = (options.name ?? label).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const disabledReasonId = options.disabledReason ? `ui-disabled-reason-${reasonKey || "control"}` : "";
   const icon = options.icon ? `<span aria-hidden="true">${esc(options.icon)}</span>` : "";
   const text = options.iconOnly ? icon : `${icon}${icon ? " " : ""}${esc(label)}`;
-  return `<button type="${options.type ?? "submit"}" class="${classes}"${options.name ? ` name="${esc(options.name)}"` : ""}${options.value ? ` value="${esc(options.value)}"` : ""}${options.iconOnly ? ` aria-label="${esc(label)}"` : ""}${options.disabledReason ? ` aria-describedby="${disabledReasonId}"` : ""}${options.onceSubmit ? ' data-once-submit' : ""}${options.disabled ? " disabled" : ""}>${text}</button>${options.disabledReason ? `<span class="ui-disabled-reason" id="${disabledReasonId}">${esc(options.disabledReason)}</span>` : ""}`;
+  return `<button type="${options.type ?? "submit"}" class="${classes}"${options.name ? ` name="${esc(options.name)}"` : ""}${options.value ? ` value="${esc(options.value)}"` : ""}${options.iconOnly ? ` aria-label="${esc(label)}"` : ""}${options.disabledReason ? ` aria-describedby="${disabledReasonId}"` : ""}${options.onceSubmit ? ' data-once-submit' : ""}${disabled ? " disabled" : ""}>${text}</button>${options.disabledReason ? `<span class="ui-disabled-reason" id="${disabledReasonId}">${esc(options.disabledReason)}</span>` : ""}`;
 };
 
 /** Shared, native HTML components used by compact mobile work views. */
@@ -143,7 +144,7 @@ export function uiOperationForm(options: UiOperationFormOptions): string {
 
 export function uiConfirmDialog(options: UiConfirmDialogOptions): string {
   const id = esc(options.id);
-  return `<a class="ui-confirm-trigger" href="${esc(options.confirmHref)}" data-ui-dialog-open="${id}" aria-haspopup="dialog" aria-controls="${id}">${esc(options.triggerLabel)}</a><dialog class="ui-confirm-dialog" id="${id}" aria-labelledby="${id}-title" aria-describedby="${id}-effect"><h2 id="${id}-title" data-ui-dialog-heading tabindex="-1">Confirm: ${esc(options.target)}</h2><p id="${id}-effect">${esc(options.effect)}</p><div class="ui-confirm-actions"><button type="button" class="ui-button" data-ui-dialog-cancel>Cancel</button><form method="post" action="${esc(options.action)}" data-once><input type="hidden" name="operation_key" value="${esc(options.operationKey)}">${uiButtonHtml({ label: options.confirmLabel, primary: true, onceSubmit: true })}</form></div></dialog>`;
+  return `<a class="ui-confirm-trigger" href="${esc(options.confirmHref)}" data-ui-dialog-open="${id}" aria-haspopup="dialog" aria-controls="${id}">${esc(options.triggerLabel)}</a><dialog class="ui-confirm-dialog" id="${id}" aria-labelledby="${id}-title" aria-describedby="${id}-effect"><h2 id="${id}-title" data-ui-dialog-heading tabindex="-1">Confirm: ${esc(options.target)} — ${esc(options.effect)}</h2><p id="${id}-effect">${esc(options.effect)}</p><div class="ui-confirm-actions"><button type="button" class="ui-button" data-ui-dialog-cancel>Cancel</button><form method="post" action="${esc(options.action)}" data-once><input type="hidden" name="operation_key" value="${esc(options.operationKey)}">${uiButtonHtml({ label: options.confirmLabel, primary: true, onceSubmit: true })}</form></div></dialog>`;
 }
 
 export function uiStatusRegion(): string {
@@ -164,7 +165,10 @@ const UI_RESULT_WORDS: Record<UiResultStage["status"], string> = {
 
 export function uiResult(options: UiResultOptions): string {
   const stages = options.stages
-    .map((stage) => `<li class="ui-result-stage ui-result-${stage.status}"><span>${esc(stage.label)}</span><strong>${UI_RESULT_WORDS[stage.status]}</strong></li>`)
+    .map((stage) => {
+      const status = Object.hasOwn(UI_RESULT_WORDS, stage.status) ? stage.status : "unknown";
+      return `<li class="ui-result-stage ui-result-${status}"><span>${esc(stage.label)}</span><strong>${UI_RESULT_WORDS[status]}</strong></li>`;
+    })
     .join("");
   const partial = options.stages.some((stage) => stage.status === "partial") ? ' data-result-state="partial"' : "";
   return `<ol class="ui-result" aria-label="Operation result"${partial}>${stages}</ol>`;

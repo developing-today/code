@@ -45,6 +45,7 @@ html[data-theme="light"] {
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:where(button, input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), select, textarea, summary) { min-width: 24px; min-height: 24px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
@@ -73,9 +74,10 @@ a { color: var(--link); }
 .ui-card { min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--surface); }
 .ui-card h2 { margin: 0 0 8px; }
 .ui-card-title { display: inline-flex; align-items: center; min-height: 24px; overflow-wrap: anywhere; }
+.ui-inline-link { display: inline; min-width: 0; min-height: 0; }
 .ui-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; min-width: 0; }
 .ui-filter label { display: grid; gap: 4px; min-width: 0; }
-.ui-filter select { min-width: 0; min-height: 40px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); padding: 6px 9px; font: inherit; }
+.ui-filter select { min-width: 44px; min-height: 40px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); padding: 6px 9px; font: inherit; }
 .ui-button { display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-width: 40px; min-height: 40px; border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
 .ui-button-primary { min-height: 44px; min-width: 44px; border-color: var(--accent); background: var(--accent); color: #fff; font-weight: 600; }
 .ui-button:disabled { cursor: not-allowed; opacity: .7; }
@@ -86,13 +88,14 @@ a { color: var(--link); }
 .ui-alert { min-height: 24px; overflow-wrap: anywhere; color: var(--danger); }
 .ui-result { display: grid; gap: 6px; margin: 8px 0; padding-inline-start: 24px; }
 .ui-result-stage { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; overflow-wrap: anywhere; }
-.ui-confirm-trigger { display: inline-flex; align-items: center; min-height: 24px; }
+.ui-confirm-trigger { display: inline-flex; align-items: center; min-width: 24px; min-height: 24px; }
 .ui-confirm-dialog { width: min(32rem, calc(100vw - 2rem)); max-width: calc(100vw - 2rem); max-height: calc(100dvh - 2rem); overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); padding: 16px; }
 .ui-confirm-dialog::backdrop { background: rgb(0 0 0 / .62); }
 .ui-confirm-dialog h2 { overflow-wrap: anywhere; }
 .ui-confirm-actions { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 8px; margin-top: 16px; }
 .ui-confirm-actions form { margin: 0; }
 .ui-confirm-actions [data-ui-dialog-cancel] { min-width: 44px; min-height: 44px; }
+a.badge { display: inline-flex; align-items: center; min-width: 24px; min-height: 24px; }
 @media (max-width: 480px) {
   .attention-card-header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; margin-bottom: 4px; }
   .attention-card-header > strong { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }

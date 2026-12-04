@@ -35,12 +35,18 @@ The 640 px case represents a 720 px browser window at 200% zoom.
 
 ## Exception register
 
-No exceptions are accepted for the shared components in this slice. Inline
-links inside prose use the WCAG 2.5.8 inline exception only when their meaning
-and operation remain clear in the sentence; such links are not used as the
-sole control for an action. If a future view needs a target-size exception,
-record its selector, WCAG criterion, reason and accepting reviewer here, then
-add a test that proves the selector still exists.
+The shared controls have no target-size exceptions. One class is reserved for
+inline sentence links, which qualify for WCAG 2.5.8 only while their meaning
+and operation remain clear in the surrounding sentence; they are never the
+sole control for an action.
+
+| Selector | Criterion | Reason | Accepted by |
+| --- | --- | --- | --- |
+| `.ui-inline-link` | WCAG 2.5.8 inline exception | The link is part of a sentence and adjacent words provide its context; it is not a standalone action control. | MOB-04 design record, D2 |
+
+If a future view needs another target-size exception, record its selector,
+criterion, reason and accepting reviewer here, then add a test proving the
+selector still exists.
 
 ## Manual review checklist
 
