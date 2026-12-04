@@ -2907,9 +2907,9 @@ mod reprioritize_tests {
         assert_eq!(rows[0]["repo"], "developing-today/code");
         assert_eq!(rows[0]["issue"], 14100);
         assert_eq!(rows[0]["category"], "critical");
-        // #19177: priority 15 projects to the expedite label, rather
-        // than being renumbered or mapped to priority/critical.
-        assert_eq!(rows[0]["label"], "expedite");
+        // Priority 1 uses its category label; the 15 anchor keeps the
+        // separate expedite label in the dedicated band-projection test.
+        assert_eq!(rows[0]["label"], "priority/critical");
         assert_eq!(rows[0]["state"], "pending");
         // Queue-only tasks produce no sync row and no pending marker.
         let bare = seed_task(&t, "queued", 9, json!({}), None);

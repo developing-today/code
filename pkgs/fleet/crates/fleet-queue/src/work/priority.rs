@@ -1764,7 +1764,9 @@ pub fn evaluate_hysteresis(
     };
     let now = proposed.proposed_at;
     let steps = scale_steps(profile, proposed.from.value, proposed.to.value);
-    if scale_index(profile, proposed.to.value).is_none() || steps.abs() != 1 {
+    let to_is_on_scale = profile.profile_id == QUEUE_PROFILE_ID
+        || scale_index(profile, proposed.to.value).is_some();
+    if !to_is_on_scale || steps.abs() != 1 {
         return suppress(HysteresisHold::OneStepOnly, now);
     }
     if proposed.confidence_pct < policy.min_confidence_pct {
@@ -3965,7 +3967,7 @@ mod tests {
             full.factors,
             vec![PressureFactor {
                 kind: PressureFactorKind::OpportunityBoost,
-                steps: -2,
+                steps: -30,
                 source_ref: "boost:conf".to_string(),
                 evidence_refs: vec!["evidence:boost:conf".to_string()],
             }]
