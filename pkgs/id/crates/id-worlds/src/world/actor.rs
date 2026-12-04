@@ -2427,6 +2427,68 @@ mod replication_feed_tests {
         }
     }
 
+    struct ExpiringCapabilityProgram(Arc<crate::world::ManualClock>);
+
+    impl WorldProgram for ExpiringCapabilityProgram {
+        fn update(&mut self, _event: &WorldEvent) -> Result<()> {
+            self.0.advance(2);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn world_journal_admission_refuses_policy_expired_during_prepare() {
+        // Model oracle: a capability that expires while program preparation
+        // runs must be refused before the journal snapshot changes.
+        let clock = Arc::new(crate::world::ManualClock::new(1_000));
+        let mut core = WorldCore::new_with_clock("admission-expiry", WorldLimits::default(), clock.clone()).unwrap();
+        let (participant, token) = core
+            .issue_capability(
+                "ann",
+                WorldScopes::GUEST,
+                crate::world::CapabilityBounds {
+                    expires_at: Some(1_001),
+                    uses: None,
+                },
+            )
+            .unwrap();
+        let journal_entries = Arc::new(Mutex::new(vec![JournalEntry::Created {
+            world_id: "admission-expiry".to_owned(),
+            version: JOURNAL_VERSION,
+        }]));
+        journal_entries
+            .lock()
+            .unwrap()
+            .push(core.issued_entry(participant.id).unwrap());
+        let mut actor = WorldActor::for_test(
+            core,
+            Box::new(ExpiringCapabilityProgram(clock)),
+            Some(Box::new(CapturingJournal {
+                entries: journal_entries.clone(),
+            })),
+        );
+        let before = journal_entries.lock().unwrap().clone();
+
+        let (reply, response) = oneshot::channel();
+        actor
+            .handle(WorldCommand::Input {
+                token,
+                input: b"valid-input".to_vec(),
+                session_id: None,
+                caller_account: None,
+                device_input: None,
+                signed_move: None,
+                reply,
+            })
+            .await;
+        let error = response.await.unwrap().expect_err("expired policy must refuse commit");
+
+        assert!(format!("{error:#}").contains("expired"), "{error:#}");
+        assert_eq!(journal_entries.lock().unwrap().as_slice(), before.as_slice());
+        assert_eq!(actor.core.sequence, 0);
+        assert!(actor.core.events.is_empty());
+    }
+
     #[test]
     fn persist_stamps_every_append_with_the_lease_in_force() {
         // #13938 item 1: the funnel journals an append stamp ahead of
