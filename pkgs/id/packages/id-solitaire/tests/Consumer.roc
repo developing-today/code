@@ -1,4 +1,5 @@
 import sol.Checkpoint
+import sol.Command
 import sol.Deal
 import sol.Game
 import sol.Stock
@@ -49,5 +50,13 @@ read_saved = |record| Checkpoint.restore([], record)
 
 expect match read_saved({ version: Checkpoint.rules_version, deal: [], accepted: [] }) {
     Err(Checkpoint.Failure.InvalidDeal(Deal.Failure.BadSize(0))) => Bool.True
+    _ => Bool.False
+}
+
+parse_player_command : Str -> Try(Game.Move, Command.ParseFailure)
+parse_player_command = |text| Command.parse(text)
+
+expect match parse_player_command("waste-tableau 4") {
+    Ok(Game.Move.WasteToTableau(3)) => Bool.True
     _ => Bool.False
 }
