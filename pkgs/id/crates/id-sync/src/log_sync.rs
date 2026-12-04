@@ -2842,6 +2842,53 @@ mod tests {
         assert_eq!(applied(&target_store, &[&author], 0), before);
     }
 
+    #[tokio::test]
+    async fn test_admitted_v2_responder_refuses_unadmitted_range_method() {
+        let topic = group(29);
+        let author = key(29);
+        let (_dir, target_store) = open();
+        let before = applied(&target_store, &[&author], 0);
+        let server = endpoint().await;
+        let client = endpoint().await;
+        let admission = admitted_config("relay-25", 25, client.id(), "relay-24", 24, topic);
+        let router = Router::builder(server.clone())
+            .accept(
+                SYNC_ALPN_V2,
+                SyncProtocol::new(
+                    target_store.clone(),
+                    LogAndRange,
+                    testing::open_gate(),
+                    admission,
+                ),
+            )
+            .spawn();
+        let conn = connect(&client, loopback(&server), SYNC_ALPN_V2)
+            .await
+            .unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        send_message(
+            &mut send,
+            &Request {
+                topic,
+                method: SyncMethod::Range,
+            },
+        )
+        .await
+        .unwrap();
+        send.finish().unwrap();
+        assert_eq!(
+            next_message::<Answer>(&mut recv).await.unwrap(),
+            Answer::Refuse
+        );
+        assert_eq!(
+            applied(&target_store, &[&author], 0),
+            before,
+            "an admitted v2 session never enters the raw range-ingest path"
+        );
+        conn.close(0_u32.into(), b"done");
+        drop(router);
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
 
