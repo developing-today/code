@@ -1160,7 +1160,7 @@ expect {
 }
 
 expect {
-    visible = init(0)
+    visible = update(init(0), 1, "load # Opening\\nFirst body is retained.\\n# Next\\nSecond body is retained.")
     hidden = update(visible, 1, "toc off")
     paged = update(hidden, 1, "next")
     resumed = restore(snapshot(paged))
@@ -1168,10 +1168,12 @@ expect {
     bare = update(resumed, 1, "toc")
     Str.contains(view(visible), "Table of Contents")
     and !Str.contains(view(hidden), "Table of Contents")
+    and Str.contains(view(hidden), "First body is retained.")
     and !Str.contains(stdio_view(hidden), "TOC:")
     and Str.contains(records(hidden), "\"toc\":")
     and !resumed.show_toc
     and resumed.page == paged.page
+    and Str.contains(view(resumed), "Second body is retained.")
     and !Str.contains(stdio_view(resumed), "TOC:")
     and Str.contains(view(shown), "Table of Contents")
     and Str.contains(stdio_view(shown), "TOC:")
