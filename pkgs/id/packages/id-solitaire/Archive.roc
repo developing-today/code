@@ -156,7 +156,10 @@ expect {
     text = Str.join_with(rows, "\n")
     match Archive.decode(text) {
         Err(_) => Bool.False
-        Ok(record) => List.len(record.accepted) == 6 and Archive.encode(record) == Ok(text)
+        Ok(record) => match Archive.encode(record) {
+            Err(_) => Bool.False
+            Ok(canonical) => List.len(record.accepted) == 6 and canonical == text
+        }
     }
 }
 
@@ -181,4 +184,20 @@ expect {
 expect match Archive.encode({ ..base, accepted: [Game.Move.WasteToTableau(7)] }) {
     Err(Archive.Failure.BadCommand(1)) => Bool.True
     _ => Bool.False
+}
+
+expect match Archive.encode({ ..base, accepted: List.repeat(Game.Move.Draw, 2049) }) {
+    Err(Archive.Failure.TooLarge) => Bool.True
+    _ => Bool.False
+}
+
+expect match Archive.encode(base) {
+    Err(_) => Bool.False
+    Ok(text) => match Archive.decode(text) {
+        Err(_) => Bool.False
+        Ok(record) => match Checkpoint.restore(List.append(List.drop_first(fixture_deal, 1), "CA"), record) {
+            Err(Checkpoint.Failure.DealMismatch) => Bool.True
+            _ => Bool.False
+        }
+    }
 }
