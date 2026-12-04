@@ -11,6 +11,25 @@ test("signed plain counter keeps browser text and records in sync", async ({ pag
   const refresh = page.locator("[data-world-records-refresh]");
   const readCount = async () => JSON.parse((await records.innerText()) || "{}").count;
 
+  // Observe only final records pages from the actual guest socket. Never
+  // touch the outgoing capability or inject a protocol response.
+  const replies: { sequence: number; count: number }[] = [];
+  let guestSocketObserved = false;
+  page.on("websocket", (socket) => {
+    if (guestSocketObserved || new URL(socket.url()).pathname !== "/ws/world") return;
+    guestSocketObserved = true;
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      const frame = JSON.parse(payload);
+      if (
+        frame.type === "records" && frame.next_after == null &&
+        typeof frame.sequence === "number" && typeof frame.records?.count === "number"
+      ) {
+        replies.push({ sequence: frame.sequence, count: frame.records.count });
+      }
+    });
+  });
+
   await expect(view).toContainText("Waiting for a world view");
   await page.locator("[data-world-name]").fill("plain-counter-guest");
   await page.locator("[data-world-admin]").fill("signed-world-e2e-local-only");
@@ -27,7 +46,9 @@ test("signed plain counter keeps browser text and records in sync", async ({ pag
   await refresh.click();
   await expect.poll(readCount).toBe(0);
 
-  const inputEvents = async () => ((await log.innerText()).match(/input #\d+ from player/g) ?? []).length;
+  const inputSequences = async () =>
+    [...(await log.innerText()).matchAll(/input #(\d+) from player/g)].map((match) => Number(match[1]));
+  const inputEvents = async () => (await inputSequences()).length;
   const before = await inputEvents();
   await input.fill("inc");
   await submit.click();
@@ -45,9 +66,13 @@ test("signed plain counter keeps browser text and records in sync", async ({ pag
   await submit.click();
   await expect.poll(inputEvents).toBe(before + 3);
 
-  // The sequential guest only increments: a stale view gives 1 and a
-  // wrongly accepted near-match gives 3, so both must converge on 2.
-  await expect(view).toHaveText("count=2");
+  // A host records page must cover the final acknowledged input, not a
+  // cached or intermediate count. The browser's normal refresh is enough;
+  // the socket's terminal records frame carries the authoritative sequence.
+  const thirdSequence = (await inputSequences())[before + 2];
+  expect(thirdSequence).toBeGreaterThan(0);
   await refresh.click();
+  await expect.poll(() => replies.find((reply) => reply.sequence >= thirdSequence)?.count).toBe(2);
   await expect.poll(readCount).toBe(2);
+  await expect(view).toHaveText("count=2");
 });
