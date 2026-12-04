@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Opt-in: the regular Playwright config and shared VM fixtures stay unchanged.
+// Separate fixture: used by the scheduled hosted E2E check and on demand.
+// Run each spec/browser in its own invocation for an empty signed world.
 const executable = process.env.ID_SIGNED_WORLD_E2E_BIN;
 if (!executable) throw new Error("Set ID_SIGNED_WORLD_E2E_BIN to the built signed_world_e2e example");
 const port = Number(process.env.ID_SIGNED_WORLD_E2E_PORT ?? "4187");
@@ -14,7 +15,13 @@ export default defineConfig({
   retries: 0,
   reporter: "list",
   timeout: 45_000,
-  projects: [{ name: "firefox", use: { ...devices["Desktop Firefox"], baseURL } }],
+  projects: [
+    // Match the default Nix E2E policy: Chromium crashes in the build sandbox.
+    ...(!process.env.NIX_BUILD_TOP
+      ? [{ name: "chromium", use: { ...devices["Desktop Chrome"], baseURL } }]
+      : []),
+    { name: "firefox", use: { ...devices["Desktop Firefox"], baseURL } },
+  ],
   webServer: {
     command: `${quoted} ${port}`,
     url: `${baseURL}/world`,
