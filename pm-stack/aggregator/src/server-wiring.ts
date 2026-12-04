@@ -88,7 +88,6 @@ export const promptAttachmentsStore = new PromptAttachmentsStore(cfg.promptAttac
 export const promptEnqueuer = cfg.promptQueue
   ? fleetPromptEnqueuer({ fleetBin: process.env.FLEET_BIN ?? "fleet", queue: cfg.promptQueue })
   : null;
-export const roadmapAnnotationsStore = new RoadmapAnnotationsStore(cfg.roadmapAnnotationsFile);
 export const coverageStore = new CoverageSnapshotStore(cfg.coverageSnapshotFile);
 export const itemHistoryStore = new ItemHistoryStore(cfg.itemHistoryFile);
 export const sloJournal = new SloJournal(cfg.sloJournalFile);
@@ -202,15 +201,20 @@ export async function coverageSnapshot(
   }
   return next;
 }
-// #6815: the four formerly laptop-local stores (actions, activity
-// ingestion, usage snapshots, aa-last-good) live in Turso when
-// PM_AGG_STORE_BACKEND=turso. Exactly one backend is active: with
-// "file" (the default) no remote exists and no database call is made.
+// #6815 / #1744 Move 1: the stores that support Turso use the single
+// explicit backend switch. Exactly one backend is active: with "file"
+// (the default) no remote exists and no database call is made.
 export const storeRemotes = cfg.storeBackend === "turso" ? createTursoRemotes(getTursoStoreClient) : null;
 export const actionsStore = new ActionsStore(cfg.actionsFile, undefined, storeRemotes?.actions);
 // #1744 (Move 1, step 2): dashboard comments join the same switch —
 // canonical in public.shared_comments under the turso backend.
 export const commentsStore = new CommentsStore(cfg.commentsFile, undefined, storeRemotes?.comments);
+// #1744 Move 1, step 2: the file remains the rollback backend; Turso
+// mode reads/writes only the append-only annotation and alias tables.
+export const roadmapAnnotationsStore = new RoadmapAnnotationsStore(
+  cfg.roadmapAnnotationsFile,
+  storeRemotes?.roadmapAnnotations,
+);
 export const viewsStore = new ViewsStore(cfg.viewsFile);
 export const conflictRulingsStore = new ConflictRulingsStore(cfg.conflictRulingsFile);
 export const eventsStore = new EventsStore(cfg.eventsFile);
