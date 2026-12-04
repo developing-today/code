@@ -663,7 +663,7 @@ is_vtt_note_header = |line| {
 
 skip_vtt_note : List(List(U8)), U64, U64 -> U64
 skip_vtt_note = |lines, idx, len|
-    if idx >= len or List.is_empty(trim_ascii_ws(List.get(lines, idx) ?? [])) {
+    if idx >= len or List.is_empty(List.get(lines, idx) ?? []) {
         idx
     } else {
         skip_vtt_note(lines, idx + 1, len)
@@ -1447,7 +1447,7 @@ expect {
 }
 
 expect {
-    imported = update(init(0), 1, "parse_vtt WEBVTT\\n\\nNOTE reviewer text\\n00:01.000 --> 00:03.000\\nNot a caption\\n\\nNOTE-identifier\\n00:04.000 --> 00:06.000\\nNOTE is caption text here\\n\\nNOTE\\n00:07.000 --> 00:09.000\\nTrailing comment")
+    imported = update(init(0), 1, "parse_vtt WEBVTT\\n\\nNOTE reviewer text\\n   \\n00:01.000 --> 00:03.000\\nNot a caption\\n\\nNOTE-identifier\\n00:04.000 --> 00:06.000\\nNOTE is caption text here\\n\\nNOTE\\n00:07.000 --> 00:09.000\\nTrailing comment")
     cues = parse_webvtt(imported.webvtt).cues
     comment_time = update(imported, 1, "seek 2000")
     real_time = update(imported, 1, "seek 5000")
