@@ -20,9 +20,9 @@ Oracles:
 Run:  python3 -m pytest pkgs/cold-store-reaper/tests/test_turso_mesh_restic_runner.py
 """
 
-import importlib.util
 import contextlib
 import io
+import importlib.util
 import json
 import os
 import sqlite3
@@ -161,13 +161,14 @@ class RunnerFixture(unittest.TestCase):
         os.environ.clear()
         os.environ.update(env)
         out = io.StringIO()
+        err = io.StringIO()
         try:
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 try:
                     status = mod.main(args)
                 except SystemExit as exc:
                     status = exc.code
-            return status, out.getvalue()
+            return status, out.getvalue(), err.getvalue()
         finally:
             os.environ.clear()
             os.environ.update(old)
@@ -290,7 +291,7 @@ class RunnerAcceptance(RunnerFixture):
             "class_b_total": 2,
             "cohorts": 14,
         }
-        status, output = self.run_plan(plan)
+        status, output, _ = self.run_plan(plan)
         self.assertEqual(status, 0)
         record = json.loads(output)
         self.assertEqual(record["date"], "2026-12-04")
@@ -320,7 +321,9 @@ class RunnerAcceptance(RunnerFixture):
             "class_b_total": 2,
             "cohorts": 14,
         }
-        status, output = self.run_plan(plan, extra_env={"FAKE_EXPORT_FAIL": "general-b"})
+        status, output, _ = self.run_plan(
+            plan, extra_env={"FAKE_EXPORT_FAIL": "general-b"}
+        )
         self.assertEqual(status, 1)
         record = json.loads(output)
         self.assertEqual(record["outcomes"]["general-a"], "ok")
@@ -339,8 +342,9 @@ class RunnerAcceptance(RunnerFixture):
             "class_b_total": 1,
             "cohorts": 14,
         }
-        status, _ = self.run_plan(plan)
+        status, _, error = self.run_plan(plan)
         self.assertEqual(status, 2)
+        self.assertIn("class-A database atlas is not allowed", error)
         self.assertEqual(self.export_calls(), [])
         self.assertEqual(self.entries(), [])
 
