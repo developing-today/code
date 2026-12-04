@@ -7,10 +7,18 @@ Fields := {}.{
 
     submit : List(Entry) -> Try(Presentation.Response, ShapeFailure)
     submit = |entries| {
-        operation = collect(entries, "operation", 0, Unseen)?
-        left = collect(entries, "left", 0, Unseen)?
-        right = collect(entries, "right", 0, Unseen)?
-        Ok(Presentation.submit(operation, left, right))
+        match collect(entries, "operation", 0, Unseen) {
+            Err(failure) => Err(failure)
+            Ok(operation) =>
+                match collect(entries, "left", 0, Unseen) {
+                    Err(failure) => Err(failure)
+                    Ok(left) =>
+                        match collect(entries, "right", 0, Unseen) {
+                            Err(failure) => Err(failure)
+                            Ok(right) => Ok(Presentation.submit(operation, left, right))
+                        }
+                }
+        }
     }
 }
 
