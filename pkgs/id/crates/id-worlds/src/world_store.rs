@@ -647,6 +647,10 @@ impl FileJournal {
 }
 
 impl WorldJournal for FileJournal {
+    fn host_private_state_dir(&self) -> Option<&Path> {
+        self.path.parent()
+    }
+
     fn ack_mode(&self) -> JournalAckMode {
         self.ack_mode
     }
@@ -958,6 +962,155 @@ impl ModuleDir {
     }
 }
 
+#[cfg(feature = "sandbox")]
+const FUNCTION_TICK_RUNTIME_FILE: &str = "function-tick-runtime.json";
+#[cfg(feature = "sandbox")]
+const FUNCTION_TICK_MODULE_DIR: &str = "function-tick-modules";
+
+#[cfg(feature = "sandbox")]
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FunctionTickRuntimeSidecar {
+    schema_version: u32,
+    driver: crate::world_function_tick::FunctionTickDriverCheckpoint,
+    resolver: crate::world_intent::IntentResolverCheckpoint,
+}
+
+/// Persist the host-private function tick runtime beside, but outside, the
+/// participant-visible world journal. Module artifacts are stored separately
+/// under their BLAKE3 content hashes before the checkpoint is atomically
+/// installed.
+#[cfg(feature = "sandbox")]
+pub(crate) fn save_function_tick_runtime(
+    world_dir: &Path,
+    driver: &crate::world_function_tick::FunctionTickDriver,
+    resolver: &crate::world_intent::IntentResolver,
+) -> Result<()> {
+    for (hash, module) in driver.checkpoint_modules() {
+        store_function_tick_module(world_dir, &hash, &module)?;
+    }
+    let checkpoint = FunctionTickRuntimeSidecar {
+        schema_version: 1,
+        driver: driver.checkpoint(),
+        resolver: resolver.checkpoint(),
+    };
+    let bytes =
+        serde_json::to_vec(&checkpoint).context("encode function tick runtime checkpoint")?;
+    write_function_tick_file(&world_dir.join(FUNCTION_TICK_RUNTIME_FILE), &bytes)
+        .context("write function tick runtime checkpoint")
+}
+
+/// Load and validate a host-private function tick checkpoint before actor
+/// startup. Missing artifacts, malformed state and content-hash mismatches
+/// are errors, so the actor cannot silently invoke a different or absent
+/// function version after restart.
+#[cfg(feature = "sandbox")]
+pub(crate) fn load_function_tick_runtime(
+    world_dir: &Path,
+    limits: crate::sandbox::SandboxLimits,
+) -> Result<
+    Option<(
+        crate::world_function_tick::FunctionTickDriver,
+        crate::world_intent::IntentResolver,
+    )>,
+> {
+    let path = world_dir.join(FUNCTION_TICK_RUNTIME_FILE);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+    };
+    let checkpoint: FunctionTickRuntimeSidecar = serde_json::from_slice(&bytes)
+        .with_context(|| format!("decode function tick runtime checkpoint {}", path.display()))?;
+    ensure!(
+        checkpoint.schema_version == 1,
+        "unsupported function tick runtime checkpoint version {}",
+        checkpoint.schema_version
+    );
+    let modules_dir = world_dir.join(FUNCTION_TICK_MODULE_DIR);
+    let driver = crate::world_function_tick::FunctionTickDriver::from_checkpoint(
+        limits,
+        checkpoint.driver,
+        |hash| {
+            function_tick_module_path(&modules_dir, hash)
+                .ok()
+                .and_then(|module_path| std::fs::read(module_path).ok())
+        },
+    )
+    .context("restore function tick driver")?;
+    let resolver = crate::world_intent::IntentResolver::from_checkpoint(checkpoint.resolver)
+        .context("restore function intent resolver")?;
+    Ok(Some((driver, resolver)))
+}
+
+#[cfg(feature = "sandbox")]
+fn function_tick_module_path(dir: &Path, hash: &str) -> Result<PathBuf> {
+    ensure!(
+        hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "invalid function module hash"
+    );
+    Ok(dir.join(format!("{hash}.wasm")))
+}
+
+#[cfg(feature = "sandbox")]
+fn store_function_tick_module(world_dir: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
+    ensure!(
+        crate::world_cache::artifact_hash(bytes) == hash,
+        "function module bytes do not match content hash {hash}"
+    );
+    let dir = world_dir.join(FUNCTION_TICK_MODULE_DIR);
+    let path = function_tick_module_path(&dir, hash)?;
+    if path.exists() {
+        let existing = std::fs::read(&path)
+            .with_context(|| format!("read existing function module {}", path.display()))?;
+        ensure!(
+            crate::world_cache::artifact_hash(&existing) == hash,
+            "existing function module {} does not match its content hash",
+            path.display()
+        );
+        return Ok(());
+    }
+    std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+    let mut staged = tempfile::NamedTempFile::new_in(&dir)
+        .with_context(|| format!("stage function module in {}", dir.display()))?;
+    staged
+        .write_all(bytes)
+        .with_context(|| format!("write function module {}", path.display()))?;
+    staged
+        .as_file()
+        .sync_all()
+        .with_context(|| format!("sync function module {}", path.display()))?;
+    staged
+        .persist(&path)
+        .map_err(|error| error.error)
+        .with_context(|| format!("install function module {}", path.display()))?;
+    sync_directory(&dir)
+        .with_context(|| format!("sync function module directory {}", dir.display()))
+}
+
+#[cfg(feature = "sandbox")]
+fn write_function_tick_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("{} has no parent", path.display()))?;
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    let mut staged = tempfile::NamedTempFile::new_in(dir)
+        .with_context(|| format!("stage function tick checkpoint in {}", dir.display()))?;
+    staged
+        .write_all(bytes)
+        .with_context(|| format!("write function tick checkpoint {}", path.display()))?;
+    staged
+        .as_file()
+        .sync_all()
+        .with_context(|| format!("sync function tick checkpoint {}", path.display()))?;
+    staged
+        .persist(path)
+        .map_err(|error| error.error)
+        .with_context(|| format!("install function tick checkpoint {}", path.display()))?;
+    sync_directory(dir)
+        .with_context(|| format!("sync function tick checkpoint directory {}", dir.display()))
+}
+
 /// Stands in for a program that could not be restored; every call fails,
 /// which makes the actor mark the program unhealthy until an admin installs
 /// a replacement. Chat and membership keep working.
@@ -1132,6 +1285,17 @@ async fn open_world_inner(
         },
     };
     report.sequence = restored.core.current_sequence();
+    #[cfg(feature = "sandbox")]
+    let function_tick_runtime = load_function_tick_runtime(dir, runtime.sandbox)?;
+    #[cfg(feature = "sandbox")]
+    let handle = WorldHandle::spawn_restored_with_function_tick_runtime(
+        restored.core,
+        program,
+        Some(Box::new(journal)),
+        Some(WorldHandle::host_device_manifest()),
+        function_tick_runtime,
+    );
+    #[cfg(not(feature = "sandbox"))]
     let handle = WorldHandle::spawn_restored(
         restored.core,
         program,
@@ -4881,6 +5045,19 @@ mod tests {
         }
         assert_eq!(views.load(Ordering::SeqCst), 2);
         assert_eq!(*intent_ticks.lock().unwrap(), [1, 2]);
+        let interface = named_interface("counter", "counter-u32");
+        live.function_tick_driver
+            .as_mut()
+            .unwrap()
+            .host_mut()
+            .publish(
+                "alice",
+                "counter",
+                &artifact(interface, counter(2, Fault::Healthy)),
+                0,
+            )
+            .unwrap();
+        live.persist_function_tick_runtime().unwrap();
         drop(live);
 
         let (journal, entries) = FileJournal::open(&journal_path, WORLD_ID).unwrap();
@@ -4901,6 +5078,29 @@ mod tests {
                 joined: true,
             })
             .await;
+        let restored_checkpoint = serde_json::to_value(
+            reopened
+                .function_tick_driver
+                .as_ref()
+                .expect("actor restored its function mapper")
+                .checkpoint(),
+        )
+        .unwrap();
+        assert_eq!(restored_checkpoint["strike_limit"], 1);
+        assert_eq!(restored_checkpoint["bindings"][0]["record"]["strikes"], 1);
+        assert_eq!(
+            restored_checkpoint["bindings"][0]["record"]["suspended"],
+            true
+        );
+        assert_eq!(
+            restored_checkpoint["host"]["bindings"][0]["active"]["version"],
+            1
+        );
+        assert!(restored_checkpoint["host"]["bindings"][0]["active"]["last_good"].is_array());
+        assert_eq!(
+            restored_checkpoint["host"]["bindings"][0]["pending"]["version"],
+            2
+        );
         tokio::time::sleep(Duration::from_millis(25)).await;
         reopened.fire_ticks().await;
         assert_eq!(
@@ -4910,8 +5110,17 @@ mod tests {
         );
         assert_eq!(
             views.load(Ordering::SeqCst),
-            2,
-            "the suspended binding's strike record survives restart"
+            3,
+            "the restored pending version activates and invokes the binding once"
+        );
+        let resumed =
+            serde_json::to_value(reopened.function_tick_driver.as_ref().unwrap().checkpoint())
+                .unwrap();
+        assert_eq!(resumed["host"]["bindings"][0]["active"]["version"], 2);
+        assert_eq!(
+            resumed["host"]["bindings"][0]["active"]["last_good"],
+            serde_json::json!([3, 0, 0, 0]),
+            "the pending module resumes from the active version's last-good snapshot"
         );
         let journal_text = std::fs::read_to_string(&journal_path).unwrap();
         assert!(journal_text.contains("world.intent.tick"));
@@ -4919,6 +5128,29 @@ mod tests {
             !journal_text.contains("function_tick_runtime") && !journal_text.contains("last_good"),
             "private runtime checkpoints stay out of the participant-visible journal"
         );
+        let (module_hash, module_bytes) = reopened
+            .function_tick_driver
+            .as_ref()
+            .unwrap()
+            .checkpoint_modules()
+            .into_iter()
+            .next()
+            .unwrap();
+        let module_path = dir
+            .path()
+            .join(FUNCTION_TICK_MODULE_DIR)
+            .join(format!("{module_hash}.wasm"));
+        std::fs::remove_file(&module_path).unwrap();
+        assert!(
+            load_function_tick_runtime(dir.path(), SandboxLimits::default()).is_err(),
+            "restore refuses a missing content-addressed function module"
+        );
+        std::fs::write(&module_path, b"mismatched module bytes").unwrap();
+        assert!(
+            load_function_tick_runtime(dir.path(), SandboxLimits::default()).is_err(),
+            "restore refuses module bytes that do not match their checkpoint hash"
+        );
+        std::fs::write(&module_path, module_bytes).unwrap();
         drop(reopened);
     }
 

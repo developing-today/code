@@ -1,6 +1,8 @@
 use super::*;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+#[cfg(feature = "sandbox")]
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
@@ -143,6 +145,9 @@ pub(crate) struct WorldActor {
     /// mapper is currently collecting.
     #[cfg(feature = "sandbox")]
     pub(crate) intent_resolver: Option<IntentResolver>,
+    /// World-private sidecar directory for the function mapper checkpoint.
+    #[cfg(feature = "sandbox")]
+    pub(crate) function_tick_runtime_dir: Option<PathBuf>,
     /// Cross-world schedule delivery sink (#1355 part 2), installed by
     /// the composition layer. `None` leaves cross-world schedules
     /// pending: no sink, no delivery.
@@ -281,6 +286,20 @@ pub(crate) struct PendingForm {
 }
 
 impl WorldActor {
+    /// Durably checkpoint the installed function mapper and resolver without
+    /// adding private state to the participant-visible world journal.
+    #[cfg(feature = "sandbox")]
+    pub(crate) fn persist_function_tick_runtime(&self) -> Result<()> {
+        let (Some(dir), Some(driver), Some(resolver)) = (
+            self.function_tick_runtime_dir.as_deref(),
+            self.function_tick_driver.as_ref(),
+            self.intent_resolver.as_ref(),
+        ) else {
+            return Ok(());
+        };
+        crate::world_store::save_function_tick_runtime(dir, driver, resolver)
+    }
+
     fn audit_record(
         &self,
         actor: impl Into<String>,
@@ -1929,11 +1948,14 @@ impl WorldActor {
                 resolver,
                 reply,
             } => {
-                let result = self.check_writable();
-                if result.is_ok() {
+                let result = self.check_writable().and_then(|()| {
+                    if let Some(dir) = &self.function_tick_runtime_dir {
+                        crate::world_store::save_function_tick_runtime(dir, &driver, &resolver)?;
+                    }
                     self.function_tick_driver = Some(driver);
                     self.intent_resolver = Some(resolver);
-                }
+                    Ok(())
+                });
                 let _ = reply.send(result);
             }
             WorldCommand::AdminSetPortalGrant {
@@ -4422,6 +4444,29 @@ impl WorldActor {
             }
         };
         let (records_sender, _) = watch::channel((core.sequence, Arc::new(initial)));
+        #[cfg(feature = "sandbox")]
+        let function_tick_runtime_dir = journal
+            .as_ref()
+            .and_then(|journal| journal.host_private_state_dir())
+            .map(PathBuf::from);
+        #[cfg(feature = "sandbox")]
+        let (function_tick_driver, intent_resolver, storage_failed) =
+            match function_tick_runtime_dir.as_deref() {
+                Some(dir) => match crate::world_store::load_function_tick_runtime(
+                    dir,
+                    crate::sandbox::SandboxLimits::default(),
+                ) {
+                    Ok(Some((driver, resolver))) => (Some(driver), Some(resolver), false),
+                    Ok(None) => (None, None, false),
+                    Err(error) => {
+                        tracing::error!("world function tick checkpoint restore failed: {error:#}");
+                        (None, None, true)
+                    }
+                },
+                None => (None, None, false),
+            };
+        #[cfg(not(feature = "sandbox"))]
+        let storage_failed = false;
         // Schedules already due when the world opened fire late, judged by the
         // injected clock so a manual clock controls this too.
         let overdue_at_open: BTreeSet<String> = core
@@ -4436,11 +4481,13 @@ impl WorldActor {
             program,
             journal,
             #[cfg(feature = "sandbox")]
-            function_tick_driver: None,
+            function_tick_driver,
             #[cfg(feature = "sandbox")]
-            intent_resolver: None,
+            intent_resolver,
+            #[cfg(feature = "sandbox")]
+            function_tick_runtime_dir,
             provider_broker,
-            storage_failed: false,
+            storage_failed,
             read_only: false,
             admission_gate: None,
             program_healthy,
