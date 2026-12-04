@@ -306,58 +306,90 @@ restore = |text| match RocJson.decode(text) {
     }
 }
 
-# Restore must honor the same rooted, acyclic topology as live editing.
-# Index parents by stable ID; display names may repeat.
+# Index stable IDs once. A compact per-index flag list avoids hashing the
+# same string IDs again to remember which ancestors have been checked.
 valid_parent_tree : Str, List(Node) -> Bool
 valid_parent_tree = |root_id, nodes| {
-    parents = Dict.from_list(List.map(nodes, |node| (node.id, node.parent)))
-    if root_id == "" or Dict.len(parents) != List.len(nodes) or Dict.contains(parents, "") or Dict.get(parents, root_id) != Ok("") {
+    indices = Dict.from_list(List.map_with_index(nodes, |node, idx| (node.id, idx)))
+    if root_id == "" or Dict.len(indices) != List.len(nodes) or Dict.contains(indices, "") {
         Bool.False
-    } else match List.fold(nodes, Ok(Dict.single(root_id, Bool.True)), |checked, node|
-        match checked {
-            Err(_) => Err({})
-            Ok(confirmed) =>
-                if Dict.contains(confirmed, node.id) {
-                    Ok(confirmed)
-                } else {
-                    confirm_parent_chain(parents, node.parent, List.len(nodes), [node.id], confirmed)
-                }
-        }) {
+    } else match Dict.get(indices, root_id) {
+        Err(_) => Bool.False
+        Ok(root_idx) => match List.get(nodes, root_idx) {
             Err(_) => Bool.False
-            Ok(_) => Bool.True
+            Ok(root_node) =>
+                if root_node.parent != "" {
+                    Bool.False
+                } else {
+                    flags = List.repeat(0.U8, List.len(nodes))
+                    marked = List.set(flags, root_idx, 1.U8) ?? flags
+                    validate_tree_indices(nodes, indices, 0, marked)
+                }
         }
+    }
 }
 
-# Memoize each successful chain. Every new parent edge on a valid tree
-# is visited once; a malformed loop cannot outlast the bounded walk.
-confirm_parent_chain : Dict(Str, Str), Str, U64, List(Str), Dict(Str, Bool) -> Try(Dict(Str, Bool), {})
-confirm_parent_chain = |parents, parent, fuel, path, confirmed|
-    if Dict.contains(confirmed, parent) {
-        Ok(List.fold(path, confirmed, |acc, id| Dict.insert(acc, id, Bool.True)))
-    } else if fuel == 0 or parent == "" {
+validate_tree_indices : List(Node), Dict(Str, U64), U64, List(U8) -> Bool
+validate_tree_indices = |nodes, indices, idx, flags|
+    match List.get(nodes, idx) {
+        Err(_) => Bool.True
+        Ok(node) =>
+            if (List.get(flags, idx) ?? 0.U8) == 1.U8 {
+                validate_tree_indices(nodes, indices, idx + 1, flags)
+            } else match confirm_index_chain(nodes, indices, node.parent, List.len(nodes), [idx], flags) {
+                Err(_) => Bool.False
+                Ok(next) => validate_tree_indices(nodes, indices, idx + 1, next)
+            }
+    }
+
+# Each new edge on a valid tree is visited once, never revisiting a
+# confirmed ancestor. Fuel bounds the walk for malformed cycles.
+confirm_index_chain : List(Node), Dict(Str, U64), Str, U64, List(U64), List(U8) -> Try(List(U8), {})
+confirm_index_chain = |nodes, indices, parent, fuel, path, flags|
+    if fuel == 0 or parent == "" {
         Err({})
-    } else match Dict.get(parents, parent) {
+    } else match Dict.get(indices, parent) {
         Err(_) => Err({})
-        Ok(next) => confirm_parent_chain(parents, next, fuel - 1, List.append(path, parent), confirmed)
+        Ok(idx) =>
+            if (List.get(flags, idx) ?? 0.U8) == 1.U8 {
+                Ok(List.fold(path, flags, |acc, member| List.set(acc, member, 1.U8) ?? acc))
+            } else match List.get(nodes, idx) {
+                Err(_) => Err({})
+                Ok(node) => confirm_index_chain(nodes, indices, node.parent, fuel - 1, List.append(path, idx), flags)
+            }
     }
 
 decode_node : RocJson -> Node
-decode_node = |item| {
-    pos = arr_field(item, "position")
-    px = match List.get(pos, 0) {
-        Ok(v) => as_u64(v)
-        Err(_) => 0
+decode_node = |item|
+    match item {
+        RocJson.Object(fields) =>
+            match (List.get(fields, 0), List.get(fields, 1), List.get(fields, 2), List.get(fields, 3)) {
+                (Ok(id), Ok(name), Ok(parent), Ok(pos)) =>
+                    if id.key == "id" and name.key == "name" and parent.key == "parent" and pos.key == "position" {
+                        decode_node_fields(id.value, name.value, parent.value, pos.value)
+                    } else {
+                        decode_node_named(item)
+                    }
+                _ => decode_node_named(item)
+            }
+        _ => decode_node_named(item)
     }
-    py = match List.get(pos, 1) {
-        Ok(v) => as_u64(v)
-        Err(_) => 0
-    }
+
+# Ordinary snapshots use the exact writer order. For reordered objects
+# retain the existing named lookup, including its first-value semantics.
+decode_node_named : RocJson -> Node
+decode_node_named = |item|
+    decode_node_fields(field(item, "id"), field(item, "name"), field(item, "parent"), field(item, "position"))
+
+decode_node_fields : RocJson, RocJson, RocJson, RocJson -> Node
+decode_node_fields = |id, name, parent, position| {
+    pos = RocJson.as_array(position) ?? []
     {
-        id: str_field(item, "id"),
-        name: str_field(item, "name"),
-        parent: str_field(item, "parent"),
-        x: px,
-        y: py,
+        id: RocJson.as_string(id) ?? "",
+        name: RocJson.as_string(name) ?? "",
+        parent: RocJson.as_string(parent) ?? "",
+        x: as_u64(List.get(pos, 0) ?? RocJson.Null),
+        y: as_u64(List.get(pos, 1) ?? RocJson.Null),
     }
 }
 
@@ -498,4 +530,11 @@ expect {
     leaf_first = { ..initial, nodes: reversed }
     restore(snapshot(root_first)).nodes == root_first.nodes
     and restore(snapshot(leaf_first)).nodes == leaf_first.nodes
+}
+
+# Snapshots from JSON tools may reorder keys; keep the legacy named path.
+expect {
+    normal = restore("{\"root\":\"R\",\"nodes\":[{\"id\":\"R\",\"name\":\"root\",\"parent\":null,\"position\":[1,2]}]}")
+    reordered = restore("{\"root\":\"R\",\"nodes\":[{\"position\":[1,2],\"parent\":null,\"name\":\"root\",\"id\":\"R\"}]}")
+    List.len(normal.nodes) == 1 and reordered.nodes == normal.nodes
 }
