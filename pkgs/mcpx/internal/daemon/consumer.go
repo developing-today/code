@@ -17,6 +17,7 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/diagnose"
 	"github.com/developing-today/code/pkgs/mcpx/internal/elicit"
 	"github.com/developing-today/code/pkgs/mcpx/internal/events"
+	"github.com/developing-today/code/pkgs/mcpx/internal/execsvc"
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
 	"github.com/developing-today/code/pkgs/mcpx/internal/model"
 	"github.com/developing-today/code/pkgs/mcpx/internal/policy"
@@ -998,12 +999,21 @@ type ExecResult struct {
 
 // execScript runs generated or rendered source against this daemon.
 //
-// This is the seam, not the design. Running scripts belongs in an exec
-// service with its own options and its own permission model, and one is being
-// built; when it lands, this function becomes a call into it. Until then a
-// recipe that cannot be run is a recipe that is half a feature, so it runs
-// here, through the same runner the CLI uses, against this daemon's own
-// endpoint.
+// The run goes through the daemon's exec service — the same boundary
+// POST /v1/exec crosses (#19608) — instead of calling the runner
+// directly, so a recipe the daemon runs on its own behalf gets the
+// service's frames, hooks, call registration and delivery rather than
+// a private second path. What stays assembled here is what the
+// service's wire options cannot express: the all-profiles client
+// generated for this caller's session with the daemon's recipe metas,
+// the daemon prelude, the bearer token for this daemon's own
+// endpoint, and the consumer policy's run timeout. The service is
+// handed those as pre-built runner options (its RunWith boundary, the
+// one the CLI also crosses), not as an HTTP loopback call.
+//
+// The session is borrowed, not owned: it belongs to the consumer
+// interaction that asked for this recipe, so the service is told not
+// to release it when the run ends.
 func (s *Server) execScript(ctx context.Context, source, session string) (*ExecResult, error) {
 	s.warmIfCold(ctx)
 	nss, err := s.reg.CodegenNamespaces(nil, config.Profile{All: true})
@@ -1026,7 +1036,13 @@ func (s *Server) execScript(ctx context.Context, source, session string) (*ExecR
 		env["MCPX_TRANSPORT_BEARER_TOKEN"] = tok
 	}
 
-	res, rerr := runner.Run(rctx, runner.Options{
+	svc := s.ExecService()
+	// Config-declared prompt hooks resolve through this request's
+	// model layer, as on the other internal entry points (runAsk,
+	// script-backed tools); without it a prompt hook on a recipe run
+	// would report no provider configured.
+	s.modelLayerForExec(ctx, svc, session)
+	res, rerr := svc.RunWith(rctx, runner.Options{
 		Source:        source,
 		Prelude:       prelude(nss),
 		ClientSource:  codegen.ModuleWithRecipes(nss, s.endpoint, session, s.recipeMetas()),
@@ -1047,13 +1063,28 @@ func (s *Server) execScript(ctx context.Context, source, session string) (*ExecR
 		Stdout:  &out,
 		Stderr:  &errOut,
 		Env:     env,
-	})
+	}, execsvc.Options{Session: session, BorrowSession: true}, nil)
+
+	// The result contract is the one this function has always kept:
+	// a run failure is folded into ExecResult.Error with a nil Go
+	// error (only a failure to assemble the run at all, above, is a
+	// Go error). The service's result is authoritative for the exit
+	// code and the error text — its conventions come with the
+	// boundary: a run that never started reports exit code 1, and a
+	// bare non-zero exit gains the service's explanation where the
+	// direct runner call left Error empty. Stdout and Stderr are the
+	// caller's own writers, which the service chains rather than
+	// replaces, so they carry exactly what the script wrote; the
+	// service's structured log records are demultiplexed out of
+	// Stderr instead of arriving as raw protocol lines.
 	result := &ExecResult{Stdout: out.String(), Stderr: errOut.String()}
-	if rerr != nil {
-		result.Error = rerr.Error()
-		return result, nil
+	if res != nil {
+		result.ExitCode = res.ExitCode
+		result.Error = res.Error
 	}
-	result.ExitCode = res.ExitCode
+	if rerr != nil && result.Error == "" {
+		result.Error = rerr.Error()
+	}
 	return result, nil
 }
 

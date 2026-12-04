@@ -231,13 +231,21 @@ diagnostics) and `hooks.autonomy` (whether configured script hooks run).
 
 ## Running a script from the daemon
 
-`recipe_run` and `intent` in run mode need to execute something, and the
-daemon has never run scripts. `Server.execScript` calls `internal/runner`
-directly, against the daemon's own endpoint. **This is a seam, not a design.**
-`POST /v1/exec` has since landed, with its own options and permission model
-(`internal/api/ops_exec.go`, `internal/daemon/routes_exec.go`), but
-`execScript` (`internal/daemon/consumer.go:517`) has not yet been rerouted
-through it. It is one function, marked, for exactly that reason.
+`recipe_run` and `intent` in run mode need to execute something.
+`Server.execScript` runs that source through the daemon's exec service —
+the same `execsvc.Service` boundary `POST /v1/exec` crosses
+(`internal/daemon/routes_exec.go`) — so a daemon-owned run gets the
+service's frames, hooks, call registration and delivery instead of a
+private second path. There is no HTTP loopback: `execScript` assembles
+the runner options the wire options cannot express (the all-profiles
+client generated for the caller's session with the daemon's recipe
+metas, the daemon prelude, the bearer token for the daemon's own
+endpoint, the consumer policy's run timeout) and hands them to the
+service's `RunWith` boundary, the one the CLI also crosses. The
+caller's session is passed as borrowed, so the service does not
+release it when the run ends, and the answer keeps the `ExecResult`
+shape: a run failure is folded into its `Error` field, never returned
+as a Go error.
 
 ## The concerns from the issue, and what was decided
 
