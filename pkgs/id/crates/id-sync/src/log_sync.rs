@@ -782,7 +782,7 @@ async fn run_log_sync<S: EventStoreBackend>(
                         let config = Arc::clone(&session.config);
                         let context = session.inbound_context.clone();
                         let store_for_admission = store.clone();
-                        let outcome = tokio::task::spawn_blocking(move || {
+                        let (outcome, replay_present) = tokio::task::spawn_blocking(move || {
                             let outcome = config
                                 .admission
                                 .admit_shared(
@@ -793,22 +793,31 @@ async fn run_log_sync<S: EventStoreBackend>(
                                     unix_ms(),
                                 )
                                 .map_err(|error| SyncError::Frame(error.to_string()))?;
-                            if matches!(&outcome, SyncAdmissionOutcome::AlreadyCommitted { .. }) {
+                            let replay_present = if matches!(
+                                &outcome,
+                                SyncAdmissionOutcome::AlreadyCommitted { .. }
+                            ) {
                                 let readback = store_for_admission
                                     .read(|event_store| Ok(event_store.event_by_id(&event_id)))
                                     .map_err(|error| SyncError::Store(error.to_string()))?
                                     .map_err(|error| SyncError::Store(error.to_string()))?;
-                                if readback.is_none() {
-                                    return Err(SyncError::Store(
-                                        "the admission ledger reports a committed carrier, but its event is absent from the store"
-                                            .to_owned(),
-                                    ));
-                                }
-                            }
-                            Ok::<_, SyncError>(outcome)
+                                readback.is_some()
+                            } else {
+                                true
+                            };
+                            Ok::<_, SyncError>((outcome, replay_present))
                         })
                         .await
                         .map_err(|error| SyncError::Store(error.to_string()))??;
+                        if matches!(
+                            &outcome,
+                            SyncAdmissionOutcome::AlreadyCommitted { .. }
+                        ) && !replay_present
+                        {
+                            tracing::warn!(
+                                "log sync: admission ledger reports a committed carrier, but its event is absent from the store; counting a refusal"
+                            );
+                        }
                         {
                             let mut tally = admitted_tally.lock().map_err(|_poisoned| {
                                 SyncError::Store("the admission tally is poisoned".to_owned())
@@ -818,7 +827,11 @@ async fn run_log_sync<S: EventStoreBackend>(
                                     tally.record(&ingest);
                                 }
                                 SyncAdmissionOutcome::AlreadyCommitted { .. } => {
-                                    tally.duplicates += 1;
+                                    if replay_present {
+                                        tally.duplicates += 1;
+                                    } else {
+                                        tally.refused += 1;
+                                    }
                                 }
                             }
                         }
@@ -1251,8 +1264,12 @@ mod tests {
     }
 
     fn open() -> (tempfile::TempDir, SharedEventStore) {
+        open_with_limits(WaitingLimits::default())
+    }
+
+    fn open_with_limits(limits: WaitingLimits) -> (tempfile::TempDir, SharedEventStore) {
         let dir = tempfile::tempdir().unwrap();
-        let store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let store = EventStore::open(dir.path(), limits, 0).unwrap();
         (dir, SharedEventStore::new(store))
     }
 
@@ -2669,6 +2686,87 @@ mod tests {
             applied(&store, &[&author], 0),
             before,
             "the unauthorized carrier never reaches the event store"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_replayed_refused_carrier_is_reported_before_ingest() {
+        let topic = group(27);
+        let author = key(27);
+        let event = chain_of(&author, 2, topic).remove(1);
+        let header = event.bytes.clone();
+        let relay_key = ed25519_dalek::SigningKey::from_bytes(&[24; 32]);
+        let body = Body {
+            domain: SYNC_DOMAIN.to_owned(),
+            context: topic.to_string(),
+            subject: None,
+            graph: None,
+            predecessor: None,
+            signer_id: "relay-24".to_owned(),
+            key: relay_key.verifying_key().to_bytes(),
+            suite: SUITE_ED25519.to_owned(),
+            payload_id: PayloadId::of(HashProfile::RawBlake3_256, &header).unwrap(),
+            payload_length: u64::try_from(header.len()).unwrap(),
+        };
+        let carrier = Envelope::sign(body, header.clone(), &relay_key)
+            .unwrap()
+            .canonical_bytes()
+            .unwrap();
+        let mut heights = p2panda_core::logs::LogHeights::new();
+        heights
+            .entry(author.verifying_key())
+            .or_default()
+            .insert(ChainLog, 2);
+        let have = postcard::to_allocvec(&LogSyncMessage::<ChainLog>::Have(heights)).unwrap();
+        let presync = postcard::to_allocvec(&LogSyncMessage::<ChainLog>::PreSync {
+            total_operations: 1,
+            total_bytes: u32::try_from(header.len()).unwrap(),
+        })
+        .unwrap();
+        let operation = postcard::to_allocvec(&LogSyncMessage::<ChainLog>::Operation((
+            header,
+            Some(carrier),
+        )))
+        .unwrap();
+
+        let (_dir, store) = open_with_limits(WaitingLimits::new(0, u64::MAX));
+        let before = applied(&store, &[&author], 1);
+        let client = endpoint_as(iroh_base::SecretKey::from_bytes(&[24; 32])).await;
+        let admission = admitted_config("relay-25", 25, client.id(), "relay-24", 24, topic);
+        let (server, _router, mut results) = responder_admitted(&store, admission).await;
+
+        for _ in 0..2 {
+            let conn = connect(&client, loopback(&server), SYNC_ALPN)
+                .await
+                .unwrap();
+            let (mut send, mut recv) = conn.open_bi().await.unwrap();
+            send_message(
+                &mut send,
+                &Request {
+                    topic,
+                    method: SyncMethod::Log,
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                next_message::<Answer>(&mut recv).await.unwrap(),
+                Answer::Agree(SyncMethod::Log)
+            );
+            for frame in [&have, &presync, &operation] {
+                write_frame(&mut send, frame).await.unwrap();
+            }
+            send.finish().unwrap();
+            while let Ok(Some(_frame)) = read_frame(&mut recv).await {}
+            let outcome = results.recv().await.unwrap().unwrap();
+            assert_eq!(outcome.received.refused, 1);
+            conn.close(0_u32.into(), b"done");
+        }
+
+        assert_eq!(
+            applied(&store, &[&author], 1),
+            before,
+            "a committed refusal stays absent and the replay is not reported as stored"
         );
     }
 
