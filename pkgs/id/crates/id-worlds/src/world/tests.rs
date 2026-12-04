@@ -5803,6 +5803,16 @@ mod tests {
             views: Arc<Mutex<Vec<(String, String)>>>,
         }
 
+        #[derive(Clone, Default)]
+        struct FunctionIntentJournal(Arc<Mutex<Vec<JournalEntry>>>);
+
+        impl WorldJournal for FunctionIntentJournal {
+            fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+                self.0.lock().unwrap().push(entry.clone());
+                Ok(())
+            }
+        }
+
         impl WorldProgram for FunctionIntentProgram {
             fn update(&mut self, event: &WorldEvent) -> Result<()> {
                 self.events.lock().unwrap().push(event.clone());
@@ -5822,7 +5832,7 @@ mod tests {
         let core =
             WorldCore::new_with_clock("function-intents", WorldLimits::default(), clock.clone())
                 .unwrap();
-        let journal = Recorded::for_world("function-intents");
+        let journal = FunctionIntentJournal::default();
         let events = Arc::new(Mutex::new(Vec::new()));
         let views = Arc::new(Mutex::new(Vec::new()));
         let program = FunctionIntentProgram {
@@ -5890,7 +5900,10 @@ mod tests {
         assert_eq!(inputs[1]["intent"]["data"], serde_json::json!([7, 0, 0, 0]));
 
         let journaled: Vec<_> = journal
-            .entries()
+            .0
+            .lock()
+            .unwrap()
+            .clone()
             .into_iter()
             .filter_map(|entry| match entry {
                 JournalEntry::System { event } => Some(event),
