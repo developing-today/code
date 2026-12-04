@@ -211,13 +211,14 @@ open_selector = |model, sel, push_hist| {
             last_msg: "OPENED doc=/doc/1 lines=${U64.to_str(List.len(lines))}",
         }
     } else if Str.starts_with(sel, "/search") {
-        q =
+        embedded =
             if Str.starts_with(sel, "/search?") {
                 bytes_to_str(List.drop_first(Str.to_utf8(sel), 8))
             } else {
-                model.last_query
+                ""
             }
-        open_search(model, if q == "" { "gopher" } else { q }, next_hist)
+        previous = if model.last_query == "" { "gopher" } else { model.last_query }
+        open_search(model, if embedded == "" { previous } else { embedded }, next_hist)
     } else {
         doc_raw = "Gopher document for ${sel}\r\n..escaped leading dot\r\n.\r\n"
         lines = unstuff_gopher_text(doc_raw)
@@ -268,30 +269,29 @@ cmd_follow = |model, rest| {
 }
 
 cmd_search : Model, Str -> Model
-cmd_search = |model, raw_query| {
+cmd_search = |model, raw_query|
+    open_search(model, raw_query, List.append(model.history, model.current_selector))
+
+open_search : Model, Str, List(Str) -> Model
+open_search = |model, raw_query, history| {
     q = trim_str(Line.sanitize(raw_query))
     if q == "" {
         with_msg(model, "ERR empty_search_query")
     } else {
-        open_search(model, q, List.append(model.history, model.current_selector))
-    }
-}
-
-open_search : Model, Str, List(Str) -> Model
-open_search = |model, q, history| {
-    raw = sample_search_menu(q)
-    parsed = parse_gophermap(raw)
-    {
-        current_selector: "/search?${q}",
-        view_mode: "menu",
-        raw_payload: raw,
-        items: parsed.items,
-        doc_lines: [],
-        history: history,
-        last_query: q,
-        degraded_count: parsed.degraded_count,
-        steps: model.steps + 1,
-        last_msg: "SEARCH query=${q} items=${U64.to_str(List.len(parsed.items))}",
+        raw = sample_search_menu(q)
+        parsed = parse_gophermap(raw)
+        {
+            current_selector: "/search?${q}",
+            view_mode: "menu",
+            raw_payload: raw,
+            items: parsed.items,
+            doc_lines: [],
+            history: history,
+            last_query: q,
+            degraded_count: parsed.degraded_count,
+            steps: model.steps + 1,
+            last_msg: "SEARCH query=${q} items=${U64.to_str(List.len(parsed.items))}",
+        }
     }
 }
 
@@ -973,4 +973,19 @@ expect {
     and back_alpha.raw_payload == alpha.raw_payload
     and root.current_selector == "/"
     and List.is_empty(root.history)
+}
+
+expect {
+    default_search = update(init(0), 1, "open /search?")
+    alpha = update(init(0), 1, "search alpha one")
+    doc = update(alpha, 1, "open /doc/1")
+    reopened = update(doc, 1, "open /search?")
+    malformed_prior = { ..doc, last_query: "  " }
+    rejected = update(malformed_prior, 1, "open /search?")
+    default_search.last_query == "gopher"
+    and reopened.last_query == "alpha one"
+    and reopened.raw_payload == alpha.raw_payload
+    and rejected.last_msg == "ERR empty_search_query"
+    and rejected.current_selector == doc.current_selector
+    and rejected.history == doc.history
 }
