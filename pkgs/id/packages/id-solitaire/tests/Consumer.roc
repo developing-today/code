@@ -1,6 +1,7 @@
 import sol.Deal
 import sol.Game
 import sol.Stock
+import sol.View
 
 Consumer := {}.{}
 
@@ -26,4 +27,18 @@ public_game = Game.start([])
 expect match public_game {
     Err(Deal.Failure.BadSize(0)) => Bool.True
     _ => Bool.False
+}
+
+project_from_caller : Game.State -> View.Player
+project_from_caller = |position| View.player(position)
+
+expect {
+    shown = project_from_caller({
+        piles: [{ hidden: ["S2"], visible: ["S3"] }],
+        supply: { stock: ["S4"], waste: [], may_recycle: Bool.True },
+        foundations: [0, 0, 0, 0],
+        sequence: 0,
+        won: Bool.False,
+    })
+    shown.stock_count == 1 and List.map(shown.tableau, |pile| pile.visible) == [["S3"]]
 }
