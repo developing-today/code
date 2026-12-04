@@ -247,7 +247,12 @@ class PagedDumpTests(unittest.TestCase):
     def test_vector_shadow_data_is_rebuildable_from_the_base_vectors(self):
         index_sql = "CREATE INDEX vec_idx ON vec (libsql_vector_idx(value))"
         schema = [
-            ("table", "vec", "vec", "CREATE TABLE vec (id INTEGER PRIMARY KEY, value TEXT)"),
+            (
+                "table",
+                "vec",
+                "vec",
+                "CREATE TABLE vec (id INTEGER PRIMARY KEY, value TEXT)",
+            ),
             (
                 "table",
                 "libsql_vector_meta_shadow",
@@ -271,7 +276,11 @@ class PagedDumpTests(unittest.TestCase):
 
         class Client:
             tables = {
-                "vec": ("CREATE TABLE vec (id INTEGER PRIMARY KEY, value TEXT)", ["id", "value"], [(1, "1", "'one'"), (2, "2", "'two'")]),
+                "vec": (
+                    "CREATE TABLE vec (id INTEGER PRIMARY KEY, value TEXT)",
+                    ["id", "value"],
+                    [(1, "1", "'one'"), (2, "2", "'two'")],
+                ),
                 "libsql_vector_meta_shadow": (
                     "CREATE TABLE libsql_vector_meta_shadow (name TEXT PRIMARY KEY, metadata BLOB)",
                     ["name", "metadata"],
@@ -285,7 +294,9 @@ class PagedDumpTests(unittest.TestCase):
             }
 
             def execute(self, sql, args=()):
-                if sql.startswith("SELECT type, name, tbl_name, sql FROM sqlite_schema"):
+                if sql.startswith(
+                    "SELECT type, name, tbl_name, sql FROM sqlite_schema"
+                ):
                     return ["type", "name", "tbl_name", "sql"], schema
                 if sql.startswith("SELECT sql FROM sqlite_schema WHERE type = 'table'"):
                     return ["sql"], [(self.tables[args[0]][0],)]
@@ -294,7 +305,10 @@ class PagedDumpTests(unittest.TestCase):
                         continue
                     if "LIMIT 0" in sql:
                         return columns, []
-                    return ["_rowid_", *[f"quote({column})" for column in columns]], rows
+                    return [
+                        "_rowid_",
+                        *[f"quote({column})" for column in columns],
+                    ], rows
                 raise AssertionError(f"unexpected query: {sql}")
 
         dump_out = io.StringIO()
@@ -316,13 +330,17 @@ class PagedDumpTests(unittest.TestCase):
             conn = sqlite3.connect(Path(tmp) / "rebuilt.db")
             try:
                 conn.executescript(filtered.stdout.decode())
-                self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+                self.assertEqual(
+                    conn.execute("PRAGMA integrity_check").fetchone(), ("ok",)
+                )
                 self.assertEqual(
                     conn.execute("SELECT id, value FROM vec ORDER BY id").fetchall(),
                     [(1, "one"), (2, "two")],
                 )
                 self.assertEqual(
-                    conn.execute("SELECT name, sql FROM cold_store_libsql_vector_indexes").fetchall(),
+                    conn.execute(
+                        "SELECT name, sql FROM cold_store_libsql_vector_indexes"
+                    ).fetchall(),
                     [("vec_idx", index_sql + ";")],
                 )
             finally:
