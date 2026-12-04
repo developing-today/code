@@ -3541,7 +3541,8 @@ mod tests {
     /// The graph log survives a restart: the intent store persists every
     /// graph object, so a reopened gateway builds the same anchored
     /// snapshot and its audit resolves every stamp. A graph object the
-    /// store lost is the missing-object finding, and no snapshot is built.
+    /// store lost is the missing-object finding (and, with the issue gone,
+    /// the transfer leaves its sender negative), so no snapshot is built.
     #[test]
     fn a_restarted_gateway_rebuilds_its_graph_log_from_the_store() {
         let dir = temp_store_dir("anchored-restart");
@@ -3597,7 +3598,7 @@ mod tests {
                 AnchoredRefusal::Gateway(findings)
                     if matches!(
                         findings.as_slice(),
-                        [GatewayAnchoredFinding::MissingGraphObject { .. }]
+                        [GatewayAnchoredFinding::MissingGraphObject { .. }, GatewayAnchoredFinding::GraphBalanceInvalid { .. }]
                     )
             ),
             "{refusal:?}"
