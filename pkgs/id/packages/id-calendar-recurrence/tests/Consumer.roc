@@ -1,3 +1,4 @@
+import cal.Portable
 import cal.Agenda
 import cal.AgendaText
 import cal.Anniversary
@@ -179,3 +180,24 @@ expect match merged_snapshot {
         List.map(events, |event| event.title) == ["New", "Updated"]
     Err(_) => Bool.False
 }
+
+portable_witness : Journal.Event -> Bool
+portable_witness = |event| match Journal.apply(Journal.empty, Journal.Edit.Add(event)) {
+    Err(_) => Bool.False
+    Ok(journal) => match Portable.export({ date: { year: 2026, month: 12, day: 4 }, hour: 9, minute: 31, second: 8 }, journal) {
+        Err(_) => Bool.False
+        Ok(wire) => match Portable.restore(wire) {
+            Err(_) => Bool.False
+            Ok(imported) => match List.first(imported.state.events) {
+                Ok(restored) => match restored.schedule {
+                    Journal.Schedule.OneOff(date) => restored.id == "demo+stable@example" and restored.title == "Demo; café" and
+                        date.year == 2027 and date.month == 1 and date.day == 1 and imported.state.sequence == 1 and
+                        imported.stamp.hour == 9 and imported.stamp.minute == 31 and imported.stamp.second == 8
+                    _ => Bool.False
+                }
+                Err(_) => Bool.False
+            }
+        }
+    }
+}
+expect portable_witness({ id: "demo+stable@example", title: "Demo; café", schedule: Journal.Schedule.OneOff({ year: 2027, month: 1, day: 1 }) })
