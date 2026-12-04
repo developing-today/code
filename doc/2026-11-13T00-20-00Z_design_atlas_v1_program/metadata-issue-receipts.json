@@ -8,7 +8,7 @@
     "queue_task": 27335,
     "queue_status": "queued",
     "attached": true,
-    "verified_at": "2026-12-04T06:04:09.186799+00:00",
+    "verified_at": "2026-12-04T06:21:48.737264+00:00",
     "verified_labels": [
       "app/atlas-search",
       "effort/m",
@@ -20,7 +20,14 @@
     ],
     "verified_blocked_by": [],
     "queue_dependencies_verified": true,
-    "scope_correction_note": 27
+    "scope_correction_note": 27,
+    "verified_parent": 9095,
+    "queue_worker_id": null,
+    "queue_blocked_deps": [],
+    "queue_next_recheck_at": null,
+    "queue_blocked_until": null,
+    "queue_recheck_seconds_raw": null,
+    "queue_gate_status": "ready; no hard prerequisites"
   },
   "C-META-04": {
     "issue": 19502,
@@ -29,14 +36,13 @@
     "url": "https://github.com/developing-today/code/issues/19502",
     "created_at": "2026-12-04T05:54:35.445133+00:00",
     "queue_task": 27336,
-    "queue_status": "queued",
+    "queue_status": "blocked",
     "attached": true,
     "blocked_by": [
       "C-META-01"
     ],
     "prerequisite_queue_task": 27335,
-    "queue_dependency": "native GitHub blocked_by; not lifecycle-blocked",
-    "verified_at": "2026-12-04T06:04:10.879784+00:00",
+    "verified_at": "2026-12-04T06:21:50.518374+00:00",
     "verified_labels": [
       "app/atlas-search",
       "effort/s",
@@ -49,8 +55,29 @@
     "verified_blocked_by": [
       19497
     ],
-    "queue_dependencies_verified": false,
-    "queue_gate_status": "UNSAFE pending workhorse queue-dependency repair; queued blocked_deps null on latest readback"
+    "queue_dependencies_verified": true,
+    "queue_gate_status": "blocked; exact hard issue edges verified; broker observed all prerequisites open",
+    "verified_parent": 9095,
+    "queue_worker_id": null,
+    "queue_blocked_deps": [
+      {
+        "kind": "issue",
+        "state": "open",
+        "reason": "",
+        "recorded_by": "agent-next-20-local",
+        "recorded_at": "2026-12-04T06:17:41Z",
+        "last_checked_at": "2026-12-04T06:18:00Z",
+        "last_observed": "issue open",
+        "repo": "developing-today/code",
+        "number": 19497,
+        "source": "dep_recheck",
+        "cleared_at": null
+      }
+    ],
+    "queue_next_recheck_at": "2026-12-04T06:33:00Z",
+    "queue_blocked_until": "2026-12-07T06:17:41Z",
+    "queue_recheck_seconds_raw": null,
+    "queue_effective_recheck_seconds": 900
   },
   "C-META-02": {
     "issue": 19503,
@@ -59,15 +86,14 @@
     "url": "https://github.com/developing-today/code/issues/19503",
     "created_at": "2026-12-04T05:58:32.388627+00:00",
     "queue_task": 27338,
-    "queue_status": "queued",
+    "queue_status": "blocked",
     "attached": true,
     "blocked_by": [
       "C-META-01",
       "C-META-04"
     ],
     "prerequisite_queue_task": 27336,
-    "queue_dependency": "native GitHub blocked_by; not lifecycle-blocked",
-    "verified_at": "2026-12-04T06:04:08.282614+00:00",
+    "verified_at": "2026-12-04T06:21:49.285042+00:00",
     "verified_labels": [
       "app/atlas-search",
       "effort/l",
@@ -81,8 +107,42 @@
       19497,
       19502
     ],
-    "queue_dependencies_verified": false,
-    "queue_gate_status": "UNSAFE pending workhorse queue-dependency repair; queued blocked_deps null on latest readback"
+    "queue_dependencies_verified": true,
+    "queue_gate_status": "blocked; exact hard issue edges verified; broker observed all prerequisites open",
+    "verified_parent": 9095,
+    "queue_worker_id": null,
+    "queue_blocked_deps": [
+      {
+        "kind": "issue",
+        "state": "open",
+        "reason": "",
+        "recorded_by": "agent-next-20-local",
+        "recorded_at": "2026-12-04T06:18:42Z",
+        "last_checked_at": "2026-12-04T06:19:00Z",
+        "last_observed": "issue open",
+        "repo": "developing-today/code",
+        "number": 19497,
+        "source": "dep_recheck",
+        "cleared_at": null
+      },
+      {
+        "kind": "issue",
+        "state": "open",
+        "reason": "",
+        "recorded_by": "agent-next-20-local",
+        "recorded_at": "2026-12-04T06:18:42Z",
+        "last_checked_at": "2026-12-04T06:19:00Z",
+        "last_observed": "issue open",
+        "repo": "developing-today/code",
+        "number": 19502,
+        "source": "dep_recheck",
+        "cleared_at": null
+      }
+    ],
+    "queue_next_recheck_at": "2026-12-04T06:34:00Z",
+    "queue_blocked_until": "2026-12-07T06:18:42Z",
+    "queue_recheck_seconds_raw": null,
+    "queue_effective_recheck_seconds": 900
   },
   "C-META-03": {
     "issue": 19505,
@@ -91,15 +151,14 @@
     "url": "https://github.com/developing-today/code/issues/19505",
     "created_at": "2026-12-04T05:58:56.235670+00:00",
     "queue_task": 27339,
-    "queue_status": "queued",
+    "queue_status": "blocked",
     "attached": true,
     "blocked_by": [
       "C-META-02",
       "C-META-04"
     ],
     "prerequisite_queue_task": 27338,
-    "queue_dependency": "native GitHub blocked_by; not lifecycle-blocked",
-    "verified_at": "2026-12-04T06:04:10.081868+00:00",
+    "verified_at": "2026-12-04T06:21:50.352303+00:00",
     "verified_labels": [
       "app/atlas-search",
       "effort/s",
@@ -113,9 +172,43 @@
       19503,
       19502
     ],
-    "queue_dependencies_verified": false,
-    "queue_gate_status": "UNSAFE pending workhorse queue-dependency repair; queued blocked_deps null on latest readback",
-    "done_check_correction_note": 30
+    "queue_dependencies_verified": true,
+    "queue_gate_status": "blocked; exact hard issue edges verified; broker observed all prerequisites open",
+    "done_check_correction_note": 30,
+    "verified_parent": 9095,
+    "queue_worker_id": null,
+    "queue_blocked_deps": [
+      {
+        "kind": "issue",
+        "state": "open",
+        "reason": "",
+        "recorded_by": "agent-next-20-local",
+        "recorded_at": "2026-12-04T06:18:46Z",
+        "last_checked_at": "2026-12-04T06:19:00Z",
+        "last_observed": "issue open",
+        "repo": "developing-today/code",
+        "number": 19503,
+        "source": "dep_recheck",
+        "cleared_at": null
+      },
+      {
+        "kind": "issue",
+        "state": "open",
+        "reason": "",
+        "recorded_by": "agent-next-20-local",
+        "recorded_at": "2026-12-04T06:18:46Z",
+        "last_checked_at": "2026-12-04T06:19:00Z",
+        "last_observed": "issue open",
+        "repo": "developing-today/code",
+        "number": 19502,
+        "source": "dep_recheck",
+        "cleared_at": null
+      }
+    ],
+    "queue_next_recheck_at": "2026-12-04T06:34:00Z",
+    "queue_blocked_until": "2026-12-07T06:18:46Z",
+    "queue_recheck_seconds_raw": null,
+    "queue_effective_recheck_seconds": 900
   },
   "C-META-05": {
     "issue": 19506,
@@ -124,15 +217,14 @@
     "url": "https://github.com/developing-today/code/issues/19506",
     "created_at": "2026-12-04T05:59:18.594818+00:00",
     "queue_task": 27340,
-    "queue_status": "queued",
+    "queue_status": "blocked",
     "attached": true,
     "blocked_by": [
       "C-META-01",
       "C-META-02"
     ],
     "prerequisite_queue_task": 27338,
-    "queue_dependency": "native GitHub blocked_by; not lifecycle-blocked",
-    "verified_at": "2026-12-04T06:04:12.026618+00:00",
+    "verified_at": "2026-12-04T06:21:52.922612+00:00",
     "verified_labels": [
       "app/atlas-search",
       "effort/l",
@@ -146,9 +238,43 @@
       19497,
       19503
     ],
-    "queue_dependencies_verified": false,
-    "queue_gate_status": "UNSAFE pending workhorse queue-dependency repair; queued blocked_deps null on latest readback",
-    "mutable_adapter_correction_note": 29
+    "queue_dependencies_verified": true,
+    "queue_gate_status": "blocked; exact hard issue edges verified; broker observed all prerequisites open",
+    "mutable_adapter_correction_note": 29,
+    "verified_parent": 9095,
+    "queue_worker_id": null,
+    "queue_blocked_deps": [
+      {
+        "kind": "issue",
+        "state": "open",
+        "reason": "",
+        "recorded_by": "agent-next-20-local",
+        "recorded_at": "2026-12-04T06:18:54Z",
+        "last_checked_at": "2026-12-04T06:19:00Z",
+        "last_observed": "issue open",
+        "repo": "developing-today/code",
+        "number": 19497,
+        "source": "dep_recheck",
+        "cleared_at": null
+      },
+      {
+        "kind": "issue",
+        "state": "open",
+        "reason": "",
+        "recorded_by": "agent-next-20-local",
+        "recorded_at": "2026-12-04T06:18:54Z",
+        "last_checked_at": "2026-12-04T06:19:00Z",
+        "last_observed": "issue open",
+        "repo": "developing-today/code",
+        "number": 19503,
+        "source": "dep_recheck",
+        "cleared_at": null
+      }
+    ],
+    "queue_next_recheck_at": "2026-12-04T06:34:00Z",
+    "queue_blocked_until": "2026-12-07T06:18:54Z",
+    "queue_recheck_seconds_raw": null,
+    "queue_effective_recheck_seconds": 900
   },
   "C-META-06": {
     "issue": 19510,
@@ -160,8 +286,23 @@
     "queue_status": "queued",
     "attached": true,
     "queue_dependencies_verified": true,
-    "verified_at": "2026-12-04T06:15:01.717033+00:00",
+    "verified_at": "2026-12-04T06:21:53.340367+00:00",
     "verified_parent": 9095,
-    "verified_blocked_by": []
+    "verified_blocked_by": [],
+    "verified_labels": [
+      "app/aggregator",
+      "effort/s",
+      "epic/atlas-program",
+      "kind/feature",
+      "priority/normal",
+      "status/queued",
+      "task/feature-slice"
+    ],
+    "queue_worker_id": null,
+    "queue_blocked_deps": [],
+    "queue_next_recheck_at": null,
+    "queue_blocked_until": null,
+    "queue_recheck_seconds_raw": null,
+    "queue_gate_status": "ready; no hard prerequisites"
   }
 }
