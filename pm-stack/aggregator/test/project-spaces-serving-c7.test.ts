@@ -5,13 +5,12 @@ import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendReportRecord, makeReportRecord, readReportRecords } from "../src/report-records.ts";
+import { generateReportFromStoredRecords } from "../src/report-composer.ts";
 import { loadFeed } from "../src/feed.ts";
 import { loadConfig } from "../src/config.ts";
 import { liveSource } from "../src/sources/live.ts";
 import {
   dailyReportPeriod,
-  monthlyReportPeriod,
-  quarterlyReportPeriod,
   weeklyReportPeriod,
 } from "../src/report-periods.ts";
 import { SPACES, type ProjectSpace } from "../src/project-spaces-timeline.ts";
@@ -25,8 +24,8 @@ import { buildProjectSpaces } from "../src/project-spaces-serving.ts";
 //
 // Oracles:
 // - read-back: one real-day page entry and its weekly parent are
-//   served from the stored records — the seeded daily record's id
-//   appears on its day node, nested under the seeded weekly record's
+//   generated from a stored source-evidence record; the generated daily
+//   record id appears on its day node under the generated weekly record's
 //   week, month, and quarter;
 // - discoverability: the served timeline always marks exactly one
 //   current quarter, and the spaces/timeline pages are registered
@@ -41,6 +40,7 @@ let port = 0;
 let recordsFile = "";
 let feedFile = "";
 let dailyRecordId = "";
+let weeklyRecordId = "";
 const PROJECT_4_URL = "https://github.com/orgs/developing-today/projects/4";
 
 function projectItem(
@@ -68,25 +68,31 @@ function projectItem(
   };
 }
 
-function record(kind: "daily" | "weekly" | "monthly" | "quarterly", id: string, cursor: string) {
-  const period =
-    kind === "daily"
-      ? dailyReportPeriod(id)
-      : kind === "weekly"
-        ? weeklyReportPeriod(id)
-        : kind === "monthly"
-          ? monthlyReportPeriod(id)
-          : quarterlyReportPeriod(id);
+const REPORT_SOURCE_AT = "2026-12-04T05:27:39.000Z";
+const REPORT_AS_OF = "2026-12-04T05:30:00.000Z";
+const REPORT_SOURCE_URL = "https://github.com/developing-today/code/pull/19492";
+const REPORT_SOURCE_TEXT = "PR #19492 wired the Project #4 pm-dashboard in-progress source.";
+
+function sourceEvidenceRecord() {
   return makeReportRecord(
     {
-      period,
-      asOf: "2026-11-24T18:00:00.000Z",
-      templateVersion: "c7/v1",
-      sourceCursor: cursor,
-      sources: [],
-      blocks: [{ id: `b-${cursor}`, text: `block ${cursor} <note>`, relatedAt: "2026-11-24T17:00:00.000Z" }],
+      period: dailyReportPeriod("2026-12-03"),
+      asOf: REPORT_SOURCE_AT,
+      templateVersion: "daily-source-v1",
+      sourceCursor: "github:pull:19492:merge:f0e2f9739e05",
+      sources: [{ id: "pr-19492-merge", uri: REPORT_SOURCE_URL, observedAt: REPORT_SOURCE_AT }],
+      blocks: [
+        {
+          id: "pr-19492-merge",
+          text: REPORT_SOURCE_TEXT,
+          relatedAt: REPORT_SOURCE_AT,
+          links: [REPORT_SOURCE_URL],
+          importance: ["daily", "weekly"],
+          classification: "implemented",
+        },
+      ],
     },
-    "2026-11-24T18:00:00.000Z",
+    REPORT_SOURCE_AT,
   );
 }
 
@@ -97,13 +103,22 @@ async function get(path: string): Promise<Response> {
 beforeAll(async () => {
   const dir = mkdtempSync(join(tmpdir(), "project-spaces-serving-"));
   recordsFile = join(dir, "report-records.jsonl");
-  await appendReportRecord(recordsFile, record("quarterly", "2026-Q4", "q1"));
-  await appendReportRecord(recordsFile, record("monthly", "2026-11", "m1"));
-  await appendReportRecord(recordsFile, record("weekly", "2026-11-23", "w1"));
-  const daily = await appendReportRecord(recordsFile, record("daily", "2026-11-24", "d1"));
+  const source = sourceEvidenceRecord();
+  await appendReportRecord(recordsFile, source);
+  const daily = await generateReportFromStoredRecords(recordsFile, dailyReportPeriod("2026-12-03"), {
+    asOf: REPORT_AS_OF,
+    generatedAt: "2026-12-04T05:30:01.000Z",
+  });
+  const weekly = await generateReportFromStoredRecords(recordsFile, weeklyReportPeriod("2026-11-30"), {
+    asOf: REPORT_AS_OF,
+    generatedAt: "2026-12-04T05:30:02.000Z",
+  });
   dailyRecordId = daily.record.id;
+  weeklyRecordId = weekly.record.id;
   const stored = await readReportRecords(recordsFile);
+  expect(stored.map((r) => r.id)).toContain(source.id);
   expect(stored.map((r) => r.id)).toContain(dailyRecordId);
+  expect(stored.map((r) => r.id)).toContain(weeklyRecordId);
 
   feedFile = join(dir, "fleet-feed.json");
   const feedPauseFile = join(dir, "fleet-feed.pause");
@@ -273,18 +288,19 @@ describe("reports timeline serving (#12351)", () => {
 
     const quarter = body.timeline.quarters.find((q) => q.quarter === "2026-Q4")!;
     expect(quarter).toBeDefined();
-    const month = quarter.months.find((m) => m.month === "2026-11")!;
-    const week = month.weeks.find((w) => w.week === "2026-11-23")!;
-    const day = week.days.find((d) => d.day === "2026-11-24")!;
+    const month = quarter.months.find((m) => m.month === "2026-12")!;
+    const week = month.weeks.find((w) => w.week === "2026-11-30")!;
+    const day = week.days.find((d) => d.day === "2026-12-03")!;
     expect(day.recordIds).toContain(dailyRecordId);
-    expect(JSON.stringify(day)).toContain("block d1 <note>");
-    expect(JSON.stringify(week)).toContain("block w1 <note>");
+    expect(week.reportBlocks.map((report) => report.recordId)).toContain(weeklyRecordId);
+    expect(JSON.stringify(day)).toContain(REPORT_SOURCE_TEXT);
+    expect(JSON.stringify(week)).toContain(REPORT_SOURCE_TEXT);
 
     expect(body.missingLinks).toEqual([]);
     const entryIds = body.entries.map((e) => e.id);
     expect(entryIds).toContain("quarter:2026-Q4");
-    expect(entryIds).toContain("week:2026-11-23");
-    expect(entryIds).toContain("day:2026-11-24");
+    expect(entryIds).toContain("week:2026-11-30");
+    expect(entryIds).toContain("day:2026-12-03");
   });
 
   test("the timeline page renders the nested index with a marked current quarter", async () => {
@@ -295,9 +311,8 @@ describe("reports timeline serving (#12351)", () => {
     expect(body).toContain("Current quarter:");
     expect(body).toContain("(current)");
     expect(body).toContain("2026-Q4");
-    expect(body).toContain("2026-11-24");
-    expect(body).toContain("block d1 &lt;note&gt;");
-    expect(body).toContain("block w1 &lt;note&gt;");
+    expect(body).toContain("2026-12-03");
+    expect(body).toContain("PR #19492 wired the Project #4 pm-dashboard in-progress source.");
     expect(body).not.toContain("<note>");
   });
 });

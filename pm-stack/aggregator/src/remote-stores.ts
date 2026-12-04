@@ -23,6 +23,12 @@ import type {
   QuotaCurrentSnapshot,
   QuotaCurrentWindowRow,
 } from "./quota-current-backfill.ts";
+import type {
+  CoverageRemote,
+  CoverageRepoRow,
+  CoverageReportRow,
+  CoverageSnapshot,
+} from "./coverage-backfill.ts";
 import { snapshotKey } from "./snapshots.ts";
 import { storeWriterIdentity } from "./store-backend.ts";
 import { sqlJson, sqlStr, type SqlClient } from "./sql-client.ts";
@@ -757,6 +763,126 @@ export function createTursoQuotaCurrentRemote(
           .join(",\n");
         await db.query(
           `insert into public.agg_quota_current_windows (${QUOTA_CURRENT_WINDOW_COLUMNS}) values\n${values}\non conflict (service_id, provider_id, name) do nothing`,
+        );
+      }
+    },
+  };
+}
+
+
+// ---------------------------------------------------------------------
+// coverage-snapshot.json -> public.agg_coverage_reports + repos
+// ---------------------------------------------------------------------
+
+// The coverage snapshot cache (migration 20261129_0006). Backfill
+// and the later live writer share this narrow remote contract.
+const COVERAGE_REPORT_COLUMNS = "slot, generated_at, anchor_at";
+const COVERAGE_REPO_COLUMNS =
+  "slot, repo, open_issues, gate_now, gate_next, stale_open_issues, stale_issues_collected_at, " +
+  "stale_issues_error, pool_items, pool_unset_status, pool_unset_area";
+
+const COVERAGE_SLOTS: ReadonlySet<string> = new Set(["baseline", "current", "weekly"]);
+
+function intOrNull(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) ? v : null;
+}
+
+function sqlInt(v: number | null): string {
+  return v === null ? "null" : String(v);
+}
+
+export function coverageReportFromRow(row: Record<string, unknown>): CoverageReportRow {
+  const slot = row.slot;
+  if (typeof slot !== "string" || !COVERAGE_SLOTS.has(slot)) {
+    throw new Error(`agg_coverage_reports row has an invalid slot: ${JSON.stringify(slot)}`);
+  }
+  return {
+    slot: slot as CoverageReportRow["slot"],
+    generatedAt: isoRequired(row.generated_at, "generated_at"),
+    anchorAt: isoOrUndefined(row.anchor_at) ?? null,
+  };
+}
+
+export function coverageRepoFromRow(row: Record<string, unknown>): CoverageRepoRow {
+  const slot = row.slot;
+  if (typeof slot !== "string" || !COVERAGE_SLOTS.has(slot)) {
+    throw new Error(`agg_coverage_repos row has an invalid slot: ${JSON.stringify(slot)}`);
+  }
+  return {
+    slot: slot as CoverageRepoRow["slot"],
+    repo: String(row.repo),
+    openIssues: intOrNull(row.open_issues),
+    gateNow: intOrNull(row.gate_now),
+    gateNext: intOrNull(row.gate_next),
+    staleOpenIssues: intOrNull(row.stale_open_issues),
+    staleIssuesCollectedAt: isoOrUndefined(row.stale_issues_collected_at) ?? null,
+    staleIssuesError: typeof row.stale_issues_error === "string" ? row.stale_issues_error : null,
+    poolItems: intOrNull(row.pool_items),
+    poolUnsetStatus: intOrNull(row.pool_unset_status),
+    poolUnsetArea: intOrNull(row.pool_unset_area),
+  };
+}
+
+export function createTursoCoverageRemote(getClient: GetClient = getTursoStoreClient): CoverageRemote {
+  return {
+    async loadAll(): Promise<CoverageSnapshot> {
+      const db = await requireClient(getClient);
+      const reportRows = await db.query<Record<string, unknown>>(
+        `select ${COVERAGE_REPORT_COLUMNS} from public.agg_coverage_reports order by slot asc`,
+      );
+      const repoRows = await db.query<Record<string, unknown>>(
+        `select ${COVERAGE_REPO_COLUMNS} from public.agg_coverage_repos order by slot asc, repo asc`,
+      );
+      return {
+        reports: reportRows.map(coverageReportFromRow),
+        repos: repoRows.map(coverageRepoFromRow),
+      };
+    },
+
+    async insertReports(reports: readonly CoverageReportRow[]): Promise<void> {
+      if (reports.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(reports)) {
+        const values = chunk
+          .map(
+            (report) =>
+              `(${[
+                sqlStr(report.slot),
+                `${sqlStr(report.generatedAt)}::timestamptz`,
+                optTs(report.anchorAt ?? undefined),
+              ].join(", ")})`,
+          )
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_coverage_reports (${COVERAGE_REPORT_COLUMNS}) values\n${values}\non conflict (slot) do nothing`,
+        );
+      }
+    },
+
+    async insertRepos(repos: readonly CoverageRepoRow[]): Promise<void> {
+      if (repos.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(repos)) {
+        const values = chunk
+          .map(
+            (repo) =>
+              `(${[
+                sqlStr(repo.slot),
+                sqlStr(repo.repo),
+                sqlInt(repo.openIssues),
+                sqlInt(repo.gateNow),
+                sqlInt(repo.gateNext),
+                sqlInt(repo.staleOpenIssues),
+                optTs(repo.staleIssuesCollectedAt ?? undefined),
+                nullableStr(repo.staleIssuesError),
+                sqlInt(repo.poolItems),
+                sqlInt(repo.poolUnsetStatus),
+                sqlInt(repo.poolUnsetArea),
+              ].join(", ")})`,
+          )
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_coverage_repos (${COVERAGE_REPO_COLUMNS}) values\n${values}\non conflict (slot, repo) do nothing`,
         );
       }
     },
