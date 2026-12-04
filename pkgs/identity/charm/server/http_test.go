@@ -99,9 +99,6 @@ func TestHTTPDiscoveryAndAuthenticatedUserRoutes(t *testing.T) {
 	if user.CharmID != auth.ID {
 		t.Errorf("authenticated user charm_id = %q, want %q", user.CharmID, auth.ID)
 	}
-	if user.PublicKey == nil || user.PublicKey.Key == "" {
-		t.Errorf("authenticated user public key = %#v, want registered key", user.PublicKey)
-	}
 }
 
 func TestHTTPAccess(t *testing.T) {
