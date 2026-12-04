@@ -1,8 +1,10 @@
 # First R2-to-Drive seed measurement
 
-**Issue:** [#13457](https://github.com/developing-today/code/issues/13457)  
-**Attempt:** 2026-12-04, one-shot user service `turso-mesh-drive-seed-13457-20261204.service`  
-**Code:** merged one-shot copier from PR #19823 at `3dd58057a3f88a5711e58ae07e13adbbba3cd915`  
+**Issue:** [#13457](https://github.com/developing-today/code/issues/13457)
+
+**Attempt:** 2026-12-04, one-shot user service `turso-mesh-drive-seed-13457-20261204.service`
+
+**Code:** merged one-shot copier from PR #19823 at `3dd58057a3f88a5711e58ae07e13adbbba3cd915`
 **Result:** failed the exact snapshot-set oracle; preserve the Drive repository and investigate its identity before another copy.
 
 ## Repositories and pre-copy sets
