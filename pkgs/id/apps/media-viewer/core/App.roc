@@ -607,7 +607,8 @@ parse_vtt_lines = |lines, idx, len, in_cue, start_ms, end_ms, text_acc, cues| {
             cues
         }
     } else {
-        trimmed = trim_ascii_ws(List.get(lines, idx) ?? [])
+        raw_line = List.get(lines, idx) ?? []
+        trimmed = trim_ascii_ws(raw_line)
         if List.is_empty(trimmed) {
             next_cues = if in_cue and !List.is_empty(text_acc) {
                 List.append(cues, {
@@ -620,6 +621,10 @@ parse_vtt_lines = |lines, idx, len, in_cue, start_ms, end_ms, text_acc, cues| {
                 cues
             }
             parse_vtt_lines(lines, idx + 1, len, Bool.False, 0, 0, [], next_cues)
+        } else if !in_cue and is_vtt_note_header(raw_line) and
+            (idx == 0 or List.is_empty(trim_ascii_ws(List.get(lines, idx - 1) ?? []))) {
+            next = skip_vtt_note(lines, idx + 1, len)
+            parse_vtt_lines(lines, next, len, Bool.False, 0, 0, [], cues)
         } else {
             match parse_cue_timing_line(trimmed) {
                 Ok(span) => {
@@ -640,7 +645,7 @@ parse_vtt_lines = |lines, idx, len, in_cue, start_ms, end_ms, text_acc, cues| {
                         line_txt = Line.format_line(bytes_to_str(trimmed))
                         parse_vtt_lines(lines, idx + 1, len, Bool.True, start_ms, end_ms, List.append(text_acc, line_txt), cues)
                     } else {
-                        # Optional cue identifier or NOTE line before a timing line
+                        # Optional cue identifier before a timing line
                         parse_vtt_lines(lines, idx + 1, len, Bool.False, 0, 0, [], cues)
                     }
                 }
@@ -648,6 +653,21 @@ parse_vtt_lines = |lines, idx, len, in_cue, start_ms, end_ms, text_acc, cues| {
         }
     }
 }
+
+# WebVTT §4.1: NOTE must be the block token, not an identifier prefix.
+is_vtt_note_header : List(U8) -> Bool
+is_vtt_note_header = |line| {
+    after = List.get(line, 4) ?? 0
+    bytes_match_prefix(line, [78, 79, 84, 69]) and (List.len(line) == 4 or after == 32 or after == 9)
+}
+
+skip_vtt_note : List(List(U8)), U64, U64 -> U64
+skip_vtt_note = |lines, idx, len|
+    if idx >= len or List.is_empty(trim_ascii_ws(List.get(lines, idx) ?? [])) {
+        idx
+    } else {
+        skip_vtt_note(lines, idx + 1, len)
+    }
 
 parse_cue_timing_line : List(U8) -> Try({ start_ms : U64, end_ms : U64 }, [NotTiming])
 parse_cue_timing_line = |line| {
@@ -1424,4 +1444,17 @@ expect {
     and Str.contains(records(sought), "\"active_cue\":\"First kept cue\"")
     and active_cue_at(cues, 3602000) == "Hour kept cue"
     and active_cue_at(cues, 3603000) == ""
+}
+
+expect {
+    imported = update(init(0), 1, "parse_vtt WEBVTT\\n\\nNOTE reviewer text\\n00:01.000 --> 00:03.000\\nNot a caption\\n\\nNOTE-identifier\\n00:04.000 --> 00:06.000\\nNOTE is caption text here\\n\\nNOTE\\n00:07.000 --> 00:09.000\\nTrailing comment")
+    cues = parse_webvtt(imported.webvtt).cues
+    comment_time = update(imported, 1, "seek 2000")
+    real_time = update(imported, 1, "seek 5000")
+    trailing_time = update(imported, 1, "seek 8000")
+    List.len(cues) == 1
+    and Str.contains(records(comment_time), "\"active_cue\":\"\"")
+    and Str.contains(records(real_time), "\"active_cue\":\"NOTE is caption text here\"")
+    and Str.contains(records(trailing_time), "\"active_cue\":\"\"")
+    and records(restore(snapshot(real_time))) == records(real_time)
 }
