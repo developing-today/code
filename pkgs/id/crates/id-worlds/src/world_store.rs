@@ -4799,7 +4799,7 @@ mod tests {
 
             fn wants(&mut self) -> Result<Option<String>> {
                 Ok(Some(
-                    serde_json::json!({"v": 1, "subscribe": ["time.tick:500"]}).to_string(),
+                    serde_json::json!({"v": 1, "subscribe": ["time.tick:20"]}).to_string(),
                 ))
             }
 
@@ -4844,19 +4844,6 @@ mod tests {
             driver
         }
 
-        async fn wait_for_tick_count(ticks: &Arc<Mutex<Vec<u64>>>, expected: usize) {
-            tokio::time::timeout(Duration::from_secs(4), async {
-                loop {
-                    if ticks.lock().unwrap().len() >= expected {
-                        return;
-                    }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            })
-            .await
-            .expect("actor delivered the expected function tick");
-        }
-
         let dir = TempDir::new().unwrap();
         let journal_path = dir.path().join("journal.jsonl");
         let views = Arc::new(AtomicUsize::new(0));
@@ -4869,19 +4856,32 @@ mod tests {
         core.ledger
             .set_granted(std::collections::BTreeSet::from(["time.tick".to_owned()]));
         let (journal, _) = FileJournal::open(&journal_path, WORLD_ID).unwrap();
-        let live = WorldHandle::spawn_durable(
+        let mut live = crate::world::WorldActor::for_test(
             core,
             program(views.clone(), intent_ticks.clone()),
             Some(Box::new(journal)),
         );
-        live.install_function_tick_runtime(driver(), IntentResolver::new(1))
-            .await
-            .unwrap();
-        live.presence(1, true).await;
-        wait_for_tick_count(&intent_ticks, 2).await;
+        live.after_change().await;
+        let (reply, response) = tokio::sync::oneshot::channel();
+        live.handle(crate::world::WorldCommand::InstallFunctionTickRuntime {
+            driver: driver(),
+            resolver: IntentResolver::new(1),
+            reply,
+        })
+        .await;
+        response.await.unwrap().unwrap();
+        live.handle(crate::world::WorldCommand::Presence {
+            participant: 1,
+            joined: true,
+        })
+        .await;
+        for _ in 0..2 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            live.fire_ticks().await;
+        }
         assert_eq!(views.load(Ordering::SeqCst), 2);
         assert_eq!(*intent_ticks.lock().unwrap(), [1, 2]);
-        live.shutdown().await.unwrap();
+        drop(live);
 
         let (journal, entries) = FileJournal::open(&journal_path, WORLD_ID).unwrap();
         let mut restored = WorldCore::restore(WORLD_ID, limits, entries).unwrap();
@@ -4889,14 +4889,20 @@ mod tests {
             .core
             .ledger
             .set_granted(std::collections::BTreeSet::from(["time.tick".to_owned()]));
-        let reopened = WorldHandle::spawn_restored(
+        let mut reopened = crate::world::WorldActor::for_test(
             restored.core,
             program(views.clone(), intent_ticks.clone()),
             Some(Box::new(journal)),
-            None,
         );
-        reopened.presence(1, true).await;
-        wait_for_tick_count(&intent_ticks, 3).await;
+        reopened.after_change().await;
+        reopened
+            .handle(crate::world::WorldCommand::Presence {
+                participant: 1,
+                joined: true,
+            })
+            .await;
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        reopened.fire_ticks().await;
         assert_eq!(
             *intent_ticks.lock().unwrap(),
             [1, 2, 3],
@@ -4913,7 +4919,7 @@ mod tests {
             !journal_text.contains("function_tick_runtime") && !journal_text.contains("last_good"),
             "private runtime checkpoints stay out of the participant-visible journal"
         );
-        reopened.shutdown().await.unwrap();
+        drop(reopened);
     }
 
     #[tokio::test]
