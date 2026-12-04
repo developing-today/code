@@ -415,6 +415,19 @@ func scriptSettings() []Setting {
 				"unchecked either way: Deno only checks the regions that opt in.",
 		},
 		{
+			Path: "script.compile", Commands: runCommands, Kind: KindEnum, Default: "off",
+			Scope: ScopeClient,
+			Enum:  []string{"off", "auto", "always"},
+			Name:  "Script compilation",
+			Short: "compile a TypeScript script to JavaScript before execution: off, auto or always",
+			Long: "off keeps the selected runtime's direct path. always bundles " +
+				"before execution. auto keeps runtimes with native TypeScript " +
+				"support on the direct path and compiles only when Node reports " +
+				"that its native TypeScript support is unavailable. Compiled output " +
+				"lives under the existing content-addressed WorkRoot; Deno must be " +
+				"available when compilation is requested.",
+		},
+		{
 			Path: "script.imports", Commands: runCommands, Kind: KindEnum, Default: "report",
 			Scope: ScopeClient,
 			Enum:  []string{"off", "report", "prepare"},

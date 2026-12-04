@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,6 +60,7 @@ var implementedEffectProbes = map[string]string{
 	"script.devshell":                    "TestScriptDevshellIsReachableFromTheEnvironment",
 	"script.captureConsole":              "TestScriptCaptureConsoleOffDropsConsoleOutput",
 	"script.check":                       "TestScriptTypecheckOnRefusesATypeError",
+	"script.compile":                     "TestScriptCompileAlwaysBundlesUnderWorkRoot",
 	"script.checkOnError":                "TestScriptCheckOnErrorDecidesOnACheckError",
 	"script.importsCrossProject":         "TestScriptImportsCrossProjectDecidesAForeignProjectEdge",
 	"script.importsOnMissing":            "TestScriptImportsOnMissingDecidesOnAMissingPackage",
@@ -332,6 +334,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestScriptDevshellIsReachableFromTheEnvironment":                                TestScriptDevshellIsReachableFromTheEnvironment,
 	"TestScriptPrefixIsReachableFromTheEnvironment":                                  TestScriptPrefixIsReachableFromTheEnvironment,
 	"TestScriptTypecheckOnRefusesATypeError":                                         TestScriptTypecheckOnRefusesATypeError,
+	"TestScriptCompileAlwaysBundlesUnderWorkRoot":                                    TestScriptCompileAlwaysBundlesUnderWorkRoot,
 	"TestScriptCheckOnErrorDecidesOnACheckError":                                     TestScriptCheckOnErrorDecidesOnACheckError,
 	"TestScriptCheckJsDecidesWhetherJavaScriptIsChecked":                             TestScriptCheckJsDecidesWhetherJavaScriptIsChecked,
 	"TestScriptImportsCrossProjectDecidesAForeignProjectEdge":                        TestScriptImportsCrossProjectDecidesAForeignProjectEdge,
@@ -685,6 +688,86 @@ func TestScriptCheckOnErrorDecidesOnACheckError(t *testing.T) {
 	}
 	if strings.Contains(out, "does not type check") || !strings.Contains(out, "not a number") {
 		t.Fatalf("run should stay quiet and run the script:\n%s", out)
+	}
+}
+
+// TestScriptCompileAlwaysBundlesUnderWorkRoot is the effect probe for
+// script.compile. The oracle is the emitted MCPX_ENTRY path and the file it
+// names: always must run a bundled .mjs artifact from the existing exec
+// WorkRoot, while leaving the selected Node runtime in place. Fake runtime
+// executables keep the probe deterministic on CI hosts with no Deno or Node.
+func installCompileRuntimeStubs(t *testing.T, e *env) {
+	t.Helper()
+	binDir := filepath.Join(e.dir, "compile-runtimes")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deno := "#!/bin/sh\n" +
+		"while [ $# -gt 0 ]; do\n" +
+		"  if [ \"$1\" = --output ]; then shift; out=\"$1\"; fi\n" +
+		"  shift\n" +
+		"done\n" +
+		"[ -n \"$out\" ] || exit 2\n" +
+		"printf 'export {};\\n' > \"$out\"\n"
+	node := "#!/bin/sh\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = -e ]; then\n" +
+		"    for last do :; done\n" +
+		"    grep -q 'enum Flavor' \"$last\" && exit 0\n" +
+		"    exit 1\n" +
+		"  fi\n" +
+		"done\n" +
+		"printf '{\"entry\":\"%s\",\"value\":\"native-ok\"}\\n' \"$MCPX_ENTRY\"\n"
+	for name, body := range map[string]string{"deno": deno, "node": node} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.setenv("PATH=" + binDir + ":" + os.Getenv("PATH"))
+}
+
+func TestScriptCompileAlwaysBundlesUnderWorkRoot(t *testing.T) {
+	e := newEnv(t, oneServer)
+	installCompileRuntimeStubs(t, e)
+	e.setenv("MCPX_SCRIPT_RUNTIME=node")
+	e.setenv("MCPX_SCRIPT_IMPORTS=off")
+	e.setenv("MCPX_SCRIPT_COMPILE=always")
+	out, err := e.try("exec", `emit({entry: process.env.MCPX_ENTRY})`)
+	if err != nil {
+		t.Fatalf("compiled script should run under Node: %v\n%s", err, out)
+	}
+	match := regexp.MustCompile(`"entry"\s*:\s*"([^"]+compiled-[^"]+\.mjs)"`).FindStringSubmatch(out)
+	if len(match) != 2 {
+		t.Fatalf("result should name the compiled entry path: %s", out)
+	}
+	entry := match[1]
+	if !strings.Contains(filepath.ToSlash(entry), "/exec/") {
+		t.Fatalf("compiled entry should live under the existing exec WorkRoot, got %q", entry)
+	}
+	if _, err := os.Stat(entry); err != nil {
+		t.Fatalf("compiled WorkRoot artifact should exist at %q: %v", entry, err)
+	}
+}
+
+// TestScriptCompileAutoLeavesNativeNodeTypesDirect guards the auto boundary:
+// Node's transform-types parser accepts an enum, so auto must run the source
+// directly rather than create a compiled bundle.
+func TestScriptCompileAutoLeavesNativeNodeTypesDirect(t *testing.T) {
+	e := newEnv(t, oneServer)
+	installCompileRuntimeStubs(t, e)
+	e.setenv("MCPX_SCRIPT_RUNTIME=node")
+	e.setenv("MCPX_SCRIPT_IMPORTS=off")
+	e.setenv("MCPX_SCRIPT_COMPILE=auto")
+	out, err := e.try("exec", `enum Flavor { Vanilla = "native-ok" }; emit({entry: process.env.MCPX_ENTRY, value: Flavor.Vanilla})`)
+	if err != nil || !strings.Contains(out, "native-ok") {
+		t.Fatalf("Node should run supported non-erasable TypeScript directly: %v\n%s", err, out)
+	}
+	match := regexp.MustCompile(`"entry"\s*:\s*"([^"]+\.ts)"`).FindStringSubmatch(out)
+	if len(match) != 2 {
+		t.Fatalf("result should name the direct TypeScript entry path: %s", out)
+	}
+	if strings.Contains(filepath.Base(match[1]), "compiled-") {
+		t.Fatalf("auto should leave supported Node TypeScript on the direct path, got %q", match[1])
 	}
 }
 
