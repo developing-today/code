@@ -195,7 +195,12 @@ expect match Go9.replay([place(Go9.Player.Black, 0, 0), place(Go9.Player.White, 
     _ => Bool.False
 }
 
-# Corner capture: index 8 is not adjacent to index 9.
+# Direct row-boundary oracle: the flat neighboring indexes 8 and 9 are
+# opposite edges on successive rows, not adjacent columns.
+expect List.len(neighbors(8)) == 2 and listed(neighbors(8), 7) and listed(neighbors(8), 17) and
+    List.len(neighbors(9)) == 3 and listed(neighbors(9), 0) and listed(neighbors(9), 10) and listed(neighbors(9), 18)
+
+# Corner capture leaves an unrelated stone on the opposite edge.
 expect match Go9.apply(fixture([1], [0, 8]), place(Go9.Player.Black, 0, 1)) {
     Err(_) => Bool.False
     Ok(entry) => entry.captured == 1 and cell(entry.state.board, 0) == 0 and cell(entry.state.board, 8) == 2
@@ -205,6 +210,12 @@ expect match Go9.apply(fixture([1], [0, 8]), place(Go9.Player.Black, 0, 1)) {
 expect match Go9.apply(fixture([9, 10], [0, 1]), place(Go9.Player.Black, 2, 0)) {
     Err(_) => Bool.False
     Ok(entry) => entry.captured == 2 and cell(entry.state.board, 0) == 0 and cell(entry.state.board, 1) == 0
+}
+
+# One placement takes both distinct adjacent groups after it fills their shared liberty.
+expect match Go9.apply(fixture([0, 2, 18], [1, 9]), place(Go9.Player.Black, 1, 1)) {
+    Err(_) => Bool.False
+    Ok(entry) => entry.captured == 2 and cell(entry.state.board, 1) == 0 and cell(entry.state.board, 9) == 0
 }
 
 # One move touches a single bent White group twice and must count each stone once.
