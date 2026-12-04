@@ -1164,7 +1164,7 @@ describe("what the owner asks for in his own words", () => {
       ),
     );
     expect(enqueue.packet).toMatchObject({
-      priority: 10,
+      priority: 1,
       dedupe_key: `repo-health:v1:triage:${REPO}:issue:12501`,
       payload: { schema: "repo-task/v1", kind: "triage", issue: { number: 12501 } },
     });
@@ -1220,7 +1220,7 @@ describe("what the owner asks for in his own words", () => {
     ]);
     expect(JSON.parse(w.calls[1].stdin ?? "").body).toBe("also do the docs\n\n<!-- owner-reply:v1 -->");
     expect(w.calls[3].packet).toMatchObject({
-      priority: 10,
+      priority: 1,
       dedupe_key: `repo-health:v1:triage:${REPO}:issue:12501`,
     });
     const other = world({ commands: () => issue("open", ["bug"]) });
@@ -1268,7 +1268,7 @@ describe("what the owner asks for in his own words", () => {
     });
     expect(held).toHaveLength(2);
     expect(held[1]).toMatchObject({
-      priority: 10,
+      priority: 1,
       dedupe_key: `repo-health:v1:triage:${REPO}:issue:12501`,
     });
     expect(r.calls.some((c) => c.argv[1] === "queue")).toBe(false);
@@ -1337,7 +1337,7 @@ describe("what the owner asks for in his own words", () => {
     // Whatever it is, it is one task for its issue, first in the queue, for someone to look at.
     for (const sent of [question, directive]) {
       expect(sent.packet).toMatchObject({
-        priority: 10,
+        priority: 1,
         dedupe_key: `repo-health:v1:triage:${REPO}:issue:12501`,
         payload: { kind: "triage" },
       });
@@ -1906,12 +1906,12 @@ describe("the interface's endpoints", () => {
       post("/console/api/act", { kind: "task.move", args: { task: 21016, to: "first" }, id }),
       d,
     );
-    expect(await first.json()).toEqual({ ok: true, result: { task: 21016, priority: 10 } });
+    expect(await first.json()).toEqual({ ok: true, result: { task: 21016, priority: 1 } });
     const second = await handle(
       post("/console/api/act", { kind: "task.move", args: { task: 21016, to: "first" }, id }),
       d,
     );
-    expect(await second.json()).toEqual({ ok: true, result: { task: 21016, priority: 10 }, again: true });
+    expect(await second.json()).toEqual({ ok: true, result: { task: 21016, priority: 1 }, again: true });
     expect(moves()).toBe(1);
     // Its record of what was done carries the name, once.
     const core = (await (await handle(get("/console/api/doc/core"), d)).json()) as {
@@ -2003,7 +2003,7 @@ describe("the interface's endpoints", () => {
     ]);
     d.audit = audit;
     const retried = await handle(post("/console/api/act", body(other)), d);
-    expect(await retried.json()).toEqual({ ok: true, result: { task: 21016, priority: 10 } });
+    expect(await retried.json()).toEqual({ ok: true, result: { task: 21016, priority: 1 } });
     expect(moves()).toBe(2);
   });
 
@@ -2151,7 +2151,7 @@ describe("the interface's endpoints", () => {
     await handle(get("/console/api/doc/core"), d);
     const readsBefore = boardReads();
     const res = await handle(post("/console/api/act", { kind: "task.move", args: { task: 21016, to: "first" } }), d);
-    expect(await res.json()).toEqual({ ok: true, result: { task: 21016, priority: 10 } });
+    expect(await res.json()).toEqual({ ok: true, result: { task: 21016, priority: 1 } });
     expect(boardReads()).toBe(readsBefore + 1);
     expect(w.sqls.flat().some((s) => s.sql.startsWith("UPDATE tasks SET priority"))).toBe(true);
     await handle(
