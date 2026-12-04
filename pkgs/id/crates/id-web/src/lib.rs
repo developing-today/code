@@ -56,6 +56,7 @@ pub mod gallery;
 mod groups;
 mod home;
 mod identity;
+mod login_http;
 mod markdown;
 pub mod presentation;
 pub mod registry;
@@ -71,6 +72,7 @@ pub mod world_ws;
 pub mod wss_https;
 
 pub use content_mode::{ContentMode, MediaType, detect_mode, detect_mode_with_content};
+pub use login_http::{MOUNTED_ROUTES as LOGIN_ROUTES, login_router};
 pub use markdown::{
     markdown_to_prosemirror, plain_text_to_prosemirror, prosemirror_to_markdown,
     raw_text_to_prosemirror,

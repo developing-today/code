@@ -58,12 +58,17 @@ type ConsumerPolicy struct {
 	ModelProfiles       string
 	ModelDefault        string
 	PromptModel         string
+	RepairModel         string
 	ModelBudget         int
 	ModelTimeout        time.Duration
 
 	// SamplingAnswerLocally is sampling.answerLocally: answer upstream
 	// sampling requests from the configured model layer (#1925 slice 3).
 	SamplingAnswerLocally bool
+
+	// ElicitationAnswerLocally is elicitation.answerLocally: answer safe
+	// upstream form elicitations from the configured model layer (#1925).
+	ElicitationAnswerLocally bool
 }
 
 // consumerState is everything the consumer routes need that the daemon did
@@ -168,9 +173,11 @@ func consumerPolicyFrom(set *settings.Set) ConsumerPolicy {
 	p.ModelProfiles = set.String("model.profiles")
 	p.ModelDefault = set.String("model.default")
 	p.PromptModel = set.String("prompt.model")
+	p.RepairModel = set.String("repair.model")
 	p.ModelBudget = set.Int("model.budget")
 	p.ModelTimeout = set.Duration("model.timeout")
 	p.SamplingAnswerLocally = set.Bool("sampling.answerLocally")
+	p.ElicitationAnswerLocally = set.Bool("elicitation.answerLocally")
 	return p
 }
 
@@ -1270,6 +1277,20 @@ func (pol ConsumerPolicy) promptModel() string {
 	return pol.ModelDefault
 }
 
+// repairModel is the per-operation model selection for script repair.
+// The explicit repair override wins; otherwise repair stays on the model
+// that wrote the script, and the prompt/default selection is the final
+// fallback when that generation did not name one.
+func (pol ConsumerPolicy) repairModel(generatedModel string) string {
+	if m := strings.TrimSpace(pol.RepairModel); m != "" {
+		return m
+	}
+	if m := strings.TrimSpace(generatedModel); m != "" {
+		return m
+	}
+	return pol.promptModel()
+}
+
 func modelLayerConfigured(pol ConsumerPolicy) bool {
 	if pol.ModelProvider != "" && pol.ModelProvider != "none" {
 		return true
@@ -1345,13 +1366,10 @@ func modelMaxTokens(perCall, budget int) int {
 }
 
 // modelRepairProvider adapts the resolved model-layer backend to the
-// scripting.Provider shape Repair speaks, so a script the model layer
-// generated is repaired by the SAME backend -- under the layer's budget
-// -- and never by an independently resolved legacy provider the user
-// did not select for this generation: with prompt.sample=never and a
-// local model.baseURL, the old code sent the generated script and the
-// catalog to an auto-discovered provider on validation failure (Codex
-// review, PR #2592).
+// scripting.Provider shape Repair speaks. A repair.model profile/id can
+// select a repair-specific model; otherwise repair stays on the model
+// that generated the script. Both use the same backend and model-layer
+// budget, never an independently resolved legacy provider.
 type modelRepairProvider struct {
 	s       *Server
 	mp      model.Provider
@@ -1362,10 +1380,7 @@ func (p modelRepairProvider) Name() string { return p.mp.Name() }
 
 func (p modelRepairProvider) Complete(ctx context.Context, req scripting.CompletionRequest) (string, error) {
 	pol := p.s.policyFor(ctx)
-	modelID := p.modelID
-	if modelID == "" {
-		modelID = pol.promptModel()
-	}
+	modelID := pol.repairModel(p.modelID)
 	resp, err := p.mp.Generate(ctx, model.Request{
 		Model: modelID,
 		Messages: []model.Message{

@@ -20,7 +20,7 @@ Yes — but not from the top-level command line. The clap CLI has no delete, ren
 
 ## Why is there no MCP server yet?
 
-Because the code contains a translator and a policy point, not a server. What exists is a library in `id-caps`: `mcp_bridge` translates one MCP tool call into a world-session frame (or a locally rendered answer, or a session close), and `mcp_policy` checks the capability ceiling, charges quota before execution, and writes exactly one signed audit event per action. There is no standalone MCP server binary, no stdio or HTTP MCP transport, and no JSON-RPC `tools/list` implementation in `pkgs/id`, and no ID entry is wired into the mcpx configuration. The 8 v1 tools exist as definitions for an agent already inside a world session. The full account is in [The MCP bridge](../reference/mcp.md) and [Agents in worlds: the MCP bridge and policy](../concepts/mcp-and-agents.md).
+The agents-in-worlds code contains a translator and policy point: `mcp_bridge` maps a tool call to a world-session frame (or local answer or session close), and `mcp_policy` checks the capability ceiling, charges quota before execution and writes a signed audit event. Separately, `id mcp serve` hosts the general gateway over stdio and lists its built-in management tools. It forwards to local MCP servers named with `--stdio NAME=COMMAND`. Graph publication resolution is not wired yet, and the agents-in-worlds bridge is not connected to this server. There is no HTTP transport or ID entry in the mcpx configuration. The full account is in [The MCP bridge](../reference/mcp.md) and [Agents in worlds: the MCP bridge and policy](../concepts/mcp-and-agents.md).
 
 ## What does the hosted edition run today?
 

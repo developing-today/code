@@ -161,6 +161,24 @@ describe("atlas-search MCP endpoint", () => {
     expect(tools[0].annotations.readOnlyHint).toBe(true);
   });
 
+  it("describes the hosted ceiling with the canonical sensitivity rung (#13506)", async () => {
+    const init = await rpc({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0" } },
+    });
+    const instructions = ((await init.json()) as RpcResponse).result?.instructions as string;
+    expect(instructions).toContain("under your agent ceiling (at most internal)");
+    expect(instructions).not.toMatch(/\bpersonal\b/);
+
+    const list = await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    const tools = ((await list.json()) as RpcResponse).result?.tools as Array<Record<string, any>>;
+    const description = tools[0].description as string;
+    expect(description).toContain("Runs under your agent ceiling (at most internal)");
+    expect(description).not.toMatch(/\bpersonal\b/);
+  });
+
   it("advertises a schema for successful structured results on revision 2025-06-18", async () => {
     const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
     const latest = { ...GATE, "MCP-Protocol-Version": "2025-06-18" };
@@ -260,6 +278,34 @@ describe("atlas-search MCP endpoint", () => {
     expect(((await rest.json()) as { cache: string }).cache).toBe("hit");
     expect(counts.embed).toBe(e0 + 1);
     expect(counts.search).toBe(s0 + 1);
+  });
+
+  it("tools/list advertises the cache flags and tools/call honours no_cache (#18629)", async () => {
+    const list = await rpc({ jsonrpc: "2.0", id: 30, method: "tools/list" });
+    const tools = ((await list.json()) as RpcResponse).result?.tools as Array<Record<string, any>>;
+    expect(tools[0].inputSchema.properties.no_cache.type).toBe("boolean");
+    expect(tools[0].inputSchema.properties.realtime.type).toBe("boolean");
+    expect(tools[0].inputSchema.required).toEqual(["query"]);
+
+    // Same shared path as REST: the first call fills the DO
+    // entry, a plain repeat is a hit, and a no_cache call runs
+    // the fan-out again under the identical cache key.
+    const call = (id: number, args: Record<string, unknown>) =>
+      rpc({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "search", arguments: args } });
+    const s0 = counts.search;
+    const first = (await (await call(31, { query: "mcp cache flag target" })).json()) as RpcResponse;
+    expect(first.result?.isError).toBe(false);
+    expect(first.result?.structuredContent.cache).toBe("miss");
+    const repeat = (await (await call(32, { query: "mcp cache flag target" })).json()) as RpcResponse;
+    expect(repeat.result?.structuredContent.cache).toBe("hit");
+    expect(counts.search).toBe(s0 + 1);
+    const bypass = (await (await call(33, { query: "mcp cache flag target", no_cache: true })).json()) as RpcResponse;
+    expect(bypass.result?.structuredContent.cache).toBe("miss");
+    expect(bypass.result?.structuredContent.key).toBe(first.result?.structuredContent.key);
+    expect(counts.search).toBe(s0 + 2);
+
+    const badFlag = await call(34, { query: "mcp cache flag target", realtime: "yes" });
+    expect(((await badFlag.json()) as RpcResponse).error?.code).toBe(-32602);
   });
 
   it("tools/call validates the tool name and arguments", async () => {

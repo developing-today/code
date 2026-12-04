@@ -386,3 +386,281 @@ async fn passkey_step_refused_when_the_open_slot_is_not_a_passkey() {
         .expect("passkey step begin");
     assert_eq!(begin.status(), reqwest::StatusCode::BAD_REQUEST);
 }
+
+// ----------------------------------------------------------------
+// Self-configuration (#13974, slice 2). Oracle: a user enables
+// two-factor, signs in with the pair, changes the pair, and signs in
+// with the new pair; a session that did not satisfy the active
+// policy cannot change or clear it; a policy the account could
+// never complete is refused.
+// ----------------------------------------------------------------
+
+/// The session cookie (`name=value`) a sign-in response set.
+fn session_cookie(resp: &reqwest::Response) -> String {
+    let header = resp.headers()[reqwest::header::SET_COOKIE]
+        .to_str()
+        .expect("cookie header");
+    header.split(';').next().expect("cookie pair").to_string()
+}
+
+/// Complete a parked sign-in with a passkey assertion.
+async fn passkey_second_step(
+    h: &Harness,
+    auth: &mut WebauthnAuthenticator<SoftPasskey>,
+    handle: &str,
+) -> reqwest::Response {
+    let begin: serde_json::Value = h
+        .client
+        .post(format!("{}/factor/passkey/begin", h.base))
+        .form(&[("factor_pending", handle)])
+        .send()
+        .await
+        .expect("passkey step begin")
+        .json()
+        .await
+        .expect("begin json");
+    let rcr: RequestChallengeResponse =
+        serde_json::from_value(begin["request_challenge"].clone()).expect("rcr");
+    let assertion = auth
+        .do_authentication(Url::parse(ISSUER).expect("origin"), rcr)
+        .expect("authenticator assertion");
+    h.client
+        .post(format!("{}/factor/passkey/finish", h.base))
+        .form(&[
+            ("factor_pending", handle),
+            ("handle", begin["handle"].as_str().expect("handle")),
+            (
+                "credential",
+                &serde_json::to_string(&assertion).expect("assertion json"),
+            ),
+        ])
+        .send()
+        .await
+        .expect("passkey step finish")
+}
+
+/// The local door then a passkey: the final response.
+async fn two_factor_sign_in(
+    h: &Harness,
+    auth: &mut WebauthnAuthenticator<SoftPasskey>,
+) -> reqwest::Response {
+    let first = local_door(h, None).await;
+    assert_eq!(first.status(), reqwest::StatusCode::OK, "first step parks");
+    let handle = pending_handle(&first.text().await.expect("page"));
+    passkey_second_step(h, auth, &handle).await
+}
+
+async fn factors_set(h: &Harness, cookie: &str, a: &str, b: &str) -> reqwest::Response {
+    h.client
+        .post(format!("{}/account/factors/set", h.base))
+        .header(reqwest::header::COOKIE, cookie)
+        .form(&[("slot_a", a), ("slot_b", b)])
+        .send()
+        .await
+        .expect("factors set")
+}
+
+async fn factors_clear(h: &Harness, cookie: &str) -> reqwest::Response {
+    h.client
+        .post(format!("{}/account/factors/clear", h.base))
+        .header(reqwest::header::COOKIE, cookie)
+        .send()
+        .await
+        .expect("factors clear")
+}
+
+async fn factors_get(h: &Harness, cookie: &str) -> serde_json::Value {
+    let resp = h
+        .client
+        .get(format!("{}/account/factors", h.base))
+        .header(reqwest::header::COOKIE, cookie)
+        .send()
+        .await
+        .expect("factors get");
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    resp.json().await.expect("factors json")
+}
+
+#[tokio::test]
+async fn enable_sign_in_change_and_sign_in_with_the_new_pair() {
+    let h = harness().await;
+    let mut key1 = WebauthnAuthenticator::new(SoftPasskey::new(true));
+    let mut key2 = WebauthnAuthenticator::new(SoftPasskey::new(true));
+    let k1 = register_passkey(&h, &mut key1).await;
+    let k2 = register_passkey(&h, &mut key2).await;
+    let slot_local = "provider:devtoday-local:drew";
+    let slot_k1 = format!("passkey:{k1}");
+    let slot_k2 = format!("passkey:{k2}");
+
+    // Single-factor sign-in, then enable two-factor from that session.
+    let single = local_door(&h, None).await;
+    assert_eq!(single.status(), reqwest::StatusCode::FOUND);
+    let single_cookie = session_cookie(&single);
+    let view = factors_get(&h, &single_cookie).await;
+    assert!(view["policy"].is_null());
+    let refs: Vec<_> = view["paths"]
+        .as_array()
+        .expect("paths")
+        .iter()
+        .map(|p| p["ref"].as_str().unwrap().to_string())
+        .collect();
+    assert!(refs.contains(&slot_local.to_string()));
+    assert!(refs.contains(&slot_k1) && refs.contains(&slot_k2));
+    let enabled = factors_set(&h, &single_cookie, slot_local, &slot_k1).await;
+    assert_eq!(enabled.status(), reqwest::StatusCode::OK);
+    let enabled: serde_json::Value = enabled.json().await.unwrap();
+    assert_eq!(enabled["event"], "factor_policy_set");
+
+    // The single-factor session cannot change or clear the policy it
+    // did not satisfy.
+    let refused = factors_set(&h, &single_cookie, slot_local, &slot_k2).await;
+    assert_eq!(refused.status(), reqwest::StatusCode::FORBIDDEN);
+    let refused = factors_clear(&h, &single_cookie).await;
+    assert_eq!(refused.status(), reqwest::StatusCode::FORBIDDEN);
+    assert!(audit_events(&h).contains(&"factor_change_requires_full_session".to_string()));
+    assert_eq!(
+        factors_get(&h, &single_cookie).await["policy"]["slot_b"],
+        slot_k1
+    );
+
+    // The next sign-in needs the pair; its session may change it.
+    let done = two_factor_sign_in(&h, &mut key1).await;
+    assert_eq!(done.status(), reqwest::StatusCode::FOUND);
+    let full_cookie = session_cookie(&done);
+    assert_eq!(
+        factors_get(&h, &full_cookie).await["session_satisfies_policy"],
+        true
+    );
+    let changed = factors_set(&h, &full_cookie, slot_local, &slot_k2).await;
+    assert_eq!(changed.status(), reqwest::StatusCode::OK);
+    let changed: serde_json::Value = changed.json().await.unwrap();
+    assert_eq!(changed["event"], "factor_policy_change");
+
+    // The old pair no longer signs in; the new pair does.
+    let old_pair = two_factor_sign_in(&h, &mut key1).await;
+    assert_eq!(old_pair.status(), reqwest::StatusCode::FORBIDDEN);
+    assert!(
+        old_pair
+            .headers()
+            .get(reqwest::header::SET_COOKIE)
+            .is_none()
+    );
+    let new_pair = two_factor_sign_in(&h, &mut key2).await;
+    assert_eq!(new_pair.status(), reqwest::StatusCode::FOUND);
+    let new_cookie = session_cookie(&new_pair);
+
+    // A session from the new pair clears the policy; the next
+    // sign-in is single-factor again.
+    let cleared = factors_clear(&h, &new_cookie).await;
+    assert_eq!(cleared.status(), reqwest::StatusCode::OK);
+    let cleared: serde_json::Value = cleared.json().await.unwrap();
+    assert_eq!(cleared["cleared"], true);
+    let back = local_door(&h, None).await;
+    assert_eq!(back.status(), reqwest::StatusCode::FOUND);
+
+    let view = factors_get(&h, &session_cookie(&back)).await;
+    assert!(view["policy"].is_null());
+    let history: Vec<_> = view["history"]
+        .as_array()
+        .expect("history")
+        .iter()
+        .map(|e| {
+            assert_eq!(e["actor"], "established-session");
+            e["event"].as_str().unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(
+        history,
+        [
+            "factor_policy_set",
+            "factor_policy_change",
+            "factor_policy_clear"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn policies_the_account_cannot_complete_are_refused() {
+    let h = harness().await;
+    let single = local_door(&h, None).await;
+    let cookie = session_cookie(&single);
+    let local = "provider:devtoday-local:drew";
+    // No passkey is held, so nothing can fill a passkey slot.
+    let resp = factors_set(&h, &cookie, local, "any-passkey").await;
+    assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
+    // A provider identity the account does not hold.
+    let resp = factors_set(&h, &cookie, local, "provider:google:not-mine").await;
+    assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
+    // The same specific path twice.
+    let resp = factors_set(&h, &cookie, local, local).await;
+    assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
+    // Not a factor reference at all.
+    let resp = factors_set(&h, &cookie, local, "*").await;
+    assert_eq!(resp.status(), reqwest::StatusCode::BAD_REQUEST);
+    let events = audit_events(&h);
+    assert!(events.contains(&"factor_policy_unsatisfiable".to_string()));
+    assert!(events.contains(&"factor_ref_invalid".to_string()));
+    assert!(factors_get(&h, &cookie).await["policy"].is_null());
+    // Nothing on the surface works without a session.
+    let resp = factors_set(&h, "idp_account_session=nope", local, "any-passkey").await;
+    assert_eq!(resp.status(), reqwest::StatusCode::UNAUTHORIZED);
+}
+
+/// A passkey account login (`/account/passkeys/login`): the final
+/// response.
+async fn passkey_account_login(
+    h: &Harness,
+    auth: &mut WebauthnAuthenticator<SoftPasskey>,
+) -> reqwest::Response {
+    let begin: serde_json::Value = h
+        .client
+        .post(format!("{}/account/passkeys/login/begin", h.base))
+        .form(&[("account_id", "drew")])
+        .send()
+        .await
+        .expect("login begin")
+        .json()
+        .await
+        .expect("login begin json");
+    let rcr: RequestChallengeResponse =
+        serde_json::from_value(begin["request_challenge"].clone()).expect("rcr");
+    let assertion = auth
+        .do_authentication(Url::parse(ISSUER).expect("origin"), rcr)
+        .expect("authenticator assertion");
+    h.client
+        .post(format!("{}/account/passkeys/login/finish", h.base))
+        .form(&[
+            ("handle", begin["handle"].as_str().expect("handle")),
+            (
+                "credential",
+                &serde_json::to_string(&assertion).expect("assertion json"),
+            ),
+        ])
+        .send()
+        .await
+        .expect("login finish")
+}
+
+#[tokio::test]
+async fn a_passkey_alone_opens_no_account_session_under_a_policy() {
+    let h = harness().await;
+    let mut key = WebauthnAuthenticator::new(SoftPasskey::new(true));
+    register_passkey(&h, &mut key).await;
+
+    // No policy: a passkey account login opens a session, as before.
+    let open = passkey_account_login(&h, &mut key).await;
+    assert_eq!(open.status(), reqwest::StatusCode::OK);
+    assert!(open.headers().get(reqwest::header::SET_COOKIE).is_some());
+
+    // With a policy, the same login is refused and sets no cookie.
+    set_policy(&h, "provider:devtoday-local:drew", "any-passkey");
+    let refused = passkey_account_login(&h, &mut key).await;
+    assert_eq!(refused.status(), reqwest::StatusCode::FORBIDDEN);
+    assert!(refused.headers().get(reqwest::header::SET_COOKIE).is_none());
+    assert!(audit_events(&h).contains(&"factor_policy_requires_second_factor".to_string()));
+
+    // The two-factor sign-in still opens the account session.
+    let full = two_factor_sign_in(&h, &mut key).await;
+    assert_eq!(full.status(), reqwest::StatusCode::FOUND);
+    assert!(full.headers().get(reqwest::header::SET_COOKIE).is_some());
+}

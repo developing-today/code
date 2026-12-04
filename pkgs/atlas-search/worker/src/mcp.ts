@@ -37,7 +37,7 @@ const SEARCH_TOOL = {
   name: "search",
   description:
     "Search the unified Atlas index — all of Drew's Atlas databases — for a natural-language query. " +
-    "Runs under your agent ceiling (at most personal) in the hosted-per-user disclosure context. " +
+    "Runs under your agent ceiling (at most internal) in the hosted-per-user disclosure context. " +
     "Returns the search envelope: cache status, the result list with per-hit provenance, " +
     "and the effective ceiling the service enforced.",
   inputSchema: {
@@ -50,6 +50,17 @@ const SEARCH_TOOL = {
         maximum: 50,
         default: 10,
         description: "Maximum number of results to return.",
+      },
+      no_cache: {
+        type: "boolean",
+        default: false,
+        description: "Skip every cache read; the search runs and its result refreshes the cache entry.",
+      },
+      realtime: {
+        type: "boolean",
+        default: false,
+        description:
+          "Serve only a fresh cache entry; a stale (or unproven-fresh) entry is never served — the search runs and refreshes it.",
       },
     },
     required: ["query"],
@@ -150,7 +161,7 @@ async function handleMessage(
         capabilities: { tools: {} },
         serverInfo: SERVER_INFO,
         instructions:
-          "Atlas search: one tool, `search`, over Drew's unified Atlas index under your agent ceiling (at most personal). Results are cached per query and ceiling; a repeat query is served from cache.",
+          "Atlas search: one tool, `search`, over Drew's unified Atlas index under your agent ceiling (at most internal). Results are cached per query and ceiling; a repeat query is served from cache.",
       });
     }
     case "ping":
@@ -172,9 +183,23 @@ async function handleMessage(
       const query = normalizeQuery(args.query);
       if (!query) return rpcError(id, -32602, "arguments.query must not be empty");
       const k = clampK(args.k);
+      // Cache flags (#9092 A3, issue #18629): absent = false;
+      // present must be a boolean, refused like any other
+      // malformed argument rather than silently dropped.
+      if (args.no_cache !== undefined && typeof args.no_cache !== "boolean") {
+        return rpcError(id, -32602, "arguments.no_cache must be a boolean");
+      }
+      if (args.realtime !== undefined && typeof args.realtime !== "boolean") {
+        return rpcError(id, -32602, "arguments.realtime must be a boolean");
+      }
       let outcome: Awaited<ReturnType<typeof executeSearch>>;
       try {
-        outcome = await executeSearch(env, query, k, { ceiling, corpora });
+        outcome = await executeSearch(env, query, k, {
+          ceiling,
+          corpora,
+          noCache: args.no_cache === true,
+          realtime: args.realtime === true,
+        });
       } catch (error) {
         await recordQueryAudit(agentId, ceiling, query, k, 500);
         throw error;

@@ -8,7 +8,7 @@
 //! this crate merely carries the requested ceiling and the server's
 //! reported effective ceiling.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -41,9 +41,9 @@ impl Sensitivity {
 
     /// Parse a requested ceiling (#13506): a legacy spelling or a
     /// canonical ladder name (`public < internal < private <
-    /// sensitive`). Stored and reported values stay on
-    /// [`Sensitivity::from_name`] and [`Sensitivity::name`]; reported
-    /// `effective_ceiling` fields are read in either spelling.
+    /// sensitive`). Stored labels stay on [`Sensitivity::from_name`];
+    /// reported `effective_ceiling` fields are read in either spelling
+    /// and serialize with [`Sensitivity::canonical_name`].
     pub fn from_ceiling_name(name: &str) -> Option<Sensitivity> {
         Sensitivity::from_name(name).or(match name {
             "public" => Some(Sensitivity::Shareable),
@@ -95,10 +95,9 @@ const CEILING_NAMES: [&str; 8] = [
 /// Deserialize a ceiling, accepting either spelling. Request
 /// ceilings and the reported `effective_ceiling` fields use this, so
 /// a reader is ready for a service that reports canonical names
-/// (#13506 stage 4). The service itself keeps reporting the legacy
-/// name until the atlas-search Worker that checks it is redeployed
-/// with its either-spelling check; every other sensitivity field
-/// keeps the strict legacy serde names.
+/// (#13506 stage 4). Effective ceilings serialize canonically after
+/// the atlas-search Worker accepts either spelling; every other
+/// sensitivity field keeps the strict legacy serde names.
 fn deserialize_ceiling<'de, D>(deserializer: D) -> Result<Sensitivity, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -106,6 +105,19 @@ where
     let name = String::deserialize(deserializer)?;
     Sensitivity::from_ceiling_name(&name)
         .ok_or_else(|| serde::de::Error::unknown_variant(&name, &CEILING_NAMES))
+}
+
+/// Serialize only `effective_ceiling` protocol fields using the
+/// canonical rung spelling. Other sensitivity fields keep their
+/// legacy serde representation until their own stage-4 slice.
+fn serialize_canonical_ceiling<S>(
+    sensitivity: &Sensitivity,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_str(sensitivity.canonical_name())
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -297,10 +309,9 @@ fn default_bool(name: &str) -> bool {
         .expect("query-parameters-v1.json is missing a boolean default")
 }
 
-fn default_query_hint() -> Option<String> {
-    query_defaults()["query_class_hint"]
-        .as_str()
-        .map(str::to_string)
+fn default_query_hint() -> Option<QueryClassHint> {
+    serde_json::from_value(query_defaults()["query_class_hint"].clone())
+        .expect("query-parameters-v1.json has an invalid query_class_hint default")
 }
 
 fn default_variant() -> QueryVariant {
@@ -363,7 +374,7 @@ pub struct SearchParametersV1 {
     #[serde(default = "default_spell_enabled")]
     pub spell_enabled: bool,
     #[serde(default = "default_query_hint")]
-    pub query_class_hint: Option<String>,
+    pub query_class_hint: Option<QueryClassHint>,
     #[serde(default = "default_variant")]
     pub variant: QueryVariant,
     #[serde(default = "default_raw")]
@@ -372,6 +383,18 @@ pub struct SearchParametersV1 {
     /// still land in the cache (refresh semantics).
     #[serde(default = "default_no_cache")]
     pub no_cache: bool,
+    /// #9092 A2 (issue #18628): serve only a fresh cached entry.
+    /// A stale entry is never served, even inside the staleness
+    /// window (design #9092 s5.2/s5.3): the request runs and
+    /// refreshes the entry. This is the one documented exception
+    /// in `canonical_key_material` — the flag is NOT key
+    /// material, because it changes whether the cache is used,
+    /// never what a correct answer is. In the service, entries
+    /// are snapshot-bound, so a realtime request after a snapshot
+    /// change already runs rather than serves; the staleness
+    /// window the flag guards is the Worker's (A3, A4).
+    #[serde(default = "default_realtime")]
+    pub realtime: bool,
     /// #5668 slice 2: block for the full fused result instead of
     /// returning a job handle + first page. The service protocol
     /// default is false; the CLI one-shot sets it (its mode
@@ -433,6 +456,9 @@ fn default_raw() -> bool {
 fn default_no_cache() -> bool {
     default_bool("no_cache")
 }
+fn default_realtime() -> bool {
+    default_bool("realtime")
+}
 fn default_wait() -> bool {
     default_bool("wait")
 }
@@ -464,6 +490,58 @@ impl RawMode {
             RawMode::Off => "off",
             RawMode::Ungrouped => "ungrouped",
             RawMode::Branches => "branches",
+        }
+    }
+}
+
+/// The query classes a caller may hint at with `query_class_hint`
+/// (#5774): forcing one of these is the "hint override" knob — it
+/// names the class the classifier would otherwise call. The hint is
+/// a closed enum, not a free-form string, so the CLI flag, the raw
+/// JSON field and the cache-key material all share exactly these
+/// four spellings; any other value is rejected at parse time on
+/// every surface instead of reaching validation as an arbitrary
+/// string. The stage that would consume the hint is not implemented
+/// yet, so `validate` still rejects any set hint — now with the
+/// guarantee that the value is one of these four.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QueryClassHint {
+    Code,
+    Docs,
+    Error,
+    Concept,
+}
+
+impl QueryClassHint {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            QueryClassHint::Code => "code",
+            QueryClassHint::Docs => "docs",
+            QueryClassHint::Error => "error",
+            QueryClassHint::Concept => "concept",
+        }
+    }
+}
+
+impl std::fmt::Display for QueryClassHint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for QueryClassHint {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "code" => Ok(QueryClassHint::Code),
+            "docs" => Ok(QueryClassHint::Docs),
+            "error" => Ok(QueryClassHint::Error),
+            "concept" => Ok(QueryClassHint::Concept),
+            _ => Err(format!(
+                "invalid query_class_hint {value:?} (expected one of: code, docs, error, concept)"
+            )),
         }
     }
 }
@@ -573,7 +651,13 @@ impl SearchParametersV1 {
     /// constructor: the service dedupe key stores it verbatim and
     /// the result cache hashes it (see result_cache_key); a flag
     /// added here must be added to this string, and the flag
-    /// sensitivity tests below fail until it is.
+    /// sensitivity tests below fail until it is. The single
+    /// documented exception is `realtime` (#18628, design #9092
+    /// s5.3 as corrected 2026-12-02T23:12Z): it is deliberately
+    /// absent from this string, so the cache key is identical
+    /// with and without the flag — pinned by
+    /// `realtime_is_excluded_from_the_cache_key` below. (`no_cache`
+    /// stays in the key, per #5668.)
     pub fn canonical_key_material(
         &self,
         expand: usize,
@@ -594,7 +678,9 @@ impl SearchParametersV1 {
             self.rrf_k,
             self.planner_enabled,
             self.spell_enabled,
-            self.query_class_hint.as_deref().unwrap_or(""),
+            self.query_class_hint
+                .map(|hint| hint.as_str())
+                .unwrap_or(""),
             self.variant,
             self.raw,
             self.no_cache,
@@ -757,7 +843,10 @@ pub struct JobCreated {
     /// credential and cannot submit work.
     pub job_token: String,
     pub status: JobStatus,
-    #[serde(deserialize_with = "deserialize_ceiling")]
+    #[serde(
+        deserialize_with = "deserialize_ceiling",
+        serialize_with = "serialize_canonical_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope the job runs under (#16880), in canonical
     /// (sorted, deduplicated) form; empty = unscoped.
@@ -823,7 +912,10 @@ pub struct JobStatusResponse {
     pub job_id: String,
     pub status: JobStatus,
     pub branch_states: BranchStates,
-    #[serde(deserialize_with = "deserialize_ceiling")]
+    #[serde(
+        deserialize_with = "deserialize_ceiling",
+        serialize_with = "serialize_canonical_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope the job runs under (#16880), canonical
     /// form; empty = unscoped.
@@ -857,7 +949,10 @@ pub struct JobStatusResponse {
 pub struct SearchPage {
     pub job_id: String,
     pub status: JobStatus,
-    #[serde(deserialize_with = "deserialize_ceiling")]
+    #[serde(
+        deserialize_with = "deserialize_ceiling",
+        serialize_with = "serialize_canonical_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     /// The corpus scope this page was computed under (#16880),
     /// canonical form; empty = unscoped. Callers that requested a
@@ -885,7 +980,10 @@ pub struct JobSummary {
     pub query: String,
     pub mode: SearchMode,
     pub pool: usize,
-    #[serde(deserialize_with = "deserialize_ceiling")]
+    #[serde(
+        deserialize_with = "deserialize_ceiling",
+        serialize_with = "serialize_canonical_ceiling"
+    )]
     pub effective_ceiling: Sensitivity,
     pub submitted_at_ms: u64,
     pub expires_at_ms: u64,
@@ -1050,18 +1148,54 @@ mod tests {
     }
 
     #[test]
-    fn effective_ceiling_reads_either_spelling_and_still_reports_legacy() {
-        // #13506 stage 4: readers accept the canonical ladder name
-        // (public < internal < private < sensitive) and the legacy
-        // one. Emission stays legacy until the atlas-search Worker's
-        // either-spelling ceiling check is deployed; a deployed Worker
-        // that only knows the legacy name would refuse every search.
+    fn effective_ceiling_reads_both_spellings_and_reports_canonical() {
+        // #13506 stage 4 oracle: the design record's rung map is the
+        // golden corpus for every effective_ceiling response field.
+        // Readers keep accepting both forms while emission is canonical.
         for (rung, legacy, canonical) in [
             (Sensitivity::Shareable, "shareable", "public"),
             (Sensitivity::Personal, "personal", "internal"),
             (Sensitivity::LocalOnly, "local-only", "private"),
             (Sensitivity::SecretBearing, "secret-bearing", "sensitive"),
         ] {
+            let created = JobCreated {
+                job_id: "j".into(),
+                job_token: "t".into(),
+                status: JobStatus::Done,
+                effective_ceiling: rung,
+                effective_corpora: Vec::new(),
+                queue_depth: 0,
+                queue_position: None,
+                submitted_at_ms: 0,
+                expires_at_ms: 1,
+            };
+            let status = JobStatusResponse {
+                job_id: "j".into(),
+                status: JobStatus::Done,
+                branch_states: BranchStates::default(),
+                effective_ceiling: rung,
+                effective_corpora: Vec::new(),
+                pool: 1,
+                queue_depth: 0,
+                queue_position: None,
+                notes: Vec::new(),
+                error: None,
+                result_count: None,
+                submitted_at_ms: 0,
+                started_at_ms: None,
+                completed_at_ms: None,
+                expires_at_ms: 1,
+            };
+            let page = SearchPage {
+                job_id: "j".into(),
+                status: JobStatus::Done,
+                effective_ceiling: rung,
+                effective_corpora: Vec::new(),
+                envelope: serde_json::json!({}),
+                results: Vec::new(),
+                next_cursor: None,
+                total_results: 0,
+            };
             let summary = JobSummary {
                 job_id: "j".into(),
                 status: JobStatus::Done,
@@ -1073,8 +1207,15 @@ mod tests {
                 expires_at_ms: 1,
                 queue_position: None,
             };
+            for wire in [
+                serde_json::to_value(&created).unwrap(),
+                serde_json::to_value(&status).unwrap(),
+                serde_json::to_value(&page).unwrap(),
+                serde_json::to_value(&summary).unwrap(),
+            ] {
+                assert_eq!(wire["effective_ceiling"], canonical);
+            }
             let wire = serde_json::to_value(&summary).unwrap();
-            assert_eq!(wire["effective_ceiling"], legacy);
             for spelling in [legacy, canonical] {
                 let mut w = wire.clone();
                 w["effective_ceiling"] = serde_json::json!(spelling);
@@ -1143,6 +1284,51 @@ mod tests {
         assert_eq!(wire["vector_multiplier"], 0.5);
         assert_eq!(wire["raw"], true);
         assert!(wire.get("parameters").is_none());
+    }
+
+    /// Oracle: #5774's knob inventory — the query-class hint is a
+    /// closed enum (code / docs / error / concept) with identical
+    /// spellings on the JSON wire, the CLI flag and the cache-key
+    /// material; any other value fails at parse time, and a set
+    /// hint still fails validation until the stage lands.
+    #[test]
+    fn query_class_hint_is_a_closed_enum() {
+        use std::str::FromStr;
+
+        for (wire, hint) in [
+            ("code", QueryClassHint::Code),
+            ("docs", QueryClassHint::Docs),
+            ("error", QueryClassHint::Error),
+            ("concept", QueryClassHint::Concept),
+        ] {
+            assert_eq!(QueryClassHint::from_str(wire).unwrap(), hint);
+            assert_eq!(hint.as_str(), wire);
+            let req: SearchRequest =
+                serde_json::from_str(&format!(r#"{{"query":"x","query_class_hint":"{wire}"}}"#))
+                    .unwrap();
+            assert_eq!(req.parameters.query_class_hint, Some(hint));
+            let wire_value = serde_json::to_value(&req).unwrap();
+            assert_eq!(wire_value["query_class_hint"], wire);
+            // A set hint is key material under its enum spelling.
+            assert!(
+                req.parameters
+                    .canonical_key_material(0, false, false)
+                    .contains(&format!("hint={wire}"))
+            );
+            // The consuming stage is not implemented yet.
+            assert_eq!(
+                req.parameters.validate(0).unwrap_err(),
+                "query_class_hint is not implemented yet"
+            );
+        }
+        // Free-form values no longer parse on either surface.
+        assert!(QueryClassHint::from_str("banana").is_err());
+        assert!(
+            serde_json::from_str::<SearchRequest>(r#"{"query":"x","query_class_hint":"banana"}"#)
+                .is_err()
+        );
+        // The shipped default stays unset.
+        assert_eq!(SearchParametersV1::default().query_class_hint, None);
     }
 
     /// Oracle: design section 2's candidate-depth maximum — the
@@ -1227,6 +1413,7 @@ mod tests {
     fn flag_defaults_come_from_the_versioned_json() {
         let p = SearchParametersV1::default();
         assert!(!p.no_cache);
+        assert!(!p.realtime);
         assert!(!p.wait);
         assert_eq!(p.hydrate, 0);
         assert_eq!(p.raw_mode, RawMode::Off);
@@ -1342,6 +1529,37 @@ mod tests {
             key(&base, 0, false, true),
             "with_message must be in the key"
         );
+    }
+
+    #[test]
+    fn realtime_is_excluded_from_the_cache_key() {
+        // Oracle: #18628 acceptance — the cache key is identical
+        // with and without the flag (design #9092 s5.3, the one
+        // documented exception in canonical_key_material), while
+        // the flag itself round-trips on the wire and an old
+        // request without the field parses unchanged (covered by
+        // flag_defaults_come_from_the_versioned_json: the pre-A2
+        // shape {"raw": false} still equals the defaults).
+        let base = SearchParametersV1::default();
+        let mut p = base.clone();
+        p.realtime = true;
+        assert_eq!(
+            base.canonical_key_material(0, false, false),
+            p.canonical_key_material(0, false, false),
+            "realtime must not be canonical key material"
+        );
+        assert_eq!(
+            base.result_cache_key("query", "snap1", "personal", &[], 0, false, false),
+            p.result_cache_key("query", "snap1", "personal", &[], 0, false, false),
+            "realtime must not change the result cache key"
+        );
+        let req: SearchRequest =
+            serde_json::from_str("{\"query\":\"atlas\",\"realtime\":true}").unwrap();
+        assert!(req.parameters.realtime);
+        let wire = serde_json::to_value(&req).unwrap();
+        assert_eq!(wire["realtime"], true);
+        let req: SearchRequest = serde_json::from_str("{\"query\":\"atlas\"}").unwrap();
+        assert!(!req.parameters.realtime, "absent field defaults to false");
     }
 
     proptest::proptest! {

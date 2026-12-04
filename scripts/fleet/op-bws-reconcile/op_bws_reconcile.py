@@ -25,9 +25,12 @@ Rules (from the cron definition + #13948 sync-metadata design, 2026-11-23):
   representations) are counted and skipped, never guessed at.
 - Self-cap: at most --cap 1Password writes per pass (default 90). A
   rate-limit error stops the pass immediately.
-- Coordination: a pass announces itself with an in-progress marker comment
-  on #13948 and stands down if another seat's marker is fresh (< 60 min)
-  with no completion record after it. The completion record replaces it.
+- Coordination (--apply only): a pass announces itself with an in-progress
+  marker comment on #13948 and stands down if another seat's marker is fresh
+  (< 60 min) with no completion record. Two overlapping passes that both post
+  a marker re-read and agree that the oldest live marker writes; the other
+  edits its marker into a stood-down record and exits without writing. The
+  completion record (counts only) replaces the writer's marker.
 
 Values are handled in-process only: never printed, never in argv, never in
 files or records. Output and records carry names, counts, and hash-equality
@@ -45,16 +48,20 @@ Usage:
   op_bws_reconcile.py             # dry-run: compare and report, no writes
   op_bws_reconcile.py --apply     # BWS->OP copies via stdin template +
                                   # metadata stamps (other writes reported)
-Requires: bws (BWS_ACCESS_TOKEN via ~/tools/bws-env.sh) and op
+  op_bws_reconcile.py --apply --seat NAME   # marker names this seat
+Requires: gh (for the --apply marker on #13948), bws (BWS_ACCESS_TOKEN via ~/tools/bws-env.sh) and op
 (OP_SERVICE_ACCOUNT_TOKEN via ~/tools/op-env.sh) on PATH / in env.
 """
 
 import argparse
+import datetime
 import hashlib
 import json
 import re
+import socket
 import subprocess
 import sys
+import uuid
 
 OP_VAULTS = ("Dev", "Walla")
 NONCOMPARABLE_KINDS = ("document",)
@@ -335,16 +342,166 @@ def apply_copies_to_op(bws, op, names, cap):
     return landed, failures
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument(
-        "--apply", action="store_true", help="perform BWS->OP copies + metadata stamps"
-    )
-    ap.add_argument(
-        "--cap", type=int, default=90, help="max 1Password writes this pass"
-    )
-    args = ap.parse_args()
+# --- Cross-seat coordination (#17142) ---------------------------------------
+#
+# An --apply pass announces itself with a marker comment on the coordination
+# issue and only writes if, after posting, its marker is the oldest live one.
+# Protocol (claim, then verify):
+#   1. read recent comments; a fresh foreign marker (< MARKER_TTL, no
+#      completion) means another seat is mid-pass -> stand down, post nothing;
+#   2. post our marker;
+#   3. re-read; the live markers ordered by (created_at, comment id) decide:
+#      the first one writes, every other runner edits its own marker into a
+#      stood-down record and exits without writing.
+# Two runners that both pass step 1 therefore both see both markers in step 3
+# and agree on the same single writer. The writer's marker is replaced by the
+# completion record (counts only) when the pass ends, success or failure.
+# Records carry the run id, seat name, timestamps and counts: never a value,
+# never a secret name.
 
+COORD_REPO = "developing-today/code"
+COORD_ISSUE = 13948
+MARKER_TTL_SECONDS = 3600
+MARKER_RE = re.compile(
+    r"<!-- op-bws-reconcile:(marker|done|stood-down) v1 run=([0-9a-f-]+) -->"
+)
+
+
+def utcnow():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def iso(ts):
+    return ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_iso(text):
+    return datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(
+        tzinfo=datetime.timezone.utc
+    )
+
+
+def marker_body(run_id, seat, started):
+    return (
+        f"<!-- op-bws-reconcile:marker v1 run={run_id} -->\n"
+        f"op-bws-reconcile pass in progress on `{seat}` since {iso(started)}. "
+        f"Other seats stand down until this record is replaced by its "
+        f"completion record or is older than {MARKER_TTL_SECONDS // 60} min."
+    )
+
+
+def stood_down_body(run_id, seat, winner_id):
+    return (
+        f"<!-- op-bws-reconcile:stood-down v1 run={run_id} -->\n"
+        f"op-bws-reconcile pass on `{seat}` stood down without writing: "
+        f"marker comment {winner_id} holds the pass."
+    )
+
+
+def done_body(run_id, seat, finished, outcome, counts):
+    parts = ", ".join(f"{k} {v}" for k, v in counts.items())
+    return (
+        f"<!-- op-bws-reconcile:done v1 run={run_id} -->\n"
+        f"op-bws-reconcile pass on `{seat}` finished {iso(finished)}: "
+        f"{outcome}" + (f" ({parts})." if parts else ".")
+    )
+
+
+def live_markers(comments, now, ttl=MARKER_TTL_SECONDS):
+    """Marker comments younger than ttl, oldest first.
+
+    A comment counts only while its body is still an in-progress marker; a
+    completion or stand-down record (the marker edited in place, or a later
+    record for the same run id) retires it.
+    """
+    retired, markers = set(), []
+    for c in comments:
+        m = MARKER_RE.search(c.get("body") or "")
+        if not m:
+            continue
+        kind, run_id = m.groups()
+        if kind == "marker":
+            markers.append((c, run_id))
+        else:
+            retired.add(run_id)
+    live = []
+    for c, run_id in markers:
+        if run_id in retired:
+            continue
+        if (now - parse_iso(c["created_at"])).total_seconds() < ttl:
+            live.append(c)
+    return sorted(live, key=lambda c: (c["created_at"], c["id"]))
+
+
+class GhCommentStore:
+    """Coordination comments on a GitHub issue, through `gh api`."""
+
+    def __init__(self, repo=COORD_REPO, issue=COORD_ISSUE):
+        self.path = f"repos/{repo}/issues/{issue}/comments"
+        self.repo = repo
+
+    def list_since(self, since):
+        out = run(
+            ["gh", "api", "--paginate", f"{self.path}?per_page=100&since={iso(since)}"],
+            timeout=120,
+        )
+        if out.returncode != 0:
+            raise SystemExit(f"coordination read failed rc={out.returncode}")
+        items = []
+        for page in parse_json_stream(out.stdout):
+            items.extend(page if isinstance(page, list) else [page])
+        return items
+
+    def post(self, body):
+        out = run(
+            ["gh", "api", "-X", "POST", self.path, "--input", "-"],
+            inp=json.dumps({"body": body}),
+            timeout=120,
+        )
+        if out.returncode != 0:
+            raise SystemExit(f"coordination marker post failed rc={out.returncode}")
+        return json.loads(out.stdout)
+
+    def edit(self, comment_id, body):
+        out = run(
+            [
+                "gh",
+                "api",
+                "-X",
+                "PATCH",
+                f"repos/{self.repo}/issues/comments/{comment_id}",
+                "--input",
+                "-",
+            ],
+            inp=json.dumps({"body": body}),
+            timeout=120,
+        )
+        return out.returncode == 0
+
+
+def acquire(store, run_id, seat, now=utcnow):
+    """Claim the pass. Returns (marker comment or None, reason)."""
+    window = datetime.timedelta(seconds=2 * MARKER_TTL_SECONDS)
+    t = now()
+    live = live_markers(store.list_since(t - window), t)
+    if live:
+        return None, f"marker comment {live[0]['id']} is fresh; standing down"
+    mine = store.post(marker_body(run_id, seat, t))
+    t = now()
+    live = live_markers(store.list_since(t - window), t)
+    if live and live[0]["id"] == mine["id"]:
+        return mine, "acquired"
+    winner = live[0]["id"] if live else "unknown"
+    store.edit(mine["id"], stood_down_body(run_id, seat, winner))
+    return None, f"marker comment {winner} won the overlap; standing down"
+
+
+def release(store, mine, run_id, seat, outcome, counts, now=utcnow):
+    return store.edit(mine["id"], done_body(run_id, seat, now(), outcome, counts))
+
+
+def reconcile(args):
+    """One compare (and, with --apply, copy) pass. Returns (rc, counts)."""
     bws = load_bws()
     op = load_op()
     print(
@@ -377,9 +534,16 @@ def main():
             print(f"  {label}: {n}")
 
     manual = r["copy_to_bws"] + r["prop_to_op"] + r["prop_to_bws"]
+    counts = {
+        "pairs": r["pairs"],
+        "identical": r["identical"],
+        "holds": len(r["holds"]),
+        "anchor-withheld": len(r["anchor_withheld"]),
+        "manual-required": len(manual),
+    }
     if not args.apply:
         print("dry-run: no writes performed")
-        return 0
+        return 0, counts
     landed, failures = apply_copies_to_op(bws, op, r["copy_to_op"], args.cap)
     for n in landed:
         print(f"  landed copy BWS->OP: {n}")
@@ -387,7 +551,55 @@ def main():
         print(f"  FAILED copy BWS->OP: {n} ({why})")
     for n in manual:
         print(f"  manual-required (value write would need argv): {n}")
-    return 1 if failures else 0
+    counts["landed"] = len(landed)
+    counts["failed"] = len(failures)
+    return (1 if failures else 0), counts
+
+
+def main(argv=None, store=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--apply", action="store_true", help="perform BWS->OP copies + metadata stamps"
+    )
+    ap.add_argument(
+        "--cap", type=int, default=90, help="max 1Password writes this pass"
+    )
+    ap.add_argument(
+        "--coord-issue",
+        type=int,
+        default=COORD_ISSUE,
+        help=f"{COORD_REPO} issue that carries the in-progress marker",
+    )
+    ap.add_argument(
+        "--seat", default=socket.gethostname(), help="seat name for the marker"
+    )
+    args = ap.parse_args(argv)
+
+    if not args.apply:
+        # A dry run writes nothing, so it needs no marker.
+        return reconcile(args)[0]
+
+    store = store or GhCommentStore(issue=args.coord_issue)
+    run_id = str(uuid.uuid4())
+    # Pass the clock explicitly: acquire/release default `now=utcnow` binds
+    # the original function object at def time, so a patched module-level
+    # utcnow (the coordination tests' fixed clock) would never reach the
+    # marker gate and every pass would see its own marker as stale.
+    mine, reason = acquire(store, run_id, args.seat, now=utcnow)
+    print(f"coordination: {reason}")
+    if mine is None:
+        return 0
+    rc, counts, outcome = 1, {}, "stopped before completing"
+    try:
+        rc, counts = reconcile(args)
+        outcome = "converged" if rc == 0 else "finished with failed copies"
+    finally:
+        if not release(store, mine, run_id, args.seat, outcome, counts, now=utcnow):
+            print(
+                "coordination: completion record edit failed; the marker "
+                f"expires after {MARKER_TTL_SECONDS // 60} min"
+            )
+    return rc
 
 
 if __name__ == "__main__":

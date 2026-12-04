@@ -653,6 +653,34 @@ historical ranges) is documented in `ACTIVITY_SOURCE_COVERAGE` in
 with rows retained in the hot list; upstream webhook deliveries the
 projector never received and pre-hot-list history remain unsupported.
 
+### Outcome quality links (#2072 requirement 6)
+
+`/api/outcomes.json` includes `qualityLinks` from the optional
+`PM_AGG_OUTCOME_QUALITY_LINKS_FILE` JSONL sidecar. The default is
+`outcome-quality-links.jsonl` in the aggregator state directory. Records
+are explicit evidence links; the aggregator does not infer that a PR caused
+a bug or was reverted from actors, branches, titles, or timestamps. Each
+line has exactly these fields:
+
+```json
+{ "id": "pr-41-reverted-by-52", "kind": "pr-reverted-by", "subjectRef": "developing-today/code#41", "relatedPullRequests": ["developing-today/code#52"], "evidenceUrl": "https://github.com/developing-today/code/pull/52" }
+```
+
+`pr-redone-by` has the same one-follow-up-PR shape. `issue-contributors`
+uses an issue as `subjectRef` and requires at least two distinct PR refs in
+`relatedPullRequests`. All refs use `owner/repo#number`; evidence URLs must
+point to GitHub issues, PRs, or their comments. Duplicate IDs, malformed
+rows, and unsupported links fail the outcomes endpoint visibly rather than
+silently dropping or inventing quality data. A missing sidecar means there
+are no curated links yet.
+
+Curate one record from a JSON file with
+`bun scripts/curate-outcome-quality-link.ts --record PATH`; this validates the
+schema and prints the record without writing. Add `--apply` to append it to the
+configured sidecar. The writer validates the existing file first, treats an
+identical ID/value as an idempotent retry, refuses an ID reused for different
+content, and reads the appended record back before reporting success.
+
 ### Store backend: Turso (#6815)
 
 Four stores that used to live only as laptop-local JSON under the
@@ -667,6 +695,21 @@ joined the same switch under #1744 (Move 1, step 2). The
 | Usage snapshots    | `snapshots/usage-YYYY-MM.jsonl` (`PM_AGG_SNAPSHOTS_DIR`) | `agg_usage_snapshots`                          |
 | AA last-good       | `aa-last-good.json` (collector)                          | `agg_store_documents` key `aa-last-good`       |
 | Dashboard comments | `comments.json` (`PM_AGG_COMMENTS_FILE`)                 | `shared_comments` (contract `20261122_0001`)   |
+
+Roadmap annotations remain on the file backend until a separate reader and
+writer cutover. To copy a stable `roadmap-annotations.json` snapshot into
+`agg_roadmap_annotations` and `agg_roadmap_annotation_aliases`, inspect it
+first with the default dry-run:
+
+```sh
+bun run scripts/backfill-roadmap-annotations-to-turso.ts --annotations PATH
+```
+
+Pause the aggregator before applying, then add `--apply` to that command. The
+importer retains the source file, refuses conflicting immutable IDs or aliases
+before any write, and checks both tables with a fresh readback. A partial
+transport failure is safe to retry. This does not change
+`PM_AGG_STORE_BACKEND` or cut over live reads or writes.
 
 Rules the implementation holds to:
 

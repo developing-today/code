@@ -74,6 +74,12 @@ pub struct WorldManifest {
     /// yet, so a declared table plans a reported-only step until that
     /// path lands.
     pub role_config: Option<RoleConfigSection>,
+    /// The app's declared purity level (#18744): the input classes a fresh
+    /// re-run needs and whether the app has outward effects. Metadata, not
+    /// live state: [`plan`] never applies it. Checked against the level
+    /// derived from the app's code with
+    /// [`crate::app_level::check_declared`].
+    pub level: Option<crate::app_level::DeclaredLevel>,
 }
 
 /// The declarative `[role_config]` table: versioned role definitions a
@@ -761,6 +767,22 @@ wasm_fuel = 5_000_000
             Some(BTreeMap::from([("round".to_owned(), 1_800_000_000_000)]))
         );
         assert_eq!(round_trip(&manifest).unwrap(), manifest);
+    }
+
+    #[test]
+    fn a_declared_level_parses_round_trips_and_plans_nothing() {
+        // #18744: `[level]` is metadata; it parses, survives a round trip,
+        // rejects unknown keys and never becomes an apply step.
+        let manifest = parse("[level]\nclasses = [\"journal\"]\noutward = true\n").unwrap();
+        let level = manifest.level.clone().unwrap();
+        assert_eq!(
+            level.classes,
+            std::collections::BTreeSet::from([crate::app_level::InputClass::Journal])
+        );
+        assert!(level.outward);
+        assert_eq!(round_trip(&manifest).unwrap(), manifest);
+        assert!(plan(&manifest, &WorldState::default()).is_empty());
+        assert!(parse("[level]\nrank = 2\n").is_err());
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub mod delete_policy;
 pub mod deletion;
 pub mod federated_delete;
 pub mod feed_cursor;
+pub mod link_display;
 pub mod navigation;
 pub mod navigation_wire;
 pub mod query;

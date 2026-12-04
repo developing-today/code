@@ -15,6 +15,8 @@ Run the done checks from the repo root:
     python3 -I apps/id-graph-poc/check_core_app.py
     python3 -I apps/id-graph-poc/check_terminal.py
     python3 -I apps/id-graph-poc/check_web_app.py   # needs node on PATH
+    python3 -I apps/id-graph-poc/check_organise_panel.py   # needs node on PATH
+    python3 -I apps/id-graph-poc/check_probe.py
 
 ## What it shows
 
@@ -92,18 +94,29 @@ renderer turns on is turned off by `teardown`, and the picture is freed.
 
     python3 -I apps/id-graph-poc/terminal.py --profile kitty
 
-The profile names are D5 slice 3's. The renderer does not run the terminal
-probes itself; a profile stands in for their answers, and a pipe always gets
-lines. Running the probes, live hover overlays and focus transitions are
-later slices.
+The profile names are D5 slice 3's. A profile stands in for the terminal's
+answers; without one, the renderer probes the terminal (slice 3d below), and a
+pipe always gets lines. Live hover overlays and focus transitions are later
+slices.
+
+With `--server` the terminal draws a real graph instead of the demo one: it
+asks a running id-web for `POST /api/d5/frame`, the same frame the
+`/apps/graph` page draws, and renders it on the same surfaces.
+
+    python3 -I apps/id-graph-poc/terminal.py --server http://127.0.0.1:3000 --focus note-1 --viewer ana
+
+Only http and https servers are asked, redirects are not followed, and a
+refusal is printed with the server's own code (for example
+`focus_unavailable`). Labels are sanitised again on this side.
 
 ## Slice 3c: the interactive web renderer
 
 `web_app.py out.html` writes one self-contained page. It walks the frames a
 viewer can reach from the focus (breadth first, at most 32), embeds them as
-JSON with `<`, `>` and `&` escaped, and inlines `web_renderer.js`.
+JSON with `<`, `>` and `&` escaped, and inlines `d5_graph_renderer.js`
+(kept in id-web, which serves the same renderer live at `/apps/graph`).
 
-`web_renderer.js` ports D5's `project`, `hit`, keyboard order and floor lines
+`d5_graph_renderer.js` ports D5's `project`, `hit`, keyboard order and floor lines
 from `web_reference.py` and `view_reference.py` and draws SVG with
 `textContent` only. Click opens a node or inspects a link, double click or
 `f` refocuses, arrow keys move through D5's keyboard order and announce in a
@@ -117,3 +130,43 @@ threshold), keyboard order and floor lines, on the demo thread and on D5's
 400-node synthetic graph. It also checks that hostile titles stay text, that
 the page carries nothing the viewer cannot read, the frame cap, and a gesture
 script. Live terminal probes and use from the ID apps surface remain.
+
+## The organising panel on the live page
+
+id-web's `/apps/graph` page now carries the Rummager half under the graph.
+`d5_graph_organise.js` follows the renderer's selection (falling back to the
+focus) and, as the page's viewer, shows what links to it
+(`/api/core-graph/backlinks`) and what changed (`/api/core-graph/changes`,
+paged from its cursor). Its controls add the selection to a collection,
+start a collection holding it, and hang a kept typed link off it. "Start
+collection" posts `create_only`, so it is refused with `id_taken` rather
+than replacing a collection or an object. A refusal is said in words and
+leaves the page as it was; a change redraws from a fresh frame and keeps
+the selection when the frame still holds it.
+
+`check_organise_panel.py` mounts the renderer and the panel under Node on a
+fake DOM over a scripted API, and checks what each control posts, the
+refusals, the redraw and that API text reaches the page only as text.
+
+## Slice 3d: probing the live terminal
+
+`probe.py` asks the terminal for D5 slice 3's facts in one write with one
+250 ms deadline: the Kitty graphics query (id 31), the PNG query (id 41),
+DECRQM for synchronized output and the three mouse modes, and the cell size
+(`CSI 16 t`). Primary device attributes go last, so their reply ends the probe
+early. The grammar follows the shared #786 detector in
+`pkgs/id/crates/id-worlds/src/world_terminal.rs`: only complete matching
+replies count, two different answers to one query void every claim, and every
+other byte goes back as typed input, in order. Nothing is written to a pipe.
+
+`terminal.py` with no `--profile` now probes and draws on the surface the
+answers allow. `check_probe.py` checks every D5 slice 3 profile against a
+scripted terminal, interleaved keys, byte-at-a-time arrival, malformed,
+partial, late and conflicting replies, and runs `terminal.py` on a real
+pseudo-terminal that answers like Kitty, answers nothing, or has Enter typed
+during the probe.
+
+The shared Rust detector now asks the same cell size and three mouse modes
+in its one burst, so `TerminalProfile` carries `mouse_sgr`,
+`mouse_any_event`, `mouse_pixels` and `cell_pixels` too. They do not change
+the presentation tier.

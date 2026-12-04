@@ -5,11 +5,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{PoisonError, RwLock};
 
-use axum::{Json, Router};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
+use axum::{Json, Router};
 use id_caps::cap_class::{CLASS_UNKNOWN, resolve_cap_class};
 use id_caps::cap_diff::{self, compare};
 use id_caps::cap_notice::{honesty_line_for_policy, notice_for_diff};
@@ -24,8 +24,8 @@ use id_caps::library_resolution::{
     CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord,
 };
 use id_caps::world_caps::{
-    CLIENT_CATALOG_ENTRIES, ImpurityKind, PROVIDER_REGISTRY, ProviderSide, PurityClass,
-    is_sensor_cap,
+    CLIENT_CATALOG_ENTRIES, HttpFetchSource, ImpurityKind, PROVIDER_REGISTRY, ProviderSide,
+    PurityClass, is_sensor_cap,
 };
 use id_core::layout::{
     self, CAP_LAYOUT_SELF, IntrospectionTier, LayoutNode, Rect, ResolvedSlot, tier_allowed,
@@ -297,8 +297,8 @@ pub(crate) fn resolve_layout_node(
 ) -> Result<(LayoutNode, String), String> {
     if let Some(raw) = raw_tree {
         let normalized = normalize_layout_tree(raw, 0).map_err(str::to_owned)?;
-        let encoded = serde_json::to_string(&normalized)
-            .map_err(|_err| "invalid_layout_json".to_owned())?;
+        let encoded =
+            serde_json::to_string(&normalized).map_err(|_err| "invalid_layout_json".to_owned())?;
         let node = layout::decode(&encoded).map_err(|err| err.to_string())?;
         Ok((node, "custom".to_owned()))
     } else {
@@ -783,6 +783,10 @@ struct CapsNoticeReq {
     requested: Vec<String>,
     #[serde(default)]
     optional: Vec<String>,
+    /// The manifest's declared `http.fetch` sources (#18746),
+    /// disclosed on the notice before any grant.
+    #[serde(default)]
+    fetch_sources: Vec<HttpFetchSource>,
     policy: Option<String>,
     world_name: Option<String>,
 }
@@ -808,6 +812,7 @@ async fn api_caps_notice(Json(req): Json<CapsNoticeReq>) -> Response {
         &optional_names,
         &empty_lb,
         &diff,
+        &req.fetch_sources,
         policy,
     );
     let honesty_line = honesty_line_for_policy(policy);
@@ -844,6 +849,7 @@ async fn api_caps_notice(Json(req): Json<CapsNoticeReq>) -> Response {
             "delta_count": diff.new_classes.len(),
             "client_side": client_side,
             "server_side": server_side,
+            "fetch_sources": notice.fetch_source_lines(),
             "default_choice": Value::Null,
             "choices": ["ConnectOnce", "ConnectAndRemember", "DontConnect"],
             "honesty_line": honesty_line,

@@ -236,6 +236,8 @@ pub use id_directory::directory_mail;
 pub use id_directory::directory_view;
 pub use id_directory::keyset;
 pub use id_sync::dht;
+#[cfg(feature = "dht")]
+pub use id_sync::world_dht;
 pub mod didit;
 pub use id_store::documents;
 pub use id_store::media;
@@ -274,8 +276,8 @@ pub mod serve_proxy;
 pub mod serve_proxy_keepalive;
 pub mod serve_proxy_leg;
 pub mod serve_proxy_mux;
-pub mod serve_proxy_route;
 pub mod serve_proxy_resume;
+pub mod serve_proxy_route;
 pub mod serve_proxy_scheduler;
 pub mod serve_proxy_session;
 pub use id_core::membership;

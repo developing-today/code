@@ -50,7 +50,7 @@ idroot="$root/pkgs/id"
 # here when its package and its gate exist; anything else is refused.
 #
 # Two kinds of pair:
-#   nix: a flake package, gated by its flake check, shipped as a closure;
+#   nix: a flake package, gated by its flake checks, shipped as a closure;
 #   apk: the Android app in pkgs/id/android, gated by its structure check
 #        and its Rust bridge's tests, built with Gradle and shipped as a
 #        debug-signed APK (the release key is not in CI).
@@ -58,8 +58,22 @@ case "$app/$platform" in
 id-native-shell/linux-x86_64)
   kind=nix
   system=x86_64-linux
-  gate_check=test-native-shell
+  package=$app
+  gate_checks=(test-native-shell)
   manifest="$idroot/crates/$app/Cargo.toml"
+  run_hint="$app --help"
+  ;;
+id-web-shell/web)
+  # The browser shell ships inside the `id` binary: the id-web package
+  # embeds the built web UI and `id serve --web` serves it, so the
+  # artifact is that package's closure for the Linux host that serves
+  # it. Its own checks are the web unit tests and the web typecheck.
+  kind=nix
+  system=x86_64-linux
+  package=id-web
+  gate_checks=(test-web-unit test-web-typecheck)
+  manifest="$idroot/Cargo.toml"
+  run_hint="id serve --web   (then open http://localhost:3000 in a browser)"
   ;;
 id-android-shell/android)
   # One APK carries both ABIs the Gradle build cross-compiles for
@@ -155,16 +169,18 @@ NOTE
   exit 0
 fi
 
-echo "--- gate: $gate_check"
-nix build -L --no-link "$idroot#checks.$system.$gate_check"
+for gate_check in "${gate_checks[@]}"; do
+  echo "--- gate: $gate_check"
+  nix build -L --no-link "$idroot#checks.$system.$gate_check"
+done
 
 echo "--- gate: shell conformance suite"
 nix develop "$idroot" --command bash -c \
   'cd "$1" && cargo run --locked -q -p id --no-default-features --features world -- world contract --check-suite contract/shell-suite.v1.json' \
   _ "$idroot"
 
-echo "--- build: $app for $system"
-out=$(nix build -L --no-link --print-out-paths "$idroot#packages.$system.$app")
+echo "--- build: $app ($package) for $system"
+out=$(nix build -L --no-link --print-out-paths "$idroot#packages.$system.$package")
 echo "store path: $out"
 
 mkdir -p "$outdir"
@@ -185,7 +201,7 @@ Install on a Linux machine with Nix:
   zstd -dc $base.closure.zst | nix-store --import
   nix profile install $out
 
-Then run: $app --help
+Then run: $run_hint
 NOTE
 (cd "$outdir" && sha256sum "$base".* >"$base.sha256.tmp" && mv "$base.sha256.tmp" "$base.sha256")
 echo "--- packaged"

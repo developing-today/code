@@ -1,7 +1,10 @@
 # Roc tic-tac-toe world
 
 A two-player tic-tac-toe world program for `id`, sharing the platform in
-`../../examples/roc-world`. Players send a cell digit (`0`-`8`); the ply parity decides
+`../../examples/roc-world`. Players send a cell digit (`0`-`8`) or click a cell:
+a click-classified primary pointer `release` on column `x` of the board's row
+(row 0 of the view) plays cell `x`, so an Android tap on the board is a move
+(#18751). The ply parity decides
 whether the move is X or O, so `update` is a pure function of the event and
 the journal replays it exactly. Occupied cells, off-board cells, non-digits,
 and moves after a win are ignored.
@@ -37,4 +40,3 @@ ROC=/path/to/roc ZIG=zig ./build.sh
 # Or build and stage all four browser games together:
 bash ../../examples/roc-web-wasm/build-apps.sh
 ```
-

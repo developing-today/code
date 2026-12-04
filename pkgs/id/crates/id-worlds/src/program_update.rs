@@ -25,13 +25,15 @@
 //! verified manifest, so a candidate fetched from a registry and the same
 //! bundle read from a local file get the same answer.
 //!
-//! What this slice leaves to the apply act (later slices of #8546): running
-//! the migration probe ([`crate::world::upgrade_program`] on a
-//! copy of the running program), the apply-time quota re-check, writing the
-//! new install event, and the per-install update history. Bundles carry no
-//! signed changelog yet, so every summary shows that none was provided, and
-//! they state no required capabilities, so the host supplies both sides of
-//! the capability comparison.
+//! The apply act is `WorldService::update_bundle`: it decides on the
+//! verified candidate, then installs it carrying the running program's
+//! state, which is where the migration probe runs (the world refuses the
+//! act, and keeps the running program, when the state does not carry).
+//! The per-install update history is read from the journal
+//! ([`crate::world_store::bundle_install_history`]). Still open: the
+//! apply-time quota re-check. Bundles carry no signed changelog yet, so
+//! every summary shows that none was provided. The capabilities compared are the declared
+//! `http.fetch` sources ([`http_fetch_capabilities`]).
 
 use std::collections::BTreeSet;
 
@@ -284,6 +286,63 @@ pub fn discover<'a>(
     discovery
 }
 
+/// What an update act did with a verified candidate (#8546).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BundleUpdate {
+    /// The update applied: the candidate runs with the running program's
+    /// state carried into it, and the install record names the candidate
+    /// with the owner's policy kept.
+    Applied {
+        /// The candidate payload's module hash, now active.
+        module_hash: String,
+        /// The journal sequence of the update's install event.
+        sequence: u64,
+        /// The summary the update applied on.
+        summary: UpdateSummary,
+    },
+    /// `update_approval_required`: nothing changed. The update applies only
+    /// when the owner approves this summary.
+    ApprovalRequired(UpdateSummary),
+}
+
+/// Why an update act changed nothing (#8546). Every refusal leaves the
+/// running program, its state and its install record as they were.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum BundleUpdateError {
+    /// The candidate bundle failed verification; the error names the check.
+    #[error(transparent)]
+    Bundle(BundleError),
+    /// The active program did not come from a program bundle, so it has no
+    /// version line to update.
+    #[error("the active program is not a bundle install, so it has no update line")]
+    NotABundleInstall,
+    /// The candidate is not an update to the active install.
+    #[error(transparent)]
+    Refused(UpdateRefusal),
+    /// `update_rolled_back`: the running state did not carry into the
+    /// candidate. The summary names the `migration_failure` breach.
+    #[error("update_rolled_back: the running state did not carry into the update")]
+    RolledBack(UpdateSummary),
+    /// The world refused the verified candidate exactly as it would refuse
+    /// the same signed install.
+    #[error("the verified update was not installed: {0:?}")]
+    Install(crate::world_session::InstallError),
+}
+
+/// The capabilities a declared `http.fetch` source set requires, one name
+/// per source (`http.fetch:<entry>`), for the envelope's capability
+/// comparison. No declaration requires none.
+#[must_use]
+pub fn http_fetch_capabilities(
+    sources: Option<&[crate::world_caps::HttpFetchSource]>,
+) -> BTreeSet<String> {
+    sources
+        .unwrap_or_default()
+        .iter()
+        .map(|source| format!("http.fetch:{}", source.entry))
+        .collect()
+}
+
 /// The install record after `candidate` is applied over `installed`: the
 /// candidate's identity, ABI, lineage, licence and signature, with the
 /// owner's policy kept (v2 §5 step 4).
@@ -326,6 +385,8 @@ mod tests {
                 licence: Some("MIT"),
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
+                level: None,
             },
             author,
         )
@@ -470,6 +531,8 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
+                level: None,
             },
             &bob(),
         )

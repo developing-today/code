@@ -35,9 +35,11 @@
 //!   gallery      Administer a program gallery directory (removals, appeals, review)
 //!   registry     Browse, search and show worlds in registry lists
 //!   petname      List the petnames one owner gave, read-only, from a petnames journal
+//!   login        Login bindings, challenge proofs and key unlock
 //!   match-audit Export and verify signed match-audit v0 logs
 //!   walk       The #9106 walking skeleton, driven by hand (stored nodes, sync, reports)
 //!   host       Host mode: run a data root of world directories and operate it
+//!   mcp        Serve ID's general MCP gateway over stdio
 //!   group        Groups: create, policy, add, remove, set roles, list, join
 //!   delegate     Grant a delegate a scope in a group
 //!   revoke       Revoke a delegation by its grant's event ID
@@ -118,7 +120,9 @@ pub mod gallery;
 pub mod groups;
 pub mod host;
 pub mod hosted;
+pub mod login;
 pub mod match_audit;
+pub mod mcp;
 pub mod nav;
 pub mod petname;
 pub mod registry;
@@ -134,7 +138,9 @@ pub use gallery::{GalleryArgs, GalleryCommand};
 pub use groups::{DelegateArgs, GroupCommand, GroupRemoveMode, GroupTemplate, RevokeArgs};
 pub use host::HostCommand;
 pub use hosted::{HostedCommand, HostedTarget};
+pub use login::{LoginBindingArgs, LoginCommand};
 pub use match_audit::MatchAuditCommand;
+pub use mcp::McpCommand;
 pub use nav::{NavArgs, NavOp};
 pub use petname::PetnameCommand;
 pub use registry::{RegistryArgs, RegistryCommand};
@@ -142,13 +148,14 @@ pub use tag::TagCommand;
 pub use talk::TalkCommand;
 pub use walk::WalkCommand;
 pub use world::{
-    JournalCommand, WorldAnnounceArgs, WorldApplyArgs, WorldCapsArgs, WorldCommand,
-    WorldCompileArgs, WorldCrossWorldWriteArgs, WorldDevArgs, WorldDiffArgs, WorldDoctorArgs,
-    WorldDownloadArgs, WorldFileScopeArgs, WorldForceCrossWorldWriteArgs, WorldInstallArgs,
-    WorldInviteArgs, WorldIsolationArgs, WorldJoinArgs, WorldJournalArgs, WorldListArgs,
-    WorldLogsArgs, WorldLookupArgs, WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs,
-    WorldProfileArgs, WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs, WorldReplicaArgs,
-    WorldRuntimeArgs, WorldSshTunnelArgs, WorldStatsArgs, WorldVerifyArgs, WorldVia,
+    JournalCommand, ProgramCommand, ProgramPolicyArg, WorldAnnounceArgs, WorldApplyArgs,
+    WorldCapsArgs, WorldCommand, WorldCompileArgs, WorldCrossWorldWriteArgs, WorldDevArgs,
+    WorldDiffArgs, WorldDoctorArgs, WorldDownloadArgs, WorldFileScopeArgs,
+    WorldForceCrossWorldWriteArgs, WorldInstallArgs, WorldInviteArgs, WorldIsolationArgs,
+    WorldJoinArgs, WorldJournalArgs, WorldListArgs, WorldLogsArgs, WorldLookupArgs,
+    WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs, WorldProfileArgs, WorldProgramArgs,
+    WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs, WorldReplicaArgs, WorldRuntimeArgs,
+    WorldSshTunnelArgs, WorldStatsArgs, WorldVerifyArgs, WorldVia,
 };
 pub use writer_sets::WriterSetCommand;
 
@@ -1516,6 +1523,16 @@ pub enum Command {
     /// Browse, search and show one world over local copies of registry
     /// lists, with every list's standing on every row.
     Registry(RegistryArgs),
+    /// Talk to an authorizer's login routes over HTTP: read the ID key
+    /// bound to a login account.
+    Login {
+        /// Print JSON instead of lines.
+        #[arg(long, global = true)]
+        json: bool,
+        /// The login action to run.
+        #[command(subcommand)]
+        command: LoginCommand,
+    },
     /// List the petnames one owner gave, read-only, from a petnames journal.
     Petname {
         /// Print JSON instead of lines.
@@ -1538,6 +1555,9 @@ pub enum Command {
     /// lifecycle state and storage without opening any world.
     #[command(subcommand)]
     Host(HostCommand),
+    /// Serve ID's general MCP gateway over newline-delimited stdio.
+    #[command(subcommand)]
+    Mcp(McpCommand),
     /// Groups: create, show the policy, add, remove, set roles, and list (P6.7a).
     ///
     /// Each action records one event in the group log and prints one line, or one JSON object with
@@ -1940,6 +1960,21 @@ pub enum KeysetCommand {
     /// Print the identity ID, admin keys and device keys.
     Show {
         /// Show the client identity's keyset instead of the server's.
+        #[arg(long)]
+        client: bool,
+    },
+    /// Explain the keyset in plain terms (#18852): who can act for
+    /// this identity, how that changed over time, and — with
+    /// `--key` — what one key may do. Read-only: every answer is
+    /// derived from the folded chain and cites the record it comes
+    /// from. Permissions are answered at role level only; the
+    /// fine-grained scopes live in other crates and are not keyed
+    /// back to keyset keys.
+    Explain {
+        /// Also answer what this key (hex public key) may do.
+        #[arg(long)]
+        key: Option<String>,
+        /// Explain the client identity's keyset instead of the server's.
         #[arg(long)]
         client: bool,
     },

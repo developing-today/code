@@ -11,6 +11,7 @@ use crate::world_caps::{CapsReport, Decision, Subscription};
 
 mod command;
 mod execution;
+mod lease;
 
 pub(crate) use command::WorldCommand;
 
@@ -306,6 +307,163 @@ impl WorldActor {
         );
     }
 
+    /// Replace the running program with `replacement`, which starts from
+    /// the running program's state instead of `init(seed)` (#8546).
+    ///
+    /// Every fallible step runs before anything is journaled or swapped:
+    /// the running program's verified snapshot, the carry through
+    /// [`upgrade_program`] (its size bound and exact round trip), the
+    /// replacement's start from that state, and a re-snapshot proving the
+    /// replacement holds exactly the carried state. Any refusal leaves the
+    /// old program running and the journal untouched. On success the
+    /// ordinary `ProgramInstalled` event is journaled in one transaction
+    /// with the carried state, so a restart restores the same program in
+    /// the same state.
+    fn upgrade_program_carrying_state(
+        &mut self,
+        module_hash: String,
+        seed: u64,
+        provenance: Option<ModuleProvenance>,
+        upgraded_by: Option<u64>,
+        trust: Option<TrustDecision>,
+        mut replacement: Box<dyn WorldProgram>,
+    ) -> Result<WorldEvent> {
+        self.check_writable()?;
+        ensure!(
+            self.program_healthy && self.pending_transfer_replays.is_empty(),
+            "world program is not healthy; its state cannot be carried into an upgrade"
+        );
+        let Some(from_module_hash) = self.core.active_module_hash.clone() else {
+            anyhow::bail!("world has no installed program to upgrade");
+        };
+        let sequence = self
+            .core
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("world sequence exhausted"))?;
+        let current = self
+            .program
+            .snapshot()
+            .context("running program failed to snapshot its state")?
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "running program cannot snapshot its state, so it cannot be upgraded"
+                )
+            })?;
+        let mut running = RunningProgram {
+            version: 0,
+            snapshot: ProgramSnapshot::new(current.clone().into_bytes())
+                .encode()
+                .context("running program state does not fit a program snapshot")?,
+        };
+        upgrade_program(&mut running, 0, None)?;
+        let carried = String::from_utf8(ProgramSnapshot::decode(&running.snapshot)?.state)
+            .context("carried program state is not text")?;
+        ensure!(
+            carried == current,
+            "program state did not carry across exactly"
+        );
+        replacement
+            .restore_state(&carried)
+            .context("replacement program cannot start from the carried state")?;
+        let started = replacement
+            .snapshot()
+            .context("replacement program failed to snapshot the carried state")?
+            .ok_or_else(|| anyhow::anyhow!("replacement program cannot snapshot its state"))?;
+        ensure!(
+            started == carried,
+            "replacement program does not hold the carried state exactly"
+        );
+        let records = program_records(replacement.as_mut())
+            .context("upgraded world program records failed")?
+            .unwrap_or_default();
+        let candidate = WorldEvent {
+            sequence,
+            participant_id: 0,
+            kind: WorldEventKind::ProgramInstalled {
+                module_hash: module_hash.clone(),
+                seed,
+                provenance: provenance.clone(),
+                trust,
+            },
+        };
+        let mut entries = vec![JournalEntry::Committed {
+            event: candidate.clone(),
+        }];
+        if let Some(by) = upgraded_by {
+            entries.push(JournalEntry::BuilderInstalled {
+                by,
+                module_hash: module_hash.clone(),
+                seed,
+            });
+        }
+        let carried_entry = JournalEntry::ProgramStateCarried {
+            sequence,
+            from_module_hash,
+            snapshot: carried,
+        };
+        let carried_line = serde_json::to_vec(&carried_entry)
+            .context("encode the carried program state")?
+            .len()
+            + 1;
+        entries.push(carried_entry);
+        self.persist_transaction(&entries)?;
+        let event = self.core.commit_prepared(candidate)?;
+        self.core.active_module_hash = Some(module_hash);
+        self.core.active_module_provenance = provenance;
+        self.core.active_seed = seed;
+        // The carried state already reflects every handoff transfer the
+        // old program applied, so none is replayed into the replacement;
+        // and because the program's state continues, so do the requests,
+        // forms, subscriptions and ticks it was tracking.
+        self.program = replacement;
+        self.compaction_off = false;
+        self.republished(records, event.sequence);
+        let _ = self.event_sender.send(event.clone());
+        if carried_line > super::replication::MAX_REPLICATION_PAYLOAD_BYTES {
+            self.fold_oversized_carried_state(carried_line);
+        }
+        Ok(event)
+    }
+
+    /// Fold a carried state too large for one replication payload into a
+    /// checkpoint straight away (#8546). A checkpoint's parts are bounded
+    /// below the payload limit, so a replica never meets the oversized
+    /// entry. The upgrade itself already committed: a checkpoint that
+    /// cannot be taken leaves the complete journal in place, and the feed's
+    /// own compaction-on-demand still applies.
+    fn fold_oversized_carried_state(&mut self, encoded_size: usize) {
+        if self.read_only || self.storage_failed {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let Some(journal) = self.journal.as_mut() else {
+            return;
+        };
+        match compact_journal(&mut self.core, self.program.as_mut(), journal.as_mut()) {
+            Ok(true) => {
+                self.metrics.record_checkpoint(started.elapsed());
+                self.publish_replication_reset();
+            }
+            Ok(false) => {
+                tracing::warn!(
+                    "world {}: carried program state of {encoded_size} encoded bytes was not \
+                     checkpointed: the program cannot snapshot",
+                    self.core.world_id
+                );
+                self.compaction_off = true;
+            }
+            Err(error) => {
+                tracing::warn!(
+                    "world {}: carried program state of {encoded_size} encoded bytes was not \
+                     checkpointed: {error:#}",
+                    self.core.world_id
+                );
+                self.compaction_off = true;
+            }
+        }
+    }
+
     fn audit_provider_decision(&self, capability: &str, decision: &Decision, actor: String) {
         let outcome = match decision {
             Decision::Allow => "allowed",
@@ -487,274 +645,6 @@ impl WorldActor {
             // with a result still waiting (#1067).
             .chain(fuel_backoff.filter(|_| !self.pending_results.is_empty()))
             .min()
-    }
-
-    fn check_storage(&self) -> Result<()> {
-        ensure!(
-            !self.storage_failed,
-            "world storage failed; the world is read-only"
-        );
-        Ok(())
-    }
-
-    /// Refuse a local mutation on a read-only replica (F12.13), or when
-    /// storage failed on a writer. Replicas carry no journal to append to
-    /// and must never originate authoritative events.
-    fn check_not_replica(&self) -> Result<()> {
-        ensure!(
-            !self.read_only,
-            "world is read-only (replica); local mutations are refused"
-        );
-        Ok(())
-    }
-
-    fn check_writable(&self) -> Result<()> {
-        self.check_not_replica()?;
-        self.check_storage()?;
-        self.check_do_lease()
-    }
-
-    fn check_do_lease(&self) -> Result<()> {
-        let lease = self.core.write_lease();
-        lease
-            .check_writer(
-                DO_WRITE_LEASE_HOLDER,
-                lease.epoch,
-                self.core.clock().now_ms(),
-            )
-            .map_err(anyhow::Error::new)
-    }
-
-    fn holds_live_do_lease(&self) -> bool {
-        self.check_do_lease().is_ok()
-    }
-
-    /// Persist a DO-mediated ownership boundary before changing the live
-    /// lease. The host adapter is responsible for authenticating this control
-    /// request and meeting the drain/replay barrier before invoking it.
-    fn handoff_write_lease(
-        &mut self,
-        to: String,
-        epoch: u64,
-        expires_at_ms: Option<u64>,
-    ) -> Result<u64> {
-        self.check_not_replica()?;
-        self.check_storage()?;
-        ensure!(
-            self.journal.is_some(),
-            "write lease handoff requires a durable journal"
-        );
-        let from = self
-            .core
-            .write_lease()
-            .holder
-            .clone()
-            .context("write lease has no current holder")?;
-        ensure!(from != to, "write lease handoff must change holders");
-        ensure!(
-            from == DO_WRITE_LEASE_HOLDER || to == DO_WRITE_LEASE_HOLDER,
-            "write lease handoff must include the DO authority"
-        );
-        // Expiry already fenced a native holder at the append gate, but
-        // recovery must use revoke/grant, not handoff. Refuse here so an
-        // expired term cannot be renewed by changing the holder.
-        let now_ms = self.core.clock().now_ms();
-        self.core
-            .write_lease()
-            .check_writer(&from, self.core.write_lease().epoch, now_ms)
-            .map_err(anyhow::Error::new)?;
-        if to == DO_WRITE_LEASE_HOLDER {
-            ensure!(
-                expires_at_ms.is_none(),
-                "the DO write lease must not have a term expiry"
-            );
-        } else {
-            ensure!(
-                expires_at_ms.is_some_and(|expiry| expiry > now_ms),
-                "a native write lease requires a future expiry"
-            );
-        }
-
-        let outgoing_epoch = self.core.write_lease().epoch;
-        // The handoff's journal position is the ownership boundary
-        // (#13711): stamp the next position on the entry and on the
-        // lease history in the same step, before the durable append.
-        // If the append fails, `next_lease` is dropped and the
-        // counter — derived from the history — never advanced, so
-        // the retry reuses the same position.
-        let position = self.core.next_lease_position();
-        let mut next_lease = self.core.write_lease().clone();
-        next_lease.apply_handoff(&from, &to, epoch, expires_at_ms, position)?;
-        self.persist(JournalEntry::LeaseHandedOff {
-            from,
-            to,
-            epoch,
-            expires_at_ms,
-            position,
-        })?;
-        self.core.write_lease = next_lease;
-        // The incoming writer appends only past the replay barrier
-        // (#13938 item 2): arm it at the mirror-confirmed position
-        // for the outgoing epoch.
-        self.core.arm_replay_barrier(outgoing_epoch);
-        self.core.since_checkpoint = self.core.since_checkpoint.saturating_add(1);
-        Ok(epoch)
-    }
-
-    /// Recover an expired native lease back to the DO (#13938 slice 1):
-    /// journal `LeaseRevoked` for the expired holder, then journal
-    /// `LeaseGranted` for the DO. The live lease advances to match the
-    /// journaled prefix after each entry, so a crash — or a failed
-    /// grant append — between the revoke and the grant leaves the
-    /// world holder-less (writers refused `holder-lost`), never with
-    /// two holders. Only an expired native holder may recover this
-    /// way; a live term still needs a handoff. The host adapter
-    /// authenticates this control request before invoking it.
-    fn recover_expired_lease(&mut self) -> Result<u64> {
-        self.check_not_replica()?;
-        self.check_storage()?;
-        ensure!(
-            self.journal.is_some(),
-            "expired lease recovery requires a durable journal"
-        );
-        let now_ms = self.core.clock().now_ms();
-        let lease = self.core.write_lease().clone();
-        let former_holder = lease
-            .holder
-            .clone()
-            .context("expired lease recovery has no current holder")?;
-        ensure!(
-            former_holder != DO_WRITE_LEASE_HOLDER,
-            "expired lease recovery applies only to a native holder"
-        );
-        ensure!(
-            lease.is_expired(now_ms),
-            "expired lease recovery requires an expired term"
-        );
-        let revoke_epoch = lease
-            .epoch
-            .checked_add(1)
-            .context("expired lease recovery epoch overflow")?;
-        let grant_epoch = revoke_epoch
-            .checked_add(1)
-            .context("expired lease recovery epoch overflow")?;
-
-        // Revoke the expired holder first. The position is stamped from
-        // the lease history in the same serialized operation as the
-        // append; if the append fails the history never advances, so a
-        // retry reuses the same position and epoch.
-        let revoke_position = self.core.next_lease_position();
-        let mut revoked = lease.clone();
-        revoked.apply_revoke(
-            &former_holder,
-            revoke_epoch,
-            "term expired",
-            revoke_position,
-        )?;
-        self.persist(JournalEntry::LeaseRevoked {
-            former_holder: former_holder.clone(),
-            epoch: revoke_epoch,
-            reason: "term expired".to_owned(),
-            position: revoke_position,
-        })?;
-        self.core.write_lease = revoked;
-        self.core.since_checkpoint = self.core.since_checkpoint.saturating_add(1);
-
-        // Grant the DO only after the revoke is durable. A failed
-        // grant append leaves the live state holder-less with storage
-        // failed latched: DO writes stay refused until the operator
-        // repairs the journal, never resumed on an undurable grant.
-        let grant_position = self.core.next_lease_position();
-        let mut granted = self.core.write_lease().clone();
-        granted.apply_grant(DO_WRITE_LEASE_HOLDER, grant_epoch, None, grant_position)?;
-        self.persist(JournalEntry::LeaseGranted {
-            holder: DO_WRITE_LEASE_HOLDER.to_owned(),
-            epoch: grant_epoch,
-            expires_at_ms: None,
-            position: grant_position,
-        })?;
-        self.core.write_lease = granted;
-        // Recovery is a writer takeover (#13938 item 2): the DO
-        // appends only past the replay barrier for the expired
-        // holder's epoch.
-        self.core.arm_replay_barrier(lease.epoch);
-        self.core.since_checkpoint = self.core.since_checkpoint.saturating_add(1);
-        Ok(grant_epoch)
-    }
-
-    /// Execute a spill v2 automatic failover (design #5787 §1, #7572):
-    /// plan from the journaled lease and the grantor-side pool, then
-    /// journal the plan's entries in order. The live lease advances to
-    /// match the journaled prefix after each entry, so a crash — or a
-    /// failed grant append — between the revoke and the grant leaves
-    /// the world holder-less (writers refused `holder-lost`), never
-    /// with two holders. The host adapter authenticates this control
-    /// request and supplies the pool observations and the journal tip;
-    /// the returned execution names the grant position the successor
-    /// must replay through before it may write.
-    fn failover_write_lease(
-        &mut self,
-        pool: &spill_pool::SpillPool,
-        journal_tip: u64,
-        max_catch_up_lag: u64,
-        term_ms: u64,
-    ) -> Result<spill_pool::FailoverExecution> {
-        self.check_not_replica()?;
-        self.check_storage()?;
-        ensure!(
-            self.journal.is_some(),
-            "write lease failover requires a durable journal"
-        );
-        let now_ms = self.core.clock().now_ms();
-        let plan = pool
-            .plan_failover(
-                self.core.write_lease(),
-                now_ms,
-                journal_tip,
-                max_catch_up_lag,
-            )
-            .map_err(anyhow::Error::new)?;
-        let execution = plan.execute(self.core.write_lease(), now_ms, term_ms)?;
-        let entries = execution.entries().to_vec();
-        let last = entries.len() - 1;
-        for (index, entry) in entries.into_iter().enumerate() {
-            self.persist(entry)?;
-            self.core.write_lease = if index == last {
-                execution.resulting_lease().clone()
-            } else {
-                execution.intermediate_lease().clone()
-            };
-            self.core.since_checkpoint = self.core.since_checkpoint.saturating_add(1);
-        }
-        Ok(execution)
-    }
-
-    /// Policy-B admission, checked at every token-admission entry
-    /// point (participant lookup, scope authorization, snapshot): a
-    /// participant present at the verified cursor is an existing
-    /// session and is never gated; anyone else is a NEW spectator and
-    /// the installed gate must admit them at the current time. No gate
-    /// installed is no check.
-    fn check_admission(&self, participant_id: u64) -> Result<()> {
-        let Some(gate) = &self.admission_gate else {
-            return Ok(());
-        };
-        gate.admit(participant_id, self.core.clock().now_ms())
-            .map_err(|error| {
-                anyhow::anyhow!("replica admission refused for new spectator: {error}")
-            })
-    }
-
-    fn record_issued(
-        &mut self,
-        issued: (Participant, JoinCapability),
-    ) -> Result<(Participant, JoinCapability)> {
-        let entry = self
-            .core
-            .issued_entry(issued.0.id)
-            .context("issued capability vanished")?;
-        self.persist(entry)?;
-        Ok(issued)
     }
 
     pub(crate) async fn handle(&mut self, command: WorldCommand) {
@@ -988,13 +878,25 @@ impl WorldActor {
                 };
                 let _ = reply.send(result);
             }
-            WorldCommand::ParticipantId { token, reply } => {
-                let result =
-                    self.core
-                        .authorize(&token, WorldScopes::JOIN)
-                        .and_then(|participant| {
-                            self.check_admission(participant).map(|()| participant)
-                        });
+            WorldCommand::ParticipantId {
+                token,
+                expected_module_hash,
+                expected_release_identity,
+                require_expected_module,
+                reply,
+            } => {
+                let result = if require_expected_module {
+                    self.check_expected_module_hash(expected_module_hash.as_deref())
+                        .and_then(|()| {
+                            self.check_expected_release_identity(
+                                expected_release_identity.as_deref(),
+                            )
+                        })
+                } else {
+                    Ok(())
+                }
+                .and_then(|()| self.core.authorize(&token, WorldScopes::JOIN))
+                .and_then(|participant| self.check_admission(participant).map(|()| participant));
                 let _ = reply.send(result);
             }
             WorldCommand::AuthorizeScope {
@@ -1062,6 +964,18 @@ impl WorldActor {
                         })
                     })
                 };
+                // A refused chat leaves a journaled audit record
+                // (#18853): persist the coalesced refusal entry the
+                // core stashed, if any. A persist failure here does
+                // not change the reply — the refusal stands either
+                // way, and the world has already turned read-only
+                // inside `persist` if the journal is broken.
+                if result.is_err()
+                    && let Some(entry) = self.core.take_chat_refusal_entry()
+                    && let Err(error) = self.persist(entry)
+                {
+                    tracing::warn!("world chat refusal was not journaled: {error:#}");
+                }
                 if let Ok(event) = &result {
                     let _ = self.event_sender.send(event.clone());
                 }
@@ -1305,15 +1219,29 @@ impl WorldActor {
                 );
                 let _ = reply.send(result);
             }
-            WorldCommand::Snapshot { token, reply } => {
+            WorldCommand::Snapshot {
+                token,
+                expected_module_hash,
+                expected_release_identity,
+                require_expected_module,
+                reply,
+            } => {
                 // Admission resolves the same JOIN authorization the
                 // snapshot itself performs, so the gate sees exactly
                 // the participant the snapshot would serve.
-                let result = self
-                    .core
-                    .authorize(&token, WorldScopes::JOIN)
-                    .and_then(|participant| self.check_admission(participant))
-                    .and_then(|()| self.core.snapshot(&token));
+                let result = (if require_expected_module {
+                    self.check_expected_module_hash(expected_module_hash.as_deref())
+                        .and_then(|()| {
+                            self.check_expected_release_identity(
+                                expected_release_identity.as_deref(),
+                            )
+                        })
+                } else {
+                    Ok(())
+                })
+                .and_then(|()| self.core.authorize(&token, WorldScopes::JOIN))
+                .and_then(|participant| self.check_admission(participant))
+                .and_then(|()| self.core.snapshot(&token));
                 let _ = reply.send(result);
             }
             WorldCommand::HostView { reply } => {
@@ -1694,6 +1622,37 @@ impl WorldActor {
                     }
                 }
             }
+            WorldCommand::UpgradeProgram {
+                module_hash,
+                seed,
+                provenance,
+                upgraded_by,
+                trust,
+                program,
+                reply,
+            } => {
+                let audit_parameters = serde_json::json!({
+                    "module_hash": module_hash,
+                    "seed": seed,
+                    "upgraded_by": upgraded_by,
+                });
+                let result = self.upgrade_program_carrying_state(
+                    module_hash,
+                    seed,
+                    provenance,
+                    upgraded_by,
+                    trust,
+                    program,
+                );
+                self.audit_admin_result(
+                    upgraded_by
+                        .map_or_else(|| "admin".to_owned(), |id| format!("participant:{id}")),
+                    "UpgradeProgram",
+                    audit_parameters,
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
             WorldCommand::UpdateCaps {
                 grant,
                 revoke,
@@ -1800,6 +1759,40 @@ impl WorldActor {
                 // No audit record: the policy is public pre-join metadata,
                 // readable without a capability (#5970 §5).
                 let _ = reply.send(self.core.presentation.clone());
+            }
+            WorldCommand::SetHttpFetchSources { sources, reply } => {
+                let audit_parameters = serde_json::json!({
+                    "declared": sources.is_some(),
+                    "sources": sources.as_ref().map_or(0, Vec::len),
+                });
+                let result = self.set_http_fetch_sources(sources);
+                self.audit_admin_result(
+                    "host",
+                    "SetHttpFetchSources",
+                    audit_parameters,
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
+            WorldCommand::HttpFetchSourcesInfo { reply } => {
+                let _ = reply.send(self.core.http_fetch_sources.clone());
+            }
+            WorldCommand::SetInstallPolicy { policy, reply } => {
+                let audit_parameters = serde_json::json!({ "policy": format!("{policy:?}") });
+                let result = self.set_install_policy(policy);
+                self.audit_admin_result(
+                    "host",
+                    "SetInstallPolicy",
+                    audit_parameters,
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
+            WorldCommand::ActiveInstallInfo { reply } => {
+                let _ = reply.send((
+                    self.core.active_module_hash.clone(),
+                    self.core.active_module_provenance.clone(),
+                ));
             }
             WorldCommand::ManifestState { reply } => {
                 let state = (self.core.active_seed, self.core.schedule_times());

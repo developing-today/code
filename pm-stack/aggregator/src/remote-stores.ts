@@ -16,6 +16,13 @@ import type { AppendOnlyDocumentRemote, DocumentRemote } from "./aa-last-good.ts
 import type { SnapshotsRemote } from "./snapshots.ts";
 import type { DashComment, SnapshotRecord } from "./model.ts";
 import type { CommentsRemote } from "./comments.ts";
+import type { RoadmapAnnotation } from "./roadmap-annotations.ts";
+import type {
+  QuotaCurrentEntryRow,
+  QuotaCurrentRemote,
+  QuotaCurrentSnapshot,
+  QuotaCurrentWindowRow,
+} from "./quota-current-backfill.ts";
 import { snapshotKey } from "./snapshots.ts";
 import { storeWriterIdentity } from "./store-backend.ts";
 import { sqlJson, sqlStr, type SqlClient } from "./sql-client.ts";
@@ -531,6 +538,226 @@ export function createTursoCommentsRemote(getClient: GetClient = getTursoStoreCl
           { operation: "comments", candidates: chunk.length },
         );
         for (const { id, row } of chunk) written.set(id, row);
+      }
+    },
+  };
+}
+
+// roadmap-annotations.json -> the append-only shared Move 1 tables.
+// Backfill and the later live writer share this narrow remote contract.
+const ROADMAP_ANNOTATION_COLUMNS = "id, stable_ref, kind, annotation_date, author, body, created_at";
+
+export function createTursoRoadmapAnnotationsRemote(getClient: GetClient = getTursoStoreClient) {
+  return {
+    async loadAll(): Promise<RoadmapAnnotation[]> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `select ${ROADMAP_ANNOTATION_COLUMNS} from public.agg_roadmap_annotations order by created_at asc`,
+      );
+      return rows.map((row) => ({
+        id: String(row.id),
+        stableRef: String(row.stable_ref),
+        kind: String(row.kind) as RoadmapAnnotation["kind"],
+        date: String(row.annotation_date).slice(0, 10),
+        author: row.author as RoadmapAnnotation["author"],
+        body: String(row.body),
+        createdAt: isoRequired(row.created_at, "created_at"),
+      }));
+    },
+
+    async loadAliases(): Promise<Record<string, string>> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        "select alias_ref, stable_ref from public.agg_roadmap_annotation_aliases",
+      );
+      return Object.fromEntries(rows.map((row) => [String(row.alias_ref), String(row.stable_ref)]));
+    },
+
+    async insertAnnotations(annotations: readonly RoadmapAnnotation[]): Promise<void> {
+      if (annotations.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(annotations)) {
+        const values = chunk
+          .map(
+            (annotation) =>
+              `(${[
+                sqlStr(annotation.id),
+                sqlStr(annotation.stableRef),
+                sqlStr(annotation.kind),
+                sqlStr(annotation.date),
+                sqlJson(annotation.author),
+                sqlStr(annotation.body),
+                `${sqlStr(annotation.createdAt)}::timestamptz`,
+              ].join(", ")})`,
+          )
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_roadmap_annotations (${ROADMAP_ANNOTATION_COLUMNS}) values\n${values}\non conflict (id) do nothing`,
+        );
+      }
+    },
+
+    async insertAliases(aliases: readonly { aliasRef: string; stableRef: string }[]): Promise<void> {
+      if (aliases.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(aliases)) {
+        const values = chunk
+          .map(({ aliasRef, stableRef }) => `(${sqlStr(aliasRef)}, ${sqlStr(stableRef)})`)
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_roadmap_annotation_aliases (alias_ref, stable_ref) values\n${values}\non conflict (alias_ref) do nothing`,
+        );
+      }
+    },
+  };
+}
+
+
+// ---------------------------------------------------------------------
+// quota-current.json -> public.agg_quota_current_entries + windows
+// ---------------------------------------------------------------------
+
+// The quota gatherer's latest-state cache (migration 20261129_0005).
+// Backfill and the later live writer share this narrow remote contract.
+const QUOTA_CURRENT_ENTRY_COLUMNS =
+  "service_id, provider_id, provider_name, state, measured_at, source, credential_watch, error, " +
+  "credential_expires_at, credential_source, generated_at";
+
+const QUOTA_CURRENT_WINDOW_COLUMNS =
+  "service_id, provider_id, name, value, pct_of_limit, value_label, window_seconds, resets_at, " +
+  "measured_at, source, state";
+
+const QUOTA_CURRENT_ENTRY_STATES: ReadonlySet<string> = new Set(["ok", "error", "lapsed", "unconfigured"]);
+const QUOTA_CURRENT_WINDOW_STATES: ReadonlySet<string> = new Set(["ok", "error", "lapsed"]);
+
+function nullableStr(v: string | null): string {
+  return v === null ? "null" : sqlStr(v);
+}
+
+function numOrNull(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+export function quotaCurrentEntryFromRow(row: Record<string, unknown>): QuotaCurrentEntryRow {
+  const state = row.state;
+  if (typeof state !== "string" || !QUOTA_CURRENT_ENTRY_STATES.has(state)) {
+    throw new Error(
+      `agg_quota_current_entries row ${String(row.service_id)}/${String(row.provider_id)} has an invalid state: ${JSON.stringify(state)}`,
+    );
+  }
+  return {
+    serviceId: String(row.service_id),
+    providerId: String(row.provider_id),
+    providerName: String(row.provider_name),
+    state: state as QuotaCurrentEntryRow["state"],
+    measuredAt: isoRequired(row.measured_at, "measured_at"),
+    source: String(row.source),
+    credentialWatch: row.credential_watch === true || row.credential_watch === 1,
+    error: typeof row.error === "string" ? row.error : null,
+    credentialExpiresAt: isoOrUndefined(row.credential_expires_at) ?? null,
+    credentialSource:
+      typeof row.credential_source === "string"
+        ? (row.credential_source as NonNullable<QuotaCurrentEntryRow["credentialSource"]>)
+        : null,
+    generatedAt: isoRequired(row.generated_at, "generated_at"),
+  };
+}
+
+export function quotaCurrentWindowFromRow(row: Record<string, unknown>): QuotaCurrentWindowRow {
+  const state = row.state;
+  if (typeof state !== "string" || !QUOTA_CURRENT_WINDOW_STATES.has(state)) {
+    throw new Error(
+      `agg_quota_current_windows row ${String(row.service_id)}/${String(row.provider_id)}/${String(row.name)} has an invalid state: ${JSON.stringify(state)}`,
+    );
+  }
+  return {
+    serviceId: String(row.service_id),
+    providerId: String(row.provider_id),
+    name: String(row.name),
+    value: numOrNull(row.value),
+    pctOfLimit: numOrNull(row.pct_of_limit),
+    valueLabel: typeof row.value_label === "string" ? row.value_label : null,
+    windowSeconds: numOrNull(row.window_seconds),
+    resetsAt: isoOrUndefined(row.resets_at) ?? null,
+    measuredAt: isoRequired(row.measured_at, "measured_at"),
+    source: String(row.source),
+    state: state as QuotaCurrentWindowRow["state"],
+  };
+}
+
+export function createTursoQuotaCurrentRemote(
+  getClient: GetClient = getTursoStoreClient,
+): QuotaCurrentRemote {
+  return {
+    async loadAll(): Promise<QuotaCurrentSnapshot> {
+      const db = await requireClient(getClient);
+      const entryRows = await db.query<Record<string, unknown>>(
+        `select ${QUOTA_CURRENT_ENTRY_COLUMNS} from public.agg_quota_current_entries order by service_id asc, provider_id asc`,
+      );
+      const windowRows = await db.query<Record<string, unknown>>(
+        `select ${QUOTA_CURRENT_WINDOW_COLUMNS} from public.agg_quota_current_windows order by service_id asc, provider_id asc, name asc`,
+      );
+      const entries = entryRows.map(quotaCurrentEntryFromRow);
+      return {
+        generatedAt: entries.length > 0 ? entries[0]!.generatedAt : "",
+        entries,
+        windows: windowRows.map(quotaCurrentWindowFromRow),
+      };
+    },
+
+    async insertEntries(entries: readonly QuotaCurrentEntryRow[]): Promise<void> {
+      if (entries.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(entries)) {
+        const values = chunk
+          .map(
+            (entry) =>
+              `(${[
+                sqlStr(entry.serviceId),
+                sqlStr(entry.providerId),
+                sqlStr(entry.providerName),
+                sqlStr(entry.state),
+                `${sqlStr(entry.measuredAt)}::timestamptz`,
+                sqlStr(entry.source),
+                entry.credentialWatch ? "true" : "false",
+                nullableStr(entry.error),
+                optTs(entry.credentialExpiresAt ?? undefined),
+                nullableStr(entry.credentialSource),
+                `${sqlStr(entry.generatedAt)}::timestamptz`,
+              ].join(", ")})`,
+          )
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_quota_current_entries (${QUOTA_CURRENT_ENTRY_COLUMNS}) values\n${values}\non conflict (service_id, provider_id) do nothing`,
+        );
+      }
+    },
+
+    async insertWindows(windows: readonly QuotaCurrentWindowRow[]): Promise<void> {
+      if (windows.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(windows)) {
+        const values = chunk
+          .map(
+            (window) =>
+              `(${[
+                sqlStr(window.serviceId),
+                sqlStr(window.providerId),
+                sqlStr(window.name),
+                window.value === null ? "null" : sqlNum(window.value),
+                window.pctOfLimit === null ? "null" : sqlNum(window.pctOfLimit),
+                nullableStr(window.valueLabel),
+                window.windowSeconds === null ? "null" : sqlNum(window.windowSeconds),
+                optTs(window.resetsAt ?? undefined),
+                `${sqlStr(window.measuredAt)}::timestamptz`,
+                sqlStr(window.source),
+                sqlStr(window.state),
+              ].join(", ")})`,
+          )
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_quota_current_windows (${QUOTA_CURRENT_WINDOW_COLUMNS}) values\n${values}\non conflict (service_id, provider_id, name) do nothing`,
+        );
       }
     },
   };

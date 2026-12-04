@@ -73,18 +73,13 @@
 //! the commit half the local producers that write an event and its
 //! body in one call (the talk-page and thread writers) need.
 //!
-//! # What this slice does not do
+//! # What remains
 //!
-//! The production callers (`EventStore::ingest` from the sync
-//! receiver, the batch path, and the `LocalEvents` local
-//! producers) still take raw event bytes: routing a caller
-//! through this adapter needs it to own a configured pipeline
-//! (gate policy, tenant context, reauthorizer) and to mint the
-//! carrier envelope for its own writes, which is the remaining
-//! follow-on slice. The inventory
-//! (`tests/operation-path-inventory.md`, P-WR-02) records the
-//! pipeline-backed entry point and keeps the row `partial` until
-//! the callers migrate.
+//! The local `LocalEvents` producers now mint a signed carrier and
+//! use this adapter before their store commit. The live sync
+//! receiver and batch path still ingest raw event bytes. The
+//! operation-path inventory (`tests/operation-path-inventory.md`,
+//! P-WR-02) remains `partial` until those routes also migrate.
 //!
 //! [`FileOperationLedger`]: id_store::admission::FileOperationLedger
 //! [`FileOutboxJournal`]: id_store::admission::FileOutboxJournal
@@ -96,7 +91,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use id_core::admission_gate::{AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection};
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
 use id_core::signed_envelope::{Envelope, EnvelopeError};
 use id_store::admission::{
     AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,

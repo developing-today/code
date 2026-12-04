@@ -237,6 +237,20 @@ pub enum HostCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Run a restore drill for every world in a data root (#13744 slice
+    /// 3): the single entrypoint a host timer invokes. Each world is
+    /// drilled in turn and every attempt is appended to `.drills.jsonl`,
+    /// exactly as `drill` records it; one world's failure never stops the
+    /// later worlds, and the command fails at the end naming every world
+    /// whose drill failed. Installing the timer itself stays a separate
+    /// slice.
+    DrillAll {
+        /// The data root.
+        root: PathBuf,
+        /// Print the drill records as a JSON array instead of lines.
+        #[arg(long)]
+        json: bool,
+    },
     /// The missing-success alarm for restore drills (#13744): one line per
     /// world with its newest passing drill and newest attempt, read from
     /// `.drills.jsonl`. Fails when any checked world has no passing drill
@@ -251,6 +265,24 @@ pub enum HostCommand {
         #[arg(long, default_value = "7d")]
         max_age: String,
         /// Print the statuses as JSON instead of lines.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a world everywhere the host holds it (#18856,
+    /// world-archive contract §3): remove its live state and every
+    /// snapshot set under the host's snapshot root, drop it from the
+    /// host file, and append the deletion tombstone to `.drills.jsonl`
+    /// that a later restore is refused against. The tombstone is
+    /// recorded first, bound from a fresh signed export of the live
+    /// journal, so a deletion that cannot record it does not proceed.
+    /// Acts on the data root directly, with no host running; stop the
+    /// host first.
+    DeleteWorld {
+        /// The data root.
+        root: PathBuf,
+        /// The world to delete.
+        world: String,
+        /// Print the deletion report as JSON instead of a line.
         #[arg(long)]
         json: bool,
     },

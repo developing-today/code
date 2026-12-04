@@ -61,6 +61,16 @@
         "sends": ["chat", "form_result", "input", "join", "paste", "records", "resize"],
         "workflow": ["chat", "form_result", "input", "join", "records"]
       }
+    },
+    {
+      "name": "android",
+      "session": "sessions/android.jsonl",
+      "statement": {
+        "presents": ["event", "module_info", "snapshot", "view"],
+        "providers": [],
+        "sends": ["info", "join", "pointer"],
+        "workflow": ["join", "pointer"]
+      }
     }
   ],
   "suite": "shell-suite",

@@ -736,6 +736,86 @@ impl WorldHandle {
             .context("world actor dropped presentation policy")
     }
 
+    /// Replace the active program's declared `http.fetch` source set
+    /// (#18746) and journal it when it changes (#18887). `None` clears
+    /// the declaration. Returns whether the stored set changed; an
+    /// unchanged declaration journals nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a source entry that is not a host with an optional
+    /// port, a set over the source limit, a read-only world, or world
+    /// storage failure.
+    pub async fn set_http_fetch_sources(
+        &self,
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    ) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::SetHttpFetchSources { sources, reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped http fetch sources response")?
+    }
+
+    /// Read the active program's declared `http.fetch` source set:
+    /// `None` when no declaration is in force.
+    ///
+    /// # Errors
+    ///
+    /// Fails only when the world actor is closed.
+    pub async fn http_fetch_sources(
+        &self,
+    ) -> Result<Option<Vec<crate::world_caps::HttpFetchSource>>> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::HttpFetchSourcesInfo { reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped http fetch sources")
+    }
+
+    /// Change how the active bundle install follows later versions
+    /// (#8546), journaled before the reply. Returns whether the policy
+    /// changed; the current policy journals nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no program is installed, the active program is not a
+    /// bundle install, the world is read-only, or storage fails.
+    pub async fn set_install_policy(&self, policy: crate::world::InstallPolicy) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::SetInstallPolicy { policy, reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped install policy response")?
+    }
+
+    /// Read the active install as the world journaled it (#8546): the
+    /// active module hash and the provenance its install event recorded.
+    /// Both survive a restart, unlike what a service observed in-process.
+    ///
+    /// # Errors
+    ///
+    /// Fails only when the world actor is closed.
+    pub async fn active_install(&self) -> Result<(Option<String>, Option<ModuleProvenance>)> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::ActiveInstallInfo { reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped active install response")
+    }
+
     /// Read this world's currently requested resource profile.
     pub async fn execution_profile(&self) -> Result<crate::world_limits::WorldExecutionProfile> {
         let (reply, response) = oneshot::channel();
@@ -1297,9 +1377,38 @@ impl WorldHandle {
 
     /// Resolve the participant authorized by a join capability.
     pub async fn participant_id(&self, token: JoinCapability) -> Result<u64> {
+        self.participant_id_inner(token, None, None, false).await
+    }
+
+    /// Resolve a join capability while requiring the active module to match
+    /// the identity the client verified before connecting. The actor performs
+    /// the comparison with authorization in one serialized command.
+    pub async fn participant_id_for_module(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+    ) -> Result<u64> {
+        self.participant_id_inner(token, expected_module_hash, expected_release_identity, true)
+            .await
+    }
+
+    async fn participant_id_inner(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
+    ) -> Result<u64> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::ParticipantId { token, reply })
+            .send(WorldCommand::ParticipantId {
+                token,
+                expected_module_hash,
+                expected_release_identity,
+                require_expected_module,
+                reply,
+            })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response
@@ -1830,9 +1939,38 @@ impl WorldHandle {
 
     /// Read a world snapshot.
     pub async fn snapshot(&self, token: JoinCapability) -> Result<WorldSnapshot> {
+        self.snapshot_inner(token, None, None, false).await
+    }
+
+    /// Take a join snapshot only if the active module still matches the
+    /// identity the client verified before connecting. Comparison and snapshot
+    /// happen in the world's serialized actor command.
+    pub async fn snapshot_for_module(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+    ) -> Result<WorldSnapshot> {
+        self.snapshot_inner(token, expected_module_hash, expected_release_identity, true)
+            .await
+    }
+
+    async fn snapshot_inner(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
+    ) -> Result<WorldSnapshot> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::Snapshot { token, reply })
+            .send(WorldCommand::Snapshot {
+                token,
+                expected_module_hash,
+                expected_release_identity,
+                require_expected_module,
+                reply,
+            })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response
@@ -2073,6 +2211,42 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped install response")?
+    }
+
+    /// Replace the running program with `program`, carrying the running
+    /// program's state into it instead of starting it fresh (#8546).
+    ///
+    /// The running program's verified snapshot becomes the replacement's
+    /// starting state, journaled with the install so a restart restores
+    /// the same state. The upgrade is refused, and the old program keeps
+    /// running byte for byte, when the running program cannot snapshot,
+    /// the replacement cannot start from that state, or the state does
+    /// not carry across exactly.
+    pub async fn upgrade_program(
+        &self,
+        module_hash: String,
+        seed: u64,
+        provenance: Option<ModuleProvenance>,
+        upgraded_by: Option<u64>,
+        trust: Option<TrustDecision>,
+        program: Box<dyn WorldProgram>,
+    ) -> Result<WorldEvent> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::UpgradeProgram {
+                module_hash,
+                seed,
+                provenance,
+                upgraded_by,
+                trust,
+                program,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped upgrade response")?
     }
 
     /// Stop the actor after processing all commands queued before shutdown.

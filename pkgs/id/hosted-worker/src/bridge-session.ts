@@ -45,9 +45,9 @@ import {
   issueResumeToken,
   verifyProof,
 } from "./bridge-auth.ts";
-import type { BridgeStore, IngestOutcome } from "./bridge-store.ts";
+import type { BridgeStore, ConflictReport, HeldEvent, IngestOutcome } from "./bridge-store.ts";
 import { bytesToHex, type IdKey } from "./ed25519.ts";
-import { decodeEvent, Malformed } from "./event.ts";
+import { decodeEvent, Malformed, type SignedEvent } from "./event.ts";
 import {
   allSkip,
   decodeFrame,
@@ -377,8 +377,27 @@ function assertNoDuplicateKeys(text: string): void {
 
 // ----- the server session (the hosted store side) --------------------
 
+type Awaitable<T> = T | Promise<T>;
+
+/** The event log a server session syncs against (#15538). The
+ * Durable Object's `BridgeStore` answers synchronously; the tenant's
+ * `D1BridgeStore` answers through D1's async binding. The session
+ * awaits every call, so the same protocol code serves either. */
+export interface SyncEventStore {
+  heads(authors?: string[]): Awaitable<Head[]>;
+  syncEntries(): Awaitable<{ author: string; seq: number; id: string }[]>;
+  heldEvent(id: string): Awaitable<HeldEvent | null>;
+  ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Awaitable<IngestOutcome[]>;
+  conflictReports(): Awaitable<ConflictReport[]>;
+}
+
 export interface ServerSessionOptions {
+  /** The host's own store: session nonces and resume tokens live
+   * here, and so does the event log unless `events` names another. */
   store: BridgeStore;
+  /** Where the event log of record lives, when it is not `store`:
+   * the tenant's D1 database (#15538). */
+  events?: SyncEventStore;
   bindingId: string;
   /** The bound ID key (hex) from the binding record. */
   irohHex: string;
@@ -390,7 +409,7 @@ export interface ServerSessionOptions {
    * to commit it, false to refuse it as over the storage ceiling, or a
    * named refusal (a migration fence, #3404) to end the session with
    * that error. Nothing is written on a refusal. */
-  guardBatch?: (newBytes: number) => boolean | { code: string; message: string };
+  guardBatch?: (newBytes: number) => Awaitable<boolean | { code: string; message: string }>;
   /** #15484: continue a session from a snapshot instead of starting
    * one. The CHALLENGE is not re-sent: the peer is mid-session. */
   resume?: BridgeSessionSnapshot;
@@ -521,6 +540,10 @@ export class BridgeSessionServer {
     return this.opts.now ? this.opts.now() : Date.now();
   }
 
+  private get events(): SyncEventStore {
+    return this.opts.events ?? this.opts.store;
+  }
+
   private send(data: Uint8Array): void {
     if (!this.closed) this.opts.transport.send(data);
   }
@@ -544,16 +567,16 @@ export class BridgeSessionServer {
       switch (tag) {
         case TAG.hello:
           this.announced = parseJson(payload) as Head[];
-          this.send(jsonFrame(TAG.hello, this.opts.store.heads()));
+          this.send(jsonFrame(TAG.hello, await this.events.heads()));
           return;
         case TAG.resume:
-          this.onResume(payload);
+          await this.onResume(payload);
           return;
         case TAG.range:
-          this.onRangeFrame(payload);
+          await this.onRangeFrame(payload);
           return;
         case TAG.want:
-          this.onWant(payload);
+          await this.onWant(payload);
           return;
         case TAG.batch:
           await this.onBatch(payload);
@@ -587,7 +610,7 @@ export class BridgeSessionServer {
     this.authed = true;
   }
 
-  private onResume(payload: Uint8Array): void {
+  private async onResume(payload: Uint8Array): Promise<void> {
     const body = parseJson(payload) as {
       token: string;
       positions: { author: string; next_seq: number; head: string | null }[];
@@ -598,12 +621,12 @@ export class BridgeSessionServer {
     this.announced = body.positions;
     this.send(
       jsonFrame(TAG.resumed, {
-        positions: this.opts.store.heads(body.positions.map((p) => p.author)),
+        positions: await this.events.heads(body.positions.map((p) => p.author)),
       }),
     );
   }
 
-  private onRangeFrame(payload: Uint8Array): void {
+  private async onRangeFrame(payload: Uint8Array): Promise<void> {
     this.spent += payload.length + frameEntryCount(payload) * ENTRY_CHARGE;
     if (this.spent > this.params.sessionBudget) {
       return this.fail("budget_exceeded", "the range session budget is spent");
@@ -619,21 +642,21 @@ export class BridgeSessionServer {
       this.send(frame(TAG.range, frameFlight([{ upper: null, mode: { t: "skip" } }], this.params.frameBudget)[0]));
       return;
     }
-    const party = new RangeParty(this.opts.store.syncEntries());
+    const party = new RangeParty(await this.events.syncEntries());
     const reply = party.respond(flight, this.params, this.learned);
     for (const wire of frameFlight(reply, this.params.frameBudget)) {
       this.send(frame(TAG.range, wire));
     }
   }
 
-  private onWant(payload: Uint8Array): void {
+  private async onWant(payload: Uint8Array): Promise<void> {
     const ids = parseJson(payload) as string[];
     if (!Array.isArray(ids) || ids.length > this.limits.maxWantIds) {
       return this.fail("want_too_large", `a want may name at most ${this.limits.maxWantIds} ids`);
     }
     const held: Uint8Array[] = [];
     for (const id of ids) {
-      const event = this.opts.store.heldEvent(id);
+      const event = await this.events.heldEvent(id);
       if (event) held.push(event.bytes);
     }
     this.sendBatches(held);
@@ -641,7 +664,10 @@ export class BridgeSessionServer {
     // Answering done: now the store asks for what it learned it is
     // missing (bounded like any want). The client answers with
     // batches and its own WANT_END, then closes with DONE.
-    const missing = [...this.learned].filter((id) => !this.opts.store.heldEvent(id));
+    const missing: string[] = [];
+    for (const id of this.learned) {
+      if (!(await this.events.heldEvent(id))) missing.push(id);
+    }
     this.send(jsonFrame(TAG.want, missing.slice(0, this.limits.maxWantIds)));
   }
 
@@ -670,19 +696,19 @@ export class BridgeSessionServer {
       let newBytes = 0;
       for (const entry of entries) {
         if ("malformed" in entry) continue;
-        if (!this.opts.store.heldEvent(entry.id)) newBytes += entry.bytes.length;
+        if (!(await this.events.heldEvent(entry.id))) newBytes += entry.bytes.length;
       }
-      const verdict = this.opts.guardBatch(newBytes);
+      const verdict = await this.opts.guardBatch(newBytes);
       if (verdict === false) {
         return this.fail("storage_ceiling", "the batch would exceed the storage ceiling");
       }
       if (verdict !== true) return this.fail(verdict.code, verdict.message);
     }
-    const outcomes = this.opts.store.ingestBatch(entries, this.now());
+    const outcomes = await this.events.ingestBatch(entries, this.now());
     this.send(
       jsonFrame(TAG.ack, {
         ...summarizeOutcomes(outcomes),
-        conflicts: this.opts.store.conflictReports(),
+        conflicts: await this.events.conflictReports(),
       }),
     );
   }

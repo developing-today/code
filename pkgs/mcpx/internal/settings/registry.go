@@ -370,6 +370,8 @@ func scriptSettings() []Setting {
 			EnumAliases: map[string][]string{"types": {"on"}},
 			FlagAliases: []string{"script-typecheck", "typecheck"},
 			EnvAliases:  []string{"MCPX_SCRIPT_TYPECHECK"},
+			LegacyFlags: []string{"script-typecheck", "typecheck"},
+			LegacyEnv:   []string{"MCPX_SCRIPT_TYPECHECK"},
 			Name:        "Script check",
 			Short:       "check the generated program before running it",
 			Long: "syntax asks the selected runtime's own parser whether it " +
@@ -411,6 +413,19 @@ func scriptSettings() []Setting {
 				"them. Off, JavaScript entries skip the check while TypeScript " +
 				"checking is unchanged. JavaScript without // @ts-check is " +
 				"unchecked either way: Deno only checks the regions that opt in.",
+		},
+		{
+			Path: "script.compile", Commands: runCommands, Kind: KindEnum, Default: "off",
+			Scope: ScopeClient,
+			Enum:  []string{"off", "auto", "always"},
+			Name:  "Script compilation",
+			Short: "compile a TypeScript script to JavaScript before execution: off, auto or always",
+			Long: "off keeps the selected runtime's direct path. always bundles " +
+				"before execution. auto keeps runtimes with native TypeScript " +
+				"support on the direct path and compiles only when Node reports " +
+				"that its native TypeScript support is unavailable. Compiled output " +
+				"lives under the existing content-addressed WorkRoot; Deno must be " +
+				"available when compilation is requested.",
 		},
 		{
 			Path: "script.imports", Commands: runCommands, Kind: KindEnum, Default: "report",

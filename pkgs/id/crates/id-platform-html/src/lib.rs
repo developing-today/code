@@ -239,12 +239,27 @@ async fn index_handler(State(state): State<HtmlPlatformState>) -> Html<String> {
             kind: "page".to_owned(),
             attrs: BTreeMap::from([("title".to_owned(), "Native HTML Apps".to_owned())]),
             text: None,
-            children: vec![SemanticDocNode::Element {
-                kind: "list".to_owned(),
-                attrs: BTreeMap::from([("kind".to_owned(), "unordered".to_owned())]),
-                text: None,
-                children: items,
-            }],
+            children: vec![
+                // #18621 surface declaration, visible before a client
+                // opens any app: this platform is a separate, non-world
+                // surface.
+                SemanticDocNode::Element {
+                    kind: "text".to_owned(),
+                    attrs: BTreeMap::new(),
+                    text: Some(
+                        "Standalone app surface - not a world session: apps here run \
+                         outside any world, with no world authority, history, or journal."
+                            .to_owned(),
+                    ),
+                    children: Vec::new(),
+                },
+                SemanticDocNode::Element {
+                    kind: "list".to_owned(),
+                    attrs: BTreeMap::from([("kind".to_owned(), "unordered".to_owned())]),
+                    text: None,
+                    children: items,
+                },
+            ],
         },
         actions: Vec::new(),
     };
@@ -420,10 +435,7 @@ mod tests {
         }
     }
 
-    async fn http_exchange(
-        addr: std::net::SocketAddr,
-        request: &[u8],
-    ) -> std::io::Result<String> {
+    async fn http_exchange(addr: std::net::SocketAddr, request: &[u8]) -> std::io::Result<String> {
         let stream = tokio::net::TcpStream::connect(addr).await?;
         let mut written = 0usize;
         while written < request.len() {
@@ -461,6 +473,8 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let handle = tokio::spawn(serve_html(listener, state));
 
+        // #18621: the index, visible before a client opens any app,
+        // declares this platform a separate, non-world surface.
         let index = http_exchange(
             addr,
             b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
@@ -469,6 +483,11 @@ mod tests {
         .unwrap();
         assert!(index.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(index.contains("/native/plain"));
+        assert!(
+            index.contains("not a world session"),
+            "index must declare the non-world surface: {index}"
+        );
+        assert!(index.contains("no world authority, history, or journal"));
         assert!(!index.contains("<script"));
         assert!(!index.contains("WebAssembly"));
 
@@ -512,9 +531,21 @@ mod tests {
         let app = html_platform_router(HtmlPlatformState::new());
 
         for (file, expected_ct, needle) in [
-            ("embed.mjs", "text/javascript; charset=utf-8", "registerRocWasmApp"),
-            ("runtime.mjs", "text/javascript; charset=utf-8", "WebWasmApp"),
-            ("renderer.mjs", "text/javascript; charset=utf-8", "renderSurface"),
+            (
+                "embed.mjs",
+                "text/javascript; charset=utf-8",
+                "registerRocWasmApp",
+            ),
+            (
+                "runtime.mjs",
+                "text/javascript; charset=utf-8",
+                "WebWasmApp",
+            ),
+            (
+                "renderer.mjs",
+                "text/javascript; charset=utf-8",
+                "renderSurface",
+            ),
             ("styles.css", "text/css; charset=utf-8", ":root"),
         ] {
             let resp = app
@@ -555,7 +586,12 @@ mod tests {
             assert!(body.contains(needle), "expected {needle} in {file}");
         }
 
-        for rejected in ["does-not-exist.mjs", "app.mjs", "index.html", "..%2fCargo.toml"] {
+        for rejected in [
+            "does-not-exist.mjs",
+            "app.mjs",
+            "index.html",
+            "..%2fCargo.toml",
+        ] {
             let resp = app
                 .clone()
                 .oneshot(

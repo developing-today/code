@@ -30,6 +30,13 @@ HOT_CACHE_ENABLED = "false"
 # the test suite honest.
 VERSION = "unknown"
 
+# The deployed version's metadata (G4, #18610; the conductor-hosted /
+# d1-gateway pattern): GET /version reports the Cloudflare version id
+# and tag beside the stamped commit when this binding is present, and
+# still answers without it.
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
 # Retention cycle (#9140 slice 7): every six hours, store a scheduled
 # retention report and retire what it lists in classes an admin promoted
 # to live-cold. With no RETAINED binding the handler does nothing.
@@ -37,19 +44,25 @@ VERSION = "unknown"
 crons = ["17 */6 * * *"]
 
 [durable_objects]
-bindings = [{ name = "QUERY_CACHE", class_name = "QueryCache" }]
+bindings = [
+  { name = "QUERY_CACHE", class_name = "QueryCache" },
+  { name = "WATERMARK", class_name = "WatermarkCoordinator" },
+]
 
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["QueryCache"]
 
+# Corpus watermark coordinating DO (#18630, design §5.1).
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["WatermarkCoordinator"]
+
 # D1 tenant hot cache (#9134 design §5; store in src/hot_cache.ts,
-# schema in migrations/). The database is created at deploy time;
-# the id below is the local placeholder (miniflare and wrangler
-# --local ignore it), replaced with the real id when the database
-# is created -- same convention as pkgs/id/worker-poc/d1-journal-poc.
+# schema in migrations/). The flag stays off by default. This database
+# also stores the automated Worker version registry.
 [[d1_databases]]
 binding = "HOT_CACHE"
 database_name = "atlas-hot-cache"
-database_id = "00000000-0000-0000-0000-000000000001"
+database_id = "38a3e95d-163b-49f9-abf4-eeea4cf77cbb"
 migrations_dir = "migrations"

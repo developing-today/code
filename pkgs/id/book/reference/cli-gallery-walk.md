@@ -379,8 +379,8 @@ Serves a node: answers federation exchanges from its directory until interrupted
 id walk serve <DIR>
 ```
 
-| Flag    | Argument       | Default             | Meaning                                                                 |
-| ------- | -------------- | ------------------- | ----------------------------------------------------------------------- |
+| Flag    | Argument       | Default             | Meaning                                                                                                     |
+| ------- | -------------- | ------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `<DIR>` | directory path | required positional | The node directory. This command takes no flags beyond this positional. It runs until interrupted (Ctrl+C). |
 
 Example:

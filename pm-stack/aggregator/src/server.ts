@@ -33,7 +33,9 @@ import { freshnessDeliveryResponse } from "./freshness-delivery.ts";
 import { activityCoverageHtml, gapsHtml, ACTIVITY_SOURCE_COVERAGE } from "./activity.ts";
 import { unconfiguredGithubStatus } from "./github-hot-list.ts";
 import { buildOutcomeView, drillOutcomeFacts, type OutcomeDrillSelector } from "./outcome-view.ts";
+import { renderOutcomesPage } from "./outcome-page.ts";
 import { OutcomeFactStore } from "./outcome-attribution.ts";
+import { FileOutcomeQualityLinkSource } from "./outcome-quality-links.ts";
 import { itemServiceLinks } from "./service-links.ts";
 import { sectionPoolIdsFromConfig } from "./aa.ts";
 import { listOpenNeedsUser } from "./needs-drew.ts";
@@ -120,12 +122,12 @@ import {
 import { buildBriefs } from "./brief.ts";
 import { startActionsExecApplier } from "./actions-exec-apply.ts";
 import { listDigestArchives, readDigestArchive } from "./digest.ts";
-import { classEnabled, getAlertsStore, startAlertEngine, type PushPayload } from "./alerts.ts";
+import { getAlertsStore, startAlertEngine } from "./alerts.ts";
 import { consoleCandidateStore } from "./console-candidates.ts";
 import { startSpendRollupIngestion } from "./spend-ingestion.ts";
 import { readPushCensus } from "./push-registry.ts";
 import { buildIncidentEnvelope, incidentPageThreshold, incidentTarget, renderIncidentPage } from "./incident-page.ts";
-import { recordSwProbe, sendPush, swProbeSummary } from "./push.ts";
+import { recordSwProbe, swProbeSummary } from "./push.ts";
 import { renderDigest, esc } from "./render.ts";
 import type { QueueSnapshot } from "./queue.ts";
 import { deriveSoleDoorPoolIds, type NotificationSnapshot } from "./notifications.ts";
@@ -134,11 +136,8 @@ import { parseRegistryQuery, queryRegistry } from "./registry-view.ts";
 import { addConsoleShortcut } from "./console-gate.ts";
 import type { Source } from "./source.ts";
 import { boardJsonBody, boardJsonViewBody } from "./board-json.ts";
-import { sampleSloFacets } from "./slo-sampler.ts";
-import type { EscalationSink } from "./escalation.ts";
-import { createEscalationTicker, escalationDelivery, escalationJournalLine } from "./escalation-tick.ts";
-import { emptyState } from "./remediation.ts";
 import { computeFlowAnalytics } from "./flow-analytics.ts";
+import { buildEscalationTicker, startSnapshotIngestion, startSloSampler } from "./server-schedulers.ts";
 import { FORECAST_CONTRACT_VERSION } from "./forecast-contract.ts";
 import {
   cfg,
@@ -177,6 +176,7 @@ import {
 import { json, jsonCompact, html, serviceWorkerResponse } from "./server-respond.ts";
 import { paginateSearchResults, parseSearchPagination, SEARCH_DEFAULT_LIMIT } from "./search-view.ts";
 import { AskService, renderAsk, type AskSource } from "./ask.ts";
+import { renderProposal, validateAskProposal } from "./ask-proposals.ts";
 import { questionsHtml, PWA_MANIFEST } from "./server-pages.ts";
 import {
   boardContext,
@@ -211,6 +211,7 @@ import {
   handleSpacesTimelineRead,
   handleReportWriteRoutes,
   handleIdentityRoutes,
+  handleAskWriteRoutes,
   handleWriteRoutes,
 } from "./server-write-routes.ts";
 import {
@@ -453,8 +454,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
               ref: b.links[0]?.ref ?? b.id,
               title: b.title,
               url:
-                b.kaneoUrl ??
-                (b.links[0] ? `https://github.com/${b.links[0].ref.replace("#", "/issues/")}` : "/board"),
+                b.kaneoUrl ?? (b.links[0] ? `https://github.com/${b.links[0].ref.replace("#", "/issues/")}` : "/board"),
               text: `${b.title} is ${b.status} on the board (${b.repo}).`,
               updatedAt: b.updatedAt ?? null,
             })),
@@ -537,6 +537,13 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
   // action route families — server-write-routes.ts (#13052).
   const writeResponse = await handleWriteRoutes(req, url, path, remoteAddress);
   if (writeResponse) return writeResponse;
+
+  // #18559: the /ask proposal confirm route — same write gates as the
+  // action routes, with target resolution through the ask readers.
+  const askWriteResponse = await handleAskWriteRoutes(req, path, remoteAddress, {
+    findRow: (sourceName, ref) => askService().findRow(sourceName, ref),
+  });
+  if (askWriteResponse) return askWriteResponse;
 
   if (path === "/api/events.json") {
     // #1739/#3323: the same source-native stream and filters as /events.
@@ -907,7 +914,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     });
   }
 
-  if (path === "/api/outcomes.json") {
+  if (path === "/api/outcomes.json" || path === "/outcomes") {
     // #10910: the outcome/rollup view over the append-only outcome-fact
     // ledger (outcome-view.ts) — totals plus per-job/model/session
     // groups, with drill-through (?drill=job&key=..., ?drill=session&key=...,
@@ -917,15 +924,29 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // ledger is an explicit error, never an empty view: a gap in the
     // evidence must not render as zero activity.
     let outcomeFacts: Awaited<ReturnType<OutcomeFactStore["readFacts"]>>;
+    let qualityLinks: Awaited<ReturnType<FileOutcomeQualityLinkSource["read"]>>;
     try {
       outcomeFacts = await new OutcomeFactStore(cfg.outcomeFile).readFacts();
     } catch {
       return json({ error: "outcome_fact_store_corrupt" }, 500);
     }
+    try {
+      qualityLinks = await new FileOutcomeQualityLinkSource(cfg.outcomeQualityLinksFile).read();
+    } catch {
+      return json({ error: "outcome_quality_link_source_corrupt" }, 500);
+    }
     const drill = url.searchParams.get("drill");
     if (drill === null) {
-      return json({ generatedAt: new Date().toISOString(), ...buildOutcomeView(outcomeFacts) });
+      const generatedAt = new Date().toISOString();
+      const view = buildOutcomeView(outcomeFacts, qualityLinks);
+      // #2072 slice 3: /outcomes is the HTML twin of this payload —
+      // the same view object through outcome-page.ts, quality links
+      // included. The corrupt-source errors above are shared, so a
+      // malformed sidecar fails the page closed exactly like the API.
+      if (path === "/outcomes") return html(renderOutcomesPage(view, generatedAt));
+      return json({ generatedAt, ...view });
     }
+    if (path === "/outcomes") return json({ error: "invalid_outcome_drill" }, 400);
     let selector: OutcomeDrillSelector | null = null;
     if (drill === "job" || drill === "session") {
       const key = url.searchParams.get("key")?.trim();
@@ -1501,6 +1522,28 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
       url.searchParams.get("source") ?? svc.sourceNames()[0] ?? "",
     );
     return json(response, response.kind === "refusal" ? 400 : 200);
+  }
+
+  if (req.method === "POST" && path === "/api/ask/proposals") {
+    // #18559 (#1255 v1 slice 2): validate one typed action proposal
+    // against a fresh read of its cited source and render its
+    // confirmation section. This route submits NOTHING — no action
+    // store handle is used here; only the proposal's explicit confirm
+    // (POST /api/ask/confirm, server-write-routes.ts) can send the
+    // single DashAction, through the same gates as POST /api/actions.
+    try {
+      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const svc = askService();
+      const citations = Array.isArray(body?.citations) ? body.citations : [];
+      const citedRef = citations.find((c): c is string => typeof c === "string" && c.trim() !== "")?.trim();
+      const row = citedRef ? await svc.findRow(typeof body.source === "string" ? body.source : "", citedRef) : null;
+      const validated = validateAskProposal(body, row);
+      if (!validated.ok) return json({ error: validated.error }, 400);
+      if (!row) return json({ error: "the cited target could not be resolved" }, 400);
+      return json({ proposal: validated.proposal, html: renderProposal(validated.proposal, row) });
+    } catch (err) {
+      return json({ error: `invalid proposal: ${err instanceof Error ? err.message : err}` }, 400);
+    }
   }
 
   if (path === "/api/comments/queue.json") {
@@ -2243,26 +2286,10 @@ if (cfg.source === "live") {
   });
 }
 
-// Collector feeds are replaced on a ~5-minute cadence. Land their
-// snapshot records from a server-owned writer tick rather than from
-// usage() so GET /quota and /quota/service/* never require store writes.
-const SNAPSHOT_INGEST_INTERVAL_MS = 5 * 60_000;
-if (source.ingestSnapshots) {
-  let snapshotIngestRunning = false;
-  const ingestSnapshots = async (): Promise<void> => {
-    if (snapshotIngestRunning) return;
-    snapshotIngestRunning = true;
-    try {
-      await source.ingestSnapshots?.();
-    } catch {
-      // Feed and store failures are retried on the next tick; reads stay up.
-    } finally {
-      snapshotIngestRunning = false;
-    }
-  };
-  void ingestSnapshots(); // recover the latest feed immediately on startup
-  setInterval(() => void ingestSnapshots(), SNAPSHOT_INGEST_INTERVAL_MS);
-}
+// Boot schedulers (snapshot ingestion, SLO sampler, escalation
+// wiring) live in ./server-schedulers.ts (#19013 S3); server.ts
+// starts each of them once here, in boot order.
+startSnapshotIngestion(source.ingestSnapshots);
 
 // The hot-list consumer is a server-owned writer just like snapshot
 // ingestion: it runs immediately on startup and then periodically, never
@@ -2302,92 +2329,13 @@ if (githubHotListConsumer) {
   });
 }
 
-// SLO sampler (#9988): one sample per facet per minute, appended to the
-// journal from the same health view /health renders. Live mode only.
-const SLO_SAMPLE_INTERVAL_MS = 60_000;
-if (cfg.source !== "fixtures") {
-  let sloSampling = false;
-  const sampleSlo = async (): Promise<void> => {
-    if (sloSampling) return;
-    sloSampling = true;
-    try {
-      const view = await healthContext(false);
-      await sloJournal.append(sampleSloFacets(view, Date.now()));
-    } catch (error) {
-      console.error(`[slo] WARNING: SLO sample failed: ${error instanceof Error ? error.message : String(error)}`);
-    } finally {
-      sloSampling = false;
-    }
-  };
-  void sampleSlo();
-  const timer = setInterval(() => void sampleSlo(), SLO_SAMPLE_INTERVAL_MS);
-  timer.unref?.();
-}
+startSloSampler({ enabled: cfg.source !== "fixtures", healthContext, sloJournal });
 
-// #9991: the §4 escalation sinks — the real journal/feed/push surfaces
-// escalation.ts's delivery step was built against. Journal: the
-// aggregator's append-only watchdog journal (the SLO journal file,
-// where the watchdog heartbeat already rides). Feed: the activity
-// stream #1148's watchdog reports into. Push: the page-health-push
-// path — sendPush fanned out over the alerts store's subscriptions
-// with the incident class enabled, sends logged like the test-push
-// path (design §6 question 1 is unanswered, so the interim channel is
-// the existing one, per #9991's acceptance). The push sink receives
-// only the page payload, so its sends-ledger rows carry the stable
-// objectRef below; the journal and feed entries carry the facet.
-const ESCALATION_PAGE_OBJECT_REF = "watchdog-escalation";
-const escalationSink: EscalationSink = {
-  journal: async (entry) => {
-    await sloJournal.append([escalationJournalLine(entry)]);
-  },
-  feedEvent: async (entry) => {
-    const result = await recordActivity([escalationDelivery(entry)]);
-    if (result.failed > 0) {
-      throw new Error(`activity ingestion failed for ${result.failedIds.join(", ")}`);
-    }
-  },
-  push: async (page) => {
-    const store = await getAlertsStore();
-    if (!store) return { ok: false, gone: false, error: "alerts store unavailable" };
-    const subs = (await store.listSubscriptions()).filter((sub) => classEnabled(sub, "incident"));
-    if (subs.length === 0) {
-      return { ok: false, gone: false, error: "no push subscription has the incident class enabled" };
-    }
-    const payload: PushPayload = {
-      class: "incident",
-      objectRef: ESCALATION_PAGE_OBJECT_REF,
-      url: `${cfg.publicOrigin}/alerts`,
-      title: page.title,
-      body: page.body,
-    };
-    let sent = 0;
-    let lastError = "push was not delivered";
-    for (const sub of subs) {
-      const outcome = await sendPush({ endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth }, payload);
-      if (outcome.ok) {
-        sent += 1;
-        await store.logSend({ class: "incident", objectRef: ESCALATION_PAGE_OBJECT_REF, outcome: "sent" });
-        await store.noteSubscriptionAlive(sub.endpoint);
-      } else if (outcome.gone) {
-        await store.logSend({ class: "incident", objectRef: ESCALATION_PAGE_OBJECT_REF, outcome: "gone" });
-        await store.noteSubscriptionGone(sub.endpoint);
-        lastError = outcome.error;
-      } else {
-        await store.logSend({ class: "incident", objectRef: ESCALATION_PAGE_OBJECT_REF, outcome: "error" });
-        lastError = outcome.error;
-      }
-    }
-    return sent > 0 ? { ok: true, status: 201 } : { ok: false, gone: false, error: lastError };
-  },
-};
-
-const escalationTicker = createEscalationTicker({
-  summaries: (now) => sloSummaries(now),
-  // No remediation executor host exists yet (escalation-tick.ts's seam
-  // note): the empty state is the stack's actual remediation
-  // condition — nothing attempted, nothing in flight, no breaker open.
-  remediationState: (now) => emptyState(now),
-  sink: escalationSink,
+const escalationTicker = buildEscalationTicker({
+  sloJournal,
+  recordActivity,
+  sloSummaries,
+  publicOrigin: cfg.publicOrigin,
 });
 
 // Watchdog derivation must not depend on dashboard traffic or push

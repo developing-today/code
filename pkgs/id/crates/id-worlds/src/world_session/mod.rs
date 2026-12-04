@@ -19,12 +19,11 @@ use std::time::Duration;
 use anyhow::Context as _;
 use futures_lite::StreamExt as _;
 use iroh_blobs::{
-    BlobFormat, Hash,
+    BlobFormat,
     api::{Store, blobs::AddBytesOptions},
 };
 use rand::RngExt as _;
 use serde::Serialize;
-use subtle::ConstantTimeEq as _;
 use tokio::sync::broadcast;
 
 use crate::directory_auth::Signed;
@@ -62,10 +61,8 @@ mod audit;
 /// Document store API (split from this module, #8594).
 mod documents;
 
-/// Producer-side Android gesture translation (#1831 slice S3a). Inert
-/// until the S3 app shell wires it to a live session (slice S3b); its
-/// translation contract is proven by its own tests.
-#[allow(dead_code)]
+/// Producer-side Android gesture translation (#1831 slice S3a), used by
+/// the Android shell bridge through [`AndroidGestures`] (slice S3d).
 mod gesture;
 /// Bounded hex encoding (split from this module, #12671).
 mod hex;
@@ -73,10 +70,16 @@ mod hex;
 mod install;
 /// Session core loop (split from this module, #8594).
 mod session_core;
+
+/// Read-only carrier join wrapper (split from this module, #19013).
+mod read_only;
+mod signing;
 /// View state and view sending (split from this module, #8594).
 mod view;
+pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
 pub use hex::{decode_hex, encode_hex};
 pub(crate) use install::{ACTOR_DENIED, install_module_session, install_module_session_joined};
+pub(crate) use read_only::ReadOnlyIo;
 
 use audit::{admin_frame_name, audit_admin_frame};
 pub(crate) use session_core::run_world_session;
@@ -104,59 +107,8 @@ pub use types::{
     SessionIo, WorldService, check_invite_bounds,
 };
 
-/// Canonical content identifier expected in an install-begin frame.
-#[must_use]
-pub fn module_hash(wasm: &[u8]) -> String {
-    Hash::new(wasm).to_string()
-}
-
-/// The exact message a [`ModuleSignature`] signs for `wasm`.
-///
-/// It is `b"developing-today/id-world-module/v1\0"` followed by the 32-byte
-/// BLAKE3 digest of the module bytes. Program bundles (#8280) sign their
-/// payload with this same message so a bundle installs into a trust-listed
-/// world.
-#[must_use]
-pub fn module_signing_message(wasm: &[u8]) -> Vec<u8> {
-    let mut message = b"developing-today/id-world-module/v1\0".to_vec();
-    message.extend_from_slice(blake3::hash(wasm).as_bytes());
-    message
-}
-
-/// Verify an upload against the configured publisher trust list. Signatures
-/// cover a domain-separated BLAKE3 digest, not a transport-specific encoding.
-pub(crate) fn verify_module_signature(
-    trusted_keys: &[[u8; 32]],
-    wasm: &[u8],
-    signature: Option<&ModuleSignature>,
-) -> Result<(), InstallError> {
-    if trusted_keys.is_empty() {
-        return Ok(());
-    }
-    let signature = signature.ok_or(InstallError::UntrustedModule)?;
-    let public_key = decode_hex(&signature.public_key).ok_or(InstallError::UntrustedModule)?;
-    let public_key: [u8; 32] = public_key
-        .try_into()
-        .map_err(|_| InstallError::UntrustedModule)?;
-    if !trusted_keys.contains(&public_key) {
-        return Err(InstallError::UntrustedModule);
-    }
-    let signature_bytes = decode_hex(&signature.signature).ok_or(InstallError::UntrustedModule)?;
-    let signature_bytes: [u8; 64] = signature_bytes
-        .try_into()
-        .map_err(|_| InstallError::UntrustedModule)?;
-    let key = ed25519_dalek::VerifyingKey::from_bytes(&public_key)
-        .map_err(|_| InstallError::UntrustedModule)?;
-    let signature = ed25519_dalek::Signature::from_bytes(&signature_bytes);
-    key.verify_strict(&module_signing_message(wasm), &signature)
-        .map_err(|_| InstallError::UntrustedModule)
-}
-
-/// Constant-time (for equal lengths) secret comparison.
-#[must_use]
-pub fn secret_eq(expected: &[u8], supplied: &[u8]) -> bool {
-    expected.len() == supplied.len() && bool::from(expected.ct_eq(supplied))
-}
+pub(crate) use signing::verify_module_signature;
+pub use signing::{module_hash, module_signing_message, secret_eq};
 
 /// Run one session to completion with default settings.
 pub async fn run_session<I: SessionIo>(hub: &WorldHub, io: &mut I) {
@@ -337,6 +289,25 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         .await;
         return;
     };
+    // Carrier-tier join gate (#18621): when the transport declared its
+    // carrier and the session carries the world's join policy, a `join`
+    // arriving below the world's minimum tier is refused with the
+    // policy's named reason, or admitted read-only when the policy
+    // allows read-only joins below the minimum. The gate runs before
+    // any world lease exists, so a refused join never opens the world.
+    let mut read_only_join = false;
+    if matches!(frame, ClientFrame::Join { .. })
+        && let (Some(carrier), Some(policy)) = (config.carrier, config.join_policy)
+    {
+        match policy.authorize_join(carrier) {
+            Ok(crate::multi_transport::JoinAccess::Full) => {}
+            Ok(crate::multi_transport::JoinAccess::ReadOnly) => read_only_join = true,
+            Err(error) => {
+                let _ = send_error(&unattributed, io, &error.to_string()).await;
+                return;
+            }
+        }
+    }
     // Hub-level frames are about the server, not one world.
     match &frame {
         ClientFrame::Directory {} => {
@@ -510,15 +481,31 @@ async fn run_session_inner<I: SessionIo>(hub: &WorldHub, io: &mut I, config: Ses
         }
         return;
     }
-    run_world_session(
-        lease.service(),
-        io,
-        frame,
-        lease.name(),
-        config.documents_store.clone(),
-        caller_account,
-    )
-    .await;
+    if read_only_join {
+        // A below-minimum carrier admitted read-only (#18621): the
+        // wrapper answers every mutating frame with a named refusal and
+        // never delivers it to the world.
+        let mut io = ReadOnlyIo { inner: io };
+        run_world_session(
+            lease.service(),
+            &mut io,
+            frame,
+            lease.name(),
+            config.documents_store.clone(),
+            caller_account,
+        )
+        .await;
+    } else {
+        run_world_session(
+            lease.service(),
+            io,
+            frame,
+            lease.name(),
+            config.documents_store.clone(),
+            caller_account,
+        )
+        .await;
+    }
 }
 
 /// Apply an isolation change for the admin token, or for a signed request
@@ -922,6 +909,8 @@ async fn joined<I: SessionIo>(
     io: &mut I,
     world_name: &str,
     token: JoinCapability,
+    expected_module_hash: Option<String>,
+    expected_release_identity: Option<String>,
     after: Option<u64>,
     screen_patches: bool,
     screen_msgpack: bool,
@@ -939,11 +928,25 @@ async fn joined<I: SessionIo>(
     let mut events = world.subscribe();
     let mut revocations = world.subscribe_revocations();
     let mut provider_requests = world.shared_provider_broker().subscribe_requests();
-    let Ok(participant_id) = world.participant_id(token.clone()).await else {
+    let Ok(participant_id) = world
+        .participant_id_for_module(
+            token.clone(),
+            expected_module_hash.clone(),
+            expected_release_identity.clone(),
+        )
+        .await
+    else {
         let _ = send_error(service.frame_meter(), io, "join denied").await;
         return;
     };
-    let Ok(snapshot) = world.snapshot(token.clone()).await else {
+    let Ok(snapshot) = world
+        .snapshot_for_module(
+            token.clone(),
+            expected_module_hash,
+            expected_release_identity,
+        )
+        .await
+    else {
         let _ = send_error(service.frame_meter(), io, "join denied").await;
         return;
     };

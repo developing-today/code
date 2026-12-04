@@ -3,6 +3,7 @@
 Pure, deterministic Obsidian-style D5 polar radial graph explorer in Roc.
 
 ## Features
+
 - D5 polar radial layout with `0..65535` integer angles, `ring == hop`, focus at `ring: 0, angle: 0`, and mathematically guaranteed zero per-ring angle collisions.
 - Deterministic canonical sorting (permutation invariant: reversed input objects/links yield byte-identical frames and coordinates).
 - Read-authority filtering with no existence oracle: private unreadable objects are omitted, and focusing a private vs nonexistent object returns byte-identical `focus_unavailable`.
@@ -12,6 +13,7 @@ Pure, deterministic Obsidian-style D5 polar radial graph explorer in Roc.
 - §6 plain-text List/Tree floor with `<- reply:`, `-> quote:`, and `also linked:` markers and zero `0x1B` bytes.
 
 ## Commands
+
 - `render`
 - `intent <identify|identify-link|open|inspect-link|focus> <target_id>` (or shorthand `<intent> <target_id>`)
 - `back`
@@ -24,6 +26,7 @@ Pure, deterministic Obsidian-style D5 polar radial graph explorer in Roc.
 - `quit`
 
 ## Build & Test
+
 ```bash
 roc test core/main.roc
 bash program/build.sh

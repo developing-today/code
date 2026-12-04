@@ -211,6 +211,20 @@ impl PresentationTable {
         ))
     }
 
+    /// Every recorded presentation, by row key (content id text,
+    /// then tagged locator): the persisted form a store writes and
+    /// [`PresentationTable::restore`] reads back.
+    pub fn entries(&self) -> impl Iterator<Item = (&(String, String), &Presentation)> {
+        self.latest.iter()
+    }
+
+    /// Records a presentation read back from a store, under the
+    /// row key of its location. Restoring is how a persisted
+    /// projection reloads; folding is how it advances.
+    pub fn restore(&mut self, content_id: String, locator: String, presentation: Presentation) {
+        self.latest.insert((content_id, locator), presentation);
+    }
+
     /// How many locations have a presentation.
     #[must_use]
     pub fn len(&self) -> usize {

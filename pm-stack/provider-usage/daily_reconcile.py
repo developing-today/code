@@ -44,7 +44,9 @@ def format_finding(f):
     if "values" in f:
         vals = ", ".join(f"{k}={v}" for k, v in f["values"].items())
         return f"- {f['plan']} · {f['field']}: {vals} — winner: {f['winner']}"
-    return f"- {f['plan']} · {f['field']}: {f.get('detail', '')} — winner: {f['winner']}"
+    return (
+        f"- {f['plan']} · {f['field']}: {f.get('detail', '')} — winner: {f['winner']}"
+    )
 
 
 def format_entry(date, result, legs, findings):
@@ -88,9 +90,7 @@ def main(argv=None):
         description="Daily plan reconciliation diff driver (#1270)"
     )
     ap.add_argument("--store", required=True, help="opencode plans.json path")
-    ap.add_argument(
-        "--tracker", required=True, help="provider-quota-registry.md path"
-    )
+    ap.add_argument("--tracker", required=True, help="provider-quota-registry.md path")
     ap.add_argument(
         "--measured", required=True, help="provider-usage-snapshot.json path"
     )

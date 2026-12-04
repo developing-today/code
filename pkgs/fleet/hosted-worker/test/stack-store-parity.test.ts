@@ -347,13 +347,23 @@ test("stack store opens over a native-DDL database and reads native INSERT rows 
       assert.equal(rows.length, 1, `${backend}: native row visible`);
       assert.deepEqual(
         { ...rows[0], id: 0 },
-        { ...intent("s-native", 0, { branch: "feat/native", head_sha: "abc123", owner_lane: "lane-n", owner_worker: "worker-n" }), id: 0 },
+        {
+          ...intent("s-native", 0, {
+            branch: "feat/native",
+            head_sha: "abc123",
+            owner_lane: "lane-n",
+            owner_worker: "worker-n",
+          }),
+          id: 0,
+        },
         `${backend}: native row reads back with native shapes`,
       );
       // And a door-written row is a row the native SELECT reads.
       await store.insertStackIntent(intent("s-native", 1, { branch: "feat/door", pr_number: 5 }));
       const native = db
-        .prepare("SELECT position, branch, pr_number, conflict_detail, state FROM merge_intents WHERE stack_id = ? ORDER BY position ASC")
+        .prepare(
+          "SELECT position, branch, pr_number, conflict_detail, state FROM merge_intents WHERE stack_id = ? ORDER BY position ASC",
+        )
         .all("s-native") as Record<string, unknown>[];
       assert.deepEqual(
         native.map((r) => ({ ...r })),

@@ -1,4 +1,4 @@
-{"fixture":1,"world":"tic-tac-toe-determinism","module_hash":"811e16b7f4a28c4768e64897599b3067d1eea5bbaf59b5886b78a33ecd95bfdd","current_sequence":7,"complete":true,"records":{"board":"XXXOO----","plays":5,"winner":"X"}}
+{"fixture":1,"world":"tic-tac-toe-determinism","module_hash":"6a4c4f1799f9d1123c093d8a434a6c622ff5e00d76629df07bada3c9e8e0dfe6","current_sequence":7,"complete":true,"records":{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}}
 {"sequence":1,"kind":"other","name":"program_installed"}
 {"sequence":2,"participant_id":1,"kind":"chat","text":"gl hf"}
 {"sequence":3,"participant_id":1,"kind":"input","hex":"30"}

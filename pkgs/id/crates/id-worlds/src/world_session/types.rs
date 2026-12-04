@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
 use crate::directory_auth::Signed;
+use crate::multi_transport::{CarrierKind, WorldJoinPolicy};
 use crate::world::{
     CapabilityBounds, FileScope, Isolation, MetricsSnapshot, SessionId, WorldEvent, WorldHandle,
     WorldMetrics, WorldPolicy, WorldSnapshot,
@@ -119,6 +120,16 @@ pub struct SessionConfig {
     /// receives the store directly; D1-040 decision 7). Falls back to
     /// the world service's own blob store when `None`.
     pub documents_store: Option<Store>,
+    /// The carrier this session arrives on, when the transport declares
+    /// one (#18621). Paired with `join_policy`, it gates `join` frames:
+    /// transports that cannot name their carrier (in-memory tests, the
+    /// WebSocket front door) leave it `None` and are not gated.
+    pub carrier: Option<CarrierKind>,
+    /// The world's declared minimum-carrier join policy (#18621). When
+    /// both this and `carrier` are set, a `join` below the minimum tier
+    /// is refused with the policy's named reason, or admitted read-only
+    /// when the policy allows read-only joins below the minimum.
+    pub join_policy: Option<WorldJoinPolicy>,
 }
 
 impl Default for SessionConfig {
@@ -127,6 +138,8 @@ impl Default for SessionConfig {
             join_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_mins(10),
             documents_store: None,
+            carrier: None,
+            join_policy: None,
         }
     }
 }
@@ -231,6 +244,15 @@ pub(crate) const SEMANTIC_EVENT_CLASSES: &[&str] = &[
 pub(crate) enum ClientFrame {
     Join {
         capability: String,
+        /// The module identity verified by the client before opening this
+        /// session. Required whenever the world currently has an active
+        /// module; the actor compares it at the snapshot/admission point.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_module_hash: Option<String>,
+        /// SHA-256 identity of the exact signed release manifest. This binds
+        /// the capability declaration and publisher to the same preflight.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_release_identity: Option<String>,
         after: Option<u64>,
         /// Opt in to revisioned JSON screen patches. Omitted by v1 clients.
         #[serde(default)]
@@ -954,6 +976,10 @@ pub enum InstallError {
     UntrustedModule,
     /// The blob could not be pinned or the world actor refused activation.
     Unavailable,
+    /// A program update (#8546) was refused because the running program's
+    /// state did not carry into the replacement. The running program, its
+    /// state and its install record are unchanged.
+    StateNotCarried,
 }
 
 /// One source file in a compile request.
@@ -972,6 +998,7 @@ pub struct WorldService {
     pub(crate) blobs: Option<Store>,
     pub(crate) module_pin: Arc<Mutex<Option<TempTag>>>,
     pub(crate) module_hash: Arc<RwLock<Option<String>>>,
+    pub(crate) module_provenance: Arc<RwLock<Option<crate::world::ModuleProvenance>>>,
     pub(crate) upload_slots: Arc<Semaphore>,
     pub(crate) module_dir: Option<crate::world_store::ModuleDir>,
     pub(crate) records: Option<Arc<crate::world_records::RecordsStore>>,

@@ -1953,6 +1953,25 @@ impl WorldActor {
         self.core.note_http_fetch_attempt();
         let allowed_hosts = self.core.limits.http_fetch_hosts.clone();
         let outcome = super::super::http_fetch::fetch(url, &allowed_hosts)?;
+        // The capture record (#18993): journaled before the result is
+        // delivered, in the `notify` discipline, so a delivered
+        // capture is a durable fact #18888's lifetime enforcement can
+        // attach to. Metadata only — the body reaches the journal
+        // through this request's `System` delivery event.
+        let captured_at_ms = self.core.clock().now_ms();
+        let capture_lifetime_ms = self.core.http_fetch_capture_lifetime(url);
+        if self
+            .persist(JournalEntry::HttpFetchCapture {
+                url: url.to_owned(),
+                captured_at_ms,
+                capture_lifetime_ms,
+            })
+            .is_err()
+        {
+            return Err(CapError::failed());
+        }
+        self.core
+            .record_http_fetch_capture(url, captured_at_ms, capture_lifetime_ms);
         Ok(serde_json::json!({
             "url": outcome.url,
             "status": outcome.status,

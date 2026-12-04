@@ -5,11 +5,8 @@
 // are labelled "inferred" at the row, never in fine print only.
 
 import type { BurnBucket, PoolAnalytics, QuotaAnalytics } from "./analytics-store.ts";
+import { esc } from "./esc.ts";
 import { fmtDuration, tokenRatios, type WowDelta } from "./quota-analytics.ts";
-
-function esc(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
 
 const whenFmt = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",

@@ -20,8 +20,19 @@ import check_books  # noqa: E402
 from docs_check.books import BOOKS  # noqa: E402
 
 
+_ATLAS_SECTION_FIXTURE = (
+    "<!-- atlas-search-section r1 -->\n"
+    "\n"
+    "## Search Atlas before re-deriving\n"
+    "\n"
+    "Fixture body.\n"
+    "\n"
+    "<!-- /atlas-search-section -->\n"
+)
+
+
 def _create_synthetic_repo(base: Path) -> Path:
-    """Create a minimal valid 7-book repository fixture passing all 9 checks."""
+    """Create a minimal valid 7-book repository fixture passing all 10 checks."""
     for spec in BOOKS:
         book_root = base / spec.root_rel
         src_dir = book_root / spec.default_src
@@ -102,6 +113,18 @@ def _create_synthetic_repo(base: Path) -> Path:
         encoding="utf-8",
     )
 
+    # Canonical atlas-search section plus the fleet-operations skill copy
+    (agents_dir / "atlas-search.md").write_text(
+        _ATLAS_SECTION_FIXTURE,
+        encoding="utf-8",
+    )
+    skill_dir = base / ".agents/skills/fleet-operations"
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    (skill_dir / "SKILL.md").write_text(
+        "# Fleet operations\n\n" + _ATLAS_SECTION_FIXTURE,
+        encoding="utf-8",
+    )
+
     return base
 
 
@@ -114,7 +137,7 @@ def _run_cli(argv: list[str]) -> tuple[int, str, str]:
 
 
 class CheckBooksTests(unittest.TestCase):
-    def test_synthetic_repo_passes_all_9_checks(self) -> None:
+    def test_synthetic_repo_passes_all_10_checks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = _create_synthetic_repo(Path(tmp))
             rc, out, err = _run_cli(["--repo-root", str(repo), "--json"])
@@ -523,23 +546,27 @@ class CheckBooksTests(unittest.TestCase):
                 msg=payload["errors"],
             )
 
-            # Restore valid README, then make story.md unreadable (chmod 000)
+            # Restore valid README, then make story.md unreadable (chmod 000).
+            # uid 0 ignores permission bits, so this leg cannot be exercised
+            # as root (the fleet dispatch runner runs as uid 0) — it is
+            # guarded on euid and still runs for non-root users (#19083).
             readme.unlink()
             readme.write_text("# mcpx\n", encoding="utf-8")
-            try:
-                story.chmod(0o000)
-                rc2, out2, err2 = _run_cli(
-                    ["--repo-root", str(repo), "--book", "mcpx", "--json"]
-                )
-                self.assertEqual(rc2, 1, msg=f"stdout={out2}\nstderr={err2}")
-                self.assertNotIn("Traceback", err2)
-                payload2 = json.loads(out2)
-                self.assertTrue(
-                    any("story.md" in e["path"] for e in payload2["errors"]),
-                    msg=payload2["errors"],
-                )
-            finally:
-                story.chmod(0o644)
+            if os.geteuid() != 0:
+                try:
+                    story.chmod(0o000)
+                    rc2, out2, err2 = _run_cli(
+                        ["--repo-root", str(repo), "--book", "mcpx", "--json"]
+                    )
+                    self.assertEqual(rc2, 1, msg=f"stdout={out2}\nstderr={err2}")
+                    self.assertNotIn("Traceback", err2)
+                    payload2 = json.loads(out2)
+                    self.assertTrue(
+                        any("story.md" in e["path"] for e in payload2["errors"]),
+                        msg=payload2["errors"],
+                    )
+                finally:
+                    story.chmod(0o644)
 
             # Invalid UTF-8 in story.md also emits structured finding cleanly
             story.write_bytes(b"\xff\xfe# Bad Story\n")
@@ -578,6 +605,108 @@ class CheckBooksTests(unittest.TestCase):
                     for e in json.loads(out)["errors"]
                 )
             )
+
+    def test_rejects_drifted_stale_or_missing_atlas_search_section(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_synthetic_repo(Path(tmp))
+            skill = repo / ".agents/skills/fleet-operations/SKILL.md"
+
+            # A copy whose text differs from the canonical section drifts.
+            skill.write_text(
+                "# Fleet operations\n\n"
+                + _ATLAS_SECTION_FIXTURE.replace("Fixture body.", "Edited copy."),
+                encoding="utf-8",
+            )
+            rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertTrue(
+                any(
+                    e["check"] == "atlas-search-section"
+                    for e in json.loads(out)["errors"]
+                )
+            )
+
+            # A copy at an older revision is stale even if its text is
+            # otherwise the old canonical text.
+            skill.write_text(
+                "# Fleet operations\n\n"
+                + _ATLAS_SECTION_FIXTURE.replace("r1 -->", "r0 -->"),
+                encoding="utf-8",
+            )
+            rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertTrue(
+                any(
+                    e["check"] == "atlas-search-section"
+                    for e in json.loads(out)["errors"]
+                )
+            )
+
+            # The named skill surface must carry a copy at all.
+            skill.write_text("# Fleet operations\n", encoding="utf-8")
+            rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertTrue(
+                any(
+                    e["check"] == "atlas-search-section"
+                    for e in json.loads(out)["errors"]
+                )
+            )
+
+            # And the canonical file itself is required.
+            skill.write_text(
+                "# Fleet operations\n\n" + _ATLAS_SECTION_FIXTURE,
+                encoding="utf-8",
+            )
+            (repo / "doc/agents/atlas-search.md").unlink()
+            rc, out, _ = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertTrue(
+                any(
+                    e["check"] == "atlas-search-section"
+                    for e in json.loads(out)["errors"]
+                )
+            )
+
+    def test_atlas_search_design_note_mention_is_not_a_copy(self) -> None:
+        # The #9101 design note shows the opening marker on its own
+        # (its section 2) before quoting the full section (section
+        # 3). The mention must not pair with the real section's
+        # closing marker: the file's only complete section is the
+        # verbatim one, so the repo passes.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_synthetic_repo(Path(tmp))
+            note = repo / "doc/design-note.md"
+            note.write_text(
+                "# Design\n\nThe marker is:\n\n```\n<!-- atlas-search-section r1 -->\n```\n\n"
+                "The section itself:\n\n```markdown\n"
+                + _ATLAS_SECTION_FIXTURE
+                + "```\n",
+                encoding="utf-8",
+            )
+            rc, out, err = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 0, msg=f"stderr={err}\nstdout={out}")
+
+    def test_atlas_search_prose_closing_mention_is_not_a_copy(self) -> None:
+        # The #9101 design note also names the CLOSING marker in
+        # backticks in its copy rules, between the fenced opening
+        # example and the real section. A marker counts only as a
+        # whole line, so that prose mention must not pair with the
+        # example opening and read as a short, drifted copy: the
+        # file's only complete section is the verbatim one, so the
+        # repo passes. (Regression: the live note failed the live
+        # check on exactly this pairing.)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_synthetic_repo(Path(tmp))
+            note = repo / "doc/design-note.md"
+            note.write_text(
+                "# Design\n\nThe marker is:\n\n```\n<!-- atlas-search-section r1 -->\n```\n\n"
+                "- Every surface carries the text between the marker and `<!-- /atlas-search-section -->` **verbatim**.\n\n"
+                "The section itself:\n\n" + _ATLAS_SECTION_FIXTURE,
+                encoding="utf-8",
+            )
+            rc, out, err = _run_cli(["--repo-root", str(repo), "--json"])
+            self.assertEqual(rc, 0, msg=f"stderr={err}\nstdout={out}")
 
     def test_malformed_table_separator_caught(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

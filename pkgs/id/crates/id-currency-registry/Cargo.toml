@@ -8,9 +8,12 @@ license = "MIT OR Apache-2.0"
 
 [features]
 default = []
+# The Postgres-backed registry store (`PostgresStore`, #10070 item 1).
+postgres = ["dep:postgres"]
 
 [dependencies]
 blake3 = "1"
+postgres = { version = "0.19", optional = true }
 sha2 = "0.11"
 
 [lints.rust]

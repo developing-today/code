@@ -64,7 +64,7 @@ parity and evaluation instrument, not the install path.
 
 ## What gets installed
 
-One package installs exactly seven binaries, all version `0.1.0`,
+One package installs exactly eleven binaries, all version `0.1.0`,
 each with a `--version` surface except `atlas-cold-roundtrip-verify`
 (see its row):
 
@@ -76,6 +76,10 @@ each with a `--version` surface except `atlas-cold-roundtrip-verify`
 | `atlas-eval`                  | The offline ranking-evaluation runner: two positional arguments, an eval document and a `dev` or `test` split.                                                                                                                                                                                                         |
 | `atlas-sweep`                 | The ingestion sweep runner: pause/resume a source class, run one sweep request, manage dead letters, report. It creates no schedule; cadence is an operator decision.                                                                                                                                                  |
 | `atlas-github-comments`       | The GitHub-comments extraction feed: incremental, watermark-based extraction of the estate's issue and review comments into corpus records.                                                                                                                                                                            |
+| `atlas-github-objects`        | The GitHub objects leg of Atlas continuous ingestion (#18761): issue and PR bodies, default-branch commits and default-branch files, as `code-repo` candidates for the #6019 sweep runner (plan/commit against cursor and sweep state).                                                                                |
+| `atlas-chats`                 | The chats leg of Atlas continuous ingestion (#18762): Muse and Claude export drop dirs as session-logs candidates for the #6019 sweep runner; its `request` action prints the RunRequest it would hand the runner.                                                                                                     |
+| `atlas-latency-bench`         | The local latency harness for the Atlas search benchmark protocol (#18632): runs the monolith arm and the requested local fan-out arms over the golden eval set and prints the `atlas-latency-report/v1` JSON report. Fully offline: no model, no database, no network.                                                |
+| `atlas-series-diff`           | The cross-time comparison report over the query archive (#18612): reads daily `atlas-query-archive-YYYY-MM-DD.jsonl` files (decompressed by the caller) and reports how the archived answers differ across them; lines that are not archived answers are skipped, never fatal.                                         |
 | `atlas-cold-roundtrip-verify` | The standalone §7 cold-tier round-trip integrity check (#8230): packs a sample hot corpus to cold shards and restores it, rejecting unless spans, hashes, vectors and manifest fields all match. It takes **no arguments** — anything on its command line is a usage error (exit 2), so it has no `--version` surface. |
 
 The package build runs the test suite in its check phase and an install
@@ -227,8 +231,8 @@ deploy procedure itself is in the operations part of this book.
   source of truth and must be kept in step with `wrangler.toml`.
 - **Bindings (names only).** A Durable Object binding `QUERY_CACHE` (class
   `QueryCache`, SQLite-backed), a D1 binding `HOT_CACHE` (database name
-  `atlas-hot-cache`; the committed database id is a local placeholder,
-  replaced with the real id when the database is created at deploy time),
+  `atlas-hot-cache`; the provisioned database id is committed in both
+  Worker configs and its migrations run before release),
   and the plain variables `SERVICE_BASE` (the tunnel hostname the Worker
   calls the laptop service on) and `HOT_CACHE_ENABLED` (committed value
   `"false"`).

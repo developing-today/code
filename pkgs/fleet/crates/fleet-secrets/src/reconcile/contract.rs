@@ -288,7 +288,17 @@ pub const EVENT_SCHEMA_VERSION: u32 = 1;
 /// The kinds of public reconciliation events (schema v1). The
 /// allowlist is closed: an event kind not listed here cannot be
 /// journaled, and no kind carries a secret value — payloads are
-/// artifact references and digests only.
+/// opaque references and digests only.
+///
+/// Each kind serializes as the `action` of the reviewed
+/// `reconciliation-event-v1.schema.json` (the design artifact from
+/// #9159 / draft PR #9245, vendored beside this crate as
+/// `reconciliation-event-v1.schema.json`). The mapping is bijective
+/// once `outcome` is taken into account: `PlanApproved` is the
+/// `sync_started` action with outcome `planned` (a plan approval is
+/// the planned outcome of the run lifecycle, and no producer emits
+/// it — it is retained for the report projection), while
+/// `RunCreated` is `sync_started` with any other outcome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventKind {
     RunCreated,
@@ -306,33 +316,241 @@ pub enum EventKind {
 }
 
 impl EventKind {
+    /// The schema-v1 `action` this kind serializes as.
     pub fn as_str(&self) -> &'static str {
         match self {
-            EventKind::RunCreated => "run_created",
-            EventKind::ItemObserved => "item_observed",
-            EventKind::PlanApproved => "plan_approved",
+            EventKind::RunCreated => "sync_started",
+            EventKind::ItemObserved => "discovered",
+            EventKind::PlanApproved => "sync_started",
             EventKind::HistoryIntent => "history_intent",
-            EventKind::HistoryCreated => "history_created",
-            EventKind::HistoryVerified => "history_verified",
+            EventKind::HistoryCreated => "history_receipt",
+            EventKind::HistoryVerified => "backup_verified",
             EventKind::WriteIntent => "write_intent",
-            EventKind::WriteAccepted => "write_accepted",
-            EventKind::ReadbackVerified => "readback_verified",
-            EventKind::ItemCheckpointed => "item_checkpointed",
-            EventKind::OutboxDelivered => "outbox_delivered",
-            EventKind::RunCompleted => "run_completed",
+            EventKind::WriteAccepted => "write_receipt",
+            EventKind::ReadbackVerified => "verification_passed",
+            EventKind::ItemCheckpointed => "checkpoint_committed",
+            EventKind::OutboxDelivered => "outbox_receipt",
+            EventKind::RunCompleted => "sync_completed",
+        }
+    }
+
+    /// True when the schema permits a null `plan_digest` for this
+    /// kind's action (the schema's observational-action list).
+    pub fn is_observational(&self) -> bool {
+        matches!(
+            self,
+            EventKind::RunCreated
+                | EventKind::ItemObserved
+                | EventKind::PlanApproved
+                | EventKind::HistoryVerified
+        )
+    }
+
+    /// True when the schema's effect-action rule applies: the event
+    /// must carry `operation_id`, `idempotency_key`, `item_ref`,
+    /// `target_binding_ref`, `direction` and a non-null
+    /// `plan_digest`.
+    pub fn is_effect(&self) -> bool {
+        matches!(
+            self,
+            EventKind::HistoryIntent
+                | EventKind::HistoryCreated
+                | EventKind::WriteIntent
+                | EventKind::WriteAccepted
+        )
+    }
+}
+
+/// The schema-v1 `outcome` of a reconciliation event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventOutcome {
+    Observed,
+    Planned,
+    Accepted,
+    Verified,
+    Partial,
+    NeedsReview,
+    UnknownOutcome,
+    Failed,
+    Pending,
+}
+
+impl EventOutcome {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EventOutcome::Observed => "observed",
+            EventOutcome::Planned => "planned",
+            EventOutcome::Accepted => "accepted",
+            EventOutcome::Verified => "verified",
+            EventOutcome::Partial => "partial",
+            EventOutcome::NeedsReview => "needs_review",
+            EventOutcome::UnknownOutcome => "unknown_outcome",
+            EventOutcome::Failed => "failed",
+            EventOutcome::Pending => "pending",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<EventOutcome> {
+        Some(match name {
+            "observed" => EventOutcome::Observed,
+            "planned" => EventOutcome::Planned,
+            "accepted" => EventOutcome::Accepted,
+            "verified" => EventOutcome::Verified,
+            "partial" => EventOutcome::Partial,
+            "needs_review" => EventOutcome::NeedsReview,
+            "unknown_outcome" => EventOutcome::UnknownOutcome,
+            "failed" => EventOutcome::Failed,
+            "pending" => EventOutcome::Pending,
+            _ => return None,
+        })
+    }
+}
+
+/// The schema-v1 `data_class` of a reconciliation event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataClass {
+    Ordinary,
+    CaRoot,
+    Recovery,
+    Transient,
+    PublicArtifact,
+}
+
+impl DataClass {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DataClass::Ordinary => "ordinary",
+            DataClass::CaRoot => "ca-root",
+            DataClass::Recovery => "recovery",
+            DataClass::Transient => "transient",
+            DataClass::PublicArtifact => "public-artifact",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<DataClass> {
+        Some(match name {
+            "ordinary" => DataClass::Ordinary,
+            "ca-root" => DataClass::CaRoot,
+            "recovery" => DataClass::Recovery,
+            "transient" => DataClass::Transient,
+            "public-artifact" => DataClass::PublicArtifact,
+            _ => return None,
+        })
+    }
+}
+
+/// The schema-v1 `direction` of an effect event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventDirection {
+    LeftToRight,
+    RightToLeft,
+    Both,
+    Local,
+    None,
+}
+
+impl EventDirection {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EventDirection::LeftToRight => "left_to_right",
+            EventDirection::RightToLeft => "right_to_left",
+            EventDirection::Both => "both",
+            EventDirection::Local => "local",
+            EventDirection::None => "none",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<EventDirection> {
+        Some(match name {
+            "left_to_right" => EventDirection::LeftToRight,
+            "right_to_left" => EventDirection::RightToLeft,
+            "both" => EventDirection::Both,
+            "local" => EventDirection::Local,
+            "none" => EventDirection::None,
+            _ => return None,
+        })
+    }
+}
+
+/// The schema-v1 `sensitivity` of every reconciliation event.
+pub const EVENT_SENSITIVITY: &str = "restricted-metadata";
+
+/// The schema-v1 metadata a journal event carries beyond the
+/// step-1 core (event / run / kind / item). Every value is an
+/// opaque reference, a digest or a timestamp — never a secret
+/// value. `Default` is the synthetic-fixture baseline: producers
+/// override the fields their operation actually knows (operation
+/// and idempotency keys, binding refs, plan digest, evidence).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventMeta {
+    pub causal_event_ids: Vec<String>,
+    pub occurred_at: String,
+    pub observed_at: Option<String>,
+    pub actor_ref: String,
+    pub scope_epoch_id: String,
+    pub plan_digest: Option<String>,
+    pub policy_version: String,
+    pub mapping_version: String,
+    pub outcome: EventOutcome,
+    pub data_class: DataClass,
+    pub evidence_refs: Vec<String>,
+    pub operation_id: Option<String>,
+    pub idempotency_key: Option<String>,
+    pub source_binding_ref: Option<String>,
+    pub target_binding_ref: Option<String>,
+    pub direction: Option<EventDirection>,
+}
+
+impl Default for EventMeta {
+    fn default() -> Self {
+        EventMeta {
+            causal_event_ids: Vec::new(),
+            occurred_at: "1970-01-01T00:00:00Z".to_string(),
+            observed_at: None,
+            actor_ref: "actor:reconciler".to_string(),
+            scope_epoch_id: "epoch:genesis".to_string(),
+            plan_digest: None,
+            policy_version: "policy:v1".to_string(),
+            mapping_version: "mapping:v1".to_string(),
+            outcome: EventOutcome::Observed,
+            data_class: DataClass::Ordinary,
+            evidence_refs: Vec::new(),
+            operation_id: None,
+            idempotency_key: None,
+            source_binding_ref: None,
+            target_binding_ref: None,
+            direction: None,
         }
     }
 }
 
-/// One public journal event (schema v1 shape). Value-free: the only
-/// payload is an optional encrypted artifact reference.
+/// The deterministic synthetic-fixture plan digest for a run:
+/// SHA-256 of the run's plan identity string. A digest of
+/// canonical metadata only — never of a secret value. Production
+/// producers with a real plan document hash that document instead.
+pub fn synthetic_plan_digest(run_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"fleet-reconcile-plan-v1:");
+    hasher.update(run_id.as_bytes());
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// One public journal event (schema v1 shape). Value-free: the
+/// payload is opaque references and digests only; an encrypted
+/// artifact is referenced through `meta.evidence_refs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventRecord {
     pub event_id: String,
     pub run_id: String,
     pub kind: EventKind,
     pub item: Option<LogicalId>,
-    pub artifact_ref: Option<EncryptedArtifactRef>,
+    pub meta: EventMeta,
 }
 
 /// How one external operation ended, as recorded in its receipt.

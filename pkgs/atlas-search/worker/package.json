@@ -5,13 +5,14 @@
     "@cloudflare/workers-types": "^5.20261129.1",
     "typescript": "^7.0.2",
     "vitest": "^4.1.0",
-    "wrangler": "4.169.0",
-    "cf": "1.0.0-rc.6"
+    "wrangler": "4.169.1",
+    "cf": "1.0.0-rc.7"
   },
   "name": "atlas-search-worker",
   "private": true,
   "scripts": {
     "deploy": "cf workers versions create",
+    "record-deploy": "node scripts/record-deploy.mjs",
     "dev": "wrangler dev",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

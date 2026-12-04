@@ -9,6 +9,8 @@
 //! - `51` / `59` for not-found and bad-request errors
 //! - `60` for client-certificate-required routes.
 
+pub mod curator;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::net::SocketAddr;
@@ -186,6 +188,7 @@ impl GeminiRegistry {
             let mut body = String::from(concat!(
                 "# id Gemini Platform\n\n",
                 "## Overview\n\n",
+                "Standalone app surface - not a world session: apps here run outside any world, with no world authority, history, or journal.\n\n",
                 "* Native TLS 1.2/1.3 Gemini capsule (zero WebAssembly)\n",
                 "* Supports Gemini status classes 1x through 6x\n",
                 "> Served directly by id-platform-gemini with SHA-256 TOFU pinning.\n",
@@ -385,7 +388,11 @@ pub fn gemtext_to_compat_html(app_id: &str, gemtext: &str) -> String {
         } else if let Some(rest) = line.strip_prefix("=> ") {
             let mut parts = rest.trim().splitn(2, char::is_whitespace);
             let url = parts.next().unwrap_or("/");
-            let label = parts.next().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(url);
+            let label = parts
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(url);
             let target = if url.starts_with("http://") || url.starts_with("https://") {
                 url.to_owned()
             } else {
@@ -574,8 +581,7 @@ pub async fn fetch_gemini_tofu(
     let mut response = Vec::new();
     match tls.read_to_end(&mut response).await {
         Ok(_) => {}
-        Err(err)
-            if err.kind() == std::io::ErrorKind::UnexpectedEof && !response.is_empty() => {}
+        Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof && !response.is_empty() => {}
         Err(err) => return Err(err).context("read Gemini response"),
     }
 
@@ -661,6 +667,25 @@ mod tests {
     }
 
     #[test]
+    fn root_gemtext_declares_standalone_non_world_surface() {
+        // Oracle: #18621 acceptance — the Gemini root, visible before a
+        // client opens any app, declares this platform a separate,
+        // non-world surface.
+        let reg = GeminiRegistry::new();
+        let root = reg.dispatch_request("gemini://localhost/\r\n");
+        assert_eq!(root.status, 20);
+        assert!(
+            root.body.contains("not a world session"),
+            "root gemtext must declare the non-world surface: {}",
+            root.body
+        );
+        assert!(
+            root.body
+                .contains("no world authority, history, or journal")
+        );
+    }
+
+    #[test]
     fn generates_self_signed_tls_identity_and_acceptor() {
         let id = generate_self_signed_tls(vec!["localhost".into(), "127.0.0.1".into()]).unwrap();
         assert_eq!(id.sha256_fingerprint.len(), 64);
@@ -709,7 +734,10 @@ mod tests {
         for (url, expected_status, expected_meta) in cases {
             let resp = reg.dispatch_request(url);
             assert_eq!(resp.status, expected_status, "url={url:?}");
-            assert!(resp.body.is_empty(), "non-2x body must be empty for {url:?}");
+            assert!(
+                resp.body.is_empty(),
+                "non-2x body must be empty for {url:?}"
+            );
             if let Some(meta) = expected_meta {
                 assert_eq!(resp.meta, meta, "url={url:?}");
             }
@@ -741,7 +769,8 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let tls_id = generate_self_signed_tls(vec!["localhost".into(), "127.0.0.1".into()]).unwrap();
+        let tls_id =
+            generate_self_signed_tls(vec!["localhost".into(), "127.0.0.1".into()]).unwrap();
         let expected_fp = tls_id.sha256_fingerprint.clone();
         let acceptor = build_tls_acceptor(&tls_id).unwrap();
         let handle = tokio::spawn(serve_gemini(listener, acceptor, reg));
@@ -842,7 +871,11 @@ mod tests {
             header.len()
         );
         let (_, meta) = header.split_once(' ').unwrap();
-        assert!(meta.len() <= 1024, "META exceeded 1024 bytes: {}", meta.len());
+        assert!(
+            meta.len() <= 1024,
+            "META exceeded 1024 bytes: {}",
+            meta.len()
+        );
 
         // Also test exact 1024-byte short-host URL (`gemini://a/` + 1013 'x's -> "Not Found: " + 1013 = 1024).
         let short_host_url = format!("gemini://a/{}\r\n", "x".repeat(1013));

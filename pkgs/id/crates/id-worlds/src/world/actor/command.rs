@@ -42,6 +42,7 @@ impl WorldCommand {
             Self::ViewAt { .. } => "ViewAt",
             Self::InstallProgram { .. } => "InstallProgram",
             Self::InstallProgramAuthorized { .. } => "InstallProgramAuthorized",
+            Self::UpgradeProgram { .. } => "UpgradeProgram",
             Self::Presence { .. } => "Presence",
             Self::SubmitFormResult { .. } => "SubmitFormResult",
             Self::UpdateCaps { .. } => "UpdateCaps",
@@ -50,6 +51,10 @@ impl WorldCommand {
             Self::ExecutionProfileInfo { .. } => "ExecutionProfileInfo",
             Self::SetPresentationPolicy { .. } => "SetPresentationPolicy",
             Self::PresentationPolicyInfo { .. } => "PresentationPolicyInfo",
+            Self::SetHttpFetchSources { .. } => "SetHttpFetchSources",
+            Self::HttpFetchSourcesInfo { .. } => "HttpFetchSourcesInfo",
+            Self::ActiveInstallInfo { .. } => "ActiveInstallInfo",
+            Self::SetInstallPolicy { .. } => "SetInstallPolicy",
             Self::ManifestState { .. } => "ManifestState",
             Self::AdminScheduleAt { .. } => "AdminScheduleAt",
             Self::AdminCancelSchedule { .. } => "AdminCancelSchedule",
@@ -142,6 +147,9 @@ pub(crate) enum WorldCommand {
     },
     ParticipantId {
         token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
         reply: oneshot::Sender<Result<u64>>,
     },
     /// Authorize a live capability for a scope set without performing
@@ -242,6 +250,9 @@ pub(crate) enum WorldCommand {
     },
     Snapshot {
         token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
         reply: oneshot::Sender<Result<WorldSnapshot>>,
     },
     /// Admin-authorized web rendering; the caller must validate the admin
@@ -282,6 +293,21 @@ pub(crate) enum WorldCommand {
         /// The trust decision that admitted the module, for the audit
         /// journal (#1069). `None` records no decision.
         trust: Option<crate::world::TrustDecision>,
+        program: Box<dyn WorldProgram>,
+        reply: oneshot::Sender<Result<WorldEvent>>,
+    },
+    /// Replace the running program with `program` while carrying the
+    /// running program's state into it (#8546). Refused, with the old
+    /// program left running untouched, when the state cannot be carried.
+    UpgradeProgram {
+        module_hash: String,
+        seed: u64,
+        provenance: Option<ModuleProvenance>,
+        /// The builder participant who ordered the upgrade, for the audit
+        /// journal. `None` means the admin upgraded.
+        upgraded_by: Option<u64>,
+        /// The trust decision that admitted the module (#1069).
+        trust: Option<TrustDecision>,
         program: Box<dyn WorldProgram>,
         reply: oneshot::Sender<Result<WorldEvent>>,
     },
@@ -343,6 +369,28 @@ pub(crate) enum WorldCommand {
     /// publishes it so a user can see it before joining (#5970 §5).
     PresentationPolicyInfo {
         reply: oneshot::Sender<id_core::presentation_policy::PresentationPolicy>,
+    },
+    /// Host: durably replace the active program's declared `http.fetch`
+    /// source set (#18746, #18887). Journaled only when it changes; the
+    /// reply says whether it did.
+    SetHttpFetchSources {
+        sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+        reply: oneshot::Sender<Result<bool>>,
+    },
+    /// Read the active program's declared `http.fetch` source set.
+    HttpFetchSourcesInfo {
+        reply: oneshot::Sender<Option<Vec<crate::world_caps::HttpFetchSource>>>,
+    },
+    /// Host: read the active install as journaled (#8546): the active
+    /// module hash and its recorded provenance.
+    ActiveInstallInfo {
+        reply: oneshot::Sender<(Option<String>, Option<ModuleProvenance>)>,
+    },
+    /// Host: change how the active bundle install follows later versions
+    /// (#8546), journaled before the reply. Replies whether it changed.
+    SetInstallPolicy {
+        policy: crate::world::InstallPolicy,
+        reply: oneshot::Sender<Result<bool>>,
     },
     /// Admin: read the manifest-reconciliation state — the active install
     /// seed and the pending schedules. The seed stays inside the actor and
