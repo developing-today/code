@@ -12,7 +12,8 @@
 # filesystem are all local stdio servers, and the streamable-HTTP leg
 # (#1990 item 5) is mcp-proxy on loopback wrapping mcp-server-time.
 # The one internet-dependent
-# leg (the real registry) is deliberately NOT here (#65, #1990).
+# leg (the real registry) is deliberately NOT here (#65, #1990); it
+# runs isolated in .github/workflows/mcpx-realregistry.yml.
 
 name: mcpx realsoftware nightly
 

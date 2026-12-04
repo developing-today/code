@@ -175,6 +175,20 @@ and the reader's health view and tier in `machine_view`. With both identity
 settings unset, automatic queue claims keep their existing behavior and
 legacy placement records omit those two fields.
 
+Lanes whose names do not use the `oc-` or `code-` prefix may set
+`FLEET_PLACEMENT_OPTION` to `opencode-session`, `aster-codex`, or `Muse`.
+That explicit option overrides lane-prefix inference; an unrecognized value
+suppresses record emission instead of guessing.
+
+For a pool-drawn option with no current monthly quota observation, a runtime
+may explicitly set `FLEET_PLACEMENT_B4_POOL_ID` and
+`FLEET_PLACEMENT_B4_REASON` while leaving `FLEET_PLACEMENT_QUOTA_CURRENT`
+unset. The answers pass `pool_read_unobtainable` and a read timestamp; the
+record marks `b4_unknown_read_relied_on` and logs the stated reason. The option
+in the policy names the pool being relied on. It does not invent a quota
+percentage. Use a quota-current read whenever the gatherer exposes a fresh
+monthly observation for the pool.
+
 ## Not in this PoC (the rollout this PoC is reviewed for)
 
 - Wiring into the OpenChamber dispatcher (the second named path) — that is

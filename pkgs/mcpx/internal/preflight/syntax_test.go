@@ -89,6 +89,76 @@ func TestSyntaxCheckAsksEachRuntimesOwnParser(t *testing.T) {
 	}
 }
 
+// TestCompilePolicyUsesNodeCapabilityOnlyForAuto: the runtime oracle is
+// decisive—Node's unsupported status requests compilation, while a parse
+// error does not; off and always ignore the probe. The file extension oracle
+// keeps JavaScript on the direct path in auto mode.
+func TestCompilePolicyUsesNodeCapabilityOnlyForAuto(t *testing.T) {
+	dir := t.TempDir()
+	bin, _, _ := fakeSyntaxRuntime(t, dir, "fake-node")
+	unsupported := writeProgram(t, dir, "old.ts", "OLD\n")
+	nativeEnum := writeProgram(t, dir, "native-enum.ts", "enum Flavor { Vanilla };\n")
+	broken := writeProgram(t, dir, "bad.ts", "BAD\n")
+	plainJS := writeProgram(t, dir, "plain.js", "OLD\n")
+	for _, tc := range []struct {
+		name  string
+		mode  string
+		entry string
+		want  bool
+	}{
+		{"auto unsupported TypeScript", "auto", unsupported, true},
+		{"auto native non-erasable TypeScript", "auto", nativeEnum, false},
+		{"auto syntax error", "auto", broken, false},
+		{"auto JavaScript", "auto", plainJS, false},
+		{"off unsupported TypeScript", "off", unsupported, false},
+		{"always JavaScript", "always", plainJS, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := preflight.ShouldCompile(context.Background(), tc.mode,
+				preflight.SyntaxRuntime{Kind: "node", Bin: bin}, tc.entry)
+			if err != nil || got != tc.want {
+				t.Fatalf("ShouldCompile(%q) = %t, %v; want %t, nil", tc.mode, got, err, tc.want)
+			}
+		})
+	}
+	for _, kind := range []string{"bun", "deno"} {
+		got, err := preflight.ShouldCompile(context.Background(), "auto",
+			preflight.SyntaxRuntime{Kind: kind, Bin: bin}, unsupported)
+		if err != nil || got {
+			t.Fatalf("auto should keep %s on its direct TypeScript path: got %t, %v", kind, got, err)
+		}
+	}
+}
+
+// TestCompileWritesTheBundledArtifact: the fake Deno compiler records its
+// output path and writes the artifact there; that file is the oracle for
+// Compile's WorkRoot destination contract.
+func TestCompileWritesTheBundledArtifact(t *testing.T) {
+	dir := t.TempDir()
+	entry := writeProgram(t, dir, "main.ts", "export const answer: number = 42;\n")
+	bin := filepath.Join(dir, "deno")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+
+		"while [ $# -gt 0 ]; do\n"+
+		"  if [ \"$1\" = --output ]; then shift; out=\"$1\"; fi\n"+
+		"  shift\n"+
+		"done\n"+
+		"printf 'bundled' > \"$out\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	workRoot := filepath.Join(dir, "exec", "catalogue-hash")
+	if err := os.MkdirAll(workRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(workRoot, "compiled.mjs")
+	if err := preflight.Compile(context.Background(), bin, entry, out); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil || string(got) != "bundled" {
+		t.Fatalf("compiled artifact = %q, %v; want WorkRoot artifact", got, err)
+	}
+}
+
 func TestSyntaxErrorPoliciesNameTheRuntimeAndDoNotClaimATypeCheck(t *testing.T) {
 	dir := t.TempDir()
 	bin, _, _ := fakeSyntaxRuntime(t, dir, "fake-node")

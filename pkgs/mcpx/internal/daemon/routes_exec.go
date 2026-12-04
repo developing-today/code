@@ -219,6 +219,7 @@ func (s *Server) ExecService() *execsvc.Service {
 		set.List("script.runtimeOrder"), set.String("script.profiles"))
 	lim.CaptureConsole = set.Bool("script.captureConsole")
 	lim.Typecheck = set.String("script.check")
+	lim.Compile = set.String("script.compile")
 	lim.TypeCheckOnError = set.String("script.checkOnError")
 	lim.TypeCheckOnUnsupported = set.String("script.checkOnUnsupported")
 	lim.CheckJs = set.Bool("script.checkJs")

@@ -54,10 +54,12 @@ Usage:
 """
 
 import argparse
+import fcntl
 import importlib.util
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -175,26 +177,45 @@ def run(
     work.mkdir(parents=True, exist_ok=True)
     report = {}
     for db in databases:
-        stage = work / db
-        stage.mkdir(parents=True, exist_ok=True)
+        # Restic retention groups snapshots by source path. Keep one
+        # stable stage path per database across cycles, and lock it so a
+        # concurrent manual/timer run cannot clear another run's input.
+        lock_path = work.with_name(work.name + ".%s.lock" % db)
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
         try:
-            dump, sqlite = export_one(db, stage, export_cmd)
-            manifest = CLASS_A.build_manifest_from_dump_file(
-                db, str(sqlite), str(dump), exported_at
-            )
-            (stage / "manifest.json").write_text(
-                json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
-            compress_dump(dump, stage / ("%s.sql.zst" % db), compress_cmd)
-            dump.unlink()
-            sqlite.unlink()
-            restic_backup(db, stage, repo, restic_bin, password_env, env)
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError("another mesh run holds the %s stage lock" % db)
+            stage = work / db
+            if stage.is_symlink():
+                raise RuntimeError("refusing symlinked stage path for %s" % db)
+            if stage.exists():
+                shutil.rmtree(stage)
+            stage.mkdir(mode=0o700)
+            try:
+                dump, sqlite = export_one(db, stage, export_cmd)
+                manifest = CLASS_A.build_manifest_from_dump_file(
+                    db, str(sqlite), str(dump), exported_at
+                )
+                (stage / "manifest.json").write_text(
+                    json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8",
+                )
+                compress_dump(dump, stage / ("%s.sql.zst" % db), compress_cmd)
+                dump.unlink()
+                sqlite.unlink()
+                restic_backup(db, stage, repo, restic_bin, password_env, env)
+            finally:
+                if stage.exists() and not stage.is_symlink():
+                    shutil.rmtree(stage)
             report[db] = "ok"
             print("turso-mesh-restic: %s: snapshot filed" % db)
         except Exception as exc:  # per-db isolation is the contract
             report[db] = "failed: %s" % exc
             print("turso-mesh-restic: %s: ERROR: %s" % (db, exc), file=sys.stderr)
+        finally:
+            os.close(lock_fd)
     if retention and any(v == "ok" for v in report.values()):
         try:
             restic_retention(repo, restic_bin, env)

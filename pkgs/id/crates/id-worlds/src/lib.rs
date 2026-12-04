@@ -9,11 +9,12 @@
 //! - The runtime: [`world`] (core, actor, replica, replication,
 //!   handle), [`world_session`], [`world_hub`], [`world_net`],
 //!   [`world_store`], [`world_records`], [`world_compile`],
-//!   [`world_functions`], [`world_native`], [`world_fixture`],
+//!   [`world_functions`], [`world_intent`], [`world_native`], [`world_fixture`],
 //!   [`world_cache`] and, under the `sandbox` feature, [`sandbox`] —
 //!   the wasmtime guest runner whose fuel budgets are the split's
-//!   determinism canary — and `world_function_host`, the per-function
-//!   instances behind [`world_functions`].
+//!   determinism canary — `world_function_host`, the per-function
+//!   instances behind [`world_functions`], and `world_function_tick`,
+//!   the per-tick mapping over them.
 //! - [`host`]: host mode's supervisor state for #10693 (packet P1) — the
 //!   lifecycle host file, transitions, rebuild, per-state census, and
 //!   the replaying supervisor over one data root; [`host_opener`] puts
@@ -131,8 +132,11 @@ pub mod world_export;
 pub mod world_fixture;
 #[cfg(feature = "sandbox")]
 pub mod world_function_host;
+#[cfg(feature = "sandbox")]
+pub mod world_function_tick;
 pub mod world_functions;
 pub mod world_hub;
+pub mod world_intent;
 pub mod world_line;
 pub mod world_memo;
 pub mod world_native;
