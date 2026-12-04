@@ -190,3 +190,79 @@ read_card = |id| List.fold_with_index(suits, Err({}), |found, suit, suit_index|
                 result
             })
     })
+
+fixture_deck = [
+    "CA", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "CJ", "CQ", "CK",
+    "DA", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10", "DJ", "DQ", "DK",
+    "HA", "H2", "H3", "H4", "H5", "H6", "H7", "H8", "H9", "H10", "HJ", "HQ", "HK",
+    "SA", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "SJ", "SQ", "SK",
+]
+
+opening_fixture = match Game.start(fixture_deck) {
+    Ok(opening) => opening
+    Err(_) => crash "Solitaire fixture must be a valid deal"
+}
+
+play_required : Game.State, Game.Move -> Game.State
+play_required = |state, command| match Game.play(state, command) {
+    Ok(next) => next
+    Err(_) => crash "Solitaire fixture expected a legal command"
+}
+
+expect {
+    after_draw = play_required(opening_fixture, Game.Move.Draw)
+    after_ace = play_required(after_draw, Game.Move.TableauToFoundation(0))
+    after_ace.sequence == 2 and after_ace.supply.waste == ["H3"] and
+    after_ace.foundations == [1, 0, 0, 0] and
+    List.first(after_ace.piles) == Ok({ hidden: [], visible: [] }) and !after_ace.won
+}
+
+tableau_fixture : Game.State
+tableau_fixture = {
+    ..opening_fixture,
+    piles: [
+        { hidden: ["C7"], visible: ["HQ", "SJ"] },
+        { hidden: [], visible: ["CK"] },
+        { hidden: [], visible: ["DK"] },
+        { hidden: [], visible: [] },
+    ],
+}
+
+expect {
+    next = play_required(tableau_fixture, Game.Move.TableauToTableau({ source: 0, dest: 1, count: 2 }))
+    next.sequence == 1 and List.get(next.piles, 0) == Ok({ hidden: [], visible: ["C7"] }) and
+    List.get(next.piles, 1) == Ok({ hidden: [], visible: ["CK", "HQ", "SJ"] })
+}
+
+expect match Game.play(tableau_fixture, Game.Move.TableauToTableau({ source: 0, dest: 2, count: 2 })) {
+    Err(Game.Failure.InvalidMove) => Bool.True
+    _ => Bool.False
+}
+
+expect match Game.play(tableau_fixture, Game.Move.TableauToTableau({ source: 0, dest: 3, count: 2 })) {
+    Err(Game.Failure.InvalidMove) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    moved_king = play_required(tableau_fixture, Game.Move.TableauToTableau({ source: 1, dest: 3, count: 1 }))
+    List.get(moved_king.piles, 3) == Ok({ hidden: [], visible: ["CK"] }) and moved_king.sequence == 1
+}
+
+finish_fixture : Game.State
+finish_fixture = {
+    ..opening_fixture,
+    piles: [],
+    supply: { stock: [], waste: ["SK"], may_recycle: Bool.True },
+    foundations: [13, 13, 13, 12],
+    sequence: 40,
+}
+
+expect {
+    won = play_required(finish_fixture, Game.Move.WasteToFoundation)
+    refused = match Game.play(won, Game.Move.Draw) {
+        Err(Game.Failure.Won) => Bool.True
+        _ => Bool.False
+    }
+    won.won and won.sequence == 41 and won.foundations == [13, 13, 13, 13] and won.supply.waste == [] and refused
+}
