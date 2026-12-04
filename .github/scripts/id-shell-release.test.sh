@@ -12,12 +12,13 @@ fi
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 release="$root/.github/scripts/id-shell-release.sh"
-expected=$(printf '%s\n' \
-  'app=id-tui-shell' \
-  'platform=linux-x86_64' \
-  'version=0.1.0' \
-  'tag=id-tui-shell/linux-x86_64/v0.1.0' \
-  'asset_base=id-tui-shell-linux-x86_64-v0.1.0')
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/pkgs/id/crates/id-tui-shell/Cargo.toml" | head -n 1)
+[[ -n $version ]] || {
+  echo "id-shell-release.test.sh: TUI manifest has no version" >&2
+  exit 1
+}
+expected=$(printf 'app=id-tui-shell\nplatform=linux-x86_64\nversion=%s\ntag=id-tui-shell/linux-x86_64/v%s\nasset_base=id-tui-shell-linux-x86_64-v%s\n' \
+  "$version" "$version" "$version")
 actual=$(bash "$release" --plan id-tui-shell linux-x86_64)
 if [[ $actual != "$expected" ]]; then
   printf 'expected plan:\n%s\nactual plan:\n%s\n' "$expected" "$actual" >&2
