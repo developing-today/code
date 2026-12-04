@@ -249,35 +249,30 @@ fn relocate(
                 "value": value,
                 "reason": reason.as_str(),
             });
-            match extras.get_mut("$relocated") {
-                Some(Value::Array(items)) => items.push(entry),
-                Some(_) => {
-                    // A non-array already sits at the reserved key:
-                    // preserve it as the first entry, then append.
-                    let prior = extras
-                        .insert(
-                            "$relocated".to_string(),
-                            Value::Array(Vec::new()),
-                        )
-                        .expect("key checked present");
-                    let first = serde_json::json!({
+            let has_array = matches!(
+                extras.get("$relocated"),
+                Some(Value::Array(_))
+            );
+            if !has_array {
+                // No reserved array yet. A non-array already sitting
+                // at the reserved key is preserved as its first
+                // entry; then the new entry is appended.
+                let mut items = Vec::new();
+                if let Some(prior) = extras.remove("$relocated") {
+                    items.push(serde_json::json!({
                         "path": "$relocated",
                         "value": prior,
                         "reason": ReportReason::UnknownField.as_str(),
-                    });
-                    if let Some(Value::Array(items)) =
-                        extras.get_mut("$relocated")
-                    {
-                        items.push(first);
-                        items.push(entry);
-                    }
+                    }));
                 }
-                None => {
-                    extras.insert(
-                        "$relocated".to_string(),
-                        Value::Array(vec![entry]),
-                    );
-                }
+                extras.insert(
+                    "$relocated".to_string(),
+                    Value::Array(items),
+                );
+            }
+            if let Some(Value::Array(items)) = extras.get_mut("$relocated")
+            {
+                items.push(entry);
             }
         }
     }
@@ -565,7 +560,7 @@ pub fn project_metadata(exact_bytes: &[u8]) -> MetadataProjection {
             reason: ReportReason::Unversioned,
         });
         return MetadataProjection {
-            artifact_id,
+            artifact_id: artifact_id.clone(),
             status: Compatibility::LegacyUnversioned,
             schema_version: None,
             fields: None,
@@ -961,11 +956,11 @@ mod tests {
             let kind_kept = extras.get("kind")
                 .is_some_and(|v| v.as_str() == Some(token.as_str()));
             let key_kept = extras.get(&key)
-                .is_some_and(|v| *v == object["fields"][&key]);
+                .is_some_and(|v| *v == object["fields"][key.as_str()]);
             let in_relocated = extras.get("$relocated")
                 .and_then(Value::as_array)
                 .is_some_and(|items| items.iter().any(|e| e["value"] == Value::String(token.clone()))
-                    && items.iter().any(|e| e["value"] == object["fields"][&key]));
+                    && items.iter().any(|e| e["value"] == object["fields"][key.as_str()]));
             prop_assert!(kind_kept || in_relocated);
             prop_assert!(key_kept || in_relocated);
         }
