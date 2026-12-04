@@ -192,6 +192,17 @@ pub struct WorldLimits {
     /// Trim the journal behind a program snapshot once this many events were
     /// committed since the last one. `0` disables checkpointing.
     pub checkpoint_every: u64,
+    /// Soft journal-byte checkpoint trigger (#19836, C-6305-S2): trim
+    /// at whichever comes first, this many journal bytes appended
+    /// since the last checkpoint or `checkpoint_every` events.
+    /// `0` disables the byte trigger. The default is `0` — NOT a
+    /// measured value: selecting a non-zero default waits on the
+    /// reference-laptop plus server-class compaction/RSS matrix
+    /// (the parked measurement gate recorded on #19836), and a
+    /// default is never inferred from a latency sample. Still bound
+    /// by `checkpoint_every`: `checkpoint_every = 0` disables
+    /// checkpointing entirely, byte trigger included.
+    pub checkpoint_soft_bytes: u64,
     /// When the world's journal acknowledges an append relative to the
     /// sync that makes it durable (#557). Runtime configuration, not
     /// journaled; the default [`JournalAckMode::Sync`] is the original
@@ -228,6 +239,7 @@ impl Default for WorldLimits {
             presentation_bytes: 8192,
             snapshot_bytes: 512 * 1024,
             checkpoint_every: 1000,
+            checkpoint_soft_bytes: 0,
             journal_ack_mode: JournalAckMode::Sync,
             min_tick_ms: 1000,
             grant_on_use: false,

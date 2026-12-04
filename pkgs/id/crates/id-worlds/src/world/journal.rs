@@ -1624,6 +1624,14 @@ pub trait WorldJournal: Send + 'static {
     fn compact(&mut self, _entries: &[JournalEntry]) -> Result<()> {
         bail!("this journal cannot be compacted")
     }
+
+    /// Bytes appended since this journal's last successful compaction
+    /// (or since it was opened) — the growth the soft journal-byte
+    /// checkpoint trigger (#19836) reads. Journals that do not track
+    /// growth report 0, which never fires the byte trigger.
+    fn growth_since_compact(&self) -> u64 {
+        0
+    }
 }
 
 /// A byte-exact, newline-terminated journal image captured by the actor.

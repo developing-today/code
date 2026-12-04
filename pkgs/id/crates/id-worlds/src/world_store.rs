@@ -76,6 +76,13 @@ pub struct FileJournal {
     /// Bytes currently in the journal file, tracked across appends and
     /// compactions so the cap check never stats the file on the hot path.
     bytes: u64,
+    /// Bytes appended since the last successful compaction (or since
+    /// open) — the growth the soft journal-byte checkpoint trigger
+    /// (#19836) reads. Reset by every successful `compact`, which
+    /// re-baselines the journal; a failed compaction leaves it
+    /// standing, so the trigger stays due and the previous journal
+    /// remains authoritative.
+    growth_bytes: u64,
     /// The byte cap this journal enforces (see [`MAX_JOURNAL_BYTES`]).
     max_bytes: u64,
     /// When appends are acknowledged relative to the sync that makes
@@ -449,6 +456,7 @@ impl FileJournal {
             broken: false,
             version,
             bytes: good_len,
+            growth_bytes: 0,
             max_bytes,
             ack_mode,
             unsynced_appends: 0,
@@ -608,6 +616,21 @@ impl FileJournal {
         self.unsynced_appends
     }
 
+    /// Bytes appended since the last successful compaction (or since
+    /// open) — the growth the soft journal-byte checkpoint trigger
+    /// (#19836) reads.
+    #[must_use]
+    pub fn growth_since_compact(&self) -> u64 {
+        self.growth_bytes
+    }
+
+    /// Current journal size in bytes (the tracked total the byte cap
+    /// is enforced against).
+    #[must_use]
+    pub fn journal_bytes(&self) -> u64 {
+        self.bytes
+    }
+
     /// Write one already-encoded append payload (`appends` counts the
     /// entries in it: 1 for `append`, the batch length for
     /// `append_batch`) and treat it per this journal's ack mode: sync
@@ -651,6 +674,10 @@ impl WorldJournal for FileJournal {
         self.ack_mode
     }
 
+    fn growth_since_compact(&self) -> u64 {
+        self.growth_bytes
+    }
+
     fn sync(&mut self) -> Result<()> {
         self.sync_durable().context("sync world journal")
     }
@@ -685,6 +712,7 @@ impl WorldJournal for FileJournal {
         self.append_write(&line, 1)
             .context("write world journal append")?;
         self.bytes = new_bytes;
+        self.growth_bytes += line.len() as u64;
         Ok(())
     }
 
@@ -729,6 +757,7 @@ impl WorldJournal for FileJournal {
         self.append_write(&batch, entries.len() as u64)
             .context("write world journal batch")?;
         self.bytes = new_bytes;
+        self.growth_bytes += batch.len() as u64;
         Ok(())
     }
 
@@ -869,6 +898,13 @@ impl WorldJournal for FileJournal {
         // (this is how a checkpoint trim brings an over-cap journal back
         // under its cap, and how transactions account for their bytes).
         self.bytes = compacted_bytes;
+        // The replacement journal is the new baseline for the soft
+        // byte trigger (#19836): growth restarts from here. This line
+        // is reached only after the sibling file was built, synced,
+        // renamed, and the directory synced — a failure anywhere
+        // earlier returned with the old journal and the old growth
+        // count intact.
+        self.growth_bytes = 0;
         // The replacement was built, synced and renamed before this
         // point, so every entry it holds is durable: a compaction is a
         // sync point in every ack mode.
@@ -3780,6 +3816,67 @@ mod tests {
         drop(journal);
         let (_journal, replayed) = FileJournal::open_with_max_bytes(&path, "w", cap).unwrap();
         assert_eq!(replayed.len(), trimmed.len() + 1, "writes resumed");
+    }
+
+    // #19836: growth accounting — appends and batches add their exact
+    // encoded lengths, a successful compact re-baselines growth to
+    // zero, and the journal restored after the compact replays
+    // exactly the compacted entries (the property oracle:
+    // restore(compact(history)) == restore(history) at the journal
+    // layer; world-state equality is covered by the checkpoint
+    // restore tests).
+    #[test]
+    fn checkpoint_byte_growth_tracks_appends_and_resets_on_compact() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let (mut journal, entries) = FileJournal::open(&path, "w").unwrap();
+        // Opening a fresh journal appends its header: growth counts it.
+        let baseline = journal.growth_since_compact();
+        assert!(baseline > 0, "the header append is journal growth");
+        assert_eq!(journal.journal_bytes(), baseline);
+
+        let entry = JournalEntry::CapsGranted {
+            granted: vec!["chat".to_owned()],
+        };
+        let entry_len = serde_json::to_vec(&entry).unwrap().len() as u64 + 1;
+        journal.append(&entry).unwrap();
+        assert_eq!(journal.growth_since_compact(), baseline + entry_len);
+        journal.append_batch(&[entry.clone(), entry.clone()]).unwrap();
+        assert_eq!(journal.growth_since_compact(), baseline + 3 * entry_len);
+
+        // Compact to header + the one entry: growth re-baselines, and
+        // a reopen replays exactly the compacted image.
+        let mut compacted = entries.clone();
+        compacted.push(entry.clone());
+        journal.compact(&compacted).unwrap();
+        assert_eq!(journal.growth_since_compact(), 0);
+        drop(journal);
+        let (mut journal, replayed) = FileJournal::open(&path, "w").unwrap();
+        assert_eq!(replayed, compacted);
+        // Growth restarts from the compacted baseline.
+        journal.append(&entry).unwrap();
+        assert_eq!(journal.growth_since_compact(), entry_len);
+    }
+
+    // #19836: the soft byte trigger never weakens the hard cap — an
+    // append that would cross the cap is refused before writing,
+    // with the soft accounting left exactly as it was.
+    #[test]
+    fn checkpoint_byte_growth_never_crosses_the_hard_cap() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let cap = 512;
+        let (mut journal, _entries) = FileJournal::open_with_max_bytes(&path, "w", cap).unwrap();
+        let bulk = JournalEntry::CapsGranted {
+            granted: vec!["x".repeat(200)],
+        };
+        journal.append(&bulk).unwrap();
+        let growth_before = journal.growth_since_compact();
+        let bytes_before = journal.journal_bytes();
+        assert!(journal.append(&bulk).is_err(), "the cap refuses");
+        assert_eq!(journal.growth_since_compact(), growth_before);
+        assert_eq!(journal.journal_bytes(), bytes_before);
+        assert!(journal.journal_bytes() <= cap);
     }
 
     // The production cap leaves ordinary appends untouched, and a capped

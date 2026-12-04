@@ -2269,11 +2269,17 @@ impl WorldActor {
     /// Trim the journal behind a verified snapshot, at most once per run of
     /// commits and never while the program cannot snapshot.
     async fn compact_if_due(&mut self) {
+        // The byte trigger (#19836) reads the journal's own growth
+        // accounting; a world without a journal has no growth.
+        let journal_growth = self
+            .journal
+            .as_deref()
+            .map_or(0, |journal| journal.growth_since_compact());
         if self.read_only
             || self.compaction_off
             || self.storage_failed
             || !self.program_healthy
-            || !self.core.checkpoint_due()
+            || !self.core.checkpoint_due_with_growth(journal_growth)
         {
             return;
         }
@@ -3190,6 +3196,72 @@ mod replication_feed_tests {
         };
         assert_eq!(snapshot.bytes, std::fs::read(path).unwrap());
         assert!(snapshot.bytes.ends_with(b"\n"));
+    }
+
+    /// #19836: the soft journal-byte trigger fires a checkpoint
+    /// before the event-count trigger, and only under the same gates:
+    /// `checkpoint_every = 0` disables it, and a zero soft target
+    /// disables the byte trigger alone.
+    #[tokio::test]
+    async fn checkpoint_byte_trigger_fires_before_the_count_trigger() {
+        let dir = TempDir::new().unwrap();
+        // Byte trigger armed: count trigger far away, soft target of
+        // 1 byte — the fresh journal's header append already grew it.
+        let path = dir.path().join("byte.jsonl");
+        let mut limits = WorldLimits::default();
+        limits.checkpoint_every = 1_000;
+        limits.checkpoint_soft_bytes = 1;
+        let core = WorldCore::new("lobby", limits).unwrap();
+        let (journal, _) = crate::world_store::FileJournal::open(&path, "lobby").unwrap();
+        assert!(journal.growth_since_compact() >= 1);
+        let mut actor =
+            WorldActor::for_test(core, Box::new(SnapshotProgram), Some(Box::new(journal)));
+        actor.core.active_module_hash = Some("test-module-hash".to_owned());
+        let mut updates = actor.replication_sender.subscribe();
+        actor.compact_if_due().await;
+        let ReplicationUpdate::Reset(snapshot) = updates.recv().await.unwrap() else {
+            panic!("the byte trigger must compact and publish a reset");
+        };
+        assert!(snapshot.bytes.ends_with(b"\n"));
+        // The compaction re-baselined the journal's growth accounting.
+        assert_eq!(
+            actor
+                .journal
+                .as_ref()
+                .unwrap()
+                .growth_since_compact(),
+            0
+        );
+
+        // Soft target 0: the byte trigger alone is disabled, and the
+        // count trigger is not due — nothing compacts.
+        let path = dir.path().join("disabled.jsonl");
+        let mut limits = WorldLimits::default();
+        limits.checkpoint_every = 1_000;
+        limits.checkpoint_soft_bytes = 0;
+        let core = WorldCore::new("lobby", limits).unwrap();
+        let (journal, _) = crate::world_store::FileJournal::open(&path, "lobby").unwrap();
+        let mut actor =
+            WorldActor::for_test(core, Box::new(SnapshotProgram), Some(Box::new(journal)));
+        actor.core.active_module_hash = Some("test-module-hash".to_owned());
+        let mut updates = actor.replication_sender.subscribe();
+        actor.compact_if_due().await;
+        assert!(updates.try_recv().is_err(), "no compaction expected");
+
+        // checkpoint_every = 0 disables checkpointing entirely, byte
+        // trigger included, even with growth past the soft target.
+        let path = dir.path().join("off.jsonl");
+        let mut limits = WorldLimits::default();
+        limits.checkpoint_every = 0;
+        limits.checkpoint_soft_bytes = 1;
+        let core = WorldCore::new("lobby", limits).unwrap();
+        let (journal, _) = crate::world_store::FileJournal::open(&path, "lobby").unwrap();
+        let mut actor =
+            WorldActor::for_test(core, Box::new(SnapshotProgram), Some(Box::new(journal)));
+        actor.core.active_module_hash = Some("test-module-hash".to_owned());
+        let mut updates = actor.replication_sender.subscribe();
+        actor.compact_if_due().await;
+        assert!(updates.try_recv().is_err(), "checkpoints disabled");
     }
 
     #[tokio::test]

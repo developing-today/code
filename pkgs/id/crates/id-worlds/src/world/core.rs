@@ -2124,9 +2124,24 @@ impl WorldCore {
 
     /// Whether enough events piled up behind the last checkpoint to trim.
     pub(crate) const fn checkpoint_due(&self) -> bool {
+        self.checkpoint_due_with_growth(0)
+    }
+
+    /// Whether a checkpoint is due under the event-count trigger or
+    /// the soft journal-byte trigger (#19836, C-6305-S2), whichever
+    /// comes first. `journal_growth_bytes` is the journal's own
+    /// accounting of bytes appended since its last successful
+    /// compaction (the `WorldJournal::growth_since_compact` seam,
+    /// implemented by `FileJournal`). Both triggers
+    /// require a snapshot-capable (active) program, and
+    /// `checkpoint_every = 0` disables checkpointing entirely —
+    /// the byte trigger included.
+    pub(crate) const fn checkpoint_due_with_growth(&self, journal_growth_bytes: u64) -> bool {
         self.limits.checkpoint_every > 0
             && self.active_module_hash.is_some()
-            && self.since_checkpoint >= self.limits.checkpoint_every
+            && (self.since_checkpoint >= self.limits.checkpoint_every
+                || (self.limits.checkpoint_soft_bytes > 0
+                    && journal_growth_bytes >= self.limits.checkpoint_soft_bytes))
     }
 
     /// The journal that replaces the current one behind `snapshot`: a header,
