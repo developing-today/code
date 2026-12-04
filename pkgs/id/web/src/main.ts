@@ -428,6 +428,12 @@ function updateBackLink(navHistory: string[], currentPath: string): void {
   }
 }
 
+// The SSR button cannot submit until its inline handler has a live app.
+function enableReadyFileCreate(): void {
+  const submit = document.querySelector<HTMLButtonElement>("#new-file-form button[type='submit']");
+  if (submit && typeof window.idApp?.createFile === "function") submit.disabled = false;
+}
+
 /**
  * Initialize file filter: search input and show-auto checkbox.
  * Filters .file-item elements based on data-name and data-kind attributes.
@@ -487,6 +493,7 @@ const { fetchPartial, navigateTo } = createNavigation({ onPartialSwapped, onMain
 function onMainSwapped(): void {
   const app = (window as unknown as Record<string, IdApp>).idApp;
   if (!app) return;
+  enableReadyFileCreate();
 
   // Refresh identity token if it's been more than 24 hours since last refresh.
   // This keeps the 30-day token alive for users who navigate via SPA (no full
@@ -1738,6 +1745,7 @@ async function init(): Promise<void> {
   };
 
   window.idApp = app;
+  enableReadyFileCreate();
 
   // Event delegation for theme buttons (handles both header and settings page buttons)
   document.body.addEventListener("click", (event: MouseEvent) => {
