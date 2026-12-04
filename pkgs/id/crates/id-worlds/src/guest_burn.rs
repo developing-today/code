@@ -224,10 +224,17 @@ struct Waiter {
     wake: Arc<Condvar>,
 }
 
+/// Where an account's queue sorts among accounts: its own score,
+/// then its first call's key score and ticket, so accounts that tie
+/// on attained service go in the order of their best waiting call,
+/// as one flat ranking of every waiter would put them. The name
+/// keeps entries unique.
+type AccountRank = (Score, Score, u64, String);
+
 /// One account's queued calls, in key order then arrival.
 struct AccountQueue {
-    /// The account score this queue is filed under.
-    score: Score,
+    /// The rank this queue is filed under in the account order.
+    filed: AccountRank,
     waiters: BTreeSet<(Score, u64)>,
 }
 
@@ -241,13 +248,13 @@ struct BudgetState {
     accounts: BTreeMap<String, KeyCharge>,
     /// Every queued call by ticket.
     waiters: BTreeMap<u64, Waiter>,
-    /// Accounts with a queued call, least attained first. Grant
-    /// order is this, then each account's own queue, so finding the
-    /// next grant is a walk to the first account with room rather
-    /// than a scan of every waiter (#19350): the scan ran under the
+    /// Accounts with a queued call, in grant order. Grant order is
+    /// this, then each account's own queue, so finding the next
+    /// grant is a walk to the first account with room rather than a
+    /// scan of every waiter (#19350): the scan ran under the
     /// budget's lock on every release and every wake, so its cost
     /// grew with the queue exactly when the queue was long.
-    account_order: BTreeSet<(Score, String)>,
+    account_order: BTreeSet<AccountRank>,
     account_queues: BTreeMap<String, AccountQueue>,
     /// The tickets queued under each key, to refile when it settles.
     key_tickets: BTreeMap<String, Vec<u64>>,
@@ -281,11 +288,13 @@ impl BudgetState {
         self.refile_account(account);
     }
 
+    /// Refile the calls queued under `key` at its current score.
     fn refile_key(&mut self, key: &str) {
+        let score = self.key_score(key);
         let Some(tickets) = self.key_tickets.get(key) else {
             return;
         };
-        let score = self.key_score(key);
+        let mut touched = Vec::new();
         for ticket in tickets {
             let Some(waiter) = self.waiters.get_mut(ticket) else {
                 continue;
@@ -298,21 +307,31 @@ impl BudgetState {
                 queue.waiters.insert((score, *ticket));
             }
             waiter.key_score = score;
+            touched.push(waiter.account.clone());
+        }
+        for account in touched {
+            self.refile_account(&account);
         }
     }
 
+    /// Refile `account`'s queue in the account order at its current
+    /// score and first call; drop it if it has no calls left.
     fn refile_account(&mut self, account: &str) {
         let score = self.account_score(account);
         let Some(queue) = self.account_queues.get_mut(account) else {
             return;
         };
-        if queue.score == score {
+        let Some(&(key_score, ticket)) = queue.waiters.first() else {
+            self.account_order.remove(&queue.filed);
+            self.account_queues.remove(account);
             return;
+        };
+        let rank = (score, key_score, ticket, account.to_owned());
+        if queue.filed != rank {
+            self.account_order.remove(&queue.filed);
+            self.account_order.insert(rank.clone());
+            queue.filed = rank;
         }
-        self.account_order
-            .remove(&(queue.score, account.to_owned()));
-        self.account_order.insert((score, account.to_owned()));
-        queue.score = score;
     }
 
     /// File a new queued call; returns its ticket and wake signal.
@@ -320,21 +339,19 @@ impl BudgetState {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         let key_score = self.key_score(key);
-        let account_score = self.account_score(account);
         let wake = Arc::new(Condvar::new());
-        let queue = self
-            .account_queues
+        self.account_queues
             .entry(account.to_owned())
-            .or_insert_with(|| AccountQueue {
-                score: account_score,
-                waiters: BTreeSet::new(),
-            });
-        if queue.waiters.is_empty() {
-            queue.score = account_score;
-            self.account_order
-                .insert((account_score, account.to_owned()));
-        }
-        queue.waiters.insert((key_score, ticket));
+            .or_insert_with(|| {
+                // Filed under a rank no live entry has; the refile
+                // below replaces it with the real one.
+                AccountQueue {
+                    filed: (Score::NONE, Score::NONE, u64::MAX, String::new()),
+                    waiters: BTreeSet::new(),
+                }
+            })
+            .waiters
+            .insert((key_score, ticket));
         self.key_tickets
             .entry(key.to_owned())
             .or_default()
@@ -348,6 +365,7 @@ impl BudgetState {
                 wake: Arc::clone(&wake),
             },
         );
+        self.refile_account(account);
         (ticket, wake)
     }
 
@@ -358,12 +376,8 @@ impl BudgetState {
         };
         if let Some(queue) = self.account_queues.get_mut(&waiter.account) {
             queue.waiters.remove(&(waiter.key_score, ticket));
-            if queue.waiters.is_empty() {
-                self.account_order
-                    .remove(&(queue.score, waiter.account.clone()));
-                self.account_queues.remove(&waiter.account);
-            }
         }
+        self.refile_account(&waiter.account);
         if let Some(tickets) = self.key_tickets.get_mut(&waiter.key) {
             tickets.retain(|queued| *queued != ticket);
             if tickets.is_empty() {
@@ -391,8 +405,8 @@ impl BudgetState {
     fn next_grant(&self) -> Option<u64> {
         self.account_order
             .iter()
-            .filter(|(_, account)| self.account_has_room(account))
-            .find_map(|(_, account)| {
+            .filter(|(_, _, _, account)| self.account_has_room(account))
+            .find_map(|(_, _, _, account)| {
                 self.account_queues
                     .get(account)
                     .and_then(|queue| queue.waiters.first())
