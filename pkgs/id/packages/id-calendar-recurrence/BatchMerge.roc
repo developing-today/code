@@ -147,16 +147,19 @@ conflict_left = [fixture("z", "Left z", 1), fixture("a", "Left a", 1), fixture("
 conflict_right : List(Journal.Event)
 conflict_right = [fixture("m", "Right creation", 1), fixture("a", "Right a", 1)]
 
+conflict_code : Merge.Conflict -> U64
+conflict_code = |reason| match reason {
+    Merge.Conflict.TitleConflict => 1
+    Merge.Conflict.CompetingCreation => 2
+    Merge.Conflict.DeleteVsEdit => 3
+    _ => 0
+}
+
 conflicts_match : Try(List(Journal.Event), BatchMerge.Failure) -> Bool
 conflicts_match = |result| match result {
     Err(BatchMerge.Failure.Conflicts(items)) =>
         List.map(items, |item| item.id) == ["a", "m", "z"] and
-        List.map(items, |item| match item.reason {
-            Merge.Conflict.TitleConflict => 1
-            Merge.Conflict.CompetingCreation => 2
-            Merge.Conflict.DeleteVsEdit => 3
-            _ => 0
-        }) == [1, 2, 3]
+        List.map(items, |item| conflict_code(item.reason)) == [1, 2, 3]
     _ => Bool.False
 }
 
