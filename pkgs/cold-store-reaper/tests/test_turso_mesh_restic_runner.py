@@ -16,10 +16,18 @@ Oracles:
 - Failure-isolation oracle: an export seam that fails for one named
   database still yields snapshots for the other two, the failing
   database's own report entry, and a non-zero runner exit.
+- Class-B planner oracle: a fake exporter call log and fake Restic argv
+  log are compared with the supplied due-cohort plan; only its names
+  are exported, all snapshots/retention carry the class-B tag, an
+  injected sibling failure is recorded without stopping a successful
+  database, and class-A/off-cohort names in the plan are rejected before
+  commands.
 
 Run:  python3 -m pytest pkgs/cold-store-reaper/tests/test_turso_mesh_restic_runner.py
 """
 
+import contextlib
+import io
 import importlib.util
 import json
 import os
@@ -45,6 +53,7 @@ class RunnerFixture(unittest.TestCase):
         self.repo = root / "repo"
         self.repo.mkdir()
         self.log = root / "restic-log.jsonl"
+        self.export_log = root / "export-log.txt"
         bin_dir = root / "bin"
         bin_dir.mkdir()
         self.restic = bin_dir / "restic"
@@ -67,6 +76,8 @@ class RunnerFixture(unittest.TestCase):
             "            entry['dump_zst'] = p.read_text()\n"
             "with open(log, 'a') as fh:\n"
             "    fh.write(json.dumps(entry) + '\\n')\n"
+            "if 'backup' in args and os.environ.get('FAKE_RESTIC_FAIL') in args:\n"
+            "    sys.exit(4)\n"
         )
         self.restic.chmod(0o755)
         self.exporter = bin_dir / "export-one.py"
@@ -75,6 +86,8 @@ class RunnerFixture(unittest.TestCase):
             "import os, sqlite3, sys\n"
             "from pathlib import Path\n"
             "db, dump, sqlite = sys.argv[1], sys.argv[2], sys.argv[3]\n"
+            "with open(os.environ['FAKE_EXPORT_LOG'], 'a') as fh:\n"
+            "    fh.write(db + '\\n')\n"
             "if db == os.environ.get('FAKE_EXPORT_FAIL', ''):\n"
             "    sys.exit(3)\n"
             "if os.environ.get('FAKE_EXPORT_BIG'):\n"
@@ -94,6 +107,7 @@ class RunnerFixture(unittest.TestCase):
         self.work = root / "work"
         self.env = dict(os.environ)
         self.env["FAKE_RESTIC_LOG"] = str(self.log)
+        self.env["FAKE_EXPORT_LOG"] = str(self.export_log)
         self.env["RESTIC_PASSWORD"] = "fixture-only"
 
     def tearDown(self):
@@ -127,6 +141,50 @@ class RunnerFixture(unittest.TestCase):
         if not self.log.exists():
             return []
         return [json.loads(l) for l in self.log.read_text().splitlines() if l.strip()]
+
+    def run_plan(self, plan, extra_env=None):
+        plan_path = self.repo.parent / "due-plan.json"
+        plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        args = [
+            "run",
+            "--repo",
+            str(self.repo),
+            "--export-cmd",
+            "%s {db} {dump} {sqlite}" % self.exporter,
+            "--plan",
+            str(plan_path),
+            "--work",
+            str(self.work),
+            "--restic-bin",
+            str(self.restic),
+            "--compress-cmd",
+            "cat",
+            "--exported-at",
+            "2026-12-04T00:00:00Z",
+        ]
+        env = dict(self.env)
+        if extra_env:
+            env.update(extra_env)
+        old = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(env)
+        out = io.StringIO()
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    status = mod.main(args)
+                except SystemExit as exc:
+                    status = exc.code
+            return status, out.getvalue(), err.getvalue()
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def export_calls(self):
+        if not self.export_log.exists():
+            return []
+        return self.export_log.read_text().splitlines()
 
 
 class RunnerAcceptance(RunnerFixture):
@@ -231,6 +289,111 @@ class RunnerAcceptance(RunnerFixture):
         self.assertTrue(report["atlas"].startswith("failed:"))
         backups = [e for e in self.entries() if "backup" in e["argv"]]
         self.assertEqual(len(backups), 2)
+
+    def test_due_class_b_plan_exports_only_listed_databases_with_class_b_tags(self):
+        plan = {
+            "date": "2026-12-04",
+            "cohort": 1,
+            "databases": ["general-5", "general-18"],
+            "excluded_class_a": ["atlas", "fleet-platform", "fleet-queue"],
+            "class_b_total": 2,
+            "cohorts": 14,
+        }
+        status, output, _ = self.run_plan(plan)
+        self.assertEqual(status, 0)
+        record = json.loads(output)
+        self.assertEqual(record["date"], "2026-12-04")
+        self.assertEqual(record["cohort"], 1)
+        self.assertEqual(record["generated_at"], "2026-12-04T00:00:00Z")
+        self.assertTrue(record["ok"])
+        self.assertEqual(record["databases"], ["general-5", "general-18"])
+        self.assertEqual(record["outcomes"], {"general-5": "ok", "general-18": "ok"})
+        self.assertEqual(self.export_calls(), ["general-5", "general-18"])
+        backups = [entry for entry in self.entries() if "backup" in entry["argv"]]
+        self.assertEqual(len(backups), 2)
+        self.assertEqual(
+            {next(arg[3:] for arg in entry["argv"] if arg.startswith("db=")) for entry in backups},
+            {"general-5", "general-18"},
+        )
+        for entry in backups:
+            self.assertIn("class-b", entry["argv"])
+            self.assertIn("mesh=turso-mesh", entry["argv"])
+        forget = next(entry["argv"] for entry in self.entries() if "forget" in entry["argv"])
+        self.assertIn("class-b", forget)
+        self.assertNotIn("class-a", forget)
+
+    def test_class_b_failure_is_recorded_and_successful_sibling_continues(self):
+        plan = {
+            "date": "2026-12-04",
+            "cohort": 1,
+            "databases": ["general-5", "general-18"],
+            "excluded_class_a": ["atlas", "fleet-platform", "fleet-queue"],
+            "class_b_total": 2,
+            "cohorts": 14,
+        }
+        status, output, _ = self.run_plan(
+            plan, extra_env={"FAKE_EXPORT_FAIL": "general-18"}
+        )
+        self.assertEqual(status, 1)
+        record = json.loads(output)
+        self.assertEqual(record["outcomes"]["general-5"], "ok")
+        self.assertTrue(record["outcomes"]["general-18"].startswith("failed:"))
+        self.assertFalse(record["ok"])
+        self.assertEqual(self.export_calls(), ["general-5", "general-18"])
+        backups = [entry for entry in self.entries() if "backup" in entry["argv"]]
+        self.assertEqual(len(backups), 1)
+        self.assertIn("db=general-5", backups[0]["argv"])
+
+    def test_class_b_restic_failure_is_recorded_and_successful_sibling_continues(self):
+        plan = {
+            "date": "2026-12-04",
+            "cohort": 1,
+            "databases": ["general-5", "general-18"],
+            "excluded_class_a": ["atlas", "fleet-platform", "fleet-queue"],
+            "class_b_total": 2,
+            "cohorts": 14,
+        }
+        status, output, _ = self.run_plan(
+            plan, extra_env={"FAKE_RESTIC_FAIL": "db=general-18"}
+        )
+        self.assertEqual(status, 1)
+        record = json.loads(output)
+        self.assertEqual(record["outcomes"]["general-5"], "ok")
+        self.assertTrue(record["outcomes"]["general-18"].startswith("failed:"))
+        self.assertFalse(record["ok"])
+        backups = [entry for entry in self.entries() if "backup" in entry["argv"]]
+        self.assertEqual(len(backups), 2)
+        self.assertEqual(self.export_calls(), ["general-5", "general-18"])
+
+    def test_class_a_name_in_class_b_plan_is_rejected_before_external_commands(self):
+        plan = {
+            "date": "2026-12-04",
+            "cohort": 1,
+            "databases": ["atlas", "general-a"],
+            "excluded_class_a": ["fleet-platform", "fleet-queue"],
+            "class_b_total": 1,
+            "cohorts": 14,
+        }
+        status, _, error = self.run_plan(plan)
+        self.assertEqual(status, 2)
+        self.assertIn("class-A database atlas is not allowed", error)
+        self.assertEqual(self.export_calls(), [])
+        self.assertEqual(self.entries(), [])
+
+    def test_off_cohort_database_is_rejected_before_external_commands(self):
+        plan = {
+            "date": "2026-12-04",
+            "cohort": 1,
+            "databases": ["off-day-db"],
+            "excluded_class_a": ["atlas", "fleet-platform", "fleet-queue"],
+            "class_b_total": 1,
+            "cohorts": 14,
+        }
+        status, _, error = self.run_plan(plan)
+        self.assertEqual(status, 2)
+        self.assertIn("database off-day-db is not assigned to due cohort 1", error)
+        self.assertEqual(self.export_calls(), [])
+        self.assertEqual(self.entries(), [])
 
 
 if __name__ == "__main__":
