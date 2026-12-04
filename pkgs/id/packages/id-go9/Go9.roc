@@ -47,6 +47,7 @@ Go9 := {}.{
                     })
                 }
             } }
+    }
 
     start : State
     start = { board: List.repeat(0, 81), previous: [], status: Status.ToMove(Player.Black), consecutive_passes: 0, ply: 0 }
