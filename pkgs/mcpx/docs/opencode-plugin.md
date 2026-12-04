@@ -164,6 +164,13 @@ can answer an MCP `sampling/createMessage` cheaply**, with
 `ctx.generate.text`. In v1 the only way is a full agent turn, which is far
 too heavy for what sampling is.
 
+The complementary mcpx script path is explicit: `model.provider=plugin`
+opens one plugin-labelled broker question scoped to the calling script
+session. A server plugin can answer that request with its one-shot
+`ctx.generate.text` API. The daemon settles the question on caller
+cancellation or deadline and never uses the plugin answerer as an implicit
+fallback for `auto`, `none`, direct providers, or profiles routed elsewhere.
+
 ### 2.6 opencode's own MCP client
 
 Relevant because mcpx is an MCP server to opencode:

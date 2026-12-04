@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -12,11 +14,10 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/model"
 )
 
-// Script-side generate over sampling (#1925 slice 2): the named e2e
-// test's oracle is the sampling request observed at the broker, the
-// resolved answer in the generate result, and the cancellation
-// cleanup. The remaining tests pin the contract's edges: sampling is
-// explicit-only, and the answer path cannot recurse or stack.
+// Script-side generate broker answerers (#1925 slices 2 and 3): the
+// named e2e tests use the broker request, resolved generate result and
+// cancellation cleanup as their oracles. The edge tests pin explicit
+// selection, no fallback, and the no-recursion/single-flight contract.
 
 func samplingGenerateServer(t *testing.T) (*Server, *elicit.Broker) {
 	t.Helper()
@@ -51,6 +52,25 @@ func awaitPending(t *testing.T, b *elicit.Broker, session string) elicit.Request
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func generateViaHTTP(s *Server, ctx context.Context, body, session, run string) (generateResult, int, error) {
+	req := httptest.NewRequest(http.MethodPost, "/v1/generate", strings.NewReader(body)).WithContext(ctx)
+	req.Header.Set("X-Mcpx-Session", session)
+	req.Header.Set("X-Mcpx-Run", run)
+	rec := httptest.NewRecorder()
+	s.handleGenerate(rec, req)
+	var result generateResult
+	if err := json.NewDecoder(rec.Body).Decode(&result); err != nil {
+		return generateResult{}, rec.Code, err
+	}
+	return result, rec.Code, nil
+}
+
+type generateHTTPResult struct {
+	result generateResult
+	status int
+	err    error
 }
 
 func TestScriptGenerateSamplingE2E(t *testing.T) {
@@ -145,11 +165,13 @@ func pluginGeneratePolicy() ConsumerPolicy {
 
 func TestScriptGeneratePluginE2E(t *testing.T) {
 	s, broker := samplingGenerateServer(t)
-	ctx := withRun(withPolicy(context.Background(), pluginGeneratePolicy()), "plugin-run-1")
-	resultc := make(chan generateResult, 1)
+	ctx := withPolicy(context.Background(), pluginGeneratePolicy())
+	resultc := make(chan generateHTTPResult, 1)
 	go func() {
-		resultc <- s.scriptGenerateFor(ctx, []byte(
-			`{"prompt":"summarise these rows","system":"answer in lowercase"}`), "plugin-session-1")
+		result, status, err := generateViaHTTP(s, ctx,
+			`{"prompt":"summarise these rows","system":"answer in lowercase"}`,
+			"plugin-session-1", "plugin-run-1")
+		resultc <- generateHTTPResult{result: result, status: status, err: err}
 	}()
 
 	// The broker request is the oracle for the plugin answerer path: it
@@ -171,6 +193,16 @@ func TestScriptGeneratePluginE2E(t *testing.T) {
 	if pending, err := broker.Pending(elicit.Filter{Session: "plugin-session-1"}); err != nil || len(pending) != 1 {
 		t.Fatalf("pending before answer = %d (err %v), want exactly one question", len(pending), err)
 	}
+	second, status, err := generateViaHTTP(s, ctx, `{"prompt":"a second question"}`, "plugin-session-1", "plugin-run-1")
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("second generate transport = status %d, err %v; want HTTP 200 result", status, err)
+	}
+	if second.OK || second.ErrorKind != "unavailable" {
+		t.Fatalf("second generate = %+v, want one in-flight question to refuse stacking", second)
+	}
+	if pending, err := broker.Pending(elicit.Filter{Session: "plugin-session-1"}); err != nil || len(pending) != 1 {
+		t.Fatalf("pending after refused second call = %d (err %v), want exactly one question", len(pending), err)
+	}
 
 	answer := json.RawMessage(
 		`{"role":"assistant","model":"plugin-model","content":{"type":"text","text":"one plugin answer"},"stopReason":"endTurn"}`)
@@ -179,8 +211,11 @@ func TestScriptGeneratePluginE2E(t *testing.T) {
 	}
 	select {
 	case res := <-resultc:
-		if !res.OK || res.Text != "one plugin answer" || res.Model != "plugin-model" || res.Provider != "plugin" {
-			t.Fatalf("generate result = %+v, want plugin answer and provider", res)
+		if res.err != nil || res.status != http.StatusOK {
+			t.Fatalf("generate transport = status %d, err %v; want HTTP 200 result", res.status, res.err)
+		}
+		if !res.result.OK || res.result.Text != "one plugin answer" || res.result.Model != "plugin-model" || res.result.Provider != "plugin" {
+			t.Fatalf("generate result = %+v, want plugin answer and provider", res.result)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("scriptGenerate did not return after the plugin answer")
@@ -190,22 +225,125 @@ func TestScriptGeneratePluginE2E(t *testing.T) {
 	}
 }
 
+func TestScriptGeneratePluginRequestDeadlineSettlesQuestion(t *testing.T) {
+	s, broker := samplingGenerateServer(t)
+	ctx := withPolicy(context.Background(), pluginGeneratePolicy())
+	resultc := make(chan generateHTTPResult, 1)
+	go func() {
+		result, status, err := generateViaHTTP(s, ctx,
+			`{"prompt":"hello","timeout":"1s"}`, "plugin-session-deadline", "plugin-run-deadline")
+		resultc <- generateHTTPResult{result: result, status: status, err: err}
+	}()
+	q := awaitPending(t, broker, "plugin-session-deadline")
+
+	select {
+	case res := <-resultc:
+		if res.err != nil || res.status != http.StatusOK {
+			t.Fatalf("generate transport = status %d, err %v; want HTTP 200 result", res.status, res.err)
+		}
+		if res.result.OK || res.result.ErrorKind != "timeout" {
+			t.Fatalf("generate result = %+v, want timeout when the request deadline expires", res.result)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("scriptGenerate did not return at its request deadline")
+	}
+	if pending, err := broker.Pending(elicit.Filter{}); err != nil || len(pending) != 0 {
+		t.Fatalf("pending after deadline = %d (err %v), want none", len(pending), err)
+	}
+	ans, ok, err := broker.Lookup(q.ID)
+	if err != nil || !ok {
+		t.Fatalf("lookup = %+v, %v, %v; want settled deadline cancellation", ans, ok, err)
+	}
+	if ans.Action != elicit.Cancel {
+		t.Fatalf("settled action = %v, want cancel", ans.Action)
+	}
+}
+
+func TestScriptGeneratePluginLoopGuard(t *testing.T) {
+	s, broker := samplingGenerateServer(t)
+	fn := s.scriptPluginSampler("plugin-session-loop")
+	if fn == nil {
+		t.Fatal("scriptPluginSampler = nil with a broker installed")
+	}
+	req := model.Request{Messages: []model.Message{{Role: "user", Content: "hi"}}}
+	if _, err := fn(markScriptGenerateAnswer(context.Background()), req); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("recursive plugin call err = %v, want ErrUnavailable", err)
+	}
+	if pending, err := broker.Pending(elicit.Filter{}); err != nil || len(pending) != 0 {
+		t.Fatalf("pending after recursive plugin call = %d (err %v), want none", len(pending), err)
+	}
+}
+
+func TestScriptGeneratePluginIsNotAnImplicitFallback(t *testing.T) {
+	s, broker := samplingGenerateServer(t)
+	const missingKey = "MCPX_27368_MISSING_API_KEY"
+	t.Setenv(missingKey, "")
+	openAIPolicy := func() ConsumerPolicy {
+		p := generatePolicy()
+		p.ModelProvider = "openai"
+		return p
+	}
+	pluginProfilePolicy := func() ConsumerPolicy {
+		p := pluginGeneratePolicy()
+		p.ModelProfiles = `{"direct":{"models":["openai/gpt-5"]}}`
+		p.ModelProviders = `{"openai":{"apiKeyEnv":"` + missingKey + `"}}`
+		return p
+	}
+	tests := []struct {
+		name   string
+		policy ConsumerPolicy
+		model  string
+	}{
+		{name: "none", policy: func() ConsumerPolicy { p := generatePolicy(); p.ModelProvider = "none"; return p }()},
+		{name: "auto", policy: func() ConsumerPolicy { p := generatePolicy(); p.ModelProvider = "auto"; return p }()},
+		{name: "direct-provider", policy: openAIPolicy(), model: "anthropic/claude-sonnet"},
+		{name: "profile-selects-direct-provider", policy: pluginProfilePolicy(), model: "direct"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{"prompt": "hello", "model": tc.model})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := s.scriptGenerateFor(withPolicy(context.Background(), tc.policy), body, "no-plugin-fallback-"+tc.name)
+			if res.OK {
+				t.Fatalf("generate result = %+v, want non-plugin selection not to reach the plugin answerer", res)
+			}
+			if pending, err := broker.Pending(elicit.Filter{}); err != nil || len(pending) != 0 {
+				t.Fatalf("pending = %d (err %v), want no implicit plugin question", len(pending), err)
+			}
+		})
+	}
+}
+
+func TestScriptGeneratePluginUnavailableWithoutBroker(t *testing.T) {
+	s := &Server{}
+	ctx := withPolicy(context.Background(), pluginGeneratePolicy())
+	res := s.scriptGenerateFor(ctx, []byte(`{"prompt":"hello"}`), "plugin-session-no-broker")
+	if res.OK || res.ErrorKind != "unavailable" {
+		t.Fatalf("generate result = %+v, want unavailable without a broker", res)
+	}
+}
+
 func TestScriptGeneratePluginCancellationSettlesQuestion(t *testing.T) {
 	s, broker := samplingGenerateServer(t)
-	ctx, cancel := context.WithCancel(
-		withRun(withPolicy(context.Background(), pluginGeneratePolicy()), "plugin-run-cancel"))
+	ctx, cancel := context.WithCancel(withPolicy(context.Background(), pluginGeneratePolicy()))
 	defer cancel()
-	resultc := make(chan generateResult, 1)
+	resultc := make(chan generateHTTPResult, 1)
 	go func() {
-		resultc <- s.scriptGenerateFor(ctx, []byte(`{"prompt":"hello"}`), "plugin-session-cancel")
+		result, status, err := generateViaHTTP(s, ctx, `{"prompt":"hello"}`, "plugin-session-cancel", "plugin-run-cancel")
+		resultc <- generateHTTPResult{result: result, status: status, err: err}
 	}()
 
 	q := awaitPending(t, broker, "plugin-session-cancel")
 	cancel()
 	select {
 	case res := <-resultc:
-		if res.OK || res.ErrorKind != "timeout" {
-			t.Fatalf("generate result = %+v, want timeout on caller cancellation", res)
+		if res.err != nil || res.status != http.StatusOK {
+			t.Fatalf("generate transport = status %d, err %v; want HTTP 200 result", res.status, res.err)
+		}
+		if res.result.OK || res.result.ErrorKind != "timeout" {
+			t.Fatalf("generate result = %+v, want timeout on caller cancellation", res.result)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("scriptGenerate did not return after cancellation")
@@ -299,7 +437,7 @@ func TestScriptSamplerLoopGuards(t *testing.T) {
 
 	// Recursion: a context already inside a script-sampling answer
 	// refuses to open another question.
-	if _, err := fn(markScriptSampling(context.Background()), req); !errors.Is(err, model.ErrUnavailable) {
+	if _, err := fn(markScriptGenerateAnswer(context.Background()), req); !errors.Is(err, model.ErrUnavailable) {
 		t.Fatalf("recursive call err = %v, want ErrUnavailable", err)
 	}
 
