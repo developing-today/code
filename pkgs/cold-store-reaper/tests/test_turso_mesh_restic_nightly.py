@@ -18,9 +18,13 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = ROOT.parents[1]
 SCRIPT = ROOT / "scripts" / "turso-mesh-restic-class-b-daily.sh"
 RUNNER = ROOT / "scripts" / "turso-mesh-restic-runner.py"
 PLANNER_PATH = ROOT / "scripts" / "turso-mesh-cohorts.py"
+SERVICE = REPO_ROOT / "infra" / "turso-mesh-backup" / "systemd" / "turso-mesh-restic-class-b.service"
+TIMER = REPO_ROOT / "infra" / "turso-mesh-backup" / "systemd" / "turso-mesh-restic-class-b.timer"
+SCHEDULE_REGISTRY = REPO_ROOT / "doc" / "fleet-schedule-registry.md"
 DAY = "2026-12-04"
 
 
@@ -88,22 +92,23 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                 "TURSO_MESH_EXPORT_ONE": str(
                     write_executable(
                         self.bin / "export-one",
-                        "#!/usr/bin/env bash\n"
-                        "set -euo pipefail\n"
-                        "mesh_class='' db='' dump='' sqlite=''\n"
-                        "while (($#)); do\n"
-                        "  case \"$1\" in\n"
-                        "    --class) mesh_class=\"$2\"; shift 2 ;;\n"
-                        "    --db) db=\"$2\"; shift 2 ;;\n"
-                        "    --dump) dump=\"$2\"; shift 2 ;;\n"
-                        "    --sqlite) sqlite=\"$2\"; shift 2 ;;\n"
-                        "    *) exit 2 ;;\n"
-                        "  esac\n"
-                        "done\n"
-                        "[[ $mesh_class == b ]] || exit 3\n"
-                        "printf '%s\\n' \"$db\" >> \"$EXPORT_LOG\"\n"
-                        "printf 'fixture dump for %s\\n' \"$db\" > \"$dump\"\n"
-                        "printf 'fixture sqlite for %s\\n' \"$db\" > \"$sqlite\"\n",
+                        "#!/usr/bin/env python3\n"
+                        "import argparse, os, sqlite3\n"
+                        "from pathlib import Path\n"
+                        "parser = argparse.ArgumentParser()\n"
+                        "parser.add_argument('--class', dest='mesh_class', required=True)\n"
+                        "parser.add_argument('--db', required=True)\n"
+                        "parser.add_argument('--dump', required=True)\n"
+                        "parser.add_argument('--sqlite', required=True)\n"
+                        "args = parser.parse_args()\n"
+                        "if args.mesh_class != 'b':\n"
+                        "    raise SystemExit(3)\n"
+                        "with open(os.environ['EXPORT_LOG'], 'a', encoding='utf-8') as log:\n"
+                        "    log.write(args.db + '\\n')\n"
+                        "Path(args.dump).write_text('fixture dump for ' + args.db + '\\n', encoding='utf-8')\n"
+                        "with sqlite3.connect(args.sqlite) as db:\n"
+                        "    db.execute('create table fixture (name text)')\n"
+                        "    db.execute('insert into fixture values (?)', (args.db,))\n",
                     )
                 ),
                 "EXPORT_LOG": str(self.export_log),
@@ -143,7 +148,12 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
         self.assertEqual(record["cohort"], self.cohort)
         self.assertEqual(record["class"], "B")
         self.assertTrue(record["ok"], record)
+        self.assertEqual(
+            set(record["excluded_class_a"]),
+            {"atlas", "fleet-platform", "fleet-queue"},
+        )
         self.assertEqual(set(record["outcomes"]), set(self.due))
+        self.assertEqual(set(record["outcomes"].values()), {"ok"})
         self.assertEqual(
             {line.strip() for line in self.export_log.read_text().splitlines()},
             set(self.due),
@@ -160,6 +170,40 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("unexpected argument", result.stderr)
         self.assertFalse(self.turso_log.exists(), "invalid CLI must not call Turso")
+
+    def test_invalid_calendar_date_is_rejected_before_runtime_inventory(self):
+        result = self.run_script("--date", "2026-99-99")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("valid calendar date", result.stderr)
+        self.assertFalse(self.turso_log.exists(), "invalid date must not call Turso")
+
+    def test_today_supplies_the_runtime_date_to_the_cohort_runner(self):
+        expected_day = subprocess.run(
+            ["date", "-u", "+%F"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        result = self.run_script("--today")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads(result.stdout)
+        self.assertEqual(record["date"], expected_day)
+
+    def test_daily_timer_matches_repo_schedule_registry(self):
+        service_text = SERVICE.read_text(encoding="utf-8")
+        timer_text = TIMER.read_text(encoding="utf-8")
+        registry_text = SCHEDULE_REGISTRY.read_text(encoding="utf-8")
+        row = next(
+            line
+            for line in registry_text.splitlines()
+            if "`turso-mesh-restic-class-b.timer`" in line
+        )
+        self.assertIn("turso-mesh-restic-class-b-daily.sh --today", service_text)
+        self.assertIn("OnCalendar=*-*-* 06:10:00", timer_text)
+        self.assertIn("RandomizedDelaySec=30m", timer_text)
+        self.assertIn("turso-mesh-restic-class-b.service", row)
+        self.assertIn("OnCalendar=*-*-* 06:10:00", row)
+        self.assertIn("RandomizedDelaySec=30m", row)
 
 
 if __name__ == "__main__":
