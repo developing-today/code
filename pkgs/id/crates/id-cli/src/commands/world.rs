@@ -2147,7 +2147,7 @@ mod tests {
         let Some(crate::cli::Command::World(command)) = cli.command else {
             panic!("world template-create parsed to a different command");
         };
-        let error = cmd_world(*command).await.unwrap_err();
+        let error = super::cmd_world(*command).await.unwrap_err();
         assert!(
             error.to_string().contains("world execution is unavailable"),
             "state-only dispatch should explain the unavailable execution capability: {error:#}"
