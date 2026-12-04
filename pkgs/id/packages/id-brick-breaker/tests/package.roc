@@ -1,0 +1,1 @@
+package [Consumer] { arcade: "../package.roc" }
