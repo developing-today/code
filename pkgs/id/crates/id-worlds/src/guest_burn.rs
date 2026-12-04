@@ -994,7 +994,11 @@ mod tests {
         let victim = thread::spawn(move || victim_budget.acquire("victim", 10).settle(10));
         wait_until(|| budget.waiting() == 1);
         let spinner = thread::spawn(move || {
-            let gave_way = spinner.yield_turn_adaptively(4_890, 2_000, SHORT_GUEST_CALL_FUEL);
+            let gave_way = spinner.yield_turn_adaptively(
+                4_890,
+                crate::sandbox::GUEST_YIELD_FUEL_PER_TURN,
+                SHORT_GUEST_CALL_FUEL,
+            );
             spinner.settle(4_890);
             gave_way
         });
