@@ -142,6 +142,8 @@ pub struct GuestBurnKeySnapshot {
     pub yields: u64,
     /// Epoch-deadline callbacks observed by this key's active permits.
     pub turn_checks: u64,
+    /// Highest fuel-spent delta observed at one epoch deadline.
+    pub max_turn_fuel_spent: u64,
     /// This key has completed an update that crossed the long-call
     /// fuel threshold and will keep using short scheduler turns.
     pub long_call: bool,
@@ -174,6 +176,7 @@ struct KeyCharge {
     settled_fuel: u64,
     yields: u64,
     turn_checks: u64,
+    max_turn_fuel_spent: u64,
     /// Sticky classification from completed guest updates. A long
     /// update opts the key into turn slicing for later updates.
     call_class: CallClass,
@@ -452,6 +455,7 @@ impl GuestBurnBudget {
             classify_call,
             call_class,
             turn_checks: 0,
+            max_turn_fuel_spent: 0,
             charged: 0,
             settled: false,
         }
@@ -564,6 +568,7 @@ impl GuestBurnBudget {
         fuel_charged: u64,
         completed_call_fuel: Option<u64>,
         turn_checks: u64,
+        max_turn_fuel_spent: u64,
     ) {
         let mut state = self.lock_state();
         state.in_flight = state.in_flight.saturating_sub(1);
@@ -571,6 +576,7 @@ impl GuestBurnBudget {
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel_charged, Instant::now());
         charge.turn_checks = charge.turn_checks.saturating_add(turn_checks);
+        charge.max_turn_fuel_spent = charge.max_turn_fuel_spent.max(max_turn_fuel_spent);
         if let Some(fuel) = completed_call_fuel {
             if fuel >= SHORT_GUEST_CALL_FUEL {
                 state.key_mut(key).call_class = CallClass::Long;
@@ -601,6 +607,7 @@ impl GuestBurnBudget {
                             settled_fuel: charge.settled_fuel,
                             yields: charge.yields,
                             turn_checks: charge.turn_checks,
+                            max_turn_fuel_spent: charge.max_turn_fuel_spent,
                             long_call: charge.call_class == CallClass::Long,
                         },
                     )
@@ -663,6 +670,7 @@ impl GuestBurnPermit {
             fuel_spent.saturating_sub(self.charged),
             self.classify_call.then_some(fuel_spent),
             self.turn_checks,
+            self.max_turn_fuel_spent,
         );
         self.settled = true;
     }
@@ -689,11 +697,13 @@ impl GuestBurnPermit {
         short_call_warmup_fuel: u64,
     ) -> bool {
         self.turn_checks = self.turn_checks.saturating_add(1);
+        let fuel_since_turn = fuel_spent.saturating_sub(self.charged);
+        self.max_turn_fuel_spent = self.max_turn_fuel_spent.max(fuel_since_turn);
         let minimum_fuel = match self.call_class {
             CallClass::Short => short_call_warmup_fuel,
             CallClass::Unknown | CallClass::Long => turn_fuel,
         };
-        if fuel_spent.saturating_sub(self.charged) < minimum_fuel {
+        if fuel_since_turn < minimum_fuel {
             return false;
         }
         if self.call_class == CallClass::Short {
@@ -712,6 +722,7 @@ impl Drop for GuestBurnPermit {
                 self.fuel_allowance.saturating_sub(self.charged),
                 self.classify_call.then_some(self.fuel_allowance),
                 self.turn_checks,
+                self.max_turn_fuel_spent,
             );
         }
     }
