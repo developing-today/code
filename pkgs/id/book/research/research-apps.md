@@ -76,6 +76,19 @@ The hidden-information row is the catalogue's most important line: it is the one
 
 **Building order** follows the dependency graph, not enthusiasm: four-function calculator and solitaire first (pure, single-player, complete), then the dice family (randomness audit), then hidden information (poker), then the shared calendar (concurrency). Each landed app updates the catalogue row from ○ to ● in the same PR — the catalogue is a living record, per the fan-out's standing rule.
 
+
+### First witnesses the repository already ships
+
+These are reproducible human checks, not a claim that CI exercises each shell. Start each against a fresh world and record the artifact hash, host revision, adapter, input and observed state. Use the example README for build and launch instructions, or the matching checked-in artifact when testing the shipped guest. Give a newly built artifact its own hash in the record rather than treating it as the shipped binary.
+
+| Witness | Send or inspect | Passing observation | Does not establish |
+| --- | --- | --- | --- |
+| [Plain-text counter](https://github.com/developing-today/code/tree/main/pkgs/id/examples/roc-text-counter) | Read the initial view, send `inc` once, then send an unrelated string. | The view changes from `count=0` to `count=1` and stays there. Published records contain count 1. | Structured screen support, remote media, or input on every adapter. |
+| [Structured screen counter](https://github.com/developing-today/code/tree/main/pkgs/id/examples/roc-screen) | Open the same world in the terminal and browser, then send `+` once. | Each native presenter shows a counter in a bordered grid and displays the increment. Compare the title and count rather than ANSI bytes and DOM nodes. | An identical rendering, a plain-text fallback, or support for other surface kinds. |
+| [Bounded byte grid](https://github.com/developing-today/code/tree/main/pkgs/id/examples/roc-grid) | Read the initial grid report; send `set` once and inspect the centre and the out-of-bounds read. | The centre is `A`, untouched cells fall from 12 to 11, and the out-of-bounds read still returns its fallback. | Concurrent edits, allocation limits, or arbitrary grid dimensions. |
+
+Run the plain-text and structured witnesses separately: passing one does not imply that the other presentation path works. For a starter walkthrough see [App development](../development/app-development.md). The next acceptance slice can turn these receipts into fixture-driven checks where an adapter already has a harness; HTTP and Gemini are not counted as passing without their own receipts.
+
 ## Fantasy consoles and emulators
 
 A fantasy console is a platform with a tiny, fixed capability set — which makes it the perfect test of the declaration machinery: if ID cannot state Pico-8's contract exactly, the declaration format is not done.
