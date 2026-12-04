@@ -105,13 +105,13 @@ function fakeBucket() {
 function storage() {
   const sql = fakeSql();
   const bucket = fakeBucket();
-  const open = (tenantDb?: D1Binding) => {
+  const open = (tenantDb?: D1Binding, extra: Record<string, unknown> = {}) => {
     const state = {
       id: { name: A },
       storage: { sql },
       blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
     };
-    const env: Record<string, unknown> = { BLOBS_US: bucket };
+    const env: Record<string, unknown> = { BLOBS_US: bucket, ...extra };
     if (tenantDb) env.TENANT_DB = tenantDb;
     return new UserDO(state as never, env as never);
   };
@@ -247,4 +247,26 @@ test("a D1-resident log with its binding gone fails closed instead of serving th
   const res = await bridge(unbound, peer, "heads", new Uint8Array(0));
   assert.equal(res.status, 503);
   assert.equal(((await res.json()) as { error: string }).error, "tenant_db_unbound");
+});
+
+test("after the switch an append is admitted against the D1 plane's ceiling", async () => {
+  const { db, userDo, open, peer, events } = await setup();
+  assert.equal((await migrate(userDo, "/v1/migration/rehome-d1")).status, 200);
+  assert.equal((await migrate(userDo, "/v1/migration/event-log/serve-d1")).status, 200);
+  const held = await new D1BridgeStore(db).storedBytes();
+  const tight = open(db, { TENANT_D1_CEILING_BYTES: String(held + 1) });
+  const res = await bridge(tight, peer, "push", encodeBatch([events[2].bytes]));
+  assert.equal(res.status, 413);
+  const body = (await res.json()) as { error: string; message: string };
+  assert.equal(body.error, "ceiling_exceeded");
+  assert.match(body.message, /tenant D1 storage ceiling exceeded/);
+  assert.equal((await new D1BridgeStore(db).syncEntries()).length, 2, "nothing was written");
+
+  const roomy = open(db, { TENANT_D1_CEILING_BYTES: String(held * 10) });
+  assert.deepEqual(await push(roomy, peer, [events[2]]), ["accepted"]);
+
+  const broken = open(db, { TENANT_D1_CEILING_BYTES: "lots" });
+  const refused = await bridge(broken, peer, "push", encodeBatch([events[2].bytes]));
+  assert.equal(refused.status, 500);
+  assert.equal(((await refused.json()) as { error: string }).error, "ceiling_misconfigured");
 });

@@ -5784,6 +5784,204 @@ mod tests {
             .unwrap_or(0)
     }
 
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn mapped_function_intents_are_journaled_after_the_world_tick() {
+        // Oracle: #5968 §1 and the actor-integration remainder of #5964 —
+        // after a delivered time.tick, the actor feeds the function log to
+        // IntentResolver and journals one resolved IntentTick. A valid
+        // function document wins for its delegated entity; an unpublished
+        // binding takes the configured fallback.
+        use crate::sandbox::SandboxLimits;
+        use crate::world_compile::FunctionBinding;
+        use crate::world_function_host::FunctionHost;
+        use crate::world_function_host::tests::{artifact, named_interface};
+        use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::{Blending, EntityConfig, IntentDoc, IntentResolver, OnMissing};
+
+        fn static_output_module(output: &[u8]) -> Vec<u8> {
+            let escaped = output
+                .iter()
+                .map(|byte| format!("\\{byte:02x}"))
+                .collect::<String>();
+            let wat = format!(
+                r#"(module
+                    (memory (export "memory") 1 1)
+                    (global $out (mut i32) (i32.const {len}))
+                    (global $heap (mut i32) (i32.const 4096))
+                    (func (export "plaza_alloc") (param $n i32) (result i32)
+                        (local $ptr i32)
+                        (local.set $ptr (global.get $heap))
+                        (global.set $heap (i32.add (global.get $heap) (local.get $n)))
+                        (local.get $ptr))
+                    (func (export "plaza_free") (param i32 i32))
+                    (func (export "plaza_init") (param i64) (result i32) (i32.const 16))
+                    (func (export "plaza_update") (param i32 i32 i32 i32) (result i32) (i32.const 16))
+                    (func (export "plaza_view") (param i32) (result i32) (i32.const 64))
+                    (func (export "plaza_out_len") (result i32) (global.get $out))
+                    (data (i32.const 64) "{escaped}")
+                )"#,
+                len = output.len(),
+            );
+            wat::parse_str(wat).unwrap()
+        }
+
+        #[derive(Default)]
+        struct FunctionIntentProgram {
+            events: Arc<Mutex<Vec<WorldEvent>>>,
+            views: Arc<Mutex<Vec<(String, String)>>>,
+        }
+
+        #[derive(Clone, Default)]
+        struct FunctionIntentJournal(Arc<Mutex<Vec<JournalEntry>>>);
+
+        impl WorldJournal for FunctionIntentJournal {
+            fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+                self.0.lock().unwrap().push(entry.clone());
+                Ok(())
+            }
+        }
+
+        impl WorldProgram for FunctionIntentProgram {
+            fn update(&mut self, event: &WorldEvent) -> Result<()> {
+                self.events.lock().unwrap().push(event.clone());
+                Ok(())
+            }
+
+            fn function_view(&mut self, user: &str, binding: &str) -> Vec<u8> {
+                self.views
+                    .lock()
+                    .unwrap()
+                    .push((user.to_owned(), binding.to_owned()));
+                if user == "alice" { vec![7] } else { Vec::new() }
+            }
+        }
+
+        let clock: Arc<ManualClock> = Arc::new(ManualClock::new(0));
+        let core =
+            WorldCore::new_with_clock("function-intents", WorldLimits::default(), clock.clone())
+                .unwrap();
+        let journal = FunctionIntentJournal::default();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let views = Arc::new(Mutex::new(Vec::new()));
+        let program = FunctionIntentProgram {
+            events: events.clone(),
+            views: views.clone(),
+        };
+        let mut actor =
+            WorldActor::for_test(core, Box::new(program), Some(Box::new(journal.clone())));
+
+        let mut driver = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+        let interface = named_interface("move", "intent-doc-v1");
+        let action = serde_json::json!({"move": {"dx": 1, "dy": 0}});
+        let intent = IntentDoc {
+            intent_version: crate::world_intent::INTENT_VERSION,
+            tick: 1,
+            entity: "tails".to_owned(),
+            action: action.clone(),
+            expires_tick: 1,
+        };
+        let intent_bytes = serde_json::to_vec(&intent).unwrap();
+        driver
+            .host_mut()
+            .set_expectation("alice", FunctionBinding::expecting(&interface));
+        driver
+            .host_mut()
+            .publish(
+                "alice",
+                "move",
+                &artifact(interface, static_output_module(&intent_bytes)),
+                0,
+            )
+            .unwrap();
+        let _ = driver.host_mut().tick_boundary("alice", "move");
+        driver.bind("alice", "move");
+        driver.bind("bob", "move"); // no published version => fallback
+        let mut resolver = IntentResolver::new(1);
+        resolver.configure(
+            "tails",
+            EntityConfig {
+                owner: "alice".to_owned(),
+                blending: Blending::DelegateWins,
+                on_missing: OnMissing::Hold,
+            },
+        );
+        resolver.configure(
+            "sonic",
+            EntityConfig {
+                owner: "bob".to_owned(),
+                blending: Blending::HumanWins,
+                on_missing: OnMissing::Repeat,
+            },
+        );
+        let (reply, response) = tokio::sync::oneshot::channel();
+        actor
+            .handle(WorldCommand::InstallFunctionTickRuntime {
+                driver,
+                resolver,
+                reply,
+            })
+            .await;
+        response.await.unwrap().unwrap();
+        actor.ticks.insert(20, clock.now_instant());
+
+        actor.fire_ticks().await;
+
+        assert_eq!(
+            *views.lock().unwrap(),
+            vec![
+                ("bob".to_owned(), "move".to_owned()),
+                ("alice".to_owned(), "move".to_owned()),
+            ],
+            "each binding receives its own world-projected view in tick order"
+        );
+        let delivered = events.lock().unwrap().clone();
+        assert_eq!(
+            delivered.len(),
+            2,
+            "tick plus resolved intent record: {delivered:?}"
+        );
+        assert!(matches!(
+            &delivered[0].kind,
+            WorldEventKind::System { event }
+                if serde_json::from_str::<serde_json::Value>(event).unwrap()["cap"] == "time.tick"
+        ));
+        let WorldEventKind::System { event } = &delivered[1].kind else {
+            panic!("resolved function intents must be delivered as a host event: {delivered:?}");
+        };
+        let event: serde_json::Value = serde_json::from_str(event).unwrap();
+        assert_eq!(event["cap"], "world.intent.tick");
+        assert_eq!(event["intent_tick"]["tick_id"], 1);
+        assert_eq!(event["intent_tick"]["effective"][0]["entity"], "sonic");
+        assert_eq!(
+            event["intent_tick"]["effective"][0]["source"],
+            "fallback:none"
+        );
+        assert_eq!(event["intent_tick"]["effective"][1]["entity"], "tails");
+        assert_eq!(event["intent_tick"]["effective"][1]["source"], "function");
+        assert_eq!(event["intent_tick"]["effective"][1]["action"], action);
+
+        let journaled: Vec<_> = journal
+            .0
+            .lock()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                JournalEntry::System { event } => Some(event),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            journaled.len(),
+            2,
+            "timer and resolved intent tick are journaled"
+        );
+        assert!(matches!(journaled[0].kind, WorldEventKind::System { .. }));
+        assert!(matches!(journaled[1].kind, WorldEventKind::System { .. }));
+        assert!(journaled[1..].iter().all(|event| event.participant_id == 0));
+    }
+
     /// A program that subscribes to fixed tick intervals and counts deliveries.
     #[derive(Debug)]
     struct FixedTicks {
@@ -9310,17 +9508,23 @@ mod tests {
 
     struct OversizedFallbackScreen;
 
+    impl OversizedFallbackScreen {
+        /// A valid guest `screen` document (rows, no styles) for a full
+        /// 120x50 grid. The document itself is about 6 KB, inside the
+        /// default 8192-byte presentation limit, but its normalized
+        /// cell-per-glyph serialization is hundreds of KB, so only the
+        /// post-serialization bound in `ViewAt`'s fallback can refuse it
+        /// (#19407, the cropped-screen leg of #942).
+        fn fallback_document() -> String {
+            let rows: Vec<String> = (0..50).map(|_| "x".repeat(120)).collect();
+            serde_json::json!({"kind": "screen", "version": 1, "width": 120, "height": 50, "rows": rows})
+                .to_string()
+        }
+    }
+
     impl WorldProgram for OversizedFallbackScreen {
         fn view(&mut self, _viewer: &Participant) -> Result<Option<String>> {
-            // A full 120x50 screen whose cropped serialization is far beyond
-            // the presentation limit (6000 populated cells).
-            let cell =
-                serde_json::json!({"symbol": "x", "fg": 1, "bg": 2, "bold": true, "columns": 1});
-            let cells: Vec<_> = std::iter::repeat_n(cell, 120 * 50).collect();
-            Ok(Some(
-                serde_json::json!({"kind": "screen", "version": 1, "width": 120, "height": 50, "cells": cells})
-                    .to_string(),
-            ))
+            Ok(Some(Self::fallback_document()))
         }
 
         fn layout(
@@ -9336,6 +9540,28 @@ mod tests {
 
     #[tokio::test]
     async fn an_over_limit_cropped_fallback_screen_is_bounded_by_presentation_bytes() {
+        // The fixture must take the cropped-screen branch, not the
+        // raw-text one: it parses as a valid screen, fits the limit as
+        // written, and only its cropped serialization is over the limit.
+        let limit = WorldLimits::default().presentation_bytes;
+        let document = OversizedFallbackScreen::fallback_document();
+        assert!(
+            document.len() <= limit,
+            "the fallback document itself fits the limit ({} bytes)",
+            document.len()
+        );
+        let Ok(Some(crate::world_presentation::WorldSurface::Screen(surface))) =
+            crate::world_presentation::parse_surface(&document)
+        else {
+            panic!("the fallback document must parse as a valid screen");
+        };
+        let cropped = serde_json::to_string(&surface.fit(120, 50)).unwrap();
+        assert!(
+            cropped.len() > limit,
+            "the cropped serialization is over the limit ({} bytes)",
+            cropped.len()
+        );
+
         let mut core = WorldCore::new("oversized-fallback-screen", WorldLimits::default()).unwrap();
         let (_, token) = join(&mut core, "ann");
         let mut actor = WorldActor::for_test(core, Box::new(OversizedFallbackScreen), None);
@@ -11699,6 +11925,47 @@ mod isolation_tests {
         }
     }
 
+    #[test]
+    fn authority_governance_scopes_follow_the_design_record() {
+        use id_caps::governance::GovernanceScopes;
+        let staff = staffed();
+        let directory = staff.core.directory();
+
+        let operator = Authority::Admin.governance_scopes(directory);
+        assert_eq!(operator, Authority::OPERATOR_GOVERNANCE);
+        assert!(operator.contains(GovernanceScopes::MODERATION));
+        assert!(operator.contains(GovernanceScopes::ADMIT.union(GovernanceScopes::EXPEL)));
+        assert!(
+            !operator.is_successor(),
+            "succession is granted explicitly, never carried by the operator token"
+        );
+
+        for who in [&staff.moderator, &staff.admin] {
+            let held = Authority::Signed(who.clone()).governance_scopes(directory);
+            assert_eq!(held, GovernanceScopes::MODERATION, "{who}");
+            assert!(held.contains(GovernanceScopes::CLOSE_REPORT));
+            assert!(!held.contains(GovernanceScopes::EXPEL));
+            assert!(!held.is_successor());
+        }
+        for who in [
+            &staff.member,
+            &staff.writer,
+            &staff.manager,
+            &staff.stranger,
+        ] {
+            assert_eq!(
+                Authority::Signed(who.clone()).governance_scopes(directory),
+                GovernanceScopes::EMPTY,
+                "{who}"
+            );
+        }
+        assert_eq!(
+            Authority::Signed("00".repeat(32)).governance_scopes(directory),
+            GovernanceScopes::EMPTY,
+            "an unknown key holds nothing"
+        );
+    }
+
     #[tokio::test]
     async fn worlds_start_isolated() {
         assert_eq!(Isolation::default(), Isolation::Isolated);
@@ -14054,10 +14321,7 @@ mod schedule_tests {
         // so the URL may be fetched (and captured) afresh.
         let clock: Arc<ManualClock> = Arc::new(ManualClock::new(EPOCH_MS));
         let mut limits = WorldLimits::default();
-        limits.http_fetch_hosts = ["example.com"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
+        limits.http_fetch_hosts = ["example.com"].into_iter().map(str::to_owned).collect();
         let mut core = WorldCore::new_with_clock("w", limits, clock.clone()).unwrap();
         let with_lifetime = |entry: &str, lifetime: u64| crate::world_caps::HttpFetchSource {
             entry: entry.to_owned(),
@@ -14102,11 +14366,7 @@ mod schedule_tests {
         core.set_http_fetch_sources(Some(vec![with_lifetime("example.com", 30_000)]))
             .unwrap();
         assert!(core.check_http_fetch("https://example.com/a").is_ok());
-        core.record_http_fetch_capture(
-            "https://example.com/a",
-            clock.now_ms(),
-            Some(30_000),
-        );
+        core.record_http_fetch_capture("https://example.com/a", clock.now_ms(), Some(30_000));
         clock.advance(30_001);
         let error = core.check_http_fetch("https://example.com/a").unwrap_err();
         assert!(
@@ -14419,7 +14679,10 @@ mod schedule_tests {
         assert_eq!(restored.core.kv["a"], "1");
         assert!(restored.core.blobs.is_empty());
         assert_eq!(restored.core.http_fetch_captures.len(), 1);
-        assert_eq!(restored.core.http_fetch_captures[0].url, server.url("/hello"));
+        assert_eq!(
+            restored.core.http_fetch_captures[0].url,
+            server.url("/hello")
+        );
     }
 
     /// An actor for `notify` tests, on `http_fetch_actor`'s
@@ -18073,6 +18336,7 @@ mod http_fetch_sources_journal_tests {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod safety_records_journal_tests {
     //! Reports and blocks are world-journal records (#18853): the two
     //! audit entry kinds, their version requirement, replay-inert
@@ -18151,10 +18415,7 @@ mod safety_records_journal_tests {
 
     #[test]
     fn restore_refuses_safety_records_under_an_older_header() {
-        let entries = [
-            header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),
-            report_entry(),
-        ];
+        let entries = [header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE), report_entry()];
         assert!(WorldCore::restore("w", WorldLimits::default(), entries).is_err());
         let entries = [
             header(JOURNAL_VERSION_HTTP_FETCH_CAPTURE),

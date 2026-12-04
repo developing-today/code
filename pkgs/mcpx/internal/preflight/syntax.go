@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +36,66 @@ func RuntimeKindOf(bin string) string {
 // cannot parse TypeScript without running it (no module.stripTypeScriptTypes),
 // as opposed to having found a syntax error.
 const syntaxUnsupported = 3
+
+// ShouldCompile reports whether a compile policy asks for a bundled
+// JavaScript artifact. Auto only compiles TypeScript when Node's own syntax
+// oracle says its native TypeScript support is unavailable; Bun and Deno
+// already execute TypeScript directly.
+func ShouldCompile(ctx context.Context, mode string, rt SyntaxRuntime, entry string) (bool, error) {
+	switch mode {
+	case "", "off":
+		return false, nil
+	case "always":
+		return true, nil
+	case "auto":
+		switch strings.ToLower(filepath.Ext(entry)) {
+		case ".ts", ".mts", ".cts", ".tsx":
+		default:
+			return false, nil
+		}
+		if rt.Kind != "node" || rt.Bin == "" {
+			return false, nil
+		}
+		cmd := exec.CommandContext(ctx, rt.Bin, "--no-warnings", "--experimental-vm-modules", "-e", nodeSyntaxOracle, entry)
+		_, err := cmd.CombinedOutput()
+		if err == nil {
+			return false, nil
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == syntaxUnsupported {
+			return true, nil
+		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		// A parse error is the script's own error, not a signal to compile.
+		if errors.As(err, &exitErr) {
+			return false, nil
+		}
+		return false, fmt.Errorf("probe Node TypeScript support: %w", err)
+	default:
+		return false, fmt.Errorf("script.compile must be off, auto or always; got %q", mode)
+	}
+}
+
+// Compile bundles the already checked script into output. The destination
+// belongs to the caller's existing content-addressed WorkRoot; Deno resolves
+// and bundles the module graph so the selected runtime sees a self-contained
+// JavaScript module.
+func Compile(ctx context.Context, denoBin, entry, output string) error {
+	if denoBin == "" {
+		var err error
+		denoBin, err = exec.LookPath("deno")
+		if err != nil {
+			return fmt.Errorf("script.compile needs Deno on PATH to emit JavaScript: %w", err)
+		}
+	}
+	cmd := exec.CommandContext(ctx, denoBin, "bundle", "--platform=deno", "--output", output, entry)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("compile script into WorkRoot: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
 
 // nodeSyntaxOracle parses the program the way `node
 // --experimental-transform-types` will, without running it:

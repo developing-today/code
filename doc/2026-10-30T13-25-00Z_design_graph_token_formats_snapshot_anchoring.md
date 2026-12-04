@@ -675,3 +675,40 @@ silently. #2043 remains gated on #2042 (tokens for real services) as well.
 - No refund/revocation policy (#2042 owns it), no currencies-v1 synthesis
   decisions (#2043 owns them, gated), no changes to TigerBeetle findings
   (#2040 stands as the ledger-side input).
+
+## 2026-12-03T19:00:00Z Implementation note: graph-native swap legs (#2803)
+
+§5 step 5 says each graph-native leg is "a transfer citing the agreement", but
+§1.3 gave `token.transfer` no field to cite it with. The implementation adds one
+optional key to `token.transfer`: `agreement` (hash), the swap agreement this
+transfer is a leg of. It is absent for an ordinary payment, so ordinary transfers
+keep their existing encoding and IDs.
+
+The swap agreement itself is `token.swap_agreement`: both parties sign the
+identical body `{offer, offerer, taker, from, to, from_amount, to_amount,
+window_ends, nonce}` (the #2037 pattern), and the agreement ID is the hash of that
+body. The `nonce` is the taker's, distinct for every conversion it proposes
+(the client uses the sequence number of its own agreement signature), so two
+conversions on the same terms are two agreements and one's legs never execute
+the other. It folds nothing. A graph-native agreement carries no spread leg in this
+first cut: with the offerer as liquidity provider the spread credit nets against
+its own debit (§2). A third-party spread destination is not implemented yet.
+Code: `pkgs/id/src/currency/offer.rs` and `pkgs/id/src/currency/swap.rs`.
+
+The §5 step 6 mutual cancellation is `token.swap_cancel`, with body
+`{agreement}`, signed by one party. Once both parties have signed one for the
+same agreement and no leg exists, the swap is released before its window
+closes. A cancellation never undoes a leg that landed.
+
+A matching leg the fold still holds as pending (its ancestry not yet observed)
+is not absence: it may yet apply. While one exists for a side with no applied
+leg, neither the window closing nor a mutual cancellation releases the
+reservation; after the window the swap is `Settling` until the leg is decided
+(§5 step 6, "a reservation is never silently expired while its legs are
+unaccounted for").
+
+The §4 graph-binding risk tier is `RiskTier { unfolded_below }` on the client's
+`accept_payment_tiered`. A payment the fold holds as pending (its ancestry not
+yet observed) is accepted only when its amount is below the tier's threshold. A
+payment the fold judged invalid or disputed is never accepted. Each accepted
+payment reports whether it was counted when accepted.

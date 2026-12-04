@@ -839,7 +839,7 @@ impl WorldService {
         claimed_hash: &str,
         _permit: OwnedSemaphorePermit,
         compiled_from_source: bool,
-        provenance: Option<crate::world::ModuleProvenance>,
+        mut provenance: Option<crate::world::ModuleProvenance>,
         signature: Option<&ModuleSignature>,
         http_fetch_sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
         act: InstallAct<'_>,
@@ -890,6 +890,9 @@ impl WorldService {
                 }
             }
         };
+        if let Some(crate::world::ModuleProvenance::Bundle(bundle)) = provenance.as_mut() {
+            bundle.publisher_trust = Some(trust_decision.clone());
+        }
         let is_native = crate::world_native::is_native_module(&wasm);
         if is_native && !self.native {
             return Err(InstallError::InvalidModule);
@@ -951,7 +954,10 @@ impl WorldService {
             let limits = runtime.sandbox;
             let compile_bytes = wasm.clone();
             let program = tokio::task::spawn_blocking(move || {
-                crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)
+                let mut guest =
+                    crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)?;
+                crate::world_store::admit_guest_under(&mut guest, &runtime);
+                anyhow::Ok(guest)
             })
             .await
             .map_err(|_| InstallError::InvalidModule)?
@@ -1115,7 +1121,10 @@ impl WorldService {
         let limits = runtime.sandbox;
         let compile_bytes = wasm.clone();
         let program = tokio::task::spawn_blocking(move || {
-            crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)
+            let mut guest =
+                crate::sandbox::Sandbox::compile(&compile_bytes, limits)?.instantiate(seed)?;
+            crate::world_store::admit_guest_under(&mut guest, &runtime);
+            anyhow::Ok(guest)
         })
         .await
         .map_err(|_| InstallError::InvalidModule)?
@@ -1197,8 +1206,7 @@ impl WorldService {
             })?;
         *self.module_pin.lock().await = Some(pin);
         *self.module_hash.write().await = Some(module_hash.clone());
-        *self.module_provenance.write().await =
-            Some(crate::world::ModuleProvenance::Artifact);
+        *self.module_provenance.write().await = Some(crate::world::ModuleProvenance::Artifact);
         Ok((module_hash, installed.sequence))
     }
 

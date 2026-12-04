@@ -4,11 +4,7 @@
 // its routes do not match, so server.ts keeps the dispatch order.
 // Split out of server.ts (#13052).
 import { validateNewAction } from "./actions.ts";
-import {
-  outageQueuedProposalNotice,
-  proposalActionBody,
-  validateAskProposal,
-} from "./ask-proposals.ts";
+import { outageQueuedProposalNotice, proposalActionBody, validateAskProposal } from "./ask-proposals.ts";
 import type { AskSourceRow } from "./ask.ts";
 import type { DashAuthor } from "./model.ts";
 import { checkActionAgainstItem, findTierItem, questionIdForOption } from "./tier-items.ts";
@@ -29,7 +25,7 @@ import { createAccessAuthorEnforcer, enforceAccessAuthor } from "./access-identi
 import { enforceIdpWriteRole } from "./idp-identity.ts";
 import { identityMappingAuditEvent, validateIdentityMapping } from "./identity-registry.ts";
 import { authorizeWithBreakGlassToken, presentedBreakGlassToken } from "./break-glass.ts";
-import { RULING_CLASS_ID, validateRulingInput } from "./conflict-rulings.ts";
+import { isRulingClassId, validateRulingInput } from "./conflict-rulings.ts";
 import { STACK_TOKEN_TTL_SECONDS, mintStackToken, type StackTokenRole } from "./stack-token.ts";
 import { resolveBwsSecretLookup } from "./secrets.ts";
 import { readJsonBody } from "./request-body.ts";
@@ -448,7 +444,7 @@ export async function handleWriteRoutes(
     if (!idp.ok) return json({ error: idp.error }, idp.status);
     try {
       const body = (await readJsonBody(req)) as { classId?: unknown };
-      if (body.classId !== RULING_CLASS_ID) return json({ error: "classId required" }, 400);
+      if (!isRulingClassId(body.classId)) return json({ error: "classId required" }, 400);
       const access = await enforceAccessAuthor(req, { kind: "drew", id: "drew", label: "Drew" });
       if (!access.ok) return json({ error: access.error }, access.status);
       const revoked = await conflictRulingsStore.revoke(body.classId);
@@ -1184,8 +1180,11 @@ export async function handleAskWriteRoutes(
     if (typeof body !== "object" || body === null) {
       return json({ error: "proposal must be a JSON object" }, 400);
     }
-    const claimedAuthor: DashAuthor =
-      validateAuthor((body as Record<string, unknown>).author) ?? { kind: "drew", id: "drew", label: "Drew" };
+    const claimedAuthor: DashAuthor = validateAuthor((body as Record<string, unknown>).author) ?? {
+      kind: "drew",
+      id: "drew",
+      label: "Drew",
+    };
     const citations = Array.isArray(body.citations) ? body.citations : [];
     const citedRef = citations.find((c): c is string => typeof c === "string" && c.trim() !== "")?.trim();
     const row = citedRef ? await ask.findRow(typeof body.source === "string" ? body.source : "", citedRef) : null;

@@ -59,22 +59,34 @@
 //! limit per guest call; no function shares a store or a fuel pool with
 //! another function.
 //!
+//! Persistence (§3.2, §4): [`FunctionHost::checkpoint`] writes the
+//! registry, every held version's coordinates and last good state, the
+//! per-function budgets and the crash and recovery logs as one
+//! serializable [`FunctionHostCheckpoint`]. Module bytes are not in it:
+//! they are content-addressed, and [`FunctionHost::from_checkpoint`] asks
+//! the caller for each module by its hash, checks the bytes against it,
+//! and re-instantiates every version from its artifact and last good
+//! state, the same path crash recovery takes. A version that cannot be
+//! re-instantiated comes back awaiting recovery, so the next tick
+//! boundary retries it and logs the attempt. Per-tick fuel accounting
+//! and the pure-call memo are not checkpointed: a host is restored at a
+//! tick boundary, and the memo is re-enabled by its caller.
+//!
 //! Not here, and arriving with later slices: the #5967 mapping integration
 //! (resolving a world's call sites through the per-user mapping into this
-//! host), per-function limits that differ between functions, and
-//! persistence of the instances, last good snapshots and logs.
+//! host).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::sandbox::{GuestCall, Sandbox, SandboxLimits, WorldInstance};
 use crate::world_cache::CacheScope;
 use crate::world_compile::{FunctionArtifact, FunctionBinding, check_activation};
-use crate::world_memo::{
-    MemoEligibility, MemoKeyInput, MemoLookup, MemoStats, MemoValue, PureCallMemo, content_hash,
-};
 use crate::world_functions::{
     BoundaryOutcome, FunctionRegistry, InstantiateOutcome, PublishAccepted, RejectionReason,
     RestoreOutcome, Swap, Version,
+};
+use crate::world_memo::{
+    MemoEligibility, MemoKeyInput, MemoLookup, MemoStats, MemoValue, PureCallMemo, content_hash,
 };
 
 /// The participant a call's input is delivered as: a function call has no
@@ -93,7 +105,7 @@ pub const GUEST_CALLS_PER_CALL: u64 = 3;
 /// and the world's ceiling, so one function can never spend another's
 /// budget, and a spinning function burns at most one call's budget before
 /// it is out until the next tick.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TickBudget {
     /// Fuel all functions together may spend in one tick.
     pub world: u64,
@@ -125,7 +137,7 @@ pub enum BudgetScope {
 }
 
 /// How a call crashed (design #5964 §4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CrashKind {
     /// The guest trapped.
     Trap,
@@ -135,7 +147,7 @@ pub enum CrashKind {
 }
 
 /// One recorded crash of an active function version.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Crash {
     /// The version whose instance crashed.
     pub version: Version,
@@ -150,7 +162,7 @@ pub struct Crash {
 }
 
 /// What re-instantiating a crashed version did.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RecoveryOutcome {
     /// A fresh instance of the same version serves the function again.
     Recovered {
@@ -168,7 +180,7 @@ pub enum RecoveryOutcome {
 }
 
 /// One recovery attempt at a tick boundary.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Recovery {
     /// The version re-instantiated.
     pub version: Version,
@@ -299,11 +311,21 @@ fn scheduled_invocations(
     tick_id: u64,
 ) -> Vec<FunctionInvocation> {
     invocations.sort_by(|left, right| (&left.user, &left.name).cmp(&(&right.user, &right.name)));
-    if !invocations.is_empty() {
-        let start = (tick_id % invocations.len() as u64) as usize;
-        invocations.rotate_left(start);
-    }
+    let start = rotation_start(tick_id, invocations.len());
+    invocations.rotate_left(start);
     invocations
+}
+
+/// Where tick `tick_id`'s rotation starts in a sorted binding set of `len`
+/// entries: `tick_id mod len`, or 0 for an empty set.
+pub(crate) fn rotation_start(tick_id: u64, len: usize) -> usize {
+    let Ok(len64) = u64::try_from(len) else {
+        return 0;
+    };
+    if len64 == 0 {
+        return 0;
+    }
+    usize::try_from(tick_id % len64).unwrap_or(0)
 }
 
 /// One function version the host holds: its artifact's module and seed,
@@ -840,10 +862,10 @@ impl FunctionHost {
             active.module_hash.clone(),
             active.interface_hash.clone(),
             active.granted_empty,
-            active
-                .last_good
-                .as_deref()
-                .map_or_else(|| init_state_hash(&active.module_hash, active.seed), content_hash),
+            active.last_good.as_deref().map_or_else(
+                || init_state_hash(&active.module_hash, active.seed),
+                content_hash,
+            ),
         );
         let Some(instance) = active.instance.as_mut() else {
             return CallOutcome::AwaitingRecovery { version };
@@ -1004,6 +1026,247 @@ impl FunctionHost {
     pub fn pending_instance(&self, user: &str, name: &str) -> Option<&WorldInstance> {
         self.slot(user, name)?.pending.as_ref()?.instance.as_ref()
     }
+
+    /// The host's durable state (§3.2, §4), taken at a tick boundary: the
+    /// registry, the per-tick budgets, and every binding's held versions
+    /// with their last good states, budgets and logs. Each version's state
+    /// is its last good one, so guest calls made through
+    /// [`Self::active_instance_mut`] since its last [`Self::call`] are not
+    /// in it.
+    #[must_use]
+    pub fn checkpoint(&self) -> FunctionHostCheckpoint {
+        let bindings = self
+            .instances
+            .iter()
+            .flat_map(|(user, names)| {
+                names.iter().map(move |(name, held)| BindingCheckpoint {
+                    user: user.clone(),
+                    name: name.clone(),
+                    active: held.active.as_ref().map(VersionCheckpoint::of),
+                    pending: held.pending.as_ref().map(VersionCheckpoint::of),
+                    budget: held.budget,
+                    crashes: held.crashes.clone(),
+                    recoveries: held.recoveries.clone(),
+                })
+            })
+            .collect();
+        FunctionHostCheckpoint {
+            registry: self.registry.clone(),
+            tick_budget: self.tick_budget,
+            bindings,
+        }
+    }
+
+    /// Rebuild a host from `checkpoint` under `limits`, resolving each
+    /// held version's module through `modules` by its content hash. Every
+    /// version is re-instantiated from its artifact and its last good state
+    /// restored, as crash recovery does; one that cannot be comes back
+    /// awaiting recovery. The pure-call memo is off until re-enabled.
+    ///
+    /// # Errors
+    ///
+    /// A module the caller cannot supply, bytes that do not hash to their
+    /// name, or a held version the checkpoint's registry does not hold
+    /// active or pending for its binding.
+    pub fn from_checkpoint(
+        limits: SandboxLimits,
+        checkpoint: FunctionHostCheckpoint,
+        mut modules: impl FnMut(&str) -> Option<Vec<u8>>,
+    ) -> Result<Self, CheckpointError> {
+        let FunctionHostCheckpoint {
+            registry,
+            tick_budget,
+            bindings,
+        } = checkpoint;
+        let mut instances: BTreeMap<String, BTreeMap<String, Instances>> = BTreeMap::new();
+        for binding in bindings {
+            let registered = [
+                (
+                    binding.active.as_ref(),
+                    registry.resolve(&binding.user, &binding.name),
+                ),
+                (
+                    binding.pending.as_ref(),
+                    registry.pending(&binding.user, &binding.name),
+                ),
+            ];
+            for (held, recorded) in registered {
+                if let Some(held) = held
+                    && recorded.map(|recorded| recorded.version) != Some(held.version)
+                {
+                    return Err(CheckpointError::VersionMismatch {
+                        user: binding.user,
+                        name: binding.name,
+                        version: held.version,
+                    });
+                }
+            }
+            let active = binding
+                .active
+                .map(|held| reload(limits, held, &mut modules))
+                .transpose()?;
+            let pending = binding
+                .pending
+                .map(|held| reload(limits, held, &mut modules))
+                .transpose()?;
+            instances.entry(binding.user).or_default().insert(
+                binding.name,
+                Instances {
+                    active,
+                    pending,
+                    budget: binding.budget,
+                    crashes: binding.crashes,
+                    recoveries: binding.recoveries,
+                    ..Instances::default()
+                },
+            );
+        }
+        Ok(Self {
+            limits,
+            tick_budget,
+            world_tick_fuel: 0,
+            registry,
+            instances,
+            memo: None,
+        })
+    }
+}
+
+/// One held function version in a [`FunctionHostCheckpoint`]: what is
+/// needed to re-instantiate it, without its module bytes.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct VersionCheckpoint {
+    /// The function version.
+    pub version: Version,
+    /// Content hash of the module, which the restoring caller resolves.
+    pub module_hash: String,
+    /// Interface hash of the published artifact.
+    pub interface_hash: String,
+    /// Whether the published interface grants no capability.
+    pub granted_empty: bool,
+    /// The seed its init ran with.
+    pub seed: u64,
+    /// The state blob after its last successful call, or handed over
+    /// when it activated; `None` while its fresh init is its state.
+    pub last_good: Option<Vec<u8>>,
+    /// Whether it had crashed and was awaiting recovery.
+    pub awaiting_recovery: bool,
+}
+
+impl VersionCheckpoint {
+    fn of(loaded: &Loaded) -> Self {
+        Self {
+            version: loaded.version,
+            module_hash: loaded.module_hash.clone(),
+            interface_hash: loaded.interface_hash.clone(),
+            granted_empty: loaded.granted_empty,
+            seed: loaded.seed,
+            last_good: loaded.last_good.clone(),
+            awaiting_recovery: loaded.instance.is_none(),
+        }
+    }
+}
+
+/// One (user, binding name)'s held versions and records in a
+/// [`FunctionHostCheckpoint`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BindingCheckpoint {
+    /// The user the binding belongs to.
+    pub user: String,
+    /// The binding name.
+    pub name: String,
+    /// The active version, if any.
+    pub active: Option<VersionCheckpoint>,
+    /// The pending candidate, if any.
+    pub pending: Option<VersionCheckpoint>,
+    /// The binding's own per-tick budget, if set.
+    pub budget: Option<u64>,
+    /// Every crash, oldest first.
+    pub crashes: Vec<Crash>,
+    /// Every recovery attempt, oldest first.
+    pub recoveries: Vec<Recovery>,
+}
+
+/// A [`FunctionHost`]'s durable state (design #5964 §3.2, §4).
+///
+/// It holds the registry, the per-tick budgets and every binding's held
+/// versions, last good states and logs. It is taken at a tick boundary;
+/// module bytes are resolved by hash when it is restored.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FunctionHostCheckpoint {
+    /// The per-user mapping's publish/swap state.
+    pub registry: FunctionRegistry,
+    /// The world's per-tick budget over its functions.
+    pub tick_budget: TickBudget,
+    /// Every binding the host held instances or records for, in
+    /// (user, name) order.
+    pub bindings: Vec<BindingCheckpoint>,
+}
+
+/// Why [`FunctionHost::from_checkpoint`] could not rebuild a host.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CheckpointError {
+    /// The caller has no module under a hash the checkpoint names.
+    #[error("no module is stored under hash {module_hash}")]
+    MissingModule {
+        /// The hash the checkpoint names.
+        module_hash: String,
+    },
+    /// The module the caller returned does not hash to its name.
+    #[error("module stored under {expected} hashes to {actual}")]
+    ModuleHashMismatch {
+        /// The hash the checkpoint names.
+        expected: String,
+        /// The hash of the bytes returned.
+        actual: String,
+    },
+    /// A held version does not match the registry's active or pending
+    /// version for its binding.
+    #[error("user {user:?} binding {name:?}: held version {version} is not the registry's")]
+    VersionMismatch {
+        /// The user.
+        user: String,
+        /// The binding name.
+        name: String,
+        /// The held version.
+        version: Version,
+    },
+}
+
+/// Rebuild one held version from its checkpoint and its module bytes. A
+/// version that fails to re-instantiate, or was awaiting recovery when the
+/// checkpoint was taken, comes back with no instance, so the next tick
+/// boundary recovers it and logs the attempt.
+fn reload(
+    limits: SandboxLimits,
+    checkpoint: VersionCheckpoint,
+    modules: &mut impl FnMut(&str) -> Option<Vec<u8>>,
+) -> Result<Loaded, CheckpointError> {
+    let module =
+        modules(&checkpoint.module_hash).ok_or_else(|| CheckpointError::MissingModule {
+            module_hash: checkpoint.module_hash.clone(),
+        })?;
+    let actual = crate::world_cache::artifact_hash(&module);
+    if actual != checkpoint.module_hash {
+        return Err(CheckpointError::ModuleHashMismatch {
+            expected: checkpoint.module_hash,
+            actual,
+        });
+    }
+    let mut loaded = Loaded {
+        version: checkpoint.version,
+        module,
+        module_hash: checkpoint.module_hash,
+        interface_hash: checkpoint.interface_hash,
+        granted_empty: checkpoint.granted_empty,
+        seed: checkpoint.seed,
+        instance: None,
+        last_good: checkpoint.last_good,
+    };
+    if !checkpoint.awaiting_recovery {
+        loaded.instance = reinstantiate(limits, &loaded).ok();
+    }
+    Ok(loaded)
 }
 
 /// The memo's prior-snapshot hash for a version whose fresh init is
@@ -1188,7 +1451,7 @@ fn hand_over(
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::world::ModuleProvenance;
     use crate::world_compile::{ActivationRefusal, FunctionInterface, FunctionShape};
@@ -1205,7 +1468,7 @@ mod tests {
         named_interface(NAME, state_schema)
     }
 
-    fn named_interface(name: &str, state_schema: &str) -> FunctionInterface {
+    pub(crate) fn named_interface(name: &str, state_schema: &str) -> FunctionInterface {
         FunctionInterface::new(
             name.to_owned(),
             FunctionShape {
@@ -1219,7 +1482,7 @@ mod tests {
 
     /// How a counter guest misbehaves, if at all.
     #[derive(Clone, Copy)]
-    enum Fault {
+    pub(crate) enum Fault {
         Healthy,
         InitTraps,
         RestoreTraps,
@@ -1236,7 +1499,7 @@ mod tests {
     /// little-endian `u32` at address 16, init stores the seed, every
     /// update adds `step`, the view is the 4-byte counter, and
     /// snapshot/restore move the 4-byte counter.
-    fn counter(step: u32, fault: Fault) -> Vec<u8> {
+    pub(crate) fn counter(step: u32, fault: Fault) -> Vec<u8> {
         let init_fault = if matches!(fault, Fault::InitTraps) {
             "unreachable"
         } else {
@@ -1299,7 +1562,7 @@ mod tests {
     }
 
     /// A candidate artifact under `interface`, built without the compiler.
-    fn artifact(interface: FunctionInterface, module: Vec<u8>) -> FunctionArtifact {
+    pub(crate) fn artifact(interface: FunctionInterface, module: Vec<u8>) -> FunctionArtifact {
         FunctionArtifact {
             function: interface.function().to_owned(),
             module_hash: crate::world_cache::artifact_hash(&module),
@@ -2203,8 +2466,11 @@ mod tests {
     fn memo_host(root: &std::path::Path) -> FunctionHost {
         let mut host = running(0);
         host.enable_memo(
-            PureCallMemo::open(root.to_path_buf(), crate::world_memo::DEFAULT_MEMO_LRU_BYTES)
-                .unwrap(),
+            PureCallMemo::open(
+                root.to_path_buf(),
+                crate::world_memo::DEFAULT_MEMO_LRU_BYTES,
+            )
+            .unwrap(),
             "engine-test-v1".to_owned(),
             "hw-test".to_owned(),
             CacheScope::Author,
@@ -2266,8 +2532,11 @@ mod tests {
             }
         );
         host.enable_memo(
-            PureCallMemo::open(dir.path().to_path_buf(), crate::world_memo::DEFAULT_MEMO_LRU_BYTES)
-                .unwrap(),
+            PureCallMemo::open(
+                dir.path().to_path_buf(),
+                crate::world_memo::DEFAULT_MEMO_LRU_BYTES,
+            )
+            .unwrap(),
             "engine-test-v1".to_owned(),
             "hw-test".to_owned(),
             CacheScope::Author,
@@ -2303,5 +2572,148 @@ mod tests {
             }
         );
         assert_eq!(returned(&host.call(USER, NAME, b"tick")), 1);
+    }
+
+    /// Every module `modules` names, keyed by its content hash.
+    fn module_store(modules: &[Vec<u8>]) -> BTreeMap<String, Vec<u8>> {
+        modules
+            .iter()
+            .map(|module| (crate::world_cache::artifact_hash(module), module.clone()))
+            .collect()
+    }
+
+    /// Checkpoint `host` through JSON and rebuild it from `store`.
+    fn reopened(
+        host: &FunctionHost,
+        store: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<FunctionHost, CheckpointError> {
+        let json = serde_json::to_string(&host.checkpoint()).unwrap();
+        let checkpoint: FunctionHostCheckpoint = serde_json::from_str(&json).unwrap();
+        assert_eq!(checkpoint, host.checkpoint());
+        FunctionHost::from_checkpoint(host.limits(), checkpoint, |hash| store.get(hash).cloned())
+    }
+
+    #[test]
+    fn a_checkpoint_restores_state_versions_budgets_and_logs() {
+        // Oracle: design #5964 §3.2, §4 — a restored host continues from
+        // each version's last good state, with the mapping, budgets and the
+        // crash and recovery logs as they were.
+        let module = counter(1, Fault::UpdateTrapsOnEmpty);
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        host.set_tick_budget(TickBudget {
+            world: u64::MAX - 1,
+            per_function: u64::MAX - 2,
+        });
+        deploy(&mut host, NAME, module.clone());
+        host.set_function_budget(USER, NAME, Some(u64::MAX - 3));
+        for expected in 1..=3 {
+            assert_eq!(returned(&host.call(USER, NAME, b"tick")), expected);
+        }
+        assert!(matches!(
+            host.call(USER, NAME, b""),
+            CallOutcome::Trapped { version: 1, .. }
+        ));
+        let _ = host.tick();
+        assert_eq!(host.recoveries(USER, NAME).len(), 1);
+
+        let mut restored = reopened(&host, &module_store(&[module])).unwrap();
+        assert_eq!(restored.registry().resolve(USER, NAME).unwrap().version, 1);
+        assert_eq!(restored.tick_budget(), host.tick_budget());
+        assert_eq!(restored.function_budget(USER, NAME), u64::MAX - 3);
+        assert_eq!(restored.crashes(USER, NAME), host.crashes(USER, NAME));
+        assert_eq!(restored.recoveries(USER, NAME), host.recoveries(USER, NAME));
+        assert!(!restored.awaiting_recovery(USER, NAME));
+        assert_eq!(restored.world_tick_fuel(), 0);
+        assert_eq!(state(&mut restored), 3);
+        assert_eq!(returned(&restored.call(USER, NAME, b"tick")), 4);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 4);
+    }
+
+    #[test]
+    fn a_crashed_version_comes_back_awaiting_recovery() {
+        // Oracle: design #5964 §4 — a version checkpointed after a crash
+        // loses no state: the next tick boundary recovers its last good
+        // state and logs the attempt, exactly as without the restart.
+        let module = counter(1, Fault::UpdateTrapsOnEmpty);
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        deploy(&mut host, NAME, module.clone());
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 1);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 2);
+        let _ = host.call(USER, NAME, b"");
+        assert!(host.awaiting_recovery(USER, NAME));
+
+        let mut restored = reopened(&host, &module_store(&[module])).unwrap();
+        assert!(restored.awaiting_recovery(USER, NAME));
+        assert_eq!(
+            restored.call(USER, NAME, b"tick"),
+            CallOutcome::AwaitingRecovery { version: 1 }
+        );
+        let _ = restored.tick();
+        assert_eq!(
+            restored.recoveries(USER, NAME).to_vec(),
+            vec![Recovery {
+                version: 1,
+                outcome: RecoveryOutcome::Recovered { restored: true },
+            }]
+        );
+        assert_eq!(returned(&restored.call(USER, NAME, b"tick")), 3);
+    }
+
+    #[test]
+    fn a_pending_candidate_still_swaps_in_after_a_restore() {
+        // Oracle: design #5964 §3.2, §3.3 — a candidate published before
+        // the checkpoint activates at the restored host's next boundary
+        // and takes over the active version's state.
+        let v1 = interface("counter-u32");
+        let first = counter(1, Fault::Healthy);
+        let second = counter(10, Fault::Healthy);
+        let mut host = host_expecting(&v1);
+        host.publish(USER, NAME, &artifact(v1.clone(), first.clone()), 0)
+            .unwrap();
+        let _ = host.tick_boundary(USER, NAME);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 1);
+        assert_eq!(returned(&host.call(USER, NAME, b"tick")), 2);
+        let accepted = host
+            .publish(USER, NAME, &artifact(v1, second.clone()), 0)
+            .unwrap();
+        assert_eq!(accepted.version, 2);
+
+        let mut restored = reopened(&host, &module_store(&[first, second])).unwrap();
+        assert!(restored.pending_instance(USER, NAME).is_some());
+        assert_eq!(
+            restored.tick_boundary(USER, NAME),
+            BoundaryOutcome::Activated {
+                version: 2,
+                previous: Some(1)
+            }
+        );
+        assert_eq!(returned(&restored.call(USER, NAME, b"tick")), 12);
+    }
+
+    #[test]
+    fn a_checkpoint_refuses_missing_or_altered_modules() {
+        // Oracle: modules are content-addressed, so a restore must get
+        // exactly the bytes each held version was published with.
+        let module = counter(1, Fault::Healthy);
+        let hash = crate::world_cache::artifact_hash(&module);
+        let mut host = FunctionHost::new(SandboxLimits::default());
+        deploy(&mut host, NAME, module);
+
+        assert_eq!(
+            reopened(&host, &BTreeMap::new()).unwrap_err(),
+            CheckpointError::MissingModule {
+                module_hash: hash.clone()
+            }
+        );
+        let altered = counter(2, Fault::Healthy);
+        let mut store = BTreeMap::new();
+        store.insert(hash.clone(), altered.clone());
+        assert_eq!(
+            reopened(&host, &store).unwrap_err(),
+            CheckpointError::ModuleHashMismatch {
+                expected: hash,
+                actual: crate::world_cache::artifact_hash(&altered),
+            }
+        );
     }
 }

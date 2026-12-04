@@ -326,7 +326,12 @@ class ProcessWrapperValidationTests(unittest.TestCase):
         cases = [
             (
                 "execStartPre",
-                [{"argv": ["/bin/refresh\nExecStart=/bin/evil"], "ignoreFailure": True}],
+                [
+                    {
+                        "argv": ["/bin/refresh\nExecStart=/bin/evil"],
+                        "ignoreFailure": True,
+                    }
+                ],
             ),
             ("execStartPre", [{"argv": ["/bin/refresh"], "ignoreFailure": "yes"}]),
             (
@@ -355,7 +360,9 @@ class ProcessWrapperValidationTests(unittest.TestCase):
                 )
             }
         )
-        self.assertTrue(any("require a systemd class" in error for error in errors), errors)
+        self.assertTrue(
+            any("require a systemd class" in error for error in errors), errors
+        )
 
 
 class GenerationLogTests(unittest.TestCase):

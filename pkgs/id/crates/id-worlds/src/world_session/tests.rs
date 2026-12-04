@@ -1418,13 +1418,20 @@ mod tests {
             .install_bundle(Some("admin"), &bundle.to_bytes(), 5)
             .await
             .expect("bundle install");
+        // The install records the trust decision it made on the bundle's
+        // signature (#19253), so the active record carries it.
+        let mut recorded = bundle.provenance();
+        recorded.publisher_trust = Some(crate::world::TrustDecision {
+            basis: crate::world::TrustBasis::SignatureVerified,
+            publisher: Some(recorded.program.author.clone()),
+        });
         assert_eq!(
             trusted.active_module_provenance().await,
-            Some(crate::world::ModuleProvenance::Bundle(bundle.provenance()))
+            Some(crate::world::ModuleProvenance::Bundle(recorded.clone()))
         );
         assert_eq!(
             trusted.active_bundle_provenance().await,
-            Some(bundle.provenance())
+            Some(recorded.clone())
         );
 
         // A service that did not observe the install (as after a restart)
@@ -1432,10 +1439,7 @@ mod tests {
         let restarted = WorldService::new(trusted.world().clone(), Some("admin".to_owned()))
             .with_blob_store(MemStore::new().into());
         restarted.adopt_module(wasm.clone()).await.unwrap();
-        assert_eq!(
-            restarted.active_bundle_provenance().await,
-            Some(bundle.provenance())
-        );
+        assert_eq!(restarted.active_bundle_provenance().await, Some(recorded));
 
         // Bytes the world does not record as its active install carry no
         // record at all.
@@ -3923,6 +3927,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn join_requires_the_module_identity_checked_before_connect() {
+        // Oracle: the actor's active module hash is the only accepted expected
+        // identity, and the comparison is serialized with join authorization
+        // and snapshot creation.
+        let service = service(None);
+        let world = service.world().clone();
+        let (_, guest) = world
+            .issue("guest".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let preflight_hash = "a".repeat(64);
+        world
+            .install_program(preflight_hash.clone(), 1, Box::new(NoProgram))
+            .await
+            .unwrap();
+
+        let mut current = Peer::connect(service.clone(), SessionConfig::default());
+        current
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": guest.expose(),
+                "expected_module_hash": preflight_hash,
+            }))
+            .await;
+        assert_eq!(current.next().await.unwrap()["type"], "snapshot");
+        current.close().await;
+
+        // Model the preflight/join race: a successful preflight observed the
+        // previous hash, but the actor has installed a different module by the
+        // time it processes the join frame. It must refuse before snapshot.
+        world
+            .install_program("b".repeat(64), 2, Box::new(NoProgram))
+            .await
+            .unwrap();
+        let mut stale = Peer::connect(service.clone(), SessionConfig::default());
+        stale
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": guest.expose(),
+                "expected_module_hash": "a".repeat(64),
+            }))
+            .await;
+        let refused = stale.next().await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        stale.close().await;
+
+        let mut missing = Peer::connect(service, SessionConfig::default());
+        missing
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": guest.expose(),
+            }))
+            .await;
+        let refused = missing.next().await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        missing.close().await;
+    }
+
+    #[tokio::test]
     async fn chat_visibility_the_live_stream_follows_the_viewers_scopes() {
         let svc = service(None);
         let world = svc.world();
@@ -4494,12 +4559,21 @@ mod tests {
             .expect("the install event records bundle provenance");
         let (module_hash, provenance, trust, entry) = recorded;
         assert_eq!(module_hash, hash);
-        assert_eq!(provenance, bundle.provenance());
+        // The record also carries the trust decision the install made
+        // (#19253); everything else is the bundle's own provenance.
+        assert_eq!(
+            crate::world::BundleProvenance {
+                publisher_trust: None,
+                ..provenance.clone()
+            },
+            bundle.provenance()
+        );
         assert_eq!(provenance.program, bundle.identity());
         assert_eq!(provenance.lineage, vec![parent.identity()]);
         assert_eq!(provenance.bundle_signature, bundle.bundle_signature());
         assert_eq!(provenance.policy, crate::world::InstallPolicy::Pinned);
         let trust = trust.expect("the trust decision rides on the install event");
+        assert_eq!(provenance.publisher_trust.as_ref(), Some(&trust));
         assert_eq!(trust.basis, crate::world::TrustBasis::SignatureVerified);
         assert_eq!(
             trust.publisher.as_deref(),

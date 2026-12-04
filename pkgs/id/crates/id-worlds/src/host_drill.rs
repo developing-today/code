@@ -347,8 +347,10 @@ pub fn tombstone_refusal(
     export_head: u64,
 ) -> Result<Option<WorldTombstone>> {
     let records = read_drill_records(root)?;
-    Ok(tombstone_for(&records, world)
-        .filter(|tombstone| tombstone.covers_export_head(export_head)))
+    Ok(
+        tombstone_for(&records, world)
+            .filter(|tombstone| tombstone.covers_export_head(export_head)),
+    )
 }
 
 /// Every deletion tombstone in the data root's drill record, oldest
@@ -1259,7 +1261,7 @@ mod tests {
         assert_eq!(named[0].tombstone_at_secs, Some(1_700_000_100));
     }
 
-        // Oracle (#18856 contract §3.1–§3.3, §3.5): deleting a world
+    // Oracle (#18856 contract §3.1–§3.3, §3.5): deleting a world
     // removes its live state, its host-file record and its snapshot
     // sets; the tombstone recorded first binds the live journal's
     // head and digest; and drill-status afterwards reports the world
@@ -1325,7 +1327,8 @@ mod tests {
         assert_eq!(named[0].tombstone_at_secs, Some(1_700_000_100));
         let all = drill_status(root.path(), None, 1_700_000_200, 3_600).unwrap();
         assert!(
-            all.iter().any(|status| status.world == "w" && status.deleted),
+            all.iter()
+                .any(|status| status.world == "w" && status.deleted),
             "{all:?}"
         );
 

@@ -65,11 +65,7 @@ describe("agg_actions backfill", () => {
 
   test("apply inserts missing rows and verifies the full source on fresh readback", async () => {
     const remoteRows = [action("already")];
-    const report = await backfillActionsToRemote(
-      [action("already"), action("new")],
-      remoteWith(remoteRows),
-      true,
-    );
+    const report = await backfillActionsToRemote([action("already"), action("new")], remoteWith(remoteRows), true);
 
     expect(report).toMatchObject({ mode: "apply", sourceCount: 2, alreadyPresent: 1, imported: 1, verified: true });
     expect(remoteRows.map(({ id }) => id).sort()).toEqual(["already", "new"]);
@@ -96,8 +92,9 @@ describe("agg_actions backfill", () => {
   });
 
   test("rejects duplicate source IDs instead of silently picking one", () => {
-    expect(() => parseActionsBackfillFile({ version: 1, actions: [action("same"), action("same", "duplicate")] }))
-      .toThrow(/duplicate action id/);
+    expect(() =>
+      parseActionsBackfillFile({ version: 1, actions: [action("same"), action("same", "duplicate")] }),
+    ).toThrow(/duplicate action id/);
   });
 
   test("rejects action origin metadata the current database schema cannot preserve", () => {

@@ -1,7 +1,8 @@
 name: pm-turso-admin
 
 # Turso management operations for the PM platform's stores (#14257):
-# create a database, or mint a token for one. These need the Turso
+# create a database, mint a token for one, or clean up a narrowly guarded
+# acceptance resource. These need the Turso
 # organisation's token, which is held in the Fleet secrets store and
 # fetched through this workflow's short-lived GitHub OIDC identity —
 # never in a GitHub repository secret, Worker, or console. A minted
@@ -22,6 +23,7 @@ on:
         options:
           - create-db
           - mint-token
+          - cleanup-test
       database:
         description: "Turso database name (lowercase letters, digits, hyphens)"
         required: true
@@ -38,6 +40,10 @@ on:
         type: string
       secret_name:
         description: "mint-token only: repository secret name to hold the minted token"
+        required: false
+        type: string
+      confirm_database:
+        description: "cleanup-test only: re-enter the exact throwaway database name"
         required: false
         type: string
 
@@ -61,6 +67,7 @@ jobs:
           INPUT_GROUP: ${{ inputs.group }}
           INPUT_EXPIRY: ${{ inputs.expiry }}
           INPUT_SECRET_NAME: ${{ inputs.secret_name }}
+          INPUT_CONFIRM_DATABASE: ${{ inputs.confirm_database }}
         run: |
           set -euo pipefail
           if ! printf '%s' "$INPUT_DATABASE" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$'; then
@@ -86,6 +93,24 @@ jobs:
               secret_name_upper="$(printf '%s' "$INPUT_SECRET_NAME" | tr '[:lower:]' '[:upper:]')"
               if [[ "$secret_name_upper" == GITHUB_* || "$secret_name_upper" == TURSO_PLATFORM_API_TOKEN || "$secret_name_upper" == REPO_AUTOMATION_TOKEN ]]; then
                 echo "::error::secret_name cannot replace a protected workflow credential."
+                exit 1
+              fi
+              ;;
+            cleanup-test)
+              if [ "$INPUT_GROUP" != "great-star-lord" ]; then
+                echo "::error::group must be great-star-lord, the fleet's one Turso group."
+                exit 1
+              fi
+              if [[ "$INPUT_DATABASE" != pm-acceptance-* ]]; then
+                echo "::error::cleanup-test may destroy only a pm-acceptance-* database."
+                exit 1
+              fi
+              if [ "$INPUT_CONFIRM_DATABASE" != "$INPUT_DATABASE" ]; then
+                echo "::error::confirm_database must exactly match database for cleanup-test."
+                exit 1
+              fi
+              if ! printf '%s' "$INPUT_SECRET_NAME" | grep -Eq '^TURSO_ACCEPTANCE_[A-Z0-9_]{1,238}$'; then
+                echo "::error::cleanup-test may remove only a TURSO_ACCEPTANCE_* repository secret."
                 exit 1
               fi
               ;;
@@ -151,3 +176,29 @@ jobs:
           gh secret set "$INPUT_SECRET_NAME" --repo "$GITHUB_REPOSITORY" < "$token_file"
           rm -f "$token_file"
           echo "Minted a token for $INPUT_DATABASE (expiry $INPUT_EXPIRY) into the repository secret named $INPUT_SECRET_NAME." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Destroy the test database and temporary secret
+        if: inputs.operation == 'cleanup-test'
+        env:
+          INPUT_DATABASE: ${{ inputs.database }}
+          INPUT_GROUP: ${{ inputs.group }}
+          INPUT_SECRET_NAME: ${{ inputs.secret_name }}
+        run: |
+          set -euo pipefail
+          turso db destroy "$INPUT_DATABASE" --yes
+
+          # Verify the exact database name is absent without printing the
+          # remaining inventory or reading any database contents.
+          database_list="$(turso db list --group "$INPUT_GROUP")"
+          if printf '%s\n' "$database_list" | awk -v name="$INPUT_DATABASE" '$1 == name { found=1 } END { exit !found }'; then
+            echo "::error::database $INPUT_DATABASE is still listed after destroy."
+            exit 1
+          fi
+          unset database_list
+
+          # Delete only the exact validated name. The main-branch workflow
+          # token can delete secrets but cannot enumerate their metadata;
+          # the live acceptance verifies this exact name after the run.
+          gh secret delete "$INPUT_SECRET_NAME" --repo "$GITHUB_REPOSITORY"
+
+          echo "Removed throwaway database $INPUT_DATABASE and deleted the temporary secret named $INPUT_SECRET_NAME." >> "$GITHUB_STEP_SUMMARY"

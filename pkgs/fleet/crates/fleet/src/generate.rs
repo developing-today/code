@@ -537,7 +537,7 @@ pub struct OutputPolicy {
 pub trait Sink {
     /// Accept the artifact's receipt and its material bytes.
     fn accept(&mut self, receipt: &serde_json::Value, material: &[u8])
-        -> Result<(), GenerateError>;
+    -> Result<(), GenerateError>;
 }
 
 /// Hand an artifact to an explicit sink under an explicit policy. The
@@ -983,9 +983,7 @@ pub fn generate_token_urlsafe(
         algorithm: Algorithm::TokenUrlsafe,
         format: Format::Base64UrlNoPad,
         locator: None,
-        material: Material::Secret(SecretBytes(Zeroizing::new(
-            text.as_bytes().to_vec(),
-        ))),
+        material: Material::Secret(SecretBytes(Zeroizing::new(text.as_bytes().to_vec()))),
     })
 }
 
@@ -2108,7 +2106,8 @@ mod tests {
                 let text = token_text(&a);
                 assert_eq!(text.len(), TOKEN_URLSAFE_TEXT_LEN, "{text}");
                 assert!(
-                    text.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'),
+                    text.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'),
                     "{text}"
                 );
                 assert_eq!(a.classification(), Classification::Secret);
@@ -2118,7 +2117,10 @@ mod tests {
                 let debug = format!("{a:?}");
                 assert!(!debug.contains(&text), "Debug must not reveal the token");
                 let receipt = a.receipt().to_string();
-                assert!(!receipt.contains(&text), "receipt must not reveal the token");
+                assert!(
+                    !receipt.contains(&text),
+                    "receipt must not reveal the token"
+                );
                 assert!(
                     receipt.contains("\"algorithm\":\"token-urlsafe\""),
                     "{receipt}"

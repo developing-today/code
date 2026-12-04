@@ -68,14 +68,14 @@
 //! starvation-free, since every turn charges the yielder and the
 //! least-attained waiter goes next.
 //!
-//! Waiters park their own blocking thread. When a permit becomes
-//! available, the budget unparks only the waiter selected by the
-//! grant rule; it does not wake every spinner to contend for the
-//! state lock. Changing the account bound wakes all waiters because
-//! it can make several previously ineligible accounts grantable.
+//! Waiters use per-waiter condition variables. When a permit becomes
+//! available, the budget wakes only the waiter selected by the grant
+//! rule; it does not wake every spinner to contend for the state lock.
+//! Changing the account bound wakes all waiters because it can make
+//! several previously ineligible accounts grantable.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Half-life of attained service for grant ordering: a key's settled
@@ -203,7 +203,9 @@ struct Waiter {
     ticket: u64,
     key: String,
     account: String,
-    thread: std::thread::Thread,
+    /// This waiter's own signal, so a grant wakes only the selected
+    /// waiter rather than waking the whole contended queue (#19336).
+    wake: Arc<Condvar>,
     enqueued_at: Instant,
 }
 
@@ -243,6 +245,10 @@ impl BudgetState {
     /// by account and then key. A waiter aged past the bound is promoted
     /// oldest first. Accounts at their concurrency bound are skipped.
     fn next_grant(&self, now: Instant) -> Option<u64> {
+        self.next_waiter(now).map(|waiter| waiter.ticket)
+    }
+
+    fn next_waiter(&self, now: Instant) -> Option<&Waiter> {
         self.waiters
             .iter()
             .filter(|waiter| self.account_has_room(&waiter.account))
@@ -277,7 +283,6 @@ impl BudgetState {
                     .then(attained(&self.keys, &a.key).total_cmp(&attained(&self.keys, &b.key)))
                     .then(a.ticket.cmp(&b.ticket))
             })
-            .map(|waiter| waiter.ticket)
     }
 }
 
@@ -335,7 +340,7 @@ impl GuestBurnBudget {
         // Eligibility can change for any queued account, so wake every
         // waiter to re-evaluate the updated per-account bound.
         for waiter in &state.waiters {
-            waiter.thread.unpark();
+            waiter.wake.notify_one();
         }
     }
 
@@ -428,11 +433,10 @@ impl GuestBurnBudget {
         } else {
             state.key_mut(key).waits += 1;
             state.account_mut(account).waits += 1;
-            let thread = std::thread::current();
-            let ticket = Self::enqueue(&mut state, key, account, thread.clone());
-            state = self.wait_for_grant(state, account, ticket, &thread);
+            let (ticket, wake) = Self::enqueue(&mut state, key, account);
+            state = self.wait_for_grant(state, account, ticket, &wake);
             Self::admit(&mut state, key, account);
-            self.notify_next(&state, Instant::now());
+            self.wake_next(&state);
         }
         let call_class = if classify_call {
             state.key_mut(key).call_class
@@ -452,23 +456,20 @@ impl GuestBurnBudget {
         }
     }
 
-    /// Queue a waiter for `key` and `account`, returning its ticket.
-    fn enqueue(
-        state: &mut BudgetState,
-        key: &str,
-        account: &str,
-        thread: std::thread::Thread,
-    ) -> u64 {
+    /// Queue a waiter for `key` and `account`, returning its ticket
+    /// and one-waiter wake signal.
+    fn enqueue(state: &mut BudgetState, key: &str, account: &str) -> (u64, Arc<Condvar>) {
         let ticket = state.next_ticket;
         state.next_ticket += 1;
+        let wake = Arc::new(Condvar::new());
         state.waiters.push_back(Waiter {
             ticket,
             key: key.to_owned(),
             account: account.to_owned(),
-            thread,
+            wake: Arc::clone(&wake),
             enqueued_at: Instant::now(),
         });
-        ticket
+        (ticket, wake)
     }
 
     /// Block until the queued `ticket` is entitled to a permit, then
@@ -478,8 +479,9 @@ impl GuestBurnBudget {
         mut state: MutexGuard<'a, BudgetState>,
         account: &str,
         ticket: u64,
-        thread: &std::thread::Thread,
+        wake: &Condvar,
     ) -> MutexGuard<'a, BudgetState> {
+        let mut woken = false;
         loop {
             if state.in_flight < self.max_concurrent
                 && state.account_has_room(account)
@@ -488,28 +490,27 @@ impl GuestBurnBudget {
                 state.waiters.retain(|waiter| waiter.ticket != ticket);
                 return state;
             }
-            drop(state);
-            // `unpark` stores a token if the scheduler signals between
-            // dropping the mutex and parking, so this wait cannot lose a
-            // grant notification. Spurious wakes re-check the ticket.
-            std::thread::park();
-            state = self.lock_state();
+            if woken {
+                // A stale or spurious wake may no longer be entitled;
+                // pass the signal to the waiter selected now.
+                self.wake_next(&state);
+            }
+            state = wake
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            woken = true;
         }
     }
 
-    /// Wake only the waiter entitled to the next free permit. A shared
-    /// condition variable wakes every waiter on each turn, making busy
-    /// spinner worlds contend for the budget mutex before the victim can
-    /// observe its grant.
-    fn notify_next(&self, state: &BudgetState, now: Instant) {
+    /// Wake only the waiter entitled to the next free permit. Each
+    /// waiter's condition variable avoids the O(W²) wake-and-recheck
+    /// herd that made busy spinners contend for the budget mutex (#19336).
+    fn wake_next(&self, state: &BudgetState) {
         if state.in_flight >= self.max_concurrent {
             return;
         }
-        let Some(ticket) = state.next_grant(now) else {
-            return;
-        };
-        if let Some(waiter) = state.waiters.iter().find(|waiter| waiter.ticket == ticket) {
-            waiter.thread.unpark();
+        if let Some(waiter) = state.next_waiter(Instant::now()) {
+            waiter.wake.notify_one();
         }
     }
 
@@ -528,20 +529,19 @@ impl GuestBurnBudget {
         let charge = state.account_mut(account);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel, now);
-        let thread = std::thread::current();
-        let ticket = Self::enqueue(&mut state, key, account, thread.clone());
+        let (ticket, wake) = Self::enqueue(&mut state, key, account);
         let yielded = state.next_grant(now) != Some(ticket);
         if yielded {
             state.key_mut(key).yields += 1;
             state.account_mut(account).yields += 1;
-            self.notify_next(&state, now);
+            self.wake_next(&state);
         }
-        let mut state = self.wait_for_grant(state, account, ticket, &thread);
+        let mut state = self.wait_for_grant(state, account, ticket, &wake);
         state.in_flight += 1;
         state.in_flight_max = state.in_flight_max.max(state.in_flight);
         state.key_mut(key).in_flight += 1;
         state.account_mut(account).in_flight += 1;
-        self.notify_next(&state, Instant::now());
+        self.wake_next(&state);
         yielded
     }
 
@@ -580,7 +580,7 @@ impl GuestBurnBudget {
         let charge = state.account_mut(account);
         charge.in_flight = charge.in_flight.saturating_sub(1);
         charge.settle(fuel_charged, Instant::now());
-        self.notify_next(&state, Instant::now());
+        self.wake_next(&state);
     }
 
     /// The current counters, for tests, metrics, and the future
@@ -759,19 +759,18 @@ mod tests {
                 ..KeyCharge::default()
             },
         );
-        let thread = std::thread::current();
         state.waiters.push_back(Waiter {
             ticket: 1,
             key: "long".to_owned(),
             account: "account-long".to_owned(),
-            thread: thread.clone(),
+            wake: Arc::new(Condvar::new()),
             enqueued_at: now,
         });
         state.waiters.push_back(Waiter {
             ticket: 2,
             key: "short".to_owned(),
             account: "account-short".to_owned(),
-            thread,
+            wake: Arc::new(Condvar::new()),
             enqueued_at: now,
         });
 

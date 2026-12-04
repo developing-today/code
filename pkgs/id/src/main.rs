@@ -509,13 +509,14 @@ async fn main() -> Result<()> {
         Some(Command::Gallery(args)) => id::commands::cmd_gallery(args),
         Some(Command::Registry(args)) => id::commands::cmd_registry(&args),
         Some(Command::Petname { json, command }) => id::commands::cmd_petname(command, json),
+        Some(Command::Login { json, command }) => id::commands::cmd_login(command, json).await,
         #[cfg(feature = "sandbox")]
         Some(Command::MatchAudit(command)) => id::commands::cmd_match_audit(command),
         #[cfg(not(feature = "sandbox"))]
         Some(Command::MatchAudit(_)) => anyhow::bail!("this build has no sandbox support"),
         Some(Command::Walk(command)) => id::commands::cmd_walk(command).await,
         Some(Command::Host(command)) => id::commands::cmd_host(command).await,
-        Some(Command::Mcp(command)) => id::commands::cmd_mcp(command),
+        Some(Command::Mcp(command)) => id::commands::cmd_mcp(cli.event_store, command).await,
         #[cfg(feature = "world")]
         Some(Command::World(world_cmd)) => id::commands::cmd_world(*world_cmd).await,
         #[cfg(not(feature = "world"))]

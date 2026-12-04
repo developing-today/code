@@ -25,10 +25,7 @@ fn healthy_measurements() -> Measurements {
 }
 
 fn fixture_root(tag: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "atlas-slack-leg-{tag}-{}",
-        std::process::id()
-    ));
+    let root = std::env::temp_dir().join(format!("atlas-slack-leg-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("fixture root");
     root
@@ -115,7 +112,10 @@ fn cursor_delta_filter_and_replay() {
         .iter()
         .filter(|item| item.facts.bot_or_heartbeat)
         .count();
-    assert_eq!(bots, 3, "bot_id, bot_message subtype and heartbeat all flag");
+    assert_eq!(
+        bots, 3,
+        "bot_id, bot_message subtype and heartbeat all flag"
+    );
 
     let outcome = run_slack_once(&state, &plan).expect("first run");
     assert_eq!(outcome.status, RunStatus::Completed);
@@ -123,8 +123,7 @@ fn cursor_delta_filter_and_replay() {
     assert_eq!(report.items_accepted, 2);
     assert_eq!(report.items_rejected, 3);
     assert!(outcome.records.iter().all(|record| {
-        record.reason_code.as_deref() != Some("no-question")
-            || record.outcome == "rejected"
+        record.reason_code.as_deref() != Some("no-question") || record.outcome == "rejected"
     }));
 
     let cursors = load_cursors(&state).expect("cursors after run");
@@ -170,7 +169,10 @@ fn cursor_delta_filter_and_replay() {
     )
     .expect("delta plan");
     assert_eq!(delta.items.len(), 1);
-    assert_eq!(delta.items[0].facts.source_ref, "slack:announcements:100.000009");
+    assert_eq!(
+        delta.items[0].facts.source_ref,
+        "slack:announcements:100.000009"
+    );
 
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&state);
@@ -230,10 +232,7 @@ fn incomplete_run_advances_no_cursor() {
     .expect("plan");
     let outcome = run_slack_once(&state, &plan).expect("paused run");
     assert_eq!(outcome.status, RunStatus::PausedClass);
-    assert!(load_cursors(&state)
-        .expect("cursors")
-        .channels
-        .is_empty());
+    assert!(load_cursors(&state).expect("cursors").channels.is_empty());
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&state);
 }

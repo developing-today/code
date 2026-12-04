@@ -169,7 +169,10 @@ test("Turso AA preserves workbook metrics, boolean JSON and historical batches",
   expect(a.rankings[0].pointsPerDollar).toBe(25);
   expect(a.thresholds[0].usable).toBe(true);
   expect(a.thresholds[0].usdPerUsablePoint).toBeCloseTo(2 / 11);
-  const ingestMetadata = db.query(AA_INGEST_BATCH_METADATA_SQL).all() as { importBatch: string; insertedCounts: string }[];
+  const ingestMetadata = db.query(AA_INGEST_BATCH_METADATA_SQL).all() as {
+    importBatch: string;
+    insertedCounts: string;
+  }[];
   expect(ingestMetadata.find((row) => row.importBatch === latest)?.insertedCounts).toBe('{"rows":3}');
   expect(AA_INGEST_BATCH_METADATA_SQL).not.toContain("ainventory_sources");
   expect(aaPayloadSql(latest, true)).not.toContain("ainventory_sources");
@@ -192,7 +195,9 @@ test("the collector reads only the authenticated fixed D1 registry projection", 
   let observedUrl = "";
   let observedInit: RequestInit | undefined;
   const batch = "22222222-2222-4222-8222-222222222222";
-  const rows = [{ id: 7, importBatch: batch, name: "workbook", importedAt: "2026-12-02T00:00:00Z", driveModifiedAt: null }];
+  const rows = [
+    { id: 7, importBatch: batch, name: "workbook", importedAt: "2026-12-02T00:00:00Z", driveModifiedAt: null },
+  ];
   const result = await fetchAinventorySources({
     token: "fixture-token",
     baseUrl: "https://fleet-hosted.test/",
@@ -222,11 +227,28 @@ test("the D1 source list stays authoritative while Turso contributes optional ru
   expect(rows.map((row) => row.importBatch)).toEqual([newest, older]);
   expect(rows[0].ranAt).toBeNull();
   expect(rows[1].insertedCounts).toEqual({ sheet_rows: 4493 });
-  expect(aaSourceRowsForBatch([
-    { id: 7, importBatch: older, name: "later-id", importedAt: "2026-10-31T14:00:00Z", driveModifiedAt: "2026-10-30" },
-    { id: 2, importBatch: older, name: "first-id", importedAt: "2026-10-31T13:00:00Z", driveModifiedAt: "2026-10-29" },
-    { id: 9, importBatch: newest, name: "new", importedAt: "2026-10-31T15:00:00Z", driveModifiedAt: null },
-  ], older)).toEqual([
+  expect(
+    aaSourceRowsForBatch(
+      [
+        {
+          id: 7,
+          importBatch: older,
+          name: "later-id",
+          importedAt: "2026-10-31T14:00:00Z",
+          driveModifiedAt: "2026-10-30",
+        },
+        {
+          id: 2,
+          importBatch: older,
+          name: "first-id",
+          importedAt: "2026-10-31T13:00:00Z",
+          driveModifiedAt: "2026-10-29",
+        },
+        { id: 9, importBatch: newest, name: "new", importedAt: "2026-10-31T15:00:00Z", driveModifiedAt: null },
+      ],
+      older,
+    ),
+  ).toEqual([
     { name: "first-id", kind: "drive-workbook", importedAt: "2026-10-31T13:00:00Z", driveModifiedAt: "2026-10-29" },
     { name: "later-id", kind: "drive-workbook", importedAt: "2026-10-31T14:00:00Z", driveModifiedAt: "2026-10-30" },
   ]);

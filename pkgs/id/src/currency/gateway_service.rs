@@ -118,8 +118,10 @@ use id_currency_registry::{
 use serde::{Deserialize, Serialize};
 
 use crate::chain::{ChainError, Event};
+mod anchored;
 mod convert;
 
+pub use anchored::{AnchoredRefusal, GatewayAnchoredFinding, GatewayAnchoredReport};
 pub use convert::{
     ConversionLegRef, ConversionLegRole, ConversionOutcome, ConversionPresentation,
     ConversionReceipt, ConversionRecord, ConversionResponse, GatewayConversionControl,
@@ -584,6 +586,21 @@ pub trait IntentStore {
     ///
     /// Returns a description of the write failure.
     fn append_findings(&mut self, findings: &[FindingRecord]) -> Result<(), String>;
+    /// Persist a graph object the gateway recorded: the encoded event
+    /// and its body, under the event's `user_data_128` stamp. Writing
+    /// the same stamp again replaces the record.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description of the write failure.
+    fn put_graph_object(&mut self, stamp: u128, event: &[u8], body: &[u8]) -> Result<(), String>;
+    /// Every persisted graph object as (encoded event, body), in stamp
+    /// order. [`GatewayService::open`] rebuilds the graph log from these.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description of the read failure.
+    fn graph_objects(&self) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String>;
 }
 
 /// An [`IntentStore`] in process memory. For tests and ephemeral
@@ -594,6 +611,7 @@ pub struct InMemoryIntentStore {
     intents: BTreeMap<u128, GatewayIntent>,
     bindings: BTreeMap<[u8; 32], String>,
     findings: Vec<FindingRecord>,
+    graph_objects: BTreeMap<u128, (Vec<u8>, Vec<u8>)>,
 }
 
 impl InMemoryIntentStore {
@@ -645,11 +663,22 @@ impl IntentStore for InMemoryIntentStore {
         self.findings.extend_from_slice(findings);
         Ok(())
     }
+
+    fn put_graph_object(&mut self, stamp: u128, event: &[u8], body: &[u8]) -> Result<(), String> {
+        self.graph_objects
+            .insert(stamp, (event.to_vec(), body.to_vec()));
+        Ok(())
+    }
+
+    fn graph_objects(&self) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
+        Ok(self.graph_objects.values().cloned().collect())
+    }
 }
 
 /// An [`IntentStore`] on disk: one JSON file per intent under
-/// `intents/`, a `bindings.json` map, and an append-only
-/// `findings.jsonl`, all under one directory. Every record write
+/// `intents/`, one JSON file per graph object under `graph/`, a
+/// `bindings.json` map, and an append-only `findings.jsonl`, all
+/// under one directory. Every record write
 /// is temp-file + fsync + rename + directory fsync (the
 /// conversion intent store's pattern,
 /// [`crate::currency_poc::intent`]), so a crash leaves the old
@@ -669,8 +698,10 @@ impl FileIntentStore {
     /// Fails if the directory cannot be created or the bindings
     /// file cannot be read or parsed.
     pub fn open(dir: PathBuf) -> Result<Self, String> {
-        fs::create_dir_all(dir.join("intents"))
-            .map_err(|error| format!("create intent store {}: {error}", dir.display()))?;
+        for sub in ["intents", "graph"] {
+            fs::create_dir_all(dir.join(sub))
+                .map_err(|error| format!("create intent store {}: {error}", dir.display()))?;
+        }
         let bindings = match fs::read(dir.join("bindings.json")) {
             Ok(bytes) => {
                 let raw: BTreeMap<String, String> = serde_json::from_slice(&bytes)
@@ -693,6 +724,10 @@ impl FileIntentStore {
         self.dir
             .join("intents")
             .join(format!("{idempotency:032x}.json"))
+    }
+
+    fn graph_path(&self, stamp: u128) -> PathBuf {
+        self.dir.join("graph").join(format!("{stamp:032x}.json"))
     }
 
     fn bindings_path(&self) -> PathBuf {
@@ -816,6 +851,61 @@ impl IntentStore for FileIntentStore {
                 .map_err(|error| format!("fsync dir {}: {error}", dir.display()))
         })
     }
+
+    fn put_graph_object(&mut self, stamp: u128, event: &[u8], body: &[u8]) -> Result<(), String> {
+        let record = StoredGraphObject {
+            event: hex_encode(event),
+            body: hex_encode(body),
+        };
+        let bytes = serde_json::to_vec(&record)
+            .map_err(|error| format!("encode graph object {stamp:032x}: {error}"))?;
+        write_atomic(&self.graph_path(stamp), &bytes)
+    }
+
+    fn graph_objects(&self) -> Result<Vec<(Vec<u8>, Vec<u8>)>, String> {
+        let mut paths = Vec::new();
+        let entries = fs::read_dir(self.dir.join("graph"))
+            .map_err(|error| format!("read graph dir: {error}"))?;
+        for entry in entries {
+            let path = entry
+                .map_err(|error| format!("read graph dir: {error}"))?
+                .path();
+            if path.extension().is_some_and(|ext| ext == "json") {
+                paths.push(path);
+            }
+        }
+        paths.sort();
+        let mut objects = Vec::with_capacity(paths.len());
+        for path in paths {
+            let bytes =
+                fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+            let record: StoredGraphObject = serde_json::from_slice(&bytes)
+                .map_err(|error| format!("parse {}: {error}", path.display()))?;
+            let (Some(event), Some(body)) = (decode_hex(&record.event), decode_hex(&record.body))
+            else {
+                return Err(format!("{} is not hex", path.display()));
+            };
+            objects.push((event, body));
+        }
+        Ok(objects)
+    }
+}
+
+/// One persisted graph object, hex-encoded.
+#[derive(Serialize, Deserialize)]
+struct StoredGraphObject {
+    event: String,
+    body: String,
+}
+
+/// Decode lower- or upper-case hex of any even length.
+fn decode_hex(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() % 2 != 0 {
+        return None;
+    }
+    (0..hex.len() / 2)
+        .map(|index| u8::from_str_radix(hex.get(index * 2..index * 2 + 2)?, 16).ok())
+        .collect()
 }
 
 /// [`FileIntentStore::append_findings`] with the parent-directory sync
@@ -1084,6 +1174,17 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
                 .append_findings(&records)
                 .map_err(ServiceError::IntentStore)?;
         }
+        let mut graph = GraphLog::default();
+        for (bytes, body) in intents.graph_objects().map_err(ServiceError::IntentStore)? {
+            let event = crate::chain::decode(&bytes)?;
+            if event.header.payload_hash != Some(p2panda_core::Hash::digest(&body)) {
+                return Err(ServiceError::IntentStore(format!(
+                    "stored graph object {} does not match its body",
+                    event.id.to_hex()
+                )));
+            }
+            graph.record(&event, &body);
+        }
         Ok(Self {
             registry,
             backend,
@@ -1094,7 +1195,7 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
             minters,
             issued,
             indexed_accounts: HashSet::new(),
-            graph: GraphLog::default(),
+            graph,
             conversions,
             intents,
         })
@@ -1232,7 +1333,7 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
             .put_binding(&key, &record.currency_id)
             .map_err(ServiceError::IntentStore)?;
         self.currency_ids.insert(key, record.currency_id);
-        self.graph.record(&event, body);
+        self.record_graph(&event, body)?;
         Ok(id)
     }
 
@@ -1328,7 +1429,7 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
         match intent.state {
             IntentState::Posted => {
                 if let Some((event, body)) = graph {
-                    self.graph.record(event, body);
+                    self.record_graph(event, body)?;
                 }
                 let receipt = intent.receipt.clone().ok_or_else(|| {
                     ServiceError::IntentStore(format!(
@@ -1343,7 +1444,7 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
             )),
             IntentState::Recorded => {
                 if let Some((event, body)) = graph {
-                    self.graph.record(event, body);
+                    self.record_graph(event, body)?;
                 }
                 if intent.op == "convert" {
                     return self.recover_conversion(intent);
@@ -1671,10 +1772,10 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
             stamp,
             event.id.to_hex(),
         );
+        self.record_graph(&event, body)?;
         self.intents
             .put(&intent)
             .map_err(ServiceError::IntentStore)?;
-        self.graph.record(&event, body);
         match self.submit(transfer) {
             Ok(fresh) => self.finalize_posted(&mut intent, fresh),
             Err(error) => {
@@ -1735,10 +1836,10 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
             stamp,
             event.id.to_hex(),
         );
+        self.record_graph(&event, body)?;
         self.intents
             .put(&intent)
             .map_err(ServiceError::IntentStore)?;
-        self.graph.record(&event, body);
         match self.submit(transfer) {
             Ok(fresh) => self.finalize_posted(&mut intent, fresh),
             Err(error) => {
@@ -1754,6 +1855,16 @@ impl<B: LedgerBackend, I: IntentStore> GatewayService<B, I> {
                 Err(error)
             }
         }
+    }
+
+    /// File a graph object in the graph log, persisting it first so a
+    /// restarted service resolves the stamps it wrote (#10070).
+    fn record_graph(&mut self, event: &Event, body: &[u8]) -> Result<(), ServiceError> {
+        self.intents
+            .put_graph_object(GraphLog::stamp_of(event), &event.bytes, body)
+            .map_err(ServiceError::IntentStore)?;
+        self.graph.record(event, body);
+        Ok(())
     }
 
     /// The registry record for a currency key.
@@ -2146,6 +2257,7 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: u64::from(seq),
             memo: None,
+            agreement: None,
         };
         let event = sign_transfer(&fx.alice.account_key, seq, backlink, &token, vec![])
             .expect("transfer signs");
@@ -2429,6 +2541,7 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 0,
             memo: None,
+            agreement: None,
         };
         let event =
             sign_transfer(&fx.alice.account_key, 0, None, &token, vec![]).expect("transfer signs");
@@ -3290,6 +3403,234 @@ mod tests {
         assert!(
             error.contains("not durable") && error.contains("injected directory sync failure"),
             "creation sync failure must propagate, got {error}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The deployment config naming the fixture currency's fee account,
+    /// the one account the gateway does not derive for the anchored check.
+    fn anchored_fee_config<B: LedgerBackend, I: IntentStore>(
+        fx: &Fixture<B, I>,
+        key: &[u8; 32],
+    ) -> crate::currency::anchored_root::AccountMap {
+        let record = fx.svc.registry_record(key).expect("record");
+        let fee = id_currency_registry::account_spec(
+            record.ledger_id,
+            AccountKind::Fee,
+            id_currency_registry::PLATFORM_OWNER_ID,
+            "",
+        )
+        .id;
+        crate::currency::anchored_root::AccountMap::from([(
+            fee,
+            crate::currency::anchored_root::LedgerIdentity::Named([0xfe; 32]),
+        )])
+    }
+
+    /// #10070 item 2: the gateway computes the anchored snapshot from its
+    /// own posted intents and the ledger. The executed graph holders and
+    /// the normalized ledger accounts give the same root, the mint offset
+    /// balances, and the body carries the ledger fields.
+    #[test]
+    fn the_gateway_builds_the_anchored_snapshot_from_its_executed_objects() {
+        use crate::currency::snapshot::{FrontierEntry, TokenSnapshot, balance_root};
+
+        let mut fx = fixture_with(InMemoryLedger::default(), InMemoryIntentStore::new());
+        let (_register, currency, definition) = registered(&mut fx);
+        let key = *currency.compact_hash().as_bytes();
+        let (_receipt, issue) = issue_to_alice(&mut fx, &currency, &definition, 2, 100, 1);
+        transfer_alice_to_bob(&mut fx, &currency, 3, 30, 0, None).expect("transfer posts");
+        let named = anchored_fee_config(&fx, &key);
+
+        let report = fx.svc.anchored_report(&key, &named).expect("report runs");
+        assert!(report.is_clean(), "{report:?}");
+        let alice = issuer_id(&fx.alice.account_key);
+        let bob = issuer_id(&fx.bob.account_key);
+        let expected = balance_root(&currency.compact_hash(), &[(alice, 70), (bob, 30)]);
+        assert_eq!(report.roots.balance_root, expected);
+        assert_eq!(report.roots.ledger.ledger_accounts_root, expected);
+        assert_eq!(
+            report.roots.ledger.mint_source_net,
+            num_bigint::BigInt::from(-100)
+        );
+        let issuer = issuer_id(&fx.issuer.account_key);
+        let authors: Vec<(crate::currency::IssuerId, u64)> = report
+            .frontier
+            .iter()
+            .map(|entry| (entry.author, entry.seq))
+            .collect();
+        let mut want = vec![(issuer, 1), (alice, 0)];
+        want.sort_unstable();
+        assert_eq!(
+            authors, want,
+            "the frontier names each author's executed head"
+        );
+        assert!(report.frontier.contains(&FrontierEntry {
+            author: issuer,
+            seq: 1,
+            head: issue.id,
+        }));
+
+        let snapshot = fx
+            .svc
+            .anchored_snapshot(&key, &named, 7)
+            .expect("a clean check builds the snapshot");
+        assert_eq!(snapshot.currency, currency.compact_hash());
+        assert_eq!((snapshot.issued, snapshot.burned), (100, 0));
+        assert_eq!(snapshot.balance_root, expected);
+        assert_eq!(snapshot.ledger_pos, Some(7));
+        assert_eq!(snapshot.ledger_accounts_root, Some(expected));
+        let body = snapshot.body().expect("valid body");
+        assert_eq!(TokenSnapshot::from_body(&body).expect("decodes"), snapshot);
+    }
+
+    /// The fee account is deployment config: unnamed, it is the root
+    /// check's unmapped-account finding and no snapshot is built. Config
+    /// naming a holder account under another identity does not move it,
+    /// because the derived entry wins.
+    #[test]
+    fn the_anchored_snapshot_needs_the_fee_account_named_and_keeps_derived_holders() {
+        use crate::currency::anchored_root::{
+            AccountMap, AnchoredFinding, AnchoredSnapshotError, LedgerIdentity,
+        };
+
+        let mut fx = fixture_with(InMemoryLedger::default(), InMemoryIntentStore::new());
+        let (_register, currency, definition) = registered(&mut fx);
+        let key = *currency.compact_hash().as_bytes();
+        issue_to_alice(&mut fx, &currency, &definition, 2, 100, 1);
+        let record = fx.svc.registry_record(&key).expect("record");
+        let fee = id_currency_registry::account_spec(
+            record.ledger_id,
+            AccountKind::Fee,
+            id_currency_registry::PLATFORM_OWNER_ID,
+            "",
+        )
+        .id;
+
+        let refusal = fx
+            .svc
+            .anchored_snapshot(&key, &AccountMap::new(), 7)
+            .expect_err("an unnamed fee account refuses");
+        assert!(
+            matches!(
+                &refusal,
+                AnchoredRefusal::Roots(AnchoredSnapshotError::Findings(findings))
+                    if findings == &[AnchoredFinding::UnmappedAccount { account: fee }]
+            ),
+            "{refusal:?}"
+        );
+
+        let alice_account = id_currency_registry::account_spec(
+            record.ledger_id,
+            AccountKind::Holder,
+            &fx.alice.account,
+            "",
+        )
+        .id;
+        let mut named = anchored_fee_config(&fx, &key);
+        named.insert(alice_account, LedgerIdentity::Named([0xaa; 32]));
+        let map = fx.svc.anchored_account_map(&key).expect("map");
+        assert_eq!(
+            map.get(&alice_account),
+            Some(&LedgerIdentity::Holder(issuer_id(&fx.alice.account_key)))
+        );
+        let report = fx.svc.anchored_report(&key, &named).expect("report runs");
+        assert!(report.is_clean(), "{report:?}");
+    }
+
+    /// The graph log survives a restart: the intent store persists every
+    /// graph object, so a reopened gateway builds the same anchored
+    /// snapshot and its audit resolves every stamp. A graph object the
+    /// store lost is the missing-object finding (and, with the issue gone,
+    /// the transfer leaves its sender negative), so no snapshot is built.
+    #[test]
+    fn a_restarted_gateway_rebuilds_its_graph_log_from_the_store() {
+        let dir = temp_store_dir("anchored-restart");
+        let mut fx = fixture_with(
+            InMemoryLedger::default(),
+            FileIntentStore::open(dir.clone()).expect("store opens"),
+        );
+        let (_register, currency, definition) = registered(&mut fx);
+        let key = *currency.compact_hash().as_bytes();
+        let (_receipt, issue) = issue_to_alice(&mut fx, &currency, &definition, 2, 100, 1);
+        transfer_alice_to_bob(&mut fx, &currency, 3, 30, 0, None).expect("transfer posts");
+        let named = anchored_fee_config(&fx, &key);
+        let before = fx
+            .svc
+            .anchored_snapshot(&key, &named, 7)
+            .expect("snapshot before the restart");
+
+        let reopen = |backend| {
+            GatewayService::open(
+                backend,
+                ed25519_dalek::SigningKey::from_bytes(&[250; 32]),
+                FileIntentStore::open(dir.clone()).expect("store reopens"),
+            )
+            .expect("service reopens")
+        };
+        let restarted = reopen(fx.svc.into_backend());
+        assert!(
+            restarted
+                .graph()
+                .resolve(GraphLog::stamp_of(&issue))
+                .is_some(),
+            "the issue's graph object resolves after the restart"
+        );
+        let audit = restarted.audit(100);
+        assert!(audit.is_clean(), "{audit:?}");
+        let after = restarted
+            .anchored_snapshot(&key, &named, 7)
+            .expect("snapshot after the restart");
+        assert_eq!(after, before);
+
+        fs::remove_file(
+            dir.join("graph")
+                .join(format!("{:032x}.json", GraphLog::stamp_of(&issue))),
+        )
+        .expect("graph object removed");
+        let lost = reopen(restarted.into_backend());
+        let refusal = lost
+            .anchored_snapshot(&key, &named, 7)
+            .expect_err("a lost graph object refuses");
+        assert!(
+            matches!(
+                &refusal,
+                AnchoredRefusal::Gateway(findings)
+                    if matches!(
+                        findings.as_slice(),
+                        [GatewayAnchoredFinding::MissingGraphObject { .. }, GatewayAnchoredFinding::GraphBalanceInvalid { .. }]
+                    )
+            ),
+            "{refusal:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A stored graph object whose body no longer matches its event
+    /// refuses the open, as a diverged registry rebuild does.
+    #[test]
+    fn a_tampered_stored_graph_object_refuses_the_open() {
+        let dir = temp_store_dir("graph-tamper");
+        let mut fx = fixture_with(
+            InMemoryLedger::default(),
+            FileIntentStore::open(dir.clone()).expect("store opens"),
+        );
+        let (_register, currency, definition) = registered(&mut fx);
+        let (_receipt, issue) = issue_to_alice(&mut fx, &currency, &definition, 2, 100, 1);
+        let stamp = GraphLog::stamp_of(&issue);
+        let mut store = FileIntentStore::open(dir.clone()).expect("store reopens");
+        store
+            .put_graph_object(stamp, &issue.bytes, b"not the body")
+            .expect("tamper writes");
+        let opened = GatewayService::open(
+            fx.svc.into_backend(),
+            ed25519_dalek::SigningKey::from_bytes(&[250; 32]),
+            FileIntentStore::open(dir.clone()).expect("store reopens"),
+        );
+        assert!(
+            matches!(&opened, Err(ServiceError::IntentStore(detail)) if detail.contains("does not match")),
+            "{:?}",
+            opened.err()
         );
         let _ = fs::remove_dir_all(&dir);
     }

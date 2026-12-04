@@ -116,12 +116,16 @@ describe("Cost Explorer browser computations", () => {
     const rows = scores.map((score) => ({ score }));
     const fractions = [0, 0.2, 0.65, 1];
     const edges = scoreEdges(rows, 3, fractions);
-    const reference = edges.slice(0, -1).map((_, index) =>
-      rows.filter((row) => referenceBandIndex(row.score, edges) === index).map((row) => row.score),
-    );
+    const reference = edges
+      .slice(0, -1)
+      .map((_, index) => rows.filter((row) => referenceBandIndex(row.score, edges) === index).map((row) => row.score));
 
     expect(edges).toEqual([0, 20, 65, 100]);
-    expect(reference).toEqual([[0, 10], [20, 40], [70, 100]]);
+    expect(reference).toEqual([
+      [0, 10],
+      [20, 40],
+      [70, 100],
+    ]);
     expect(reference.flat().sort((a, b) => a - b)).toEqual(scores);
   });
 
@@ -129,12 +133,31 @@ describe("Cost Explorer browser computations", () => {
     // Oracle: reference partition membership from the normalized intervals;
     // recommendation tuning must consume the same bands.
     const points = [0, 10, 20, 40, 70, 100].map((score) => ({
-      key: String(score), score, cost: score + 1, time: score + 10, creator: "Lab",
+      key: String(score),
+      score,
+      cost: score + 1,
+      time: score + 10,
+      creator: "Lab",
     }));
-    const result = computeRecommendations(points, {
-      allow: 5, speedPriority: 50, priceAllow: 500, slowAllow: 2, altWindow: 2,
-      diversity: "none", dominance: "none", perBand: 5, maxCost: "", maxSec: "",
-    }, 3, "Score", {}, [0, 0.2, 0.65, 1]);
+    const result = computeRecommendations(
+      points,
+      {
+        allow: 5,
+        speedPriority: 50,
+        priceAllow: 500,
+        slowAllow: 2,
+        altWindow: 2,
+        diversity: "none",
+        dominance: "none",
+        perBand: 5,
+        maxCost: "",
+        maxSec: "",
+      },
+      3,
+      "Score",
+      {},
+      [0, 0.2, 0.65, 1],
+    );
 
     expect(result.bands.map((band) => band.members.map((point) => point.score))).toEqual([
       [0, 10],
@@ -148,17 +171,28 @@ describe("Cost Explorer browser computations", () => {
       { key: "low", score: 0, cost: 1, time: 10, creator: "Lab" },
       { key: "high", score: 100, cost: 2, time: 20, creator: "Lab" },
     ];
-    const result = computeRecommendations(points, {
-      allow: 5, speedPriority: 50, priceAllow: 500, slowAllow: 2, altWindow: 2,
-      diversity: "none", dominance: "none", perBand: 5, maxCost: "", maxSec: "",
-    }, 3, "Score", {}, [0, 0.25, 0.75, 1]);
+    const result = computeRecommendations(
+      points,
+      {
+        allow: 5,
+        speedPriority: 50,
+        priceAllow: 500,
+        slowAllow: 2,
+        altWindow: 2,
+        diversity: "none",
+        dominance: "none",
+        perBand: 5,
+        maxCost: "",
+        maxSec: "",
+      },
+      3,
+      "Score",
+      {},
+      [0, 0.25, 0.75, 1],
+    );
 
     expect(result.bands.map((band) => band.tier)).toEqual([0, 1, 2]);
-    expect(result.bands.map((band) => band.members.map((point) => point.key))).toEqual([
-      ["low"],
-      [],
-      ["high"],
-    ]);
+    expect(result.bands.map((band) => band.members.map((point) => point.key))).toEqual([["low"], [], ["high"]]);
   });
 
   test("score-band split and merge preserve the reference partition", () => {
@@ -167,7 +201,9 @@ describe("Cost Explorer browser computations", () => {
       { scores: [0, 20, 20, 50, 70, 90, 100], fractions: [0, 0.4, 1], index: 1 },
     ];
     const referencePartition = (rows: Array<{ key: string; score: number }>, edges: number[]) =>
-      edges.slice(0, -1).map((_, index) => rows.filter((row) => referenceBandIndex(row.score, edges) === index).map((row) => row.key));
+      edges
+        .slice(0, -1)
+        .map((_, index) => rows.filter((row) => referenceBandIndex(row.score, edges) === index).map((row) => row.key));
 
     for (const example of cases) {
       const rows = example.scores.map((score, index) => ({ key: `row-${index}`, score }));
@@ -185,7 +221,12 @@ describe("Cost Explorer browser computations", () => {
       expect(partition.slice(example.index + 2)).toEqual(original.slice(example.index + 1));
       expect(partition.flat().sort()).toEqual(rows.map((row) => row.key).sort());
       expect(mergeScoreBands(split.fractions, example.index + 1)).toEqual(example.fractions);
-      expect(referencePartition(rows, scoreEdges(rows, example.fractions.length - 1, mergeScoreBands(split.fractions, example.index + 1)!))).toEqual(original);
+      expect(
+        referencePartition(
+          rows,
+          scoreEdges(rows, example.fractions.length - 1, mergeScoreBands(split.fractions, example.index + 1)!),
+        ),
+      ).toEqual(original);
     }
   });
 
