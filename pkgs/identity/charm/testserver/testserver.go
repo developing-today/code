@@ -30,7 +30,7 @@ func SetupTestServer(tb testing.TB) *client.Client {
 
 	cfg := server.DefaultConfig()
 	cfg.DataDir = filepath.Join(td, ".data")
-	configureTestDatabase(cfg)
+	configureTestDatabase(tb, cfg, filepath.Base(filepath.Dir(td)))
 	cfg.SSHPort = randomPort(tb)
 	cfg.HTTPPort = randomPort(tb)
 	cfg.HealthPort = randomPort(tb)

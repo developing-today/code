@@ -38,6 +38,11 @@ jobs:
     name: "basic: go build (${{ matrix.tags }})"
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      libsql:
+        image: ghcr.io/tursodatabase/libsql-server:v0.24.32
+        ports:
+          - 8080:8080
     strategy:
       fail-fast: false
       matrix:
