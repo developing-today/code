@@ -214,6 +214,7 @@ async fn receive<H: SessionHost>(hub: &H, body: &[u8]) -> Reply {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
     use ed25519_dalek::SigningKey;
@@ -226,6 +227,7 @@ mod tests {
     use tokio::sync::Mutex;
 
     use super::*;
+    use crate::host::{Availability, EnvelopeReceived, SessionHost};
     use id_core::connectivity::silent::{
         endpoint_with_silent_lookup, unanswered_addr, unanswered_id,
     };
@@ -567,5 +569,49 @@ mod tests {
             NOW,
         )
         .unwrap()
+    }
+
+    #[derive(Clone, Debug)]
+    struct CountingHost(Arc<AtomicUsize>);
+
+    impl SessionHost for CountingHost {
+        async fn receive_envelope(
+            &self,
+            _envelope: Envelope,
+        ) -> anyhow::Result<Availability<Option<EnvelopeReceived>>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(Availability::Available(Some(EnvelopeReceived::Applied)))
+        }
+
+        async fn receive_artifact(
+            &self,
+            _artifact: crate::artifact::SignedArtifact,
+        ) -> anyhow::Result<Availability<Option<crate::artifact::Stored>>> {
+            panic!("artifact receive is outside this envelope test")
+        }
+
+        async fn read_artifacts(
+            &self,
+            _account: String,
+            _after: u64,
+        ) -> anyhow::Result<Availability<Vec<crate::artifact::SignedArtifact>>> {
+            panic!("artifact reads are outside this envelope test")
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_signature_is_refused_before_host_receive() {
+        // Oracle: the envelope's signature is verified at the wire boundary;
+        // malformed signed data never reaches the host persistence API.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let host = CountingHost(Arc::clone(&calls));
+        let mut envelope = test_envelope();
+        envelope.signature = "invalid-signature".to_owned();
+        let body = serde_json::to_vec(&envelope).unwrap();
+
+        let reply = receive(&host, &body).await;
+
+        assert!(matches!(reply, Reply::Refused { .. }));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 }
