@@ -16,7 +16,7 @@ Concretely, in the same change as the code:
 4. A new or changed config key or environment variable → [Configuration and environment](../reference/configuration.md).
 5. A schema or data-format change → [Data stores and schemas](../reference/data-stores.md). A new format version is described beside the old one, never written over it: the old version's readers are still in the field during a rollout, per [Release and rollout](release-and-rollout.md).
 6. A change to the crate layout, the workspace membership or the facade surface → [Repository layout](layout.md) and [The crates](../library/crates.md).
-7. A change to the platform package, the Plaza ABI or the capability protocol → [Add a Roc guest app](add-a-guest.md) and [Worlds and the Roc guest runtime](../concepts/worlds.md).
+7. A change to the platform package, the Plaza ABI or the capability protocol → [Add a Roc guest app](add-a-guest.md) and [Worlds and the Roc guest runtime](../concepts/worlds.md); a change to the shared Roc package, the `roc-web-wasm`/`roc-stdio` platforms or the protocol shells' app routes also re-runs `examples/tutorials/notes-wall/verify.sh` and updates [App development: one app on web, terminal, HTTP and Gemini](app-development.md).
 8. A changed build, test or toolchain fact → [Building and testing](building.md).
 9. A changed operational procedure (ports, service shape, deploy or rollback order) → the matching operations chapter: [Running a node: serve, worlds and the hosted edition](../operations/services.md) or [Release and rollout](release-and-rollout.md).
 10. A changed deployment of the book itself → [Deploying this book](../operations/deploying-this-book.md).

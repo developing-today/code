@@ -5894,7 +5894,7 @@ kind = "idea"
 size = "L"
 tier = 3
 status = "inferred"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)"]
+sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/examples/tutorials/notes-wall/specializations.toml (sidecar declaration in the Track D format, validated by the tutorial verifier; not parsed or enforced by any host)"]
 depends_on = "—"
 unblocks = "—; IDEA-0544, IDEA-0546, IDEA-0552, IDEA-0556, IDEA-0579, IDEA-0583, IDEA-0596, IDEA-0605, IDEA-0621, IDEA-0631, IDEA-0634, IDEA-0649"
 

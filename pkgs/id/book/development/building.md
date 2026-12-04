@@ -116,6 +116,8 @@ Tests run under cargo-nextest where the justfile uses it. The recipes:
 | `just test-e2e`               | A `build` first, then one Playwright invocation per spec file in `e2e/tests/`, each with a fresh ephemeral server. `test-e2e-chromium` and `test-e2e-firefox` run one browser project each.                                                                                                 |
 | `just crash-gate`             | `cargo test --release --features web --test crash`, skipping the `write_corpus` tests. Four split recipes — `crash-gate-sampled`, `crash-gate-sweep`, `crash-gate-control`, `crash-gate-ingest` — partition the same tests by name filter for the pull-request gate.                        |
 
+The App development tutorial has its own end-to-end verifier, outside the recipes above: `bash examples/tutorials/notes-wall/verify.sh` runs `roc test`, builds the app for roc-world, roc-web-wasm and roc-stdio, validates its sidecar `specializations.toml`, and drives the built artifacts on stdio, web Wasm, and a live `id serve` over HTTP, Gemini and telnet. It needs the pinned Roc toolchain, Node, Python 3.11+ and an existing `id` binary (`ID_BIN`, default `target/debug/id`); see [App development: one app on web, terminal, HTTP and Gemini](app-development.md).
+
 Run one test by name with the recipe `test-one`, which takes the test name as its single argument and runs `cargo nextest run --all-features -E 'test(<NAME>)'` with the name substituted. Example with toy data: `just test-one my_test`.
 
 ### Checks: just and Nix
