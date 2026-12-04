@@ -1,3 +1,4 @@
+import cal.Journal
 import cal.Recurrence
 
 Consumer := {}.{}
@@ -31,5 +32,20 @@ expect match preview_page {
     Ok(page) =>
         List.map(page.dates, |date| { year: date.year, month: date.month, day: date.day }) ==
             [{ year: 2026, month: 1, day: 12 }] and page.truncated
+    Err(_) => Bool.False
+}
+
+journal_edit : Journal.Edit
+journal_edit = Journal.Edit.Add({
+    id: "renewal",
+    title: "Renewal",
+    schedule: Journal.Schedule.OneOff({ year: 2027, month: 1, day: 2 }),
+})
+
+journal : Try(Journal.State, Journal.ReplayFailure)
+journal = Journal.replay([journal_edit])
+
+expect match journal {
+    Ok(state) => state.sequence == 1 and List.map(state.events, |event| event.title) == ["Renewal"]
     Err(_) => Bool.False
 }

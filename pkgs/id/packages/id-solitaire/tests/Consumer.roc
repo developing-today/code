@@ -4,6 +4,7 @@ import sol.Command
 import sol.Deal
 import sol.Game
 import sol.Session
+import sol.Text
 import sol.Stock
 import sol.View
 
@@ -77,4 +78,16 @@ read_local_archive = |text| Archive.decode(text)
 expect match read_local_archive("not an archive") {
     Err(Archive.Failure.BadFrame) => Bool.True
     _ => Bool.False
+}
+
+show_player : View.Player -> Str
+show_player = |player| Text.render(player)
+
+expect {
+    shown = show_player({
+        tableau: [{ hidden_count: 2, visible: ["HQ"] }],
+        stock_count: 0, waste_count: 1, waste_face: Face("SK"),
+        foundations: [0, 1, 0, 0], sequence: 9, won: Bool.False, can_recycle: Bool.True,
+    })
+    Str.contains(shown, "1: [2 hidden] HQ") and Str.contains(shown, "Waste: SK (1) | Recycle: available")
 }

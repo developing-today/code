@@ -1,1 +1,1 @@
-package [Recurrence] {}
+package [Recurrence, Journal] {}
