@@ -85,10 +85,13 @@ glyph = |state, column, row| match Go9.tile(state, { x: column, y: row }) {
     _ => "."
 }
 
+rank_label : U64 -> Str
+rank_label = |row| List.get(["9", "8", "7", "6", "5", "4", "3", "2", "1"], row) ?? ""
+
 view : Go9.State -> Str
 view = |state| {
     rows = List.map(axis, |row|
-        Str.concat(Str.concat((9 - row).to_str(), " "), Str.join_with(List.map(axis, |column| glyph(state, column, row)), " "))
+        Str.concat(Str.concat(rank_label(row), " "), Str.join_with(List.map(axis, |column| glyph(state, column, row)), " "))
     )
     status = match state.status {
         Go9.Status.ToMove(Go9.Player.Black) => "Black to move."
