@@ -3278,7 +3278,7 @@ mod key_ceremony_tests {
 
         let identity = age::pq::Identity::generate();
         let recipient = identity.to_public().to_string();
-        let identity_text = identity.to_secret_string();
+        let identity_text = identity.to_string();
         let identity_path = dir.join("escrow.identity");
         write_new_file(
             &identity_path,
