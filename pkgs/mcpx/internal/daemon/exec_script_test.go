@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/settings"
 )
@@ -46,6 +47,9 @@ func execScriptTestServer(t *testing.T) *Server {
 	return s
 }
 
+// Oracle: the shared service generates MCPX_RUN, while ExecResult and the
+// script-visible session, endpoint and bearer token preserve the internal
+// caller's execution context.
 func TestExecScriptUsesExecServiceAndPreservesCallerSessionAndResult(t *testing.T) {
 	s := execScriptTestServer(t)
 	t.Setenv("MCPX_RUN", "ambient-run-sentinel")
@@ -93,6 +97,8 @@ sys.stderr.write("stderr-sentinel")`
 	}
 }
 
+// Oracle: a script's non-zero exit remains ExitCode plus raw stderr; Error is
+// reserved for runner errors as it was on the direct-runner path.
 func TestExecScriptPreservesNonzeroExitAndStderr(t *testing.T) {
 	s := execScriptTestServer(t)
 	script := "#!/usr/bin/env python3\nimport sys\nsys.stderr.write('script-failed')\nsys.exit(7)\n"
@@ -108,5 +114,24 @@ func TestExecScriptPreservesNonzeroExitAndStderr(t *testing.T) {
 	}
 	if got.Error != "" {
 		t.Fatalf("non-zero script exit is carried by ExitCode/Stderr, not Error: %+v", got)
+	}
+}
+
+// Oracle: the consumer's RunTimeout bounds daemon-owned recipe execution and
+// the timeout is returned through the legacy ExecResult.Error field.
+func TestExecScriptEnforcesConsumerRunTimeout(t *testing.T) {
+	s := execScriptTestServer(t)
+	s.consumer.policy.RunTimeout = 50 * time.Millisecond
+	started := time.Now()
+	script := "#!/usr/bin/env python3\nimport time\ntime.sleep(2)\n"
+	got, err := s.execScript(context.Background(), script, "caller-session")
+	if err != nil {
+		t.Fatalf("execScript: %v", err)
+	}
+	if got.Error == "" {
+		t.Fatalf("timeout did not reach ExecResult.Error: %+v", got)
+	}
+	if elapsed := time.Since(started); elapsed >= time.Second {
+		t.Fatalf("consumer timeout did not bound the script: elapsed %s", elapsed)
 	}
 }
