@@ -270,7 +270,8 @@ advance_fence = |fence, line| {
         fence
     } else {
         width = count_markers(line, marker, 0)
-        if fence.width == 0 and width >= 3 {
+        valid_info = marker != 96 or List.all(List.drop_first(line, width), |b| b != 96)
+        if fence.width == 0 and width >= 3 and valid_info {
             { marker: marker, width: width }
         } else if fence.width > 0 and marker == fence.marker and width >= fence.width and width == List.len(line) {
             no_fence
@@ -900,7 +901,7 @@ expect {
 
 # Markdown source examples are body text, not separators or slide metadata.
 expect {
-    md = Str.join_with(["````md", "# literal code", "Note: literal code", "```", "~~~", "---", "````", "# Actual start", "Note: actual speaker", "---", "# Second", "~~~text", "---", "~~~", "---", "# Last"], "\\n")
+    md = Str.join_with(["````md", "# literal code", "Note: literal code", "```", "~~~", "---", "````", "# Actual start", "Note: actual speaker", "```inline```", "---", "# Second", "~~~text", "---", "~~~", "---", "# Last"], "\\n")
     loaded = update(init(0), 1, "load ${md}")
     slides = parse_deck(loaded.deck_md)
     first = active_slide(slides, 0)
@@ -912,6 +913,7 @@ expect {
     and List.any(first.body, |line| line == "# literal code")
     and List.any(first.body, |line| line == "Note: literal code")
     and List.any(first.body, |line| line == "---")
+    and List.any(first.body, |line| line == "```inline```")
     and second.title == "Second"
     and List.any(second.body, |line| line == "---")
     and last.title == "Last"
