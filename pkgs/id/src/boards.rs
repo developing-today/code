@@ -2073,6 +2073,59 @@ impl BoardGraph {
     /// way. The board's theme is itself subject to the host and
     /// personal layers: a suppressed theme is not returned, and the
     /// suppression is reported in `hidden` like any other.
+    /// Return the structural containment links for an already authorized board.
+    ///
+    /// The caller selects the board and supplies its host and personal layers;
+    /// this helper applies the current composed view, not an admission policy.
+    /// Each pair is `(container, member)`: board to root post, or root post to
+    /// reply. A reply with any missing or suppressed ancestor has no link.
+    /// Results are in member-hash order, with no hidden IDs or moderation data.
+    pub fn visible_containment(
+        &self,
+        board: &ArtifactHash,
+        layers: &ViewLayers,
+    ) -> Result<Vec<(ArtifactHash, ArtifactHash)>> {
+        let view = self.compose_view(board, layers)?;
+        let visible: BTreeSet<&ArtifactHash> = view.objects.iter().collect();
+        if !visible.contains(board) {
+            return Ok(Vec::new());
+        }
+
+        Ok(view
+            .objects
+            .iter()
+            .filter_map(|member| {
+                let BoardObject::Post(post) = &self.get(member)?.object else {
+                    return None;
+                };
+                if &post.board != board {
+                    return None;
+                }
+                let Some(mut ancestor) = post.parent_post.as_ref() else {
+                    return Some((board.clone(), member.clone()));
+                };
+                // Insert requires parents to exist first. The cap still bounds
+                // traversal if an inconsistent graph ever reaches this helper.
+                for _ in 0..visible.len() {
+                    if !visible.contains(ancestor) {
+                        return None;
+                    }
+                    let BoardObject::Post(parent) = &self.get(ancestor)?.object else {
+                        return None;
+                    };
+                    if &parent.board != board || parent.thread != post.thread {
+                        return None;
+                    }
+                    match &parent.parent_post {
+                        Some(next) => ancestor = next,
+                        None => return Some((ancestor.clone(), member.clone())),
+                    }
+                }
+                None
+            })
+            .collect())
+    }
+
     pub fn compose_view(&self, board: &ArtifactHash, layers: &ViewLayers) -> Result<BoardView> {
         let root = self.require_board(board)?;
         let BoardObject::Board(root_body) = &root.object else {
@@ -2612,6 +2665,61 @@ mod tests {
             }),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn board_navigation_containment_requires_every_ancestor_visible() {
+        let key = key(69);
+        let mut graph = BoardGraph::default();
+        let board = graph.insert(board(&key)).unwrap();
+        let thread = graph.insert(thread(&key, board.clone(), "navigation")).unwrap();
+        let root = graph
+            .insert(post(&key, board.clone(), thread.clone(), "root"))
+            .unwrap();
+        let parent = graph
+            .insert(reply_with_note(
+                &key,
+                board.clone(),
+                thread.clone(),
+                root.clone(),
+                None,
+                None,
+                "parent",
+            ))
+            .unwrap();
+        let child = graph
+            .insert(reply_with_note(
+                &key,
+                board.clone(),
+                thread,
+                parent.clone(),
+                None,
+                None,
+                "child",
+            ))
+            .unwrap();
+
+        let mut expected = vec![
+            (board.clone(), root.clone()),
+            (root.clone(), parent.clone()),
+            (root.clone(), child.clone()),
+        ];
+        expected.sort_by(|left, right| left.1.cmp(&right.1));
+        assert_eq!(
+            graph.visible_containment(&board, &ViewLayers::default()).unwrap(),
+            expected
+        );
+
+        let mut layers = ViewLayers::default();
+        layers.host_hidden.insert(parent);
+        assert!(graph.compose_view(&board, &layers).unwrap().objects.contains(&child));
+        assert_eq!(
+            graph.visible_containment(&board, &layers).unwrap(),
+            vec![(board.clone(), root)]
+        );
+
+        layers.host_hidden.insert(board.clone());
+        assert!(graph.visible_containment(&board, &layers).unwrap().is_empty());
     }
 
     #[test]
