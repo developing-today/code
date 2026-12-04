@@ -211,8 +211,13 @@ open_selector = |model, sel, push_hist| {
             last_msg: "OPENED doc=/doc/1 lines=${U64.to_str(List.len(lines))}",
         }
     } else if Str.starts_with(sel, "/search") {
-        q = if model.last_query == "" { "gopher" } else { model.last_query }
-        cmd_search(model, q)
+        q =
+            if Str.starts_with(sel, "/search?") {
+                bytes_to_str(List.drop_first(Str.to_utf8(sel), 8))
+            } else {
+                model.last_query
+            }
+        open_search(model, if q == "" { "gopher" } else { q }, next_hist)
     } else {
         doc_raw = "Gopher document for ${sel}\r\n..escaped leading dot\r\n.\r\n"
         lines = unstuff_gopher_text(doc_raw)
@@ -268,21 +273,25 @@ cmd_search = |model, raw_query| {
     if q == "" {
         with_msg(model, "ERR empty_search_query")
     } else {
-        raw = sample_search_menu(q)
-        parsed = parse_gophermap(raw)
-        next_hist = List.append(model.history, model.current_selector)
-        {
-            current_selector: "/search?${q}",
-            view_mode: "menu",
-            raw_payload: raw,
-            items: parsed.items,
-            doc_lines: [],
-            history: next_hist,
-            last_query: q,
-            degraded_count: parsed.degraded_count,
-            steps: model.steps + 1,
-            last_msg: "SEARCH query=${q} items=${U64.to_str(List.len(parsed.items))}",
-        }
+        open_search(model, q, List.append(model.history, model.current_selector))
+    }
+}
+
+open_search : Model, Str, List(Str) -> Model
+open_search = |model, q, history| {
+    raw = sample_search_menu(q)
+    parsed = parse_gophermap(raw)
+    {
+        current_selector: "/search?${q}",
+        view_mode: "menu",
+        raw_payload: raw,
+        items: parsed.items,
+        doc_lines: [],
+        history: history,
+        last_query: q,
+        degraded_count: parsed.degraded_count,
+        steps: model.steps + 1,
+        last_msg: "SEARCH query=${q} items=${U64.to_str(List.len(parsed.items))}",
     }
 }
 
@@ -947,4 +956,21 @@ expect {
     and records(rt) == records(m1)
     and view(rt) == view(m1)
     and bad.current_selector == "/"
+}
+
+expect {
+    alpha = update(init(0), 1, "search alpha one")
+    beta = update(alpha, 1, "search beta two")
+    doc = update(beta, 1, "open /doc/1")
+    back_beta = update(doc, 1, "back")
+    back_alpha = update(back_beta, 1, "back")
+    root = update(back_alpha, 1, "back")
+    back_beta.current_selector == "/search?beta two"
+    and back_beta.last_query == "beta two"
+    and back_beta.raw_payload == beta.raw_payload
+    and back_alpha.current_selector == "/search?alpha one"
+    and back_alpha.last_query == "alpha one"
+    and back_alpha.raw_payload == alpha.raw_payload
+    and root.current_selector == "/"
+    and List.is_empty(root.history)
 }
