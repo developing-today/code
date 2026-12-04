@@ -46,6 +46,9 @@
 //!   design D1-D3): export, verify and fork, fully offline.
 //! - [`program_update`]: update discovery and the update envelope
 //!   decision for installed program bundles (#8546, design v2 §§4–5).
+//! - [`release_manifest`]: the release manifest — the journal-format
+//!   support window this build reads and writes, derived from the
+//!   journal constants so it cannot drift from the binary (#18850).
 //! - [`program_publish_state`]: draft / published journal facts per
 //!   program version (#13742), keyed to the #6278 bundle record.
 //! - [`safety_appeal`]: appeals against logged moderation actions,
@@ -114,6 +117,7 @@ pub mod program_registry;
 pub mod program_registry_net;
 pub mod program_registry_pkarr;
 pub mod program_update;
+pub mod release_manifest;
 pub mod safety_appeal;
 pub mod safety_report;
 pub mod safety_review_queue;
