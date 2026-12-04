@@ -308,6 +308,7 @@ it is — a valid world capability, minted by the host's admin with
 | `gallery`      |                                | Administer a program gallery directory                  |
 | `registry`     |                                | Browse, search and show worlds in registry lists        |
 | `petname`      |                                | List the petnames one owner gave, read-only             |
+| `login`        |                                | Login bindings, challenge proofs and key unlock         |
 | `match-audit`  |                                | Export and verify signed match-audit v0 logs            |
 | `walk`         |                                | The #9106 walking skeleton, driven by hand              |
 | `host`         |                                | Host mode: run a data root of worlds and operate it     |

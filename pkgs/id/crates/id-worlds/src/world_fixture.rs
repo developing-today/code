@@ -1643,6 +1643,7 @@ mod tests {
                 .send_json(&serde_json::json!({
                     "type": "join",
                     "capability": capability.expose(),
+                    "expected_module_hash": module_hash(wasm),
                 }))
                 .await
                 .unwrap();

@@ -469,8 +469,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        ActiveModule, RemoteView, TAP_CLICK_THRESHOLD_MS, check_client_frame,
-        parse_endpoint_addr, parse_view_frame, tap_pointer_frames,
+        ActiveModule, RemoteView, TAP_CLICK_THRESHOLD_MS, check_client_frame, parse_endpoint_addr,
+        parse_view_frame, tap_pointer_frames,
     };
 
     #[test]
@@ -497,7 +497,9 @@ mod tests {
         }));
         assert_eq!(
             bundle.release_identity,
-            Some(id_worlds::program_bundle::release_manifest_identity(manifest))
+            Some(id_worlds::program_bundle::release_manifest_identity(
+                manifest
+            ))
         );
 
         let empty = ActiveModule::from_module_info(&json!({"type": "module_info"}));
