@@ -1065,10 +1065,15 @@
                     # the default Nix suite does. Each signed spec has its
                     # own loopback fixture (Chromium and VM gaps: #19744).
                     for spec in signed-world/*.spec.ts; do
-                      echo "=== test-e2e signed firefox: $spec ==="
-                      node node_modules/@playwright/test/cli.js test \
+                      echo "=== test-e2e signed screen firefox: $spec ==="
+                      ID_SIGNED_WORLD_E2E_PROGRAM=screen node node_modules/@playwright/test/cli.js test \
                         --config=signed-world.config.ts --project=firefox "$spec" || e2e_status=1
                     done
+                    # Use the same compiled example and runner, with a fresh
+                    # signed server for the shipped plain-text guest.
+                    echo "=== test-e2e signed plain counter firefox ==="
+                    ID_SIGNED_WORLD_E2E_PROGRAM=text-counter node node_modules/@playwright/test/cli.js test \
+                      --config=signed-world.config.ts --project=firefox signed-world-text/plain-counter.spec.ts || e2e_status=1
                     exit $e2e_status
                   )
                 '';

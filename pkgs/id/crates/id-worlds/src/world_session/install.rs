@@ -18,7 +18,7 @@ pub(crate) const ACTOR_DENIED: &str = "actor_denied";
 /// the pre-join admin install and the joined builder install so the
 /// upload safeguards (offsets, chunk bounds, strict frame parsing)
 /// cannot drift apart.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 async fn receive_module_upload<I: SessionIo>(
     io: &mut I,
     total_bytes: usize,
@@ -113,7 +113,7 @@ pub(crate) async fn install_module_session_joined<I: SessionIo>(
             .await;
         }
     };
-    #[cfg(not(feature = "sandbox"))]
+    #[cfg(not(feature = "sandbox-exec"))]
     {
         let _ = (token, upload_permit, signature, seed);
         return send_error(
@@ -124,7 +124,7 @@ pub(crate) async fn install_module_session_joined<I: SessionIo>(
         .await;
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     {
         if !send_json(
             service.frame_meter(),
@@ -226,13 +226,13 @@ pub(crate) async fn install_module_session<I: SessionIo>(
     let upload_permit = service
         .try_reserve_module_upload()
         .map_err(|_| "world is busy installing another module")?;
-    #[cfg(not(feature = "sandbox"))]
+    #[cfg(not(feature = "sandbox-exec"))]
     {
         let _ = (io, seed, upload_permit, signature);
         return Err("module installation requires the sandbox feature");
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     {
         if !send_json(
             service.frame_meter(),

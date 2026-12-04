@@ -88,17 +88,25 @@ default-members = [
 # =============================================================================
 
 [features]
-default = ["sandbox", "world"]
-sandbox = [
-  "world",
-  "id-core/sandbox",
-  "id-caps/sandbox",
-  "id-worlds/sandbox",
-  "id-cli/sandbox",
+default = ["world-state", "sandbox-exec"]
+world-state = [
+  "id-core/world-state",
+  "id-worlds/world-state",
+  "id-cli/world-state",
+  "dep:num-bigint",
 ]
-world = ["id-core/world", "id-cli/world", "dep:num-bigint"]
-ssh = ["world", "id-worlds/ssh", "id-cli/ssh"]
-web = ["world", "dep:id-web", "id-core/web", "id-cli/web"]
+sandbox-exec = [
+  "world-state",
+  "id-core/sandbox-exec",
+  "id-caps/sandbox",
+  "id-worlds/sandbox-exec",
+  "id-cli/sandbox-exec",
+]
+# Compatibility aliases for existing downstream feature selections.
+world = ["world-state"]
+sandbox = ["sandbox-exec"]
+ssh = ["world-state", "id-worlds/ssh", "id-cli/ssh"]
+web = ["world-state", "dep:id-web", "id-core/web", "id-cli/web"]
 # Mainline DHT address lookup (P7.3, decision 15). Off in the default build; the implementation is in id-sync and the command wiring is in id-cli.
 dht = ["id-sync/dht", "id-cli/dht"]
 # Live-cluster binding for the currency PoC (#2289): the official TigerBeetle
@@ -320,6 +328,12 @@ udp-addr-index = "0.2"
 [[test]]
 name = "dht_testnet"
 required-features = ["dht"]
+
+# The bridge PoC integration fixture uses the root package's optional SQLite
+# edge; keep it out of no-world-state builds.
+[[test]]
+name = "bridge_poc"
+required-features = ["world-state"]
 
 # The world-discovery registry test (#18519) needs the `dht` feature.
 [[test]]
