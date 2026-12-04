@@ -441,12 +441,12 @@ assign_property = |fields, row| {
     } else if Str.starts_with(row, "DTSTART;VALUE=DATE:") {
         match fields.start_date {
             Ok(_) => Err(Icalendar.ImportFailure.DuplicateField)
-            Err(_) => Ok({ ..fields, start_date: Ok(suffix_bytes(row, 18)) })
+            Err(_) => Ok({ ..fields, start_date: Ok(suffix_bytes(row, 19)) })
         }
     } else if Str.starts_with(row, "DTEND;VALUE=DATE:") {
         match fields.end_date {
             Ok(_) => Err(Icalendar.ImportFailure.DuplicateField)
-            Err(_) => Ok({ ..fields, end_date: Ok(suffix_bytes(row, 16)) })
+            Err(_) => Ok({ ..fields, end_date: Ok(suffix_bytes(row, 17)) })
         }
     } else if Str.starts_with(row, "SUMMARY:") {
         match fields.title {
@@ -578,4 +578,101 @@ unescape = |bytes, index, end, decoded| {
             unescape(bytes, index + 1, end, List.append(decoded, byte))
         }
     }
+}
+
+
+import_fixture : List(Str) -> Str
+import_fixture = |fields| Str.join_with(List.concat(
+    ["BEGIN:VCALENDAR", "PRODID:-//Example//Calendar//EN", "VERSION:2.0", "CALSCALE:GREGORIAN", "BEGIN:VEVENT"],
+    List.concat(fields, ["END:VEVENT", "END:VCALENDAR", ""]),
+), "\r\n")
+
+valid_properties : List(Str)
+valid_properties = ["UID:example-1", "DTSTAMP:20260101T090807Z", "DTSTART;VALUE=DATE:20260102", "SUMMARY:Title"]
+
+expect {
+    # Exact exporter input, CRLF normalization, multibyte folding,
+    # optional/exclusive ends, and each TEXT escape in one round trip.
+    first_title = Str.concat(Str.join_with(List.repeat("a", 66), ""), "é🔥,;\\\r\nx\ry\nz")
+    expected_title = Str.concat(Str.join_with(List.repeat("a", 66), ""), "é🔥,;\\\nx\ny\nz")
+    next_event = {
+        ..sample, uid: "next@id", title: "Other",
+        end: Icalendar.End.Exclusive({ year: 2026, month: 1, day: 3 }),
+    }
+    match Icalendar.export(stamp, [{ ..sample, title: first_title }, next_event]) {
+        Err(_) => Bool.False
+        Ok(text) => match Icalendar.parse(text) {
+            Err(_) => Bool.False
+            Ok(snapshot) => {
+                normalized = List.map(snapshot.events, |event| { id: event.uid, title: event.title, day: event.start.day })
+                end_days = List.map(snapshot.events, |event| match event.end {
+                    Icalendar.End.NoEnd => 0
+                    Icalendar.End.Exclusive(date) => date.day
+                })
+                utc_text(snapshot.stamp) == "20260101T090807Z" and
+                normalized == [{ id: sample.uid, title: expected_title, day: 2 }, { id: "next@id", title: "Other", day: 2 }] and
+                end_days == [0, 3]
+            }
+        }
+    }
+}
+
+expect match Icalendar.parse(import_fixture([
+    "SUMMARY:one", "\ttwo\\Nthree", "DTSTART;VALUE=DATE:20260102", "DTSTAMP:20260101T090807Z", "UID:example-1",
+])) {
+    Err(_) => Bool.False
+    Ok(snapshot) => List.map(snapshot.events, |event| event.title) == ["onetwo\nthree"]
+}
+
+expect match Icalendar.parse(import_fixture(List.append(valid_properties, "UID:example-2"))) {
+    Err(Icalendar.ImportFailure.DuplicateField) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.parse(import_fixture(List.drop_last(valid_properties, 1))) {
+    Err(Icalendar.ImportFailure.MissingField) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.parse(import_fixture(List.append(valid_properties, "RRULE:FREQ=DAILY"))) {
+    Err(Icalendar.ImportFailure.UnsupportedField) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.parse(import_fixture(List.append(valid_properties, "BEGIN:VALARM"))) {
+    Err(Icalendar.ImportFailure.BadFrame) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.parse(import_fixture(List.append(valid_properties, "DTEND;VALUE=DATE:20260102"))) {
+    Err(Icalendar.ImportFailure.ReversedEnd) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.parse(import_fixture(["UID:example", "DTSTAMP:20260101T090807", "DTSTART;VALUE=DATE:20260102", "SUMMARY:X"])) {
+    Err(Icalendar.ImportFailure.InvalidStamp) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.parse(import_fixture(["UID:example", "DTSTAMP:20260101T090807Z", "DTSTART;VALUE=DATE:21000229", "SUMMARY:X"])) {
+    Err(Icalendar.ImportFailure.InvalidDate) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.parse(import_fixture(["UID:example", "DTSTAMP:20260101T090807Z", "DTSTART;VALUE=DATE:20260102", "SUMMARY:bad\\q"])) {
+    Err(Icalendar.ImportFailure.InvalidText) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.parse(import_fixture(["UID:ex ample", "DTSTAMP:20260101T090807Z", "DTSTART;VALUE=DATE:20260102", "SUMMARY:X"])) {
+    Err(Icalendar.ImportFailure.InvalidUid) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.parse(import_fixture(List.concat(valid_properties, ["END:VEVENT", "BEGIN:VEVENT", "UID:example-1", "DTSTAMP:20260101T090807Z", "DTSTART;VALUE=DATE:20260102", "SUMMARY:Second"]))) {
+    Err(Icalendar.ImportFailure.RepeatedUid) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.parse(import_fixture(List.concat(valid_properties, ["END:VEVENT", "BEGIN:VEVENT", "UID:example-2", "DTSTAMP:20260101T090808Z", "DTSTART;VALUE=DATE:20260102", "SUMMARY:Second"]))) {
+    Err(Icalendar.ImportFailure.DifferentStamp) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.parse(import_fixture(List.append(valid_properties, Str.join_with(List.repeat("a", 76), "")))) {
+    Err(Icalendar.ImportFailure.BadFold) => Bool.True
+    _ => Bool.False
+}
+expect match Icalendar.parse("BEGIN:VCALENDAR\nEND:VCALENDAR\n") {
+    Err(Icalendar.ImportFailure.BadFrame) => Bool.True
+    _ => Bool.False
 }
