@@ -2,6 +2,7 @@ import sol.Checkpoint
 import sol.Command
 import sol.Deal
 import sol.Game
+import sol.Session
 import sol.Stock
 import sol.View
 
@@ -58,5 +59,13 @@ parse_player_command = |text| Command.parse(text)
 
 expect match parse_player_command("waste-tableau 4") {
     Ok(Game.Move.WasteToTableau(3)) => Bool.True
+    _ => Bool.False
+}
+
+open_session : List(Str) -> Try(Session.State, Deal.Failure)
+open_session = |deal| Session.start(deal)
+
+expect match open_session(["CA"]) {
+    Err(Deal.Failure.BadSize(1)) => Bool.True
     _ => Bool.False
 }
