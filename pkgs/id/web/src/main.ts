@@ -1474,6 +1474,9 @@ async function init(): Promise<void> {
       event.preventDefault();
       const input = document.getElementById("new-file-name") as HTMLInputElement | null;
       if (!input) return;
+      const status = document.getElementById("new-file-status");
+      const failure = "Could not create the file. Try again.";
+      if (status) status.textContent = "";
 
       const name = input.value.trim();
       if (!name) return;
@@ -1488,12 +1491,17 @@ async function init(): Promise<void> {
         if (!response.ok) {
           const errorText = await response.text();
           console.error("[id] Create file failed:", errorText);
+          if (status) {
+            status.textContent =
+              response.status === 409 ? "A file with that name already exists. Choose a different name." : failure;
+          }
           return;
         }
 
         const result: unknown = await response.json();
         if (!isNewFileResponse(result)) {
           console.error("[id] Create file failed: unexpected /api/new response shape", result);
+          if (status) status.textContent = failure;
           return;
         }
         console.log("[id] File created:", result);
@@ -1506,6 +1514,7 @@ async function init(): Promise<void> {
         await navigateTo(editUrl);
       } catch (err) {
         console.error("[id] Create file error:", err);
+        if (status) status.textContent = failure;
       }
     },
 
