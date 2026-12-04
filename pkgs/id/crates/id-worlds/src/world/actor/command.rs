@@ -10,6 +10,10 @@ use std::collections::BTreeMap;
 use tokio::sync::{broadcast, oneshot};
 
 use crate::world_caps::CapsReport;
+#[cfg(feature = "sandbox")]
+use crate::world_function_tick::FunctionTickDriver;
+#[cfg(feature = "sandbox")]
+use crate::world_intent::IntentResolver;
 
 impl WorldCommand {
     pub(crate) fn name(&self) -> &'static str {
@@ -61,6 +65,8 @@ impl WorldCommand {
             Self::AdminSetScheduleGrant { .. } => "AdminSetScheduleGrant",
             Self::DeliverSchedule { .. } => "DeliverSchedule",
             Self::SetScheduleDelivery { .. } => "SetScheduleDelivery",
+            #[cfg(feature = "sandbox")]
+            Self::InstallFunctionTickRuntime { .. } => "InstallFunctionTickRuntime",
             Self::AdminSetPortalGrant { .. } => "AdminSetPortalGrant",
             Self::PortalGrantsInfo { .. } => "PortalGrantsInfo",
             Self::PortalSendPrecheck { .. } => "PortalSendPrecheck",
@@ -432,6 +438,14 @@ pub(crate) enum WorldCommand {
     SetScheduleDelivery {
         delivery: std::sync::Arc<dyn ScheduleDelivery>,
         reply: oneshot::Sender<()>,
+    },
+    /// Install the host-owned per-user function mapper and resolver for the
+    /// next tick.
+    #[cfg(feature = "sandbox")]
+    InstallFunctionTickRuntime {
+        driver: FunctionTickDriver,
+        resolver: IntentResolver,
+        reply: oneshot::Sender<Result<()>>,
     },
     /// Admin: set this world's F12.14 portal grant for one peer
     /// (code#1068 wiring slice): `granted: true` grants the portal,
