@@ -56,7 +56,7 @@ const AUTHOR_B_SEED: u8 = 8;
 /// production peer identity comes from the `wss://` TLS endpoint.
 struct LocalWranglerTransport<T>(T);
 
-impl<T: BridgeTransport> BridgeTransport for LocalWranglerTransport<T> {
+impl<T: BridgeTransport + Send> BridgeTransport for LocalWranglerTransport<T> {
     async fn send(&mut self, data: Vec<u8>) -> anyhow::Result<()> {
         BridgeTransport::send(&mut self.0, data).await
     }
