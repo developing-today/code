@@ -16,7 +16,9 @@ use atlas_core::shards::Tier;
 use atlas_core::shards::scan::{FanoutQuery, fanout_scan};
 use atlas_core::shards::{TierCeiling, open_from_spec};
 use atlas_core::stage::{Registry, UnitState};
-use atlas_core::sweep::{EnvelopeLine, Measurements, RunRequest, SourceClass, SweepState, load_state};
+use atlas_core::sweep::{
+    EnvelopeLine, Measurements, RunRequest, SourceClass, SweepState, load_state,
+};
 use atlas_core::sweep_adapters::{DiscoveredItem, run_once_with_staging};
 use proptest::prelude::*;
 use rusqlite::Connection;
@@ -211,14 +213,27 @@ fn c4_forecast_contract_is_searchable_replayable_and_retry_safe() {
     )
     .expect("promote forecast source");
     assert_eq!(promoted.items, 1);
-    assert_eq!(registry.lookup(UNIT).unwrap().unwrap().state, UnitState::Merged);
+    assert_eq!(
+        registry.lookup(UNIT).unwrap().unwrap().state,
+        UnitState::Merged
+    );
     let hits = search(&shard_dir);
-    assert!(!hits.is_empty(), "the C4 forecast is searchable after one cycle");
+    assert!(
+        !hits.is_empty(),
+        "the C4 forecast is searchable after one cycle"
+    );
     let shard = Connection::open(&promoted.shard_path).expect("open promoted shard");
     let top_text: String = shard
-        .query_row("SELECT text FROM chunks WHERE id = ?1", [hits[0].0], |row| row.get(0))
+        .query_row(
+            "SELECT text FROM chunks WHERE id = ?1",
+            [hits[0].0],
+            |row| row.get(0),
+        )
         .expect("top result text");
-    assert!(top_text.contains("quota_exhaustion"), "quota query ranks forecast first: {top_text:?}");
+    assert!(
+        top_text.contains("quota_exhaustion"),
+        "quota query ranks forecast first: {top_text:?}"
+    );
     assert_eq!(hits.len(), promoted.chunks);
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -239,6 +254,8 @@ proptest! {
             SOURCE_URL,
         ).unwrap();
 
+        prop_assert_eq!(first.len(), 1);
+        prop_assert_eq!(second.len(), 1);
         prop_assert_eq!(&first[0].facts.source_ref, &second[0].facts.source_ref);
         prop_assert_ne!(&first[0].facts.content_address, &second[0].facts.content_address);
     }
