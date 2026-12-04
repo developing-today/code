@@ -105,7 +105,7 @@ read_line = |state, line, index| match state {
 }
 
 move_text : Game.Move -> Try(Str, {})
-move_text = |move| match move {
+move_text = |command| match command {
     Game.Move.Draw => Ok("draw")
     Game.Move.Recycle => Ok("recycle")
     Game.Move.WasteToFoundation => Ok("waste-foundation")
