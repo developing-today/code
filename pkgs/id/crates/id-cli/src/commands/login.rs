@@ -10,7 +10,8 @@ use ed25519_dalek::SigningKey;
 use id_core::hex::hex_encode;
 use id_core::key_envelope::MIN_PASSPHRASE_BYTES;
 use id_core::login_binding::{
-    AuthAccount, BindingAuthority, Challenge, ChallengePurpose, StoredBinding, VerifiedChallenge,
+    AuthAccount, BindingAuthority, BindingStatement, Challenge, ChallengePurpose, CustodyProfile,
+    SignedBinding, StoredBinding, VerifiedChallenge,
 };
 use id_core::opaque_login::{
     OFFLINE_GUESSING_DISCLOSURE, client_login_start, client_registration_start,
@@ -21,7 +22,10 @@ use id_store::store::{load_or_create_keypair, write_private_file};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use crate::cli::login::{LoginBindingArgs, LoginCommand, LoginRegisterArgs, LoginUnlockArgs};
+use crate::cli::login::{
+    LoginBindingArgs, LoginCommand, LoginCustody, LoginEnrolArgs, LoginRegisterArgs,
+    LoginUnlockArgs,
+};
 use crate::{CLIENT_KEY_FILE, KEY_FILE};
 
 /// Run an `id login` command.
@@ -83,6 +87,19 @@ pub async fn cmd_login(command: LoginCommand, json: bool) -> Result<()> {
                 "{}",
                 render_unlocked(&args.opaque, &unlocked, saved, path, json)
             );
+            Ok(())
+        }
+        LoginCommand::Enrol(args) => {
+            let path = if args.client {
+                CLIENT_KEY_FILE
+            } else {
+                KEY_FILE
+            };
+            let secret = load_or_create_keypair(path).await?;
+            let key = SigningKey::from_bytes(&secret.to_bytes());
+            let password = Zeroizing::new(rpassword::prompt_password("Login password: ")?);
+            let stored = enrol(&args, password.as_bytes(), key).await?;
+            println!("{}", render_binding(Some(&stored), json));
             Ok(())
         }
         #[cfg(feature = "web")]
@@ -221,30 +238,7 @@ pub async fn unlock(args: &LoginUnlockArgs, password: &[u8]) -> Result<UnlockedK
     let password = Zeroizing::new(password.to_vec());
     tokio::task::spawn_blocking(move || {
         let client = LoginHttpClient::new(&server)?;
-        let (request, pending) = client_login_start(&password)
-            .map_err(|err| anyhow!("could not start the OPAQUE login: {err}"))?;
-        let LoginResponse::OpaqueLoginStarted { handle, response } =
-            client.call(&LoginRequest::OpaqueLoginStart {
-                account: account.clone(),
-                request,
-            })?
-        else {
-            bail!("login server answered a login start with another response");
-        };
-        let (finalization, unwrapper) = pending
-            .finish(&password, &response)
-            .map_err(|err| anyhow!("the OPAQUE login failed: {err}"))?;
-        let LoginResponse::OpaqueLoggedIn { wrapped_id_key, .. } =
-            client.call(&LoginRequest::OpaqueLoginFinish {
-                handle,
-                finalization,
-            })?
-        else {
-            bail!("login server answered a login finish with another response");
-        };
-        let key = unwrapper
-            .unwrap_id_key(&wrapped_id_key)
-            .map_err(|err| anyhow!("could not open the wrapped ID key: {err}"))?;
+        let (_session, key) = opaque_login(&client, &account, &password)?;
         let LoginResponse::CurrentBinding(binding) =
             client.call(&LoginRequest::Read { account })?
         else {
@@ -255,6 +249,115 @@ pub async fn unlock(args: &LoginUnlockArgs, password: &[u8]) -> Result<UnlockedK
     })
     .await
     .context("login request task failed")?
+}
+
+/// Run an OPAQUE login for `account` and open the wrapped ID key the
+/// server returns: the login's single-use session and the opened key.
+/// Blocks.
+fn opaque_login(
+    client: &LoginHttpClient,
+    account: &AuthAccount,
+    password: &[u8],
+) -> Result<(String, SigningKey)> {
+    let (request, pending) = client_login_start(password)
+        .map_err(|err| anyhow!("could not start the OPAQUE login: {err}"))?;
+    let LoginResponse::OpaqueLoginStarted { handle, response } =
+        client.call(&LoginRequest::OpaqueLoginStart {
+            account: account.clone(),
+            request,
+        })?
+    else {
+        bail!("login server answered a login start with another response");
+    };
+    let (finalization, unwrapper) = pending
+        .finish(password, &response)
+        .map_err(|err| anyhow!("the OPAQUE login failed: {err}"))?;
+    let LoginResponse::OpaqueLoggedIn {
+        session,
+        wrapped_id_key,
+    } = client.call(&LoginRequest::OpaqueLoginFinish {
+        handle,
+        finalization,
+    })?
+    else {
+        bail!("login server answered a login finish with another response");
+    };
+    let key = unwrapper
+        .unwrap_id_key(&wrapped_id_key)
+        .map_err(|err| anyhow!("could not open the wrapped ID key: {err}"))?;
+    Ok((session, key))
+}
+
+/// Log in to the OPAQUE account with `password` and enrol the first
+/// binding of `key` to it with the login's session.
+///
+/// The key the password opens must be `key`, so the binding never names
+/// a key other than the one the server holds wrapped for the account.
+///
+/// # Errors
+///
+/// A bad account, server or `--recovery-commitment`, a failed login, an
+/// opened key that is not `key`, or a refused enrolment (the account is
+/// already bound).
+pub async fn enrol(
+    args: &LoginEnrolArgs,
+    password: &[u8],
+    key: SigningKey,
+) -> Result<StoredBinding> {
+    let account = AuthAccount::opaque(&args.opaque).map_err(|err| anyhow!("--opaque: {err}"))?;
+    let recovery_commitment = parse_commitment(&args.recovery_commitment)?;
+    let statement = BindingStatement {
+        id_public_key: key.verifying_key().to_bytes(),
+        account: account.clone(),
+        custody: custody_profile(args.custody),
+        recovery_commitment,
+        generation: 1,
+        prev: None,
+    };
+    let signed = SignedBinding::enrol(statement, &key)
+        .map_err(|err| anyhow!("could not sign the binding: {err}"))?;
+    let server = args.server.clone();
+    let password = Zeroizing::new(password.to_vec());
+    tokio::task::spawn_blocking(move || {
+        let client = LoginHttpClient::new(&server)?;
+        let (session, opened) = opaque_login(&client, &account, &password)?;
+        if opened.verifying_key() != key.verifying_key() {
+            bail!(
+                "this account's password opens a different ID key than this node's; nothing \
+                 was enrolled"
+            );
+        }
+        let expected = signed.statement.clone();
+        let LoginResponse::Binding(stored) =
+            client.call(&LoginRequest::EnrolWithSession { session, signed })?
+        else {
+            bail!("login server answered an enrolment with another response");
+        };
+        if stored.statement != expected {
+            bail!("login server stored a different binding than the one signed");
+        }
+        Ok(stored)
+    })
+    .await
+    .context("login request task failed")?
+}
+
+/// A 32-byte recovery commitment from 64 hex digits.
+fn parse_commitment(text: &str) -> Result<[u8; 32]> {
+    let bytes = crate::commands::tag::hex_decode(text)
+        .map_err(|err| anyhow!("--recovery-commitment: {err}"))?;
+    bytes
+        .try_into()
+        .map_err(|_bytes| anyhow!("--recovery-commitment must be 32 bytes (64 hex digits)"))
+}
+
+const fn custody_profile(custody: LoginCustody) -> CustodyProfile {
+    match custody {
+        LoginCustody::ServiceHeld => CustodyProfile::ServiceHeld,
+        LoginCustody::UserHeld => CustodyProfile::UserHeld,
+        LoginCustody::SecurityCode => CustodyProfile::SecurityCode,
+        LoginCustody::PseudoLogin => CustodyProfile::PseudoLogin,
+    }
 }
 
 /// Whether the account is bound, refusing an opened key that is not
@@ -622,9 +725,7 @@ mod tests {
     use std::io::{BufRead as _, BufReader, Write as _};
     use std::net::TcpListener;
 
-    use id_core::login_binding::{
-        AuthenticatedAccount, BindingStatement, CustodyProfile, NoRecoveryThreshold, SignedBinding,
-    };
+    use id_core::login_binding::{AuthenticatedAccount, NoRecoveryThreshold};
     use id_core::opaque_login::{OpaqueServer, client_login_start};
     use id_store::login_authorizer::{LoginAuthorizer, LoginRoute};
     use id_store::login_binding::LoginBindingStore;
@@ -861,7 +962,7 @@ mod tests {
     }
 
     /// The routes the test server answers, as the mounted router does.
-    const ROUTES: [LoginRoute; 7] = [
+    const ROUTES: [LoginRoute; 8] = [
         LoginRoute::ReadBinding,
         LoginRoute::IssueChallenge,
         LoginRoute::VerifyChallenge,
@@ -869,6 +970,7 @@ mod tests {
         LoginRoute::OpaqueRegistrationFinish,
         LoginRoute::OpaqueLoginStart,
         LoginRoute::OpaqueLoginFinish,
+        LoginRoute::EnrolWithSession,
     ];
 
     /// A loopback authorizer for `audience` that takes OPAQUE logins,
@@ -1262,5 +1364,98 @@ mod tests {
             std::fs::read(directory.path().join(OPAQUE_SECRETS_FILE)).unwrap(),
             b"not secrets"
         );
+    }
+
+    fn enrol_args(server: &str) -> LoginEnrolArgs {
+        LoginEnrolArgs {
+            server: server.to_owned(),
+            opaque: "alice".to_owned(),
+            recovery_commitment: "04".repeat(32),
+            custody: LoginCustody::UserHeld,
+            client: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_password_login_enrols_the_first_binding_once() {
+        let directory = tempfile::tempdir().unwrap();
+        let (base, seen) = login_server(&directory, "id-login", false);
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let password = b"correct horse battery";
+        register(&register_args(&base, None), password, key.clone())
+            .await
+            .unwrap();
+        seen.lock().unwrap().clear();
+
+        let stored = enrol(&enrol_args(&base), password, key.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            stored.statement.id_public_key,
+            key.verifying_key().to_bytes()
+        );
+        assert_eq!(stored.statement.generation, 1);
+        assert_eq!(stored.statement.recovery_commitment, [4; 32]);
+        assert_eq!(stored.statement.custody, CustodyProfile::UserHeld);
+        assert!(stored.authority.is_none());
+        assert_eq!(
+            seen.lock().unwrap().as_slice(),
+            [
+                "POST /login/opaque/login/start HTTP/1.1",
+                "POST /login/opaque/login/finish HTTP/1.1",
+                "POST /login/session/bindings HTTP/1.1",
+            ]
+        );
+
+        // The binding is live: the key now proves itself, and unlock sees it.
+        let alice = args(&base, Some("alice"), None);
+        prove(&alice, "id-login", key.clone()).await.unwrap();
+        assert!(unlock(&unlock_args(&base), password).await.unwrap().bound);
+
+        // A second login never replaces the binding.
+        assert!(enrol(&enrol_args(&base), password, key).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_the_key_the_password_opens_is_enrolled() {
+        let directory = tempfile::tempdir().unwrap();
+        let (base, seen) = login_server(&directory, "id-login", false);
+        let password = b"correct horse battery";
+        register(
+            &register_args(&base, None),
+            password,
+            SigningKey::from_bytes(&[9; 32]),
+        )
+        .await
+        .unwrap();
+        seen.lock().unwrap().clear();
+
+        let other = SigningKey::from_bytes(&[8; 32]);
+        assert!(enrol(&enrol_args(&base), password, other).await.is_err());
+        assert!(
+            !seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("/login/session/bindings"))
+        );
+        assert!(
+            read_binding(&args(&base, Some("alice"), None))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bad_recovery_commitment_sends_nothing() {
+        let (base, seen) = stub(Vec::new());
+        let key = SigningKey::from_bytes(&[9; 32]);
+        for commitment in ["04", "zz".repeat(32).as_str(), ""] {
+            let mut bad = enrol_args(&base);
+            bad.recovery_commitment = commitment.to_owned();
+            assert!(enrol(&bad, b"password!", key.clone()).await.is_err());
+        }
+        assert!(seen.lock().unwrap().is_empty());
     }
 }
