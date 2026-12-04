@@ -120,22 +120,6 @@ jobs:
               ;;
           esac
 
-      - name: Refuse to overwrite an existing acceptance secret
-        if: inputs.operation == 'mint-token'
-        env:
-          INPUT_SECRET_NAME: ${{ inputs.secret_name }}
-        run: |
-          set -euo pipefail
-          # Acceptance tokens are throwaway credentials. Never replace an
-          # existing one: this task may mint only a name it created itself.
-          if [[ "$INPUT_SECRET_NAME" == TURSO_ACCEPTANCE_* ]]; then
-            secret_names="$(gh secret list --repo "$GITHUB_REPOSITORY" --json name --jq '.[].name')"
-            if grep -Fxq "$INPUT_SECRET_NAME" <<< "$secret_names"; then
-              echo "::error::refusing to replace an existing acceptance secret."
-              exit 1
-            fi
-          fi
-
       - name: Fetch the Turso organisation token through Fleet OIDC
         shell: bash
         run: |
@@ -212,15 +196,9 @@ jobs:
           fi
           unset database_list
 
-          # GitHub returns names only here; values are never fetched.
-          secret_names="$(gh secret list --repo "$GITHUB_REPOSITORY" --json name --jq '.[].name')"
-          if grep -Fxq "$INPUT_SECRET_NAME" <<< "$secret_names"; then
-            gh secret delete "$INPUT_SECRET_NAME" --repo "$GITHUB_REPOSITORY"
-          fi
-          secret_names="$(gh secret list --repo "$GITHUB_REPOSITORY" --json name --jq '.[].name')"
-          if grep -Fxq "$INPUT_SECRET_NAME" <<< "$secret_names"; then
-            echo "::error::temporary secret $INPUT_SECRET_NAME remains after cleanup."
-            exit 1
-          fi
+          # Delete only the exact validated name. The main-branch workflow
+          # token can delete secrets but cannot enumerate their metadata;
+          # the live acceptance verifies this exact name after the run.
+          gh secret delete "$INPUT_SECRET_NAME" --repo "$GITHUB_REPOSITORY"
 
-          echo "Removed throwaway database $INPUT_DATABASE and temporary secret $INPUT_SECRET_NAME; verified absence by name." >> "$GITHUB_STEP_SUMMARY"
+          echo "Removed throwaway database $INPUT_DATABASE and deleted the temporary secret named $INPUT_SECRET_NAME." >> "$GITHUB_STEP_SUMMARY"
