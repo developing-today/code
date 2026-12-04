@@ -18,6 +18,24 @@ Command := {}.{
         }
     }
 
+    ## Canonical spelling shared by local archives and legal-move listings.
+    format : Game.Move -> Try(Str, {})
+    format = |command| match command {
+        Game.Move.Draw => Ok("draw")
+        Game.Move.Recycle => Ok("recycle")
+        Game.Move.WasteToFoundation => Ok("waste-foundation")
+        Game.Move.WasteToTableau(dest) =>
+            if dest < 7 { Ok(Str.join_with(["waste-tableau", (dest + 1).to_str()], " ")) } else { Err({}) }
+        Game.Move.TableauToFoundation(source) =>
+            if source < 7 { Ok(Str.join_with(["foundation", (source + 1).to_str()], " ")) } else { Err({}) }
+        Game.Move.TableauToTableau(move) =>
+            if move.source < 7 and move.dest < 7 and move.count >= 1 and move.count <= 13 {
+                Ok(Str.join_with(["tableau", (move.source + 1).to_str(), (move.dest + 1).to_str(), move.count.to_str()], " "))
+            } else {
+                Err({})
+            }
+    }
+
     turn : Game.State, Str -> Try(Accepted, Failure)
     turn = |state, text| match parse(text) {
         Err(problem) => Err(Failure.Input(problem))

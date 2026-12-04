@@ -1,0 +1,1 @@
+package [Consumer, RadixConsumer] { bits: "../package.roc" }

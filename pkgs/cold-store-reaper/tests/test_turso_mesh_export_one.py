@@ -79,8 +79,7 @@ class TestTursoMeshExportOne(unittest.TestCase):
         self.assertFalse((self.fixture.capture / "cold-store.log").exists())
 
         argv_logs = [
-            path.read_text()
-            for path in sorted(self.fixture.capture.glob("argv-*.log"))
+            path.read_text() for path in sorted(self.fixture.capture.glob("argv-*.log"))
         ]
         self.assertEqual(len(argv_logs), 3)
         self.assertIn("/databases/general-5/auth/tokens", argv_logs[1])

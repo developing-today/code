@@ -45,12 +45,12 @@ load-bearing parts of the fleet's quota doctrine today
 (not retire). Keep is a disposition, not a change: no job
 here is altered by this record.
 
-| id | title (as recorded) | cadence | state | disposition | reason |
-| --- | --- | --- | --- | --- | --- |
-| `pool-quota-steward` | Pool quota & config steward — hourly pool balance, change ledger, impact follow-up | `interval@1h` | enabled | keep | Hourly pool balance, change ledger and impact follow-up: quota decisions ride on evenly spaced samples (the design's own quota-gatherer keep precedent) — measurement on the clock, not event noticing (D8 keep). |
-| `pool-composition-review` | Pool composition review — 12h audit of pool membership and right-sizing | `interval@12h` | enabled | keep | A 12h audit of pool membership and right-sizing — an invariant check over pool state on a cadence; nothing here polls for an event (D8 keep). |
-| `pool-intelligence` | Pool intelligence — daily AA monitoring, measured session speeds, add/retire flags | `daily@08:12:00` | enabled | keep | Daily monitoring digest — measured session speeds and add/remove candidates computed from the day's accumulated samples; a calendar measurement output (D8 keep). |
-| `pool-meta-reviewer` | Pool meta-reviewer — daily grading of reviewers, steward audit, guideline updates | `daily@07:12:00` | enabled | keep | Daily grading of reviewers plus steward audit — scheduled review work over accumulated state, on the clock (D8 keep). |
+| id                        | title (as recorded)                                                                | cadence          | state   | disposition | reason                                                                                                                                                                                                            |
+| ------------------------- | ---------------------------------------------------------------------------------- | ---------------- | ------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pool-quota-steward`      | Pool quota & config steward — hourly pool balance, change ledger, impact follow-up | `interval@1h`    | enabled | keep        | Hourly pool balance, change ledger and impact follow-up: quota decisions ride on evenly spaced samples (the design's own quota-gatherer keep precedent) — measurement on the clock, not event noticing (D8 keep). |
+| `pool-composition-review` | Pool composition review — 12h audit of pool membership and right-sizing            | `interval@12h`   | enabled | keep        | A 12h audit of pool membership and right-sizing — an invariant check over pool state on a cadence; nothing here polls for an event (D8 keep).                                                                     |
+| `pool-intelligence`       | Pool intelligence — daily AA monitoring, measured session speeds, add/retire flags | `daily@08:12:00` | enabled | keep        | Daily monitoring digest — measured session speeds and add/remove candidates computed from the day's accumulated samples; a calendar measurement output (D8 keep).                                                 |
+| `pool-meta-reviewer`      | Pool meta-reviewer — daily grading of reviewers, steward audit, guideline updates  | `daily@07:12:00` | enabled | keep        | Daily grading of reviewers plus steward audit — scheduled review work over accumulated state, on the clock (D8 keep).                                                                                             |
 
 ## Basis and limits
 

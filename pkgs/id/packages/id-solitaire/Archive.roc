@@ -80,7 +80,7 @@ max_bytes = 65536
 add_line : Try(List(Str), Archive.Failure), Game.Move, U64 -> Try(List(Str), Archive.Failure)
 add_line = |state, move, index| match state {
     Err(problem) => Err(problem)
-    Ok(lines) => match move_text(move) {
+    Ok(lines) => match Command.format(move) {
         Err(_) => Err(Archive.Failure.BadCommand(index + 1))
         Ok(line) => Ok(List.append(lines, line))
     }
@@ -92,7 +92,7 @@ read_line = |state, line, index| match state {
     Ok(commands) =>
         match Command.parse(line) {
             Err(_) => Err(Archive.Failure.BadCommand(index + 1))
-            Ok(move) => match move_text(move) {
+            Ok(move) => match Command.format(move) {
                 Err(_) => Err(Archive.Failure.BadCommand(index + 1))
                 Ok(canonical) =>
                     if canonical == line {
@@ -101,23 +101,6 @@ read_line = |state, line, index| match state {
                         Err(Archive.Failure.BadCommand(index + 1))
                     }
             }
-        }
-}
-
-move_text : Game.Move -> Try(Str, {})
-move_text = |command| match command {
-    Game.Move.Draw => Ok("draw")
-    Game.Move.Recycle => Ok("recycle")
-    Game.Move.WasteToFoundation => Ok("waste-foundation")
-    Game.Move.WasteToTableau(dest) =>
-        if dest < 7 { Ok(Str.join_with(["waste-tableau", (dest + 1).to_str()], " ")) } else { Err({}) }
-    Game.Move.TableauToFoundation(source) =>
-        if source < 7 { Ok(Str.join_with(["foundation", (source + 1).to_str()], " ")) } else { Err({}) }
-    Game.Move.TableauToTableau(move) =>
-        if move.source < 7 and move.dest < 7 and move.count >= 1 and move.count <= 13 {
-            Ok(Str.join_with(["tableau", (move.source + 1).to_str(), (move.dest + 1).to_str(), move.count.to_str()], " "))
-        } else {
-            Err({})
         }
 }
 

@@ -52,6 +52,17 @@ function makeStore(): BridgeStore {
   return new BridgeStore(sql as never);
 }
 
+function captureBatchReceipts(store: BridgeStore): unknown[] {
+  const receipts: unknown[] = [];
+  const mutable = store as unknown as { ingestVerifiedBatch: (...args: unknown[]) => unknown };
+  const original = mutable.ingestVerifiedBatch.bind(store);
+  mutable.ingestVerifiedBatch = (...args) => {
+    receipts.push(args[0]);
+    return original(...args);
+  };
+  return receipts;
+}
+
 class End implements FrameTransport {
   peer!: End;
   private msgCbs: ((d: Uint8Array) => void | Promise<void>)[] = [];
@@ -179,6 +190,49 @@ test("convergence in both directions in one session", async () => {
     assert.deepEqual(serverStore.heldEvent(e.id)?.bytes, e.bytes);
     assert.deepEqual(clientStore.heldEvent(e.id)?.bytes, e.bytes);
   }
+});
+
+test("authenticated WebSocket BATCH passes its verified receipt to the store", async () => {
+  const bound = await importIdKey(new Uint8Array(32).fill(51));
+  const alice = await importIdKey(new Uint8Array(32).fill(61));
+  const clientStore = makeStore();
+  const serverStore = makeStore();
+  await chainOf(alice, 1, clientStore);
+  const receipts = captureBatchReceipts(serverStore);
+
+  await runSession(clientStore, serverStore, bound, bound);
+
+  assert.ok(receipts.length > 0, "the session received at least one BATCH");
+  for (const receipt of receipts) {
+    assert.ok(receipt && typeof receipt === "object", "the store receives a verified batch receipt");
+    const fields = receipt as Record<string, unknown>;
+    assert.equal(fields.bindingId, BINDING);
+    assert.equal(fields.topic, "ws");
+    assert.equal(typeof fields.peerId, "string");
+    assert.equal(typeof fields.batchDigest, "string");
+  }
+});
+
+test("a verified receipt cannot be paired with event bytes from another batch", async () => {
+  const bound = await importIdKey(new Uint8Array(32).fill(51));
+  const alice = await importIdKey(new Uint8Array(32).fill(62));
+  const mallory = await importIdKey(new Uint8Array(32).fill(63));
+  const clientStore = makeStore();
+  const serverStore = makeStore();
+  const [expected] = await chainOf(alice, 1, clientStore);
+  const [substitute] = await chainOf(mallory, 1);
+  const mutable = serverStore as unknown as {
+    ingestVerifiedBatch: (...args: unknown[]) => unknown;
+  };
+  const original = mutable.ingestVerifiedBatch.bind(serverStore);
+  mutable.ingestVerifiedBatch = (receipt, bindingId, topic, wireBatch, rawEvents, nowMs) => {
+    const altered = [...(rawEvents as Uint8Array[])];
+    altered[0] = substitute.bytes;
+    return original(receipt, bindingId, topic, wireBatch, altered, nowMs);
+  };
+
+  await assert.rejects(runSession(clientStore, serverStore, bound, bound), /do not match the receipted batch/);
+  assert.equal(serverStore.heldEvent(expected.id), null, "mismatched event bytes do not reach storage");
 });
 
 test("an equal-height fork is detected by proof exchange, not heights", async () => {
