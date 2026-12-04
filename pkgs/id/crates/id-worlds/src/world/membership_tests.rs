@@ -35,6 +35,11 @@ impl WorldJournal for Recorded {
         self.0.lock().unwrap().push(entry.clone());
         Ok(())
     }
+
+    fn append_transaction(&mut self, entries: &[JournalEntry]) -> anyhow::Result<()> {
+        self.0.lock().unwrap().extend_from_slice(entries);
+        Ok(())
+    }
 }
 
 fn core() -> WorldCore {
