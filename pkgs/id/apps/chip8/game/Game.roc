@@ -120,8 +120,7 @@ apply_json : Model, RocJson -> Model
 apply_json = |model, cmd| {
     kind = string_field(cmd, "kind")
     if kind == "LoadHex" {
-        rom = decode_hex(string_field(cmd, "hex"))
-        load_rom(model.rng, rom)
+        load_hex_rom(model, string_field(cmd, "hex"))
     } else if kind == "Step" {
         raw_count = u64_field(cmd, "count", 1)
         count = if raw_count > 10000 { 10000 } else { raw_count }
@@ -146,21 +145,54 @@ apply_text = |model, ev| {
         step_one(model)
     } else if trimmed == "reset" {
         init(model.rng)
+    } else if trimmed == "load" {
+        load_hex_rom(model, "")
     } else if Str.starts_with(trimmed, "load ") {
         hex_bytes = List.drop_first(Str.to_utf8(trimmed), 5)
-        hex_str = bytes_to_str(hex_bytes)
-        load_rom(model.rng, decode_hex(hex_str))
+        load_hex_rom(model, bytes_to_str(hex_bytes))
     } else {
         model
     }
 }
 
-load_rom : U64, List(U8) -> Model
-load_rom = |rng, rom| {
-    base = init(rng)
-    max_rom = mem_size - rom_base
-    capped = List.take_first(rom, max_rom)
-    { ..base, mem: write_bytes(base.mem, rom_base, capped) }
+load_hex_rom : Model, Str -> Model
+load_hex_rom = |model, text|
+    match decode_rom_hex(text) {
+        Err(InvalidHex) => { ..model, error: "invalid_rom_hex" }
+        Err(TooLarge) => { ..model, error: "rom_too_large" }
+        Ok(rom) => {
+            base = init(model.rng)
+            { ..base, mem: write_bytes(base.mem, rom_base, rom) }
+        }
+    }
+
+# Interactive imports must not discard or truncate mistyped bytes.
+# Keep the historical snapshot decoder separate.
+decode_rom_hex : Str -> Try(List(U8), [InvalidHex, TooLarge])
+decode_rom_hex = |text| {
+    result = List.fold(Str.to_utf8(text), Ok({ bytes: [], waiting: Bool.False, hi: 0.U8 }), |state, byte|
+        match state {
+            Err(err) => Err(err)
+            Ok(acc) =>
+                if byte == 32 or byte == 9 or byte == 10 or byte == 13 {
+                    Ok(acc)
+                } else match hex_val(byte) {
+                    Err(_) => Err(InvalidHex)
+                    Ok(nib) =>
+                        if !acc.waiting {
+                            Ok({ ..acc, waiting: Bool.True, hi: nib })
+                        } else if List.len(acc.bytes) >= mem_size - rom_base {
+                            Err(TooLarge)
+                        } else {
+                            Ok({ bytes: List.append(acc.bytes, acc.hi * 16 + nib), waiting: Bool.False, hi: 0.U8 })
+                        }
+                }
+        })
+    match result {
+        Err(err) => Err(err)
+        Ok(acc) =>
+            if acc.waiting or List.is_empty(acc.bytes) { Err(InvalidHex) } else { Ok(acc.bytes) }
+    }
 }
 
 step_n : Model, U64 -> Model
@@ -759,3 +791,24 @@ c8_udf = update(update(init(1), 1, "{\"kind\":\"LoadHex\",\"hex\":\"00EE\"}"), 1
 expect c8_bad.halted == Bool.True and c8_bad.error == "invalid_opcode"
 expect c8_ovf.halted == Bool.True and c8_ovf.error == "stack_overflow" and List.len(c8_ovf.stack) <= 16
 expect c8_udf.halted == Bool.True and c8_udf.error == "stack_underflow"
+
+expect {
+    loaded = update(init(1), 1, "load 60 07")
+    stepped = update(loaded, 1, "step")
+    bad_json = update(stepped, 1, "{\"kind\":\"LoadHex\",\"hex\":\"60 GG 10\"}")
+    odd_text = update(stepped, 1, "load 6")
+    empty_text = update(stepped, 1, "load")
+    capacity = mem_size - rom_base
+    full = Str.join_with(List.repeat("00", capacity), "")
+    unused = update(stepped, 1, "load ${full}00")
+    reloaded = update(odd_text, 1, "{\"kind\":\"LoadHex\",\"hex\":\"60 03\"}")
+    get_u8(stepped.v, 0) == 7
+    and bad_json == { ..stepped, error: "invalid_rom_hex" }
+    and odd_text == { ..stepped, error: "invalid_rom_hex" }
+    and empty_text == { ..stepped, error: "invalid_rom_hex" }
+    and unused == { ..stepped, error: "rom_too_large" }
+    and decode_rom_hex(full) == Ok(List.repeat(0.U8, capacity))
+    and reloaded.error == ""
+    and reloaded.pc == rom_base
+    and get_u8(update(reloaded, 1, "step").v, 0) == 3
+}

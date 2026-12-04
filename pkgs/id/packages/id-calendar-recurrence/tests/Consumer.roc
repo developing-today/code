@@ -20,3 +20,16 @@ expect match weekly_next {
     Ok(date) => date.year == 2026 and date.month == 1 and date.day == 12
     Err(_) => Bool.False
 }
+
+preview_rule : Recurrence.Rule
+preview_rule = Recurrence.Rule.Weekly([Recurrence.Weekday.Monday, Recurrence.Weekday.Friday])
+
+preview_page : Try(Recurrence.Preview, Recurrence.PreviewFailure)
+preview_page = Recurrence.preview({ year: 2026, month: 1, day: 9 }, { year: 2026, month: 1, day: 16 }, preview_rule, 1)
+
+expect match preview_page {
+    Ok(page) =>
+        List.map(page.dates, |date| { year: date.year, month: date.month, day: date.day }) ==
+            [{ year: 2026, month: 1, day: 12 }] and page.truncated
+    Err(_) => Bool.False
+}
