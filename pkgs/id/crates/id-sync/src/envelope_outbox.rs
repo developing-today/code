@@ -244,7 +244,7 @@ impl Outbox {
             keys.push(key);
         }
 
-        let mut committed = Vec::new();
+        let mut committed: Vec<String> = Vec::new();
         for ((target, payload), key) in payloads.into_iter().zip(&keys) {
             let record = match payload {
                 Payload::Envelope(envelope) => Record::Queued { target, envelope },
