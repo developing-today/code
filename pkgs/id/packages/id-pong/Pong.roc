@@ -107,6 +107,9 @@ replay_from = |ticks, index, state, accepted| match List.get(ticks, index) {
     }
 }
 
+fixture_state : Pong.State
+fixture_state = Pong.initial
+
 hold : Pong.Tick
 hold = { left: Pong.Move.Hold, right: Pong.Move.Hold }
 
@@ -120,13 +123,13 @@ expect match Pong.replay(List.repeat(make_left_win, 2)) {
         record.state.ball.x == 6 and record.state.ball.y == 3 and record.state.sequence == 2
 }
 
-expect match Pong.tick({ ..Pong.initial, ball: { x: 3, y: 6, vx: 1, vy: 1 } }, hold) {
+expect match Pong.tick({ ..fixture_state, ball: { x: 3, y: 6, vx: 1, vy: 1 } }, hold) {
     Err(_) => Bool.False
     Ok(entry) =>
         entry.state.ball.x == 4 and entry.state.ball.y == 5 and entry.state.ball.vy == (0 - 1)
 }
 
-expect match Pong.tick({ ..Pong.initial, right_center: 2, ball: { x: 7, y: 0, vx: 1, vy: 0 - 1 } }, hold) {
+expect match Pong.tick({ ..fixture_state, right_center: 2, ball: { x: 7, y: 0, vx: 1, vy: 0 - 1 } }, hold) {
     Err(_) => Bool.False
     Ok(entry) => match entry.event {
         Pong.Event.PaddleHit(Pong.Side.Right) =>
@@ -137,7 +140,7 @@ expect match Pong.tick({ ..Pong.initial, right_center: 2, ball: { x: 7, y: 0, vx
     }
 }
 
-expect match Pong.tick({ ..Pong.initial, ball: { x: 1, y: 5, vx: 0 - 1, vy: 0 } }, {
+expect match Pong.tick({ ..fixture_state, ball: { x: 1, y: 5, vx: 0 - 1, vy: 0 } }, {
     left: Pong.Move.Down, right: Pong.Move.Hold,
 }) {
     Err(_) => Bool.False
@@ -164,7 +167,7 @@ expect match Pong.replay(List.repeat(make_left_win, 4)) {
     }
 }
 
-expect match Pong.tick({ ..Pong.initial, left_center: 1, ball: { x: 1, y: 5, vx: 0 - 1, vy: 0 } }, hold) {
+expect match Pong.tick({ ..fixture_state, left_center: 1, ball: { x: 1, y: 5, vx: 0 - 1, vy: 0 } }, hold) {
     Err(_) => Bool.False
     Ok(entry) => match entry.event {
         Pong.Event.Point(Pong.Side.Right) =>
