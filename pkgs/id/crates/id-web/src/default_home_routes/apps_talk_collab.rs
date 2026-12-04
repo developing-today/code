@@ -3,6 +3,7 @@
 //! D5 graph query (`/api/d5/graph/query`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{PoisonError, RwLock};
 
@@ -1639,10 +1640,12 @@ struct D5GraphPageQuery {
 /// There is no `<form>`, because the page's CSP posts no forms: every
 /// control is a `type="button"` the script handles.
 fn d5_graph_organise_panel() -> String {
-    let verbs: String = CORE_GRAPH_LINK_VERBS
+    let verbs = CORE_GRAPH_LINK_VERBS
         .iter()
-        .map(|verb| format!("<option value=\"{verb}\">{verb}</option>"))
-        .collect();
+        .fold(String::new(), |mut out, verb| {
+            let _ = write!(out, "<option value=\"{verb}\">{verb}</option>");
+            out
+        });
     format!(
         "<section id=\"organise\" aria-label=\"organise\">\
          <h2>Selected</h2><p id=\"selected\">Nothing selected.</p>\

@@ -1665,7 +1665,7 @@ async fn api_core_graph_collection(
         .core_graph
         .write()
         .unwrap_or_else(PoisonError::into_inner);
-    let replacing = cg.collections.get(&req.id).is_some();
+    let replacing = cg.collections.contains_key(&req.id);
     if req.create_only && req.id.trim().is_empty() {
         return json_nosniff(
             StatusCode::BAD_REQUEST,
