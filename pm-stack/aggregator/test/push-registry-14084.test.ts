@@ -99,6 +99,37 @@ describe("registry schema", () => {
 });
 
 describe("AlertsStore over the registry", () => {
+  test("Android endpoint refresh keeps its linked identity and existing class preferences", async () => {
+    const db = new Database(":memory:");
+    const store = new AlertsStore(localClient(db));
+    const endpoint = "https://push.example/android-twa";
+    await store.upsertSubscription(
+      subscription({
+        endpoint,
+        client: "android-app",
+        deviceId: "device-1",
+        classes: { incident: false, "needs-user": false },
+      }),
+    );
+
+    const refreshed = await store.upsertSubscription(
+      subscription({
+        endpoint,
+        client: "android-app",
+        deviceId: "device-1",
+        label: "Android TWA",
+        userAgent: "Android TWA",
+      }),
+    );
+
+    expect(refreshed.client).toBe("android-app");
+    expect(refreshed.device_id).toBe("device-1");
+    expect(refreshed.classes.incident).toBe(false);
+    expect(refreshed.classes["needs-user"]).toBe(false);
+    expect(refreshed.classes["quota-wall"]).toBe(NOTIFICATION_CLASS_DEFAULTS["quota-wall"]);
+    db.close();
+  });
+
   test("subscribe, re-subscribe, preferences merge, delivery kept unless sent", async () => {
     const db = new Database(":memory:");
     const store = new AlertsStore(localClient(db));

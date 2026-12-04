@@ -2245,7 +2245,7 @@ export function deliveryNote(last, now = Date.now()) {
 /** Notifications that are on for this device stay on: nothing is asked,
  * because the owner already said yes on this device. A device where
  * they are off is left alone. */
-async function keepSubscribed() {
+export async function keepSubscribed() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
   if (Notification.permission !== "granted") return;
   const reg = await navigator.serviceWorker.getRegistration("/console/");
