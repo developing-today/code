@@ -112,6 +112,8 @@ apply_json_cmd = |model, doc| {
         ext_id = str_field(doc, "external_id")
         pol = str_field(doc, "policy")
         add_page_idempotent(model, ext_id, if title == "" { "Untitled" } else { title }, if pol == "private" { "private" } else { "public" }, [])
+    } else if kind == "OpenPage" or kind == "open" {
+        open_page(model, str_field(doc, "page_id"))
     } else if kind == "AddBlock" or kind == "block" {
         pid_str = str_field(doc, "page_id")
         target_id = if pid_str == "" { model.active_page } else { pid_str }
@@ -171,6 +173,19 @@ apply_line_cmd = |model, raw_line| {
                 }
             }
         }
+        "open" => {
+            id = first_word_of(tail_after_first_space(cmd.raw))
+            if id == "" {
+                { ..model, outcome: "bad_args", stdio_reply: "ERR: usage open <page_id>" }
+            } else {
+                opened = open_page(model, id)
+                if opened.outcome == "page-opened" {
+                    { ..opened, stdio_reply: "PAGE_OPENED id=${id}" }
+                } else {
+                    { ..opened, stdio_reply: "ERR: page_not_found" }
+                }
+            }
+        }
         "block" => {
             rest = tail_after_first_space(cmd.raw)
             sp1 = split_first_word(rest)
@@ -226,7 +241,7 @@ apply_line_cmd = |model, raw_line| {
         "help" => {
             ..model,
             outcome: "help",
-            stdio_reply: "COMMANDS: page <title> | block <id> <kind> <text> | row <title> <status> <pts> | filter <status> | import <ext_id> <md> | list | quit",
+            stdio_reply: "COMMANDS: page <title> | open <page_id> | block <id> <kind> <text> | row <title> <status> <pts> | filter <status> | import <ext_id> <md> | list | quit",
         }
         _ => { ..model, outcome: "unknown", stdio_reply: "ERR: unknown_command" }
     }
@@ -244,6 +259,14 @@ add_page_idempotent = |model, ext_id, title, policy, blocks| {
         { ..model, pages: List.append(model.pages, entry), active_page: next_id, outcome: "created" }
     }
 }
+
+open_page : Model, Str -> Model
+open_page = |model, id|
+    if id != "" and List.any(model.pages, |p| p.id == id) {
+        { ..model, active_page: id, outcome: "page-opened" }
+    } else {
+        { ..model, outcome: "page-not-found" }
+    }
 
 add_block : Model, Str, Block -> Model
 add_block = |model, page_id, blk| {
@@ -568,4 +591,25 @@ expect {
     and active.outcome == "block-added" and List.len(active.pages) == 1
     and valid_line.stdio_reply == "BLOCK_ADDED page=p1"
     and List.map(valid_line.pages, |p| List.map(p.blocks, |b| b.text)) == [["saved in Inbox", "saved in Inbox too"]]
+}
+
+expect {
+    first = stdio_update(init(0), "page Inbox")
+    filled_first = stdio_update(first, "block p1 text first-page-content")
+    second = stdio_update(filled_first, "page Archive")
+    filled_second = stdio_update(second, "block p2 text second-page-content")
+    invalid = stdio_update(filled_second, "open p99")
+    reopened = stdio_update(invalid, "open p1")
+    appended = update(reopened, 1, "{\"kind\":\"AddBlock\",\"text\":\"after-reopen-content\"}")
+    back = update(appended, 1, "{\"kind\":\"OpenPage\",\"page_id\":\"p2\"}")
+    invalid.active_page == "p2" and invalid.stdio_reply == "ERR: page_not_found"
+    and reopened.active_page == "p1" and reopened.pages == filled_second.pages
+    and reopened.stdio_reply == "PAGE_OPENED id=p1"
+    and Str.contains(view(appended), "first-page-content")
+    and Str.contains(view(appended), "after-reopen-content")
+    and !Str.contains(view(appended), "second-page-content")
+    and back.active_page == "p2" and back.pages == appended.pages
+    and Str.contains(view(back), "second-page-content")
+    and !Str.contains(view(back), "after-reopen-content")
+    and restore(snapshot(appended)).active_page == "p1"
 }
