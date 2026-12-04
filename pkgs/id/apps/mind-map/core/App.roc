@@ -383,14 +383,23 @@ decode_node_named = |item|
 
 decode_node_fields : RocJson, RocJson, RocJson, RocJson -> Node
 decode_node_fields = |id, name, parent, position| {
-    pos = RocJson.as_array(position) ?? []
+    pos = match position {
+        RocJson.Array(items) => items
+        _ => []
+    }
     {
-        id: RocJson.as_string(id) ?? "",
-        name: RocJson.as_string(name) ?? "",
-        parent: RocJson.as_string(parent) ?? "",
+        id: node_text(id),
+        name: node_text(name),
+        parent: node_text(parent),
         x: as_u64(List.get(pos, 0) ?? RocJson.Null),
         y: as_u64(List.get(pos, 1) ?? RocJson.Null),
     }
+}
+
+node_text : RocJson -> Str
+node_text = |value| match value {
+    RocJson.String(text) => text
+    _ => ""
 }
 
 decode_link : RocJson -> CrossLink
