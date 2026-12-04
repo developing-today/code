@@ -1,6 +1,7 @@
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
+use futures::StreamExt;
 use id_caps::world_limits::WorldLimits;
 use id_web::world_ws::{WorldWebState, world_http_routes};
 use id_worlds::world::{WorldCore, WorldHandle, WorldScopes};
@@ -9,9 +10,10 @@ use id_worlds::world_session::WorldService;
 use iroh_blobs::Hash;
 use iroh_blobs::store::mem::MemStore;
 use serde_json::{Value, json};
+use std::time::Duration;
 use tower::ServiceExt;
 
-async fn post(router: &Router, frame: Value) -> Vec<Value> {
+async fn post(router: &Router, frame: Value) {
     let response = router
         .clone()
         .oneshot(
@@ -26,23 +28,40 @@ async fn post(router: &Router, frame: Value) -> Vec<Value> {
     let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
     let response: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(response["ended"], false, "{response}");
-    response["frames"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|frame| serde_json::from_str(frame.as_str().unwrap()).unwrap())
-        .collect()
 }
 
-fn assert_plain_view(frames: &[Value], expected: &str) {
-    assert!(
-        frames.iter().any(|frame| {
-            frame["type"] == "view"
-                && frame["data"] == expected
-                && frame.get("surface").is_none()
-        }),
-        "expected plain view {expected:?}; got {frames:?}",
-    );
+async fn frames_through_plain_view(
+    stream: &mut axum::body::BodyDataStream,
+    pending: &mut Vec<u8>,
+    expected: &str,
+) -> Vec<Value> {
+    // A POST's quiet-window response can precede a later view. The held
+    // session's SSE stream is the ordered output log across both requests.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut frames = Vec::new();
+        loop {
+            while let Some(newline) = pending.iter().position(|&byte| byte == b'\n') {
+                let line: Vec<_> = pending.drain(..=newline).collect();
+                let line = std::str::from_utf8(&line).unwrap().trim_end();
+                let Some(data) = line.strip_prefix("data:") else {
+                    continue; // sequence ids, separators and keepalives
+                };
+                let frame: Value = serde_json::from_str(data.trim_start()).unwrap();
+                let matched = frame["type"] == "view" && frame["data"] == expected;
+                if matched {
+                    assert!(frame.get("surface").is_none(), "{frame}");
+                }
+                frames.push(frame);
+                if matched {
+                    return frames;
+                }
+            }
+            let chunk = stream.next().await.expect("held session stream ended").unwrap();
+            pending.extend_from_slice(&chunk);
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out awaiting plain view {expected:?}"))
 }
 
 #[tokio::test]
@@ -66,15 +85,38 @@ async fn shipped_text_counter_accepts_input_on_held_http_session() {
         https_sessions: Default::default(),
     });
 
-    let joined = post(
+    post(
         &router,
         json!({"type": "join", "capability": capability.expose()}),
     )
     .await;
+    let response = router
+        .clone()
+        .oneshot(
+            Request::get("/id/session/starter.test/stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    let mut pending = Vec::new();
+    let joined = frames_through_plain_view(&mut stream, &mut pending, "count=0").await;
     assert!(joined.iter().any(|frame| frame["type"] == "snapshot"));
-    assert_plain_view(&joined, "count=0");
 
-    let incremented = post(&router, json!({"type": "input", "data_hex": "696e63"})).await;
-    assert_plain_view(&incremented, "count=1");
+    post(&router, json!({"type": "input", "data_hex": "696e63"})).await;
+    let incremented = frames_through_plain_view(&mut stream, &mut pending, "count=1").await;
     assert!(!incremented.iter().any(|frame| frame["type"] == "snapshot"));
+    drop(stream);
+
+    let left = router
+        .oneshot(
+            Request::delete("/id/session/starter.test")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(left.status(), StatusCode::NO_CONTENT);
 }
