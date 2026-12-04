@@ -1021,6 +1021,9 @@
 
                   # Build the binary with web feature
                   cargo build --features web
+                  cargo build --locked -p id-web --example signed_world_e2e
+                  export ID_SIGNED_WORLD_E2E_BIN="$(realpath "''${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/signed_world_e2e")"
+                  test -x "$ID_SIGNED_WORLD_E2E_BIN"
 
                   # Install e2e deps from pre-fetched cache (separate from web deps)
                   E2E_CACHE_DIR=$(mktemp -d)
@@ -1057,6 +1060,14 @@
                     for spec in tests/*.spec.ts; do
                       echo "=== test-e2e isolated per-spec run: $spec ==="
                       node node_modules/@playwright/test/cli.js test "$spec" || e2e_status=1
+                    done
+                    # Use the existing scheduled build and Firefox, just as
+                    # the default Nix suite does. Each signed spec has its
+                    # own loopback fixture (Chromium and VM gaps: #19744).
+                    for spec in signed-world/*.spec.ts; do
+                      echo "=== test-e2e signed firefox: $spec ==="
+                      node node_modules/@playwright/test/cli.js test \
+                        --config=signed-world.config.ts --project=firefox "$spec" || e2e_status=1
                     done
                     exit $e2e_status
                   )
