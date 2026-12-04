@@ -4,6 +4,7 @@ import Stock
 ## Shared pure turn core for the v1 single-player Klondike witness.
 Game := {}.{
     Column := { hidden : List(Str), visible : List(Str) }.{}
+    ## Internal position from start/play; not a redacted view or snapshot decoder.
     State := {
         piles : List(Column), supply : Stock.State,
         foundations : List(U64), sequence : U64, won : Bool,
@@ -198,11 +199,6 @@ fixture_deck = [
     "SA", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "SJ", "SQ", "SK",
 ]
 
-opening_fixture = match Game.start(fixture_deck) {
-    Ok(opening) => opening
-    Err(_) => crash "Solitaire fixture must be a valid deal"
-}
-
 play_required : Game.State, Game.Move -> Game.State
 play_required = |state, command| match Game.play(state, command) {
     Ok(next) => next
@@ -215,17 +211,23 @@ column_is = |state, index, hidden, visible| match List.get(state.piles, index) {
     Err(_) => Bool.False
 }
 
-expect {
-    after_draw = play_required(opening_fixture, Game.Move.Draw)
-    after_ace = play_required(after_draw, Game.Move.TableauToFoundation(0))
-    after_ace.sequence == 2 and after_ace.supply.waste == ["H3"] and
-    after_ace.foundations == [1, 0, 0, 0] and
-    column_is(after_ace, 0, [], []) and !after_ace.won
+expect match Game.start(fixture_deck) {
+    Err(_) => Bool.False
+    Ok(opening) => {
+        after_draw = play_required(opening, Game.Move.Draw)
+        after_ace = play_required(after_draw, Game.Move.TableauToFoundation(0))
+        after_ace.sequence == 2 and after_ace.supply.waste == ["H3"] and
+        after_ace.foundations == [1, 0, 0, 0] and
+        column_is(after_ace, 0, [], []) and !after_ace.won
+    }
 }
 
 tableau_fixture : Game.State
 tableau_fixture = {
-    ..opening_fixture,
+    supply: { stock: [], waste: [], may_recycle: Bool.True },
+    foundations: [0, 0, 0, 0],
+    sequence: 0,
+    won: Bool.False,
     piles: [
         { hidden: ["C7"], visible: ["HQ", "SJ"] },
         { hidden: [], visible: ["CK"] },
@@ -257,7 +259,7 @@ expect {
 
 finish_fixture : Game.State
 finish_fixture = {
-    ..opening_fixture,
+    won: Bool.False,
     piles: [],
     supply: { stock: [], waste: ["SK"], may_recycle: Bool.True },
     foundations: [13, 13, 13, 12],
