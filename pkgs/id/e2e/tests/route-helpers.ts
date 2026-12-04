@@ -12,6 +12,9 @@ export async function openFilesFromDefaultView(page: Page): Promise<void> {
 /** The shell's id link mounts the legacy Explorer discovery via SPA. */
 export async function openExplorerHome(page: Page): Promise<void> {
   await openFilesFromDefaultView(page);
+  // The shell HTML arrives before identity initialization. Wait until the
+  // app publishes its live instance before clicking the SPA-only home link.
+  await page.waitForFunction(() => "idApp" in window);
   await page.locator("header a[data-nav][href='/']").click();
   await expect(page.getByRole("heading", { name: "World explorer" })).toBeVisible();
 }
