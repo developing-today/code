@@ -21,8 +21,8 @@ One writer submits ordered commands. The deal and accepted commands are the repl
 | Fixture | Required observation |
 | --- | --- |
 | Suit-major deal C, D, H, S, ranks ascending inside each suit | Seven tableau lengths are 1–7, exactly one visible card per column, and the first draw after the 28 dealt cards is H3; the first draw increments sequence once. |
-| Stock consumed then recycled | After all 24 draws without moves, recycle then draw again; H3 is exposed first again. A second recycle fails without a journal entry. |
-| One movable red Q below a black K, plus a black 9 elsewhere | A red Q can move onto black K, cannot move onto black 9, and cannot enter an empty column. A hidden top card exposed by the legal departure flips in the same accepted command. |
+| Stock consumed then recycled | After all 24 draws without moves, recycle then draw again; H3 is exposed first again. After consuming that stock again, a second recycle fails without a journal entry. |
+| An exposed red Q with a face-down card underneath, a black K and black 9 atop separate destination columns, and an empty column | A red Q can move onto black K, cannot move onto black 9, and cannot enter an empty column. A hidden top card exposed by the legal departure flips in the same accepted command. |
 | Finish state with C/D/H foundations complete, S foundation through Q and exposed KS as the last card | Moving KS to foundation yields won once; drawing afterward is refused. A stored checkpoint before KS and uninterrupted play reach identical canonical result and snapshot. |
 | Published full deal with a legal solving sequence | The normal app starts from its 52-card deal and reaches won with no second writer; at least one resumed run from a midgame checkpoint matches uninterrupted replay exactly. The targeted verifier consumes the actual fixture, not only the near-finish state. |
 
