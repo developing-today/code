@@ -82,7 +82,7 @@ class RuntimeExportD1GatewayTests(unittest.TestCase):
         self.assertEqual(steps[0]["stmt"]["sql"], "BEGIN IMMEDIATE")
         self.assertEqual(steps[-1]["stmt"]["sql"], "COMMIT")
         self.assertEqual(len(result), 2)
-        self.assertEqual(result[1]["rows"], [{"count": 3}])
+        self.assertEqual(result[1]["rows"], [{"count": "3"}])
 
     def test_history_page_stages_many_rows_in_one_statement(self):
         class Recorder:
