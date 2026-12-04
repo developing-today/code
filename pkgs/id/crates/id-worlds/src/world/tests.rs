@@ -5859,7 +5859,11 @@ mod tests {
         driver.host_mut().tick_boundary("alice", "move");
         driver.bind("alice", "move");
         driver.bind("bob", "move"); // no published version => default intent
-        actor.function_tick_driver = Some(driver);
+        let (reply, response) = tokio::sync::oneshot::channel();
+        actor
+            .handle(WorldCommand::InstallFunctionTickDriver { driver, reply })
+            .await;
+        response.await.unwrap().unwrap();
         actor.ticks.insert(20, clock.now_instant());
 
         actor.fire_ticks().await;

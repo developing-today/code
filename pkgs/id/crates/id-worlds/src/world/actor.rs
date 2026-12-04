@@ -1917,6 +1917,14 @@ impl WorldActor {
                 self.schedule_delivery = Some(delivery);
                 let _ = reply.send(());
             }
+            #[cfg(feature = "sandbox")]
+            WorldCommand::InstallFunctionTickDriver { driver, reply } => {
+                let result = self.check_writable();
+                if result.is_ok() {
+                    self.function_tick_driver = Some(driver);
+                }
+                let _ = reply.send(result);
+            }
             WorldCommand::AdminSetPortalGrant {
                 peer,
                 granted,

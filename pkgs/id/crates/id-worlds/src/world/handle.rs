@@ -36,6 +36,8 @@ use anyhow::Result;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::world_caps::{CapsReport, DeviceManifest};
+#[cfg(feature = "sandbox")]
+use crate::world_function_tick::FunctionTickDriver;
 
 impl WorldHandle {
     /// Spawn a world actor on the current Tokio runtime.
@@ -943,6 +945,27 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped delivery-install response")
+    }
+
+    /// Install the host-owned per-user function mapper for this live world.
+    /// The actor then runs it after successfully delivered `time.tick`
+    /// events and journals each returned/default intent as an Input. This
+    /// installation is in-memory; actor restart persistence is a separate
+    /// integration step.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the actor is closed or the world is not writable.
+    #[cfg(feature = "sandbox")]
+    pub async fn install_function_tick_driver(&self, driver: FunctionTickDriver) -> Result<()> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::InstallFunctionTickDriver { driver, reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped function-driver install response")?
     }
 
     /// Admin: set this world's F12.14 portal grant for one peer world

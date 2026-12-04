@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 use tokio::sync::{broadcast, oneshot};
 
 use crate::world_caps::CapsReport;
+#[cfg(feature = "sandbox")]
+use crate::world_function_tick::FunctionTickDriver;
 
 impl WorldCommand {
     pub(crate) fn name(&self) -> &'static str {
@@ -61,6 +63,8 @@ impl WorldCommand {
             Self::AdminSetScheduleGrant { .. } => "AdminSetScheduleGrant",
             Self::DeliverSchedule { .. } => "DeliverSchedule",
             Self::SetScheduleDelivery { .. } => "SetScheduleDelivery",
+            #[cfg(feature = "sandbox")]
+            Self::InstallFunctionTickDriver { .. } => "InstallFunctionTickDriver",
             Self::AdminSetPortalGrant { .. } => "AdminSetPortalGrant",
             Self::PortalGrantsInfo { .. } => "PortalGrantsInfo",
             Self::PortalSendPrecheck { .. } => "PortalSendPrecheck",
@@ -432,6 +436,12 @@ pub(crate) enum WorldCommand {
     SetScheduleDelivery {
         delivery: std::sync::Arc<dyn ScheduleDelivery>,
         reply: oneshot::Sender<()>,
+    },
+    /// Install the host-owned per-user function mapper for the next tick.
+    #[cfg(feature = "sandbox")]
+    InstallFunctionTickDriver {
+        driver: FunctionTickDriver,
+        reply: oneshot::Sender<Result<()>>,
     },
     /// Admin: set this world's F12.14 portal grant for one peer
     /// (code#1068 wiring slice): `granted: true` grants the portal,
