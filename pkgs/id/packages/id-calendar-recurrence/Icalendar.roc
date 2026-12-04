@@ -28,13 +28,13 @@ Icalendar := {}.{
                     Err(problem) => Err(problem)
                     Ok(acc) => match encode_event(event, stamp_line, acc.seen) {
                         Err(reason) => Err(Failure.BadEvent({ ordinal: index + 1, reason }))
-                        Ok(lines) => Ok({ seen: List.append(acc.seen, event.uid), lines: List.concat(acc.lines, lines) })
+                        Ok(event_lines) => Ok({ seen: List.append(acc.seen, event.uid), lines: List.concat(acc.lines, event_lines) })
                     }
                 }) {
                 Err(problem) => Err(problem)
                 Ok(calendar) => {
-                    lines = List.concat(calendar.lines, ["END:VCALENDAR", ""])
-                    Ok(Str.join_with(List.map(lines, fold_line), "\r\n"))
+                    all_lines = List.concat(calendar.lines, ["END:VCALENDAR", ""])
+                    Ok(Str.join_with(List.map(all_lines, fold_line), "\r\n"))
                 }
             }
         }
