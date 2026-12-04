@@ -270,7 +270,7 @@ test.describe("World surface", () => {
     // Resize the actual pane, which is what ResizeObserver measures. The
     // surrounding grid can impose a larger minimum when the window alone
     // shrinks; this case verifies the live pane reflow contract, not CSS
-    // breakpoints in the surrounding responsive page.
+    // breakpoints in the surrounding responsive page (tracked in #19763).
     const pane = view;
     await pane.evaluate((element) => {
       element.style.inlineSize = "190px";
