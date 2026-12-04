@@ -9,7 +9,7 @@ Anniversary := {}.{
     Failure := [InvalidToday, InvalidRule, NoLaterDate].{}
 
     next : Recurrence.Date, Annual -> Try(Countdown, Failure)
-    next = |today, rule| match Recurrence.day_number(today) {
+    next = |today, rule| match Recurrence.day_index(today) {
         Err(_) => Err(Failure.InvalidToday)
         Ok(minimum) =>
             # A known Gregorian leap year validates every allowable
@@ -40,7 +40,7 @@ in_year = |year, rule| {
 seek : U64, U64, Anniversary.Annual -> Try(Anniversary.Countdown, Anniversary.Failure)
 seek = |year, minimum, rule| match in_year(year, rule) {
     Err(_) => next_year(year, minimum, rule)
-    Ok(occurrence) => match Recurrence.day_number(occurrence) {
+    Ok(occurrence) => match Recurrence.day_index(occurrence) {
         Err(_) => Err(Anniversary.Failure.InvalidRule)
         Ok(day_number) =>
             if day_number >= minimum {
