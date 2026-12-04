@@ -71,13 +71,11 @@ async function joinWorldAsGuest(
       }
     });
   };
+  // The page is isolated per test; keep its observer subscribed so the
+  // subsequent paste and resize assertions see the same accepted socket.
   page.on("websocket", observeSocket);
-  try {
-    await acceptOnce.click();
-    await expect(status).toHaveText("Connected", { timeout: 15_000 });
-  } finally {
-    page.off("websocket", observeSocket);
-  }
+  await acceptOnce.click();
+  await expect(status).toHaveText("Connected", { timeout: 15_000 });
   const { expected_module_hash, expected_release_identity } = observed;
   if (!expected_module_hash || !expected_release_identity) {
     throw new Error("Connected signed world did not send both verified join identities");
@@ -141,11 +139,17 @@ test.describe("World surface", () => {
     const before = await screenCount(page);
     // Exercise the browser's paste event and live socket, without relying on
     // the headless worker's global OS clipboard or testing its copy shortcut.
-    await page.locator("[data-world-view]").evaluate((pane) => {
+    const pane = page.locator("[data-world-view]");
+    await pane.focus();
+    const result = await pane.evaluate((element) => {
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", "++");
-      pane.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+      const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+      const text = event.clipboardData?.getData("text/plain");
+      element.dispatchEvent(event);
+      return { text, handled: event.defaultPrevented };
     });
+    expect(result).toEqual({ text: "++", handled: true });
     await expect.poll(() => pasted).toEqual(["++"]);
     // The pasted "++" is two "+" presses for the fixture: +2.
     await expect.poll(() => screenCount(page), { timeout: 15_000 }).toBe(before + 2);
@@ -263,10 +267,15 @@ test.describe("World surface", () => {
     });
     await expect.poll(() => screenCount(page)).toBeGreaterThanOrEqual(0);
 
-    // Narrow the browser window: the client reports a smaller viewport over
-    // the live channel (#811: resize stays session-local) and the fixture
-    // reflows to its 20-column layout.
-    await page.setViewportSize({ width: 200, height: 800 });
+    // Resize the actual pane, which is what ResizeObserver measures. The
+    // surrounding grid can impose a larger minimum when the window alone
+    // shrinks; this case verifies the live pane reflow contract, not CSS
+    // breakpoints in the surrounding responsive page.
+    const pane = view;
+    await pane.evaluate((element) => {
+      element.style.inlineSize = "190px";
+      element.style.boxSizing = "border-box";
+    });
     await expect.poll(() => widths.at(-1) ?? Infinity).toBeLessThan(30);
     await expect(screen).toHaveAttribute("aria-label", "World screen, 20 columns by 3 rows", {
       timeout: 15_000,
@@ -274,8 +283,11 @@ test.describe("World surface", () => {
     // The reflowed surface still renders the program state, not an error.
     await expect.poll(() => screenCount(page)).toBeGreaterThanOrEqual(0);
 
-    // Widen again: the surface re-renders back at 30 columns.
-    await page.setViewportSize({ width: 1280, height: 720 });
+    // Restore normal desktop pane sizing and require the actual reflow back.
+    await pane.evaluate((element) => {
+      element.style.removeProperty("inline-size");
+      element.style.removeProperty("box-sizing");
+    });
     await expect.poll(() => widths.at(-1) ?? 0).toBeGreaterThanOrEqual(30);
     await expect(screen).toHaveAttribute("aria-label", "World screen, 30 columns by 3 rows", {
       timeout: 15_000,
