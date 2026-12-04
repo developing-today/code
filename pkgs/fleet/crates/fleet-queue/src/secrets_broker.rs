@@ -96,6 +96,9 @@
 //!      production enablement stays gated on #9155.
 //!      SECRETS_BROKER_WATERMARK_FILE (default
 //!      ~/.config/secrets-broker/watermark, #13948 S2),
+//!      SECRETS_BROKER_CACHE_FILE (default
+//!      ~/.config/secrets-broker/cache/last-good-cache.json; owner-only
+//!      atomic snapshot of the last-good secret set; override must be absolute),
 //!      SECRETS_BROKER_TTL_S (default 900, minimum 30 — validated
 //!      at startup, #5860),
 //!      SECRETS_BROKER_PUT (1/true enables POST /put, #18693; off
@@ -114,12 +117,17 @@
 //! un-skewed timestamp exists.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+static CACHE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+static CACHE_PERSIST_LOCK: Mutex<()> = Mutex::new(());
 
 /// One cached secret: its value plus when the broker last fetched
 /// it from Bitwarden (#6767). The age is what lets a consumer (or a
@@ -223,14 +231,16 @@ struct State {
     trust_bundle_clients: Mutex<std::collections::BTreeMap<(std::net::IpAddr, Option<u32>), u64>>,
 }
 
-/// Restore a persisted cache into a fresh broker state. The first
-/// failing-first test defines this contract; the implementation follows
-/// in the next commit.
-fn restore_cache_snapshot(
-    _state: &Arc<State>,
-    _path: &std::path::Path,
-) -> Result<bool, String> {
-    Ok(false)
+/// Restore a persisted cache into a fresh broker state.
+fn restore_cache_snapshot(state: &Arc<State>, path: &std::path::Path) -> Result<bool, String> {
+    let Some(snapshot) = read_cache_snapshot_file(path)? else {
+        return Ok(false);
+    };
+    *state.secrets.write().unwrap() = snapshot.secrets;
+    *state.projects.write().unwrap() = snapshot.projects;
+    *state.last_refresh.write().unwrap() = snapshot.last_refresh;
+    *state.last_refresh_leg.write().unwrap() = snapshot.last_refresh_leg;
+    Ok(true)
 }
 
 /// Only authenticated TLS observations enter the inventory. Versions are
@@ -543,6 +553,16 @@ fn peer_sync(state: &Arc<State>) -> Result<Option<usize>, String> {
 /// One full vault refresh: one `bws secret list` call carrying values,
 /// validated strictly, then installed atomically (#13948 S1).
 fn refresh(state: &Arc<State>) -> Result<usize, String> {
+    refresh_with_upstream(state, do_refresh)
+}
+
+/// Shared refresh coordinator with an injected upstream operation. Keeping
+/// the operation boundary explicit lets tests prove that a failed fetch
+/// leaves both the serving map and its persisted snapshot untouched.
+fn refresh_with_upstream(
+    state: &Arc<State>,
+    upstream_refresh: impl FnOnce(&Arc<State>) -> Result<usize, String>,
+) -> Result<usize, String> {
     {
         let mut r = state.refreshing.write().unwrap();
         if *r {
@@ -563,7 +583,7 @@ fn refresh(state: &Arc<State>) -> Result<usize, String> {
             } else {
                 "upstream-delta"
             };
-            (Some(leg), do_refresh(state))
+            (Some(leg), upstream_refresh(state))
         }
         Err(e) => (None, Err(e)),
     };
@@ -580,6 +600,14 @@ fn refresh(state: &Arc<State>) -> Result<usize, String> {
         Ok(_) => {
             *state.last_refresh_error.write().unwrap() = None;
             *state.last_refresh_leg.write().unwrap() = leg.map(str::to_string);
+            if let Err(error) = persist_cache_snapshot(state) {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("last-good cache persist failed: {error}"),
+                );
+                *state.last_refresh_error.write().unwrap() =
+                    Some("last-good cache persistence failed".to_string());
+            }
         }
         Err(e) => *state.last_refresh_error.write().unwrap() = Some(e.clone()),
     }
@@ -691,6 +719,202 @@ fn persist_watermark(watermark: u64) -> Result<(), String> {
         .map_err(|e| format!("watermark write failed: {}", e.kind()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("watermark rename failed: {}", e.kind()))?;
     Ok(())
+}
+
+/// The last-good cache contains secret values, unlike the watermark.
+/// Keep it beside the broker token and watermark, with an override for
+/// tests and installations that use a non-default state directory.
+fn cache_file_path() -> Result<std::path::PathBuf, String> {
+    if let Ok(path) = std::env::var("SECRETS_BROKER_CACHE_FILE")
+        && !path.trim().is_empty()
+    {
+        let path = std::path::PathBuf::from(path);
+        if !path.is_absolute() {
+            return Err("SECRETS_BROKER_CACHE_FILE must be an absolute path".to_string());
+        }
+        return Ok(path);
+    }
+    let home = crate::home::from_env().map_err(|_| "no cache path (HOME unset)".to_string())?;
+    Ok(std::path::PathBuf::from(home).join(".config/secrets-broker/cache/last-good-cache.json"))
+}
+
+#[cfg(unix)]
+fn set_owner_private_permissions(path: &std::path::Path, mode: u32) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        .map_err(|error| format!("cache permission update failed: {}", error.kind()))
+}
+
+#[cfg(not(unix))]
+fn set_owner_private_permissions(_path: &std::path::Path, _mode: u32) -> Result<(), String> {
+    Ok(())
+}
+
+fn ensure_private_cache_directory(path: &std::path::Path) -> Result<(), String> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(path)
+                .map_err(|error| format!("cache directory create failed: {}", error.kind()))?;
+            set_owner_private_permissions(path, 0o700)?;
+            std::fs::symlink_metadata(path)
+                .map_err(|error| format!("cache directory metadata failed: {}", error.kind()))?
+        }
+        Err(error) => {
+            return Err(format!("cache directory metadata failed: {}", error.kind()));
+        }
+    };
+    if !metadata.file_type().is_dir() {
+        return Err("cache parent is not a regular directory".to_string());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err("cache directory permissions are not owner-only".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Read a complete persisted snapshot. Missing or invalid state is a cold
+/// start; a permissive or non-regular file is rejected rather than serving
+/// secret material from an unexpected path.
+fn read_cache_snapshot_file(path: &std::path::Path) -> Result<Option<PersistedCache>, String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or("cache path has no parent directory")?;
+    let parent_metadata = match std::fs::symlink_metadata(parent) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!("cache parent metadata failed: {}", error.kind()));
+        }
+    };
+    if !parent_metadata.file_type().is_dir() {
+        return Err("cache parent is not a regular directory".to_string());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if parent_metadata.permissions().mode() & 0o077 != 0 {
+            return Err("cache directory permissions are not owner-only".to_string());
+        }
+    }
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("cache metadata read failed: {}", error.kind())),
+    };
+    if !metadata.file_type().is_file() {
+        return Err("cache path is not a regular file".to_string());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err("cache file permissions are not owner-only".to_string());
+        }
+    }
+    let bytes =
+        std::fs::read(path).map_err(|error| format!("cache read failed: {}", error.kind()))?;
+    let snapshot: PersistedCache = serde_json::from_slice(&bytes).map_err(|error| {
+        format!(
+            "cache decode failed at line {} column {}",
+            error.line(),
+            error.column()
+        )
+    })?;
+    if snapshot.version != 1 {
+        return Err(format!(
+            "unsupported cache snapshot version {}",
+            snapshot.version
+        ));
+    }
+    if snapshot.last_refresh.is_none() {
+        return Err("cache snapshot has no successful-refresh watermark".to_string());
+    }
+    Ok(Some(snapshot))
+}
+
+/// Atomically write a complete snapshot. The temporary file is created
+/// with owner-only access in the same private directory as the final file;
+/// rename never exposes a partially written cache.
+fn write_cache_snapshot_file(
+    path: &std::path::Path,
+    snapshot: &PersistedCache,
+) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or("cache path has no parent directory")?;
+    ensure_private_cache_directory(parent)?;
+    let bytes =
+        serde_json::to_vec(snapshot).map_err(|error| format!("cache encode failed: {error}"))?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("cache path has no utf8 filename")?;
+    let sequence = CACHE_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temporary = parent.join(format!(".{name}.tmp-{}-{sequence}", std::process::id()));
+    let write_result = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(&temporary)
+            .map_err(|error| format!("cache temp create failed: {}", error.kind()))?;
+        file.write_all(&bytes)
+            .map_err(|error| format!("cache temp write failed: {}", error.kind()))?;
+        file.sync_all()
+            .map_err(|error| format!("cache temp sync failed: {}", error.kind()))?;
+        drop(file);
+        std::fs::rename(&temporary, path)
+            .map_err(|error| format!("cache atomic rename failed: {}", error.kind()))?;
+        set_owner_private_permissions(path, 0o600)?;
+        #[cfg(unix)]
+        std::fs::File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|error| format!("cache directory sync failed: {}", error.kind()))?;
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    write_result
+}
+
+fn cache_snapshot(state: &State) -> PersistedCache {
+    // Match the broker's project -> cache lock order and hold every
+    // snapshot field stable until the clone is complete.
+    let projects = state.projects.read().unwrap();
+    let secrets = state.secrets.read().unwrap();
+    let last_refresh = state.last_refresh.read().unwrap();
+    let last_refresh_leg = state.last_refresh_leg.read().unwrap();
+    PersistedCache {
+        version: 1,
+        secrets: secrets.clone(),
+        projects: projects.clone(),
+        last_refresh: *last_refresh,
+        last_refresh_leg: last_refresh_leg.clone(),
+    }
+}
+
+fn persist_cache_snapshot(state: &State) -> Result<(), String> {
+    let _writer = CACHE_PERSIST_LOCK.lock().unwrap();
+    let snapshot = cache_snapshot(state);
+    if snapshot.last_refresh.is_none() {
+        // A read-through or put before the first complete refresh is not
+        // yet a full last-good set, so it must not seed a restart cache.
+        return Ok(());
+    }
+    let path = cache_file_path()?;
+    write_cache_snapshot_file(&path, &snapshot)
 }
 
 /// Parse an RFC 3339 timestamp (`bws secret list` `revisionDate`,
@@ -903,7 +1127,18 @@ fn do_refresh(state: &Arc<State>) -> Result<usize, String> {
     let started_unix = now_unix();
     let watermark = *state.last_refresh.read().unwrap();
     let token = bws_token().ok_or("no Bitwarden access token available")?;
-    let list_raw = bws_run(&["secret", "list", "-o", "json"], &token)?;
+    let list_raw = bws_run(&["secret", "list", "-o", "json"], &token);
+    do_refresh_from_list(state, started, started_unix, watermark, list_raw)
+}
+
+fn do_refresh_from_list(
+    state: &Arc<State>,
+    started: std::time::Instant,
+    started_unix: u64,
+    watermark: Option<u64>,
+    list_raw: Result<String, String>,
+) -> Result<usize, String> {
+    let list_raw = list_raw?;
     let list: Value =
         serde_json::from_str(&list_raw).map_err(|e| format!("bws list not json: {e}"))?;
     let entries = parse_delta_entries(&list)?;
@@ -1087,6 +1322,12 @@ fn fetch_through_with(
                     fetched_at_unix: now_unix(),
                 },
             );
+            if let Err(error) = persist_cache_snapshot(state) {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("last-good cache persist after read-through failed: {error}"),
+                );
+            }
             crate::log::info(
                 "secrets-broker",
                 &format!("read-through: fetched {name:?} from Bitwarden on a cache miss"),
@@ -1285,6 +1526,12 @@ fn handle_put(state: &Arc<State>, body: &[u8]) -> (u16, Value) {
                     fetched_at_unix: now_unix(),
                 },
             );
+            if let Err(error) = persist_cache_snapshot(state) {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("last-good cache persist after put failed: {error}"),
+                );
+            }
             if report.both_landed() {
                 crate::log::info(
                     "secrets-broker",
@@ -1642,16 +1889,20 @@ pub fn run() -> i32 {
         );
     }
 
-    // The durable watermark (#13948 §5.1): the previous process's
-    // refresh-start-minus-skew, reloaded here so a restart resumes
-    // delta filtering where the last successful refresh left off. A
-    // missing file is a cold start — the next refresh applies the
-    // whole list. This single quantity is also what the peer chain
-    // consumes (S3 `last_upstream_refresh_at`, S4 compare-and-adopt).
-    let loaded_watermark = load_watermark();
-    if loaded_watermark.is_some() {
-        crate::log::info("secrets-broker", "loaded durable watermark from disk");
-    }
+    // A watermark without the matching last-good cache cannot establish
+    // that this process is serving. Restore both from the complete cache
+    // snapshot, or cold-start with a full upstream refresh.
+    let cache_path = match cache_file_path() {
+        Ok(path) => Some(path),
+        Err(error) => {
+            crate::log::info(
+                "secrets-broker",
+                &format!("last-good cache path unavailable: {error}"),
+            );
+            None
+        }
+    };
+    let legacy_watermark_exists = load_watermark().is_some();
     let peer_status_enabled = std::env::var("SECRETS_BROKER_PEER_STATUS")
         .map(|v| matches!(v.as_str(), "1" | "true"))
         .unwrap_or(false);
@@ -1666,7 +1917,7 @@ pub fn run() -> i32 {
         .unwrap_or(false);
     let state = Arc::new(State {
         secrets: RwLock::new(HashMap::new()),
-        last_refresh: RwLock::new(loaded_watermark),
+        last_refresh: RwLock::new(None),
         peer_status_enabled,
         peer_url,
         peer_token: token.clone(),
@@ -1684,6 +1935,33 @@ pub fn run() -> i32 {
         projects: RwLock::new(HashMap::new()),
         trust_bundle_clients: Mutex::new(std::collections::BTreeMap::new()),
     });
+    let restored_cache = match cache_path.as_deref() {
+        Some(path) => match restore_cache_snapshot(&state, path) {
+            Ok(restored) => restored,
+            Err(error) => {
+                crate::log::info(
+                    "secrets-broker",
+                    &format!("last-good cache restore skipped: {error}"),
+                );
+                false
+            }
+        },
+        None => false,
+    };
+    if restored_cache {
+        crate::log::info(
+            "secrets-broker",
+            &format!(
+                "restored last-good cache with {} secrets",
+                state.secrets.read().unwrap().len()
+            ),
+        );
+    } else if legacy_watermark_exists {
+        crate::log::info(
+            "secrets-broker",
+            "watermark exists without a last-good cache; performing a cold-start refresh",
+        );
+    }
 
     // Background refresh loop: initial load + TTL refresh,
     // stale-while-revalidate (the cache keeps serving during a refresh,
@@ -1915,13 +2193,13 @@ mod tests {
     use super::handle_http;
     use super::{
         CachedSecret, DEFAULT_TTL_S, DeltaOutcome, MIN_TTL_S, PersistedCache, PutWriter, State,
-        WATERMARK_SKEW_S,
-        apply_delta_refresh, apply_list_refresh, begin_refresh_progress, end_refresh_progress,
-        entry_revision_unix, fetch_through_with, handle_request, handle_request_with_body,
-        hmac_sha256, install_list_refresh, keyed_set_hash, load_watermark, note_refresh_fetch,
-        now_unix, parse_delta_entries, parse_list_entries, parse_peer_secrets, parse_rfc3339_unix,
-        parse_ttl_s, persist_watermark, pre_body_refusal, resolve_list_id, secrets_list_prefix,
-        secrets_list_project, restore_cache_snapshot, url_decode,
+        WATERMARK_SKEW_S, apply_delta_refresh, apply_list_refresh, begin_refresh_progress,
+        cache_snapshot, end_refresh_progress, entry_revision_unix, fetch_through_with,
+        handle_request, handle_request_with_body, hmac_sha256, install_list_refresh,
+        keyed_set_hash, load_watermark, note_refresh_fetch, now_unix, parse_delta_entries,
+        parse_list_entries, parse_peer_secrets, parse_rfc3339_unix, parse_ttl_s, persist_watermark,
+        pre_body_refusal, refresh_with_upstream, resolve_list_id, restore_cache_snapshot,
+        secrets_list_prefix, secrets_list_project, url_decode, write_cache_snapshot_file,
     };
     use serde_json::{Value, json};
     use std::time::Duration;
@@ -2330,14 +2608,23 @@ mod tests {
         })
     }
 
+    fn private_cache_test_dir(label: &str) -> std::path::PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "secrets-broker-cache-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir(&directory).unwrap();
+        super::set_owner_private_permissions(&directory, 0o700).unwrap();
+        directory
+    }
+
     #[test]
     fn persisted_cache_restores_full_served_set_before_upstream_refresh() {
         // Oracle: after restart, health is serving and /secrets returns
         // the exact persisted set before any upstream refresh is run.
-        let path = std::env::temp_dir().join(format!(
-            "secrets-broker-cache-restore-{}",
-            std::process::id()
-        ));
+        let directory = private_cache_test_dir("restore");
+        let path = directory.join("last-good-cache.json");
         let snapshot = PersistedCache {
             version: 1,
             secrets: HashMap::from([
@@ -2365,7 +2652,7 @@ mod tests {
             last_refresh: Some(1_700_000_000),
             last_refresh_leg: Some("upstream-full".to_string()),
         };
-        std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        write_cache_snapshot_file(&path, &snapshot).unwrap();
         let state = empty_state();
 
         let restored = restore_cache_snapshot(&state, &path).expect("cache file is valid");
@@ -2373,16 +2660,183 @@ mod tests {
         assert_eq!(*state.secrets.read().unwrap(), snapshot.secrets);
         assert_eq!(*state.projects.read().unwrap(), snapshot.projects);
         assert_eq!(*state.last_refresh.read().unwrap(), snapshot.last_refresh);
-        assert_eq!(*state.last_refresh_leg.read().unwrap(), snapshot.last_refresh_leg);
+        assert_eq!(
+            *state.last_refresh_leg.read().unwrap(),
+            snapshot.last_refresh_leg
+        );
 
         let (_, health) = handle_request(&state, "tok", "GET", "/health", Some("tok"));
         assert_eq!(health["serving"], true);
+        assert_eq!(health["last_refresh_unix"], 1_700_000_000);
+        assert_eq!(health["last_refresh_leg"], "upstream-full");
         let (_, listing) = handle_request(&state, "tok", "GET", "/secrets", Some("tok"));
         assert_eq!(listing["names"].as_array().unwrap().len(), 2);
-        assert!(listing["names"].as_array().unwrap().contains(&json!("alpha")));
-        assert!(listing["names"].as_array().unwrap().contains(&json!("beta")));
+        assert!(
+            listing["names"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("alpha"))
+        );
+        assert!(
+            listing["names"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("beta"))
+        );
+        let (_, secret) = handle_request(&state, "tok", "GET", "/secret/alpha", Some("tok"));
+        assert_eq!(secret["value"], "alpha-value");
+        assert_eq!(secret["fetched_at_unix"], 1_700_000_010);
+        assert_eq!(secret["source"], "cache");
+        let (_, project_listing) = handle_request(
+            &state,
+            "tok",
+            "GET",
+            "/secrets?project=project-a",
+            Some("tok"),
+        );
+        assert_eq!(project_listing["names"], json!(["alpha"]));
 
-        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    proptest! {
+        #[test]
+        fn persisted_cache_json_round_trips_every_secret_field(
+            rows in prop::collection::vec(
+                ("[a-z]{1,8}", "[a-z]{1,8}", "[A-Za-z0-9_-]{1,24}", any::<u64>()),
+                0..16
+            ),
+            project_rows in prop::collection::vec(("[a-z]{1,8}", "[a-z]{1,8}"), 0..16),
+            last_refresh in prop::option::of(any::<u64>()),
+            last_refresh_leg in prop::option::of("[a-z-]{1,16}"),
+        ) {
+            // Oracle: JSON round-trip preserves each generated secret's
+            // id, value and age, plus its project and refresh metadata.
+            let secrets = rows.into_iter().map(|(name, id, value, fetched_at_unix)| {
+                (name, CachedSecret { id, value, fetched_at_unix })
+            }).collect::<HashMap<_, _>>();
+            let projects = project_rows.into_iter().collect::<HashMap<_, _>>();
+            let snapshot = PersistedCache {
+                version: 1,
+                secrets,
+                projects,
+                last_refresh,
+                last_refresh_leg,
+            };
+            let bytes = serde_json::to_vec(&snapshot).expect("snapshot serializes");
+            let restored: PersistedCache =
+                serde_json::from_slice(&bytes).expect("snapshot deserializes");
+            prop_assert_eq!(restored, snapshot);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn persisted_cache_file_and_directory_are_owner_only() {
+        // Oracle: the cache directory exposes no group/world access and
+        // the file exposes no access outside its owner.
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = private_cache_test_dir("permissions");
+        let path = directory.join("last-good-cache.json");
+        let snapshot = PersistedCache {
+            version: 1,
+            secrets: HashMap::from([(
+                "alpha".to_string(),
+                CachedSecret {
+                    id: "id-alpha".to_string(),
+                    value: "fixture-only".to_string(),
+                    fetched_at_unix: 1,
+                },
+            )]),
+            projects: HashMap::new(),
+            last_refresh: Some(1),
+            last_refresh_leg: Some("upstream-full".to_string()),
+        };
+
+        write_cache_snapshot_file(&path, &snapshot).expect("snapshot persists");
+        assert_eq!(
+            std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn upstream_timeout_preserves_last_good_memory_and_disk_cache() {
+        // Oracle: the refresh error path leaves the exact serving map and
+        // persisted snapshot unchanged.
+        let directory = private_cache_test_dir("timeout");
+        let path = directory.join("last-good-cache.json");
+        let state = seeded_state_ids(&[
+            ("id-alpha", "alpha", "alpha-value", 100),
+            ("id-beta", "beta", "beta-value", 200),
+        ]);
+        state
+            .projects
+            .write()
+            .unwrap()
+            .insert("alpha".to_string(), "project-a".to_string());
+        *state.last_refresh.write().unwrap() = Some(300);
+        *state.last_refresh_leg.write().unwrap() = Some("upstream-full".to_string());
+        write_cache_snapshot_file(&path, &cache_snapshot(&state)).expect("seed disk snapshot");
+        let before_memory = cache_snapshot(&state);
+        let before_disk = std::fs::read(&path).unwrap();
+
+        let result = refresh_with_upstream(&state, |_| {
+            Err("bws secret list failed: timed out after 60s".to_string())
+        });
+
+        assert!(result.unwrap_err().contains("timed out"));
+        assert_eq!(cache_snapshot(&state), before_memory);
+        assert_eq!(std::fs::read(&path).unwrap(), before_disk);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn partial_refresh_preserves_last_good_memory_and_disk_cache() {
+        // Oracle: a malformed, partial upstream list never replaces the
+        // in-memory set or the atomically persisted last-good snapshot.
+        let directory = private_cache_test_dir("partial-refresh");
+        let path = directory.join("last-good-cache.json");
+        let state = seeded_state_ids(&[
+            ("id-alpha", "alpha", "alpha-value", 100),
+            ("id-beta", "beta", "beta-value", 200),
+        ]);
+        state
+            .projects
+            .write()
+            .unwrap()
+            .insert("alpha".to_string(), "project-a".to_string());
+        *state.last_refresh.write().unwrap() = Some(300);
+        *state.last_refresh_leg.write().unwrap() = Some("upstream-full".to_string());
+        write_cache_snapshot_file(&path, &cache_snapshot(&state)).expect("seed disk snapshot");
+        let before_memory = cache_snapshot(&state);
+        let before_disk = std::fs::read(&path).unwrap();
+        let partial = json!([
+            {"id": "id-alpha", "key": "alpha", "value": "new-alpha"},
+            {"id": "id-beta", "key": "beta"}
+        ]);
+
+        let result = refresh_with_upstream(&state, |state| {
+            do_refresh_from_list(
+                state,
+                std::time::Instant::now(),
+                400,
+                Some(300),
+                Ok(partial.to_string()),
+            )
+        });
+
+        assert!(result.is_err(), "a partial list must be refused");
+        assert_eq!(cache_snapshot(&state), before_memory);
+        assert_eq!(std::fs::read(&path).unwrap(), before_disk);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
