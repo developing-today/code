@@ -1931,6 +1931,54 @@ mod tests {
         assert_eq!(away.pending_for(&bo).0, vec![ann]);
     }
 
+    #[derive(Debug)]
+    struct DenyReceivedEnvelopeBoundary;
+
+    impl EnvelopeBoundaryGate for DenyReceivedEnvelopeBoundary {
+        fn check_envelope(
+            &self,
+            _subject: &str,
+            _world: Option<&str>,
+        ) -> id_core::boundary_surfaces::FrameworkOutcome {
+            id_core::boundary_surfaces::FrameworkOutcome::Deny {
+                placement: Vec::new(),
+                assurance: Vec::new(),
+            }
+        }
+    }
+
+    #[test]
+    fn a_received_envelope_rechecks_the_boundary_before_directory_commit() {
+        // Oracle: the ingress gate may change after the network adapter's
+        // initial check. The actor-side boundary must run again before the
+        // directory can retain the envelope.
+        let mut sender = Directory::new();
+        let (sender_credential, sender_id) = sign(&mut sender, "Ann");
+        let mut recipient = Directory::new();
+        let (_, recipient_id) = sign(&mut recipient, "Bo");
+        let (envelope, _) = sender
+            .prepare_request_friend(&sender_credential, &recipient_id, "away", 1)
+            .unwrap();
+        let before = recipient.pending_for(&recipient_id);
+        let mut petnames = Petnames::new();
+        let mut auth = DirectoryAuth::default();
+
+        let result = run_with_envelope_boundary_gate(
+            &mut recipient,
+            &mut petnames,
+            &mut auth,
+            &Caller::default(),
+            "away",
+            1,
+            DirectoryAction::Receive { envelope },
+            Some(&DenyReceivedEnvelopeBoundary),
+        );
+
+        assert!(result.is_err(), "the newly denied envelope must not commit");
+        assert_eq!(recipient.pending_for(&recipient_id), before);
+        assert!(!recipient.are_friends(&sender_id, &recipient_id));
+    }
+
     #[test]
     fn a_queued_remote_request_shows_until_it_is_delivered_or_refused() {
         let dir = tempfile::tempdir().unwrap();
