@@ -43,7 +43,10 @@ import {
   checkResumeToken,
   issueNonce,
   issueResumeToken,
+  mintVerifiedBridgeBatch,
+  mintVerifiedBridgePeer,
   verifyProof,
+  type VerifiedBridgePeer,
 } from "./bridge-auth.ts";
 import type { BridgeStore, ConflictReport, HeldEvent, IngestOutcome } from "./bridge-store.ts";
 import { bytesToHex, type IdKey } from "./ed25519.ts";
@@ -388,6 +391,14 @@ export interface SyncEventStore {
   syncEntries(): Awaitable<{ author: string; seq: number; id: string }[]>;
   heldEvent(id: string): Awaitable<HeldEvent | null>;
   ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Awaitable<IngestOutcome[]>;
+  ingestVerifiedBatch(
+    entries: (SignedEvent | { malformed: string })[],
+    receipt: import("./bridge-auth.ts").VerifiedBridgeBatch,
+    bindingId: string,
+    topic: "push" | "ws",
+    wireBatch: Uint8Array,
+    nowMs: number,
+  ): Awaitable<IngestOutcome[]>;
   conflictReports(): Awaitable<ConflictReport[]>;
 }
 
@@ -469,6 +480,7 @@ export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
 
 export class BridgeSessionServer {
   private authed = false;
+  private verifiedPeer: VerifiedBridgePeer | null = null;
   private announced: Head[] = [];
   private learned = new Set<string>();
   private rangeFlight: Uint8Array[] = [];
@@ -502,6 +514,7 @@ export class BridgeSessionServer {
     const resume = this.opts.resume;
     if (resume) {
       this.authed = resume.authed;
+      if (resume.authed) this.verifiedPeer = mintVerifiedBridgePeer(this.opts.bindingId, this.opts.irohHex, "ws");
       this.announced = resume.announced;
       this.learned = new Set(resume.learned);
       this.rangeFlight = resume.rangeFlight.map(hexToBytes);
@@ -597,7 +610,7 @@ export class BridgeSessionServer {
 
   private async onAuth(payload: Uint8Array): Promise<void> {
     const body = parseJson(payload) as { nonce: string; signature: string };
-    const ok = await verifyProof(this.opts.store, {
+    const peer = await verifyProof(this.opts.store, {
       bindingId: this.opts.bindingId,
       irohHex: this.opts.irohHex,
       context: "ws",
@@ -606,7 +619,8 @@ export class BridgeSessionServer {
       signatureHex: body.signature,
       nowMs: this.now(),
     });
-    if (!ok) return this.fail("auth_failed", "the ID-key proof did not verify");
+    if (!peer) return this.fail("auth_failed", "the ID-key proof did not verify");
+    this.verifiedPeer = peer;
     this.authed = true;
   }
 
@@ -687,6 +701,7 @@ export class BridgeSessionServer {
   }
 
   private async onBatch(payload: Uint8Array): Promise<void> {
+    if (!this.verifiedPeer) return this.fail("auth_required", "the session has no verified peer receipt");
     const rawEvents = decodeBatch(payload, this.limits);
     const entries = await decodeEntries(rawEvents);
     if (this.opts.guardBatch) {
@@ -704,7 +719,15 @@ export class BridgeSessionServer {
       }
       if (verdict !== true) return this.fail(verdict.code, verdict.message);
     }
-    const outcomes = await this.events.ingestBatch(entries, this.now());
+    const receipt = mintVerifiedBridgeBatch(this.verifiedPeer, payload);
+    const outcomes = await this.events.ingestVerifiedBatch(
+      entries,
+      receipt,
+      this.opts.bindingId,
+      "ws",
+      payload,
+      this.now(),
+    );
     this.send(
       jsonFrame(TAG.ack, {
         ...summarizeOutcomes(outcomes),
@@ -876,7 +899,17 @@ export class BridgeClient {
             authored.push({ author: entry.authorHex, id: entry.id });
           }
         }
-        const outcomes = store.ingestBatch(entries, this.now());
+        if (!this.opts.bindingId) throw new Error("the client session has no authenticated binding");
+        const peer = mintVerifiedBridgePeer(this.opts.bindingId, this.opts.bindingId, "ws");
+        const receipt = mintVerifiedBridgeBatch(peer, data.subarray(1));
+        const outcomes = store.ingestVerifiedBatch(
+          entries,
+          receipt,
+          this.opts.bindingId,
+          "ws",
+          data.subarray(1),
+          this.now(),
+        );
         acks.push(summarizeOutcomes(outcomes));
       } else if (data[0] === TAG.wantEnd) {
         break;

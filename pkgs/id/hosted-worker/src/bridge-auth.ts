@@ -29,6 +29,61 @@ export const RESUME_TOKEN_TTL_MS = 24 * 3600 * 1000;
 
 export type AuthContext = "push" | "pull" | "heads" | "ws" | "export";
 
+const verifiedPeers = new WeakSet<object>();
+const verifiedBatches = new WeakSet<object>();
+
+/** Runtime capability minted only after a Bridge proof succeeds. */
+export interface VerifiedBridgePeer {
+  readonly bindingId: string;
+  readonly peerId: string;
+  readonly topic: AuthContext;
+}
+
+/** Sealed evidence for one exact authenticated Bridge batch. */
+export interface VerifiedBridgeBatch {
+  readonly bindingId: string;
+  readonly peerId: string;
+  readonly topic: AuthContext;
+  readonly batchDigest: string;
+  readonly byteLength: number;
+}
+
+export function mintVerifiedBridgePeer(bindingId: string, peerId: string, topic: AuthContext): VerifiedBridgePeer {
+  const peer = Object.freeze({ bindingId, peerId, topic });
+  verifiedPeers.add(peer);
+  return peer;
+}
+
+export function mintVerifiedBridgeBatch(peer: VerifiedBridgePeer, body: Uint8Array): VerifiedBridgeBatch {
+  if (!verifiedPeers.has(peer)) throw new Error("Bridge peer was not verified");
+  const receipt = Object.freeze({
+    bindingId: peer.bindingId,
+    peerId: peer.peerId,
+    topic: peer.topic,
+    batchDigest: bodyHashHex(body),
+    byteLength: body.length,
+  });
+  verifiedBatches.add(receipt);
+  return receipt;
+}
+
+export function assertVerifiedBridgeBatch(
+  receipt: VerifiedBridgeBatch,
+  bindingId: string,
+  topic: AuthContext,
+  body: Uint8Array,
+): void {
+  if (
+    !verifiedBatches.has(receipt) ||
+    receipt.bindingId !== bindingId ||
+    receipt.topic !== topic ||
+    receipt.byteLength !== body.length ||
+    receipt.batchDigest !== bodyHashHex(body)
+  ) {
+    throw new Error("Bridge batch receipt is invalid or bound to different bytes");
+  }
+}
+
 export function authTranscript(
   bindingId: string,
   nonceHex: string,
@@ -71,27 +126,28 @@ export async function verifyProof(
     signatureHex: string;
     nowMs: number;
   },
-): Promise<boolean> {
+): Promise<VerifiedBridgePeer | null> {
   const raw = store.metaGet("bridge:nonce");
   store.metaDelete("bridge:nonce");
-  if (!raw) return false;
+  if (!raw) return null;
   let record: { nonce: string; expiresAt: number };
   try {
     record = JSON.parse(raw) as { nonce: string; expiresAt: number };
   } catch {
-    return false;
+    return null;
   }
-  if (record.nonce !== args.nonce || args.nowMs > record.expiresAt) return false;
+  if (record.nonce !== args.nonce || args.nowMs > record.expiresAt) return null;
   let signature: Uint8Array;
   let key: Uint8Array;
   try {
     signature = hexToBytes(args.signatureHex);
     key = hexToBytes(args.irohHex);
   } catch {
-    return false;
+    return null;
   }
   const transcript = authTranscript(args.bindingId, args.nonce, args.context, bodyHashHex(args.body));
-  return verifyEd25519(key, signature, transcript);
+  if (!(await verifyEd25519(key, signature, transcript))) return null;
+  return mintVerifiedBridgePeer(args.bindingId, args.irohHex, args.context);
 }
 
 /** Issues a resume token at the end of a completed session. The

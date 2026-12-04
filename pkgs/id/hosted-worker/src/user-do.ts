@@ -31,7 +31,13 @@ import {
   type Jurisdiction,
   type R2BucketLike,
 } from "./routing.ts";
-import { issueNonce, verifyProof, type AuthContext } from "./bridge-auth.ts";
+import {
+  issueNonce,
+  mintVerifiedBridgeBatch,
+  verifyProof,
+  type AuthContext,
+  type VerifiedBridgePeer,
+} from "./bridge-auth.ts";
 import { BRIDGE_SCHEMA, BridgeStore, DEFAULT_WAITING_LIMITS, type WaitingLimits } from "./bridge-store.ts";
 import { BlobRefRehomeError, D1BlobRefStore, rehomeBlobRefs, type BlobRef } from "./d1-blob-refs.ts";
 import { D1BridgeStore, type D1Binding } from "./d1-bridge-store.ts";
@@ -1246,14 +1252,14 @@ export class UserDO {
     irohHex: string,
     context: AuthContext,
     body: Uint8Array,
-  ): Promise<BridgeStore> {
+  ): Promise<VerifiedBridgePeer> {
     const nonce = req.headers.get("x-id-nonce");
     const signature = req.headers.get("x-id-proof");
     if (!nonce || !signature) {
       throw new FailClosed(401, "bridge_proof_required", "bridge calls carry an x-id-nonce and x-id-proof header");
     }
     const store = this.bridgeStore();
-    const ok = await verifyProof(store, {
+    const peer = await verifyProof(store, {
       bindingId,
       irohHex,
       context,
@@ -1262,10 +1268,10 @@ export class UserDO {
       signatureHex: signature,
       nowMs: Date.now(),
     });
-    if (!ok) {
+    if (!peer) {
       throw new FailClosed(403, "bridge_proof_invalid", "the ID-key proof did not verify");
     }
-    return store;
+    return peer;
   }
 
   private meta(key: string): string | null {
@@ -1687,7 +1693,7 @@ export class UserDO {
             `push body is larger than the ${DEFAULT_BRIDGE_LIMITS.maxBatchBytes}-byte batch bound`,
           );
         }
-        await this.bridgeProof(req, bindingId, irohHex, "push", body);
+        const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
         const store: SyncEventStore = this.eventLog().store;
         const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
         const entries = await decodeEntries(rawEvents);
@@ -1703,7 +1709,8 @@ export class UserDO {
         // only at the hard ceiling (#5868 decision 4 (d)).
         await this.admitEventLogWrite(newBytes);
         this.commitPoint();
-        const outcomes = await store.ingestBatch(entries, Date.now());
+        const receipt = mintVerifiedBridgeBatch(peer, body);
+        const outcomes = await store.ingestVerifiedBatch(entries, receipt, bindingId, "push", body, Date.now());
         if (outcomes.some((o) => o.kind === "accepted" || o.kind === "waiting" || o.kind === "fork")) this.commit();
         // Fork proofs remain stored as evidence and are returned as
         // durable conflict reports; this path never selects a branch.

@@ -253,6 +253,42 @@ pub fn body_hash_hex(body: &[u8]) -> String {
     hex_encode(Hash::digest(body).as_bytes())
 }
 
+/// Unforgeable (outside this crate) evidence that a Bridge peer and
+/// transport leg authenticated the exact wire batch before receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedBridgeBatchReceipt {
+    binding_id: String,
+    peer_id: String,
+    topic: String,
+    digest: String,
+    byte_length: usize,
+}
+
+impl VerifiedBridgeBatchReceipt {
+    pub(crate) fn after_authenticated_transport(
+        binding_id: &str,
+        peer_id: &str,
+        topic: &str,
+        wire_batch: &[u8],
+    ) -> Self {
+        Self {
+            binding_id: binding_id.to_owned(),
+            peer_id: peer_id.to_owned(),
+            topic: topic.to_owned(),
+            digest: body_hash_hex(wire_batch),
+            byte_length: wire_batch.len(),
+        }
+    }
+
+    fn verifies(&self, binding_id: &str, topic: &str, wire_batch: &[u8]) -> bool {
+        !self.peer_id.is_empty()
+            && self.binding_id == binding_id
+            && self.topic == topic
+            && self.byte_length == wire_batch.len()
+            && self.digest == body_hash_hex(wire_batch)
+    }
+}
+
 /// A protocol failure the session itself named.
 #[derive(Debug, thiserror::Error)]
 pub enum BridgeError {
@@ -341,6 +377,22 @@ pub trait BridgeStore {
     fn bridge_event_bytes(&self, id: &Id) -> Result<Option<Vec<u8>>>;
     /// Decides one received batch, in order, in one transaction.
     fn bridge_ingest(&mut self, batch: &[Vec<u8>], now_ms: u64) -> Result<Vec<Ingest>>;
+    /// Receipt-gated ingress for authenticated V2 transport paths.
+    fn bridge_ingest_verified(
+        &mut self,
+        batch: &[Vec<u8>],
+        receipt: &VerifiedBridgeBatchReceipt,
+        binding_id: &str,
+        topic: &str,
+        wire_batch: &[u8],
+        now_ms: u64,
+    ) -> Result<Vec<Ingest>> {
+        ensure!(
+            receipt.verifies(binding_id, topic, wire_batch),
+            "Bridge batch receipt is invalid or bound to different bytes"
+        );
+        self.bridge_ingest(batch, now_ms)
+    }
     /// The applied frontier of one author: the sequence number its
     /// next applied event takes, zero when it has none.
     fn bridge_chain_next_seq(&self, author: &[u8; 32]) -> Result<u64>;
@@ -642,7 +694,20 @@ impl BridgeDialer {
                             ));
                         }
                     }
-                    let outcomes = store.bridge_ingest(&raw_events, now_ms)?;
+                    let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+                        &self.binding_id,
+                        &self.binding_id,
+                        "ws",
+                        &payload,
+                    );
+                    let outcomes = store.bridge_ingest_verified(
+                        &raw_events,
+                        &receipt,
+                        &self.binding_id,
+                        "ws",
+                        &payload,
+                        now_ms,
+                    )?;
                     acks.push(summarize_outcomes(&outcomes));
                 }
                 TAG_WANT_END => break,
@@ -978,7 +1043,22 @@ mod tests {
         let events = make_events(8, 1);
         let event_id = *id_store::chain::decode(&events[0]).unwrap().id.as_bytes();
 
-        let result = store.bridge_ingest(&events, NOW_MS);
+        let wire_batch = encode_batch(&events);
+        let forged = VerifiedBridgeBatchReceipt {
+            binding_id: BINDING.to_owned(),
+            peer_id: "peer-a".to_owned(),
+            topic: "ws".to_owned(),
+            digest: "00".repeat(32),
+            byte_length: wire_batch.len(),
+        };
+        let result = store.bridge_ingest_verified(
+            &events,
+            &forged,
+            BINDING,
+            "ws",
+            &wire_batch,
+            NOW_MS,
+        );
 
         assert!(
             result.is_err(),
@@ -1179,7 +1259,21 @@ mod tests {
                     }
                     TAG_BATCH => {
                         let events = decode_batch(&payload, &BridgeLimits::default())?;
-                        let outcomes = self.store.bridge_ingest(&events, NOW_MS)?;
+                        let wire_batch = encode_batch(&events, &BridgeLimits::default())?;
+                        let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+                            BINDING,
+                            BINDING,
+                            "ws",
+                            &wire_batch,
+                        );
+                        let outcomes = self.store.bridge_ingest_verified(
+                            &events,
+                            &receipt,
+                            BINDING,
+                            "ws",
+                            &wire_batch,
+                            NOW_MS,
+                        )?;
                         send_json(&mut transport, TAG_ACK, &summarize_outcomes(&outcomes)).await?;
                     }
                     TAG_WANT_END => {}

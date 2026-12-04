@@ -29,6 +29,7 @@
 import { DEFAULT_WAITING_LIMITS, type IngestOutcome, type WaitingLimits } from "./bridge-store.ts";
 import { bytesToHex } from "./ed25519.ts";
 import { parseEvent, type SignedEvent } from "./event.ts";
+import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
 
 // The small async statement surface this adapter uses. It mirrors
 // the D1 binding API (`prepare`/`bind`/`run`/`all`/`first`), so a
@@ -578,6 +579,20 @@ export class D1BridgeStore {
       outcomes.push(await this.ingestOne(entry, nowMs));
     }
     return outcomes;
+  }
+
+  /** Production Bridge ingress: require authenticated receipt evidence
+   * for this binding, topic, and exact wire batch before any mutation. */
+  async ingestVerifiedBatch(
+    entries: (SignedEvent | { malformed: string })[],
+    receipt: VerifiedBridgeBatch,
+    bindingId: string,
+    topic: "push" | "ws",
+    wireBatch: Uint8Array,
+    nowMs: number,
+  ): Promise<IngestOutcome[]> {
+    assertVerifiedBridgeBatch(receipt, bindingId, topic, wireBatch);
+    return this.ingestBatch(entries, nowMs);
   }
 
   /** The canonical shape, comparable with `BridgeStore.canonical()`. */

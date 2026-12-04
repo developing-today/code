@@ -24,6 +24,7 @@
 
 import { bytesToHex } from "./ed25519.ts";
 import { parseEvent, type SignedEvent } from "./event.ts";
+import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
 
 export interface SqlStorageLike {
   exec(
@@ -367,6 +368,20 @@ export class BridgeStore {
       outcomes.push(this.ingestOne(entry, nowMs));
     }
     return outcomes;
+  }
+
+  /** Production Bridge ingress: require authenticated receipt evidence
+   * for this binding, topic, and exact wire batch before any mutation. */
+  ingestVerifiedBatch(
+    entries: (SignedEvent | { malformed: string })[],
+    receipt: VerifiedBridgeBatch,
+    bindingId: string,
+    topic: "push" | "ws",
+    wireBatch: Uint8Array,
+    nowMs: number,
+  ): IngestOutcome[] {
+    assertVerifiedBridgeBatch(receipt, bindingId, topic, wireBatch);
+    return this.ingestBatch(entries, nowMs);
   }
 
   private ingestOne(event: SignedEvent, nowMs: number): IngestOutcome {
