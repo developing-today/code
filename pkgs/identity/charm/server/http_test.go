@@ -15,14 +15,15 @@ func TestHTTPDiscoveryAndAuthenticatedUserRoutes(t *testing.T) {
 	cl := testserver.SetupTestServer(t)
 	baseURL := fmt.Sprintf("http://%s:%d", cl.Config.Host, cl.Config.HTTPPort)
 
-	// User routes remain protected by the JWT middleware.
+	// User routes remain protected by the JWT middleware. Charm's existing
+	// missing-bearer response is 400 Bad Request.
 	unauthenticated, err := http.Get(baseURL + "/v1/id/1")
 	if err != nil {
 		t.Fatalf("request protected user route without auth: %v", err)
 	}
 	_ = unauthenticated.Body.Close()
-	if unauthenticated.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated user route status = %s, want 401", unauthenticated.Status)
+	if unauthenticated.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unauthenticated user route status = %s, want 400", unauthenticated.Status)
 	}
 
 	// OpenID discovery remains public and points clients at the versioned
