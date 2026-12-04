@@ -1,4 +1,5 @@
 import calc.Arithmetic
+import calc.Fields
 import calc.Presentation
 
 Consumer := {}.{}
@@ -30,4 +31,19 @@ view = Presentation.submit("multiply", "-6", "7")
 expect match view.outcome {
     Ok(value) => value == "-42" and view.summary == "Result: -42"
     _ => Bool.False
+}
+
+field_submission : Try(Presentation.Response, Fields.ShapeFailure)
+field_submission = Fields.submit([
+    { name: "right", value: Text("0") },
+    { name: "left", value: Text("4") },
+    { name: "operation", value: Text("divide") },
+])
+
+expect match field_submission {
+    Ok(response) => match response.outcome {
+        Err(failure) => failure.code == "division_by_zero"
+        Ok(_) => Bool.False
+    }
+    Err(_) => Bool.False
 }
