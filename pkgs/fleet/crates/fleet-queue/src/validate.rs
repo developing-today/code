@@ -76,11 +76,17 @@ pub const PRIORITY_SCALE: std::ops::RangeInclusive<i64> = PRIORITY_MIN..=PRIORIT
 /// Numeric category projection for #14100. The category vocabulary
 /// is a label projection; it does not restrict valid queue values.
 pub fn category_for_priority(n: i64) -> Option<&'static str> {
-    if n <= 1 {
+    // Project numeric values onto the four named anchors (10/20/40/70)
+    // at their midpoints. This classifies a value for labels without
+    // changing the stored integer. Ratified 15/25 labels are handled by
+    // `band_label_for_priority` before the category label is applied.
+    if !(PRIORITY_MIN..=PRIORITY_MAX).contains(&n) {
+        None
+    } else if n <= 15 {
         Some("critical")
-    } else if n <= 3 {
+    } else if n <= 30 {
         Some("high")
-    } else if n <= 5 {
+    } else if n <= 55 {
         Some("normal")
     } else {
         Some("low")
@@ -1948,11 +1954,37 @@ mod tests {
         for bad in [i64::MIN, -1, 0, 1000, i64::MAX] {
             let error = resolve_priority(&json!(bad), "priority").unwrap_err();
             assert!(error.contains("out of range"), "{bad}: {error}");
-            assert!(error.contains("1") && error.contains("999"), "{bad}: {error}");
+            assert!(
+                error.contains("1") && error.contains("999"),
+                "{bad}: {error}"
+            );
         }
         assert!(resolve_priority(&json!("high"), "priority").is_err());
         assert_eq!(EXPEDITE_PRIORITY, 15);
         assert_eq!(NEXT_UP_PRIORITY, 25);
+    }
+
+    #[test]
+    fn priority_labels_project_anchors_without_renumbering_values() {
+        for (priority, category) in [
+            (10, "critical"),
+            (15, "critical"),
+            (20, "high"),
+            (25, "high"),
+            (40, "normal"),
+            (70, "low"),
+        ] {
+            assert_eq!(
+                category_for_priority(priority),
+                Some(category),
+                "{priority}"
+            );
+        }
+        assert_eq!(band_label_for_priority(15), Some("expedite"));
+        assert_eq!(band_label_for_priority(25), Some("next-up"));
+        assert_eq!(band_label_for_priority(42), Some("priority/normal"));
+        assert_eq!(category_for_priority(0), None);
+        assert_eq!(category_for_priority(1000), None);
     }
 
     #[test]
