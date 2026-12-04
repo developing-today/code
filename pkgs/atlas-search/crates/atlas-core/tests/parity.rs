@@ -30,10 +30,39 @@ use atlas_core::filters::{Filters, TURSO_SHAPE, branch_queries};
 use atlas_core::turso::{PipelineTransport, TursoBackend};
 use atlas_core::types::{Row, Stmt, Value};
 use atlas_core::{
-    DEFAULT_VEC_TABLE, FixedEmbedder, LocalBackend, SearchMode, SearchOptions, VectorBackend,
-    run_get_chunk, run_search,
+    DEFAULT_VEC_TABLE, DisclosureContext, FixedEmbedder, LocalBackend, SearchMode, SearchOptions,
+    VectorBackend, run_get_chunk, run_search,
 };
 use serde_json::Value as Json;
+
+/// The Python oracle records per-hit `sensitivity` labels in the legacy
+/// ladder spellings (`shareable`, `personal`, ...). Since #19274 the Rust
+/// envelope emits the canonical rung names (#13506), so the parity diff
+/// maps the recorded labels onto their canonical names. Unknown labels
+/// stay as recorded, as the Rust side keeps them.
+fn canonical_sensitivity(want: &Json) -> Json {
+    match want {
+        Json::Object(map) => Json::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let value = match (key.as_str(), value) {
+                        ("sensitivity", Json::String(label)) => {
+                            atlas_core::filters::Sensitivity::from_published_name(label)
+                                .map_or_else(
+                                    || value.clone(),
+                                    |rung| Json::String(rung.canonical_name().to_owned()),
+                                )
+                        }
+                        _ => canonical_sensitivity(value),
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        Json::Array(items) => Json::Array(items.iter().map(canonical_sensitivity).collect()),
+        other => other.clone(),
+    }
+}
 
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
@@ -78,6 +107,77 @@ fn build_fixture_db(tag: &str) -> PathBuf {
     db
 }
 
+/// Build the isolated DNS-source fixture for code#2469. Its toy vector
+/// proves the local vector-search path returns the named source chunk;
+/// it is not production embedding or corpus-ingestion evidence.
+fn build_dns_fixture_db() -> (PathBuf, Json) {
+    let dir = std::env::temp_dir().join(format!("atlas-core-dns-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let db = dir.join("dns-fixture.db");
+    let _ = std::fs::remove_file(&db);
+    let sql = std::fs::read_to_string(fixtures_dir().join("dns-search-corpus.sql"))
+        .expect("read DNS corpus SQL");
+    let spec: Json = serde_json::from_str(
+        &std::fs::read_to_string(fixtures_dir().join("dns-search-spec.json"))
+            .expect("read DNS search spec"),
+    )
+    .expect("parse DNS search spec");
+    let con = rusqlite::Connection::open(&db).expect("open DNS fixture DB");
+    con.execute_batch(&sql).expect("load DNS corpus SQL");
+    for (cid, vec) in spec["vectors"].as_object().expect("spec vectors") {
+        let mut blob = Vec::new();
+        for x in vec.as_array().expect("vector array") {
+            blob.extend_from_slice(&(x.as_f64().expect("vector value") as f32).to_le_bytes());
+        }
+        con.execute(
+            "INSERT INTO vec_snowflake_m_v2_768_f32 (chunk_id, vec) VALUES (?, ?)",
+            rusqlite::params![cid.parse::<i64>().expect("chunk id"), blob],
+        )
+        .expect("insert DNS vector");
+    }
+    drop(con);
+    (db, spec)
+}
+
+#[test]
+fn dns_config_source_is_retrievable_by_vector_search_fixture() {
+    let (db, spec) = build_dns_fixture_db();
+    let be = LocalBackend::new(db.to_str().unwrap(), None, DEFAULT_VEC_TABLE, 0)
+        .expect("DNS fixture backend");
+    let query_vector: Vec<f32> = spec["query_vector"]
+        .as_array()
+        .expect("query vector")
+        .iter()
+        .map(|x| x.as_f64().expect("query vector value") as f32)
+        .collect();
+    let query = spec["query"].as_str().expect("query text");
+    let mut options = SearchOptions::new(query);
+    options.mode = SearchMode::Vector;
+    options.k = 1;
+    // Parity harnesses model the local Python CLI surface:
+    // state its local-owner disclosure context (#12404).
+    options.context = DisclosureContext::LocalOwner;
+    let got = run_search(
+        &be,
+        &FixedEmbedder { raw: query_vector },
+        &default_filters(),
+        &options,
+    )
+    .expect("DNS vector search");
+    let first = &got["results"][0];
+    assert_eq!(
+        first["session"]["title"], spec["expected_source"],
+        "query should retrieve the named DNS source"
+    );
+    assert!(
+        first["text"]
+            .as_str()
+            .expect("result text")
+            .contains(spec["expected_record"].as_str().expect("record text")),
+        "retrieved source should contain the known DNS record"
+    );
+}
+
 fn filters(
     kinds: &[&str],
     topics: &[&str],
@@ -105,6 +205,9 @@ fn default_filters() -> Filters {
 
 fn case_request(name: &str) -> (SearchOptions, Filters) {
     let mut o = SearchOptions::new("how do we back up the database");
+    // The recorded Python envelopes come from the local CLI:
+    // state the local-owner disclosure context (#12404).
+    o.context = DisclosureContext::LocalOwner;
     let f = match name {
         "hybrid_default" => default_filters(),
         "hybrid_secret_ceiling" => filters(&[], &[], &[], &[], "secret-bearing", None, None),
@@ -174,14 +277,24 @@ fn local_search_envelopes_match_python() {
     for case in exp["search_cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let (opts, f) = case_request(name);
-        let got =
+        let mut got =
             run_search(&be, &embedder, &f, &opts).unwrap_or_else(|e| panic!("case {name}: {e}"));
+        // The Python oracle predates the query-as-data design
+        // (#18607, section 6.3): every Rust envelope now also
+        // carries the additive `versions` short form, which the
+        // recorded Python envelopes cannot contain. Additive keys
+        // are invisible to readers under the section C doctrine,
+        // so the parity diff ignores it.
+        got.as_object_mut()
+            .expect("envelope is an object")
+            .remove("versions");
+        let want = canonical_sensitivity(&case["envelope"]);
         assert_eq!(
             got,
-            case["envelope"],
+            want,
             "case {name} envelope mismatch\nrust: {}\npython: {}",
             serde_json::to_string_pretty(&got).unwrap(),
-            serde_json::to_string_pretty(&case["envelope"]).unwrap(),
+            serde_json::to_string_pretty(&want).unwrap(),
         );
     }
 }
@@ -207,6 +320,7 @@ fn grouped_wrap_range_k_considers_all_candidates() {
     let embedder = FixedEmbedder { raw: qvec_raw };
     let run = |k: usize| {
         let mut o = SearchOptions::new("how do we back up the database");
+        o.context = DisclosureContext::LocalOwner;
         o.group_by_session = true;
         o.pool = 2;
         o.k = k;
@@ -232,7 +346,12 @@ fn local_get_chunk_matches_python() {
             other => panic!("unknown case {other}"),
         };
         let got = run_get_chunk(&be, cid, neighbors).expect("get chunk");
-        assert_eq!(got, case["envelope"], "case {}", case["name"]);
+        assert_eq!(
+            got,
+            canonical_sensitivity(&case["envelope"]),
+            "case {}",
+            case["name"]
+        );
     }
 }
 
@@ -315,6 +434,15 @@ impl FakeTransport {
 
     fn respond(&self, stmt: &Stmt) -> Vec<Row> {
         let sql = &stmt.sql;
+        // Manifest loader presence probe: the fixture corpus has no
+        // manifest table, so report absent without recording noise —
+        // the loader treats empty as built-in absent.
+        if sql.contains("sqlite_master") {
+            return Vec::new();
+        }
+        if sql.contains("classification_manifest") {
+            return Vec::new();
+        }
         let row = |pairs: Vec<(&str, Value)>| {
             Row::new(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
         };
@@ -387,6 +515,13 @@ impl PipelineTransport for FakeTransport {
     fn pipeline(&self, stmts: &[Stmt]) -> atlas_core::Result<Vec<Vec<Row>>> {
         let mut out = Vec::new();
         for s in stmts {
+            // The manifest loader's probes are construction noise,
+            // not branch-call-sequence evidence: serve absent
+            // without recording.
+            if s.sql.contains("sqlite_master") || s.sql.contains("classification_manifest") {
+                out.push(Vec::new());
+                continue;
+            }
             self.calls.lock().unwrap().push(s.clone());
             out.push(self.respond(s));
         }

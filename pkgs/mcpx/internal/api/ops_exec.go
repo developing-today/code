@@ -102,6 +102,7 @@ func execOps() []Op {
 // and a generated schema would carry field names and no reasons.
 const execOptionsSchema = `{"type":"object","properties":{
 "runtime":{"type":"string","enum":["auto","deno","bun","node"]},
+"language":{"type":"string","enum":["auto","typescript","javascript","python","roc"],"description":"script language; auto detects from shebang then extension (#1917, #1964)"},
 "timeout":{"type":"string","description":"a duration such as 30s; default from settings"},
 "permissions":{"type":"string","description":"sandbox profile: all, net, read, read-net, strict, or raw runtime flags"},
 "placeholders":{"type":"object","additionalProperties":true,"description":"values for @names a launcher template refers to"},
@@ -135,9 +136,11 @@ const execOptionsSchema = `{"type":"object","properties":{
 "ns":{"type":"array","items":{"type":"string"},"description":"restrict the generated client to these namespaces"},
 "args":{"type":"array","items":{"type":"string"},"description":"arguments handed to the script"},
 "export":{"type":"string","description":"call this exported function instead of the default one"},
-"typecheck":{"type":"string","enum":["off","types","strict","on"],"description":"check the program before running it; on is a legacy alias for types; default from settings"},
+"typecheck":{"type":"string","enum":["off","syntax","types","strict","on"],"description":"check the program before running it: syntax parses it with the selected runtime and checks no types; on is a legacy alias for types; default from settings"},
+"compile":{"type":"string","enum":["off","auto","always"],"description":"compile the program before execution; default from settings"},
 "checkOnError":{"type":"string","enum":["fail","warn","run"],"description":"what to do when script checking finds an error; default from settings"},
 "checkOnUnsupported":{"type":"string","enum":["skip","warn","switch"],"description":"what to do when the selected runtime cannot check; switch uses Deno only as the checker; default from settings"},
+"checkJs":{"type":"boolean","description":"validate JavaScript scripts with // @ts-check and their .d.ts declarations; false suppresses JavaScript checking; default true"},
 "launcher":{"type":"string","description":"launcher template text replacing the generated one, or none for no launcher"},
 "launcherName":{"type":"string","description":"what to call the launcher in messages"},
 "allowRepeat":{"type":"array","items":{"type":"string"},"description":"launcher placeholders permitted to resolve more than once"},

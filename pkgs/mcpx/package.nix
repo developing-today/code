@@ -2,7 +2,11 @@
   lib,
   # Built with the highest released Go toolchain (1.27.x); go.mod's `go`
   # directive tracks it, so buildGo127Module rather than plain buildGoModule.
+  # go-toolchain.nix lifts it to go.mod's patch release when the pinned
+  # nixpkgs is a release behind.
   buildGo127Module,
+  go_1_27,
+  fetchurl,
   # Runtimes mcpx can use for `mcpx run` / `mcpx exec`. It picks the first one
   # present on PATH in this order, so the wrapper below pins a known-good set
   # rather than depending on whatever the calling shell happens to have.
@@ -22,7 +26,11 @@
   stdenv,
   makeBinaryWrapper,
   installShellFiles,
-  doCheck ? true,
+  tini,
+  # Packages included by other applications or system profiles should not
+  # repeat this expensive Go/e2e suite. CI and this repo's standalone
+  # mcpx package output enable it explicitly.
+  doCheck ? false,
   # The OCI image runs exactly this binary plus its explicitly selected
   # JavaScript runtime; it must not inherit the workstation wrapper's full
   # runtime PATH (Deno, Node and git).
@@ -37,8 +45,16 @@ let
   # scope for interpolation inside it. internal/buildcheck guards
   # the scheme.
   version = lib.removeSuffix "\n" (builtins.readFile ./VERSION);
+  buildMcpxGoModule = import ./go-toolchain.nix {
+    inherit
+      lib
+      fetchurl
+      go_1_27
+      buildGo127Module
+      ;
+  };
 in
-buildGo127Module {
+buildMcpxGoModule {
   pname = "mcpx";
   inherit version;
 
@@ -52,7 +68,7 @@ buildGo127Module {
       !(base == "bin" || base == "result" || lib.hasPrefix "result-" base || base == "mcpx-client.ts");
   };
 
-  # Eleven direct Go dependencies.
+  # Twelve direct Go dependencies, including pty for the PTY-backed e2e test.
   #
   # modernc.org/sqlite backs the log index. It is a pure-Go translation rather
   # than the usual mattn driver, because a cgo driver would make this
@@ -89,7 +105,7 @@ buildGo127Module {
   #
   # Everything else -- the MCP client, the process pools, the JSON Schema to
   # TypeScript compiler, the CLI -- is standard library.
-  vendorHash = "sha256-S5qXMMhYBghhjqQvzMARYliC9Dtvu+QJBTUsgpLl2TA=";
+  vendorHash = "sha256-kAN8i/MiqlrAkntuAinpg16bc/fa3rdyetUYQ96M2lg=";
 
   subPackages = [ "cmd/mcpx" ];
 
@@ -148,7 +164,8 @@ buildGo127Module {
     nodejs
     python3
     git
-  ];
+  ]
+  ++ lib.optionals stdenv.hostPlatform.isLinux [ tini ];
   # ops.gen.ts is generated from the /v1 table (internal/api's
   # PluginTS) but checked in, because the TypeScript plugin consumes
   # it from the source tree. Regenerate it here, in the build tree,
@@ -170,17 +187,6 @@ buildGo127Module {
         # rendering and byte comparisons over the committed docs;
         # they spawn no runtimes, daemons or sockets, so they run in
         # this checkPhase like every package not listed below.
-        # internal/e2e spawns real script subprocess trees and the build
-        # sandbox has no init reaping them: they pile up as zombies and the
-        # package burns its whole 30m timeout (#2686). It runs in CI on
-        # main instead.
-        "internal/e2e"
-        # internal/settings asserts the process environment is exactly
-        # what the code sets (TestNoUndeclaredEnvRead,
-        # TestTheScriptEnvironmentIsWhatTheCodeSets); the stdenv builder
-        # environment makes that untrue in the sandbox (#2686). It runs in
-        # CI on main instead.
-        "internal/settings"
         # internal/cli drives the real CLI, daemon and adapter
         # subprocesses and hangs waiting on them in the build sandbox: on
         # 2026-10-30 it burned its whole 30m timeout with no failing test
@@ -192,30 +198,48 @@ buildGo127Module {
         # OS deploy is not the gate for that desync; it runs in CI on
         # main, which is where the fix lands.
         "internal/conformance"
-        # internal/defaults fails on main itself right now:
-        # TestNoPackageRedeclaresADefault flags a const added in
-        # internal/execsvc without a defaults.json entry (#2686). Same
-        # reasoning as internal/conformance above: interim exclusion,
-        # tracked in CI on main.
-        "internal/defaults"
+        # internal/e2e spawns real daemons and supervisors and waits on
+        # their wall-clock attach and shutdown (20s attach, 30s cleanup)
+        # inside the build sandbox, where those waits fail under the
+        # daemon-lifecycle cluster #16797 — the same failures are red in
+        # the suite's own CI on main, which is where the cluster is
+        # being fixed. The sandbox lacks a process environment in which
+        # those supervised spawns come up reliably, and the suite's
+        # ~15 minutes also crowd this job's 30m budget (#16914). It
+        # runs in CI on main instead; remove this entry when #16797
+        # closes and the suite is green there.
+        "internal/e2e"
       ];
-      # The Linux-only takeover/handoff tests (#418): they exercise
-      # /proc and systemd-mainpid mechanics that do not exist on
-      # darwin, so the darwin check run skips them by name.
+      # The Linux-only legacy-handoff tests (#418, shrunk by #15397
+      # per #9963 criterion 4): every entry left here drives the
+      # legacy handover machinery directly — pool/client Detach and
+      # fd-passing of stdio pipes, registry handoff, detached-child
+      # pipe adoption, and the daemon's in-process handover of its
+      # listener, connections and pools — which exercises /proc and
+      # systemd-mainpid mechanics that do not exist on darwin, so the
+      # darwin check run skips them by name.
+      #
+      # The end-to-end takeover/upgrade tests are NOT here any more:
+      # since #15398 restored supervised stdio as the default, the
+      # children in those tests (internal/e2e, default config) are
+      # adopted by attach on a takeover, so they no longer need the
+      # legacy mechanics for their stdio children and run on darwin.
+      #
+      # Two e2e tests were below as a non-legacy exception, blocked
+      # on the darwin product defects in #15407 (supervisor socket
+      # path over darwin's 104-byte limit for scoped instances;
+      # changed server's supervised child not retired on takeover) —
+      # verified failing on aarch64-darwin by the #15397 run
+      # 45769411977. Fixed by the supervisor socket-dir shortening
+      # (16-hex instance hash -> 8-hex, short /tmp fallback) plus the
+      # legacy-dir scan migration and takeover retire fix, so they
+      # run on darwin again.
       darwinSkip = "^(${
         lib.concatStringsSep "|" [
-          "TestACallInFlightAtATakeoverIsAnsweredAndItsConnectionMovesOn"
-          "TestAnIdleKeepAliveConnectionSurvivesATakeover"
           "TestClientHandoffCommitsOnlyWhenActivated"
-          "TestClientLeaseSurvivesDaemonTakeover"
           "TestDetachedChildKeepsItsPipesAndAdoptionResumesThem"
           "TestDetachRefusesWhileACallIsInFlight"
           "TestHandoffDoesNotSplitAFrameAcrossTheTwoProcesses"
-          "TestKeepAliveCallersLoseNoCallsAcrossARealTakeover"
-          "TestTakeoverKeepsTheChildAndTheListener"
-          "TestTakeoverLosesNoCallsWhileAClientKeepsCalling"
-          "TestTakeoverRestartsAChangedServerAndKeepsTheRest"
-          "TestUpgradeKeepsTheChildAndHandsMainPIDToTheSuccessor"
           "TestACallInFlightAtTheHandoverIsAnsweredByTheOldDaemon"
           "TestAClientLeaseSurvivesADaemonTakeover"
           "TestAnIdleConnectionSurvivesATakeoverInProcess"
@@ -231,7 +255,11 @@ buildGo127Module {
       # (400ms TTL, 200ms margin) on a loaded builder. Darwin: the
       # skip list above. Everywhere else: the plain command.
       goTestCmd =
-        "go test "
+        # Tini runs outside the test binary as a child subreaper. It adopts
+        # and reaps orphaned descendants from e2e subprocess trees without
+        # competing with Go's exec.Cmd.Wait for children the tests own.
+        lib.optionalString stdenv.hostPlatform.isLinux "tini -s -- "
+        + "go test "
         + lib.optionalString stdenv.hostPlatform.isLinux "-p 1 "
         + "-timeout 30m "
         + lib.optionalString stdenv.hostPlatform.isDarwin "-skip='${darwinSkip}' "

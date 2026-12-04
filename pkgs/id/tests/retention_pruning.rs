@@ -75,6 +75,8 @@ impl Chains {
             checkpoint: None,
             rotation: None,
             chat: None,
+            anchor: None,
+            thread: None,
         };
         let event = sign(&key(who), seq, backlink, body.as_deref(), ext).unwrap();
         self.last.insert(who, (seq, event.id));
@@ -138,6 +140,8 @@ impl Chains {
             rotation: None,
 
             chat: None,
+            anchor: None,
+            thread: None,
         };
         let event = sign(&key(who), seq, backlink, None, ext).unwrap();
         self.last.insert(who, (seq, event.id));
@@ -172,12 +176,15 @@ impl Chains {
                 note,
                 content: doc,
                 parents: parents.to_vec(),
+                proposal: None,
             }),
             link: None,
             checkpoint: None,
             rotation: None,
 
             chat: None,
+            anchor: None,
+            thread: None,
         };
         let event = sign(&key(who), seq, backlink, None, ext).unwrap();
         self.last.insert(who, (seq, event.id));
@@ -216,6 +223,8 @@ impl Chains {
             rotation: None,
 
             chat: None,
+            anchor: None,
+            thread: None,
         };
         let event = sign(&key(who), seq, backlink, None, ext).unwrap();
         self.last.insert(who, (seq, event.id));

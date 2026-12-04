@@ -15,6 +15,7 @@ import {
   type CoverageReport,
   type CoverageSnapshotFile,
   type RepoCensus,
+  type RepoCoverage,
 } from "../src/coverage.ts";
 import { coverageFromFeed } from "../src/feed.ts";
 import type { ProjectPoolItem } from "../src/model.ts";
@@ -321,6 +322,41 @@ describe("snapshot rotation + delta", () => {
     expect(delta.get("developing-today/code")?.openIssues).toBeNull();
     expect(delta.get("developing-today/code")?.poolItems).toBe(0);
   });
+
+  test("stale-count delta tracks the drop and is null where either side is uncounted (#1224)", () => {
+    const mkStale = (at: string, stale: number | null): CoverageReport => ({
+      generatedAt: at,
+      repos: [
+        {
+          repo: "dezren39/darwin-nix",
+          openIssues: 55,
+          gateNow: 1,
+          gateNext: 2,
+          poolItems: 10,
+          poolUnsetStatus: 3,
+          poolUnsetArea: 4,
+          staleOpenIssues: stale,
+          staleIssuesCollectedAt: at,
+          staleIssuesError: null,
+        },
+      ],
+    });
+    // The #1224 campaign metric: 267 stale in the baseline week, 0 now.
+    expect(
+      diffCoverage(mkStale("2026-11-01T00:00:00Z", 0), mkStale("2026-10-24T00:00:00Z", 267)).get("dezren39/darwin-nix")
+        ?.staleOpenIssues,
+    ).toBe(-267);
+    // Uncounted on either side stays null — never a fake drop or rise.
+    expect(
+      diffCoverage(mkStale("2026-11-01T00:00:00Z", null), mkStale("2026-10-24T00:00:00Z", 267)).get(
+        "dezren39/darwin-nix",
+      )?.staleOpenIssues,
+    ).toBeNull();
+    expect(
+      diffCoverage(mkStale("2026-11-01T00:00:00Z", 0), mkStale("2026-10-24T00:00:00Z", null)).get("dezren39/darwin-nix")
+        ?.staleOpenIssues,
+    ).toBeNull();
+  });
 });
 
 describe("snapshot rotation — poisoned anchorAt (#5196)", () => {
@@ -335,6 +371,9 @@ describe("snapshot rotation — poisoned anchorAt (#5196)", () => {
         poolItems: 10,
         poolUnsetStatus: 3,
         poolUnsetArea: 4,
+        staleOpenIssues: null,
+        staleIssuesCollectedAt: null,
+        staleIssuesError: null,
       },
     ],
   });
@@ -612,17 +651,25 @@ describe("CoverageSnapshotStore writes (PR #3309 Codex)", () => {
   });
 });
 describe("CoverageSnapshotStore reads (#4140)", () => {
-  const row = {
+  const row: RepoCoverage = {
     repo: "developing-today/code",
     openIssues: 10,
     gateNow: 1,
     gateNext: 2,
+    staleOpenIssues: null,
+    staleIssuesCollectedAt: null,
+    staleIssuesError: null,
     poolItems: 3,
     poolUnsetStatus: 1,
     poolUnsetArea: 0,
   };
-  const report = { generatedAt: "2026-11-01T00:00:00Z", repos: [row] };
-  const goodFile = { baseline: report, current: report, weekly: report, anchorAt: "2026-11-01T00:00:00Z" };
+  const report: CoverageReport = { generatedAt: "2026-11-01T00:00:00Z", repos: [row] };
+  const goodFile: CoverageSnapshotFile = {
+    baseline: report,
+    current: report,
+    weekly: report,
+    anchorAt: "2026-11-01T00:00:00Z",
+  };
 
   async function readRaw(raw: unknown): Promise<CoverageSnapshotFile | null> {
     const dir = await mkdtemp(join(tmpdir(), "coverage-store-read-"));

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +171,69 @@ func TestInlineDaemonNeverAnswersStillTimesOut(t *testing.T) {
 	}
 }
 
+// Regression for #13595: the inline readiness timeout names how many
+// probes ran, and the poll interval decides that count at a fixed start
+// budget. A counting stand-in for inlineDaemonPing records every
+// attempt; with a 700ms poll the loop must not sleep past the 800ms
+// deadline either, so the whole wait stays near the budget instead of
+// running a full extra poll past it.
+func TestInlineDaemonPollIntervalChangesRetryCount(t *testing.T) {
+	run := func(poll string) (attempts int, elapsed time.Duration, err error) {
+		t.Helper()
+		orig := inlineDaemonPing
+		count := 0
+		var pollStart time.Time
+		inlineDaemonPing = func(*Client, context.Context) bool {
+			count++
+			if count == 1 {
+				pollStart = time.Now()
+			}
+			return false
+		}
+		t.Cleanup(func() { inlineDaemonPing = orig })
+		a := inlineDaemonApp(t)
+		if err := a.Settings().SetRuntime("daemon.inlineStartTimeout", "800ms"); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Settings().SetRuntime("daemon.inlineStartPoll", poll); err != nil {
+			t.Fatal(err)
+		}
+		c, err := a.inlineDaemon(context.Background())
+		if c != nil {
+			t.Fatalf("inlineDaemon(poll=%s) returned a client %v, want none", poll, c)
+		}
+		if pollStart.IsZero() {
+			t.Fatalf("inlineDaemon(poll=%s) never invoked inlineDaemonPing (err=%v)", poll, err)
+		}
+		return count, time.Since(pollStart), err
+	}
+
+	shortAttempts, shortElapsed, shortErr := run("100ms")
+	if shortErr == nil || !strings.Contains(shortErr.Error(), "after "+strconv.Itoa(shortAttempts)+" readiness probes") {
+		t.Fatalf("inlineDaemon(poll=100ms) = %v, want the timeout naming its %d probes", shortErr, shortAttempts)
+	}
+	if shortAttempts < 5 {
+		t.Fatalf("inlineDaemon(poll=100ms) ran %d probes in 800ms, want at least 5", shortAttempts)
+	}
+	if shortElapsed > 2*time.Second {
+		t.Fatalf("inlineDaemon(poll=100ms) took %v, want near the 800ms budget", shortElapsed)
+	}
+
+	longAttempts, longElapsed, longErr := run("700ms")
+	if longErr == nil || !strings.Contains(longErr.Error(), "after "+strconv.Itoa(longAttempts)+" readiness probes") {
+		t.Fatalf("inlineDaemon(poll=700ms) = %v, want the timeout naming its %d probes", longErr, longAttempts)
+	}
+	if longAttempts > 3 {
+		t.Fatalf("inlineDaemon(poll=700ms) ran %d probes in 800ms, want at most 3", longAttempts)
+	}
+	if longAttempts >= shortAttempts {
+		t.Fatalf("poll=700ms ran %d probes, want fewer than poll=100ms (%d)", longAttempts, shortAttempts)
+	}
+	if longElapsed > 1200*time.Millisecond {
+		t.Fatalf("inlineDaemon(poll=700ms) took %v, want the last wait bounded to the 800ms budget, not a full 700ms poll past it", longElapsed)
+	}
+}
+
 // The uncancelled path is unchanged: the in-process daemon starts and the
 // returned client can ping it.
 func TestInlineDaemonStartsWithLiveContext(t *testing.T) {
@@ -254,5 +318,28 @@ func TestInProcessTransportRoundTrip(t *testing.T) {
 	}
 	if string(body) != "ping-body" {
 		t.Errorf("body = %q, want the echoed request body", body)
+	}
+}
+
+// daemon.inline=always (#1868 point 2): the ladder skips the socket and
+// spawn rungs and runs in-process, recording both skips.
+func TestConnectForceInlineSkipsSocketAndSpawn(t *testing.T) {
+	a := inlineDaemonApp(t)
+	defer a.CloseInline()
+	_, ladder, err := a.Connect(context.Background(), ConnectOptions{ForceInline: true})
+	if err != nil {
+		t.Fatalf("Connect(ForceInline): %v", err)
+	}
+	if ladder.Chosen != "inline" {
+		t.Fatalf("Chosen = %q, want inline; attempts: %+v", ladder.Chosen, ladder.Attempts)
+	}
+	var skipped []string
+	for _, at := range ladder.Attempts {
+		if strings.Contains(at.Detail, "skipped by daemon.inline=always") {
+			skipped = append(skipped, at.How)
+		}
+	}
+	if len(skipped) != 2 {
+		t.Fatalf("skipped rungs = %v, want socket and spawn; attempts: %+v", skipped, ladder.Attempts)
 	}
 }

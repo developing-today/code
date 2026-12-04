@@ -1,0 +1,24 @@
+=== ISSUE 12832 ===
+TITLE: impl(pm-stack): hosted PM identity wiring — H/#9077 session to E binding + role checks (component A slice 7, from #9079)
+STATE: open  ID: 6551610589
+LABELS: kind/feature, status/needs-triage, priority/normal, queue/queued, app/pm-stack, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Design: `doc/2026-11-23T03-22-03Z_design_pm-service-workers-edition/2026-11-23T03-22-03Z_design_pm-service-workers-edition.md` (PR #12823, merged) — component A of epic #9078, under #9079.
+
+## Slice 7 — Identity wiring
+
+Per design §1/`front-door`: every route resolves the component H (#9086) / #9077 SSO session to component E's `binding_id`, applies E's role_grant checks (#1253 vocabulary) per route, and routes by jurisdiction per E's rule. Fail closed everywhere: no binding, no role, or an unresolvable jurisdiction means no data — including for read routes.
+
+## Acceptance
+- Unauthenticated and unbound requests receive no PM data on any route (test-pinned per route).
+- Role-scoped routes enforce the grant's scope (tenant or '*') exactly as E defines.
+- No auth logic is invented here: anything not covered by H/#9077 + E is filed back on #9079, not improvised.
+
+
+--- COMMENTS (last 4) ---
+2026-11-25T15:35:53Z developing-today-fleet[bot]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor (repo-fleet-monitor) - **Session / ID:** task 23111 — live claimed task in repo-health-code-pilot - **Found via:** monitor reconciliation - **Task:** Reverse claim
+2026-11-26T12:34:12Z developing-today-fleet[bot]: 🤖 **Agent note** · handed off - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-26 06:14 CST; task 23111 - **Found via:** monitor reconciliation - **Task:** Claim-evaporation repair: the 
+2026-11-27T02:31:20Z dezren39: 🤖 **Agent note** · 2022-H (agent work loop PRESS/delta, 2026-11-26) · queue task 23111 triage  Premise + ownership check (issue + all 5 comments read): - #12832 is component A slice 7 of #9079: bind the H/#9077 SSO sessi
+2026-11-27T04:33:08Z developing-today-fleet[bot]: 🤖 **Agent note** · 2222-B (failure lane, agent work loop PRESS/delta, 2026-11-26) · reconciliation of queue task 23111 / lane 2022-H  Lane 2022-H ended with no final report; this lane re-verified its two items firsthand 
+--- BLOCKED_BY ---

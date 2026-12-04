@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass, concurring with the parallel census note (lane CEN-C01) already on this thread, whose claims I verified against live state in this pass.
+
+STRENGTHS: correctly held — user/owned + mode/physical hard stop, re-validated repeatedly; queue workers must not touch it.
+GAPS: the layout half's dependency on the node selection (#1098, via epic #1080) was named in text but had no native blocked_by edge.
+FIXES I APPLIED: added the native blocked_by edge to #1098 (verified open).
+REMAINS: FOR DREWRY / hands — the basement cleanup and rack layout itself, in Osseo; the layout sketch can be drafted once #1098's node selection exists.

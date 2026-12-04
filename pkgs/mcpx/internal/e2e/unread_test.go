@@ -1,11 +1,18 @@
 package e2e_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/creack/pty"
+
+	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 )
 
 // These are the settings that were declared and never read. Each test here
@@ -102,6 +109,110 @@ func TestOutputJSONIsReachableFromTheEnvironment(t *testing.T) {
 	}
 }
 
+func TestOutputColorIsReachableFromTheEnvironment(t *testing.T) {
+	e := newEnv(t, oneServer)
+	// The app's deferred cleanup owns an inline daemon; a detached autostart
+	// daemon would outlive this test process.
+	e.envVars = append(e.envVars, "MCPX_DAEMON_INLINE=always")
+
+	// Give the TUI contradictory ambient hints. Its configured mode must win:
+	// always removes NO_COLOR, while never removes CLICOLOR_FORCE. A PTY makes
+	// the ordinary interactive surface available to the child process.
+	colorOutput := func(mode string) []byte {
+		t.Helper()
+		cmd := exec.Command(e.mcpx, "tui")
+		cmd.Dir = e.dir
+		cmd.Env = append(append([]string{}, e.envVars...),
+			"TERM=xterm-256color",
+			"MCPX_OUTPUT_COLOR="+mode,
+			"NO_COLOR=1",
+			"CLICOLOR_FORCE=1",
+		)
+		master, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 24, Cols: 80})
+		if err != nil {
+			t.Fatalf("start mcpx tui in a PTY: %v", err)
+		}
+		defer func() { _ = master.Close() }()
+
+		// Wait for the fixture namespace in a rendered frame before sending q.
+		// Sending input during startup can quit before the configured color mode
+		// reaches the ready TUI.
+		frameReady := make(chan struct{})
+		stopInput := make(chan struct{})
+		defer close(stopInput)
+		go func() {
+			select {
+			case <-stopInput:
+				return
+			case <-frameReady:
+				_, _ = master.Write([]byte("q\r"))
+			}
+		}()
+
+		output := make(chan []byte, 1)
+		go func() {
+			var captured []byte
+			buf := make([]byte, 256)
+			answeredCursor := false
+			for {
+				n, readErr := master.Read(buf)
+				if n > 0 {
+					captured = append(captured, buf[:n]...)
+					if bytes.Contains(captured, []byte("demo")) {
+						select {
+						case <-frameReady:
+						default:
+							close(frameReady)
+						}
+					}
+					if !answeredCursor && bytes.Contains(captured, []byte("\x1b[6n")) {
+						// Bubble Tea asks the terminal for its cursor position while
+						// initializing. A PTY has no terminal emulator to answer.
+						_, _ = master.Write([]byte("\x1b[1;1R"))
+						answeredCursor = true
+					}
+				}
+				if readErr != nil {
+					break
+				}
+			}
+			output <- captured
+		}()
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				captured := <-output
+				t.Fatalf("mcpx tui (output.color=%s): %v\n%s", mode, err, captured)
+			}
+		case <-time.After(10 * time.Second):
+			_ = cmd.Process.Kill()
+			if err := <-done; err != nil {
+				_ = err // process was killed; ignore
+			}
+			captured := <-output
+			t.Fatalf("mcpx tui (output.color=%s) did not exit after q:\n%s", mode, captured)
+		}
+		select {
+		case captured := <-output:
+			return captured
+		case <-time.After(time.Second):
+			t.Fatal("timed out collecting mcpx tui output")
+			return nil
+		}
+	}
+
+	forced := colorOutput("always")
+	if !strings.Contains(string(forced), "\x1b[38;") && !strings.Contains(string(forced), "\x1b[1;") {
+		t.Fatalf("MCPX_OUTPUT_COLOR=always should render ANSI foreground colors in a PTY:\n%s", forced)
+	}
+	plain := colorOutput("never")
+	if strings.Contains(string(plain), "\x1b[38;") || strings.Contains(string(plain), "\x1b[1;") {
+		t.Fatalf("MCPX_OUTPUT_COLOR=never should suppress ANSI foreground colors in a PTY:\n%s", plain)
+	}
+}
+
 func TestScriptPrefixIsReachableFromTheEnvironment(t *testing.T) {
 	e := newEnv(t, oneServer)
 	script := filepath.Join(e.dir, "s.ts")
@@ -129,6 +240,29 @@ func TestScriptEnvIsReachableFromTheEnvironment(t *testing.T) {
 	out := e.run("exec", `console.log(Deno.env.get("FROM_SETTING") ?? "missing")`)
 	if !strings.Contains(out, "yes") {
 		t.Fatalf("MCPX_SCRIPT_ENV should reach the script's environment:\n%s", out)
+	}
+}
+
+// The with/without difference for script.devshell: an unknown value
+// refuses the run, naming the setting, where the host default runs the
+// same script fine. (A flake: value needs a real nix + flake, which the
+// harness does not stage; the wrap argv itself is pinned by the runner
+// unit tests.)
+func TestScriptDevshellIsReachableFromTheEnvironment(t *testing.T) {
+	e := newEnv(t, oneServer)
+	if out := e.run("exec", `console.log("ran")`); !strings.Contains(out, "ran") {
+		t.Fatalf("the host default should run the script:\n%s", out)
+	}
+	saved := e.envVars
+	e.envVars = append(append([]string{}, saved...), "MCPX_SCRIPT_DEVSHELL=bogus")
+	defer func() { e.envVars = saved }()
+
+	out, err := e.try("exec", `console.log("ran")`)
+	if err == nil {
+		t.Fatalf("MCPX_SCRIPT_DEVSHELL=bogus should refuse the run:\n%s", out)
+	}
+	if !strings.Contains(out, "script.devshell") {
+		t.Fatalf("the refusal should name script.devshell:\n%s", out)
 	}
 }
 
@@ -204,6 +338,35 @@ func TestStateDirectoryIsReachableAsASetting(t *testing.T) {
 		t.Fatalf("paths.state should have decided where the daemon lives: %v", err)
 	}
 	// Stop the daemon this test started; the cleanup in newEnv runs without
-	// the override and would look in the wrong directory for it.
-	_, _ = e.try("stop")
+	// the override and would look in the wrong directory for it. `--all`
+	// finds the daemon through the info files recorded in the overridden
+	// state directory. Plain `stop` instead recomputes the socket path from
+	// the environment, misses the socket this daemon actually bound, and
+	// reports "not running" with a nil error — so the old line read as a
+	// successful stop while the daemon and its fake server survived into
+	// the suite-wide leak sweep (#1971). Assert the stop landed, so a
+	// future miss fails here instead of leaking silently.
+	out, err := e.try("stop", "--all")
+	if err != nil {
+		t.Fatalf("stop the daemon this test started: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "stopped daemon for") {
+		t.Fatalf("stop --all should have stopped the daemon this test started:\n%s", out)
+	}
+	// The daemon's supervisor and its fake server are the other half of
+	// the leak: supervisors are built to outlive the daemon, and this
+	// daemon's supervisor did not register under paths.state at all —
+	// the supervised transport keys supervisor sockets by the state
+	// directory the mcpclient layer derives from the environment
+	// (MCPX_STATE_DIR first, which this test removed; then
+	// $XDG_STATE_HOME/mcpx — and the harness sets XDG_STATE_HOME to
+	// <dir>/.local/state for every child). Every reap keyed on
+	// paths.state — stop's included — therefore misses it, and so does
+	// the StopSupervisors in newEnv's cleanup, which aims at the env's
+	// MCPX_STATE_DIR. Retire it here, under the directory it actually
+	// registered under.
+	supervisorState := filepath.Join(e.dir, ".local", "state", "mcpx")
+	if err := testsupport.StopSupervisors(supervisorState); err != nil {
+		t.Fatalf("stop the supervisors this test's daemon started: %v", err)
+	}
 }

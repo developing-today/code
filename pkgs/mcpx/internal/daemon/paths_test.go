@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/daemon"
 )
@@ -283,6 +285,49 @@ func TestProcessAlive(t *testing.T) {
 	}
 }
 
+// #16312: a process that has exited but not been reaped is a zombie, and
+// a signal-0 probe reads it as alive forever in a container whose PID 1
+// does not reap orphans — a stopped daemon then reads as alive past every
+// caller's bound. ProcessAlive must read a zombie as dead.
+//
+// Oracle: the test owns the process's lifecycle. A started child is
+// alive; once killed it is a zombie until Wait reaps it, and ProcessAlive
+// must turn false at that middle step, not only after the reap. Platforms
+// other than linux and darwin have no sound zombie probe (processExited
+// falls back to signal 0 there), so the middle step is only asserted
+// where the probe exists.
+func TestProcessAliveReadsAZombieAsDead(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("no zombie probe on this platform")
+	}
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+
+	if !daemon.ProcessAlive(pid) {
+		t.Fatalf("ProcessAlive(%d) reports a running child as dead", pid)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for daemon.ProcessAlive(pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("ProcessAlive(%d) reports a killed, unreaped child (a zombie) as alive", pid)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := cmd.Wait(); err == nil {
+		t.Fatal("a killed child should report a non-nil wait status")
+	}
+	if daemon.ProcessAlive(pid) {
+		t.Fatalf("ProcessAlive(%d) reports a reaped child as alive", pid)
+	}
+}
+
 // #278: a daemon that was killed leaves its record behind, and the record
 // was listed forever with RUNNING false.
 func TestPruneStaleRemovesRecordsWhoseProcessIsGone(t *testing.T) {
@@ -441,6 +486,8 @@ func TestWriteInfoDoesNotMirrorTheEnvDefaultDaemon(t *testing.T) {
 // digest is "schemaHash"; the daemon key (the /v1/resolve configHash) is
 // "daemonKey". Neither may appear under the old shared "configHash" name.
 func TestInfoFileNamesBothDigests(t *testing.T) {
+	// WriteInfo mirrors custom-state records into the XDG default state dir.
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	dir := t.TempDir()
 	paths := daemon.Paths{State: dir, Cache: dir, Info: filepath.Join(dir, "daemon-k.json")}
 	want := daemon.Info{
@@ -472,5 +519,25 @@ func TestInfoFileNamesBothDigests(t *testing.T) {
 	}
 	if got.SchemaHash != want.SchemaHash || got.DaemonKey != want.DaemonKey {
 		t.Fatalf("round trip = %+v, want schemaHash/daemonKey preserved", got)
+	}
+}
+
+// #11205: a relative XDG_STATE_HOME is ignored, as the XDG spec requires,
+// rather than resolving state against the working directory. The plugin's
+// stateDir makes the same choice, so both sides find the same daemon.
+func TestDefaultStateDirIgnoresARelativeXDGStateHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MCPX_STATE_DIR", "")
+	for _, xdg := range []string{"relative/state", "./state", ""} {
+		t.Setenv("XDG_STATE_HOME", xdg)
+		if got, want := daemon.DefaultStateDir(), filepath.Join(home, ".local", "state", "mcpx"); got != want {
+			t.Errorf("XDG_STATE_HOME=%q: DefaultStateDir = %q, want %q", xdg, got, want)
+		}
+	}
+	abs := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", abs)
+	if got, want := daemon.DefaultStateDir(), filepath.Join(abs, "mcpx"); got != want {
+		t.Errorf("absolute XDG_STATE_HOME: DefaultStateDir = %q, want %q", got, want)
 	}
 }

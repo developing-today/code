@@ -1,0 +1,65 @@
+name: nix dep refresh
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Same-PR Nix pin refresh (#14195 bullet 2): the bot step the issue
+# asked for. When a dependency bump branch carries a stale pinned
+# hash (the gate, scripts/check-nix-dep-gate.sh, fails it), dispatch
+# this workflow against the bump branch: it runs
+# scripts/refresh-nix-dep-pins.sh, and if any pin was refreshed,
+# commits the refresh back onto the same branch so the bump PR itself
+# carries the fix.
+#
+# workflow_dispatch only, per repo CI doctrine (nightly-main; the
+# only push triggers are deploys). Intended for bump branches, not
+# main: the push step targets the dispatched ref, and a protected
+# branch will simply refuse it.
+#
+# npm rows are regenerated with prefetch-npm-deps; the pkgs/id
+# flake.lock row is re-locked; go/cargo rows have no standalone
+# prefetcher and are reported MANUAL by the script (exit 1), in which
+# case this workflow fails without pushing anything.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch to refresh (the bump PR's head branch)"
+        required: true
+      base:
+        description: "Diff base ref for staleness (default: origin/main)"
+        required: false
+        default: "origin/main"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.ref }}
+  cancel-in-progress: false
+
+jobs:
+  nix-dep-refresh:
+    name: "basic: nix dep refresh (#14195)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Run refresh contract tests (#14195)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_refresh_nix_dep_pins.py' -v
+      - name: Refresh stale Nix pins (#14195)
+        run: scripts/refresh-nix-dep-pins.sh --base '${{ inputs.base }}'
+      - name: Commit refreshed pins back to the branch
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "No pins refreshed; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: refresh stale Nix pins for the dependency bump (#14195)"
+          git push origin HEAD:${{ inputs.ref }}

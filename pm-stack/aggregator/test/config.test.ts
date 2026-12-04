@@ -1,6 +1,45 @@
 import { describe, expect, test } from "bun:test";
 import { loadConfig } from "../src/config.ts";
 
+describe("loadConfig projector hot-list credentials", () => {
+  test("trims the optional projector bearer token and leaves it unset by default", () => {
+    expect(loadConfig({ PM_AGG_DEV: "1" }).projector.apiToken).toBeNull();
+    expect(loadConfig({ PM_AGG_DEV: "1", PM_PROJECTOR_API_TOKEN: "  token  " }).projector.apiToken).toBe("token");
+    expect(loadConfig({ PM_AGG_DEV: "1", PM_PROJECTOR_API_TOKEN: "   " }).projector.apiToken).toBeNull();
+  });
+});
+
+describe("loadConfig mcpx call ledger", () => {
+  test("uses the state-directory default and accepts an explicit directory", () => {
+    const home = process.env.HOME ?? "/home/test";
+    expect(loadConfig({ PM_AGG_DEV: "1" }).mcpxCallLedgerDir).toBe(`${home}/.local/state/mcpx/call-ledger`);
+    expect(loadConfig({ PM_AGG_DEV: "1", PM_AGG_MCPX_CALL_LEDGER_DIR: "/var/lib/mcpx/ledger" }).mcpxCallLedgerDir).toBe(
+      "/var/lib/mcpx/ledger",
+    );
+  });
+});
+
+describe("loadConfig outage queue file (#9608)", () => {
+  test("uses the state-directory default and accepts an explicit file", () => {
+    const home = process.env.HOME ?? "/home/test";
+    expect(loadConfig({ PM_AGG_DEV: "1" }).outageQueueFile).toBe(
+      `${home}/.local/state/pm-aggregator/outage-queue.json`,
+    );
+    expect(loadConfig({ PM_AGG_DEV: "1", PM_AGG_OUTAGE_QUEUE_FILE: "/tmp/oq.json" }).outageQueueFile).toBe(
+      "/tmp/oq.json",
+    );
+  });
+});
+
+describe("loadConfig stack-token secret", () => {
+  test("is optional and trimmed", () => {
+    expect(loadConfig({ PM_AGG_DEV: "1" }).stackTokenSecret).toBeNull();
+    expect(loadConfig({ PM_AGG_DEV: "1", PM_AGG_STACK_TOKEN_SECRET: "  secret-value  " }).stackTokenSecret).toBe(
+      "secret-value",
+    );
+  });
+});
+
 describe("loadConfig PM_AGG_PORT", () => {
   test("keeps the existing default for unset and empty values", () => {
     expect(loadConfig({ PM_AGG_DEV: "1" }).port).toBe(4870);

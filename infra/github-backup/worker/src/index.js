@@ -6,6 +6,9 @@
 // GET  /queue         Bearer DRAIN_BEARER. Returns a page; ?cursor follows.
 // POST /queue/ack     Bearer DRAIN_BEARER. Body {"ids":[...]} deletes them.
 // GET  /health        Liveness.
+// GET  /version       Unauthenticated; {ok, service, version} naming
+//                     the deployed commit from the VERSION var
+//                     (#15793 criterion 1; "unknown" unstamped).
 //
 // Events are a freshness signal only; the weekly reconcile sweep in
 // ../bin/reconcile.py is the correctness floor, so a lost event is not
@@ -18,11 +21,51 @@ const enc = new TextEncoder();
 // parallel delete fan-out.
 const KV_BULK_CHUNK = 100;
 
+// Bounded webhook body read (#11335): GitHub caps payloads at 25 MB,
+// so a declared or streamed body over that is refused before it is
+// buffered whole. The HMAC check below stays the authority.
+const MAX_WEBHOOK_BODY_BYTES = 25 * 1024 * 1024;
+
+async function readBodyUpTo(req, limit) {
+  const declared = req.headers.get("Content-Length");
+  if (declared !== null && Number(declared) > limit) return null;
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 async function hmacHex(secret, body) {
   const key = await crypto.subtle.importKey(
     "raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = await crypto.subtle.sign("HMAC", key, enc.encode(body));
   return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// The /version answer (#15793 criterion 1): the deployed commit from
+// the VERSION var deploy.mjs stamps per deploy, or "unknown" when a
+// deploy carried no stamp (the wrangler.toml [vars] default) — the
+// edge probe records the commit only when one is named.
+export function versionAnswer(env) {
+  const version = typeof env?.VERSION === "string" && env.VERSION.trim() ? env.VERSION.trim() : "unknown";
+  return { ok: true, service: "developing-today-backup", version };
 }
 
 function authed(req, env) {
@@ -33,6 +76,12 @@ function authed(req, env) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname === "/version") {
+      // Unauthenticated and ahead of every gated route: it reads no
+      // KV and no secret, so no gate rationale is touched (#15793).
+      if (req.method !== "GET") return new Response("method not allowed", { status: 405 });
+      return Response.json(versionAnswer(env));
+    }
     if (url.pathname === "/health") return new Response("ok");
     if (url.pathname === "/github" && req.method === "POST") {
       // Fail closed on a misconfigured deployment (#6951): without a
@@ -41,7 +90,8 @@ export default {
       if (!env.GITHUB_WEBHOOK_SECRET) {
         return new Response("webhook secret not configured", { status: 500 });
       }
-      const body = await req.text();
+      const body = await readBodyUpTo(req, MAX_WEBHOOK_BODY_BYTES);
+      if (body === null) return new Response("payload too large", { status: 413 });
       const given = (req.headers.get("X-Hub-Signature-256") || "").replace("sha256=", "");
       const expect = await hmacHex(env.GITHUB_WEBHOOK_SECRET, body);
       let diff = given.length ^ expect.length;

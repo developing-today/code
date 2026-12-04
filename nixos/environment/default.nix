@@ -10,6 +10,62 @@ let
   # bakes hyprctl into its PATH must use the matching one, or it will ship the
   # nixpkgs 0.56.2 hyprctl and drag a second hyprland into the closure.
   hyprland-master = inputs.hyprland.packages.${system}.hyprland;
+  # Affinity Photo/Publisher/Designer, built from affinity-nix's own
+  # outputs function and pinned nixpkgs, but with that nixpkgs imported
+  # with allowUnfree. The flake's `packages` output uses
+  # `nixpkgs.legacyPackages`, whose config comes from the caller's
+  # environment (NIXPKGS_ALLOW_UNFREE, honoured because the hosts set
+  # pure-eval = false). An interactive ./rebuild evaluates as the user,
+  # who has that variable; agent-rebuild-switch evaluates as root from
+  # a systemd unit, which does not, so evaluation refused the unfree
+  # Affinity packages there. Same nixpkgs rev and inputs, so the same
+  # derivations, without depending on who runs the evaluation.
+  affinityPackages =
+    let
+      affinity = inputs.affinity-nix;
+      affinityPkgs = import affinity.inputs.nixpkgs {
+        inherit system;
+        config.allowUnfree = true;
+        overlays = [ ];
+      };
+      affinityOutputs = (import "${affinity}/flake.nix").outputs {
+        self = affinity;
+        nixpkgs = affinity.inputs.nixpkgs // {
+          legacyPackages = {
+            ${system} = affinityPkgs;
+          };
+        };
+        inherit (affinity.inputs) elemental-wine-source winetricks-source;
+      };
+    in
+    affinityOutputs.packages.${system};
+  # nixpkgs-unstable with allowUnfree, for the same reason: its
+  # `legacyPackages` takes its config from the caller's environment, so
+  # unfree packages taken from it (antigravity-ide and others) evaluated
+  # for ./rebuild as the user but were refused under agent-rebuild-switch
+  # as root. Same nixpkgs rev, so the same derivations.
+  unstablePkgs = import inputs.nixpkgs-unstable {
+    inherit system;
+    config.allowUnfree = true;
+    overlays = [
+      # antigravity-ide: the fleet nixpkgs pin carries 2.5.5 while
+      # upstream's auto-updater feed serves 2.9.0 (build
+      # 4671306730438656; vscodeVersion unchanged at 1.107.0, so only
+      # version + src move). Drew's order (2026-11-29): Antigravity
+      # tracks the newest upstream release, not the pin. TEMPORARY
+      # override -- removal issue #16921 names the condition (the pin
+      # carries >= 2.9.0) and the test that proves removal is safe.
+      (final: prev: {
+        antigravity-ide = prev.antigravity-ide.overrideAttrs (old: {
+          version = "2.9.0";
+          src = prev.fetchurl {
+            url = "https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/2.9.0-4671306730438656/linux-x64/Antigravity%20IDE.tar.gz";
+            sha256 = "f0193df2558e35ff98fafe829a5c318a1ae0957942343597eb9f97098e276b23";
+          };
+        });
+      })
+    ];
+  };
   # TEMPORARY (developing-today/code#5447, found via #2715): the
   # nixpkgs-25 segment below takes activitywatch and
   # haskellPackages.misfortune from this input, and on the current
@@ -180,12 +236,12 @@ let
           nspr
           nss
           udev
-          xorg.libX11
-          xorg.libXcursor
-          xorg.libXext
-          xorg.libXi
-          xorg.libXrandr
-          xorg.libXrender
+          libx11
+          libxcursor
+          libxext
+          libxi
+          libxrandr
+          libxrender
           zlib
         ];
       runScript = "${squareline-run}/bin/squareline-run";
@@ -273,7 +329,7 @@ let
   # launches alike. Wrapper flags precede caller args, so
   # automation passing its own --remote-debugging-port
   # (playwright/puppeteer via mcpx) still wins.
-  chromiumPkg = inputs.nixpkgs-unstable.legacyPackages.${system}.chromium;
+  chromiumPkg = unstablePkgs.chromium;
   chromiumCdp = pkgs.symlinkJoin {
     name = "${chromiumPkg.name}-cdp";
     paths = [ chromiumPkg ];
@@ -399,8 +455,11 @@ let
   # Provides `grok`, which t3code's `grok` driver shells out to.
   grok-cli = pkgs.callPackage (lib.from-root "pkgs/grok-cli") { };
 
-  # mcpx MCP gateway and Code Mode execution runner.
-  mcpx = pkgs.callPackage (lib.from-root "pkgs/mcpx/package.nix") { };
+  # mcpx MCP gateway and Code Mode execution runner. The standalone package
+  # still runs the Go checks; a system rebuild skips that duplicate test phase.
+  mcpx = pkgs.callPackage (lib.from-root "pkgs/mcpx/package.nix") {
+    doCheck = false;
+  };
 
   # Claude Code 2.1.293 (nixpkgs has 2.1.234 in both channel and unstable).
   claude-code = pkgs.callPackage (lib.from-root "pkgs/claude-code") { };
@@ -412,7 +471,7 @@ let
   latestCli = pkgs.callPackage (lib.from-root "pkgs/latest-cli") { };
 
   # Rust toolchain for the whole system, matching the devshell exactly: the
-  # same pkgs/id/rust-toolchain.toml (channel 1.99.0) resolved through the same
+  # same pkgs/id/rust-toolchain.toml (channel 1.99.1) resolved through the same
   # rust-overlay lock. This is what places clippy, rust-analyzer, rustfmt and
   # llvm-tools on the system, which the plain nixpkgs rustc/cargo cannot.
   #
@@ -444,6 +503,11 @@ let
 in
 {
   nixpkgs.overlays = [
+    # antigravity-cli (agy) from the auto-tracking flake (flake.nix
+    # input antigravity-cli-nix): newest upstream (1.5.20 as of
+    # 2026-11-29) in place of the fleet nixpkgs pin's 1.4.8. Drew's
+    # order: agy tracks the newest Google release, not the pin.
+    inputs.antigravity-cli-nix.overlays.default
     # zulip-term: 4 tests fail on nixpkgs master 2026-08-21 (upstream test breakage)
     (final: prev: {
       zulip-term = prev.zulip-term.overridePythonAttrs (_: {
@@ -462,11 +526,11 @@ in
         doCheck = false;
       });
     })
-    # cargo-llvm-cov 0.9.0 (code#5275): its integration tests emit profraw
-    # that the pinned llvm-22.1.8 llvm-profdata refuses to merge
-    # ("no profile can be merged") -- package-vs-LLVM drift at the
-    # current nixpkgs pin, same class as zulip-term/mise above.
-    # Package stays in the system; only its check phase is skipped.
+    # cargo-llvm-cov 0.9.0: its integration tests spawn LLVM-instrumented
+    # test binaries that SIGSEGV under the pinned Rust 1.99 toolchain in
+    # the sandbox (14 tests fail, verified 2026-11-14 against the drv
+    # log); the tool itself builds and runs — the failing suite is
+    # upstreams, not the fleets.
     (final: prev: {
       cargo-llvm-cov = prev.cargo-llvm-cov.overrideAttrs (_: {
         doCheck = false;
@@ -529,8 +593,7 @@ in
     variables = {
       EDITOR = "nvim";
       NIX_REMOTE = "daemon";
-      PLAYWRIGHT_BROWSERS_PATH = "${inputs.nixpkgs-unstable.legacyPackages.${system}.playwright-driver.browsers
-      }";
+      PLAYWRIGHT_BROWSERS_PATH = "${unstablePkgs.playwright-driver.browsers}";
     };
     # things should end up in systempackages if
     # they are required for boot or login or
@@ -598,7 +661,7 @@ in
       (scaleElectron2x inputs.chatgpt-desktop.packages.${system}.codex-desktop-remote-mobile-control)
     ]
     ++ (with inputs.roc.packages.${system}; [ nightly ])
-    ++ (with inputs.affinity-nix.packages.${system}; [
+    ++ (with affinityPackages; [
       photo
       publisher
       designer
@@ -864,7 +927,7 @@ in
       androidSdk.androidsdk
     ])
     ++ (with nixpkgs-25-fixed; [ activitywatch ])
-    ++ (with inputs.nixpkgs-unstable.legacyPackages.${system}; [
+    ++ (with unstablePkgs; [
       # AI coding agents. Kept on the unstable channel rather than master
       # because unstable is cached (see the chromium note below) and these
       # are large node/electron closures.
@@ -877,7 +940,10 @@ in
       # pkgs/latest-cli as an upstream prebuilt musl-static release binary --
       # see the `++ [ ... ]` block below.
       antigravity-ide # google agentic IDE (unfree). `antigravity` is an alias.
-      antigravity-cli # google, mainProgram "antigravity"
+      # antigravity-cli moved out of this list: the nixpkgs-unstable package
+      # here is unoverlaid 1.4.8. Taken from pkgs instead, where
+      # inputs.antigravity-cli-nix overlays the auto-tracked 1.5.20 -- see the
+      # `++ (with pkgs; [ antigravity-cli ])` block just below.
       # gemini-cli: nixpkgs carries a removal notice ("Unpaid tier and Google AI
       # Pro/Ultra users: Gemini CLI was replaced by Antigravity CLI"), which is
       # an eval *warning*, not a build failure -- 0.47.0 builds and runs fine.
@@ -885,12 +951,16 @@ in
       # alive.
       gemini-cli
     ])
-    ++ (with inputs.nixpkgs-unstable.legacyPackages.${system}; [
+    # antigravity-cli (agy): pkgs, not the unstable channel, so the system
+    # profile gets the overlay's auto-tracked release (1.5.20 today) instead of
+    # nixpkgs-unstable's unoverlaid 1.4.8.
+    ++ (with pkgs; [ antigravity-cli ])
+    ++ (with unstablePkgs; [
       ghostty
       zed-editor
       # opencode
     ])
-    ++ (with inputs.nixpkgs-unstable.legacyPackages.${system}; [
+    ++ (with unstablePkgs; [
       # rclone   # fish completions broke 2025-04-03
       # rclone-browser   # fish completions broke 2025-04-03
       # rclone-ui   # fish completions broke 2025-04-03
@@ -1080,7 +1150,7 @@ in
       # libxkbcommon
       # lsix
       # mesa.drivers
-      # cargo / rustc come from `rustToolchain` below (1.99.0 + clippy /
+      # cargo / rustc come from `rustToolchain` below (1.99.1 + clippy /
       # rust-analyzer / llvm-tools), not the nixpkgs build.
       rustup
       # simple-http-server
@@ -1341,7 +1411,7 @@ in
       #cypress # electron 37 eol: insecure in this nixpkgs
       chromiumCdp # chromium + structural CDP on 127.0.0.1:19224 (code#5924); nixos-unstable channel: cached (master chromium is not)
       firefoxBidi # firefox + structural WebDriver BiDi on 127.0.0.1:19225 (code#5924); also the HM programs.firefox package (home/common)
-      inputs.nixpkgs-unstable.legacyPackages.${system}.chromedriver
+      unstablePkgs.chromedriver
       playwright-driver
       direnv
       rofi
@@ -1390,7 +1460,7 @@ in
       # VR
       #immersed
     ])
-    # Pinned Rust toolchain (1.99.0) shared with the devshell. Replaces the
+    # Pinned Rust toolchain (1.99.1) shared with the devshell. Replaces the
     # nixpkgs cargo/rustc/rustfmt above so PATH stays on one version.
     ++ [ rustToolchain ];
     ######## STUPID PACKAGES BULLSHIT ABOVE THIS LINE

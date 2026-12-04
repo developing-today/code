@@ -94,6 +94,18 @@ def main() -> int:
                 got = json.loads(r.stdout)
             except json.JSONDecodeError as e:
                 return fail(f"{name}: stdout not JSON: {e}")
+            # query_id is a per-run random UUID (slice 2) and is not
+            # part of the recorded identity; drop it before comparing.
+            # Everything else must stay byte-identical to the Python
+            # recording — that identity is the point of this check.
+            got.pop("query_id", None)
+            # The Python oracle predates the query-as-data design
+            # (#18607, section 6.3): every Rust envelope also carries
+            # the additive `versions` short form, which the recorded
+            # Python envelopes cannot contain. The atlas-core and CLI
+            # parity tests strip it for the same reason (5b8772045,
+            # 299863016); additive keys are invisible to readers.
+            got.pop("versions", None)
             if got != cases[name]["envelope"]:
                 return fail(
                     f"{name}: envelope differs from the recorded Python envelope"

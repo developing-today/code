@@ -14,6 +14,13 @@
 export const SUPPORTED_JURISDICTIONS = ["us", "eu", "fedramp"] as const;
 export type Jurisdiction = (typeof SUPPORTED_JURISDICTIONS)[number];
 
+/** Required production R2 binding for each jurisdiction (#3401). */
+export const BLOBS_BINDING_FOR_JURISDICTION = {
+  us: "BLOBS_US",
+  eu: "BLOBS_EU",
+  fedramp: "BLOBS_FEDRAMP",
+} as const satisfies Record<Jurisdiction, string>;
+
 const BINDING_ID_RE = /^[0-9a-f]{32}$/;
 
 export class FailClosed extends Error {
@@ -46,6 +53,40 @@ export function parseJurisdiction(raw: string | null): Jurisdiction {
   return raw as Jurisdiction;
 }
 
+/** Minimal structural shape of an R2 bucket binding (the package
+ * carries no workers-types dependency; workerd satisfies this). */
+export interface R2BucketLike {
+  head(key: string): Promise<{ size: number } | null>;
+  get(key: string): Promise<{ body: ReadableStream; size: number } | null>;
+  put(key: string, value: ArrayBuffer | Uint8Array): Promise<unknown>;
+  delete(key: string): Promise<void>;
+}
+
+/** One immutable R2 bucket per supported jurisdiction (#3401;
+ * design doc/2026-11-01_jurisdiction_aware_user_store_design.md §5–6).
+ * The binding is chosen strictly from the authoritative jurisdiction
+ * HERE, in the routing module, never inline at a call site. Unknown or
+ * missing binding is a fail-closed error; there is no fallback and no
+ * cross-jurisdiction sharing: dedup and GC stay within each bucket. */
+export interface BlobsEnv {
+  BLOBS_US?: R2BucketLike;
+  BLOBS_EU?: R2BucketLike;
+  BLOBS_FEDRAMP?: R2BucketLike;
+}
+
+export function blobsBindingFor(env: BlobsEnv, jurisdiction: Jurisdiction): R2BucketLike {
+  const binding = BLOBS_BINDING_FOR_JURISDICTION[jurisdiction];
+  const bucket = env[binding];
+  if (!bucket) {
+    throw new FailClosed(
+      503,
+      "blobs_unavailable",
+      `no blob bucket binding ${binding} is configured for jurisdiction ${jurisdiction}; failing closed`,
+    );
+  }
+  return bucket;
+}
+
 export interface ObjectNamespaceLike {
   jurisdiction(j: string): ObjectNamespaceLike;
   idFromName(name: string): unknown;
@@ -76,6 +117,68 @@ export function userStub(
       503,
       "jurisdiction_unavailable",
       "jurisdiction-restricted namespace unavailable; failing closed",
+    );
+  }
+  const id = restricted.idFromName(bindingId);
+  return restricted.get(id);
+}
+
+// Obtain the public plane stub for one jurisdiction from the
+// restricted namespace only (#12807). The public plane is a single
+// object per jurisdiction — the public partition is shared, not
+// per-tenant — so the object is named by the jurisdiction itself.
+// Same boundary as userStub(): only this routing module may derive
+// IDs or stubs from a raw namespace binding.
+export function publicPlaneStub(
+  ns: ObjectNamespaceLike,
+  jurisdiction: Jurisdiction,
+): { fetch(req: Request): Promise<Response> } {
+  let restricted: ObjectNamespaceLike;
+  try {
+    restricted = ns.jurisdiction(jurisdiction);
+  } catch {
+    throw new FailClosed(
+      503,
+      "jurisdiction_unavailable",
+      "jurisdiction-restricted public plane namespace unavailable; failing closed",
+    );
+  }
+  if (!restricted || typeof restricted.idFromName !== "function" || typeof restricted.get !== "function") {
+    throw new FailClosed(
+      503,
+      "jurisdiction_unavailable",
+      "jurisdiction-restricted public plane namespace unavailable; failing closed",
+    );
+  }
+  const id = restricted.idFromName(jurisdiction);
+  return restricted.get(id);
+}
+
+// Obtain the per-tenant operations stub for (bindingId, jurisdiction)
+// from the restricted namespace only (#15481). Same boundary as
+// userStub(): the TENANT_OPS namespace is jurisdiction-restricted,
+// and only this routing module may derive IDs or stubs from a raw
+// namespace binding — the front door calls this helper.
+export function tenantOpsStub(
+  ns: ObjectNamespaceLike,
+  bindingId: string,
+  jurisdiction: Jurisdiction,
+): { fetch(req: Request): Promise<Response> } {
+  let restricted: ObjectNamespaceLike;
+  try {
+    restricted = ns.jurisdiction(jurisdiction);
+  } catch {
+    throw new FailClosed(
+      503,
+      "jurisdiction_unavailable",
+      "jurisdiction-restricted tenancy namespace unavailable; failing closed",
+    );
+  }
+  if (!restricted || typeof restricted.idFromName !== "function" || typeof restricted.get !== "function") {
+    throw new FailClosed(
+      503,
+      "jurisdiction_unavailable",
+      "jurisdiction-restricted tenancy namespace unavailable; failing closed",
     );
   }
   const id = restricted.idFromName(bindingId);

@@ -60,20 +60,23 @@ harness kind.
 Every cell cites a source or says "unknown". Nothing here is guessed, and
 no support is claimed before an adapter exists.
 
-| harness               | plugin                     | how mcpx reaches it today                                         | session id                                                                         | source                                                                            |
-| --------------------- | -------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| opencode v1 (1.18.31) | yes, `plugin/opencode/`    | plugin, or shell + `AGENTS.md`                                    | injected by the `shell.env` hook                                                   | `plugin/opencode/README.md`; `docs/opencode-plugin.md` §2, §6                     |
-| opencode v2 (2.0.3)   | no: v1 plugins do not load | shell + `AGENTS.md`, or mcpx as an MCP server in its `mcp` config | not injected; needs the v2 session environment API                                 | `docs/opencode-plugin.md` §4; see [opencode v2 plugin](#opencode-v2-plugin) below |
-| codex                 | no                         | shell + `AGENTS.md`; MCP                                          | unknown                                                                            | adapter design: `docs/opencode-plugin.md` §5                                      |
-| claude code           | no                         | shell + `AGENTS.md`; MCP                                          | unknown                                                                            | adapter design: `docs/opencode-plugin.md` §5                                      |
-| pi                    | no                         | unknown                                                           | unknown                                                                            | adapter design: `docs/opencode-plugin.md` §5                                      |
-| manus                 | no                         | unknown                                                           | unknown                                                                            | adapter design: `docs/opencode-plugin.md` §5                                      |
-| any MCP host          | not needed                 | `/mcp` or stdio                                                   | no harness session; mcpx derives its own transport session (`mcp-<pid>` for stdio) | `internal/cli/serve.go`                                                           |
+| harness               | plugin                     | how mcpx reaches it today                                                                                                           | session id                                                                                                                                          | source                                                                                                      |
+| --------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| opencode v1 (1.18.31) | yes, `plugin/opencode/`    | plugin, or shell + `AGENTS.md`                                                                                                      | injected by the `shell.env` hook                                                                                                                    | `plugin/opencode/README.md`; `docs/opencode-plugin.md` §2, §6                                               |
+| opencode v2 (2.0.3)   | no: v1 plugins do not load | shell + `AGENTS.md`, or mcpx as an MCP server in its `mcp` config                                                                   | not injected; needs the v2 session environment API                                                                                                  | `docs/opencode-plugin.md` §4; see [opencode v2 plugin](#opencode-v2-plugin) below                           |
+| codex                 | no                         | MCP stdio (`codex mcp add` or `config.toml`), or remote Streamable HTTP                                                             | no Codex session id documented in request `_meta`; stdio uses mcpx's per-process identity (`mcp-<pid>`)                                             | adapter record: `docs/adapters/codex.md`                                                                    |
+| claude code           | no                         | MCP stdio (`.mcp.json` or `claude mcp add`), or remote Streamable HTTP                                                              | no Claude session id documented in request `_meta` (hooks see one; MCP calls do not carry it); stdio uses mcpx's per-process identity (`mcp-<pid>`) | adapter record: `docs/adapters/claude-code.md`; two-session stdio probe: `internal/e2e/stdio_probe_test.go` |
+| pi                    | no                         | MCP stdio or Streamable HTTP (`mcp.json` / `pi mcp add`); exposure `codemode` (default), `deferred`, `direct` or `hidden`           | no Pi session id documented in request `_meta`; stdio uses mcpx's per-process identity (`mcp-<pid>`); extension-side session stamping is unprobed   | adapter record: `docs/adapters/pi.md`                                                                       |
+| manus                 | no                         | remote MCP only: a deliberately exposed daemon HTTP endpoint, registered by URL in Manus Connectors; no local daemon or stdio reach | no Manus task/session id documented in request `_meta`, and no per-process fallback on a shared endpoint                                            | adapter record: `docs/adapters/manus.md` (incl. the authentication design for the exposed endpoint)         |
+| any MCP host          | not needed                 | `/mcp` or stdio                                                                                                                     | no harness session; mcpx derives its own transport session (`mcp-<pid>` for stdio)                                                                  | `internal/cli/serve.go`                                                                                     |
 
-One runtime note: the portable core dials the socket with Bun's
-`fetch(url, {unix})`. A Node-based harness cannot use that option, so it
-uses `MCPX_DAEMON_ENDPOINT` and the daemon's TCP listener instead.
-Everything else in the core is runtime-neutral.
+One runtime note: the portable core's socket client sits behind the
+transport interface in `plugin/core/transport.ts`. Under Bun it dials
+the unix socket with `fetch(url, {unix})`; anywhere else (Node included)
+it uses `node:http` with `socketPath`, its answer re-wrapped as a fetch
+`Response`, so a Node-hosted harness needs no TCP endpoint to use the
+core. `MCPX_DAEMON_ENDPOINT` remains available to point the core at a
+URL endpoint instead. Everything else in the core is runtime-neutral.
 
 ## Plugin interface and config
 
@@ -100,7 +103,7 @@ the plugin's variable and must not be conflated with it.)
 
 ### Plugin to daemon
 
-The portable core, `plugin/opencode/mcpx/daemon.ts`, imports nothing from
+The portable core, `plugin/core/daemon.ts`, imports nothing from
 opencode. Its `DaemonClient` / `connect()` finds a daemon by walking a
 ladder and stopping at the first answer (full design:
 [plugin-discovery.md](plugin-discovery.md)):
@@ -186,7 +189,7 @@ design is [opencode-plugin.md](opencode-plugin.md).
 | file                              | what it is for                                                                                                                                                                                                    |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `plugin/opencode/mcpx-session.ts` | the opencode adapter: hooks, tools, toasts, and the session id. The only file opencode loads as a plugin.                                                                                                         |
-| `plugin/opencode/mcpx/daemon.ts`  | the portable core: the daemon HTTP client, the discovery ladder, and the remembered-choice file. Imports nothing from opencode.                                                                                   |
+| `plugin/core/daemon.ts`           | the portable core: the daemon HTTP client, the discovery ladder, and the remembered-choice file. Imports nothing from opencode.                                                                                   |
 | `plugin/opencode/mcpx-tui.tsx`    | optional TUI plugin: an arrow-key picker for the daemon. A different realm with a different API, installed separately.                                                                                            |
 | `plugin/opencode/skills/`         | four skills: `mcpx-basics`, `mcpx-observability`, `mcpx-browser`, `mcpx-daemon`. The same directories are embedded in the mcpx binary and served over MCP, so an MCP host can load them without copying anything. |
 
@@ -335,6 +338,6 @@ the v1 loader.
 
 ## vibeMcp
 
-Placeholder: what "vibeMcp" means is an open question for Drew (open
-question 1 on #1855) — this anchor holds the name, and no meaning is
-guessed here until he answers.
+Placeholder: what "vibeMcp" means is an open question for the user
+(open question 1 on #1855) — this anchor holds the name, and no
+meaning is guessed here until the user answers.

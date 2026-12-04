@@ -701,7 +701,11 @@ describe("status-request + session renders (#1154/#1156)", () => {
     title: "Request status change action",
     state: "open",
     contentKind: "issue",
-    status: "Todo",
+    // #5082: only active work (In Progress / In Review) or epics render
+    // the full card with the status-request form; every other status
+    // renders compact with action badges only. This fixture exercises
+    // the form, so the item is active work.
+    status: "In Progress",
     area: null,
     horizon: null,
     kind: null,
@@ -759,6 +763,9 @@ let proc: Subprocess<"ignore", "pipe", "inherit"> | null = null;
 let port = 0;
 const tmp = mkdtempSync(join(tmpdir(), "agg-actions-"));
 
+// #10467: starting the aggregator subprocess can take longer than bun's
+// default 5 s hook budget on a loaded machine; give the hook room to
+// reach its own readiness deadline and fail with that message instead.
 beforeAll(async () => {
   port = 6300 + Math.floor(Math.random() * 700);
   writeFileSync(join(tmp, "comments.json"), JSON.stringify({ version: 1, comments: [] }));
@@ -791,7 +798,7 @@ beforeAll(async () => {
     await Bun.sleep(120);
   }
   expect(ready).toBe(true);
-});
+}, 60_000);
 
 afterAll(() => {
   proc?.kill();

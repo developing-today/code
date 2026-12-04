@@ -28,6 +28,7 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/diagnose"
 	"github.com/developing-today/code/pkgs/mcpx/internal/execsvc"
 	"github.com/developing-today/code/pkgs/mcpx/internal/logging"
+	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
 	"github.com/developing-today/code/pkgs/mcpx/internal/preflight"
 	"github.com/developing-today/code/pkgs/mcpx/internal/runner"
 	"github.com/developing-today/code/pkgs/mcpx/internal/source"
@@ -105,10 +106,12 @@ func (a *App) ensure(ctx context.Context) (*Client, error) {
 	if a.client != nil && a.connected {
 		return a.client, nil
 	}
+	inlineMode := a.Settings().String("daemon.inline")
 	c, ladder, err := a.Connect(ctx, ConnectOptions{
 		Endpoint:    a.Settings().String("daemon.endpoint"),
 		AllowSpawn:  a.Settings().Bool("daemon.autostart"),
-		AllowInline: a.Settings().Bool("daemon.inline"),
+		AllowInline: inlineMode == "fallback" || inlineMode == "always",
+		ForceInline: inlineMode == "always",
 	})
 	if err != nil {
 		return nil, err
@@ -221,7 +224,10 @@ func (a *App) CmdTypes(ctx context.Context, args []string) error {
 	return nil
 }
 
-// ensureSchemas triggers a fetch for namespaces that have never been read.
+// ensureSchemas blocks for the selected namespaces when they have never been
+// read. An explicit --ns selection is a first use (#1868 point 3 slice 2):
+// it awaits that namespace's schema read instead of serving a stub, while
+// the implicit ensureAnySchemas path only starts the read in the background.
 //
 // Selectors may name a tool ("chrome_devtools.click"); only the namespace part
 // is validated here, because whether a tool exists is a question for the
@@ -633,7 +639,9 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 	nsFlag := fs.String("ns", "", "restrict the client to these namespaces (comma separated)")
 	rt := fs.String("runtime", "",
 		"javascript runtime: auto, deno, bun, node, a name from script.runtimes, or a path")
-	timeout := fs.Duration("timeout", 0, "kill the script after this long (0 = no limit)")
+	lang := fs.String("language", "",
+		"script language: auto, typescript, javascript, python, or roc (default: script.language)")
+	timeout := fs.Duration("timeout", 0, "kill the script after this long (default: exec.timeout; 0 = no limit)")
 	keep := fs.Bool("keep", false, "keep the generated client and script for inspection")
 	session := fs.String("session", "", "session key (default: a fresh one per run)")
 	format := fs.String("format", "", "log rendering: text, json, json-pretty, logfmt, compact, bare")
@@ -662,7 +670,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 	noLauncher := fs.Bool("no-launcher", false,
 		"run the script with no launcher: no globals, no capture, no wrapper")
 	typecheck := fs.String("typecheck", "",
-		"check the program before running it: off, types, strict (on aliases types)")
+		"check the program before running it: off, syntax (parse only), types, strict (on aliases types)")
 	promptFlag := fs.String("prompt", "",
 		"synthesize and execute a script from a natural language prompt")
 	validateFlag := fs.Bool("validate", false,
@@ -793,7 +801,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		if err := a.ensureSchemas(ctx, c, ns); err != nil {
 			return err
 		}
-	} else if err := a.ensureAnySchemas(ctx, c); err != nil {
+	} else if err := a.ensureRunSchemas(ctx, c); err != nil {
 		return err
 	}
 
@@ -847,6 +855,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		prefix: prefix, suffix: suffix, before: before, onSuccess: onSuccess,
 		onError: onError, launcher: *launcherFlag, noLauncher: *noLauncher,
 		typecheck: *typecheck, allowRepeat: allowRepeat, noConsole: *noConsole,
+		command: name,
 	})
 	if serr != nil {
 		return serr
@@ -861,10 +870,35 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		}
 	}
 
+	// The language comes from the fully merged settings. A preset is
+	// parsed into the hand-written --language pointer before the
+	// command line runs, so preferring that pointer would let a
+	// preset's --language discard an explicit --script-language,
+	// which the binding records in the resolved set at the flag
+	// layer, above the preset layer (Codex review, PR #7818). The
+	// resolved setting wins whenever one was given; a --language on
+	// the command line itself still wins over both, because the
+	// final parse set the pointer after every preset ran.
+	languagePref := *lang
+	if a.Settings().Given("script.language") {
+		languagePref = a.Settings().String("script.language")
+	}
+	if _, given := scanFlag(fs, args, "language"); given {
+		languagePref = *lang
+	}
+	// exec.timeout bounds a script wherever it runs. --timeout, when given,
+	// still wins, including --timeout 0 for no limit; without it the setting
+	// applies here as it does on the daemon, where it was the only place it
+	// was read (docs/in-name-only.md).
+	if _, given := scanFlag(fs, args, "timeout"); !given {
+		*timeout = a.Settings().Duration("exec.timeout")
+	}
+
 	if elsewhere {
 		return a.execOnDaemon(ctx, c, fs, inline, ns, sessionKey, eo,
 			execRemoteFlags{timeout: *timeout, runtime: *rt, permissions: *perms,
-				export: *export, session: sessionKey, shape: shape, dryRun: *dryRunFlag,
+				language: languagePref,
+				export:   *export, session: sessionKey, shape: shape, dryRun: *dryRunFlag,
 				remoteFile: *remoteFile})
 	}
 	// This process is about to start the script, so it checks first. The
@@ -899,6 +933,9 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 	// and never fails the run -- a daemon without the route leaves clients
 	// empty and the run as it was.
 	clients := map[string]runner.Client{}
+	if roc, rocErr := c.ClientModuleLanguage(ctx, codegen.Roc.Name, ns, "", a.Profile); rocErr == nil && roc != clientSrc {
+		clients[codegen.Roc.Name] = runner.Client{Module: roc}
+	}
 	if py, pyerr := c.ClientModuleLanguage(ctx, codegen.Python.Name, ns, "", a.Profile); pyerr == nil && py != clientSrc {
 		// A daemon from before #1917 Phase 2 ignores ?language and answers
 		// with the TypeScript module; installing that as mcpx_client.py
@@ -1010,9 +1047,12 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		GlobalsSource:  globalsSrc,
 		Clients:        clients,
 		CaptureConsole: shape.captureConsole,
+		Compile:        shape.compile,
 		Runtime:        runtimePref,
+		Language:       languagePref,
 		Interpreter:    interpreterPref,
 		CwdPolicy:      cwdPolicy,
+		Devshell:       set.String("script.devshell"),
 		ConfigDir:      configDir,
 		Setup:          rtSetup,
 		Timeout:        *timeout,
@@ -1076,8 +1116,10 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		opts.Env["MCPX_TRANSPORT_BEARER_TOKEN"] = tok
 	}
 	opts.TypeCheck = shape.typecheck
+	opts.TypeCheckDefaulted = shape.checkDefaulted
 	opts.TypeCheckOnError = shape.checkOnError
 	opts.TypeCheckOnUnsupported = shape.checkOnUnsupported
+	opts.CheckJs = shape.checkJs
 	opts.Imports = shape.imports
 	opts.ImportsOnDynamic = shape.importsOnDynamic
 	opts.ImportsOnMissing = shape.importsOnMissing
@@ -1166,7 +1208,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 	if derr != nil {
 		return derr
 	}
-	svc := a.localService(store, c.Socket())
+	svc := a.localService(store, c, cfg)
 	wire := execsvc.Options{
 		Session:   sessionKey,
 		Output:    eo.Output,
@@ -1241,7 +1283,9 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 			return err
 		}
 	} else if eo.Output != execsvc.OutputStream {
+		a.reportFinalResult(res)
 		a.reportArtifacts(res)
+		a.reportHooks(res)
 	}
 	if res.ExitCode != 0 {
 		return &exitStatusError{code: res.ExitCode}
@@ -1263,6 +1307,23 @@ func runEnvelope(res *execsvc.Result, stdout string, logs []logging.Record, stre
 	if res.TimedOut {
 		env["timedOut"] = true
 	}
+	if res.Error != "" {
+		env["error"] = res.Error
+	}
+	if res.ErrorKind != "" {
+		// The typed failure kind (CODE-30) travels with the error, so
+		// a CLI consumer can branch on it exactly like an HTTP caller
+		// reading the structured Result (Codex review, PR #9205).
+		env["errorKind"] = res.ErrorKind
+	}
+	// Retained hook frames ride in the envelope: a prompt hook's
+	// advice and warnings live only in its frame, and this path
+	// runs with a nil sink, so without this a --json caller paid
+	// for a model call whose entire effect was discarded (Codex
+	// review, PR #9021).
+	if len(res.Hooks) > 0 {
+		env["hooks"] = res.Hooks
+	}
 	if res.StdoutTruncated {
 		env["stdoutTruncated"] = true
 	}
@@ -1274,10 +1335,28 @@ func runEnvelope(res *execsvc.Result, stdout string, logs []logging.Record, stre
 			env["result"] = parsed
 		}
 	}
+	// The service's result outranks the envelope's own stdout parse:
+	// a final-expression capture (CODE-19) or a hook replacement is
+	// the run's answer even when stdout parses to something else,
+	// and a deliberate null is an answer too.
+	if res.Result != nil {
+		env["result"] = res.Result
+	} else if res.ResultPresent {
+		env["result"] = nil
+	}
 	if len(streamed) > 0 {
 		values := make([]json.RawMessage, 0, len(streamed))
 		for _, v := range streamed {
 			values = append(values, v.Value)
+		}
+		// The service rewrites the emits it kept once the run ends:
+		// artifacts.interceptImages swaps an image or audio body for a
+		// resource_link to the stored artifact. The values collected live
+		// predate that, so taking them put the whole base64 body in the
+		// document beside the artifact meant to replace it. The service's
+		// copy is the same values in the same order, so prefer it.
+		if len(res.Emits) == len(values) {
+			values = res.Emits
 		}
 		env["results"] = values
 	}
@@ -1326,14 +1405,15 @@ func firstNonEmpty(v ...string) string {
 	return ""
 }
 
-// ensureAnySchemas fetches schemas when a namespace has none yet.
+// ensureAnySchemas starts a schema read when a namespace has none yet and
+// returns without waiting for it (#1868 point 3 slice 2).
 //
-// It used to stop at the first namespace that was cached, so a server whose
-// first fetch was still in flight -- an adapter, which is mcpx spawning
-// itself, is reliably slower than a small upstream -- was silently missing
-// from the generated client while its neighbours were present. A namespace
-// whose fetch failed has an error to show instead and is not retried here,
-// or every command would pay for one broken server.
+// Cached namespaces serve immediately from the generated typed stubs (PR
+// #12027); the first use of a cold namespace awaits its schema read
+// daemon-side via CallGenerated, so no entry path pays a blocking full
+// Refresh up front. A namespace whose fetch failed has an error to show
+// instead and is not retried here, or every command would pay for one
+// broken server; its error surfaces via `mcpx ls` without hanging.
 func (a *App) ensureAnySchemas(ctx context.Context, c *Client) error {
 	known, err := c.Namespaces(ctx, a.Profile)
 	if err != nil {
@@ -1343,6 +1423,49 @@ func (a *App) ensureAnySchemas(ctx context.Context, c *Client) error {
 	for _, n := range known {
 		if !n.Cached && n.Error == "" {
 			missing = true
+		}
+	}
+	if !missing {
+		return nil
+	}
+	a.notice("reading tool schemas in the background; cached namespaces are ready now...")
+	a.startBackgroundRefresh(c)
+	return nil
+}
+
+// startBackgroundRefresh re-reads schemas without making the caller wait.
+// The context is detached: cancelling the invoking command must not cancel
+// the read another command is about to use. Errors stay on the daemon and
+// surface through the next `mcpx ls` instead of failing this command.
+func (a *App) startBackgroundRefresh(c *Client) {
+	timeout := a.Settings().Duration("daemon.refreshTimeout")
+	if timeout <= 0 {
+		timeout = defaults.RefreshTimeout
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		_, _ = c.Refresh(ctx)
+	}()
+}
+
+// ensureRunSchemas blocks until every mounted namespace has schemas.
+// A script reads the generated client (tool listings, describe) locally,
+// so serving it a cold empty client is wrong even though tool *calls*
+// would await their schema read daemon-side via CallGenerated. This is
+// the pre-#1868 blocking behavior, kept for run only: every other
+// implicit path backgrounds the refresh (ensureAnySchemas), and an
+// explicit --ns selection blocks in ensureSchemas.
+func (a *App) ensureRunSchemas(ctx context.Context, c *Client) error {
+	known, err := c.Namespaces(ctx, a.Profile)
+	if err != nil {
+		return err
+	}
+	missing := false
+	for _, n := range known {
+		if !n.Cached && n.Error == "" {
+			missing = true
+			break
 		}
 	}
 	if !missing {
@@ -1648,7 +1771,64 @@ func (a *App) CmdStop(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Println("daemon stopped")
+	a.reapStoppedSupervisors(a.Paths.State, a.ConfigPath)
 	return nil
+}
+
+// reapStoppedSupervisors terminates the supervisors of configPath's
+// servers in stateDir (#9963). Supervisors are built to outlive
+// daemon restarts — a restarted frontend re-adopts the same child —
+// so daemon shutdown alone never reaps them; an explicit `mcpx stop`
+// is the operator's "nothing of this config runs any more", and it
+// reaps every instance of the config's servers, primary and scoped.
+// A supervisor that still refuses after a short retry (the stopped
+// daemon's detach lands asynchronously; another live frontend may
+// also own it) is reported and left in place. A config that no longer
+// loads reaps nothing: stop must not fail over cleanup.
+func (a *App) reapStoppedSupervisors(stateDir, configPath string) {
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "  %s: reap supervisors: %v\n", configPath, err)
+		return
+	}
+	names := make([]string, 0, len(cfg.MCPServers))
+	for name := range cfg.MCPServers {
+		names = append(names, name)
+	}
+	var outcomes []mcpclient.SupervisorScanOutcome
+	// A stopped daemon's detach lands only once its pools finish
+	// draining, which takes up to limits.execDrainTimeout after the
+	// shutdown began — while waitUntilStopped above already returned,
+	// because the HTTP listener closes first. So a refusal can persist
+	// for the whole drain window; retry until it is over rather than
+	// for a fixed few attempts, or the reap gives up mid-drain and the
+	// child outlives the stop it was cut by.
+	deadline := time.Now().Add(defaults.ExecDrainTimeout + defaults.ExecDrainGrace)
+	for {
+		outcomes = mcpclient.ReapSupervisors(stateDir, names, nil)
+		refused := false
+		for _, o := range outcomes {
+			if o.Action == "refused" {
+				refused = true
+			}
+		}
+		if !refused || !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(defaults.SupervisorReapRetry)
+	}
+	reaped := 0
+	for _, o := range outcomes {
+		switch o.Action {
+		case "reaped", "stale-removed":
+			reaped++
+		case "refused":
+			fmt.Fprintf(os.Stderr, "  %s: supervisor %s left in place: %s\n", configPath, filepath.Base(o.Socket), o.Detail)
+		}
+	}
+	if reaped > 0 {
+		fmt.Printf("reaped %d supervisor(s) for %s\n", reaped, configPath)
+	}
 }
 
 // daemonListing pairs a daemon record with the state directory it was
@@ -1713,6 +1893,7 @@ func (a *App) stopAll(ctx context.Context) error {
 		}
 		stopped++
 		fmt.Printf("stopped daemon for %s (pid %d)\n", info.ConfigPath, info.PID)
+		a.reapStoppedSupervisors(p.State, info.ConfigPath)
 	}
 	if stopped == 0 {
 		fmt.Println("no running daemons found")
@@ -2344,6 +2525,9 @@ type scriptFlags struct {
 	prefix, suffix, before, onSuccess, onError, allowRepeat *repeatable
 	launcher, typecheck                                     string
 	noLauncher, noConsole                                   bool
+	// command is the invoking command ("run" or "exec"): script.check's
+	// per-command default keys on it (#1868 point 4).
+	command string
 }
 
 // scriptShape is everything about a run that decides what program is built.
@@ -2355,15 +2539,20 @@ type scriptShape struct {
 	hooks                                       *hookGate
 	env                                         map[string]string
 	typecheck, checkOnError, checkOnUnsupported string
-	imports, importsOnDynamic                   string
-	importsOnMissing                            string
-	importsCrossProject                         string
-	importsNetwork                              string
-	launcher, launcherName                      string
-	allowRepeat                                 []string
-	captureConsole                              bool
-	prefix, suffix                              []string
-	before, onSuccess, onError                  []string
+	compile                                     string
+	// checkDefaulted says the check is on only because run's
+	// per-command default switched it on (#1868 point 4).
+	checkDefaulted             bool
+	checkJs                    bool
+	imports, importsOnDynamic  string
+	importsOnMissing           string
+	importsCrossProject        string
+	importsNetwork             string
+	launcher, launcherName     string
+	allowRepeat                []string
+	captureConsole             bool
+	prefix, suffix             []string
+	before, onSuccess, onError []string
 }
 
 // inlineSource splices prefix and suffix lines around a snippet. A snippet is
@@ -2403,6 +2592,17 @@ func (sh scriptShape) inlineSource(args []string) string {
 func (sh scriptShape) phases() runner.Phases {
 	return runner.Phases{Before: sh.before, Prefix: sh.prefix, OnSuccess: sh.onSuccess,
 		OnError: sh.onError, Suffix: sh.suffix}
+}
+
+// scriptCheckFor applies script.check's per-command default (#1868
+// point 4): the registry default is off, but run defaults the check on
+// (types) while exec stays off. A value given in any spelling — file,
+// variable, flag — is explicit and always wins, for both commands.
+func scriptCheckFor(command, resolved string, explicit bool) string {
+	if command == "run" && !explicit {
+		return "types"
+	}
+	return resolved
 }
 
 func (a *App) resolveScriptShape(cfg *config.Config, f scriptFlags) (scriptShape, error) {
@@ -2466,9 +2666,13 @@ func (a *App) resolveScriptShape(cfg *config.Config, f scriptFlags) (scriptShape
 
 	// Read the canonical setting after resolution so legacy path, variable,
 	// and flag spellings all pass through the same value normalization.
-	sh.typecheck = a.Settings().String("script.check")
+	checkExplicit := a.Settings().Given("script.check") || f.typecheck != ""
+	sh.checkDefaulted = f.command == "run" && !checkExplicit
+	sh.typecheck = scriptCheckFor(f.command, a.Settings().String("script.check"), checkExplicit)
 	sh.checkOnError = a.Settings().String("script.checkOnError")
 	sh.checkOnUnsupported = a.Settings().String("script.checkOnUnsupported")
+	sh.checkJs = a.Settings().Bool("script.checkJs")
+	sh.compile = a.Settings().String("script.compile")
 
 	// No short flag spelling: the registry value is the whole story, from
 	// the generated --script-imports flag, a variable, or the config file.

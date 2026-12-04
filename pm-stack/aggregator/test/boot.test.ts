@@ -1,17 +1,35 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, type Subprocess } from "bun";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Boots the real server on an ephemeral port and verifies the fixture-backed
 // app serves all four views and its health/JSON endpoints.
 let proc: Subprocess<"ignore", "pipe", "inherit"> | null = null;
 let port = 0;
+const reportRecordsFile = join(tmpdir(), `pm-agg-report-review-${crypto.randomUUID()}.jsonl`);
 
+// #10467: starting the aggregator subprocess can take longer than bun's
+// default 5 s hook budget on a loaded machine; give the hook room to
+// reach its own readiness deadline and fail with that message instead.
 beforeAll(async () => {
   port = 4100 + Math.floor(Math.random() * 1000);
   proc = spawn({
     cmd: ["bun", "run", "src/server.ts"],
     cwd: import.meta.dir + "/..",
-    env: { ...Bun.env, PM_AGG_PORT: String(port), PM_AGG_SOURCE: "fixtures" },
+    env: {
+      ...Bun.env,
+      PM_AGG_PORT: String(port),
+      // The spawned server's freshness IPC listener defaults to the live
+      // port (4871); on any machine running the live aggregator — the
+      // laptop this hub runs on — the bind collides (EADDRINUSE) and the
+      // child dies before readiness. Pin the child to a sibling port the
+      // same way the other server-booting suites do (#1047 slice).
+      PM_AGG_FRESHNESS_PORT: String(port + 1000),
+      PM_AGG_SOURCE: "fixtures",
+      PM_AGG_STORE_BACKEND: "file",
+      PM_AGG_REPORT_RECORDS_FILE: reportRecordsFile,
+    },
     stdout: "pipe",
     stderr: "inherit",
   });
@@ -30,7 +48,7 @@ beforeAll(async () => {
     await Bun.sleep(120);
   }
   expect(ready).toBe(true);
-});
+}, 60_000);
 
 afterAll(() => {
   proc?.kill();
@@ -43,6 +61,25 @@ describe("server boots from fixtures", () => {
     const body = (await res.json()) as { status: string; source: { board: string } };
     expect(body.status).toBe("ok");
     expect(body.source.board).toBe("fixtures");
+  });
+
+  test("search routes expose in-process stage timings", async () => {
+    // Oracle: each named timing is recorded by the search path while it runs
+    // and is returned in the standard Server-Timing response header.
+    const expected = ["board", "roadmap", "registry", "dns", "usage", "orchestration", "items", "search"];
+    const json = await fetch(`http://127.0.0.1:${port}/api/search.json?q=fleet`);
+    expect(json.status).toBe(200);
+    const jsonTiming = json.headers.get("server-timing") ?? "";
+    for (const stage of [...expected, "serialize", "total"]) {
+      expect(jsonTiming).toMatch(new RegExp(`(?:^|,\\s*)${stage};dur=\\d+(?:\\.\\d+)?`));
+    }
+
+    const page = await fetch(`http://127.0.0.1:${port}/search?q=fleet`);
+    expect(page.status).toBe(200);
+    const pageTiming = page.headers.get("server-timing") ?? "";
+    for (const stage of [...expected, "render", "total"]) {
+      expect(pageTiming).toMatch(new RegExp(`(?:^|,\\s*)${stage};dur=\\d+(?:\\.\\d+)?`));
+    }
   });
 
   test("item JSON exposes ready-for-agent dispatch state and provenance", async () => {
@@ -130,6 +167,17 @@ describe("server boots from fixtures", () => {
     expect(await res.text()).toContain("Roadmap");
   });
 
+  test("report review route exposes explicit append-only conflict choices", async () => {
+    const page = await fetch(`http://127.0.0.1:${port}/reports`);
+    expect(page.status).toBe(200);
+    const body = await page.text();
+    expect(body).toContain("Report conflict review");
+    expect(body).toContain("No comparable report-block conflicts found");
+    const api = await fetch(`http://127.0.0.1:${port}/api/reports.json`);
+    expect(api.status).toBe(200);
+    expect(await api.json()).toEqual({ records: [], conflicts: [] });
+  });
+
   test("quota and attention pages render", async () => {
     const quota = await (await fetch(`http://127.0.0.1:${port}/quota`)).text();
     const attention = await (await fetch(`http://127.0.0.1:${port}/attention`)).text();
@@ -141,7 +189,7 @@ describe("server boots from fixtures", () => {
     // in from the fragment endpoints. The honesty assertions (#1139)
     // now run against the header fragment that carries them.
     expect(attention.includes("/assets/datastar.js")).toBe(true);
-    expect(attention.includes("data-on-load=\"@get('/frag/attention/header')\"")).toBe(true);
+    expect(attention.includes("data-init=\"@get('/frag/attention/header')\"")).toBe(true);
     const header = await (await fetch(`http://127.0.0.1:${port}/frag/attention/header`)).text();
     // Fixtures carry no orchestration section, so the tier honesty
     // banner renders and the tier counts are "unknown", never 0 (#1139).
@@ -165,6 +213,11 @@ describe("server boots from fixtures", () => {
     const queues = await (await fetch(`http://127.0.0.1:${port}/frag/attention/queues`)).text();
     expect(queues).toContain('id="attn-queues"');
     expect(queues).toContain('id="drew"');
+    // #10605: every /frag/* payload is outer-mode and carries no init
+    // trigger; only the shell placeholders own the first fetch.
+    for (const payload of [board, queues]) expect(payload).not.toContain("data-init");
+    const attentionShell = await (await fetch(`http://127.0.0.1:${port}/attention`)).text();
+    expect(attentionShell).toContain(`data-init="@get('/frag/attention/queues'`);
   });
 
   test("today page + slice-2 JSON endpoints (today, coverage, horizons)", async () => {
@@ -199,11 +252,24 @@ describe("server boots from fixtures", () => {
     const shell = await (await fetch(`http://127.0.0.1:${port}/queue`)).text();
     expect(shell).toContain("Queue visibility");
     expect(shell).toContain("/frag/queue");
+    // #10605: first paint must fetch the fragment with no freshness
+    // event. `data-init` is the Datastar v1 one-shot init; the old
+    // `data-on-load` was a v0-era attribute the bundle never fired.
+    expect(shell).toContain(`data-init="@get('/frag/queue')"`);
+    expect(shell).toContain(`data-on:dashrefresh__window="@get('/frag/queue')"`);
+    expect(shell).not.toContain("data-on-load");
     const full = await (await fetch(`http://127.0.0.1:${port}/queue?full=1`)).text();
     for (const heading of ["In progress", "Blocked", "Done recently", "Next up"]) expect(full).toContain(heading);
     const fragment = await (await fetch(`http://127.0.0.1:${port}/frag/queue`)).text();
     expect(fragment).toContain("datastar-patch-elements");
     expect(fragment).toContain('id="queue-main"');
+    // The fragment replaces the shell element in `mode outer`, so it must
+    // carry NO init/load trigger (#10605): a re-initialising payload would
+    // fetch itself again on every patch — an infinite fetch loop. Refresh
+    // stays on dashrefresh only.
+    expect(fragment).not.toContain("data-init");
+    expect(fragment).not.toContain("data-on-load");
+    expect(fragment).toContain(`data-on:dashrefresh__window="@get('/frag/queue')"`);
     const api = (await (await fetch(`http://127.0.0.1:${port}/api/queue.json`)).json()) as {
       inProgress: unknown[];
       blocked: unknown[];

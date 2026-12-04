@@ -25,15 +25,10 @@ name: cold-store-reaper
 # job provisions Python and zstd as well.
 
 on:
-  pull_request:
-    paths:
-      - "pkgs/cold-store-reaper/**"
-      - ".github/workflows/cold-store-reaper.yml"
-  push:
-    branches: [main]
-    paths:
-      - "pkgs/cold-store-reaper/**"
-      - ".github/workflows/cold-store-reaper.yml"
+  schedule:
+    # Nightly instead of on every push to main (Drew, 2026-11-16; see
+    # .github/ci-policy.md "Nightly main CI").
+    - cron: "17 7 * * *"
   workflow_dispatch:
 
 permissions:
@@ -63,7 +58,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.1.0
         with:
           node-version: 24
 
@@ -88,7 +83,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.1.0
         with:
           node-version: 24
 

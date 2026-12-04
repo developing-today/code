@@ -1,0 +1,21 @@
+[app]
+id = "lounge"
+name = "Lounge"
+version = "0.1.0"
+description = "Presence and capabilities lounge app welcoming arrivals via chat.say and polling time.now across roc-world, roc-web-wasm, and roc-stdio."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/lounge"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/lounge-web.wasm"
+purity = "impure"
+permissions = ["players", "time.tick:5000", "chat.say", "time.now"]

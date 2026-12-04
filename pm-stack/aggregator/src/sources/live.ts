@@ -3,7 +3,7 @@
 // the projector's /items and /comments for live ref state and the comment
 // projection. Anything a reader cannot reach falls back to fixtures, and the
 // provenance strings say exactly which facet is live vs fixture-backed.
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import type { Config } from "../config.ts";
@@ -23,11 +23,12 @@ import {
   poolAvailableFromFeed,
   poolFromFeed,
   projectAuditFromFeed,
+  designBoardsFromFeed,
   type FleetFeed,
   type SectionDiagnosis,
 } from "../feed.ts";
 import type { RepoCensus } from "../coverage.ts";
-import { isSessionRecord, mergeRecords, recordFromSessionEntry } from "../registry.ts";
+import { isSessionRecord, mergeRecords, migrateRegistryProvenance, recordFromSessionEntry } from "../registry.ts";
 import type { NewStreamEvent } from "../events.ts";
 import type { FreshnessInput } from "../freshness.ts";
 import {
@@ -37,12 +38,25 @@ import {
   type KaneoCardSnapshot,
 } from "../activity.ts";
 import { isRecord } from "../validate.ts";
+import { fetchIssueBodySnapshot, type Phase12Snapshot } from "../phase12.ts";
+import { loadPhaseMapping, type PhaseMappingSnapshot } from "../phase-mapping.ts";
+import { loadProjectDoc, type ProjectDocSnapshot, type ProjectDocTarget } from "../project-doc.ts";
+import { fetchBuildHealthSnapshot, type BuildHealthSnapshot } from "../build-health.ts";
+import {
+  fetchQueueSnapshot,
+  readBrokerToken,
+  unavailableQueueSnapshot,
+  QUEUE_STALE_MS,
+  type QueueSnapshot,
+} from "../queue.ts";
+import { F12_DESIGN_ISSUE_NUMBER, parseF12Items, parseTimelinePrRefs, type F12PrRef } from "../f12-readiness.ts";
 import { buildAttentionFlags, buildQuotaActions, quotaActionFlags } from "../derive.ts";
 import { validateRoadmapHorizon } from "../roadmap-horizon.ts";
+import { describeRepoRoadmapSection, mergeRoadmapRows, readRepoRoadmaps } from "./repo-roadmap.ts";
 import { summarizeDns } from "../dns.ts";
 import {
   applyCloudflareExport,
-  applySupabaseExport,
+  applyPaygSettlements,
   extractCharges,
   extractPaygLines,
   extractSaasServices,
@@ -50,15 +64,21 @@ import {
   extractUninstrumentedServices,
 } from "../saas-extract.ts";
 import { mergeChargeRows } from "../charges-collect.ts";
-import type { CloudflareExportDoc, SupabaseExportDoc } from "../saas-extract.ts";
+import type { CloudflareExportDoc } from "../saas-extract.ts";
 import { poolItemToGhItem } from "../projects.ts";
-import { createNeedsDrewSweeper, type NeedsDrewCensus } from "../needs-drew.ts";
+import { createNeedsUserSweeper, needsUserSweepTtlMs, type NeedsUserCensus } from "../needs-drew.ts";
 import { INITIAL_STANDING_AUTO, sanitizeTierItemExtensions, withUserFallbacks } from "../tier-items.ts";
 import { assembleWorkItems } from "../work-items.ts";
-import { overlayQuotaCurrent, overlayTursoUsage, parseQuotaCurrent } from "../quota-current.ts";
-import { SnapshotStore } from "../snapshots.ts";
+import {
+  overlayQuotaCurrent,
+  overlayTursoUsage,
+  readQuotaCurrentFile,
+  readQuotaHeartbeatFile,
+  latestQuotaHeartbeat,
+  overlayStandaloneQuotaHeartbeat,
+} from "../quota-current.ts";
+import { SnapshotStore, type SnapshotsRemote } from "../snapshots.ts";
 import { gristDocUrl, kaneoTaskUrl } from "../service-links.ts";
-import { fixtureSource } from "./fixtures.ts";
 
 // Cap `t` at `max` UTF-16 code units, but never leave half of a surrogate
 // pair at the cut (#7740, mirroring the #7694-family capUnits guard): an
@@ -103,25 +123,37 @@ import {
   refUrl,
 } from "../model.ts";
 import type { Source } from "../source.ts";
-
-interface FetchResult {
-  ok: boolean;
-  json: unknown;
-}
-
-async function getJson(
-  url: string,
-  headers: Record<string, string> = {},
-  init: RequestInit = {},
-): Promise<FetchResult> {
-  try {
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(8000), ...init });
-    if (!res.ok) return { ok: false, json: { status: res.status } };
-    return { ok: true, json: await res.json() };
-  } catch (err) {
-    return { ok: false, json: { error: String(err) } };
-  }
-}
+import { getJson } from "./http.ts";
+import {
+  LatestCommentsCache,
+  createHttpProjectorReader,
+  createStoreProjectorReader,
+  mergeLinks,
+  type ProjectorReader,
+} from "./projector.ts";
+export {
+  LATEST_COMMENTS_TTL_MS,
+  LatestCommentsCache,
+  createHttpProjectorReader,
+  createStoreProjectorReader,
+  latestPerRef,
+  mapProjectorComment,
+  mapProjectorLinks,
+  mapProjectorItem,
+  mergeLinks,
+  parseProjectorLabels,
+  projectorComments,
+  projectorItems,
+  projectorLatestComments,
+  projectorLinks,
+} from "./projector.ts";
+export type {
+  ProjectorCommentRow,
+  ProjectorItemRow,
+  ProjectorLinkRow,
+  ProjectorReader,
+  ProjectorStoreReaderDeps,
+} from "./projector.ts";
 
 // --- Kaneo --------------------------------------------------------------
 
@@ -317,248 +349,33 @@ async function gristRoadmap(cfg: Config): Promise<RoadmapRow[]> {
   return records.map((rec) => mapGristRoadmapRecord(cfg.grist.docId, rec));
 }
 
-// --- Projector (J's service, pm-stack/projector) -------------------------
-// The wire schema is the projector's schema.sql: snake_case fields, `state`
-// is only open|closed with `merged` as a separate 0/1 flag, and
-// `labels`/`assignees` are JSON array *strings*. Map rows to the read model
-// here; nothing else in the app sees the wire shape.
-
-export interface ProjectorItemRow {
-  ref: string;
-  repo: string;
-  number: number;
-  kind: "issue" | "pr";
-  url: string;
-  title: string;
-  state: "open" | "closed";
-  state_reason?: string | null;
-  draft?: number | boolean;
-  merged?: number | boolean;
-  author?: string | null;
-  labels?: string | string[];
-  assignees?: string | string[];
-  created_at: string;
-  updated_at: string;
-  closed_at?: string | null;
-  merged_at?: string | null;
-}
-
-export interface ProjectorCommentRow {
-  id: string;
-  ref: string;
-  kind: Comment["kind"];
-  author?: string | null;
-  body?: string | null;
-  created_at: string;
-  url?: string;
-  path?: string | null;
-  line?: number | null;
-  review_state?: string | null;
-  commit_id?: string | null;
-  deleted?: number | boolean;
-}
-
-export interface ProjectorLinkRow {
-  subject: string;
-  ref: string;
-  relation: string;
-  note?: string | null;
-  created_by?: string | null;
-  created_at?: string;
-}
-
-const asBool = (v: number | boolean | undefined): boolean => v === 1 || v === true;
-
-export function parseProjectorLabels(labels: string | string[] | undefined): string[] {
-  if (Array.isArray(labels)) return labels;
-  if (typeof labels !== "string" || labels === "") return [];
-  try {
-    const parsed: unknown = JSON.parse(labels);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-export function mapProjectorItem(row: ProjectorItemRow): GhItem {
-  return {
-    ref: row.ref,
-    kind: row.kind,
-    url: row.url,
-    title: row.title,
-    state: asBool(row.merged) ? "merged" : row.state,
-    draft: asBool(row.draft),
-    labels: parseProjectorLabels(row.labels),
-    author: row.author ?? "",
-    updatedAt: row.updated_at,
-  };
-}
-
-export function mapProjectorComment(row: ProjectorCommentRow): Comment {
-  return {
-    id: String(row.id),
-    ref: row.ref,
-    kind: row.kind,
-    author: row.author ?? "",
-    body: row.body ?? "",
-    createdAt: row.created_at,
-    // #6243 (ref contract rule 4): row.ref is stored projector data; the
-    // stored url wins, and the refUrl fallback fires only for a ref the
-    // shared rule accepts - an invalid stored ref yields no URL instead
-    // of throwing out of the map (cf. the #6211 read gate for links).
-    url: row.url ?? (isValidRef(row.ref) ? refUrl(row.ref, row.kind === "issue_comment" ? "issue" : "pr") : ""),
-    path: row.path ?? undefined,
-    line: row.line ?? undefined,
-    reviewState: row.review_state ?? undefined,
-    deleted: asBool(row.deleted),
-  };
-}
-
-/** Union two link lists, deduped by ref+relation (first relation wins). */
-export function mergeLinks(existing: Link[], extra: Link[]): Link[] {
-  const seen = new Set(existing.map((l) => `${l.ref}|${l.relation}`));
-  const out = [...existing];
-  for (const l of extra) {
-    const key = `${l.ref}|${l.relation}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      out.push(l);
-    }
-  }
-  return out;
-}
-
-const RELATIONS = new Set<string>(["tracks", "implements", "relates"]);
-const asRelation = (v: string): Link["relation"] => (RELATIONS.has(v) ? (v as Link["relation"]) : "relates");
-
-/**
- * Refs travel in the query string, and the projector (Bun.serve) rejects
- * request lines past ~16KB with HTTP 431 — at ~30 encoded chars per ref
- * that ceiling is only ~500 refs, which the board prime outgrew on
- * 2026-10-27: the prime's comments/items reads failed over to fixtures
- * while single-item pages (a handful of refs) stayed live. Chunk every
- * multi-ref read so each request stays far below the limit.
- */
-const PROJECTOR_REFS_PER_REQUEST = 200;
-
-function refChunks(refs: RefKey[]): RefKey[][] {
-  const chunks: RefKey[][] = [];
-  for (let i = 0; i < refs.length; i += PROJECTOR_REFS_PER_REQUEST) {
-    chunks.push(refs.slice(i, i + PROJECTOR_REFS_PER_REQUEST));
-  }
-  return chunks;
-}
-
-export async function projectorItems(baseUrl: string, refs: RefKey[]): Promise<Map<RefKey, GhItem> | null> {
-  if (refs.length === 0) return new Map();
-  // Refs contain `#` — they must be percent-encoded or the `#` starts a
-  // fragment and the projector never sees the number.
-  const out = new Map<RefKey, GhItem>();
-  for (const chunk of refChunks(refs)) {
-    const r = await getJson(`${baseUrl}/items?refs=${encodeURIComponent(chunk.join(","))}`);
-    if (!r.ok) return null;
-    const rows = (r.json as { items?: ProjectorItemRow[] }).items ?? [];
-    for (const row of rows) out.set(row.ref, mapProjectorItem(row));
-  }
-  return out;
-}
-
-export async function projectorComments(baseUrl: string, refs: RefKey[]): Promise<Comment[] | null> {
-  if (refs.length === 0) return [];
-  const out: Comment[] = [];
-  for (const chunk of refChunks(refs)) {
-    const r = await getJson(`${baseUrl}/comments?refs=${encodeURIComponent(chunk.join(","))}`);
-    if (!r.ok) return null;
-    out.push(
-      ...((r.json as { comments?: ProjectorCommentRow[] }).comments ?? [])
-        .map(mapProjectorComment)
-        .filter((c) => !c.deleted),
-    );
-  }
-  return out;
-}
-
-/** The latest non-deleted comment per ref, from a list in any order. */
-export function latestPerRef(comments: Comment[]): Comment[] {
-  const byRef = new Map<RefKey, Comment>();
-  for (const c of comments) {
-    if (c.deleted) continue;
-    const cur = byRef.get(c.ref);
-    if (!cur || cur.createdAt < c.createdAt) byRef.set(c.ref, c);
-  }
-  return [...byRef.values()];
-}
-
-/**
- * The latest comment for each ref, one projector read per ref (#1279).
- * The bulk /comments read applies its row limit across every requested
- * ref (projector default 500), so in a busy batch an item's latest
- * comment can be truncated away entirely; a per-ref limit=1 read cannot
- * be crowded out by other items' comments. Reads run with bounded
- * concurrency against the local projector; any failed read fails the
- * whole call (null), matching projectorComments' fail-soft contract.
- */
-export async function projectorLatestComments(baseUrl: string, refs: RefKey[]): Promise<Comment[] | null> {
-  if (refs.length === 0) return [];
-  const out: Comment[] = [];
-  const CONCURRENCY = 16;
-  for (let i = 0; i < refs.length; i += CONCURRENCY) {
-    const batch = refs.slice(i, i + CONCURRENCY);
-    const results = await Promise.all(
-      batch.map(async (ref): Promise<Comment[] | null> => {
-        const r = await getJson(`${baseUrl}/comments?refs=${encodeURIComponent(ref)}&limit=1`);
-        if (!r.ok) return null;
-        return ((r.json as { comments?: ProjectorCommentRow[] }).comments ?? [])
-          .map(mapProjectorComment)
-          .filter((c) => !c.deleted);
-      }),
-    );
-    for (const rows of results) {
-      if (rows === null) return null;
-      if (rows.length) out.push(latestPerRef(rows)[0]);
-    }
-  }
-  return out;
-}
-
-/** Registry links for one subject (kaneo:/grist:/gh:), from GET /links. */
-export async function projectorLinks(baseUrl: string, subject: string): Promise<Link[]> {
-  const r = await getJson(`${baseUrl}/links?subject=${encodeURIComponent(subject)}`);
-  if (!r.ok) return [];
-  const rows = (r.json as { links?: ProjectorLinkRow[] }).links ?? [];
-  // Stored rows bypass the projector's POST /links gate (legacy/seeded
-  // data), so the shared ref rule (#4952) is applied here at the read
-  // boundary (#6211): a ref parseRef rejects - an unsafe-integer number,
-  // or not owner/repo#N at all - must never reach a renderer, where
-  // refUrl would throw on it and 500 the page. The drop is logged so a
-  // bad registry row stays visible instead of silently vanishing.
-  return rows.flatMap((row) => {
-    if (!isValidRef(row.ref)) {
-      console.error(
-        `[registry] WARNING: dropping projector link with invalid ref ${JSON.stringify(row.ref)} for subject ${subject} (#6211)`,
-      );
-      return [];
-    }
-    return [{ ref: row.ref, relation: asRelation(row.relation) }];
-  });
-}
-
 /**
  * Enrich board items / roadmap rows with their cross-repo registry links.
  * This is the first-class requirement Kaneo cannot provide: the registry is
  * where a `code` task's link to an `opencode` PR lives.
+ *
+ * A failed registry read never throws and never blocks the board: the
+ * entry keeps its own links and the result reports `linksDegraded` so the
+ * caller can say so in its provenance (#8570) instead of claiming links
+ * it did not fetch.
  */
 async function enrichWithRegistryLinks<T extends { links: Link[] }>(
-  baseUrl: string,
+  reader: Pick<ProjectorReader, "links">,
   entries: T[],
   subjectOf: (entry: T) => string,
-): Promise<T[]> {
-  return Promise.all(
+): Promise<{ entries: T[]; linksDegraded: boolean }> {
+  let linksDegraded = false;
+  const enriched = await Promise.all(
     entries.map(async (entry) => {
-      const extra = await projectorLinks(baseUrl, subjectOf(entry));
+      const extra = await reader.links(subjectOf(entry));
+      if (extra === null) {
+        linksDegraded = true;
+        return entry;
+      }
       return extra.length ? { ...entry, links: mergeLinks(entry.links, extra) } : entry;
     }),
   );
+  return { entries: enriched, linksDegraded };
 }
 
 // --- Orchestrator in-flight lane -------------------------------------------
@@ -730,12 +547,16 @@ export function inFlightBoardItems(section: OrchestrationSection, existing: Boar
  * leaves the base services untouched.
  */
 async function tursoOverlay(cfg: Config, services: SaasService[]): Promise<SaasService[]> {
-  try {
-    const raw = await readFile(cfg.quotaCurrentFile, "utf8");
-    const file = parseQuotaCurrent(JSON.parse(raw));
-    if (file) return overlayTursoUsage(services, file);
-  } catch {
-    /* no gatherer file (or unreadable): base services stand */
+  const res = await readQuotaCurrentFile(cfg.quotaCurrentFile);
+  if (res.verdict === "ok" && res.file) return overlayTursoUsage(services, res.file);
+  if (res.verdict === "transport") {
+    console.error(
+      `[quota] WARNING: quota-current read transport failure (${res.error ?? "unknown"}) — base services stand (#10816)`,
+    );
+  } else if (res.verdict === "unparseable") {
+    console.error(
+      `[quota] WARNING: quota-current file unparseable (${res.error ?? "unknown"}) — base services stand (#10816)`,
+    );
   }
   return services;
 }
@@ -750,14 +571,57 @@ async function tursoOverlay(cfg: Config, services: SaasService[]): Promise<SaasS
  * unchanged. Sibling sections are element-filtered the same way
  * (registry via isSessionRecord, subscriptions via isSubscriptionRow).
  */
+/** #14065: the quota view with nothing in it — what live mode serves
+ * when no source can say how much headroom there is. */
+export function emptyQuotaView(): QuotaView {
+  return { pools: [], burn: [], choices: { hasHeadroom: [], burnBeforeReset: [], doNotStart: [] } };
+}
+
 export function isFeedAttentionEntry(v: unknown): v is SessionFeedEntry {
   return isRecord(v) && typeof v.sessionId === "string" && v.sessionId.length > 0;
+}
+
+/** #14065: the suffix every live-mode "no source" provenance carries. */
+const FIXTURES_WITHHELD = "fixtures withheld in live mode";
+const COMMENTS_UNCONFIGURED = `unavailable (no projector configured; ${FIXTURES_WITHHELD})`;
+const COMMENTS_UNREACHABLE = `unavailable (projector unreachable; ${FIXTURES_WITHHELD})`;
+
+/** #14065: a provenance string that says the facet's source is gone,
+ * wholly ("unavailable (...)") or for the refs outside the pool. */
+export function isUnavailableProvenance(text: string): boolean {
+  return text.startsWith("unavailable") || /\+ unavailable for \d+ ref\(s\) outside the pool/.test(text);
+}
+
+/** #14065: wrap a Provenance record so each facet remembers when its
+ * string turned unavailable, and forgets when it stops being so. A
+ * string that stays unavailable keeps its first time. */
+export function trackUnavailable(
+  since: Partial<Record<keyof Provenance, number>>,
+  initial: Provenance,
+  now: () => number = Date.now,
+): Provenance {
+  for (const key of Object.keys(initial) as (keyof Provenance)[]) {
+    if (isUnavailableProvenance(initial[key])) since[key] = now();
+  }
+  return new Proxy(initial, {
+    set(target, prop, value) {
+      const key = prop as keyof Provenance;
+      if (typeof value === "string" && key in target) {
+        if (!isUnavailableProvenance(value)) delete since[key];
+        else if (since[key] === undefined) since[key] = now();
+      }
+      return Reflect.set(target, prop, value);
+    },
+  });
 }
 
 export function liveSource(
   cfg: Config,
   opts?: {
     standingAuto?: () => Promise<boolean>;
+    // C3 health hook (#9571): fired when the laptop's OpenCode session
+    // map cannot be read on an aggregator tick. Fire-and-forget.
+    onLaptopUnreachable?: (detail: string) => void;
     onEvent?: (event: NewStreamEvent) => void;
     hasEvent?: (kind: string, ref: string) => Promise<boolean>;
     // The handler's return is the ingestion acknowledgment (#3321,
@@ -787,10 +651,25 @@ export function liveSource(
     // ingestion store has already persisted, so a restart cannot
     // reissue an undated delivery id that dedupe would discard.
     seenActivityIds?: (source: string) => Promise<readonly string[]> | readonly string[];
+    /** #6815: usage-snapshot backend. Set only when
+     *  PM_AGG_STORE_BACKEND=turso; otherwise the local snapshot
+     *  directory is the store (the dev/test and rollback path). */
+    snapshotRemote?: SnapshotsRemote;
+    /** #8570 Phase 3: projector read seam. When present the live
+     *  source reads projections through this reader instead of the
+     *  PM_PROJECTOR_URL HTTP client — the seam an in-process
+     *  projector module will plug. Absent, the HTTP client built
+     *  from cfg.projector.baseUrl is the reader (unchanged). */
+    projector?: ProjectorReader;
+    /** #14060: optional, payload-free stage timings for the cold registry profile. */
+    onRegistryTiming?: (stage: string, elapsedMs: number) => void;
   },
 ): Source {
-  const fix = fixtureSource();
-  const provenance: Provenance = {
+  // #14065: when each facet's string last turned unavailable. Recorded
+  // where the string is assigned (the proxy below), so the time is the
+  // read that failed, not the first page that happened to look.
+  const unavailableSince: Partial<Record<keyof Provenance, number>> = {};
+  const provenance: Provenance = trackUnavailable(unavailableSince, {
     board: "fixtures",
     roadmap: "fixtures",
     items: "fixtures",
@@ -802,7 +681,7 @@ export function liveSource(
     dns: "fixtures",
     registry: "fixtures",
     aa: "fixtures",
-  };
+  });
 
   // #1139/#1140: the last orchestration diagnosis, recomputed on every
   // orchestration() read from the raw feed value — the honesty
@@ -813,6 +692,30 @@ export function liveSource(
   // In-memory on purpose: a restart re-baselines silently, and the
   // ingestion store's persisted seen set is the durable dedupe.
   let prevKaneoCards: Map<string, KaneoCardSnapshot> | null = null;
+  // #8570 Phase 3: the projector read seam. An injected reader wins
+  // (tests, then the in-process projector module); otherwise the HTTP
+  // client built from PM_PROJECTOR_URL is the reader — today's path,
+  // unchanged. A null resolution means "no projector configured".
+  const projectorReader: ProjectorReader | null =
+    opts?.projector ?? (cfg.projector.baseUrl ? createHttpProjectorReader(cfg.projector.baseUrl) : null);
+  // #9781: the briefs' latest-comments cache for this source instance.
+  // The fetch seam keeps projectorLatestComments' fail-soft contract
+  // (null = the whole batch failed); the fallback keeps the pre-cache
+  // behaviour for never-seen refs whose projector read failed.
+  const latestCommentsCache = new LatestCommentsCache(
+    async (refs) => {
+      if (!projectorReader) return null;
+      const live = await projectorReader.latestComments(refs);
+      if (live) provenance.comments = "live (projector)";
+      return live;
+    },
+    // #14065 slice 3: a never-seen ref whose projector read failed
+    // gets no comment at all in live mode, never a fixture comment.
+    async () => {
+      provenance.comments = COMMENTS_UNREACHABLE;
+      return [];
+    },
+  );
   async function publishKaneoFreshness(board: readonly BoardItem[]): Promise<void> {
     if (!opts?.onFreshness) return;
     const cards = board
@@ -1009,30 +912,247 @@ export function liveSource(
   // so the coverage note describes reality rather than config.
   let lastFeed: FleetFeed | null = null;
   let laptopSeen: boolean | null = null;
+  // The collector publishes snapshots by atomic replacement. Compare file
+  // identity/metadata before parsing so a stable feed does not sanitize its
+  // full 28k-session registry again on every search request.
+  let feedCache: { fingerprint: string; value: FleetFeed | null } | null = null;
+  let feedInFlight: Promise<FleetFeed | null> | null = null;
   async function getFeed(): Promise<FleetFeed | null> {
-    const feed = await loadFeed(cfg.feedFile);
-    if (feed) lastFeed = feed;
-    return feed;
+    if (feedInFlight) return feedInFlight;
+    const pending = (async () => {
+      let fingerprint: string | null = null;
+      const statStarted = performance.now();
+      try {
+        const info = await stat(cfg.feedFile, { bigint: true });
+        fingerprint = `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+      } catch {
+        // Keep the existing fail-soft read path below for missing/unreadable
+        // feed files; no cache key means the next call retries the stat.
+      } finally {
+        opts?.onRegistryTiming?.("feedStatMs", performance.now() - statStarted);
+      }
+      if (fingerprint !== null && feedCache?.fingerprint === fingerprint) {
+        if (feedCache.value) lastFeed = feedCache.value;
+        return feedCache.value;
+      }
+      const feed = await loadFeed(cfg.feedFile, opts?.onRegistryTiming);
+      if (fingerprint !== null && feed) feedCache = { fingerprint, value: feed };
+      else feedCache = null;
+      if (feed) lastFeed = feed;
+      return feed;
+    })().finally(() => {
+      feedInFlight = null;
+    });
+    feedInFlight = pending;
+    return pending;
   }
 
   // The laptop's OpenChamber-managed OpenCode server: port + password
   // are read from its state file at request time (the port changes
   // across restarts). Mapped sessions are cached for 45 s (#890).
   let laptopCache: { value: MappedSessions; at: number } | null = null;
-  // #1226: the Needs-Drew label census hits the GitHub search API
-  // (8 queries per sweep). The sweeper caches for 5 minutes and shares
-  // one in-flight sweep between concurrent callers, so the three
-  // attention fragments rendering together do not each pay that cost or
-  // burn the search rate limit (#3970).
-  const needsDrewSweep = createNeedsDrewSweeper((url) => {
-    const token = process.env.PM_AGG_GITHUB_TOKEN ?? process.env.GITHUB_TOKEN;
-    const headers: Record<string, string> = {
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-      ...(token ? { Authorization: "Bearer " + token } : {}),
-    };
-    return getJson(url, headers);
-  });
+  // #5082 (2026-11-14): a failed map is remembered briefly, and one
+  // in-flight map is shared between concurrent callers.
+  // mapServerSessions walks up to ~120 sequential fetches with 10 s
+  // aborts, so when a server stalls, one attempt costs 6-10.5 s
+  // (measured live) — and with success-only caching, EVERY caller
+  // paid that stall again: registry() runs on the request path of
+  // /program, /api/program.json and /board (via commentFormOpts),
+  // and pool-quota-steward run 381 watched three sequential
+  // assemblies each pay ~10.5 s, two of them crossing the dashboard
+  // deadline into 503s. The 15 s negative window matches the
+  // failure's timescale (a stalled server recovers in seconds to
+  // minutes); a null map already reads as "unreachable on the last
+  // read" to the coverage facet, so holding it briefly changes no
+  // one's story, only how often the stall is re-paid.
+  let laptopFailureAt = 0;
+  let laptopInFlight: Promise<MappedSessions | null> | null = null;
+  const LAPTOP_FAILURE_CACHE_MS = 15_000;
+  // #1226: the Needs-Drew label census asks each repository's list of
+  // open issues by label (8 requests per sweep; the search API until
+  // #14103, which GitHub refuses some tokens in the form it was asked). The
+  // sweeper caches for 5 minutes and shares one in-flight sweep between
+  // concurrent callers, so the three attention fragments rendering
+  // together do not each pay that cost (#3970).
+  const needsUserSweep = createNeedsUserSweeper(
+    (url) => {
+      const token = process.env.PM_AGG_GITHUB_TOKEN ?? process.env.GITHUB_TOKEN;
+      const headers: Record<string, string> = {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...(token ? { Authorization: "Bearer " + token } : {}),
+      };
+      return getJson(url, headers);
+    },
+    {},
+    // Half as often with no token: see needsUserSweepTtlMs.
+    { ttlMs: needsUserSweepTtlMs(Boolean(process.env.PM_AGG_GITHUB_TOKEN ?? process.env.GITHUB_TOKEN)) },
+  );
+  // #9922: the Path to Phase 12 body feed — one GraphQL read of
+  // #1235's body, cached for 5 minutes and shared in-flight (same
+  // discipline as the Needs-Drew sweeper above), fail-soft to the
+  // last good snapshot or null so a GitHub outage renders the panel
+  // unavailable instead of breaking /program/<id>.
+  let phase12Cache: { value: Phase12Snapshot; at: number } | null = null;
+  let phase12InFlight: Promise<Phase12Snapshot | null> | null = null;
+  async function phase12Snapshot(): Promise<Phase12Snapshot | null> {
+    if (phase12Cache && Date.now() - phase12Cache.at < 5 * 60_000) return phase12Cache.value;
+    if (!phase12InFlight) {
+      phase12InFlight = (async () => {
+        const token = process.env.PM_AGG_GITHUB_TOKEN ?? process.env.GITHUB_TOKEN;
+        if (!token) return phase12Cache?.value ?? null;
+        try {
+          const snap = await fetchIssueBodySnapshot(token);
+          phase12Cache = { value: snap, at: Date.now() };
+          return snap;
+        } catch {
+          return phase12Cache?.value ?? null;
+        }
+      })().finally(() => {
+        phase12InFlight = null;
+      });
+    }
+    return phase12InFlight;
+  }
+  // #9923 step 3: the F-item mapping feed — planning/roadmaps/id.md
+  // in the code checkout, parsed and cached for 5 minutes, shared
+  // in-flight and fail-soft to the last good snapshot or null (same
+  // discipline as the phase12 feed above).
+  let phaseMappingCache: { value: PhaseMappingSnapshot; at: number } | null = null;
+  let phaseMappingInFlight: Promise<PhaseMappingSnapshot | null> | null = null;
+  async function phaseMappingSnapshot(): Promise<PhaseMappingSnapshot | null> {
+    if (phaseMappingCache && Date.now() - phaseMappingCache.at < 5 * 60_000) return phaseMappingCache.value;
+    if (!phaseMappingInFlight) {
+      phaseMappingInFlight = (async () => {
+        try {
+          const snap = await loadPhaseMapping(cfg.codeCheckout);
+          if (snap) phaseMappingCache = { value: snap, at: Date.now() };
+          return snap ?? phaseMappingCache?.value ?? null;
+        } catch {
+          return phaseMappingCache?.value ?? null;
+        }
+      })().finally(() => {
+        phaseMappingInFlight = null;
+      });
+    }
+    return phaseMappingInFlight;
+  }
+  // #1108 remainder: per-project derived docs (roadmap description
+  // + newest doc/ status record) from the code checkout, cached per
+  // slug for 5 minutes and shared in-flight, fail-soft to the last
+  // good snapshot or null (same discipline as the phaseMapping feed
+  // above).
+  const projectDocCache = new Map<string, { value: ProjectDocSnapshot; at: number }>();
+  const projectDocInFlight = new Map<string, Promise<ProjectDocSnapshot | null>>();
+  async function projectDocSnapshot(target: ProjectDocTarget): Promise<ProjectDocSnapshot | null> {
+    const cached = projectDocCache.get(target.slug);
+    if (cached && Date.now() - cached.at < 5 * 60_000) return cached.value;
+    let inFlight = projectDocInFlight.get(target.slug);
+    if (!inFlight) {
+      inFlight = (async () => {
+        try {
+          const snap = await loadProjectDoc(cfg.codeCheckout, target);
+          if (snap) projectDocCache.set(target.slug, { value: snap, at: Date.now() });
+          return snap ?? projectDocCache.get(target.slug)?.value ?? null;
+        } catch {
+          return projectDocCache.get(target.slug)?.value ?? null;
+        }
+      })().finally(() => {
+        projectDocInFlight.delete(target.slug);
+      });
+      projectDocInFlight.set(target.slug, inFlight);
+    }
+    return inFlight;
+  }
+  // #9924: the Build health snapshot — Actions API reads for the
+  // id-gating lanes + the e2e nightly, cached for 5 minutes and
+  // shared in-flight (same discipline as the phase12 feed above),
+  // fail-soft to the last good snapshot or null.
+  let buildHealthCache: { value: BuildHealthSnapshot; at: number } | null = null;
+  let buildHealthInFlight: Promise<BuildHealthSnapshot | null> | null = null;
+  async function buildHealthSnapshot(): Promise<BuildHealthSnapshot | null> {
+    if (buildHealthCache && Date.now() - buildHealthCache.at < 5 * 60_000) return buildHealthCache.value;
+    if (!buildHealthInFlight) {
+      buildHealthInFlight = (async () => {
+        try {
+          const token = process.env.PM_AGG_GITHUB_TOKEN ?? process.env.GITHUB_TOKEN ?? null;
+          const snap = await fetchBuildHealthSnapshot(token);
+          buildHealthCache = { value: snap, at: Date.now() };
+          return snap;
+        } catch {
+          return buildHealthCache?.value ?? null;
+        }
+      })().finally(() => {
+        buildHealthInFlight = null;
+      });
+    }
+    return buildHealthInFlight;
+  }
+  // #9926: the readiness panel's two extra reads — #534's body
+  // (design checklist) through the phase12 body feed, and PR
+  // cross-references from each F-item issue's timeline. Both cached
+  // for 5 minutes and shared in-flight, fail-soft like the feeds
+  // above: a failed timeline read drops that issue's PRs, never
+  // the panel.
+  let phase12DesignCache: { value: Phase12Snapshot; at: number } | null = null;
+  let phase12DesignInFlight: Promise<Phase12Snapshot | null> | null = null;
+  async function phase12DesignSnapshot(): Promise<Phase12Snapshot | null> {
+    if (phase12DesignCache && Date.now() - phase12DesignCache.at < 5 * 60_000) return phase12DesignCache.value;
+    if (!phase12DesignInFlight) {
+      phase12DesignInFlight = (async () => {
+        const token = process.env.PM_AGG_GITHUB_TOKEN ?? process.env.GITHUB_TOKEN;
+        if (!token) return phase12DesignCache?.value ?? null;
+        try {
+          const snap = await fetchIssueBodySnapshot(token, fetch, () => new Date(), F12_DESIGN_ISSUE_NUMBER);
+          phase12DesignCache = { value: snap, at: Date.now() };
+          return snap;
+        } catch {
+          return phase12DesignCache?.value ?? null;
+        }
+      })().finally(() => {
+        phase12DesignInFlight = null;
+      });
+    }
+    return phase12DesignInFlight;
+  }
+  let f12PrRefsCache: { value: Map<number, F12PrRef[]>; at: number } | null = null;
+  let f12PrRefsInFlight: Promise<Map<number, F12PrRef[]> | null> | null = null;
+  async function f12PrRefsSnapshot(): Promise<Map<number, F12PrRef[]> | null> {
+    if (f12PrRefsCache && Date.now() - f12PrRefsCache.at < 5 * 60_000) return f12PrRefsCache.value;
+    if (!f12PrRefsInFlight) {
+      f12PrRefsInFlight = (async () => {
+        const snap = await phase12Snapshot();
+        if (!snap) return f12PrRefsCache?.value ?? null;
+        const token = process.env.PM_AGG_GITHUB_TOKEN ?? process.env.GITHUB_TOKEN;
+        const headers: Record<string, string> = {
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "pm-aggregator-f12-readiness",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        };
+        const out = new Map<number, F12PrRef[]>();
+        await Promise.all(
+          parseF12Items(snap.body).map(async (item) => {
+            try {
+              const res = await fetch(
+                `https://api.github.com/repos/developing-today/code/issues/${item.issueNumber}/timeline?per_page=100`,
+                { headers, signal: AbortSignal.timeout(20_000) },
+              );
+              if (!res.ok) return;
+              out.set(item.issueNumber, parseTimelinePrRefs(await res.json()));
+            } catch {
+              // One issue's timeline failing drops only its PR column.
+            }
+          }),
+        );
+        f12PrRefsCache = { value: out, at: Date.now() };
+        return out;
+      })().finally(() => {
+        f12PrRefsInFlight = null;
+      });
+    }
+    return f12PrRefsInFlight;
+  }
   // #1116: a laptop leg's health, tracked per state file so the
   // attention provenance can say which legs are dead instead of the
   // failure staying silent. Before this, the OpenChamber-managed
@@ -1044,6 +1164,27 @@ export function liveSource(
   };
   async function laptopMapped(): Promise<MappedSessions | null> {
     if (laptopCache && Date.now() - laptopCache.at < 45_000) return laptopCache.value;
+    if (!laptopInFlight) {
+      if (Date.now() - laptopFailureAt < LAPTOP_FAILURE_CACHE_MS) return null;
+      laptopInFlight = (async () => {
+        const started = performance.now();
+        const mapped = await mapLaptopServers();
+        opts?.onRegistryTiming?.("laptopMapMs", performance.now() - started);
+        if (mapped) {
+          laptopCache = { value: mapped, at: Date.now() };
+        } else {
+          laptopFailureAt = Date.now();
+          opts?.onLaptopUnreachable?.("laptop OpenCode session map unreachable on aggregator tick");
+        }
+        return mapped;
+      })().finally(() => {
+        laptopInFlight = null;
+      });
+    }
+    return laptopInFlight;
+  }
+
+  async function mapLaptopServers(): Promise<MappedSessions | null> {
     // Leg 1: the standing OpenCode server (opencode.service) — its own
     // state file carries the current url + password and is rewritten
     // on every restart, so this leg survives the restart churn that
@@ -1058,10 +1199,7 @@ export function liveSource(
           source: "opencode-laptop",
         });
         laptopLegs.standing = mapped !== null;
-        if (mapped) {
-          laptopCache = { value: mapped, at: Date.now() };
-          return mapped;
-        }
+        if (mapped) return mapped;
       } else {
         laptopLegs.standing = false;
       }
@@ -1086,7 +1224,6 @@ export function liveSource(
       );
       laptopLegs.openchamber = mapped !== null;
       if (!mapped) return null;
-      laptopCache = { value: mapped, at: Date.now() };
       return mapped;
     } catch {
       laptopLegs.openchamber = false;
@@ -1111,13 +1248,30 @@ export function liveSource(
   // is the aggregator's own data (like comments.json); a failed write
   // never breaks the read.
   let registryStore: SessionRecord[] | null = null;
+  let registryNeedsPersist = false;
   let registryWriteChain: Promise<void> = Promise.resolve();
   let registryWriteSeq = 0;
+  // Registry consumers include search, which builds a query index over
+  // this array. Keep the same immutable snapshot while the input feed
+  // generation and cached laptop map are unchanged; otherwise repeated
+  // reads would redo the merge and invalidate that index on every query.
+  let registrySnapshotInitialized = false;
+  let registryInFlight: Promise<SessionRecord[]> | null = null;
+  let registrySnapshotFeed: FleetFeed | null = null;
+  let registrySnapshotLaptop: MappedSessions | null = null;
+  function rememberRegistrySnapshot(feed: FleetFeed | null, mapped: MappedSessions | null): void {
+    registrySnapshotInitialized = true;
+    registrySnapshotFeed = feed;
+    registrySnapshotLaptop = mapped;
+  }
   async function loadRegistryStore(): Promise<SessionRecord[]> {
     if (registryStore) return registryStore;
     try {
       const parsed: unknown = JSON.parse(await readFile(cfg.registryFile, "utf8"));
-      registryStore = Array.isArray(parsed) ? parsed.filter(isSessionRecord) : [];
+      const loaded = Array.isArray(parsed) ? parsed.filter(isSessionRecord) : [];
+      const migration = migrateRegistryProvenance(loaded);
+      registryStore = migration.records;
+      registryNeedsPersist = migration.changed;
     } catch {
       registryStore = [];
     }
@@ -1125,8 +1279,9 @@ export function liveSource(
   }
   async function mergeIntoRegistry(incoming: SessionRecord[]): Promise<SessionRecord[]> {
     const current = await loadRegistryStore();
-    const merged = mergeRecords(current, incoming);
-    const changed = merged.length !== current.length || merged.some((r, i) => r !== current[i]);
+    const preparedIncoming = migrateRegistryProvenance(incoming).records;
+    const merged = mergeRecords(current, preparedIncoming);
+    const changed = registryNeedsPersist || merged.length !== current.length || merged.some((r, i) => r !== current[i]);
     // #1739: the session registry merge is one of the event log's
     // writers — a session entering the registry is a session outcome
     // in the cross-stack stream. Fire-and-forget: the callback the
@@ -1163,7 +1318,9 @@ export function liveSource(
       registryWriteChain = write.catch(() => {});
       try {
         await write;
+        registryNeedsPersist = false;
       } catch {
+        registryNeedsPersist = true;
         /* durability is best-effort; the in-memory merge still serves */
       }
     }
@@ -1176,16 +1333,70 @@ export function liveSource(
   // PR #4695): a pool the gatherer now reports healthy must clear its
   // walled/high-usage actions on the usage strip too.
   async function overlayCurrent(base: QuotaView): Promise<QuotaView> {
-    try {
-      const raw = await readFile(cfg.quotaCurrentFile, "utf8");
-      const file = parseQuotaCurrent(JSON.parse(raw));
-      if (file) return overlayQuotaCurrent(base, file);
-    } catch {
-      /* no gatherer file (or unreadable): base view stands */
+    const standalone = await readQuotaHeartbeatFile(cfg.quotaHeartbeatFile);
+    const res = await readQuotaCurrentFile(cfg.quotaCurrentFile);
+    if (res.verdict === "ok" && res.file)
+      return overlayQuotaCurrent(base, {
+        ...res.file,
+        heartbeat: latestQuotaHeartbeat(res.file.heartbeat, standalone)!,
+      });
+    if (res.verdict === "transport") {
+      console.error(
+        `[quota] WARNING: quota-current read transport failure (${res.error ?? "unknown"}) — base view stands (#10816)`,
+      );
+    } else if (res.verdict === "unparseable") {
+      console.error(
+        `[quota] WARNING: quota-current file unparseable (${res.error ?? "unknown"}) — base view stands (#10816)`,
+      );
     }
-    return base;
+    return standalone ? overlayStandaloneQuotaHeartbeat(base, standalone) : base;
   }
 
+  // #9920: the read-only fleet-queue collector — POST /health +
+  // /list (rich) against the laptop queue-broker with the agent
+  // token from its file, cached 60s and shared in-flight. Fail-soft:
+  // a failed read re-serves the last good snapshot forced stale
+  // (available=false, error named), or the unavailable snapshot
+  // when nothing good exists yet — never a throw into a page.
+  let queueCache: { value: QueueSnapshot; at: number } | null = null;
+  let queueInFlight: Promise<QueueSnapshot> | null = null;
+  // Q8: the queue history cursor is process-local and monotonic. A
+  // restart safely replays from zero because history rows are immutable.
+  let queueHistoryCursor = 0;
+  async function queueSnapshot(): Promise<QueueSnapshot> {
+    if (queueCache && Date.now() - queueCache.at < 60_000) {
+      const v = queueCache.value;
+      return { ...v, stale: v.stale || Date.now() - v.fetchedAt > QUEUE_STALE_MS };
+    }
+    if (!queueInFlight) {
+      queueInFlight = (async () => {
+        try {
+          const token = await readBrokerToken(cfg.queueBrokerTokenFile);
+          if (!token) throw new Error(`queue broker token file unreadable: ${cfg.queueBrokerTokenFile}`);
+          const snap = await fetchQueueSnapshot(
+            cfg.queueBrokerUrl,
+            token,
+            undefined,
+            undefined,
+            200,
+            queueHistoryCursor,
+          );
+          if (snap.history?.available) queueHistoryCursor = snap.history.cursor;
+          queueCache = { value: snap, at: Date.now() };
+          return snap;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (queueCache) {
+            return { ...queueCache.value, available: false, stale: true, errors: [msg] };
+          }
+          return unavailableQueueSnapshot(Date.now(), msg);
+        }
+      })().finally(() => {
+        queueInFlight = null;
+      });
+    }
+    return queueInFlight;
+  }
   return {
     async board() {
       try {
@@ -1296,10 +1507,15 @@ export function liveSource(
         // merged below. Fixtures are only for a failed fetch (catch).
         provenance.board = "live (Kaneo; done aged out after 7 days, retired ROADMAP Done-table cards filtered)";
         let merged = board;
-        if (cfg.projector.baseUrl) {
-          merged = await enrichWithRegistryLinks(cfg.projector.baseUrl, board, (b) => b.id);
-          provenance.board =
-            "live (Kaneo + projector links; done aged out after 7 days, retired ROADMAP Done-table cards filtered)";
+        if (projectorReader) {
+          const { entries, linksDegraded } = await enrichWithRegistryLinks(projectorReader, board, (b) => b.id);
+          merged = entries;
+          // #8570: a dead registry degrades the links visibly — the board
+          // stays up on the Kaneo cards, and the chip names the outage
+          // instead of claiming "+ projector links" for links not fetched.
+          provenance.board = linksDegraded
+            ? "live (Kaneo + projector links unavailable (registry unreachable); done aged out after 7 days, retired ROADMAP Done-table cards filtered)"
+            : "live (Kaneo + projector links; done aged out after 7 days, retired ROADMAP Done-table cards filtered)";
         }
         // In-flight lane (see inFlightBoardItems above): synthetic
         // entries from the fleet feed's orchestration section — the
@@ -1321,26 +1537,58 @@ export function liveSource(
         }
         return merged;
       } catch (err) {
-        provenance.board = `fixtures (kaneo unreachable: ${err instanceof Error ? err.message : err})`;
+        // #14065: live mode never renders the demo board as if it were
+        // real work. A failed Kaneo read is an outage state, not
+        // content: serve an empty board with the cause named in
+        // provenance (the attention path's #1116 contract).
+        const reason = err instanceof Error ? err.message : String(err);
+        console.error(`[board] kaneo unreachable (${reason}) — serving empty, NOT fixtures`);
+        provenance.board = `unavailable (kaneo unreachable: ${reason}; fixtures withheld in live mode)`;
       }
-      return fix.board();
+      return [];
     },
     async roadmap() {
       try {
         const rows = await gristRoadmap(cfg);
         if (rows.length > 0) {
-          provenance.roadmap = "live (Grist)";
-          if (cfg.projector.baseUrl) {
-            const enriched = await enrichWithRegistryLinks(cfg.projector.baseUrl, rows, (r) => r.subject);
-            provenance.roadmap = "live (Grist + projector links)";
-            return enriched;
+          let merged = rows;
+          let label = "live (Grist)";
+          if (projectorReader) {
+            const { entries, linksDegraded } = await enrichWithRegistryLinks(projectorReader, rows, (r) => r.subject);
+            merged = entries;
+            // #8570: same degraded-links honesty as the board path above.
+            label = linksDegraded
+              ? "live (Grist + projector links unavailable (registry unreachable))"
+              : "live (Grist + projector links)";
           }
-          return rows;
+          // #1738: merge the repos' own roadmap files in alongside the
+          // Grist rows. The repo-file read never throws (its failures
+          // are section states), but guard anyway: a broken repo source
+          // must never take the Grist roadmap down with it. Empty
+          // sections name their state + reason in the label (#1500).
+          try {
+            const repo = await readRepoRoadmaps(cfg);
+            const out = mergeRoadmapRows(merged, repo.rows);
+            merged = out.rows;
+            const sections = repo.sections.map(describeRepoRoadmapSection).join("; ");
+            label += ` + repo files (${sections}${out.collapsedCount ? `; ${out.collapsedCount} grist duplicate(s) collapsed` : ""})`;
+          } catch (err) {
+            label += ` + repo files (unreadable: ${err instanceof Error ? err.message : err})`;
+          }
+          provenance.roadmap = label;
+          return merged;
         }
+        // #14065: Grist answered with no rows. That is not a reason to
+        // show invented roadmap rows: name it and serve nothing.
+        provenance.roadmap = "unavailable (grist returned no roadmap rows; fixtures withheld in live mode)";
       } catch (err) {
-        provenance.roadmap = `fixtures (grist unreachable: ${err instanceof Error ? err.message : err})`;
+        // #14065: as on the board path, a failed read is an outage
+        // state, never fixture content in live mode.
+        const reason = err instanceof Error ? err.message : String(err);
+        console.error(`[roadmap] grist unreachable (${reason}) — serving empty, NOT fixtures`);
+        provenance.roadmap = `unavailable (grist unreachable: ${reason}; fixtures withheld in live mode)`;
       }
-      return fix.roadmap();
+      return [];
     },
     async items(refs) {
       // #910 stage 5: the fleet feed's GitHub Project pool is the
@@ -1365,29 +1613,36 @@ export function liveSource(
       let projectorServed = false;
       if (remaining.length) {
         let rest: Map<RefKey, GhItem> | null = null;
-        if (cfg.projector.baseUrl) {
-          rest = await projectorItems(cfg.projector.baseUrl, remaining).catch(() => null);
+        if (projectorReader) {
+          rest = await projectorReader.items(remaining).catch(() => null);
           if (rest && rest.size > 0) projectorServed = true;
         }
         // #1141: every served item carries its resolution source, so
         // fixture state can render as unverified and health can publish
         // the live-vs-fixture coverage ratio from the same pass.
-        let restSource: ItemResolution = "projector";
-        if (!rest || rest.size === 0) {
-          rest = await fix.items(remaining);
-          restSource = "fixture";
+        // #14065 slice 3: live mode never fills the gap with fixture
+        // items. A ref neither the pool nor the projector resolves is
+        // left out of the map, so pages count it as unresolved and the
+        // provenance names why.
+        if (rest && rest.size > 0) {
+          for (const [k, v] of rest) out.set(k, { ...v, resolution: "projector" as ItemResolution });
         }
-        for (const [k, v] of rest) out.set(k, { ...v, resolution: restSource });
       }
       const poolServed = refs.length - remaining.length;
+      const unresolved = refs.filter((r) => !out.has(r)).length;
+      const projectorCause = projectorReader ? "projector unreachable" : "no projector configured";
       if (poolServed > 0 && feed) {
         provenance.items =
           `live (project pool · fleet feed · ${feedAgeText(feed.generatedAt)})` +
           (remaining.length
-            ? ` + ${projectorServed ? "projector" : "fixtures"} for ${remaining.length} ref(s) outside the pool`
+            ? projectorServed
+              ? ` + projector for ${remaining.length} ref(s) outside the pool`
+              : ` + unavailable for ${unresolved} ref(s) outside the pool (${projectorCause}; ${FIXTURES_WITHHELD})`
             : "");
       } else if (projectorServed) {
         provenance.items = "live (projector)";
+      } else if (refs.length > 0 && unresolved > 0) {
+        provenance.items = `unavailable (${pool.length > 0 ? "refs outside the project pool" : "no project pool in the fleet feed"} and ${projectorCause}; ${FIXTURES_WITHHELD})`;
       } else if (pool.length > 0 && feed) {
         // No refs were resolved this call (e.g. the /api/health
         // provenance prime, #1267): the facet is pool-backed all the
@@ -1405,36 +1660,64 @@ export function liveSource(
       const feed = await getFeed();
       return poolAvailableFromFeed(feed);
     },
+    async designBoards() {
+      return designBoardsFromFeed(await getFeed());
+    },
     async projectAudit() {
       const feed = await getFeed();
       return projectAuditFromFeed(feed);
     },
-    async needsDrew(): Promise<NeedsDrewCensus | null> {
-      return needsDrewSweep();
+    async needsDrew(): Promise<NeedsUserCensus | null> {
+      return needsUserSweep();
+    },
+    async phase12(): Promise<Phase12Snapshot | null> {
+      return phase12Snapshot();
+    },
+    async phaseMapping(): Promise<PhaseMappingSnapshot | null> {
+      return phaseMappingSnapshot();
+    },
+    async projectDoc(target: ProjectDocTarget): Promise<ProjectDocSnapshot | null> {
+      return projectDocSnapshot(target);
+    },
+    async buildHealth(): Promise<BuildHealthSnapshot | null> {
+      return buildHealthSnapshot();
+    },
+    async phase12Design(): Promise<Phase12Snapshot | null> {
+      return phase12DesignSnapshot();
+    },
+    async f12PrRefs(): Promise<Map<number, F12PrRef[]> | null> {
+      return f12PrRefsSnapshot();
+    },
+    async queue(): Promise<QueueSnapshot | null> {
+      return queueSnapshot();
     },
     async coverageCensus(): Promise<RepoCensus[] | null> {
       const feed = await getFeed();
       return coverageFromFeed(feed);
     },
     async comments(refs) {
-      if (cfg.projector.baseUrl) {
-        const live = await projectorComments(cfg.projector.baseUrl, refs);
+      if (projectorReader) {
+        const live = await projectorReader.comments(refs);
         if (live) {
           provenance.comments = "live (projector)";
           return live;
         }
+        provenance.comments = COMMENTS_UNREACHABLE;
+        return [];
       }
-      return fix.comments(refs);
+      // #14065 slice 3: no fixture comments in live mode.
+      provenance.comments = COMMENTS_UNCONFIGURED;
+      return [];
     },
     async latestComments(refs) {
-      if (cfg.projector.baseUrl) {
-        const live = await projectorLatestComments(cfg.projector.baseUrl, refs);
-        if (live) {
-          provenance.comments = "live (projector)";
-          return live;
-        }
+      if (!projectorReader) {
+        provenance.comments = COMMENTS_UNCONFIGURED;
+        return [];
       }
-      return latestPerRef(await fix.comments(refs));
+      // #9781: ride the per-ref SWR cache (see LatestCommentsCache) —
+      // the uncached fan-out made /program and /board pay an ~8.2 s
+      // abort cliff on every request whenever the projector was slow.
+      return latestCommentsCache.get(refs);
     },
     async quota() {
       // Slice 1 (#890): quota comes from the fleet feed file produced
@@ -1470,13 +1753,18 @@ export function liveSource(
             `${dropped.burnTokensPerMin} burn rate(s) (#2429/#3921/#4546)`;
         }
       } else {
-        provenance.quota = "fixtures (no fleet feed file yet)";
-        view = await fix.quota();
+        // #14065 slice 2: with no feed there are no quota numbers to
+        // show. Fixture pools would read as real headroom, so serve an
+        // empty view with the cause named (the board/roadmap contract).
+        console.error("[quota] no fleet feed file — serving no pools, NOT fixtures");
+        provenance.quota = "unavailable (no fleet feed file yet; fixtures withheld in live mode)";
+        view = emptyQuotaView();
       }
+      const standalone = await readQuotaHeartbeatFile(cfg.quotaHeartbeatFile);
       try {
-        const raw = await readFile(cfg.quotaCurrentFile, "utf8");
-        const file = parseQuotaCurrent(JSON.parse(raw));
-        if (file) {
+        const res = await readQuotaCurrentFile(cfg.quotaCurrentFile);
+        if (res.verdict === "ok" && res.file) {
+          const file = { ...res.file, heartbeat: latestQuotaHeartbeat(res.file.heartbeat, standalone)! };
           provenance.quota += ` · gatherer ${file.generatedAt}`;
           const sanitized = file.sanitized;
           if (sanitized && sanitized.droppedProviders + sanitized.droppedWindows > 0) {
@@ -1484,8 +1772,23 @@ export function liveSource(
           }
           return overlayQuotaCurrent(view, file);
         }
+        if (res.verdict === "transport") {
+          provenance.quota += " · gatherer read transport failure (retry exhausted)";
+          console.error(
+            `[quota] WARNING: quota-current read transport failure (${res.error ?? "unknown"}) — base view stands (#10816)`,
+          );
+        } else if (res.verdict === "unparseable") {
+          provenance.quota += " · gatherer file unparseable";
+          console.error(
+            `[quota] WARNING: quota-current file unparseable (${res.error ?? "unknown"}) — base view stands (#10816)`,
+          );
+        }
       } catch {
         /* no gatherer file (or unreadable): base view stands */
+      }
+      if (standalone) {
+        provenance.quota += ` · gatherer tick ${standalone.tickAt}`;
+        return overlayStandaloneQuotaHeartbeat(view, standalone);
       }
       return view;
     },
@@ -1495,7 +1798,7 @@ export function liveSource(
       // usage(): GETs must remain safe with a read-only snapshot store.
       const feed = await getFeed();
       if (!feed?.snapshots?.length) return 0;
-      return new SnapshotStore(cfg.snapshotsDir).append(feed.snapshots).catch(() => 0);
+      return new SnapshotStore(cfg.snapshotsDir, opts?.snapshotRemote).append(feed.snapshots).catch(() => 0);
     },
     async usage(): Promise<UsageView> {
       // Usage & billing hub (design §3): feed sections first (the
@@ -1512,7 +1815,7 @@ export function liveSource(
         (await readFile(cfg.freeServicesTrackerFile, "utf8")
           .then(extractUninstrumentedServices)
           .catch(() => []));
-      const store = new SnapshotStore(cfg.snapshotsDir);
+      const store = new SnapshotStore(cfg.snapshotsDir, opts?.snapshotRemote);
       const history = await store.byService().catch(() => ({}));
       const domains =
         feed?.dns && isDnsSection(feed.dns)
@@ -1522,13 +1825,6 @@ export function liveSource(
               domainCount: feed.dns.entries.length,
             }
           : null;
-      // The Supabase export overlay applies to BOTH service sources:
-      // the collector's feed.saas cards are built with plain
-      // extractSaasServices, so without this the fresh export would be
-      // ignored exactly when the fleet collector is operating (#1050).
-      const supabaseExport = await readFile(cfg.supabaseExportFile, "utf8")
-        .then((text) => JSON.parse(text) as SupabaseExportDoc)
-        .catch(() => null);
       // Charges evidence + unmatched-charge flags (#3124): computed
       // once, before the branch. The feed's charge data is not a
       // byproduct of the saas section, so every return path below
@@ -1571,9 +1867,13 @@ export function liveSource(
           .then((text) => JSON.parse(text) as CloudflareExportDoc)
           .catch(() => null);
         const partial = {
-          services: applySupabaseExport(applyCloudflareExport(feed.saas, cfExport), supabaseExport),
+          services: applyCloudflareExport(feed.saas, cfExport),
           uninstrumentedServices,
-          payg: feed.payg ?? [],
+          // #1056: feed lines are built by the collector without
+          // settlements — reconcile them against local history here,
+          // before attention flags are built from them (CodeRabbit,
+          // PR #10433: this branch previously returned unreconciled).
+          payg: applyPaygSettlements(feed.payg ?? [], Object.values(history).flat()),
           charges: feedCharges,
           subscriptions: feed.subscriptions ?? [],
         };
@@ -1609,9 +1909,9 @@ export function liveSource(
         // full-row equality would display it twice; automatic
         // evidence (the feed rows) takes precedence.
         const partial = {
-          services: applySupabaseExport(applyCloudflareExport(extractSaasServices(doc), cfExport), supabaseExport),
+          services: applyCloudflareExport(extractSaasServices(doc), cfExport),
           uninstrumentedServices,
-          payg: extractPaygLines(doc, registryText),
+          payg: extractPaygLines(doc, registryText, { settlements: Object.values(history).flat() }),
           charges: mergeChargeRows(feedCharges, extractCharges(doc, registryText)),
           subscriptions: extractSubscriptions(doc),
         };
@@ -1619,7 +1919,8 @@ export function liveSource(
         provenance.usage =
           "live (quota-view.md + provider registry, direct read — feed carries no hub sections yet)" +
           feedSanitizationNotes;
-        const quotaForFlags = await overlayCurrent(feed?.quota ?? (await fix.quota()));
+        // #14065 slice 2: flags come from real quota or none at all.
+        const quotaForFlags = await overlayCurrent(feed?.quota ?? emptyQuotaView());
         return {
           ...partial,
           chargesNote: partial.charges.length
@@ -1633,19 +1934,30 @@ export function liveSource(
           domains,
           history,
         };
-      } catch {
-        provenance.usage = "fixtures (no fleet feed hub sections and quota view unreadable)" + feedSanitizationNotes;
-        const fallback = await fix.usage();
-        // #3124: even the fixtures fallback keeps the feed's charge
-        // evidence when a feed exists — fixtures stand in for the
-        // sections that are missing, not for the ones that arrived.
+      } catch (err) {
+        // #14065 slice 2: neither the feed's hub sections nor the quota
+        // view could be read. Invented services, PAYG lines and
+        // subscriptions would read as real spend, so the missing
+        // sections stay empty with the cause named. What did arrive is
+        // kept (#3124): the feed's charge evidence and its flags, the
+        // tracker rows, the domains summary and the local history.
+        const reason = err instanceof Error ? err.message : String(err);
+        console.error(`[usage] quota view unreadable (${reason}) — serving empty sections, NOT fixtures`);
+        provenance.usage =
+          "unavailable (no fleet feed hub sections and quota view unreadable; fixtures withheld in live mode)" +
+          feedSanitizationNotes;
         return {
-          ...fallback,
+          services: [],
           uninstrumentedServices,
-          charges: feedCharges.length ? feedCharges : fallback.charges,
-          chargesNote: feedCharges.length ? undefined : fallback.chargesNote,
-          attention: [...fallback.attention, ...feedChargeFlags],
-          history: Object.keys(history).length ? history : fallback.history,
+          payg: [],
+          charges: feedCharges,
+          chargesNote: feedCharges.length
+            ? undefined
+            : "Usage sources are unreadable (no feed hub sections, no quota view), so no charge evidence is shown.",
+          attention: feedChargeFlags,
+          domains,
+          subscriptions: [],
+          history,
         };
       }
     },
@@ -1701,7 +2013,9 @@ export function liveSource(
     },
     async orchestration(): Promise<OrchestrationSection | null> {
       // #899: the orchestration section rides the fleet feed, embedded
-      // by the collector from the orchestrator's own output file. The
+      // by the collector from the latest orch_runs.document since the
+      // #10504 reader flip (orchestration.json export as its fallback).
+      // The
       // section carries its own provenance; absent = not measured yet.
       // #1140: three states, told apart — live (accepted, served in
       // the normalized contract shape, #1110), invalid (a section is
@@ -1733,14 +2047,6 @@ export function liveSource(
             ? await opts.hasEvent("orchestration-published", publishRef).catch(() => false)
             : false;
           if (opts?.onEvent && section.runId !== lastOrchEventRunId && !alreadyRecorded) {
-            opts.onEvent({
-              actor: "orchestrator",
-              kind: "orchestration-published",
-              ref: `orchestration:${section.runId}`,
-              summary:
-                `orchestration run ${section.runId} published: ` +
-                `${section.tiers.needsDrew.length} needs-user, ${section.tiers.needsOrchestrator.length} needs-orchestrator`,
-            });
             for (const action of section.actions) {
               opts.onEvent({
                 at: action.at,
@@ -1765,10 +2071,67 @@ export function liveSource(
                 }
               }
             }
+            // #17453: the publish marker is emitted LAST. EventsStore
+            // serializes record() calls, so a durable marker now proves
+            // the run's action/tier-change siblings were recorded before
+            // it — a crash mid-publish loses the marker, not a sibling,
+            // and the replay guard below can trust the marker again.
+            opts.onEvent({
+              actor: "orchestrator",
+              kind: "orchestration-published",
+              ref: `orchestration:${section.runId}`,
+              summary:
+                `orchestration run ${section.runId} published: ` +
+                `${section.tiers.needsDrew.length} needs-user, ${section.tiers.needsOrchestrator.length} needs-orchestrator`,
+            });
             lastOrchEventRunId = section.runId;
             lastOrchTierById = tierById;
           } else if (alreadyRecorded) {
-            // The durable publication event proves this run was already emitted.
+            // #17453: a durable marker alone does not prove this run was
+            // FULLY emitted — under the pre-#17453 marker-first order a
+            // crash (or a sibling write dropped by validation) after the
+            // marker persisted left a marker-only store, and treating it
+            // as complete lost the run's action/tier-change events
+            // permanently: the tier baseline advanced past them, so no
+            // later diff could regenerate them. Reconcile instead:
+            // re-emit exactly the action siblings whose durable identity
+            // is absent, and — when any sibling proves the publish was
+            // partial (or there are no actions to prove it complete) —
+            // the tier changes computed from this process's baseline.
+            // hasEvent failures stay fail-open (catch → false: emit,
+            // preferring a visible duplicate over silent loss).
+            if (opts?.onEvent && section.runId !== lastOrchEventRunId) {
+              let anyActionMissing = false;
+              for (const action of section.actions) {
+                const ref = orchestrationActionRef(action.target);
+                const recorded = opts.hasEvent ? await opts.hasEvent(action.kind, ref).catch(() => false) : false;
+                if (!recorded) {
+                  anyActionMissing = true;
+                  opts.onEvent({
+                    at: action.at,
+                    actor: "orchestrator",
+                    kind: action.kind,
+                    ref,
+                    summary: capUnits(action.summary, 500),
+                  });
+                }
+              }
+              if (lastOrchEventRunId !== null && (anyActionMissing || section.actions.length === 0)) {
+                const allIds = new Set([...lastOrchTierById.keys(), ...tierById.keys()]);
+                for (const id of allIds) {
+                  const prev = lastOrchTierById.get(id);
+                  const tier = tierById.get(id);
+                  if (prev !== tier) {
+                    opts.onEvent({
+                      actor: "orchestrator",
+                      kind: "tier-change",
+                      ref: id,
+                      summary: capUnits(`tier ${prev ?? "—"} → ${tier ?? "—"} (run ${section.runId})`, 500),
+                    });
+                  }
+                }
+              }
+            }
             lastOrchEventRunId = section.runId;
             lastOrchTierById = tierById;
           }
@@ -1801,7 +2164,7 @@ export function liveSource(
             ? "skipped — collector intentionally skipped orchestration collection"
             : feed
               ? "none yet — the orchestration job (#899) has not published a section; the today view derives"
-              : "fixtures (no fleet feed file yet)";
+              : "unavailable (no fleet feed file yet)";
       return null;
     },
     async dns(): Promise<DnsSection | null> {
@@ -1824,12 +2187,12 @@ export function liveSource(
             ? "skipped — collector intentionally skipped DNS collection"
             : feed
               ? "not collected yet — the collector has not embedded a register section"
-              : "fixtures (no fleet feed file yet)";
+              : "unavailable (no fleet feed file yet)";
       return null;
     },
     async aa(batch?: string | null): Promise<AaFeedSection | null> {
       // AA cost explorer: the section rides the fleet feed, read from
-      // Supabase ainventory by the collector. Its absent form is a real
+      // Turso ainventory tables by the collector. Its absent form is a real
       // section (the page renders the reason); a missing section means
       // the collector has not embedded one yet.
       const feed = await getFeed();
@@ -1927,50 +2290,81 @@ export function liveSource(
             ? "skipped — collector intentionally skipped AA collection"
             : feed
               ? "not collected yet — the collector has not embedded an AA section"
-              : "fixtures (no fleet feed file yet)";
+              : "unavailable (no fleet feed file yet)";
       return null;
     },
     async registry(): Promise<SessionRecord[]> {
-      // Slice 3 (#906 §3): feed records (sandbox OpenCode +
-      // Muse launches) merged with the laptop server's live
-      // sessions, accumulated into the durable store.
-      const incoming: SessionRecord[] = [];
-      let droppedSessionElements = 0;
-      const feed = await getFeed();
-      if (feed?.registry) {
-        for (const r of feed.registry) if (isSessionRecord(r)) incoming.push(r);
-      }
-      try {
-        const mapped = await laptopMapped();
+      if (registryInFlight) return registryInFlight;
+      const firstHitStarted = performance.now();
+      const pending = (async () => {
+        // Slice 3 (#906 §3): feed records (sandbox OpenCode +
+        // Muse launches) merged with the laptop server's live
+        // sessions, accumulated into the durable store.
+        let droppedSessionElements = 0;
+        const feed = await getFeed();
+        let mapped: MappedSessions | null = null;
+        try {
+          mapped = await laptopMapped();
+          if (mapped) droppedSessionElements = mapped.droppedElements;
+        } catch {
+          /* laptop part fails soft, like attention */
+        }
+        const droppedNote =
+          droppedSessionElements > 0
+            ? ` · dropped ${droppedSessionElements} malformed OpenCode wire element(s) (#2543)`
+            : "";
+        const unchangedSnapshot =
+          registrySnapshotInitialized &&
+          !registryNeedsPersist &&
+          feed === registrySnapshotFeed &&
+          mapped === registrySnapshotLaptop;
+        if (unchangedSnapshot) {
+          const existing = await loadRegistryStore();
+          lastRegistryMergedCount = existing.length;
+          const incomingCount = (feed?.registry?.length ?? 0) + (mapped?.entries.length ?? 0);
+          provenance.registry =
+            incomingCount > 0
+              ? `live (${existing.length} session records · ${incomingCount} from the latest feed · feed ${feed ? feedAgeText(feed.generatedAt) : "absent"})${droppedNote}`
+              : `store only (no live registry source reachable)${droppedNote}`;
+          return existing;
+        }
+
+        const incoming: SessionRecord[] = [];
+        if (feed?.registry) {
+          for (const r of feed.registry) if (isSessionRecord(r)) incoming.push(r);
+        }
         if (mapped) {
-          // Element-wise drops are surfaced, never swallowed (#2543).
-          droppedSessionElements = mapped.droppedElements;
           for (const e of mapped.entries) {
             incoming.push(recordFromSessionEntry(e, mapped.tokensBySession.get(e.sessionId)));
           }
         }
-      } catch {
-        /* laptop part fails soft, like attention */
-      }
-      const droppedNote =
-        droppedSessionElements > 0
-          ? ` · dropped ${droppedSessionElements} malformed OpenCode wire element(s) (#2543)`
-          : "";
-      if (incoming.length > 0) {
-        const merged = await mergeIntoRegistry(incoming);
-        lastRegistryMergedCount = merged.length;
-        // #1138: the headline number is the MERGED total — the same
-        // count the /sessions header renders — with the latest feed's
-        // contribution labelled as what it is. (This string used to
-        // headline the incoming batch, so one page carried two counts
-        // for "records" with nothing explaining the difference.)
-        provenance.registry = `live (${merged.length} session records · ${incoming.length} from the latest feed · feed ${feed ? feedAgeText(feed.generatedAt) : "absent"})${droppedNote}`;
-        return merged;
-      }
-      const store = await loadRegistryStore();
-      lastRegistryMergedCount = store.length;
-      provenance.registry = `store only (no live registry source reachable)${droppedNote}`;
-      return store;
+        if (incoming.length > 0) {
+          const mergeStarted = performance.now();
+          const merged = await mergeIntoRegistry(incoming);
+          opts?.onRegistryTiming?.("registryMergeMs", performance.now() - mergeStarted);
+          rememberRegistrySnapshot(feed, mapped);
+          lastRegistryMergedCount = merged.length;
+          // #1138: the headline number is the MERGED total — the same
+          // count the /sessions header renders — with the latest feed's
+          // contribution labelled as what it is. (This string used to
+          // headline the incoming batch, so one page carried two counts
+          // for "records" with nothing explaining the difference.)
+          provenance.registry = `live (${merged.length} session records · ${incoming.length} from the latest feed · feed ${feed ? feedAgeText(feed.generatedAt) : "absent"})${droppedNote}`;
+          return merged;
+        }
+        const mergeStarted = performance.now();
+        const store = await mergeIntoRegistry([]);
+        opts?.onRegistryTiming?.("registryMergeMs", performance.now() - mergeStarted);
+        rememberRegistrySnapshot(feed, mapped);
+        lastRegistryMergedCount = store.length;
+        provenance.registry = `store only (no live registry source reachable)${droppedNote}`;
+        return store;
+      })().finally(() => {
+        opts?.onRegistryTiming?.("registryReadMs", performance.now() - firstHitStarted);
+        registryInFlight = null;
+      });
+      registryInFlight = pending;
+      return pending;
     },
     async coverage(): Promise<SourceCoverage[]> {
       const feed = lastFeed ?? (await getFeed());
@@ -2019,17 +2413,34 @@ export function liveSource(
         const text = provenance[key];
         let state: ProvenanceFacet["state"];
         if (text.startsWith("error")) state = "error";
+        else if (text.startsWith("unavailable")) state = "unavailable";
         else if (text.startsWith("live")) state = "live";
         else if (text.startsWith("invalid")) state = "invalid";
         else if (text.startsWith("none yet") || text.startsWith("not collected yet") || text.startsWith("skipped"))
           state = "absent";
         else if (text.startsWith("store only")) state = "live";
         else state = "fixtures";
+        // #1500: a mixed items pass — pool-served refs plus a fixture
+        // fallback for refs outside the pool — is its own facet state,
+        // not plain "live": the fallback is exactly what a reader of
+        // the item pages needs the facet to say.
+        if (key === "items" && state === "live" && /\+ fixtures for \d+ ref\(s\) outside the pool/.test(text)) {
+          state = "partial-fixtures";
+        }
+        // #14065 slice 3: the same mixed pass in live mode now leaves
+        // the outside refs unresolved instead of inventing them.
+        if (key === "items" && state === "live" && /\+ unavailable for \d+ ref\(s\) outside the pool/.test(text)) {
+          state = "partial-unavailable";
+        }
         const feedBacked = text.includes("fleet feed");
         if (state === "live" && feedBacked && feedAgeMs !== undefined && feedAgeMs >= FEED_STALE_MS) {
           state = "stale";
         }
         const out: ProvenanceFacet = { text, state };
+        const since = unavailableSince[key];
+        if ((state === "unavailable" || state === "partial-unavailable") && since !== undefined) {
+          out.unavailableSince = new Date(since).toISOString();
+        }
         if (key === "orchestration") {
           if (lastOrchestrationDiagnosis.state === "stale" && state === "live") out.state = "stale";
           if (lastOrchestrationDiagnosis.state === "invalid") out.state = "invalid";

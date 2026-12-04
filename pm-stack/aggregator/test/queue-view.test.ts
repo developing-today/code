@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { BoardItem, GhItem, OrchestrationSection, ProjectPoolItem } from "../src/model.ts";
-import { buildQueueView, queueInputsStale } from "../src/queue-view.ts";
+import { buildQueueView, queueInputsStale, reconciledInProgress } from "../src/queue-view.ts";
 import { renderQueue, renderQueueBody } from "../src/render.ts";
 import { PAGES } from "../src/pages.ts";
 
@@ -97,7 +97,17 @@ describe("buildQueueView (#1160)", () => {
         ...fresh,
         feed: {
           ...fresh.feed,
-          sections: [{ key: "projects", present: false, status: "unknown", ageMs: 60_000 }],
+          sections: [
+            {
+              key: "projects",
+              present: false,
+              status: "unknown",
+              ageMs: 60_000,
+              behindBy: null,
+              lastSyncAt: null,
+              lagNote: null,
+            },
+          ],
         },
       }),
     ).toBe(true);
@@ -309,5 +319,148 @@ describe("buildQueueView (#1160)", () => {
         aa: "fixtures",
       }),
     ).toContain('href="/api/queue.json"');
+  });
+});
+
+describe("buildQueueView reconciled in-progress parity (#1162)", () => {
+  test("a lined-up session puts a Todo pool item in progress with signals and a disagreement badge", () => {
+    const view = buildQueueView({
+      board: [],
+      pool: [
+        poolItem({ ref: "developing-today/code#42", title: "Session-driven work", status: "Todo", updatedAt: recent }),
+      ],
+      items: new Map(),
+      orchestration: section([
+        task("Work on developing-today/code#42", "in-progress", "today", { ref: "developing-today/code#42" }),
+      ]),
+      now: NOW,
+    });
+    const row = view.inProgress.find((r) => r.ref === "developing-today/code#42");
+    expect(row).toBeDefined();
+    expect(row?.signals).toContain("active-session");
+    expect(row?.signals).not.toContain("project-status");
+    expect(row?.disagreement?.project).toBe("Todo");
+    expect(row?.disagreement).not.toBeNull();
+    const body = renderQueueBody(view);
+    expect(body).toContain("Active session");
+    expect(body).toContain("⚠ project: Todo");
+  });
+
+  test("an open PR pool item joins the set on the open-pr signal alone", () => {
+    const view = buildQueueView({
+      board: [],
+      pool: [
+        poolItem({
+          ref: "developing-today/code#77",
+          title: "Open PR without project status",
+          status: null,
+          contentKind: "pr",
+          state: "open",
+          updatedAt: recent,
+        }),
+      ],
+      items: new Map(),
+      orchestration: null,
+      now: NOW,
+    });
+    const row = view.inProgress.find((r) => r.ref === "developing-today/code#77");
+    expect(row).toBeDefined();
+    expect(row?.signals).toEqual(["open-pr"]);
+  });
+
+  test("a Project In Progress item carries the project-status signal", () => {
+    const view = buildQueueView({
+      board: [],
+      pool: [
+        poolItem({
+          ref: "developing-today/code#9",
+          title: "Project-driven work",
+          status: "In Progress",
+          updatedAt: recent,
+        }),
+      ],
+      items: new Map(),
+      orchestration: null,
+      now: NOW,
+    });
+    const row = view.inProgress.find((r) => r.ref === "developing-today/code#9");
+    expect(row).toBeDefined();
+    expect(row?.signals).toContain("project-status");
+    // Parity is the requirement: the disagreement is whatever the shared
+    // reconciled set computes for the same input (here the Project status
+    // is uncorroborated by any other source, so it reports a clash).
+    const shared = reconciledInProgress({
+      pool: [
+        poolItem({
+          ref: "developing-today/code#9",
+          title: "Project-driven work",
+          status: "In Progress",
+          updatedAt: recent,
+        }),
+      ],
+      board: [],
+      items: new Map(),
+      orchestration: null,
+    });
+    expect(row?.disagreement).toEqual(shared[0]?.disagreement);
+  });
+
+  test("a board card linking an issue and its open PR yields one canonical issue row (#14063)", () => {
+    const issueRef = "developing-today/code#100";
+    const prRef = "developing-today/code#101";
+    const items = new Map<string, GhItem>([
+      [
+        issueRef,
+        {
+          ref: issueRef,
+          kind: "issue",
+          url: "https://github.com/developing-today/code/issues/100",
+          title: "Tracked issue",
+          state: "open",
+          labels: [],
+          author: "agent",
+          updatedAt: recent,
+        },
+      ],
+      [
+        prRef,
+        {
+          ref: prRef,
+          kind: "pr",
+          url: "https://github.com/developing-today/code/pull/101",
+          title: "PR for issue",
+          state: "open",
+          labels: [],
+          author: "agent",
+          updatedAt: recent,
+        },
+      ],
+    ]);
+    // PR link listed first: the canonical identity is still the issue.
+    const board = [
+      boardItem({
+        title: "Card with issue and PR",
+        status: "in-flight",
+        source: "orchestrator",
+        orchStatus: "in-progress",
+        links: [
+          { ref: prRef, relation: "implements" },
+          { ref: issueRef, relation: "implements" },
+        ],
+      }),
+    ];
+    const reconciled = reconciledInProgress({ pool: [], board, items, orchestration: null });
+    expect(reconciled).toHaveLength(1);
+    expect(reconciled[0].ref).toBe(issueRef);
+    expect(reconciled[0].signals).toEqual(["active-session", "open-pr"]);
+  });
+
+  test("queue and overview subtitles name their board-derived source and cross-link the console (#14063)", () => {
+    const view = buildQueueView({ board: [], pool: [], items: new Map(), orchestration: null, now: NOW });
+    const body = renderQueueBody(view);
+    expect(body).toContain("Board-derived work items");
+    expect(body).toContain("not fleet queue tasks");
+    expect(body).toContain('href="/console/#now"');
+    expect(body).toContain("Console Now — what its counts mean");
   });
 });

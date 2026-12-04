@@ -33,6 +33,77 @@ func TestRunVersion(t *testing.T) {
 	}
 }
 
+func TestReportFinalResultNamesSelectedRuntime(t *testing.T) {
+	// The notice is for a person at a terminal in the default text
+	// rendering; the terminal question is faked, so this pins the human
+	// case without needing a tty in the test runner.
+	oldTTY := stderrIsTerminal
+	stderrIsTerminal = func() bool { return true }
+	defer func() { stderrIsTerminal = oldTTY }()
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	(&App{}).reportFinalResult(&execsvc.Result{Runtime: "bun"})
+	os.Stderr = old
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(r)
+	_ = r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "mcpx: JavaScript runtime: bun\n"; string(got) != want {
+		t.Fatalf("runtime notice = %q, want %q", got, want)
+	}
+}
+
+// The runtime notice stays off for machine-readable renderings and when
+// stderr is not a terminal, so a caller reading combined output parses
+// only the run's answer (nix e2e failures, run 46042116668).
+func TestReportFinalResultKeepsMachineOutputClean(t *testing.T) {
+	oldTTY := stderrIsTerminal
+	defer func() { stderrIsTerminal = oldTTY }()
+
+	for _, tc := range []struct {
+		name string
+		tty  bool
+		json bool
+		mach bool
+	}{
+		{name: "piped stderr", tty: false},
+		{name: "json flag", tty: true, json: true},
+		{name: "machine log format", tty: true, mach: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stderrIsTerminal = func() bool { return tc.tty }
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := os.Stderr
+			os.Stderr = w
+			(&App{JSON: tc.json, machineOutput: tc.mach}).reportFinalResult(&execsvc.Result{Runtime: "bun"})
+			os.Stderr = old
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(r)
+			_ = r.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 0 {
+				t.Fatalf("runtime notice should be suppressed, got %q", got)
+			}
+		})
+	}
+}
+
 func TestRunGlobalFlagThenVersion(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := Run(context.Background(), []string{"--json", "--version"}, Env{}, Stdio{Out: &out, Err: &errOut})
@@ -325,5 +396,46 @@ func TestRunRestoresPlumbingSource(t *testing.T) {
 	}
 	if plumbingApp != before {
 		t.Fatal("Run left its App installed as the plumbing source; later in-process clients would inherit its settings")
+	}
+}
+
+// CODE-19 (PR #9344): the JSON envelope takes the service's result
+// over its own stdout parse -- a final-expression capture is the
+// answer even when stdout parses differently, and a deliberate
+// null is an answer too.
+func TestRunEnvelopePrefersServiceResult(t *testing.T) {
+	res := &execsvc.Result{ExitCode: 0, Result: float64(2), ResultPresent: true}
+	env := runEnvelope(res, "1\n", nil, nil)
+	if env["result"] != float64(2) {
+		t.Errorf("envelope result = %#v, want the captured 2 over the stdout 1", env["result"])
+	}
+	res = &execsvc.Result{ExitCode: 0, ResultPresent: true}
+	env = runEnvelope(res, "1\n", nil, nil)
+	if v, ok := env["result"]; !ok || v != nil {
+		t.Errorf("envelope result = %#v (present %v), want an explicit null", v, ok)
+	}
+	res = &execsvc.Result{ExitCode: 0}
+	env = runEnvelope(res, "{\"a\":1}\n", nil, nil)
+	if got, ok := env["result"].(map[string]any); !ok || got["a"] != float64(1) {
+		t.Errorf("envelope result = %#v, want the stdout parse to rule when the service has none", env["result"])
+	}
+}
+
+// Codex P2 (PR #9021): the --json envelope carries retained hook
+// frames, so a prompt hook's advice reaches a JSON caller instead
+// of being generated and discarded.
+func TestRunEnvelopeCarriesHooks(t *testing.T) {
+	res := &execsvc.Result{Stdout: "hi", Hooks: []execsvc.HookFrame{
+		{On: "script", Phase: "onSuccess", Action: "prompt", Effect: "advise", Advice: "cache it"},
+		{On: "script", Phase: "onError", Action: "prompt", Effect: "advise", Error: "advice unavailable: no model provider is configured"},
+	}}
+	env := runEnvelope(res, res.Stdout, nil, nil)
+	hooks, ok := env["hooks"].([]execsvc.HookFrame)
+	if !ok || len(hooks) != 2 || hooks[0].Advice != "cache it" || hooks[1].Error == "" {
+		t.Fatalf("envelope hooks = %#v", env["hooks"])
+	}
+	bare := runEnvelope(&execsvc.Result{Stdout: "hi"}, "hi", nil, nil)
+	if _, present := bare["hooks"]; present {
+		t.Fatal("a run with no hooks must not gain a hooks key")
 	}
 }

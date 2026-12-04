@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import {
   parseShellContract,
   type ShellContract,
 } from "./shell-contract";
+import { clickWorldJoin } from "./world-test-connect";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const contractDocument: unknown = JSON.parse(
@@ -27,7 +28,7 @@ function withFieldType(side: "client" | "server", frameName: string, fieldName: 
 
 /** The world page markup, read from the Rust template so the test cannot drift from it. */
 function worldPageMarkup(): string {
-  const source = readFileSync(resolve(here, "../../src/web/templates.rs"), "utf8");
+  const source = readFileSync(resolve(here, "../../crates/id-web/src/templates.rs"), "utf8");
   const start = source.indexOf("pub fn render_world_page");
   const open = source.indexOf('r#"', start);
   const close = source.indexOf('"#;', open);
@@ -236,6 +237,21 @@ describe("shell contract validator", () => {
     if (!check.ok) expect(check.error).toContain(error);
   });
 
+  it("loads the signed i64 field type and checks it like the Rust checker", () => {
+    const scroll = (dx: unknown) =>
+      checkClientFrame(
+        contract,
+        { type: "pointer", event: "scroll", environment: "web", pointer_id: 1, x: 0, y: 0, dx, dy: -3 },
+        "joined",
+      );
+    expect(scroll(-120).ok).toBe(true);
+    expect(scroll(JSON.parse("9223372036854775807") as number).ok).toBe(true);
+    expect(scroll(-(2 ** 63)).ok).toBe(true);
+    expect(scroll(2 ** 64).ok).toBe(false);
+    expect(scroll(1.5).ok).toBe(false);
+    expect(scroll("3").ok).toBe(false);
+  });
+
   it("accepts u64 values at and above 2^53, like the Rust checker (#1441)", () => {
     const seed = (value: number) =>
       checkClientFrame(contract, { type: "install_begin", admin_token: "a", total_bytes: 1, seed: value }, "opening");
@@ -418,7 +434,7 @@ describe("web shell conformance", () => {
 
     // Join.
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    q<HTMLButtonElement>("[data-world-join]").click();
+    await clickWorldJoin(root);
     const session = FakeSocket.all.at(-1) as FakeSocket;
     expect(session.url).toMatch(/\/ws\/world$/);
     session.open();
@@ -524,6 +540,22 @@ describe("web shell conformance", () => {
         "records",
         "resize",
       ].sort(),
+    );
+
+    // The main world session is the browser shell's recorded session in
+    // the conformance suite (#10931): the committed transcript must stay
+    // exactly what this shell sends and receives, so it cannot drift.
+    const recorded = session.transcript.map((entry) => JSON.stringify(entry)).join("\n");
+    const sessionPath = resolve(here, "../../contract/sessions/browser.jsonl");
+    if (!existsSync(sessionPath)) {
+      throw new Error(`contract/sessions/browser.jsonl is missing; the browser shell's session is:\n${recorded}`);
+    }
+    const committed = readFileSync(sessionPath, "utf8")
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as Entry);
+    expect(committed, `browser session drifted; the browser shell's session is now:\n${recorded}`).toEqual(
+      session.transcript,
     );
   });
 

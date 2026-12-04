@@ -18,6 +18,30 @@
 //!   and the `name`/`file` identity tags are refreshed to the new name.
 //! - [`FileOps::delete`] is a *hard* delete: the name, its metadata and its
 //!   archive tags are removed. The blob bytes stay until garbage collected.
+//!
+//! # Name and archive contract
+//!
+//! - **One canonical name.** Every entry point resolves names through
+//!   [`FileOps::validate_name`] / [`FileOps::validate_target`]. A stored name
+//!   is never padded: leading or trailing whitespace is refused with
+//!   [`FileOpError::InvalidName`], never trimmed at the store. Surfaces that
+//!   want to be forgiving trim before calling in.
+//! - **The archive namespace is reserved at the writer.** A name for which
+//!   `is_archive_tag_name` holds (`{stem}.archive.{digits}`, unsigned ASCII
+//!   digits that fit in u64, the [`archive_tag_timestamp`] rule readers share)
+//!   is refused with [`FileOpError::ReservedArchiveName`]. Non-numeric or
+//!   overflowing lookalikes such as `a.archive.notes` remain valid user files.
+//! - **Archive references are ownership.** `archive.rename` and
+//!   `archive.replace` on a live file name the archives it owns; `archive.owner`
+//!   on an archive names the file it belongs to. These stay on the live name
+//!   when its metadata moves onto an archive, move with the name on
+//!   [`FileOps::rename`] (the source name ceases to exist), and are never copied
+//!   by [`FileOps::copy`], which sets only the `archive.replace` it creates
+//!   itself for a file it replaces.
+//! - **Archives are dropped only with their owner.** [`FileOps::delete`]
+//!   validates its name like every other entry point, so naming an archive
+//!   tag itself is refused with [`FileOpError::ReservedArchiveName`]; there
+//!   is no per-archive delete.
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -29,7 +53,7 @@ use thiserror::Error;
 
 use id_store::tags::{TagStore, TagValue, now_unix};
 
-const ARCHIVE_IDENTITY_TAG_KEYS: [&[u8]; 5] = [
+const ARCHIVE_IDENTITY_TAG_KEYS: [&[u8]; 6] = [
     b"name",
     b"file",
     b"path",
@@ -39,6 +63,9 @@ const ARCHIVE_IDENTITY_TAG_KEYS: [&[u8]; 5] = [
     // every earlier archive from the live file's delete (#4574).
     b"archive.rename",
     b"archive.replace",
+    // The owner back-reference belongs to the archive it names; it
+    // must never travel onto another subject either.
+    b"archive.owner",
 ];
 
 /// Errors from file operations, distinguishable so callers can map them to
@@ -158,24 +185,28 @@ async fn free_archive_name(store: &Store, name: &str, ts: u64) -> Result<String>
     }
 }
 
+/// The archive timestamp of `name` when it has the archive tag shape used by
+/// FileOps: `{stem}.archive.{ts}` with a non-empty stem and an unsigned
+/// decimal `ts` that fits in u64. Readers that classify archives must use this
+/// same rule so writer and reader never disagree on a name.
+pub fn archive_tag_timestamp(name: &str) -> Option<u64> {
+    let (file_name, suffix) = name.rsplit_once(".archive.")?;
+    if file_name.is_empty() || suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse::<u64>().ok()
+}
+
 /// Whether `name` has the archive tag shape used by FileOps.
 fn is_archive_tag_name(name: &str) -> bool {
-    let Some((file_name, suffix)) = name.rsplit_once(".archive.") else {
-        return false;
-    };
-    !file_name.is_empty() && !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit())
+    archive_tag_timestamp(name).is_some()
 }
 
 /// Resolve a free archive name for `name` at `ts` and claim it for
 /// `hash` in the same critical section (#2462): when this returns, the
 /// tag already points at `hash`, and no concurrent claim in this process
 /// can receive the same name.
-pub(crate) async fn claim_archive_name(
-    store: &Store,
-    name: &str,
-    ts: u64,
-    hash: Hash,
-) -> Result<String> {
+pub async fn claim_archive_name(store: &Store, name: &str, ts: u64, hash: Hash) -> Result<String> {
     let _guard = ARCHIVE_CLAIM_LOCK.lock().await;
     let candidate = free_archive_name(store, name, ts).await?;
     store.tags().set(&candidate, hash).await?;
@@ -195,7 +226,7 @@ pub(crate) const PROVENANCE_TAG_KEYS: [&[u8]; 2] = [b"origin", b"created"];
 /// are copied by content hash so the recorded values are preserved
 /// exactly; a source with no recorded provenance leaves `to` with
 /// none — unknown stays unknown, provenance is never invented.
-pub(crate) async fn snapshot_provenance_tags(tags: &TagStore, from: &str, to: &str) -> Result<()> {
+pub async fn snapshot_provenance_tags(tags: &TagStore, from: &str, to: &str) -> Result<()> {
     for key in PROVENANCE_TAG_KEYS {
         for tag in tags.get_by_key(&tags.global, from.as_bytes(), key).await? {
             tags.set_tag_hash(
@@ -347,6 +378,22 @@ impl<'a> FileOps<'a> {
             .refresh_identity_tags(&self.tags.global, archive.as_bytes())
             .await
             .with_context(|| format!("refreshing identity for archive {archive}"))?;
+        // Record the live file this archive belongs to (#8815 review):
+        // delete() trusts this back-reference, maintained across renames,
+        // not the archive's name alone.
+        if let Err(e) = self
+            .tags
+            .set_tag(
+                &self.tags.global,
+                archive.as_bytes(),
+                b"archive.owner",
+                Some(name.as_bytes()),
+                b"",
+            )
+            .await
+        {
+            tracing::warn!("failed to set archive.owner tag on {archive}: {e:#}");
+        }
         for (key, value) in &archive_refs {
             self.tags
                 .set_tag(
@@ -521,6 +568,49 @@ impl<'a> FileOps<'a> {
             }
         }
 
+        // Maintain the `archive.owner` back-references delete() trusts
+        // (#8815 review): archives created here belong to `to`, and
+        // archives already attributed to `from` follow the file to its
+        // new name. A reference that fails attribution is left
+        // untouched, so a forged reference can never adopt another
+        // file's archive by being carried through a rename.
+        for key in [&b"archive.rename"[..], &b"archive.replace"[..]] {
+            let refs = match self.tags.get_by_key(ns, to.as_bytes(), key).await {
+                Ok(tags) => tags,
+                Err(e) => {
+                    tracing::warn!("failed to read archive references on {to}: {e:#}");
+                    continue;
+                }
+            };
+            for tag in refs {
+                let Some(archive_name) = tag.value.as_ref().and_then(|value| value.as_str()) else {
+                    continue;
+                };
+                let current_owner = match read_archive_owner(self.tags, archive_name).await {
+                    Ok(OwnerRead::Owner(owner)) => Some(owner),
+                    Ok(OwnerRead::Absent) => None,
+                    Ok(OwnerRead::Undecodable) => {
+                        tracing::warn!(
+                            "archive.owner on {archive_name} is undecodable; left unchanged"
+                        );
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::warn!("failed to read archive.owner on {archive_name}: {e:#}");
+                        continue;
+                    }
+                };
+                let created_here = archived_original.as_deref() == Some(archive_name)
+                    || archived_replaced.as_deref() == Some(archive_name);
+                let follows_from = current_owner.as_deref() == Some(from);
+                let legacy_owned =
+                    current_owner.is_none() && is_owned_archive_tag_name(from, archive_name);
+                if created_here || follows_from || legacy_owned {
+                    set_archive_owner(self.tags, archive_name, &to).await;
+                }
+            }
+        }
+
         Ok(RenameOutcome {
             hash,
             archived_original,
@@ -559,7 +649,7 @@ impl<'a> FileOps<'a> {
                 ns,
                 from.as_bytes(),
                 to.as_bytes(),
-                &[b"archive.rename", b"archive.replace"],
+                &[b"archive.rename", b"archive.replace", b"archive.owner"],
             )
             .await
         {
@@ -592,9 +682,7 @@ impl<'a> FileOps<'a> {
 
     /// Hard-delete `name`: the name itself, its metadata, and its archive tags.
     pub async fn delete(&self, name: &str) -> Result<DeleteOutcome, FileOpError> {
-        if name.trim().is_empty() {
-            return Err(FileOpError::EmptyName);
-        }
+        Self::validate_name(name)?;
 
         // Renames move the file identity metadata, including these archive
         // references, to the current name. Read them before deleting metadata.
@@ -606,10 +694,20 @@ impl<'a> FileOps<'a> {
                 .await?
             {
                 if let Some(archive_name) = tag.value.as_ref().and_then(|value| value.as_str()) {
-                    if is_archive_tag_name(archive_name) {
+                    // Stored references are only actionable when FileOps
+                    // attribution ties them to this file: either they point
+                    // into this file's own archive namespace, or the
+                    // archive carries an `archive.owner` back-reference
+                    // naming this file (the provenance FileOps maintains
+                    // across renames, #8815 review). Metadata may predate
+                    // protocol-level reservation of these keys, so an
+                    // unattributed foreign reference is never honored.
+                    let owner_attributed = is_archive_tag_name(archive_name)
+                        && archive_owner(self.tags, archive_name).await?.as_deref() == Some(name);
+                    if is_owned_archive_tag_name(name, archive_name) || owner_attributed {
                         archives.insert(archive_name.to_owned());
                     } else {
-                        tracing::warn!("ignoring malformed archive reference on {name}");
+                        tracing::warn!("ignoring invalid or foreign archive reference on {name}");
                     }
                 }
             }
@@ -628,11 +726,28 @@ impl<'a> FileOps<'a> {
         while let Some(item) = list.next().await {
             let item = item.map_err(anyhow::Error::from)?;
             let tag = String::from_utf8_lossy(item.name.as_ref()).into_owned();
+            // The suffix must satisfy the shared archive_tag_timestamp
+            // rule: digits that fit in u64. An overflowing digit string is
+            // an ordinary user file (#13291), never an archive of this name.
             if let Some(rest) = tag.strip_prefix(&prefix)
                 && !rest.is_empty()
                 && rest.bytes().all(|b| b.is_ascii_digit())
+                && rest.parse::<u64>().is_ok()
             {
-                archives.insert(tag);
+                // Keep metadata-free legacy archives owned by their name,
+                // but do not let a matching name override an explicit owner
+                // back-reference (or an undecodable one).
+                match read_archive_owner(self.tags, &tag).await? {
+                    OwnerRead::Absent => {
+                        archives.insert(tag);
+                    }
+                    OwnerRead::Owner(owner) if owner == name => {
+                        archives.insert(tag);
+                    }
+                    OwnerRead::Owner(_) | OwnerRead::Undecodable => {
+                        tracing::warn!("ignoring foreign or undecodable archive owner on {tag}");
+                    }
+                }
             }
         }
 
@@ -685,6 +800,459 @@ impl<'a> FileOps<'a> {
     }
 }
 
+/// The live file an archive is attributed to, read from the
+/// `archive.owner` back-reference FileOps stamps when it creates the
+/// archive and maintains across renames (#8815). Peers cannot forge the
+/// back-reference: the key is reserved at the protocol layer.
+async fn archive_owner(tags: &TagStore, archive_name: &str) -> Result<Option<String>> {
+    Ok(match read_archive_owner(tags, archive_name).await? {
+        OwnerRead::Owner(owner) => Some(owner),
+        OwnerRead::Absent | OwnerRead::Undecodable => None,
+    })
+}
+
+/// What an `archive.owner` lookup proved. A failed lookup is an `Err`, and
+/// an undecodable value is kept apart from absence: neither may be treated
+/// as proof that the archive has no owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OwnerRead {
+    Absent,
+    Owner(String),
+    Undecodable,
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_OWNER_READS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn injected_owner_read_failure() -> Result<()> {
+    if FAIL_OWNER_READS.with(std::cell::Cell::get) {
+        anyhow::bail!("injected archive.owner read failure");
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn injected_owner_read_failure() -> Result<()> {
+    Ok(())
+}
+
+async fn read_archive_owner(tags: &TagStore, archive_name: &str) -> Result<OwnerRead> {
+    injected_owner_read_failure()?;
+    let mut read = OwnerRead::Absent;
+    for tag in tags
+        .get_by_key(&tags.global, archive_name.as_bytes(), b"archive.owner")
+        .await?
+    {
+        read = match tag.value.as_ref().and_then(|value| value.as_str()) {
+            Some(value) if read != OwnerRead::Undecodable => OwnerRead::Owner(value.to_owned()),
+            _ => OwnerRead::Undecodable,
+        };
+    }
+    Ok(read)
+}
+
+/// Stamp the `archive.owner` back-reference on an archive (best-effort
+/// metadata bookkeeping, like the other archive tags).
+async fn set_archive_owner(tags: &TagStore, archive_name: &str, owner: &str) {
+    if let Err(e) = tags
+        .set_tag(
+            &tags.global,
+            archive_name.as_bytes(),
+            b"archive.owner",
+            Some(owner.as_bytes()),
+            b"",
+        )
+        .await
+    {
+        tracing::warn!("failed to set archive.owner tag on {archive_name}: {e:#}");
+    }
+}
+
+/// Whether `archive_name` is a FileOps archive owned by `name`. The suffix
+/// must satisfy the shared [`archive_tag_timestamp`] rule (digits that fit
+/// in u64): an overflowing digit suffix is an ordinary user file, not an
+/// archive of `name`.
+fn is_owned_archive_tag_name(name: &str, archive_name: &str) -> bool {
+    archive_name
+        .strip_prefix(&format!("{name}.archive."))
+        .is_some_and(|suffix| {
+            !suffix.is_empty()
+                && suffix.bytes().all(|b| b.is_ascii_digit())
+                && suffix.parse::<u64>().is_ok()
+        })
+}
+
+#[cfg(test)]
+mod archive_tag_shape_tests {
+    use super::archive_tag_timestamp;
+
+    #[test]
+    fn archive_tag_timestamp_matches_writer_and_reader_rule() {
+        assert_eq!(archive_tag_timestamp("x.archive.5"), Some(5));
+        assert_eq!(
+            archive_tag_timestamp("x.archive.18446744073709551615"),
+            Some(u64::MAX)
+        );
+        assert_eq!(archive_tag_timestamp(".archive.5"), None);
+        assert_eq!(
+            archive_tag_timestamp("x.archive.18446744073709551616"),
+            None
+        );
+        assert_eq!(archive_tag_timestamp("x.archive.+5"), None);
+        assert_eq!(archive_tag_timestamp("x.archive.notes"), None);
+    }
+
+    #[test]
+    fn archive_tag_timestamp_padded_suffix_is_archive_shaped() {
+        // The #4767 probe set includes padded components: the shared
+        // rule parses the suffix as a u64, so `007` is the timestamp 7
+        // for the writer and every reader alike.
+        assert_eq!(archive_tag_timestamp("x.archive.007"), Some(7));
+        assert_eq!(archive_tag_timestamp("x.archive.000"), Some(0));
+    }
+}
+
+#[cfg(test)]
+mod archive_reference_tests {
+    use super::is_owned_archive_tag_name;
+
+    #[test]
+    fn deletion_ignores_foreign_archive_reference_but_accepts_owned_reference() {
+        assert!(!is_owned_archive_tag_name(
+            "my-file",
+            "other-file.archive.123"
+        ));
+        assert!(is_owned_archive_tag_name("my-file", "my-file.archive.123"));
+        assert!(!is_owned_archive_tag_name(
+            "my-file",
+            "my-file.archive.nope"
+        ));
+        assert!(is_owned_archive_tag_name(
+            "my-file",
+            "my-file.archive.18446744073709551615"
+        ));
+        assert!(!is_owned_archive_tag_name(
+            "my-file",
+            "my-file.archive.18446744073709551616"
+        ));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod archive_owner_read_tests {
+    use iroh::endpoint::{Endpoint, RelayMode, presets};
+    use iroh_blobs::{Hash, api::Store, store::mem::MemStore};
+    use iroh_docs::protocol::Docs;
+    use iroh_gossip::net::Gossip;
+
+    use super::*;
+
+    const ARCHIVE: &str = "a.archive.123";
+
+    struct Env {
+        store: Store,
+        tags: TagStore,
+        _dir: tempfile::TempDir,
+        _endpoint: Endpoint,
+        _docs: Docs,
+    }
+
+    /// File `a` is renamed to `b`; `b` carries a rename reference to the
+    /// archive `a` left behind, which is the case legacy inference covers.
+    async fn env_with_archive_reference() -> Env {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let store: Store = MemStore::new().into();
+        let gossip = Gossip::builder().spawn(endpoint.clone());
+        let docs = Docs::memory()
+            .spawn(endpoint.clone(), store.clone(), gossip)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let tags = TagStore::init_in(&docs, "archive-owner-read-test", dir.path().join("meta"))
+            .await
+            .unwrap();
+        store.tags().set("a", Hash::from([1; 32])).await.unwrap();
+        tags.set_tag(
+            &tags.global,
+            b"b",
+            b"archive.rename",
+            Some(ARCHIVE.as_bytes()),
+            b"",
+        )
+        .await
+        .unwrap();
+        Env {
+            store,
+            tags,
+            _dir: dir,
+            _endpoint: endpoint,
+            _docs: docs,
+        }
+    }
+
+    async fn owner_values(tags: &TagStore, archive: &str) -> Vec<Vec<u8>> {
+        tags.get_by_key(&tags.global, archive.as_bytes(), b"archive.owner")
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(|tag| tag.value.map(TagValue::into_bytes))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn absent_owner_with_successful_lookup_still_infers_legacy_owner() {
+        let env = env_with_archive_reference().await;
+        FileOps::new(&env.store, &env.tags)
+            .rename("a", "b", false)
+            .await
+            .unwrap();
+        assert_eq!(owner_values(&env.tags, ARCHIVE).await, vec![b"b".to_vec()]);
+    }
+
+    #[tokio::test]
+    async fn failed_owner_read_leaves_owner_unchanged_and_skips_inference() {
+        let env = env_with_archive_reference().await;
+        FAIL_OWNER_READS.with(|fail| fail.set(true));
+        let result = FileOps::new(&env.store, &env.tags)
+            .rename("a", "b", false)
+            .await;
+        FAIL_OWNER_READS.with(|fail| fail.set(false));
+        result.unwrap();
+        assert_eq!(owner_values(&env.tags, ARCHIVE).await, [] as [Vec<u8>; 0]);
+    }
+
+    #[tokio::test]
+    async fn undecodable_owner_is_not_absence_and_is_not_rewritten() {
+        let env = env_with_archive_reference().await;
+        env.tags
+            .set_tag(
+                &env.tags.global,
+                ARCHIVE.as_bytes(),
+                b"archive.owner",
+                Some(&[0xff_u8, 0xfe][..]),
+                b"",
+            )
+            .await
+            .unwrap();
+        FileOps::new(&env.store, &env.tags)
+            .rename("a", "b", false)
+            .await
+            .unwrap();
+        assert_eq!(
+            owner_values(&env.tags, ARCHIVE).await,
+            vec![vec![0xff_u8, 0xfe]]
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_preserves_legacy_shaped_archive_owned_by_another_file() {
+        let env = env_with_archive_reference().await;
+        let archive = "a.archive.5";
+        env.store
+            .tags()
+            .set("a", Hash::from([2; 32]))
+            .await
+            .unwrap();
+        env.store
+            .tags()
+            .set(archive, Hash::from([3; 32]))
+            .await
+            .unwrap();
+        env.tags
+            .set_tag(
+                &env.tags.global,
+                archive.as_bytes(),
+                b"archive.owner",
+                Some(b"another-file"),
+                b"",
+            )
+            .await
+            .unwrap();
+
+        let outcome = FileOps::new(&env.store, &env.tags)
+            .delete("a")
+            .await
+            .unwrap();
+
+        assert_eq!(outcome.archives_removed, 0);
+        assert!(env.store.tags().get(archive).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn delete_keeps_removing_unattributed_legacy_archive_by_name() {
+        let env = env_with_archive_reference().await;
+        let archive = "a.archive.5";
+        env.store
+            .tags()
+            .set("a", Hash::from([2; 32]))
+            .await
+            .unwrap();
+        env.store
+            .tags()
+            .set(archive, Hash::from([3; 32]))
+            .await
+            .unwrap();
+
+        let outcome = FileOps::new(&env.store, &env.tags)
+            .delete("a")
+            .await
+            .unwrap();
+
+        assert_eq!(outcome.archives_removed, 1);
+        assert!(env.store.tags().get(archive).await.unwrap().is_none());
+    }
+
+    /// #4767 probe (b): a file whose name contains `.archive.` in a
+    /// non-numeric position is an ordinary file. Deleting its apparent
+    /// base spares it and its archives; deleting it collects exactly
+    /// its own archives.
+    #[tokio::test]
+    async fn delete_of_base_spares_dot_archive_notes_and_its_archives() {
+        let env = env_with_archive_reference().await;
+        env.store
+            .tags()
+            .set("a.archive.notes", Hash::from([6; 32]))
+            .await
+            .unwrap();
+        env.store
+            .tags()
+            .set("a.archive.notes.archive.1700000000", Hash::from([7; 32]))
+            .await
+            .unwrap();
+
+        let outcome = FileOps::new(&env.store, &env.tags)
+            .delete("a")
+            .await
+            .unwrap();
+        assert_eq!(outcome.archives_removed, 0);
+        assert!(
+            env.store
+                .tags()
+                .get("a.archive.notes")
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            env.store
+                .tags()
+                .get("a.archive.notes.archive.1700000000")
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        let outcome = FileOps::new(&env.store, &env.tags)
+            .delete("a.archive.notes")
+            .await
+            .unwrap();
+        assert_eq!(outcome.archives_removed, 1);
+        assert!(
+            env.store
+                .tags()
+                .get("a.archive.notes")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            env.store
+                .tags()
+                .get("a.archive.notes.archive.1700000000")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// #4767 probe (d): a legacy user file with an archive-shaped name
+    /// (created before the writer reserved the namespace) can be
+    /// renamed to a legal name -- rename validates only its target --
+    /// so its owner can move it out of the reserved namespace without
+    /// losing it.
+    #[tokio::test]
+    async fn rename_moves_legacy_archive_shaped_file_to_a_legal_name() {
+        let env = env_with_archive_reference().await;
+        env.store
+            .tags()
+            .set("x.archive.123", Hash::from([4; 32]))
+            .await
+            .unwrap();
+
+        let outcome = FileOps::new(&env.store, &env.tags)
+            .rename("x.archive.123", "x-recovered", false)
+            .await
+            .unwrap();
+
+        assert_eq!(outcome.hash, Hash::from([4; 32]));
+        assert!(
+            env.store
+                .tags()
+                .get("x.archive.123")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            env.store
+                .tags()
+                .get("x-recovered")
+                .await
+                .unwrap()
+                .unwrap()
+                .hash,
+            Hash::from([4; 32])
+        );
+    }
+
+    /// #4767 record (e): `FileOps::delete` refuses an archive-shaped
+    /// name outright. Dropping a single archive by naming it is not a
+    /// FileOps operation; archives are removed through their owner.
+    #[tokio::test]
+    async fn delete_refuses_archive_shaped_name() {
+        let env = env_with_archive_reference().await;
+        let result = FileOps::new(&env.store, &env.tags)
+            .delete("a.archive.123")
+            .await;
+        assert!(matches!(result, Err(FileOpError::ReservedArchiveName(_))));
+    }
+
+    /// Regression test for #13291: an all-digit suffix that overflows u64
+    /// is an ordinary user file under the shared `archive_tag_timestamp`
+    /// rule, so `delete` of the base name must not collect it.
+    #[tokio::test]
+    async fn delete_of_base_spares_overflow_suffix_user_file() {
+        let env = env_with_archive_reference().await;
+        let user_file = "a.archive.18446744073709551616";
+        env.store
+            .tags()
+            .set("a", Hash::from([2; 32]))
+            .await
+            .unwrap();
+        env.store
+            .tags()
+            .set(user_file, Hash::from([3; 32]))
+            .await
+            .unwrap();
+
+        let outcome = FileOps::new(&env.store, &env.tags)
+            .delete("a")
+            .await
+            .unwrap();
+
+        assert_eq!(outcome.archives_removed, 0);
+        assert!(env.store.tags().get(user_file).await.unwrap().is_some());
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod archive_name_tests {
@@ -701,7 +1269,8 @@ mod archive_name_tests {
         for name in [
             "report.archive.0",
             "report.archive.1700000000",
-            "report.archive.18446744073709551616",
+            "report.archive.18446744073709551615",
+            "report.archive.007",
         ] {
             assert!(matches!(
                 FileOps::validate_name(name),
@@ -709,7 +1278,14 @@ mod archive_name_tests {
             ));
         }
 
-        for name in ["a.archive.notes", "a.archive.+1", "a.archive.١"] {
+        // A digit suffix past u64::MAX is not archive-shaped (#11790: one
+        // rule for writer and reader), so it stays a valid user file name.
+        for name in [
+            "a.archive.notes",
+            "a.archive.+1",
+            "a.archive.١",
+            "a.archive.18446744073709551616",
+        ] {
             assert!(FileOps::validate_name(name).is_ok(), "{name:?}");
         }
     }
@@ -808,9 +1384,3 @@ mod archive_name_tests {
         );
     }
 }
-
-
-
-
-
-

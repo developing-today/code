@@ -157,6 +157,9 @@ fn to_tb_account(account: &Account) -> std::result::Result<tb::Account, AccountE
     if account.flags.credits_must_not_exceed_debits {
         flags = flags | tb::AccountFlags::CreditsMustNotExceedDebits;
     }
+    if account.flags.history {
+        flags = flags | tb::AccountFlags::History;
+    }
     Ok(tb::Account {
         id: account.id,
         ledger: account.ledger,
@@ -178,6 +181,7 @@ fn from_tb_account(account: &tb::Account, code: u16) -> Account {
             credits_must_not_exceed_debits: account.flags.0
                 & tb::AccountFlags::CreditsMustNotExceedDebits.0
                 != 0,
+            history: account.flags.0 & tb::AccountFlags::History.0 != 0,
         },
     }
 }
@@ -220,7 +224,10 @@ fn unmodelled_account(status: tb::CreateAccountStatus) -> AccountError {
 }
 
 fn unmodelled_transfer(status: tb::CreateTransferStatus) -> TransferError {
-    tracing::error!(?status, "TigerBeetle returned an unmodelled transfer status");
+    tracing::error!(
+        ?status,
+        "TigerBeetle returned an unmodelled transfer status"
+    );
     TransferError::UnmodelledStatus
 }
 
@@ -263,9 +270,7 @@ fn map_account_status(status: tb::CreateAccountStatus) -> Result<(), AccountErro
         | Status::ImportedEventNotExpected
         | Status::ImportedEventTimestampOutOfRange
         | Status::ImportedEventTimestampMustNotAdvance
-        | Status::ImportedEventTimestampMustNotRegress => {
-            Err(unmodelled_account(status))
-        }
+        | Status::ImportedEventTimestampMustNotRegress => Err(unmodelled_account(status)),
         // The binding never sets an account timestamp.
         Status::TimestampMustBeZero => Err(unmodelled_account(status)),
         // The binding never sets reserved fields or reserved flags.
@@ -305,15 +310,9 @@ fn map_transfer_status(status: tb::CreateTransferStatus) -> Result<(), TransferE
         Status::IdAlreadyFailed => Err(TransferError::IdAlreadyFailed),
         Status::IdMustNotBeZero => Err(TransferError::IdMustNotBeZero),
         Status::IdMustNotBeIntMax => Err(TransferError::IdMustNotBeIntMax),
-        Status::DebitAccountIdMustNotBeZero => {
-            Err(TransferError::DebitAccountIdMustNotBeZero)
-        }
-        Status::DebitAccountIdMustNotBeIntMax => {
-            Err(TransferError::DebitAccountIdMustNotBeIntMax)
-        }
-        Status::CreditAccountIdMustNotBeZero => {
-            Err(TransferError::CreditAccountIdMustNotBeZero)
-        }
+        Status::DebitAccountIdMustNotBeZero => Err(TransferError::DebitAccountIdMustNotBeZero),
+        Status::DebitAccountIdMustNotBeIntMax => Err(TransferError::DebitAccountIdMustNotBeIntMax),
+        Status::CreditAccountIdMustNotBeZero => Err(TransferError::CreditAccountIdMustNotBeZero),
         Status::CreditAccountIdMustNotBeIntMax => {
             Err(TransferError::CreditAccountIdMustNotBeIntMax)
         }
@@ -322,9 +321,7 @@ fn map_transfer_status(status: tb::CreateTransferStatus) -> Result<(), TransferE
         Status::DebitAccountNotFound => Err(TransferError::DebitAccountNotFound),
         Status::CreditAccountNotFound => Err(TransferError::CreditAccountNotFound),
         Status::DebitAccountAlreadyClosed => Err(TransferError::DebitAccountAlreadyClosed),
-        Status::CreditAccountAlreadyClosed => {
-            Err(TransferError::CreditAccountAlreadyClosed)
-        }
+        Status::CreditAccountAlreadyClosed => Err(TransferError::CreditAccountAlreadyClosed),
         Status::AccountsMustBeDifferent => Err(TransferError::AccountsMustBeDifferent),
         Status::AccountsMustHaveTheSameLedger
         | Status::TransferMustHaveTheSameLedgerAsAccounts
@@ -595,13 +592,52 @@ impl LedgerBackend for TigerBeetleLedger {
         }
         Ok(matched)
     }
+
+    fn try_transfers_on_ledger(&self, ledger: u32, limit: usize) -> Result<Vec<Transfer>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        // Same paging discipline as the user_data_128 query above:
+        // the ledger filter is set server-side and the exact
+        // post-filter keeps only this ledger's transfers, so the
+        // result stays exact even if server filter semantics
+        // change. Pages advance by timestamp; only the most recent
+        // `limit` matches are kept.
+        const PAGE: u32 = 8_189;
+        let mut matched: Vec<Transfer> = Vec::new();
+        let mut timestamp_min = 0u64;
+        loop {
+            let filter = tb::QueryFilter {
+                ledger,
+                timestamp_min,
+                limit: PAGE,
+                ..Default::default()
+            };
+            let found = self
+                .block_on(self.client.query_transfers(filter))
+                .context("tigerbeetle query_transfers request failed")?;
+            let page_full = found.len() == PAGE as usize;
+            let last_timestamp = found.last().map(|transfer| transfer.timestamp);
+            for transfer in found.iter().filter(|transfer| transfer.ledger == ledger) {
+                let code = self.transfer_code(transfer.id, transfer.code)?;
+                matched.push(from_tb_transfer(transfer, code));
+            }
+            if matched.len() > limit {
+                let excess = matched.len() - limit;
+                matched.drain(..excess);
+            }
+            match last_timestamp {
+                Some(last) if page_full => timestamp_min = last.saturating_add(1),
+                _ => break,
+            }
+        }
+        Ok(matched)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        map_account_status, map_transfer_status, poc_code, wire_code,
-    };
+    use super::{map_account_status, map_transfer_status, poc_code, wire_code};
     use crate::currency_poc::ledger::{AccountError, TransferError};
     use tigerbeetle as tb;
 
@@ -655,7 +691,10 @@ mod tests {
                 S::ExistsWithDifferentCode,
                 Err(AccountError::ExistsWithDifferentFields),
             ),
-            (S::LedgerMustNotBeZero, Err(AccountError::LedgerMustNotBeZero)),
+            (
+                S::LedgerMustNotBeZero,
+                Err(AccountError::LedgerMustNotBeZero),
+            ),
             (S::LinkedEventFailed, Err(AccountError::LinkedEventFailed)),
             (
                 S::LinkedEventChainOpen,
@@ -686,7 +725,10 @@ mod tests {
             ),
             // Unreachable families: enumerated in the mapper with
             // their reasons; the outcome stays UnmodelledStatus.
-            (S::ImportedEventExpected, Err(AccountError::UnmodelledStatus)),
+            (
+                S::ImportedEventExpected,
+                Err(AccountError::UnmodelledStatus),
+            ),
             (
                 S::ImportedEventNotExpected,
                 Err(AccountError::UnmodelledStatus),
@@ -826,8 +868,14 @@ mod tests {
                 Err(TransferError::LedgerMismatch),
             ),
             (S::LedgerMustNotBeZero, Err(TransferError::LedgerMismatch)),
-            (S::ExceedsCredits, Err(TransferError::DebitsMustNotExceedCredits)),
-            (S::ExceedsDebits, Err(TransferError::CreditsMustNotExceedDebits)),
+            (
+                S::ExceedsCredits,
+                Err(TransferError::DebitsMustNotExceedCredits),
+            ),
+            (
+                S::ExceedsDebits,
+                Err(TransferError::CreditsMustNotExceedDebits),
+            ),
             (
                 S::OverflowsDebitsPending,
                 Err(TransferError::DebitsMustNotExceedCredits),
@@ -836,7 +884,10 @@ mod tests {
                 S::OverflowsDebitsPosted,
                 Err(TransferError::DebitsMustNotExceedCredits),
             ),
-            (S::OverflowsDebits, Err(TransferError::DebitsMustNotExceedCredits)),
+            (
+                S::OverflowsDebits,
+                Err(TransferError::DebitsMustNotExceedCredits),
+            ),
             (
                 S::OverflowsCreditsPending,
                 Err(TransferError::CreditsMustNotExceedDebits),

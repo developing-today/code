@@ -77,6 +77,10 @@ type rpcResponse struct {
 type Client struct {
 	t      Transport
 	nextID atomic.Int64
+	// recorder is the RecordTransport wrapping t when the client was
+	// dialed with Options.TraceCapture, and nil otherwise. It is set
+	// once before the read loop starts and never reassigned.
+	recorder *RecordTransport
 
 	mu      sync.Mutex
 	pending map[int64]chan *rpcResponse
@@ -393,8 +397,13 @@ func NewWithPreference(ctx context.Context, t Transport, clientName, clientVersi
 }
 
 func newClient(ctx context.Context, t Transport, o Options) (*Client, error) {
+	// Opt-in capture wraps the transport before the handshake, so the
+	// recorded session starts at the first frame. Off by default, t
+	// passes through untouched.
+	t, rec := wrapCapture(t, o.TraceCapture)
 	c := &Client{
 		t:                        t,
+		recorder:                 rec,
 		pending:                  map[int64]chan *rpcResponse{},
 		closeCh:                  make(chan struct{}),
 		clientName:               o.ClientName,
@@ -706,6 +715,63 @@ func (c *Client) SetSessionSettledHook(fn func()) {
 	c.mu.Lock()
 	c.onSessionSettled = fn
 	c.mu.Unlock()
+}
+
+// requestStateOf returns the requestState a -32042 error's data carries,
+// the server's handle for the still-suspended call (#2897), or "".
+func requestStateOf(err error) string {
+	var re *rpcError
+	if !errors.As(err, &re) {
+		return ""
+	}
+	var d struct {
+		RequestState string `json:"requestState"`
+	}
+	if json.Unmarshal(re.Data, &d) != nil {
+		return ""
+	}
+	return d.RequestState
+}
+
+// MetaRequestState is the _meta key a -32042 requestState is echoed
+// under on the retry (#2897). Repeated here rather than imported from
+// mcpserver so the two halves of mcpx do not depend on each other.
+// 2025-11-25 defines no requestState request parameter, so the token
+// travels in _meta, the open extension object: a top-level field would
+// fail strict schema validation of the retry frame.
+const MetaRequestState = "dev.mcpx/requestState"
+
+// withRequestState adds the requestState to a request's params _meta so
+// the retry resumes the original call rather than starting a second
+// one. A server that sent none (or params that are not an object) is
+// left as is.
+func withRequestState(params json.RawMessage, state string) json.RawMessage {
+	if state == "" {
+		return params
+	}
+	m := map[string]json.RawMessage{}
+	if json.Unmarshal(params, &m) != nil {
+		return params
+	}
+	b, err := json.Marshal(state)
+	if err != nil {
+		return params
+	}
+	meta := map[string]json.RawMessage{}
+	if raw, ok := m["_meta"]; ok {
+		_ = json.Unmarshal(raw, &meta)
+	}
+	meta[MetaRequestState] = b
+	mb, err := json.Marshal(meta)
+	if err != nil {
+		return params
+	}
+	m["_meta"] = mb
+	out, err := json.Marshal(m)
+	if err != nil {
+		return params
+	}
+	return out
 }
 
 // parseURLElicitations reads a -32042 error's data. ok is false for any
@@ -1730,6 +1796,11 @@ func (c *Client) CallTool(ctx context.Context, name string, args any) (json.RawM
 		return nil, err
 	}
 	defer done()
+	// Fleet context (build 4/5, #14190): the originating queue task id
+	// rides the legacy-era request's _meta directly (callReissue sends
+	// legacy params without withMeta); on modern connections withMeta
+	// repeats the same set-if-absent merge idempotently.
+	params = withFleetMetaParams(params, ctx)
 	var raw json.RawMessage
 	allowReissue := false
 	retried32042 := false
@@ -1738,6 +1809,10 @@ func (c *Client) CallTool(ctx context.Context, name string, args any) (json.RawM
 		if err != nil {
 			return nil, err
 		}
+		// Fleet headers ride Streamable HTTP above the Mcp-Param-*
+		// headers toolCallHeaders just set; withFleetHeaders merges,
+		// never overwriting an explicit per-request header.
+		hctx = withFleetHeaders(hctx)
 		if attempt == 0 {
 			// After toolCallHeaders: on a modern HTTP connection it
 			// has just listed, so the retained hints are current.
@@ -1757,6 +1832,7 @@ func (c *Client) CallTool(ctx context.Context, name string, args any) (json.RawM
 			retry, rerr := c.urlElicitationRetry(ctx, name, err)
 			if retry {
 				retried32042 = true
+				params = withRequestState(params, requestStateOf(err))
 				continue
 			}
 			err = rerr
@@ -1807,8 +1883,14 @@ const (
 	// the error's data opened before it can proceed.
 	codeURLElicitationRequired = -32042
 	codeResourceNotFound       = -32002
-	codeInvalidParams          = -32602
-	codeInternalError          = -32603
+	// codeMissingCapability is MissingRequiredClientCapability,
+	// 2026-07-28. The ask seam mints it when no answerer is present for
+	// the audience a question routes to (#2438): the request cannot be
+	// served without an audience, so the server learns that instead of
+	// waiting out a TTL.
+	codeMissingCapability = -32021
+	codeInvalidParams     = -32602
+	codeInternalError     = -32603
 	// codeUserRejected is the code the sampling error table assigns to a
 	// person refusing a sampling request (2025-11-25 client/sampling
 	// error handling: "User rejected sampling request: -1"). It is not a
@@ -1828,6 +1910,10 @@ const (
 type CodedError struct {
 	Code    int
 	Message string
+	// Data is the JSON-RPC error data member, when the code has one the
+	// client acts on -- a -32021's requiredCapabilities (#2438). Empty
+	// for every code that carries only a sentence.
+	Data json.RawMessage
 }
 
 func (e *CodedError) Error() string { return e.Message }
@@ -1836,6 +1922,18 @@ func (e *CodedError) Error() string { return e.Message }
 // the InvalidParamsError precedent: surfaces that translate generic
 // errors check for it by interface, with no import cycle.
 func (e *CodedError) RPCCode() int { return e.Code }
+
+// RPCData is the error's data member, for the codes that carry one.
+func (e *CodedError) RPCData() json.RawMessage { return e.Data }
+
+// MissingCapabilityError is -32021 MissingRequiredClientCapability,
+// naming the capabilities the request cannot be served without. The ask
+// seam uses it when no answerer is present for the audience a question
+// routes to: an unmade request the server should not wait on (#2438).
+func MissingCapabilityError(message string, required map[string]any) *CodedError {
+	data, _ := json.Marshal(map[string]any{"requiredCapabilities": required})
+	return &CodedError{Code: codeMissingCapability, Message: message, Data: data}
+}
 
 // NewCodedError builds a CodedError for a spec-assigned code with no
 // dedicated constructor below.
@@ -1897,6 +1995,16 @@ func (c *Client) Close() error {
 	// waiting on a server being shut down sat until its own deadline.
 	c.fail(errors.New("closed by client"))
 	return c.t.Close()
+}
+
+// MarkRestartIntent marks this client's transport as closing for a daemon
+// restart rather than an explicit session end (#1414). A transport that can
+// resume its upstream session then keeps it alive for the next daemon process
+// instead of ending it in Close.
+func (c *Client) MarkRestartIntent() {
+	if m, ok := c.t.(interface{ MarkRestartIntent() }); ok {
+		m.MarkRestartIntent()
+	}
 }
 
 // CallTimeout is a convenience wrapper applying a deadline.

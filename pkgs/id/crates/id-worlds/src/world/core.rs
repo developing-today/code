@@ -9,104 +9,39 @@
 
 use super::*;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use id_core::boundary::EnforcementPoint;
+use id_core::boundary_surfaces::FrameworkOutcome;
+use id_directory::directory::BoundaryGate;
+
 mod checkpoint_parts;
+mod operations;
 
 use checkpoint_parts::{
     CheckpointEventPartKind, PendingCheckpointParts, checkpoint_part_json_len,
     split_checkpoint_events, split_checkpoint_snapshot,
 };
 
-/// Encoded byte size of one admin-history event, or `None` when the event
-/// cannot be serialized at all. Serialization failure is deliberate in the
-/// accounting below (#4633): an unserializable event counts as
-/// `usize::MAX` bytes, exactly as the previous rescan-every-time helper
-/// treated it, so it forces the retained history to trim rather than
-/// silently occupying unaccounted space.
-fn admin_history_event_bytes(event: &WorldEvent) -> Option<usize> {
-    serde_json::to_vec(event).ok().map(|bytes| bytes.len())
+mod admin_history;
+
+pub(crate) use admin_history::AdminHistoryByteLedger;
+use admin_history::{admin_history_bytes, admin_history_event_bytes};
+
+#[derive(Clone)]
+pub(crate) struct WorldBoundaryGateHandle(Arc<dyn BoundaryGate>);
+
+impl WorldBoundaryGateHandle {
+    pub(crate) fn check(&self, point: EnforcementPoint, subject: &str) -> FrameworkOutcome {
+        self.0.check(point, subject)
+    }
 }
 
-fn admin_history_bytes<'a>(events: impl IntoIterator<Item = &'a WorldEvent>) -> usize {
-    events
-        .into_iter()
-        .map(|event| admin_history_event_bytes(event).unwrap_or(usize::MAX))
-        .fold(0usize, usize::saturating_add)
-}
-
-/// Incrementally maintained byte accounting for the retained admin history
-/// (#4633). `record_admin_history` used to re-serialize every retained
-/// event on every accepted event; this ledger caches each event's encoded
-/// size once, when the event is recorded (or once during restore, where a
-/// one-shot scan is acceptable), and maintains the running total as events
-/// are pushed and trimmed, so recording is amortized O(1) in the retained
-/// history size.
-///
-/// Invariant: `sizes` holds one entry per retained admin-history event, in
-/// the same order as `WorldCore::admin_history`. A `None` entry is an event
-/// that failed to serialize; while any `None` is retained,
-/// [`AdminHistoryByteLedger::effective_bytes`] is `usize::MAX`, matching
-/// the legacy rescan semantics.
-#[derive(Debug, Default)]
-pub(crate) struct AdminHistoryByteLedger {
-    sizes: VecDeque<Option<usize>>,
-    serializable_bytes: usize,
-    unserializable: usize,
-}
-
-impl AdminHistoryByteLedger {
-    /// Start tracking one newly retained event of the given encoded size.
-    pub(crate) fn track(&mut self, size: Option<usize>) {
-        self.sizes.push_back(size);
-        match size {
-            Some(bytes) => {
-                self.serializable_bytes = self.serializable_bytes.saturating_add(bytes);
-            }
-            None => {
-                self.unserializable = self.unserializable.saturating_add(1);
-            }
-        }
-    }
-
-    /// Stop tracking the oldest retained event (it was trimmed).
-    pub(crate) fn untrack_front(&mut self) {
-        if let Some(size) = self.sizes.pop_front() {
-            match size {
-                Some(bytes) => {
-                    self.serializable_bytes = self.serializable_bytes.saturating_sub(bytes);
-                }
-                None => {
-                    self.unserializable = self.unserializable.saturating_sub(1);
-                }
-            }
-        }
-    }
-
-    /// The byte total the trim loop compares against the cap: the running
-    /// total, or `usize::MAX` while an unserializable event is retained.
-    pub(crate) fn effective_bytes(&self) -> usize {
-        if self.unserializable > 0 {
-            usize::MAX
-        } else {
-            self.serializable_bytes
-        }
-    }
-
-    /// Number of events currently tracked; equals the retained history len.
-    pub(crate) fn tracked(&self) -> usize {
-        self.sizes.len()
-    }
-
-    /// Rebuild the ledger for a restored history with a one-shot scan.
-    fn rebuild<'a>(events: impl IntoIterator<Item = &'a WorldEvent>) -> Self {
-        let mut ledger = Self::default();
-        for event in events {
-            ledger.track(admin_history_event_bytes(event));
-        }
-        ledger
+impl std::fmt::Debug for WorldBoundaryGateHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WorldBoundaryGateHandle(..)")
     }
 }
 
@@ -150,6 +85,21 @@ pub(super) fn validate_entity_ref(entity_ref: &str) -> Result<()> {
     Ok(())
 }
 
+/// One captured `http.fetch` response (#18993): the metadata record a
+/// `JournalEntry::HttpFetchCapture` entry carries into core state. The
+/// response body is deliberately not part of the record — it reaches
+/// the journal once, through the request's `System` delivery event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HttpFetchCapture {
+    /// The fetched URL, exactly as requested.
+    pub url: String,
+    /// World-clock milliseconds at capture.
+    pub captured_at_ms: u64,
+    /// The declared capture lifetime in force for the fetched source,
+    /// in world-clock milliseconds, when one was stated.
+    pub capture_lifetime_ms: Option<u64>,
+}
+
 /// Mutable world state. Keep it behind one actor/mutex so event sequencing is serialized.
 #[derive(Debug)]
 pub struct WorldCore {
@@ -175,9 +125,70 @@ pub struct WorldCore {
     /// This world's own capability ceiling. The ledger allows the intersection
     /// of this and the server's `limits.server_caps`.
     pub(crate) caps_ceiling: BTreeSet<String>,
-    /// Pending `schedule.at` fires: id to due time, in unix milliseconds.
-    pub(crate) schedules: BTreeMap<String, u64>,
+    /// Pending `schedule.at` fires by id (#1355): each record carries its
+    /// next due time and, for a recurring schedule, its interval and the
+    /// fires remaining. A schedule occupies one slot however many fires
+    /// remain.
+    pub(crate) schedules: BTreeMap<String, PendingSchedule>,
+    /// The world's `kv` store (#1062): key to the value's JSON
+    /// encoding. Bounded by the `MAX_KV_*` caps; every mutation is
+    /// journaled before its result is delivered, and replay rebuilds
+    /// the store from the journal.
+    pub(crate) kv: BTreeMap<String, String>,
+    /// D5 template role definitions, without membership or access-control
+    /// policy. Re-emitted by checkpoints so durable template metadata survives
+    /// journal compaction.
+    pub(crate) template_roles: Vec<crate::world_template::RoleDefinition>,
+    /// The world's blob set (#1062): content address (the blob's
+    /// iroh-blobs hash as lowercase hex) to content bytes. Bounded
+    /// by the `MAX_BLOB_*` caps; every mutation is journaled before
+    /// its result is delivered, and replay rebuilds the set from the
+    /// journal, verifying each blob against its address.
+    pub(crate) blobs: BTreeMap<String, Vec<u8>>,
+    /// `http.fetch` attempt timestamps (#1062), world-clock
+    /// milliseconds, oldest first: the rolling rate window
+    /// (`MAX_HTTP_FETCH_BURST` per `HTTP_FETCH_RATE_WINDOW_MS`).
+    /// Ephemeral by design — the rate window is not journaled,
+    /// and a restart resets it.
+    /// The `http.fetch` sources the world's program declared for
+    /// itself (#18746), taken from its signed bundle manifest.
+    /// `None` means the program declared no set: the operator
+    /// allowlist alone decides, as before #18746. `Some` binds the
+    /// intersection rule — a fetch must be admitted by a declared
+    /// source AND by the allowlist — and an empty `Some` refuses
+    /// every fetch as undeclared.
+    pub(crate) http_fetch_sources: Option<Vec<crate::world_caps::HttpFetchSource>>,
+    /// Captured `http.fetch` responses (#18993), oldest first: the
+    /// metadata record #18888's lifetime enforcement reads. Journaled
+    /// state (unlike the ephemeral attempt window below): restored
+    /// from `JournalEntry::HttpFetchCapture` entries and re-emitted
+    /// by compaction, so the record survives restart and checkpoint.
+    pub(crate) http_fetch_captures: Vec<HttpFetchCapture>,
+    pub(crate) http_fetch_attempts: VecDeque<u64>,
+    /// `notify` attempt timestamps (#1062), world-clock
+    /// milliseconds, oldest first: the rolling rate window
+    /// (`MAX_NOTIFY_BURST` per `NOTIFY_RATE_WINDOW_MS`).
+    /// Ephemeral by design, like the fetch window — the bound
+    /// shapes a live program's interruptions, and a restart
+    /// resets it.
+    pub(crate) notify_attempts: VecDeque<u64>,
+    /// Schedule-delivery consent by peer world (#1355 part 2): this
+    /// world's half of the reciprocal F12.14 grant pair.
+    pub(crate) schedule_grants: BTreeMap<String, ScheduleGrant>,
+    /// This world's F12.14 portal grant book (code#1068 wiring
+    /// slice): the admin-written registry of portal peers, restored
+    /// from `PortalGrantSet` journal entries. One half of the mutual
+    /// check — a send also reads the peer world's book.
+    pub(crate) portal_grants: id_caps::portal::PortalGrants,
+    /// Cross-world schedule fires this world has durably accepted, keyed
+    /// by (source world, schedule id, planned due time): the receipts a
+    /// source retry is answered from (#1355 part 2).
+    pub(crate) schedule_receipts: BTreeSet<(String, String, u64)>,
     pub(crate) isolation: Isolation,
+    /// The world's presentation policy (#14731 slice 2b), restored from
+    /// `PresentationPolicy` journal entries. The default denies user
+    /// shaders and disguise-class filters.
+    pub(crate) presentation: id_core::presentation_policy::PresentationPolicy,
     pub(crate) cross_world_write: bool,
     pub(crate) cross_world_forced: bool,
     pub(crate) file_scope: FileScope,
@@ -192,6 +203,19 @@ pub struct WorldCore {
     pub(crate) chat_abuse: crate::abuse::AbuseEvaluator,
     /// Monotonic origin used for chat bucket refill timestamps.
     pub(crate) chat_epoch: std::time::Instant,
+    /// Wall-clock time (unix ms) of the last journaled chat refusal per
+    /// participant (#18853): the coalescing state for
+    /// [`JournalEntry::ChatRefused`], so at most one refusal entry per
+    /// participant per refill window reaches the journal. Runtime
+    /// state only — rebuilt empty on restore, like the evaluator's
+    /// buckets.
+    pub(crate) chat_refusal_journaled: HashMap<u64, u64>,
+    /// A chat-refusal audit entry produced by `prepare_chat` that the
+    /// caller has not yet journaled (#18853). The actor drains it via
+    /// `take_chat_refusal_entry` and persists it; a caller that never
+    /// drains it simply leaves the refusal unjournaled, exactly the
+    /// pre-#18853 behaviour.
+    pub(crate) pending_chat_refusal: Option<JournalEntry>,
     pub(crate) events: VecDeque<WorldEvent>,
     /// Bounded journal-order history for admin-authorized fixture export.
     pub(crate) admin_history: VecDeque<WorldEvent>,
@@ -206,6 +230,10 @@ pub struct WorldCore {
     /// restore can deliver one leave for sessions lost with the process.
     pub(crate) open_presence: BTreeSet<u64>,
     pub(crate) directory: crate::directory::Directory,
+    /// Runtime boundary gate for world membership and blob operations.
+    /// Like the directory's signup/login gate, this is reinstalled by the
+    /// serving app after journal restore and is never persisted.
+    pub(crate) world_boundary_gate: Option<WorldBoundaryGateHandle>,
     pub(crate) petnames: crate::petname::Petnames,
     /// Active region-seam handoffs this world is a side of (#3870 phase 1,
     /// design #2818 §3): export fences/payloads and import receipts,
@@ -218,11 +246,42 @@ pub struct WorldCore {
     /// checkpoint's `lease` field. Bootstrap (DO holder, epoch 0) for
     /// every world that has never spilled.
     pub(crate) write_lease: WriteLease,
+    /// Append stamps applied from this journal (#13938 item 1): the
+    /// sequence the next stamp's operation ID must carry. Derived
+    /// state — rebuilt by journal replay and advanced live by the
+    /// actor's persist funnel — never persisted itself: a checkpoint
+    /// stands in for the stamps it compacted, so the sequence
+    /// restarts with each compacted journal and operation IDs are
+    /// unique within a journal, scoped by (writer, epoch).
+    pub(crate) append_stamp_seq: u64,
+    /// The newest mirror position receipt for the current lease epoch
+    /// (#13938 item 2): the mirror-confirmed journal position the
+    /// replay barrier targets when the lease next changes hands.
+    /// Derived state — rebuilt by journal replay from
+    /// [`JournalEntry::MirrorPositionReceipt`] entries and advanced
+    /// live by `record_mirror_receipt` — never persisted itself
+    /// beyond the receipt entries that rebuild it.
+    pub(crate) mirror_receipt: Option<MirrorPositionReceipt>,
+    /// The replay barrier armed by the latest lease handoff or
+    /// takeover (#13938 item 2), when a mirror receipt stood for the
+    /// outgoing epoch: while it stands, the persist funnel refuses
+    /// mutation appends with [`ReplayBarrierError::NotCleared`]. It
+    /// clears exactly when [`WorldCore::replayed_position`] reaches
+    /// its target. Derived state, rebuilt by journal replay.
+    pub(crate) replay_barrier: Option<ReplayBarrier>,
+    /// The journal position replay has consumed: the count of journal
+    /// entries applied by restore, in the same ordinal space as
+    /// [`ReplicationCursor`] and [`MirrorPositionReceipt::position`]
+    /// (the `Created` header is position 1). Advanced live only by
+    /// `note_replayed_position`, when a catching-up writer consumes
+    /// more of the journal after restore. Monotonic within a journal.
+    pub(crate) replayed_position: u64,
     /// Author keys bound to participants for signed move capture (#2814):
     /// participant id to the player's ed25519 verifying key bytes. A bound
     /// participant's inputs must arrive player-signed (see
-    /// [`signed`](super::signed)). Runtime state in this first pass;
-    /// journal persistence of bindings is a follow-up.
+    /// [`signed`](super::signed)). Journaled since #4346: bindings,
+    /// chain positions, and accepted records are rebuilt by journal
+    /// replay and preserved across compaction by `checkpoint_entries`.
     pub(crate) author_keys: HashMap<u64, [u8; 32]>,
     /// Each bound participant's expected signed-move chain position.
     pub(crate) move_chains: HashMap<u64, signed::MoveChain>,
@@ -233,21 +292,13 @@ pub struct WorldCore {
     pub(crate) replica_mode: bool,
 }
 
-/// The abuse-evaluator policy for world chat: the historical caps
-/// (`CHAT_RATE_BURST` lines per `CHAT_RATE_WINDOW`) expressed as a
-/// token bucket — same burst, same sustained rate.
+/// The abuse-evaluator policy for world chat, seeded from the world's
+/// abuse terms (#18853). The default terms are the historical caps
+/// (`CHAT_RATE_BURST` lines per `CHAT_RATE_WINDOW`) as a token bucket —
+/// same burst, same sustained rate — so behaviour is unchanged until a
+/// carrier for per-world terms lands.
 fn chat_abuse_policy() -> crate::abuse::AbusePolicy {
-    let limits = crate::abuse::BucketLimits {
-        frames_per_sec: u64::from(CHAT_RATE_BURST) / CHAT_RATE_WINDOW.as_secs().max(1),
-        frame_burst: u64::from(CHAT_RATE_BURST),
-        bytes_per_sec: 0,
-        byte_burst: 0,
-    };
-    crate::abuse::AbusePolicy {
-        authorized: limits,
-        pre_authorization: limits,
-        max_connections_per_peer: usize::MAX,
-    }
+    id_caps::abuse_terms::AbuseTerms::default().chat_policy()
 }
 
 /// The evaluator endpoint key for one chat participant: the participant
@@ -363,7 +414,7 @@ fn validate_import_envelope(event: &WorldEvent, payload_digest: &str) -> Result<
             ));
         }
     };
-    let envelope: serde_json::Value = serde_json::from_str(text)
+    let envelope = id_core::json_unique::parse_json_without_duplicate_keys(text)
         .map_err(|_| anyhow::anyhow!("journal import event is not a transfer envelope"))?;
     ensure!(
         envelope["protocol"] == "world.entity-transfer.v1" && envelope["direction"] == "import",
@@ -451,7 +502,18 @@ impl WorldCore {
             memory_budget: crate::world_limits::WorldMemoryBudget::default(),
             caps_ceiling: crate::world_caps::default_ceiling_names(),
             schedules: BTreeMap::new(),
+            kv: BTreeMap::new(),
+            template_roles: Vec::new(),
+            blobs: BTreeMap::new(),
+            http_fetch_sources: None,
+            http_fetch_captures: Vec::new(),
+            http_fetch_attempts: VecDeque::new(),
+            notify_attempts: VecDeque::new(),
+            schedule_grants: BTreeMap::new(),
+            portal_grants: id_caps::portal::PortalGrants::new(),
+            schedule_receipts: BTreeSet::new(),
             isolation: Isolation::default(),
+            presentation: id_core::presentation_policy::PresentationPolicy::default(),
             cross_world_write: false,
             cross_world_forced: false,
             file_scope: FileScope::default(),
@@ -460,15 +522,22 @@ impl WorldCore {
             capabilities: HashMap::new(),
             chat_abuse: crate::abuse::AbuseEvaluator::new(chat_abuse_policy(), [0; 32]),
             chat_epoch,
+            chat_refusal_journaled: HashMap::new(),
+            pending_chat_refusal: None,
             events: VecDeque::new(),
             admin_history: VecDeque::new(),
             admin_history_complete: true,
             admin_history_ledger: AdminHistoryByteLedger::default(),
             open_presence: BTreeSet::new(),
             directory: crate::directory::Directory::new(),
+            world_boundary_gate: None,
             petnames: crate::petname::Petnames::new(),
             handoff_transfers: Vec::new(),
             write_lease: WriteLease::bootstrap(),
+            append_stamp_seq: 0,
+            mirror_receipt: None,
+            replay_barrier: None,
+            replayed_position: 0,
             author_keys: HashMap::new(),
             move_chains: HashMap::new(),
             signed_moves: Vec::new(),
@@ -585,6 +654,11 @@ impl WorldCore {
         let mut program = None;
         let mut replay = Vec::new();
         let mut present: BTreeMap<u64, u64> = BTreeMap::new();
+        // The install a `ProgramStateCarried` entry may still attach to
+        // (#8546): its sequence and the module it replaced. Only the
+        // install's own builder record and the funnel's control metadata
+        // may sit between the two.
+        let mut carry_target: Option<(u64, Option<String>)> = None;
         let entries: Vec<JournalEntry> = entries.into_iter().collect();
         // #557 Phase 2: enforce the per-world total memory budget at
         // restore. The effective limit resolves the journal's FINAL
@@ -659,8 +733,30 @@ impl WorldCore {
                 });
             }
         };
+        // The header is journal position 1 in the replication-cursor
+        // ordinal space (#13938 item 2): replay has consumed it.
+        core.replayed_position = 1;
         let mut checkpoint_parts = PendingCheckpointParts::default();
+        // Append-stamp coverage (#13938 item 1): in a journal that
+        // carries stamps, every mutation entry must be covered by the
+        // latest stamp, and a stamp is valid only while the lease it
+        // names is in force. Lease transitions and checkpoints are
+        // boundaries — they end the previous stamp's coverage, so the
+        // first mutation after one needs a fresh stamp.
+        let mut stamps_seen: u64 = 0;
+        let mut stamp_coverage: Option<(String, u64)> = None;
+        // The epoch of the most recently revoked holder (#13938 item
+        // 2): a grant that follows the revocation is a takeover from
+        // that holder, and both transitions advance the epoch, so the
+        // outgoing epoch cannot be derived from the grant's epoch.
+        let mut last_revoked_epoch: Option<u64> = None;
         for entry in entries {
+            // Replay consumes this entry: advance the consumed
+            // position before applying it, so a barrier armed by a
+            // lease transition inside this entry is judged against a
+            // replay position that includes the transition itself
+            // (#13938 item 2).
+            core.replayed_position = core.replayed_position.saturating_add(1);
             if checkpoint_parts.has_parts()
                 && !matches!(
                     &entry,
@@ -677,6 +773,61 @@ impl WorldCore {
                 journal_version >= required_version,
                 "journal entry requires version {required_version}, but header is version {journal_version}"
             );
+            // The stamp classification runs before the entry is
+            // applied: boundaries clear coverage, and a mutation entry
+            // in a stamped journal must sit under a stamp naming the
+            // holder at its epoch. Entries before the journal's first
+            // stamp are the legacy prefix and are not covered or
+            // checked — stamps begin where the funnel began writing
+            // them.
+            match &entry {
+                JournalEntry::AppendStamp { .. } => {}
+                // A mirror position receipt is control metadata like
+                // the append stamp itself (#13938 item 2): exempt from
+                // stamp coverage, and it does not end the coverage in
+                // force — the mutation entries after it still sit
+                // under the stamp that precedes it.
+                JournalEntry::MirrorPositionReceipt { .. } => {}
+                JournalEntry::LeaseGranted { .. }
+                | JournalEntry::LeaseRenewed { .. }
+                | JournalEntry::LeaseHandedOff { .. }
+                | JournalEntry::LeaseRevoked { .. }
+                | JournalEntry::LeaseWriteRejected { .. }
+                // `Forked` is appended by `fork_world` outside the
+                // persist funnel, so it can never carry funnel
+                // coverage; it is audit-only and changes no state.
+                | JournalEntry::Forked { .. }
+                // The safety-report and block audit entries (#18853)
+                // are appended by the operator-side filing/block
+                // paths, outside the persist funnel, so they can
+                // never carry funnel coverage either; they are
+                // audit-only and change no state.
+                | JournalEntry::SafetyReportFiled { .. }
+                | JournalEntry::BlockRecorded { .. }
+                | JournalEntry::Checkpoint { .. }
+                | JournalEntry::CheckpointSnapshotPart { .. }
+                | JournalEntry::CheckpointEventsPart { .. }
+                | JournalEntry::CheckpointAdminPart { .. } => {
+                    stamp_coverage = None;
+                }
+                _ => {
+                    if stamps_seen > 0 {
+                        let holder = core
+                            .write_lease
+                            .holder
+                            .clone()
+                            .unwrap_or_else(|| DO_WRITE_LEASE_HOLDER.to_owned());
+                        ensure!(
+                            stamp_coverage.as_ref()
+                                == Some(&(holder.clone(), core.write_lease.epoch)),
+                            "journal mutation entry is not covered by an append stamp \
+                             naming the current write-lease holder {holder:?} at epoch {}",
+                            core.write_lease.epoch
+                        );
+                    }
+                }
+            }
+            let pending_carry = carry_target.take();
             match entry {
                 JournalEntry::Created { .. } => anyhow::bail!("duplicate world journal header"),
                 JournalEntry::Issued {
@@ -688,6 +839,7 @@ impl WorldCore {
                     uses,
                     used,
                     subject,
+                    issued_at,
                 } => {
                     let digest = hex_decode_32(&digest).context("malformed capability digest")?;
                     // #2972: participant 0 is the reserved host/system
@@ -764,6 +916,7 @@ impl WorldCore {
                     }
                     let mut ancestor = parent;
                     let mut revoked_by_ancestor = false;
+                    let mut ancestor_revoked_at = None;
                     while let Some(ancestor_id) = ancestor {
                         let ancestor_record = core
                             .capabilities
@@ -771,6 +924,7 @@ impl WorldCore {
                             .context("delegated capability ancestor disappeared during restore")?;
                         if ancestor_record.revoked {
                             revoked_by_ancestor = true;
+                            ancestor_revoked_at = ancestor_record.revoked_at;
                             break;
                         }
                         ancestor = ancestor_record.parent;
@@ -805,22 +959,158 @@ impl WorldCore {
                             scopes: validated_scopes,
                             parent,
                             revoked: revoked_by_ancestor,
+                            revoked_by: None,
                             bounds: CapabilityBounds { expires_at, uses },
                             used,
                             subject,
+                            issued_at,
+                            revoked_at: ancestor_revoked_at,
                         },
                     );
                     if revoked_by_ancestor {
                         inherited_revocations.insert(issued_participant_id);
                     }
                 }
-                JournalEntry::Revoked { participant_id, .. } => {
-                    if !inherited_revocations.remove(&participant_id) {
+                JournalEntry::Revoked {
+                    participant_id,
+                    by,
+                    revoked_at,
+                } => {
+                    if inherited_revocations.remove(&participant_id) {
+                        // Revoked with an ancestor before this checkpointed
+                        // entry was read: keep the time the entry carries.
+                        if let Some(record) = core.capabilities.get_mut(&participant_id) {
+                            record.revoked_at = revoked_at;
+                        }
+                    } else {
                         ensure!(
-                            !core.revoke_tree(participant_id).is_empty(),
+                            !core
+                                .revoke_tree_at(participant_id, by, revoked_at)
+                                .is_empty(),
                             "journal revokes unknown or revoked participant {participant_id}"
                         );
                     }
+                }
+                JournalEntry::AuthorKeyBound {
+                    participant_id,
+                    author,
+                } => {
+                    let author =
+                        hex_decode_32(&author).context("malformed author key in journal")?;
+                    ensure!(
+                        core.capabilities.contains_key(&participant_id),
+                        "journal binds an author key to unknown participant {participant_id}"
+                    );
+                    if let Some(bound) = core.author_keys.get(&participant_id) {
+                        ensure!(
+                            *bound == author,
+                            "journal binds a different author key to participant {participant_id}"
+                        );
+                    } else {
+                        core.author_keys.insert(participant_id, author);
+                        core.move_chains.entry(participant_id).or_default();
+                    }
+                }
+                JournalEntry::SignedMoveAccepted { record } => {
+                    let record = record
+                        .to_record()
+                        .context("malformed signed move in journal")?;
+                    ensure!(
+                        core.capabilities.contains_key(&record.participant_id),
+                        "journal accepts a signed move for unknown participant {}",
+                        record.participant_id
+                    );
+                    let author = core
+                        .author_keys
+                        .get(&record.participant_id)
+                        .copied()
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "journal accepts a signed move for participant {} with no bound author key",
+                                record.participant_id
+                            )
+                        })?;
+                    ensure!(
+                        author == record.author,
+                        "journal signed move author does not match the bound key for participant {}",
+                        record.participant_id
+                    );
+                    // Cross-reference the committed input while it is
+                    // retained: with it, replay recomputes the payload
+                    // commitment exactly as the live seam did. Once the
+                    // input has aged out of the retained window under
+                    // compaction, replay falls back to the header checks
+                    // (see MoveChain::verify_journaled).
+                    let committed_input = match core
+                        .events
+                        .iter()
+                        .find(|event| event.sequence == record.world_sequence)
+                    {
+                        Some(event) => {
+                            // The referenced sequence is still retained,
+                            // so it must be this participant's input.
+                            // Anything else is a false cross-reference,
+                            // not history that aged out (Codex review on
+                            // PR #9037).
+                            ensure!(
+                                event.participant_id == record.participant_id,
+                                "journal signed move references world sequence {} \
+                                 committed by participant {}, not {}",
+                                record.world_sequence,
+                                event.participant_id,
+                                record.participant_id
+                            );
+                            match &event.kind {
+                                WorldEventKind::Input(input) => Some(input.clone()),
+                                _ => bail!(
+                                    "journal signed move references world sequence {} \
+                                     which is not a committed input",
+                                    record.world_sequence
+                                ),
+                            }
+                        }
+                        None => {
+                            // Header-only verification is legitimate only
+                            // for an input that genuinely aged out of the
+                            // retained window: its sequence must already
+                            // have committed at this point in the replay
+                            // AND have fallen off the front of the window.
+                            ensure!(
+                                record.world_sequence >= 1
+                                    && record.world_sequence <= core.sequence,
+                                "journal signed move references world sequence {} \
+                                 beyond the restored sequence {}",
+                                record.world_sequence,
+                                core.sequence
+                            );
+                            if let Some(front) = core.events.front() {
+                                ensure!(
+                                    record.world_sequence < front.sequence,
+                                    "journal signed move references world sequence {} \
+                                     inside the retained window, but no input event \
+                                     is retained for it",
+                                    record.world_sequence
+                                );
+                            }
+                            None
+                        }
+                    };
+                    let world_id = core.world_id.clone();
+                    let chain = core.move_chains.entry(record.participant_id).or_default();
+                    let event = match &committed_input {
+                        Some(input) => chain
+                            .verify(&record.bytes, &world_id, input, &author)
+                            .context("journal signed move does not re-verify")?,
+                        None => chain
+                            .verify_journaled(&record.bytes, &world_id, &author)
+                            .context("journal signed move does not re-verify")?,
+                    };
+                    ensure!(
+                        event.id == record.event_id && event.header.seq_num == record.author_seq,
+                        "journal signed move record does not match its signed bytes"
+                    );
+                    chain.accept(&event);
+                    core.signed_moves.push(record);
                 }
                 JournalEntry::CapsGranted { granted } => {
                     for name in &granted {
@@ -843,6 +1133,37 @@ impl WorldCore {
                     core.execution_profile = profile;
                 }
                 JournalEntry::Isolation { isolation } => core.isolation = isolation,
+                JournalEntry::PresentationPolicy { policy } => {
+                    policy
+                        .validate()
+                        .context("invalid presentation policy in journal")?;
+                    core.presentation = policy;
+                }
+                JournalEntry::HttpFetchSources { sources } => {
+                    core.set_http_fetch_sources(sources)
+                        .context("invalid http fetch source set in journal")?;
+                }
+                JournalEntry::HttpFetchCapture {
+                    url,
+                    captured_at_ms,
+                    capture_lifetime_ms,
+                } => {
+                    core.http_fetch_captures.push(HttpFetchCapture {
+                        url,
+                        captured_at_ms,
+                        capture_lifetime_ms,
+                    });
+                }
+                JournalEntry::TemplateRolesSet { roles } => {
+                    let mut names = BTreeSet::new();
+                    ensure!(
+                        roles
+                            .iter()
+                            .all(|role| !role.name.is_empty() && names.insert(&role.name)),
+                        "journal template roles have an empty or duplicate name"
+                    );
+                    core.template_roles = roles;
+                }
                 JournalEntry::CrossWorldWrite { enabled } => {
                     core.cross_world_write = enabled;
                     if !enabled {
@@ -855,7 +1176,13 @@ impl WorldCore {
                 }
                 JournalEntry::FileScope { scope } => core.file_scope = scope,
                 JournalEntry::FileWriteOverride { enabled } => core.file_write_override = enabled,
-                JournalEntry::ScheduleSet { id, at_ms } => {
+                JournalEntry::ScheduleSet {
+                    id,
+                    at_ms,
+                    interval_ms,
+                    remaining,
+                    target,
+                } => {
                     crate::world_caps::validate_schedule_id(&id)
                         .context("invalid schedule id in journal")?;
                     ensure!(
@@ -867,9 +1194,69 @@ impl WorldCore {
                         "journal holds more than {} pending schedules",
                         crate::world_caps::MAX_PENDING_SCHEDULES
                     );
+                    // Recurrence invariants the writer holds: at least one
+                    // fire remaining, a positive interval when one is named,
+                    // and an interval whenever more than one fire remains
+                    // (a mid-series record legitimately pairs an interval
+                    // with a single remaining fire).
+                    let remaining = remaining.unwrap_or(1);
+                    ensure!(
+                        remaining >= 1,
+                        "journal schedule {id:?} has no fires remaining"
+                    );
+                    if let Some(interval) = interval_ms {
+                        ensure!(interval >= 1, "journal schedule {id:?} has a zero interval");
+                    }
+                    ensure!(
+                        remaining == 1 || interval_ms.is_some(),
+                        "journal schedule {id:?} has {remaining} fires but no interval"
+                    );
                     // No clock here: the due time is what the request set, and
                     // a restore never judges it against now.
-                    core.schedules.insert(id, at_ms);
+                    if let Some(target) = &target {
+                        crate::world_hub::validate_world_name(target)
+                            .context("invalid schedule target in journal")?;
+                    }
+                    core.schedules.insert(
+                        id,
+                        PendingSchedule {
+                            at_ms,
+                            interval_ms,
+                            remaining,
+                            target,
+                        },
+                    );
+                }
+                JournalEntry::ScheduleGrantSet {
+                    peer,
+                    send,
+                    receive,
+                } => {
+                    crate::world_hub::validate_world_name(&peer)
+                        .context("invalid schedule grant peer in journal")?;
+                    if send || receive {
+                        core.schedule_grants
+                            .insert(peer, ScheduleGrant { send, receive });
+                    } else {
+                        core.schedule_grants.remove(&peer);
+                    }
+                }
+                JournalEntry::PortalGrantSet { peer, granted } => {
+                    crate::world_hub::validate_world_name(&peer)
+                        .context("invalid portal grant peer in journal")?;
+                    core.portal_grants.restore_state(
+                        &peer,
+                        Some(if granted {
+                            id_caps::portal::PortalGrantState::Granted
+                        } else {
+                            id_caps::portal::PortalGrantState::Revoked
+                        }),
+                    );
+                }
+                JournalEntry::ScheduleReceived { source, id, at_ms } => {
+                    crate::world_caps::validate_schedule_id(&id)
+                        .context("invalid received schedule id in journal")?;
+                    core.schedule_receipts.insert((source, id, at_ms));
                 }
                 JournalEntry::ScheduleCancelled { id } => {
                     ensure!(
@@ -879,8 +1266,82 @@ impl WorldCore {
                 }
                 JournalEntry::ScheduleFired { id } => {
                     ensure!(
-                        core.schedules.remove(&id).is_some(),
+                        core.apply_schedule_fired(&id),
                         "journal fires schedule {id:?}, which is not pending"
+                    );
+                }
+                JournalEntry::KvSet { key, value } => {
+                    // The bounds the writer holds are re-checked here:
+                    // a journal that would widen the store past them
+                    // refuses the restore instead (#1062).
+                    crate::world_caps::validate_kv_key(&key)
+                        .context("invalid kv key in journal")?;
+                    ensure!(
+                        value.len() <= crate::world_caps::MAX_KV_VALUE_BYTES,
+                        "journal kv value for {key:?} exceeds {} bytes",
+                        crate::world_caps::MAX_KV_VALUE_BYTES
+                    );
+                    ensure!(
+                        core.kv.contains_key(&key)
+                            || core.kv.len() < crate::world_caps::MAX_KV_ENTRIES,
+                        "journal holds more than {} kv entries",
+                        crate::world_caps::MAX_KV_ENTRIES
+                    );
+                    id_core::json_unique::parse_json_without_duplicate_keys(&value)
+                        .context("invalid kv value in journal")?;
+                    core.kv.insert(key, value);
+                    ensure!(
+                        core.kv_bytes() <= crate::world_caps::MAX_KV_TOTAL_BYTES,
+                        "journal kv store exceeds {} total bytes",
+                        crate::world_caps::MAX_KV_TOTAL_BYTES
+                    );
+                }
+                JournalEntry::KvDeleted { key } => {
+                    crate::world_caps::validate_kv_key(&key)
+                        .context("invalid kv key in journal")?;
+                    ensure!(
+                        core.kv.remove(&key).is_some(),
+                        "journal deletes kv key {key:?}, which is not stored"
+                    );
+                }
+                JournalEntry::BlobStored { hash, data } => {
+                    // The bounds the writer holds are re-checked here,
+                    // and content addressing adds one the writer
+                    // cannot break but a corrupt or tampered journal
+                    // can: the decoded content must hash back to the
+                    // address the entry claims (#1062).
+                    crate::world_caps::validate_blob_hash(&hash)
+                        .context("invalid blob hash in journal")?;
+                    let bytes =
+                        super::blob_decode(&data).context("journal blob content is not base64")?;
+                    ensure!(
+                        super::blob_id(&bytes) == hash,
+                        "journal blob content does not hash to its address {hash}"
+                    );
+                    ensure!(
+                        bytes.len() <= crate::world_caps::MAX_BLOB_BYTES,
+                        "journal blob {hash} exceeds {} bytes",
+                        crate::world_caps::MAX_BLOB_BYTES
+                    );
+                    ensure!(
+                        core.blobs.contains_key(&hash)
+                            || core.blobs.len() < crate::world_caps::MAX_BLOBS,
+                        "journal holds more than {} blobs",
+                        crate::world_caps::MAX_BLOBS
+                    );
+                    core.blobs.insert(hash, bytes);
+                    ensure!(
+                        core.blob_bytes() <= crate::world_caps::MAX_BLOB_TOTAL_BYTES,
+                        "journal blob set exceeds {} total bytes",
+                        crate::world_caps::MAX_BLOB_TOTAL_BYTES
+                    );
+                }
+                JournalEntry::BlobRemoved { hash } => {
+                    crate::world_caps::validate_blob_hash(&hash)
+                        .context("invalid blob hash in journal")?;
+                    ensure!(
+                        core.blobs.remove(&hash).is_some(),
+                        "journal removes blob {hash}, which is not stored"
                     );
                 }
                 JournalEntry::EntityExported {
@@ -986,18 +1447,26 @@ impl WorldCore {
                     holder,
                     epoch,
                     expires_at_ms,
+                    position,
                 } => {
+                    // A grant after a revocation is a writer takeover
+                    // from the revoked holder: arm the barrier for
+                    // that holder's epoch, tracked at the revocation.
+                    let outgoing_epoch =
+                        last_revoked_epoch.unwrap_or_else(|| epoch.saturating_sub(1));
                     core.write_lease
-                        .apply_grant(&holder, epoch, expires_at_ms)?;
+                        .apply_grant(&holder, epoch, expires_at_ms, position)?;
+                    core.arm_replay_barrier(outgoing_epoch);
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
                 }
                 JournalEntry::LeaseRenewed {
                     holder,
                     epoch,
                     expires_at_ms,
+                    position,
                 } => {
                     core.write_lease
-                        .apply_renew(&holder, epoch, expires_at_ms)?;
+                        .apply_renew(&holder, epoch, expires_at_ms, position)?;
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
                 }
                 JournalEntry::LeaseHandedOff {
@@ -1005,18 +1474,27 @@ impl WorldCore {
                     to,
                     epoch,
                     expires_at_ms,
+                    position,
                 } => {
+                    // The handoff arms the replay barrier for the
+                    // incoming writer (#13938 item 2): its target is
+                    // the newest mirror receipt for the outgoing
+                    // epoch, captured before the lease advances.
+                    let outgoing_epoch = core.write_lease.epoch;
                     core.write_lease
-                        .apply_handoff(&from, &to, epoch, expires_at_ms)?;
+                        .apply_handoff(&from, &to, epoch, expires_at_ms, position)?;
+                    core.arm_replay_barrier(outgoing_epoch);
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
                 }
                 JournalEntry::LeaseRevoked {
                     former_holder,
                     epoch,
                     reason,
+                    position,
                 } => {
+                    last_revoked_epoch = Some(core.write_lease.epoch);
                     core.write_lease
-                        .apply_revoke(&former_holder, epoch, &reason)?;
+                        .apply_revoke(&former_holder, epoch, &reason, position)?;
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
                 }
                 JournalEntry::LeaseWriteRejected {
@@ -1026,6 +1504,7 @@ impl WorldCore {
                     observed_epoch,
                     reason,
                     received_at_ms,
+                    position,
                 } => {
                     core.write_lease.apply_rejection(LeaseWriteRejection {
                         writer,
@@ -1034,8 +1513,64 @@ impl WorldCore {
                         observed_epoch,
                         reason,
                         received_at_ms,
+                        position,
                     })?;
                     core.since_checkpoint = core.since_checkpoint.saturating_add(1);
+                }
+                JournalEntry::AppendStamp {
+                    writer,
+                    epoch,
+                    operation_id,
+                } => {
+                    // A stamp is valid only while the lease it names
+                    // is in force: it must name the holder at its
+                    // epoch (the DO authority when no holder stands),
+                    // and its operation ID must be the next in the
+                    // journal's stamp sequence — a replayed, forged or
+                    // stale-writer stamp fails the restore whole,
+                    // exactly as a forged lease transition does.
+                    let holder = core
+                        .write_lease
+                        .holder
+                        .clone()
+                        .unwrap_or_else(|| DO_WRITE_LEASE_HOLDER.to_owned());
+                    ensure!(
+                        writer == holder && epoch == core.write_lease.epoch,
+                        "journal append stamp names writer {writer:?} at epoch {epoch}, \
+                         but the write lease is held by {holder:?} at epoch {}",
+                        core.write_lease.epoch
+                    );
+                    let expected = format!("{writer}:{epoch}:{}", core.append_stamp_seq + 1);
+                    ensure!(
+                        operation_id == expected,
+                        "journal append stamp carries operation ID {operation_id:?}, \
+                         expected {expected:?}"
+                    );
+                    core.append_stamp_seq = core.append_stamp_seq.saturating_add(1);
+                    stamps_seen = stamps_seen.saturating_add(1);
+                    stamp_coverage = Some((writer, epoch));
+                    carry_target = pending_carry;
+                }
+                JournalEntry::MirrorPositionReceipt {
+                    position,
+                    epoch,
+                    writer,
+                } => {
+                    // A receipt is valid only for the lease in force
+                    // at its journal position — the current holder at
+                    // the current epoch — with a position that does
+                    // not regress behind the newest receipt already
+                    // replayed for this epoch (#13938 item 2). The
+                    // same typed refusals the live boundary returns;
+                    // in replay they refuse the restore whole, exactly
+                    // as a forged append stamp does.
+                    core.record_mirror_receipt(MirrorPositionReceipt {
+                        position,
+                        epoch,
+                        writer,
+                    })
+                    .map_err(anyhow::Error::new)?;
+                    carry_target = pending_carry;
                 }
                 JournalEntry::CheckpointSnapshotPart {
                     sequence,
@@ -1058,9 +1593,71 @@ impl WorldCore {
                 // Audit-only: the install is carried by the `Committed`
                 // `ProgramInstalled` event; this entry records who ordered it
                 // and changes no restored state.
-                JournalEntry::BuilderInstalled { .. } => {}
+                JournalEntry::BuilderInstalled { .. } => carry_target = pending_carry,
+                // An upgrade (#8546): the install just replayed starts from
+                // the state its predecessor left, not from a fresh guest,
+                // and that state already reflects every handoff transfer
+                // the predecessor applied, so none is replayed into it.
+                JournalEntry::ProgramStateCarried {
+                    sequence,
+                    from_module_hash,
+                    snapshot,
+                } => {
+                    let Some((install_sequence, replaced)) = pending_carry else {
+                        anyhow::bail!(
+                            "carried program state does not follow the install it belongs to"
+                        );
+                    };
+                    ensure!(
+                        sequence == install_sequence && sequence == core.sequence,
+                        "carried program state names install {sequence}, \
+                         but follows install {install_sequence}"
+                    );
+                    ensure!(
+                        replaced.as_deref() == Some(from_module_hash.as_str()),
+                        "carried program state names a module the install did not replace"
+                    );
+                    let Some(installed) = program.as_mut() else {
+                        anyhow::bail!("carried program state has no installed program");
+                    };
+                    ensure!(
+                        installed.snapshot.is_none(),
+                        "install already carries a program state"
+                    );
+                    installed.snapshot = Some(snapshot);
+                    replay.clear();
+                }
+                // The owner's policy change (#8546) applies to the install
+                // record of the active bundle install it names.
+                JournalEntry::InstallPolicySet {
+                    module_hash,
+                    policy,
+                } => {
+                    ensure!(
+                        core.active_module_hash.as_deref() == Some(module_hash.as_str()),
+                        "install policy names a module that is not the active install"
+                    );
+                    let Some(ModuleProvenance::Bundle(record)) =
+                        core.active_module_provenance.as_mut()
+                    else {
+                        anyhow::bail!("install policy follows an install with no bundle record");
+                    };
+                    record.policy = policy;
+                    if let Some(installed) = program.as_mut() {
+                        installed.provenance = core.active_module_provenance.clone();
+                    }
+                }
                 // Audit-only: the copied entries already reproduce the parent.
                 JournalEntry::Forked { .. } => {}
+                // Audit-only (#18853): the refusal record changes no
+                // restored state; the evaluator's buckets are runtime
+                // state and are never rebuilt from the journal.
+                JournalEntry::ChatRefused { .. } => {}
+                // Audit-only (#18853): a filed report stays in the
+                // operator's report log and a block stays behind the
+                // `BlockList` seam; both entries record the fact for
+                // the chain and change no restored state.
+                JournalEntry::SafetyReportFiled { .. } | JournalEntry::BlockRecorded { .. } => {}
                 JournalEntry::System { event } => {
                     ensure!(
                         event.sequence == 0 && event.participant_id == 0,
@@ -1128,6 +1725,7 @@ impl WorldCore {
                             provenance,
                             ..
                         } => {
+                            carry_target = Some((event.sequence, core.active_module_hash.clone()));
                             core.active_module_hash = Some(module_hash.clone());
                             core.active_module_provenance = provenance.clone();
                             core.active_seed = *seed;
@@ -1167,6 +1765,10 @@ impl WorldCore {
                             "host system events must use the unsequenced system journal entry"
                         ),
                         WorldEventKind::Chat(_) => {}
+                        // A notification is history, not program input:
+                        // it is retained by `commit_prepared` below and
+                        // never fed to the program's replay (#1062).
+                        WorldEventKind::Notification { .. } => {}
                     }
                     core.commit_prepared(event)?;
                 }
@@ -1178,6 +1780,8 @@ impl WorldCore {
                     execution_profile,
                     caps_ceiling,
                     schedules,
+                    kv,
+                    blobs,
                     transfers,
                     lease,
                     mut snapshot,
@@ -1227,6 +1831,12 @@ impl WorldCore {
                         core.validate_restored_event_author(event, true)?;
                     }
                     core.sequence = sequence;
+                    // A checkpoint stands in for the append stamps it
+                    // compacted, so the stamp sequence restarts here:
+                    // stamps after the checkpoint are validated from
+                    // operation seq 1 (#13938 item 1; see the
+                    // `append_stamp_seq` field contract).
+                    core.append_stamp_seq = 0;
                     core.events = events.into();
                     while core.events.len() > core.limits.retained_events {
                         core.events.pop_front();
@@ -1347,10 +1957,55 @@ impl WorldCore {
                     // The writer emits one `ScheduleSet` per pending schedule
                     // before the checkpoint, so the two must agree exactly.
                     let listed = schedules.unwrap_or_default();
-                    let declared: BTreeMap<String, u64> = listed.iter().cloned().collect();
+                    let declared: BTreeMap<String, PendingSchedule> = listed
+                        .iter()
+                        .map(|schedule| {
+                            (
+                                schedule.id.clone(),
+                                PendingSchedule {
+                                    at_ms: schedule.at_ms,
+                                    interval_ms: schedule.interval_ms,
+                                    remaining: schedule.remaining,
+                                    target: schedule.target.clone(),
+                                },
+                            )
+                        })
+                        .collect();
                     ensure!(
                         declared.len() == listed.len() && declared == core.schedules,
                         "journal checkpoint's pending schedules disagree with its schedule entries"
+                    );
+                    // The same agreement for the `kv` store: the writer
+                    // emits one `KvSet` per live entry before the
+                    // checkpoint, so the two must agree exactly.
+                    let listed_kv = kv.unwrap_or_default();
+                    let declared_kv: BTreeMap<String, String> = listed_kv
+                        .iter()
+                        .map(|entry| (entry.key.clone(), entry.value.clone()))
+                        .collect();
+                    ensure!(
+                        declared_kv.len() == listed_kv.len() && declared_kv == core.kv,
+                        "journal checkpoint's kv entries disagree with its kv set entries"
+                    );
+                    // The same agreement for the blob set, over the
+                    // declared index: the writer emits one `BlobStored`
+                    // per live blob before the checkpoint, so the
+                    // declared (hash, size) pairs must equal the
+                    // replayed set exactly.
+                    let listed_blobs = blobs.unwrap_or_default();
+                    let declared_blobs: BTreeMap<String, usize> = listed_blobs
+                        .iter()
+                        .map(|entry| (entry.hash.clone(), entry.size))
+                        .collect();
+                    let replayed_blobs: BTreeMap<String, usize> = core
+                        .blobs
+                        .iter()
+                        .map(|(hash, bytes)| (hash.clone(), bytes.len()))
+                        .collect();
+                    ensure!(
+                        declared_blobs.len() == listed_blobs.len()
+                            && declared_blobs == replayed_blobs,
+                        "journal checkpoint's blob index disagrees with its blob stored entries"
                     );
                     program = Some(RestoredProgram {
                         module_hash,
@@ -1452,7 +2107,9 @@ impl WorldCore {
                 Some((WorldScopes::INPUT, "INPUT"))
             }
             WorldEventKind::Chat(_) => Some((WorldScopes::CHAT, "CHAT")),
-            WorldEventKind::System { .. } | WorldEventKind::ProgramInstalled { .. } => None,
+            WorldEventKind::System { .. }
+            | WorldEventKind::ProgramInstalled { .. }
+            | WorldEventKind::Notification { .. } => None,
         };
         if let Some((scope, name)) = required_scope {
             ensure!(
@@ -1504,7 +2161,14 @@ impl WorldCore {
             {
                 entries.push(JournalEntry::Revoked {
                     participant_id: id,
-                    by: None,
+                    by: self
+                        .capabilities
+                        .get(&id)
+                        .and_then(|record| record.revoked_by),
+                    revoked_at: self
+                        .capabilities
+                        .get(&id)
+                        .and_then(|record| record.revoked_at),
                 });
             }
         }
@@ -1530,6 +2194,35 @@ impl WorldCore {
                 isolation: self.isolation,
             });
         }
+        if self.presentation != id_core::presentation_policy::PresentationPolicy::default() {
+            entries.push(JournalEntry::PresentationPolicy {
+                policy: self.presentation.clone(),
+            });
+        }
+        // The declared `http.fetch` source set (#18887) rides along like
+        // the presentation policy: without it compaction would drop the
+        // declaration and the world would fetch beyond what the app
+        // declared. No declaration writes nothing.
+        if let Some(sources) = &self.http_fetch_sources {
+            entries.push(JournalEntry::HttpFetchSources {
+                sources: Some(sources.clone()),
+            });
+        }
+        // The fetch capture records (#18993) ride along the same way:
+        // without them compaction would drop the record #18888's
+        // lifetime enforcement reads. No captures writes nothing.
+        for capture in &self.http_fetch_captures {
+            entries.push(JournalEntry::HttpFetchCapture {
+                url: capture.url.clone(),
+                captured_at_ms: capture.captured_at_ms,
+                capture_lifetime_ms: capture.capture_lifetime_ms,
+            });
+        }
+        if !self.template_roles.is_empty() {
+            entries.push(JournalEntry::TemplateRolesSet {
+                roles: self.template_roles.clone(),
+            });
+        }
         if self.cross_world_forced {
             entries.push(JournalEntry::CrossWorldWriteForced);
         } else if self.cross_world_write {
@@ -1551,16 +2244,91 @@ impl WorldCore {
         // One entry per pending schedule, before the checkpoint, mirroring the
         // ceiling: an older binary cannot read `ScheduleSet` and refuses the
         // journal, instead of restoring without the schedules.
-        for (id, at_ms) in &self.schedules {
+        for (id, schedule) in &self.schedules {
             entries.push(JournalEntry::ScheduleSet {
+                id: id.clone(),
+                at_ms: schedule.at_ms,
+                interval_ms: schedule.interval_ms,
+                remaining: (schedule.remaining != 1).then_some(schedule.remaining),
+                target: schedule.target.clone(),
+            });
+        }
+        // Schedule grants and receipts ride along like the schedules:
+        // without them compaction could forget a consent (and re-refuse a
+        // live series) or an acceptance (and deliver a fire twice).
+        for (peer, grant) in &self.schedule_grants {
+            entries.push(JournalEntry::ScheduleGrantSet {
+                peer: peer.clone(),
+                send: grant.send,
+                receive: grant.receive,
+            });
+        }
+        // Portal grants ride along like the schedule grants: without
+        // them compaction could forget a grant (and re-refuse a live
+        // portal) or a revocation (and resurrect one).
+        for (peer, state) in self.portal_grants.peers() {
+            entries.push(JournalEntry::PortalGrantSet {
+                peer: peer.to_owned(),
+                granted: state == id_caps::portal::PortalGrantState::Granted,
+            });
+        }
+        for (source, id, at_ms) in &self.schedule_receipts {
+            entries.push(JournalEntry::ScheduleReceived {
+                source: source.clone(),
                 id: id.clone(),
                 at_ms: *at_ms,
             });
         }
-        let schedules: Option<Vec<(String, u64)>> = (!self.schedules.is_empty()).then(|| {
+        // One entry per live `kv` entry, before the checkpoint, like
+        // the schedules: without them compaction would forget the
+        // store, and an older binary refuses the journal at the
+        // version check instead of restoring without it.
+        for (key, value) in &self.kv {
+            entries.push(JournalEntry::KvSet {
+                key: key.clone(),
+                value: value.clone(),
+            });
+        }
+        let kv: Option<Vec<CheckpointKvEntry>> = (!self.kv.is_empty()).then(|| {
+            self.kv
+                .iter()
+                .map(|(key, value)| CheckpointKvEntry {
+                    key: key.clone(),
+                    value: value.clone(),
+                })
+                .collect()
+        });
+        // One entry per live blob, before the checkpoint, like the
+        // `kv` entries: without them compaction would forget the
+        // content, and an older binary refuses the journal at the
+        // version check instead of restoring without it. The
+        // checkpoint itself declares only the index (hash + size) —
+        // the entries carry the bytes.
+        for (hash, bytes) in &self.blobs {
+            entries.push(JournalEntry::BlobStored {
+                hash: hash.clone(),
+                data: super::blob_encode(bytes),
+            });
+        }
+        let blobs: Option<Vec<CheckpointBlobEntry>> = (!self.blobs.is_empty()).then(|| {
+            self.blobs
+                .iter()
+                .map(|(hash, bytes)| CheckpointBlobEntry {
+                    hash: hash.clone(),
+                    size: bytes.len(),
+                })
+                .collect()
+        });
+        let schedules: Option<Vec<CheckpointSchedule>> = (!self.schedules.is_empty()).then(|| {
             self.schedules
                 .iter()
-                .map(|(id, at_ms)| (id.clone(), *at_ms))
+                .map(|(id, schedule)| CheckpointSchedule {
+                    id: id.clone(),
+                    at_ms: schedule.at_ms,
+                    interval_ms: schedule.interval_ms,
+                    remaining: schedule.remaining,
+                    target: schedule.target.clone(),
+                })
                 .collect()
         });
         // Active handoffs ride on the checkpoint, mirroring the ceiling and
@@ -1595,6 +2363,8 @@ impl WorldCore {
                     execution_profile: Some(self.execution_profile),
                     caps_ceiling: caps_ceiling.clone(),
                     schedules: schedules.clone(),
+                    kv: kv.clone(),
+                    blobs: blobs.clone(),
                     transfers: transfers.clone(),
                     lease: (!self.write_lease.is_bootstrap()).then(|| self.write_lease.clone()),
                     snapshot,
@@ -1639,6 +2409,26 @@ impl WorldCore {
             );
             entries.push(checkpoint);
         }
+        // Signed play rides through compaction behind the checkpoint
+        // itself (issue #4346): bindings first, then every accepted
+        // record in world order, so replay cross-references the
+        // checkpoint's retained events and re-verifies each chain in
+        // sequence. An older binary refuses these entries at the
+        // header (version 8) instead of restoring a world that lost
+        // its chains.
+        let mut bound_ids: Vec<u64> = self.author_keys.keys().copied().collect();
+        bound_ids.sort_unstable();
+        for participant_id in bound_ids {
+            entries.push(JournalEntry::AuthorKeyBound {
+                participant_id,
+                author: hex_encode(&self.author_keys[&participant_id]),
+            });
+        }
+        for record in &self.signed_moves {
+            entries.push(JournalEntry::SignedMoveAccepted {
+                record: JournalSignedMove::from_record(record),
+            });
+        }
         // The compacted journal keeps the rollback contract (see
         // `JOURNAL_VERSION`): when the checkpoint re-emits an entry a
         // version-1 binary cannot read, the new header must say so, or the
@@ -1653,1098 +2443,32 @@ impl WorldCore {
         }
         Ok(entries)
     }
+}
 
-    /// The world's active (non-revoked) participants.
-    #[must_use]
-    pub(crate) fn participants(&self) -> Vec<Participant> {
-        self.capabilities
-            .values()
-            .filter(|record| !record.revoked)
-            .map(|record| record.participant.clone())
-            .collect()
-    }
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod duplicate_key_tests {
+    use super::*;
 
-    /// One participant, whether revoked or not.
-    #[must_use]
-    pub(crate) fn participant(&self, id: u64) -> Option<Participant> {
-        self.capabilities
-            .get(&id)
-            .map(|record| record.participant.clone())
-    }
-
-    /// Commit a host-authored chat line as participant 0.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the text is empty, oversized, or entirely sanitized away.
-    pub(crate) fn prepare_system_chat(&self, text: &str) -> Result<WorldEvent> {
-        ensure!(
-            text.len() <= self.limits.chat_bytes,
-            "chat message exceeds {} bytes",
-            self.limits.chat_bytes
-        );
-        let text = sanitize_chat(text);
-        ensure!(!text.is_empty(), "chat message must not be empty");
-        Ok(WorldEvent {
-            sequence: self
-                .sequence
-                .checked_add(1)
-                .context("world event sequence exhausted")?,
+    fn import_event(envelope: String) -> WorldEvent {
+        WorldEvent {
+            sequence: 1,
             participant_id: 0,
-            kind: WorldEventKind::Chat(text),
-        })
-    }
-
-    /// Whether a `schedule.at` for `id` may be pended, given the host clock
-    /// `now_ms`. The error says why; the program sees only `bad_args`.
-    ///
-    /// # Errors
-    ///
-    /// A malformed id, a duplicate pending id, a full schedule, or a time past
-    /// the horizon.
-    pub(crate) fn check_schedule(&self, id: &str, at_ms: u64, now_ms: u64) -> Result<()> {
-        self.check_schedule_inner(id, at_ms, now_ms, false)
-    }
-
-    /// Like [`Self::check_schedule`], but for a set that replaces the pending
-    /// schedule with the same id. Whether this is a replacement is derived
-    /// from this core's schedule map: the entry being replaced counts as
-    /// already cancelled, so it is neither a duplicate nor a use of capacity.
-    /// Callers validate with this BEFORE persisting the replacement's
-    /// cancellation, so a refused replacement (say, past the horizon) leaves
-    /// the existing schedule standing (#807).
-    pub(crate) fn check_schedule_replacing(&self, id: &str, at_ms: u64, now_ms: u64) -> Result<()> {
-        let replacing = self.schedules.contains_key(id);
-        self.check_schedule_inner(id, at_ms, now_ms, replacing)
-    }
-
-    fn check_schedule_inner(
-        &self,
-        id: &str,
-        at_ms: u64,
-        now_ms: u64,
-        replacing: bool,
-    ) -> Result<()> {
-        crate::world_caps::validate_schedule_id(id)?;
-        ensure!(
-            replacing || !self.schedules.contains_key(id),
-            "schedule {id:?} is already pending; cancel it before scheduling it again"
-        );
-        let pending = self.schedules.len() - usize::from(replacing);
-        ensure!(
-            pending < crate::world_caps::MAX_PENDING_SCHEDULES,
-            "world already has {} pending schedules",
-            crate::world_caps::MAX_PENDING_SCHEDULES
-        );
-        let horizon = now_ms.saturating_add(crate::world_caps::MAX_SCHEDULE_HORIZON_MS);
-        ensure!(
-            at_ms <= horizon,
-            "schedule {id:?} is more than {} days past the host clock",
-            crate::world_caps::MAX_SCHEDULE_HORIZON_DAYS
-        );
-        Ok(())
-    }
-
-    /// Journal entry for an already-issued capability.
-    pub(crate) fn issued_entry(&self, participant_id: u64) -> Option<JournalEntry> {
-        self.capabilities
-            .get(&participant_id)
-            .map(|record| JournalEntry::Issued {
-                participant: record.participant.clone(),
-                digest: hex_encode(&record.digest),
-                scopes: record.scopes.0,
-                parent: record.parent,
-                expires_at: record.bounds.expires_at,
-                uses: record.bounds.uses,
-                used: record.used,
-                subject: record.subject.clone(),
-            })
-    }
-
-    /// Latest committed event sequence.
-    #[must_use]
-    pub const fn current_sequence(&self) -> u64 {
-        self.sequence
-    }
-
-    /// The world's identifier.
-    #[must_use]
-    pub fn world_id(&self) -> &str {
-        &self.world_id
-    }
-
-    /// Active region-seam handoffs this world is a side of (#3870 phase 1).
-    #[must_use]
-    pub(crate) fn handoff_transfers(&self) -> &[HandoffTransferState] {
-        &self.handoff_transfers
-    }
-
-    /// The world's journal-resident native-spill write lease
-    /// (design #2819, phase 2 of issue #3804).
-    #[must_use]
-    pub(crate) fn write_lease(&self) -> &WriteLease {
-        &self.write_lease
-    }
-
-    /// The per-world resource requests, independent of current server ceilings.
-    /// The world's total-memory budget ledger (#557): the effective
-    /// limit, the logical charge measured at restore, its high-water
-    /// mark, and the refusal count. Logical accounting, not RSS.
-    pub const fn memory_budget(&self) -> &crate::world_limits::WorldMemoryBudget {
-        &self.memory_budget
-    }
-
-    pub const fn execution_profile(&self) -> crate::world_limits::WorldExecutionProfile {
-        self.execution_profile
-    }
-
-    /// Issue a capability for a participant. Only `JOIN`-scoped capabilities
-    /// count toward active participant capacity.
-    pub fn issue_capability(
-        &mut self,
-        display_name: &str,
-        scopes: WorldScopes,
-        bounds: CapabilityBounds,
-    ) -> Result<(Participant, JoinCapability)> {
-        self.mint(display_name, scopes, None, None, bounds)
-    }
-
-    /// Issue a capability that acts for the account `credential` belongs to.
-    /// Its scopes may not exceed that account's ceiling.
-    pub fn issue_for_account(
-        &mut self,
-        credential: &str,
-        scopes: WorldScopes,
-        bounds: CapabilityBounds,
-        display_name: &str,
-    ) -> Result<(Participant, JoinCapability)> {
-        let account = self
-            .directory
-            .account_for(credential)
-            .context("invalid account credential")?;
-        ensure!(
-            self.directory.ceiling(&account).implied().contains(scopes),
-            "this account may not hold those scopes"
-        );
-        self.mint(display_name, scopes, None, Some(account), bounds)
-    }
-
-    /// Delegate a capability: a new participant whose scopes are a subset of
-    /// the delegating capability's, and which is revoked with it. Its expiry
-    /// may not be later than the delegator's. It carries no use count: each
-    /// action it takes counts against the host-issued limit above it, if any.
-    pub fn attenuate(
-        &mut self,
-        token: &JoinCapability,
-        scopes: WorldScopes,
-        bounds: CapabilityBounds,
-        display_name: &str,
-    ) -> Result<(Participant, JoinCapability)> {
-        self.delegate(token, scopes, bounds, display_name, None)
-    }
-
-    /// Delegate to a friend of the account this capability acts for. The
-    /// friend's ceiling must already hold the scopes, and the friendship must
-    /// still hold each time the capability is used.
-    pub fn delegate_to_friend(
-        &mut self,
-        token: &JoinCapability,
-        friend: &str,
-        scopes: WorldScopes,
-        bounds: CapabilityBounds,
-        display_name: &str,
-    ) -> Result<(Participant, JoinCapability)> {
-        let parent = self.authorize(token, WorldScopes::JOIN)?;
-        let owner = self
-            .capabilities
-            .get(&parent)
-            .and_then(|record| record.subject.clone())
-            .context("only an account's capability can delegate to a friend")?;
-        ensure!(
-            self.directory.are_friends(&owner, friend),
-            "you can only delegate to a friend"
-        );
-        ensure!(
-            self.directory.ceiling(friend).implied().contains(scopes),
-            "that friend may not hold those scopes"
-        );
-        self.delegate(token, scopes, bounds, display_name, Some(friend.to_owned()))
-    }
-
-    pub(crate) fn delegate(
-        &mut self,
-        token: &JoinCapability,
-        scopes: WorldScopes,
-        bounds: CapabilityBounds,
-        display_name: &str,
-        subject: Option<String>,
-    ) -> Result<(Participant, JoinCapability)> {
-        let parent = self.authorize(token, WorldScopes::JOIN)?;
-        let parent_scopes = self
-            .effective_scopes(parent)
-            .context("world participant is unavailable")?;
-        let parent_record = self
-            .capabilities
-            .get(&parent)
-            .context("world participant is unavailable")?;
-        let scopes = parent_scopes
-            .attenuate(scopes)
-            .context("this capability may not delegate those scopes")?;
-        if let Some(expires_at) = bounds.expires_at {
-            ensure!(
-                expires_at > self.clock().now_ms(),
-                "delegated expiry must be in the future"
-            );
-            ensure!(
-                parent_record
-                    .bounds
-                    .expires_at
-                    .is_none_or(|limit| expires_at <= limit),
-                "this capability may not delegate a later expiry"
-            );
-        }
-        ensure!(
-            bounds.uses.is_none(),
-            "a delegated capability carries no use count; the host's limit still applies"
-        );
-        self.mint(display_name, scopes, Some(parent), subject, bounds)
-    }
-
-    /// What a capability may do right now: its own scopes, held to the ceiling
-    /// of each account in its chain. A delegation to a friend stops once the
-    /// friendship ends.
-    pub(crate) fn effective_scopes(&self, participant_id: u64) -> Option<WorldScopes> {
-        self.effective_scopes_seeded(participant_id, WorldScopes::ALL)
-    }
-
-    /// [`Self::effective_scopes`] with a different starting set. Seeding
-    /// with [`WorldScopes::all_recognized`] keeps admin-issued authority
-    /// bits (`BUILDER` / `MODERATOR`) visible to the intersection; the
-    /// public [`Self::effective_scopes`] seeds with [`WorldScopes::ALL`],
-    /// which deliberately excludes them, so no ceiling, delegation, or
-    /// projection path can ever surface them.
-    fn effective_scopes_seeded(
-        &self,
-        participant_id: u64,
-        seed: WorldScopes,
-    ) -> Option<WorldScopes> {
-        self.capabilities.get(&participant_id)?;
-        let mut scopes = seed;
-        let mut current = Some(participant_id);
-        while let Some(record) = current.and_then(|id| self.capabilities.get(&id)) {
-            scopes = scopes.intersect(record.scopes.implied());
-            if let Some(subject) = &record.subject {
-                scopes = scopes.intersect(self.directory.ceiling(subject).implied());
-            }
-            let parent = record.parent.and_then(|id| self.capabilities.get(&id));
-            if let Some(subject) = &record.subject
-                && let Some(parent_subject) = parent.and_then(|p| p.subject.as_ref())
-                && subject != parent_subject
-                && !self.directory.are_friends(parent_subject, subject)
-            {
-                return Some(WorldScopes(0));
-            }
-            current = record.parent;
-        }
-        if self.replica_mode {
-            Some(scopes.intersect(WorldScopes::JOIN))
-        } else {
-            Some(scopes)
+            kind: WorldEventKind::System { event: envelope },
         }
     }
 
-    /// Fewest actions the capability or any ancestor may still take, or `None`
-    /// if no capability in the chain is limited.
-    pub(crate) fn uses_left(&self, participant_id: u64) -> Option<u32> {
-        let mut left = None;
-        let mut current = Some(participant_id);
-        while let Some(record) = current.and_then(|id| self.capabilities.get(&id)) {
-            if let Some(limit) = record.bounds.uses {
-                let remaining = limit.saturating_sub(record.used);
-                left = Some(left.map_or(remaining, |so_far: u32| so_far.min(remaining)));
-            }
-            current = record.parent;
-        }
-        left
-    }
-
-    pub(crate) fn ensure_not_expired(&self, participant_id: u64) -> Result<()> {
-        let now = self.clock().now_ms();
-        let mut current = Some(participant_id);
-        while let Some(record) = current.and_then(|id| self.capabilities.get(&id)) {
-            if !record.bounds.expires_at.is_none_or(|expires| now < expires) {
-                return Err(CapabilityDenied::new("world capability has expired").into());
-            }
-            current = record.parent;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn ensure_uses_left(&self, participant_id: u64) -> Result<()> {
-        ensure!(
-            self.uses_left(participant_id).is_none_or(|left| left > 0),
-            "world capability has no uses left"
+    #[test]
+    fn an_import_envelope_with_a_duplicated_key_is_refused() {
+        let payload = b"entity";
+        let digest = hex_encode(blake3::hash(payload).as_bytes());
+        let body = format!(
+            r#""protocol":"world.entity-transfer.v1","direction":"import","payload_digest":"{digest}","payload_hex":"{}"}}"#,
+            hex_encode(payload)
         );
-        Ok(())
-    }
-
-    /// Count one committed action against the participant and each ancestor.
-    pub(crate) fn spend(&mut self, participant_id: u64) {
-        let mut current = Some(participant_id);
-        while let Some(record) = current.and_then(|id| self.capabilities.get_mut(&id)) {
-            record.used = record.used.saturating_add(1);
-            current = record.parent;
-        }
-    }
-
-    pub(crate) fn mint(
-        &mut self,
-        display_name: &str,
-        scopes: WorldScopes,
-        parent: Option<u64>,
-        subject: Option<String>,
-        bounds: CapabilityBounds,
-    ) -> Result<(Participant, JoinCapability)> {
-        let active = self
-            .capabilities
-            .values()
-            .filter(|record| !record.revoked)
-            .count();
-        ensure!(
-            active < self.limits.participants,
-            "world participant limit reached"
-        );
-        ensure!(
-            scopes.contains(WorldScopes::JOIN),
-            "world capability must include join scope"
-        );
-        let display_name = sanitize_display_name(display_name);
-        ensure!(
-            !display_name.is_empty(),
-            "participant display name must not be empty"
-        );
-        let id = self.next_participant_id;
-        self.next_participant_id = self
-            .next_participant_id
-            .checked_add(1)
-            .context("participant ID exhausted")?;
-        let mut secret = [0_u8; 32];
-        rand::rng().fill(&mut secret);
-        let token = format!("{id}.{}", hex_encode(&secret));
-        let digest = token_digest(&token);
-        let participant = Participant { id, display_name };
-        self.capabilities.insert(
-            id,
-            CapabilityRecord {
-                digest,
-                participant: participant.clone(),
-                scopes,
-                parent,
-                revoked: false,
-                bounds,
-                used: 0,
-                subject,
-            },
-        );
-        Ok((participant, JoinCapability(token)))
-    }
-
-    /// Revoke a capability and every capability delegated from it. Returns
-    /// the participants newly revoked; empty if none was active.
-    pub fn revoke_tree(&mut self, participant_id: u64) -> Vec<u64> {
-        let mut revoked = Vec::new();
-        let mut pending = vec![participant_id];
-        while let Some(id) = pending.pop() {
-            let Some(record) = self.capabilities.get_mut(&id) else {
-                continue;
-            };
-            if record.revoked {
-                continue;
-            }
-            record.revoked = true;
-            revoked.push(id);
-            pending.extend(
-                self.capabilities
-                    .values()
-                    .filter(|child| child.parent == Some(id))
-                    .map(|child| child.participant.id),
-            );
-        }
-        revoked
-    }
-
-    /// The world's isolation.
-    #[must_use]
-    pub const fn isolation(&self) -> Isolation {
-        self.isolation
-    }
-
-    /// The world's sharing and file settings.
-    #[must_use]
-    pub const fn policy(&self) -> WorldPolicy {
-        WorldPolicy {
-            isolation: self.isolation,
-            cross_world_write: self.cross_world_write,
-            cross_world_forced: self.cross_world_forced,
-            file_scope: self.file_scope,
-            file_write_override: self.file_write_override,
-        }
-    }
-
-    /// The directory of accounts, groups and friends this world is held to.
-    #[must_use]
-    pub const fn directory(&self) -> &crate::directory::Directory {
-        &self.directory
-    }
-
-    /// The directory of accounts, groups and friends this world is held to.
-    pub const fn directory_mut(&mut self) -> &mut crate::directory::Directory {
-        &mut self.directory
-    }
-
-    /// The directory and the private petnames, borrowed together.
-    pub const fn directory_and_petnames_mut(
-        &mut self,
-    ) -> (
-        &mut crate::directory::Directory,
-        &mut crate::petname::Petnames,
-    ) {
-        (&mut self.directory, &mut self.petnames)
-    }
-
-    /// Replace the petname store, as the world's data directory is opened.
-    pub fn set_petnames(&mut self, petnames: crate::petname::Petnames) {
-        self.petnames = petnames;
-    }
-
-    /// Commit a chat message after validating capability and bounds.
-    pub fn chat(&mut self, token: &JoinCapability, text: &str) -> Result<WorldEvent> {
-        let event = self.prepare_chat(token, text)?;
-        self.commit_prepared(event)
-    }
-
-    pub(crate) fn prepare_chat(
-        &mut self,
-        token: &JoinCapability,
-        text: &str,
-    ) -> Result<WorldEvent> {
-        let participant_id = self.authorize(token, WorldScopes::CHAT)?;
-        self.ensure_uses_left(participant_id)?;
-        ensure!(
-            text.len() <= self.limits.chat_bytes,
-            "chat message exceeds {} bytes",
-            self.limits.chat_bytes
-        );
-        let text = sanitize_chat(text);
-        ensure!(!text.is_empty(), "chat message must not be empty");
-        // Consume one token from the participant's shared-bucket frame
-        // allowance; a refusal is the structured #2244 refusal (reason +
-        // bounded retry value), not prose.
-        let now_ms = u64::try_from(
-            self.clock()
-                .now_instant()
-                .saturating_duration_since(self.chat_epoch)
-                .as_millis(),
-        )
-        .unwrap_or(u64::MAX);
-        self.chat_abuse.prune_idle_endpoints(now_ms);
-        self.chat_abuse.prune_counters(now_ms, 60 * 60 * 1_000);
-        self.chat_abuse
-            .check_frame(chat_endpoint(participant_id), true, now_ms)
-            .map_err(crate::abuse::RefusalError::from)?;
-        // Prepare only: the caller journals the event and commit_prepared
-        // applies it (chat() above does exactly that). Main's version of this
-        // body ended in self.commit(...); merged into prepare_chat that
-        // double-applied the event and commit_prepared refused it as stale.
-        Ok(WorldEvent {
-            sequence: self
-                .sequence
-                .checked_add(1)
-                .context("world event sequence exhausted")?,
-            participant_id,
-            kind: WorldEventKind::Chat(text),
-        })
-    }
-
-    /// Commit an opaque game input after validating capability and bounds.
-    pub fn input(&mut self, token: &JoinCapability, input: &[u8]) -> Result<WorldEvent> {
-        let event = self.prepare_input(token, input)?;
-        self.commit_prepared(event)
-    }
-
-    /// Bind `author_key` (the player's ed25519 verifying key) to the
-    /// participant the capability names, opting that participant into
-    /// signed play (#2814): from now on its inputs must arrive as
-    /// player-signed moves via [`WorldCore::input_signed`], and the
-    /// unsigned path refuses them. Re-binding the same key is a no-op;
-    /// binding a different key is refused (key rotation is out of scope).
-    ///
-    /// # Errors
-    ///
-    /// Fails if the capability does not authorize input, or a different
-    /// key is already bound to the participant.
-    pub fn bind_author_key(&mut self, token: &JoinCapability, author_key: [u8; 32]) -> Result<u64> {
-        let participant_id = self.authorize(token, WorldScopes::INPUT)?;
-        if let Some(bound) = self.author_keys.get(&participant_id) {
-            ensure!(
-                *bound == author_key,
-                "participant {participant_id} already has a different author key bound"
-            );
-        } else {
-            self.author_keys.insert(participant_id, author_key);
-            self.move_chains.entry(participant_id).or_default();
-        }
-        Ok(participant_id)
-    }
-
-    /// Validate a player-signed input and prepare its event, verifying
-    /// the signed move against the participant's bound key and current
-    /// chain position without advancing the chain (see
-    /// [`WorldCore::record_signed_move`]).
-    ///
-    /// # Errors
-    ///
-    /// As [`WorldCore::prepare_input`], plus: the participant has no
-    /// bound author key, or the signed move fails
-    /// [`signed::MoveChain::verify`].
-    pub(crate) fn prepare_input_signed(
-        &self,
-        token: &JoinCapability,
-        input: &[u8],
-        signed_move: &[u8],
-    ) -> Result<(WorldEvent, crate::chain::Event)> {
-        let participant_id = self.authorize(token, WorldScopes::INPUT)?;
-        ensure!(
-            !self.limits.region_sharded,
-            "region-sharded worlds require entity-addressed input"
-        );
-        self.ensure_uses_left(participant_id)?;
-        ensure!(
-            input.len() <= self.limits.input_bytes,
-            "world input exceeds {} bytes",
-            self.limits.input_bytes
-        );
-        ensure!(!input.is_empty(), "world input must not be empty");
-        let author = self.author_keys.get(&participant_id).copied().ok_or_else(|| {
-            anyhow::anyhow!(
-                "participant {participant_id} has no bound author key; bind one before signed play"
-            )
-        })?;
-        let chain = self
-            .move_chains
-            .get(&participant_id)
-            .cloned()
-            .unwrap_or_default();
-        let signed = chain.verify(signed_move, &self.world_id, input, &author)?;
-        let sequence = self
-            .sequence
-            .checked_add(1)
-            .context("world event sequence exhausted")?;
-        Ok((
-            WorldEvent {
-                sequence,
-                participant_id,
-                kind: WorldEventKind::Input(input.to_vec()),
-            },
-            signed,
-        ))
-    }
-
-    /// Record a signed move whose prepared event has just committed:
-    /// advance the author's chain past it and keep the cross-referenced
-    /// record. The actor calls this immediately after
-    /// [`WorldCore::commit_prepared`] for the prepared event, while no
-    /// other input can interleave.
-    ///
-    /// # Errors
-    ///
-    /// Fails if the participant has no bound author key, or the signed
-    /// move is no longer the author's expected next move at commit time.
-    pub(crate) fn record_signed_move(
-        &mut self,
-        event: &WorldEvent,
-        signed: &crate::chain::Event,
-    ) -> Result<()> {
-        let participant_id = event.participant_id;
-        let author = self
-            .author_keys
-            .get(&participant_id)
-            .copied()
-            .ok_or_else(|| {
-                anyhow::anyhow!("participant {participant_id} has no bound author key")
-            })?;
-        let chain = self.move_chains.entry(participant_id).or_default();
-        ensure!(
-            signed.header.seq_num == chain.next_seq() && signed.header.backlink == chain.frontier(),
-            "signed move is no longer the author's expected next move at commit"
-        );
-        chain.accept(signed);
-        self.signed_moves.push(signed::SignedMoveRecord {
-            world_sequence: event.sequence,
-            participant_id,
-            author,
-            author_seq: signed.header.seq_num,
-            event_id: signed.id,
-            bytes: signed.bytes.clone(),
-        });
-        Ok(())
-    }
-
-    /// Commit a player-signed game input (#2814): the move is verified
-    /// against the participant's bound key and chain position, committed
-    /// as a normal input event, and recorded as signed evidence.
-    ///
-    /// # Errors
-    ///
-    /// As [`WorldCore::prepare_input_signed`].
-    pub fn input_signed(
-        &mut self,
-        token: &JoinCapability,
-        input: &[u8],
-        signed_move: &[u8],
-    ) -> Result<WorldEvent> {
-        let (event, signed) = self.prepare_input_signed(token, input, signed_move)?;
-        let event = self.commit_prepared(event)?;
-        self.record_signed_move(&event, &signed)?;
-        Ok(event)
-    }
-
-    /// Accepted signed moves, in world sequence order (#2814): the
-    /// evidence base an attestation witness replays.
-    #[must_use]
-    pub fn signed_moves(&self) -> &[signed::SignedMoveRecord] {
-        &self.signed_moves
-    }
-
-    pub(crate) fn prepare_input(&self, token: &JoinCapability, input: &[u8]) -> Result<WorldEvent> {
-        let participant_id = self.authorize(token, WorldScopes::INPUT)?;
-        ensure!(
-            !self.author_keys.contains_key(&participant_id),
-            "participant {participant_id} has a bound author key; inputs must be player-signed (#2814)"
-        );
-        ensure!(
-            !self.limits.region_sharded,
-            "region-sharded worlds require entity-addressed input"
-        );
-        self.ensure_uses_left(participant_id)?;
-        ensure!(
-            input.len() <= self.limits.input_bytes,
-            "world input exceeds {} bytes",
-            self.limits.input_bytes
-        );
-        ensure!(!input.is_empty(), "world input must not be empty");
-        let sequence = self
-            .sequence
-            .checked_add(1)
-            .context("world event sequence exhausted")?;
-        Ok(WorldEvent {
-            sequence,
-            participant_id,
-            kind: WorldEventKind::Input(input.to_vec()),
-        })
-    }
-
-    pub(crate) fn prepare_entity_input(
-        &self,
-        token: &JoinCapability,
-        entity_ref: &str,
-        input: &[u8],
-    ) -> Result<WorldEvent> {
-        validate_entity_ref(entity_ref)?;
-        let participant_id = self.authorize(token, WorldScopes::INPUT)?;
-        ensure!(
-            !self.author_keys.contains_key(&participant_id),
-            "participant {participant_id} has a bound author key; inputs must be player-signed (#2814)"
-        );
-        self.ensure_uses_left(participant_id)?;
-        ensure!(
-            input.len() <= self.limits.input_bytes,
-            "world input exceeds {} bytes",
-            self.limits.input_bytes
-        );
-        ensure!(!input.is_empty(), "world input must not be empty");
-        ensure!(
-            !self.entity_is_fenced(entity_ref),
-            "entity {entity_ref:?} is fenced after export"
-        );
-        let sequence = self
-            .sequence
-            .checked_add(1)
-            .context("world event sequence exhausted")?;
-        Ok(WorldEvent {
-            sequence,
-            participant_id,
-            kind: WorldEventKind::EntityInput {
-                entity_ref: entity_ref.to_owned(),
-                input: input.to_vec(),
-            },
-        })
-    }
-
-    /// The most recent ownership transfer recorded for `entity_ref`, if
-    /// any. The ledger is append-only and chronological, so the last entry
-    /// for an entity is its current ownership state; earlier entries are
-    /// history, retained for handoff-ID deduplication.
-    pub(crate) fn latest_transfer(&self, entity_ref: &str) -> Option<&HandoffTransferState> {
-        self.handoff_transfers
-            .iter()
-            .rev()
-            .find(|transfer| transfer.entity_ref == entity_ref)
-    }
-
-    /// An entity is fenced while its latest ownership transfer is an
-    /// export: the fence derives from the current ownership state, not
-    /// from any historical export. An entity imported back (design #2818
-    /// §3 permits later crossings) is writable again; every historical
-    /// receipt stays in the ledger for deduplication.
-    pub(crate) fn entity_is_fenced(&self, entity_ref: &str) -> bool {
-        matches!(
-            self.latest_transfer(entity_ref),
-            Some(transfer) if transfer.direction == HandoffDirection::Export
-        )
-    }
-
-    /// Install a durable source export in the in-memory transfer ledger. The
-    /// caller must append the matching journal entry first.
-    pub(crate) fn validate_entity_export(&self, transfer: &HandoffTransferState) -> Result<()> {
-        ensure!(
-            self.limits.region_sharded,
-            "entity export requires a region-sharded world"
-        );
-        ensure!(
-            transfer.direction == HandoffDirection::Export,
-            "source export has the wrong transfer direction"
-        );
-        validate_entity_ref(&transfer.entity_ref)?;
-        ensure!(
-            transfer
-                .payload
-                .as_ref()
-                .is_some_and(|payload| payload.len() <= MAX_ENTITY_TRANSFER_PAYLOAD_BYTES),
-            "entity transfer payload exceeds {MAX_ENTITY_TRANSFER_PAYLOAD_BYTES} bytes"
-        );
-        let payload = transfer.payload.as_deref().unwrap_or_default();
-        ensure!(
-            transfer.payload_digest == hex_encode(blake3::hash(payload).as_bytes()),
-            "entity transfer payload digest does not match"
-        );
-        ensure!(
-            !self
-                .handoff_transfers
-                .iter()
-                .any(|existing| existing.handoff_id == transfer.handoff_id)
-                && !matches!(
-                    self.latest_transfer(&transfer.entity_ref),
-                    Some(latest) if latest.direction == HandoffDirection::Export
-                ),
-            "entity already has an active export or handoff ID is duplicated"
-        );
-        ensure_epoch_chains(transfer, &self.handoff_transfers)?;
-        Ok(())
-    }
-
-    /// Install a source fence after its matching journal record is durable.
-    pub(crate) fn record_entity_export(&mut self, transfer: HandoffTransferState) {
-        debug_assert!(self.validate_entity_export(&transfer).is_ok());
-        self.handoff_transfers.push(transfer);
-        self.since_checkpoint = self.since_checkpoint.saturating_add(1);
-    }
-
-    /// Validate a destination import against the dedupe ledger (#3870
-    /// phase 3). The actor has already verified the envelope's module
-    /// hash, schema and payload digest before mutation; this checks the
-    /// durable-state invariants: direction, owner-epoch advance, no
-    /// duplicate payload copy, and that neither the handoff ID nor the
-    /// entity already carries an import.
-    pub(crate) fn validate_entity_import(&self, transfer: &HandoffTransferState) -> Result<()> {
-        ensure!(
-            self.limits.region_sharded,
-            "entity import requires a region-sharded world"
-        );
-        ensure!(
-            transfer.direction == HandoffDirection::Import,
-            "destination import has the wrong transfer direction"
-        );
-        validate_entity_ref(&transfer.entity_ref)?;
-        ensure!(
-            transfer.new_owner_epoch.is_some_and(|new_owner_epoch| {
-                transfer.prior_owner_epoch.checked_add(1) == Some(new_owner_epoch)
-            }),
-            "destination import does not advance the owner epoch"
-        );
-        ensure!(
-            transfer.payload.is_none(),
-            "destination import carries a duplicate payload outside its event"
-        );
-        ensure!(
-            !self
-                .handoff_transfers
-                .iter()
-                .any(|existing| existing.handoff_id == transfer.handoff_id)
-                && !matches!(
-                    self.latest_transfer(&transfer.entity_ref),
-                    Some(latest) if latest.direction == HandoffDirection::Import
-                ),
-            "entity already has an active import or handoff ID is duplicated"
-        );
-        ensure_epoch_chains(transfer, &self.handoff_transfers)?;
-        Ok(())
-    }
-
-    /// Install an import receipt after its matching journal record is durable.
-    pub(crate) fn record_entity_import(&mut self, transfer: HandoffTransferState) {
-        debug_assert!(self.validate_entity_import(&transfer).is_ok());
-        self.handoff_transfers.push(transfer);
-        self.since_checkpoint = self.since_checkpoint.saturating_add(1);
-    }
-
-    pub(crate) fn commit_prepared(&mut self, event: WorldEvent) -> Result<WorldEvent> {
-        ensure!(
-            event.sequence == self.sequence.saturating_add(1),
-            "prepared world event is stale"
-        );
-        self.sequence = event.sequence;
-        self.spend(event.participant_id);
-        self.since_checkpoint = self.since_checkpoint.saturating_add(1);
-        self.events.push_back(event.clone());
-        while self.events.len() > self.limits.retained_events {
-            self.events.pop_front();
-        }
-        self.record_admin_history(event.clone());
-        Ok(event)
-    }
-
-    /// Add an event to the bounded, ordered history reserved for admin export.
-    pub(crate) fn record_admin_history(&mut self, event: WorldEvent) {
-        if let WorldEventKind::System { event } = &event.kind
-            && let Some((participant, joined)) = presence_change(event)
-        {
-            if joined {
-                self.open_presence.insert(participant);
-            } else {
-                self.open_presence.remove(&participant);
-            }
-        }
-        self.admin_history_ledger
-            .track(admin_history_event_bytes(&event));
-        self.admin_history.push_back(event);
-        while self.admin_history.len() > self.limits.retained_events.min(MAX_ADMIN_HISTORY_EVENTS)
-            || self.admin_history_ledger.effective_bytes() > MAX_ADMIN_HISTORY_BYTES
-        {
-            if self.admin_history.pop_front().is_none() {
-                break;
-            }
-            self.admin_history_ledger.untrack_front();
-            self.admin_history_complete = false;
-        }
-    }
-
-    fn restore_admin_history(
-        &mut self,
-        events: Vec<WorldEvent>,
-        complete: bool,
-        sequence: u64,
-    ) -> Result<()> {
-        ensure!(
-            events.len() <= self.limits.retained_events.min(MAX_ADMIN_HISTORY_EVENTS),
-            "checkpoint admin history exceeds its event bound"
-        );
-        ensure!(
-            admin_history_bytes(&events) <= MAX_ADMIN_HISTORY_BYTES,
-            "checkpoint admin history exceeds its byte bound"
-        );
-        let mut previous: Option<u64> = None;
-        for event in &events {
-            match &event.kind {
-                WorldEventKind::System { .. } => ensure!(
-                    event.sequence == 0 && event.participant_id == 0,
-                    "checkpoint admin history system event claims a sequence"
-                ),
-                _ => {
-                    ensure!(
-                        event.sequence > 0,
-                        "checkpoint admin history event has no sequence"
-                    );
-                    if let Some(last) = previous {
-                        ensure!(
-                            event.sequence == last.saturating_add(1),
-                            "checkpoint admin history sequence jumps from {last} to {}",
-                            event.sequence
-                        );
-                    }
-                    previous = Some(event.sequence);
-                }
-            }
-        }
-        ensure!(
-            previous.is_none_or(|last| last <= sequence),
-            "checkpoint admin history contains a sequence beyond {sequence}"
-        );
-        ensure!(
-            !complete || previous.unwrap_or(0) == sequence,
-            "complete checkpoint admin history ends at sequence {}, not {sequence}",
-            previous.unwrap_or(0)
-        );
-        ensure!(
-            !complete
-                || sequence == 0
-                || events
-                    .iter()
-                    .find(|event| event.sequence > 0)
-                    .is_some_and(|event| event.sequence == 1),
-            "complete checkpoint admin history does not start at sequence 1"
-        );
-        self.admin_history_ledger = AdminHistoryByteLedger::rebuild(&events);
-        self.admin_history = events.into();
-        self.admin_history_complete = complete;
-        Ok(())
-    }
-
-    /// Return the current bounded snapshot after validating join scope. Its
-    /// events are the viewer's projection: no chat without `chat` or
-    /// `history`, and no install seeds (#240).
-    pub fn snapshot(&self, token: &JoinCapability) -> Result<WorldSnapshot> {
-        let participant_id = self.authorize(token, WorldScopes::JOIN)?;
-        Ok(self.snapshot_unchecked(self.viewer_scopes(participant_id)))
-    }
-
-    /// What the viewer holding `token` may see of `event`, as it is delivered
-    /// live. `Err` if the capability no longer joins (revoked, expired, or its
-    /// chain was cut), so a session can end; `Ok(None)` if the event is not
-    /// for this viewer.
-    pub fn project_for(
-        &self,
-        token: &JoinCapability,
-        event: &WorldEvent,
-    ) -> Result<Option<WorldEvent>> {
-        let participant_id = self.authorize(token, WorldScopes::JOIN)?;
-        Ok(project_event_for(self.viewer_scopes(participant_id), event))
-    }
-
-    pub(crate) fn viewer_scopes(&self, participant_id: u64) -> WorldScopes {
-        self.effective_scopes(participant_id)
-            .unwrap_or(WorldScopes(0))
-    }
-
-    pub(crate) fn viewer(&self, token: &JoinCapability) -> Result<Participant> {
-        let id = self.authorize(token, WorldScopes::JOIN)?;
-        self.capabilities
-            .get(&id)
-            .map(|record| record.participant.clone())
-            .context("world participant is unavailable")
-    }
-
-    /// Return retained events newer than `after_sequence`, plus the current
-    /// cursor. If the cursor fell behind retention, the caller must resnapshot.
-    /// The events are the viewer's projection (see [`project_event_for`]), so
-    /// their sequences may skip withheld lines: a caller advances to
-    /// `current_sequence`, not to the last sequence it was given plus one.
-    /// Retention and `needs_snapshot` do not depend on the viewer.
-    pub fn events_after(&self, token: &JoinCapability, after_sequence: u64) -> Result<EventPage> {
-        let participant_id = self.authorize(token, WorldScopes::JOIN)?;
-        let scopes = self.viewer_scopes(participant_id);
-        let oldest = self.oldest_sequence();
-        let needs_snapshot = after_sequence.saturating_add(1) < oldest;
-        let events = if needs_snapshot {
-            Vec::new()
-        } else {
-            self.events
-                .iter()
-                .filter(|event| event.sequence > after_sequence)
-                .filter_map(|event| project_event_for(scopes, event))
-                .collect()
-        };
-        Ok(EventPage {
-            current_sequence: self.sequence,
-            oldest_retained_sequence: oldest,
-            needs_snapshot,
-            events,
-        })
-    }
-
-    pub(crate) fn authorize(&self, token: &JoinCapability, required: WorldScopes) -> Result<u64> {
-        let (participant, _) = token
-            .expose()
-            .split_once('.')
-            .ok_or_else(|| CapabilityDenied::new("malformed world capability"))?;
-        let participant_id = participant
-            .parse::<u64>()
-            .map_err(|_| CapabilityDenied::new("malformed world capability participant ID"))?;
-        let digest = token_digest(token.expose());
-        let record = self.capabilities.get(&participant_id).ok_or_else(|| {
-            CapabilityDenied::new("invalid, revoked, or insufficient world capability")
-        })?;
-        if !constant_time_eq(&digest, &record.digest) {
-            return Err(CapabilityDenied::new(
-                "invalid, revoked, or insufficient world capability",
-            )
-            .into());
-        }
-        // The authority check must not seed from `ALL`: that set excludes
-        // the admin bits by design, which would make `BUILDER` /
-        // `MODERATOR` unusable through this path. Seed with every
-        // recognized bit instead — the ancestor-chain intersection in
-        // `effective_scopes_seeded` only removes bits, so a required
-        // authority bit survives only when every record in the chain
-        // actually carries it.
-        if !(!record.revoked
-            && self
-                .effective_scopes_seeded(participant_id, WorldScopes::all_recognized())
-                .is_some_and(|scopes| scopes.contains(required)))
-        {
-            return Err(CapabilityDenied::new(
-                "invalid, revoked, or insufficient world capability",
-            )
-            .into());
-        }
-        self.ensure_not_expired(participant_id)?;
-        Ok(participant_id)
-    }
-
-    pub(crate) fn oldest_sequence(&self) -> u64 {
-        self.events
-            .front()
-            .map_or_else(|| self.sequence.saturating_add(1), |event| event.sequence)
-    }
-
-    pub(crate) fn snapshot_unchecked(&self, viewer: WorldScopes) -> WorldSnapshot {
-        let participants = self
-            .capabilities
-            .values()
-            .filter(|record| !record.revoked && record.scopes.contains(WorldScopes::JOIN))
-            .map(|record| record.participant.clone())
-            .collect();
-        // Take the most recent events that fit the snapshot budget, newest
-        // first. A snapshot is a baseline, not a complete replay: clients
-        // adopt its sequence as their cursor. Events the viewer may not see
-        // are dropped before the budget is spent, so it counts only what the
-        // snapshot carries.
-        let mut budget = self.limits.snapshot_bytes;
-        let mut events: VecDeque<WorldEvent> = VecDeque::new();
-        for event in self
-            .events
-            .iter()
-            .rev()
-            .filter_map(|event| project_event_for(viewer, event))
-        {
-            let size = serde_json::to_vec(&event).map_or(budget, |encoded| encoded.len());
-            if size > budget {
-                break;
-            }
-            budget -= size;
-            events.push_front(event);
-        }
-        let oldest_retained_sequence = events
-            .front()
-            .map_or_else(|| self.sequence.saturating_add(1), |event| event.sequence);
-        WorldSnapshot {
-            world_id: self.world_id.clone(),
-            active_module_hash: self.active_module_hash.clone(),
-            active_module_provenance: self.active_module_provenance.clone(),
-            current_sequence: self.sequence,
-            oldest_retained_sequence,
-            events: events.into_iter().collect(),
-            participants,
-        }
+        validate_import_envelope(&import_event(format!("{{{body}")), &digest).unwrap();
+        // A lenient parse keeps the last "direction" and passes the check.
+        let duplicated = format!(r#"{{"direction":"export",{body}"#);
+        assert!(validate_import_envelope(&import_event(duplicated), &digest).is_err());
     }
 }

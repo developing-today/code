@@ -89,7 +89,10 @@
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
-use super::{JOURNAL_VERSION, JournalEntry, MAX_CHECKPOINT_PART_BYTES, MAX_JOURNAL_VERSION};
+use super::{
+    JOURNAL_VERSION, JOURNAL_VERSION_PORTALS, JournalEntry, MAX_CHECKPOINT_PART_BYTES,
+    MAX_JOURNAL_VERSION, journal_version_required_by,
+};
 
 /// Domain separator bound into every signature and hash-chain step, so a
 /// replication signature or digest can never be reinterpreted by another
@@ -241,6 +244,25 @@ pub enum ReplicationKind {
     Snapshot,
     /// An ordered batch of journal entries continuing the current chain.
     Tail,
+    /// A chunk of the directory facts the replicated capabilities depend
+    /// on (F12.13 phase 5): the writer's
+    /// [`crate::directory::Directory::replica_facts_for`] entries for the
+    /// journal's subjects, one JSON entry per line. Carries no journal
+    /// entries: `cursor_before == cursor_after` must equal the chain
+    /// cursor the batch has already reached, so the facts are bound to
+    /// the verified cursor they were captured at. Chunks concatenate in
+    /// frame order; the receiver replaces its directory sidecar with the
+    /// concatenation when the batch commits.
+    Directory,
+    /// A chunk of the active module's wasm bytes (F12.13 phase 5). Like
+    /// [`Self::Directory`], it carries no journal entries and sits at the
+    /// chain cursor the batch has already reached. Chunks concatenate in
+    /// frame order; at commit the receiver stores the bytes
+    /// content-addressed, and the replica's open path loads a module
+    /// only when its bytes hash to the module hash the verified journal
+    /// names — the signature authenticates provenance, the journal binds
+    /// which module is active.
+    Module,
     /// Commits the snapshot/batch whose cursor the receiver has already
     /// reached. Carries no payload; a batch without its terminal frame is
     /// incomplete and must not replace replica state.
@@ -360,6 +382,89 @@ impl ReplicationEnvelope {
         })
     }
 
+    /// Build a directory-facts frame sitting at `cursor` — the chain
+    /// position the batch it belongs to has already reached. `payload`
+    /// is a chunk of the facts JSONL (see [`ReplicationKind::Directory`]);
+    /// chunk at entry boundaries so each chunk is complete lines.
+    #[must_use]
+    pub fn directory(
+        world_id: &str,
+        source: [u8; 32],
+        header_version: u32,
+        session_nonce: [u8; SESSION_NONCE_BYTES],
+        cursor: ReplicationCursor,
+        prev_frame_digest: [u8; 32],
+        payload: Vec<u8>,
+    ) -> Self {
+        Self::sidecar(
+            ReplicationKind::Directory,
+            world_id,
+            source,
+            header_version,
+            session_nonce,
+            cursor,
+            prev_frame_digest,
+            payload,
+        )
+    }
+
+    /// Build a module-bytes frame sitting at `cursor` — the chain
+    /// position the batch it belongs to has already reached. `payload`
+    /// is a chunk of the active module's wasm bytes (see
+    /// [`ReplicationKind::Module`]); chunks may split at any byte
+    /// boundary and concatenate in frame order.
+    #[must_use]
+    pub fn module(
+        world_id: &str,
+        source: [u8; 32],
+        header_version: u32,
+        session_nonce: [u8; SESSION_NONCE_BYTES],
+        cursor: ReplicationCursor,
+        prev_frame_digest: [u8; 32],
+        payload: Vec<u8>,
+    ) -> Self {
+        Self::sidecar(
+            ReplicationKind::Module,
+            world_id,
+            source,
+            header_version,
+            session_nonce,
+            cursor,
+            prev_frame_digest,
+            payload,
+        )
+    }
+
+    /// Build a sidecar frame ([`ReplicationKind::Directory`] or
+    /// [`ReplicationKind::Module`]): no journal entries, so the cursor
+    /// does not move — the frame is bound to the verified cursor the
+    /// batch already reached.
+    #[must_use]
+    fn sidecar(
+        kind: ReplicationKind,
+        world_id: &str,
+        source: [u8; 32],
+        header_version: u32,
+        session_nonce: [u8; SESSION_NONCE_BYTES],
+        cursor: ReplicationCursor,
+        prev_frame_digest: [u8; 32],
+        payload: Vec<u8>,
+    ) -> Self {
+        Self {
+            version: REPLICATION_ENVELOPE_VERSION,
+            world_id: world_id.to_string(),
+            source,
+            header_version,
+            kind,
+            session_nonce,
+            cursor_before: cursor,
+            cursor_after: cursor,
+            prev_frame_digest,
+            payload_digest: payload_digest(&payload),
+            payload,
+        }
+    }
+
     /// Build the terminal frame committing `cursor` — the position the
     /// preceding snapshot/tail frames of this batch already reached.
     #[must_use]
@@ -423,7 +528,7 @@ pub fn chain_payload(
         // A line that does not decode as a journal entry is not an entry,
         // however the chain arithmetic treats its bytes: refuse it here so
         // a verified cursor never covers data the restore path cannot read.
-        serde_json::from_slice::<JournalEntry>(entry)
+        id_core::json_unique::from_slice_without_duplicate_keys::<JournalEntry>(entry)
             .map_err(|_| ReplicationError::MalformedPayload)?;
         cursor = advance_cursor(cursor, entry);
     }
@@ -459,13 +564,22 @@ fn validate_payload_journal_header(envelope: &ReplicationEnvelope) -> Result<(),
             _ => Ok(()),
         };
     }
+    if matches!(
+        envelope.kind,
+        ReplicationKind::Directory | ReplicationKind::Module
+    ) {
+        // Sidecar payloads are not journal entries (directory JSONL is
+        // validated by the receiver against the directory entry type;
+        // module bytes are arbitrary wasm bound by their content hash).
+        return Ok(());
+    }
     if !envelope.payload.ends_with(b"\n") {
         return Err(ReplicationError::MalformedPayload);
     }
     let mut entries = Vec::new();
     for line in envelope.payload.split_inclusive(|byte| *byte == b'\n') {
         entries.push(
-            serde_json::from_slice::<JournalEntry>(line)
+            id_core::json_unique::from_slice_without_duplicate_keys::<JournalEntry>(line)
                 .map_err(|_| ReplicationError::MalformedPayload)?,
         );
     }
@@ -492,6 +606,9 @@ fn validate_payload_journal_header(envelope: &ReplicationEnvelope) -> Result<(),
                     &envelope.source,
                     envelope.header_version,
                 );
+            if starts_at_base && !entries.first().is_some_and(|entry| header_matches(entry)) {
+                return Err(ReplicationError::InvalidJournalHeader);
+            }
             for (idx, entry) in entries.iter().enumerate() {
                 if !is_created(entry) {
                     continue;
@@ -503,6 +620,51 @@ fn validate_payload_journal_header(envelope: &ReplicationEnvelope) -> Result<(),
             }
         }
         ReplicationKind::Terminal => {}
+        ReplicationKind::Directory | ReplicationKind::Module => {}
+    }
+    Ok(())
+}
+
+/// Check a snapshot/tail payload's entries against the frame's journal
+/// header version (#7970). Chaining only proves the payload is a sequence
+/// of decodable entries; restore additionally refuses any entry whose
+/// [`journal_version_required_by`] exceeds the journal header version —
+/// e.g. a portal-grant entry (requires version 10) under a version-1
+/// header. A signed payload carrying such an entry would advance the
+/// verified cursor over it, the durable receiver would commit it, and the
+/// replica would then refuse its own journal at the next restore, so
+/// [`ReplicationTracker::accept`] refuses it here, before any state
+/// changes. A real writer can never produce this frame (the writer bumps
+/// the header before appending such an entry); this closes the
+/// writer-bug / forged-stream hole at admission, not application.
+///
+/// # Errors
+///
+/// [`ReplicationError::EntryRequiresNewerJournal`] on the first entry
+/// whose required version exceeds `envelope.header_version`;
+/// [`ReplicationError::MalformedPayload`] if a line does not decode (the
+/// same refusal [`chain_payload`] would give).
+fn validate_payload_entry_versions(envelope: &ReplicationEnvelope) -> Result<(), ReplicationError> {
+    if !matches!(
+        envelope.kind,
+        ReplicationKind::Snapshot | ReplicationKind::Tail
+    ) || envelope.payload.is_empty()
+    {
+        return Ok(());
+    }
+    if !envelope.payload.ends_with(b"\n") {
+        return Err(ReplicationError::MalformedPayload);
+    }
+    for line in envelope.payload.split_inclusive(|byte| *byte == b'\n') {
+        let entry = id_core::json_unique::from_slice_without_duplicate_keys::<JournalEntry>(line)
+            .map_err(|_| ReplicationError::MalformedPayload)?;
+        let required = journal_version_required_by(&entry);
+        if required > envelope.header_version {
+            return Err(ReplicationError::EntryRequiresNewerJournal {
+                required,
+                header: envelope.header_version,
+            });
+        }
     }
     Ok(())
 }
@@ -551,6 +713,7 @@ fn validate_envelope_local(envelope: &ReplicationEnvelope) -> Result<(), Replica
                 return Err(ReplicationError::CursorFork);
             }
             validate_payload_journal_header(envelope)?;
+            validate_payload_entry_versions(envelope)?;
             let chained = chain_payload(envelope.cursor_before, &envelope.payload)?;
             if chained != envelope.cursor_after {
                 return Err(ReplicationError::EntryChainMismatch);
@@ -558,6 +721,7 @@ fn validate_envelope_local(envelope: &ReplicationEnvelope) -> Result<(), Replica
         }
         ReplicationKind::Tail => {
             validate_payload_journal_header(envelope)?;
+            validate_payload_entry_versions(envelope)?;
             let chained = chain_payload(envelope.cursor_before, &envelope.payload)?;
             if chained != envelope.cursor_after {
                 return Err(ReplicationError::EntryChainMismatch);
@@ -566,6 +730,11 @@ fn validate_envelope_local(envelope: &ReplicationEnvelope) -> Result<(), Replica
         ReplicationKind::Terminal => {
             if !envelope.payload.is_empty() || envelope.cursor_before != envelope.cursor_after {
                 return Err(ReplicationError::TerminalCursorMismatch);
+            }
+        }
+        ReplicationKind::Directory | ReplicationKind::Module => {
+            if envelope.cursor_before != envelope.cursor_after {
+                return Err(ReplicationError::SidecarCursorMismatch);
             }
         }
     }
@@ -752,10 +921,31 @@ pub enum ReplicationError {
     /// cursor must never advance over it (#4486).
     #[error("replication payload journal header does not match the frame")]
     InvalidJournalHeader,
+    /// A payload entry requires a newer journal version than the frame's
+    /// header version admits: restore refuses any entry whose
+    /// [`journal_version_required_by`] exceeds the journal header version,
+    /// so a verified cursor must never advance over such an entry — the
+    /// replica would commit it, then refuse its own journal at the next
+    /// restore (#7970, the admission-side twin of the #4486 header check).
+    #[error(
+        "replication payload entry requires journal version {required}, above the frame header version {header}"
+    )]
+    EntryRequiresNewerJournal {
+        /// The journal version the offending entry requires.
+        required: u32,
+        /// The frame's journal header version.
+        header: u32,
+    },
     /// A terminal frame names a cursor the batch has not reached — the
     /// batch is truncated or the terminal belongs to another batch.
     #[error("terminal frame does not match the reached cursor")]
     TerminalCursorMismatch,
+    /// A sidecar (directory/module) frame does not sit exactly at the
+    /// chain cursor its batch has reached: sidecars move no entries, so
+    /// any other cursor would bind the facts/bytes to a journal position
+    /// they were not captured at.
+    #[error("sidecar frame does not sit at the verified cursor")]
+    SidecarCursorMismatch,
 }
 
 /// A frame that passed [`ReplicationTracker::accept`]: its payload (the
@@ -902,6 +1092,7 @@ impl ReplicationTracker {
                     return Err(ReplicationError::CursorFork);
                 }
                 validate_payload_journal_header(envelope)?;
+                validate_payload_entry_versions(envelope)?;
                 let chained = chain_payload(envelope.cursor_before, &envelope.payload)?;
                 if chained != envelope.cursor_after {
                     return Err(ReplicationError::EntryChainMismatch);
@@ -923,11 +1114,22 @@ impl ReplicationTracker {
                     return Err(ReplicationError::CursorFork);
                 }
                 validate_payload_journal_header(envelope)?;
+                validate_payload_entry_versions(envelope)?;
                 let chained = chain_payload(envelope.cursor_before, &envelope.payload)?;
                 if chained != envelope.cursor_after {
                     return Err(ReplicationError::EntryChainMismatch);
                 }
                 self.cursor = envelope.cursor_after;
+            }
+            ReplicationKind::Directory | ReplicationKind::Module => {
+                if envelope.header_version != self.header_version {
+                    return Err(ReplicationError::HeaderVersionChanged);
+                }
+                if envelope.cursor_before != envelope.cursor_after
+                    || envelope.cursor_after != self.cursor
+                {
+                    return Err(ReplicationError::SidecarCursorMismatch);
+                }
             }
             ReplicationKind::Terminal => {
                 if envelope.header_version != self.header_version {
@@ -955,6 +1157,7 @@ impl ReplicationTracker {
 mod tests {
     use super::*;
     use crate::world::{JournalEntry, WorldCore, WorldEvent, WorldEventKind, WorldLimits};
+    use proptest::prelude::*;
 
     const WORLD: &str = "world-replication-test";
     const NONCE: [u8; SESSION_NONCE_BYTES] = [7; SESSION_NONCE_BYTES];
@@ -969,6 +1172,23 @@ mod tests {
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn a_payload_line_with_a_duplicated_key_is_malformed() {
+        // An unknown key given twice: a lenient decode collapses and
+        // ignores it, so only the duplicate-key refusal catches it (#8794).
+        let base = chain_base_cursor(WORLD, &source_of(&signing_key(1)), 1);
+        let line = journal_entry_line(&JournalEntry::CapsGranted {
+            granted: vec!["chat".to_string()],
+        });
+        assert!(chain_payload(base, &line).is_ok());
+        let mut duplicated = br#"{"x":1,"x":2,"#.to_vec();
+        duplicated.extend_from_slice(&line[1..]);
+        assert_eq!(
+            chain_payload(base, &duplicated),
+            Err(ReplicationError::MalformedPayload)
+        );
     }
 
     /// Three real journal entries as their exact replicated line bytes.
@@ -1231,7 +1451,7 @@ mod tests {
             .unwrap();
         let committed = receiver.accept(&terminal_bytes).unwrap();
         assert_eq!(committed.kind, ReplicationKind::Terminal);
-        assert!(committed.payload.is_empty());
+        assert_eq!(committed.payload, [] as [u8; 0]);
     }
 
     #[test]
@@ -1764,6 +1984,206 @@ mod tests {
         assert_eq!(accepted.cursor_after.ordinal, 5);
     }
 
+    // #10715 (from the #7357 shepherd review): the snapshot
+    // header-version downgrade guard has unit coverage
+    // (`snapshot_refuses_a_header_version_downgrade`), but the
+    // monotonic-acceptance invariant it protects is a state-machine
+    // property — it holds over every version sequence, not just the
+    // hand-written v1/v2 pair. Drive generated snapshot-version
+    // sequences over the supported range: accepted versions never move
+    // the tracker's header version backwards, and a refused downgrade
+    // preserves the header version, the cursor, and the frame chain
+    // (proven by a same-version control snapshot chaining from the
+    // last accepted digest).
+    //
+    // The control snapshot after a refusal matters: `accept` updates
+    // `last_frame_digest` only on success, so a control chained from
+    // the last accepted digest verifies if and only if the refused
+    // frame left the chain head untouched.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn snapshot_versions_never_decrease_and_refusals_preserve_state(
+            versions in proptest::collection::vec(
+                JOURNAL_VERSION..=MAX_JOURNAL_VERSION,
+                1..8,
+            ),
+        ) {
+            let key = signing_key(1);
+            let mut receiver = tracker(&key);
+            // Frame-chain head the next snapshot must name: the digest
+            // of the last accepted frame ([0; 32] before the first).
+            let mut prev = [0u8; 32];
+            for version in versions {
+                let frame = signed_snapshot(
+                    &key,
+                    version,
+                    prev,
+                    entry_payload_with_version(version),
+                );
+                let before_version = receiver.header_version();
+                let before_cursor = receiver.cursor();
+                match receiver.accept(&frame) {
+                    Ok(_) => {
+                        prop_assert!(
+                            version >= before_version,
+                            "accepted snapshot v{version} moved header version backwards from v{before_version}"
+                        );
+                        prop_assert_eq!(receiver.header_version(), version);
+                        prev = frame_digest(&frame);
+                    }
+                    Err(ReplicationError::HeaderVersionChanged) => {
+                        prop_assert!(
+                            version < before_version,
+                            "snapshot v{version} refused at header version v{before_version} with HeaderVersionChanged"
+                        );
+                        prop_assert_eq!(receiver.header_version(), before_version);
+                        prop_assert_eq!(receiver.cursor(), before_cursor);
+                        // Control: a snapshot on the current version,
+                        // chained from the last accepted digest, still
+                        // verifies — the refused frame advanced neither
+                        // the cursor nor the frame chain.
+                        let control = signed_snapshot(
+                            &key,
+                            before_version,
+                            prev,
+                            entry_payload_with_version(before_version),
+                        );
+                        receiver.accept(&control).expect(
+                            "same-version control snapshot chained from the last accepted digest must verify after a refused downgrade",
+                        );
+                        prev = frame_digest(&control);
+                    }
+                    Err(other) => {
+                        panic!(
+                            "snapshot v{version} at header version v{before_version} failed with {other:?}, expected accept or HeaderVersionChanged"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sidecar_frames_sit_at_the_reached_cursor_and_move_nothing() {
+        let key = signing_key(1);
+        let mut receiver = tracker(&key);
+        let snapshot = signed_snapshot(&key, 1, [0; 32], entry_payload());
+        let accepted = receiver.accept(&snapshot).unwrap();
+        let cursor = accepted.cursor_after;
+
+        // Directory facts captured at the snapshot's cursor.
+        let directory = ReplicationEnvelope::directory(
+            WORLD,
+            source_of(&key),
+            1,
+            NONCE,
+            cursor,
+            frame_digest(&snapshot),
+            b"{\"entry\":\"tier_set\"}\n".to_vec(),
+        );
+        let directory_bytes = SignedReplicationEnvelope::sign(directory, &key)
+            .unwrap()
+            .encode_frame()
+            .unwrap();
+        let accepted = receiver.accept(&directory_bytes).unwrap();
+        assert_eq!(accepted.kind, ReplicationKind::Directory);
+        assert_eq!(accepted.cursor_after, cursor);
+        assert_eq!(receiver.cursor(), cursor);
+
+        // Module bytes chained after the facts, also at the cursor:
+        // arbitrary bytes that are not journal lines at all.
+        let module = ReplicationEnvelope::module(
+            WORLD,
+            source_of(&key),
+            1,
+            NONCE,
+            cursor,
+            frame_digest(&directory_bytes),
+            vec![0_u8; 8],
+        );
+        let module_bytes = SignedReplicationEnvelope::sign(module, &key)
+            .unwrap()
+            .encode_frame()
+            .unwrap();
+        let accepted = receiver.accept(&module_bytes).unwrap();
+        assert_eq!(accepted.kind, ReplicationKind::Module);
+        assert_eq!(receiver.cursor(), cursor);
+
+        // The batch's terminal still commits at that same cursor.
+        let terminal = ReplicationEnvelope::terminal(
+            WORLD,
+            source_of(&key),
+            1,
+            NONCE,
+            cursor,
+            frame_digest(&module_bytes),
+        );
+        let terminal_bytes = SignedReplicationEnvelope::sign(terminal, &key)
+            .unwrap()
+            .encode_frame()
+            .unwrap();
+        assert_eq!(
+            receiver.accept(&terminal_bytes).unwrap().kind,
+            ReplicationKind::Terminal
+        );
+    }
+
+    #[test]
+    fn sidecar_frame_away_from_the_reached_cursor_is_refused() {
+        let key = signing_key(1);
+        let mut receiver = tracker(&key);
+        let snapshot = signed_snapshot(&key, 1, [0; 32], entry_payload());
+        let accepted = receiver.accept(&snapshot).unwrap();
+        let cursor = accepted.cursor_after;
+
+        // A directory frame naming a cursor the batch has not reached
+        // (ordinal ahead, same digest) binds its facts to a journal
+        // position they were not captured at: refused, state untouched.
+        let ahead = ReplicationCursor {
+            ordinal: cursor.ordinal + 1,
+            digest: cursor.digest,
+        };
+        let directory = ReplicationEnvelope::directory(
+            WORLD,
+            source_of(&key),
+            1,
+            NONCE,
+            ahead,
+            frame_digest(&snapshot),
+            Vec::new(),
+        );
+        let directory_bytes = sign_bypass(directory, &key);
+        assert_eq!(
+            receiver.accept(&directory_bytes),
+            Err(ReplicationError::SidecarCursorMismatch)
+        );
+        assert_eq!(receiver.cursor(), cursor);
+    }
+
+    #[test]
+    fn sidecar_sign_refuses_unequal_cursors() {
+        // The signer-side local validation (#6469) refuses a sidecar
+        // whose cursors differ, exactly as accept would.
+        let key = signing_key(1);
+        let base = chain_base_cursor(WORLD, &source_of(&key), 1);
+        let mut envelope = ReplicationEnvelope::directory(
+            WORLD,
+            source_of(&key),
+            1,
+            NONCE,
+            base,
+            [0; 32],
+            Vec::new(),
+        );
+        envelope.cursor_after = ReplicationCursor {
+            ordinal: base.ordinal + 1,
+            digest: base.digest,
+        };
+        assert!(SignedReplicationEnvelope::sign(envelope, &key).is_none());
+    }
+
     /// A signed snapshot frame over `payload` on the version-`version`
     /// chain, with frame-chain digest `prev`.
     fn signed_snapshot(
@@ -1862,6 +2282,138 @@ mod tests {
             Err(ReplicationError::InvalidJournalHeader)
         );
         assert_eq!(receiver.cursor(), reached);
+    }
+
+    #[test]
+    fn base_starting_tail_requires_matching_journal_header() {
+        let key = signing_key(1);
+        let source = source_of(&key);
+        let base = chain_base_cursor(WORLD, &source, 1);
+        let good = entry_payload();
+        let first_line_end = good.iter().position(|byte| *byte == b'\n').unwrap() + 1;
+
+        let headerless = good[first_line_end..].to_vec();
+        let foreign = journal_entry_line(&JournalEntry::Created {
+            world_id: "other-world".to_string(),
+            version: 1,
+        });
+        let wrong_version = journal_entry_line(&JournalEntry::Created {
+            world_id: WORLD.to_string(),
+            version: 2,
+        });
+
+        for payload in [headerless, foreign, wrong_version] {
+            let mut receiver = tracker(&key);
+            let frame = signed_tail_bypass(&key, base, [0; 32], payload);
+            assert_eq!(
+                receiver.accept(&frame),
+                Err(ReplicationError::InvalidJournalHeader)
+            );
+            assert_eq!(receiver.cursor(), base);
+        }
+
+        // Only a tail at the chain base carries entry zero. Once a valid
+        // snapshot has advanced the cursor, later tails may omit Created.
+        let mut receiver = tracker(&key);
+        let snapshot = signed_snapshot(&key, 1, [0; 32], good);
+        receiver.accept(&snapshot).unwrap();
+        let reached = receiver.cursor();
+        let mid_journal = journal_entry_line(&JournalEntry::CapsGranted {
+            granted: vec!["chat".to_string()],
+        });
+        let tail = signed_tail(&key, reached, frame_digest(&snapshot), mid_journal);
+        assert_eq!(receiver.accept(&tail).unwrap().kind, ReplicationKind::Tail);
+        assert!(receiver.cursor().ordinal > reached.ordinal);
+    }
+
+    /// A payload mixing the version-1 entries with one entry that
+    /// requires journal version 10 (a portal grant).
+    fn over_version_payload() -> Vec<u8> {
+        let mut payload = entry_payload();
+        payload.extend_from_slice(&journal_entry_line(&JournalEntry::PortalGrantSet {
+            peer: "world-portal-peer".to_string(),
+            granted: true,
+        }));
+        payload
+    }
+
+    #[test]
+    fn snapshot_and_tail_payloads_must_not_carry_over_version_entries() {
+        // Regression tests for #7970: accept chained payloads whose
+        // entries restore refuses (required version above the frame's
+        // header version), so the verified cursor advanced over an entry
+        // the replica would brick on at its next restore.
+        let key = signing_key(1);
+        let base = chain_base_cursor(WORLD, &source_of(&key), 1);
+        let mut receiver = tracker(&key);
+
+        // Snapshot: an in-range header (version 1) carrying an entry
+        // that requires version 10 is refused at admission, with the
+        // verified cursor untouched.
+        let frame = signed_snapshot_bypass(&key, 1, [0; 32], over_version_payload());
+        assert_eq!(
+            receiver.accept(&frame),
+            Err(ReplicationError::EntryRequiresNewerJournal {
+                required: JOURNAL_VERSION_PORTALS,
+                header: 1,
+            })
+        );
+        assert_eq!(receiver.cursor(), base);
+
+        // The production signer refuses the same envelope locally
+        // (#6469): a frame every receiver would refuse is never signed.
+        let envelope = ReplicationEnvelope::snapshot(
+            WORLD,
+            source_of(&key),
+            1,
+            NONCE,
+            [0; 32],
+            over_version_payload(),
+        )
+        .unwrap();
+        assert!(SignedReplicationEnvelope::sign(envelope, &key).is_none());
+
+        // Tail: after a valid version-1 snapshot, a tail carrying the
+        // over-version entry is refused and the cursor does not move.
+        let snapshot = signed_snapshot(&key, 1, [0; 32], entry_payload());
+        receiver.accept(&snapshot).unwrap();
+        let reached = receiver.cursor();
+        let mut tail_payload = Vec::new();
+        tail_payload.extend_from_slice(&journal_entry_line(&JournalEntry::PortalGrantSet {
+            peer: "world-portal-peer".to_string(),
+            granted: true,
+        }));
+        let tail = ReplicationEnvelope::tail(
+            WORLD,
+            source_of(&key),
+            1,
+            NONCE,
+            reached,
+            frame_digest(&snapshot),
+            tail_payload,
+        )
+        .unwrap();
+        let frame = sign_bypass(tail, &key);
+        assert_eq!(
+            receiver.accept(&frame),
+            Err(ReplicationError::EntryRequiresNewerJournal {
+                required: JOURNAL_VERSION_PORTALS,
+                header: 1,
+            })
+        );
+        assert_eq!(receiver.cursor(), reached);
+
+        // Control: the same entry under a header version that admits it
+        // (a version-10 snapshot) is accepted end to end.
+        let mut receiver10 = tracker(&key);
+        let mut payload10 = entry_payload_with_version(JOURNAL_VERSION_PORTALS);
+        payload10.extend_from_slice(&journal_entry_line(&JournalEntry::PortalGrantSet {
+            peer: "world-portal-peer".to_string(),
+            granted: true,
+        }));
+        let snapshot10 = signed_snapshot(&key, JOURNAL_VERSION_PORTALS, [0; 32], payload10);
+        receiver10.accept(&snapshot10).unwrap();
+        assert_eq!(receiver10.header_version(), JOURNAL_VERSION_PORTALS);
     }
 
     #[test]
@@ -1994,5 +2546,168 @@ mod tests {
         )
         .unwrap();
         assert!(SignedReplicationEnvelope::sign(env, &key).is_none());
+        // 9. Claimed journal header version disagreeing with the
+        //    payload's own Created header (#12218): both versions are
+        //    supported, so only the header-agreement rule can refuse
+        //    it. The control signs the same claim over a payload whose
+        //    header matches it, proving the refusal is the mismatch
+        //    and not the claim itself.
+        let control = ReplicationEnvelope::snapshot(
+            WORLD,
+            source,
+            2,
+            NONCE,
+            [0; 32],
+            entry_payload_with_version(2),
+        )
+        .unwrap();
+        assert!(SignedReplicationEnvelope::sign(control, &key).is_some());
+        let env = ReplicationEnvelope::snapshot(WORLD, source, 2, NONCE, [0; 32], payload.clone())
+            .unwrap();
+        assert!(SignedReplicationEnvelope::sign(env, &key).is_none());
+    }
+
+    fn kind_strategy() -> impl Strategy<Value = ReplicationKind> {
+        proptest::sample::select(vec![
+            ReplicationKind::Snapshot,
+            ReplicationKind::Tail,
+            ReplicationKind::Directory,
+            ReplicationKind::Module,
+            ReplicationKind::Terminal,
+        ])
+    }
+
+    /// A payload shape: empty, a journal with or without its header (at
+    /// the frame's version or another), entries past the frame's version,
+    /// an unterminated line, or arbitrary bytes.
+    fn payload_for(shape: u8, header_version: u32, junk: &[u8]) -> Vec<u8> {
+        match shape {
+            0 => Vec::new(),
+            1 => entry_payload_with_version(header_version),
+            2 => entry_payload_with_version(header_version.wrapping_add(1)),
+            3 => journal_entry_line(&JournalEntry::CapsGranted {
+                granted: vec!["chat".to_string()],
+            }),
+            4 => over_version_payload(),
+            5 => b"{\"not\":\"terminated\"}".to_vec(),
+            _ => junk.to_vec(),
+        }
+    }
+
+    /// The receiver state the envelope claims to continue: same world,
+    /// pinned source, session, header version, chain cursor and frame
+    /// chain head. Every receiver-state rule `accept` applies is then
+    /// satisfied, so only envelope-local rules can refuse the frame.
+    fn receiver_for(envelope: &ReplicationEnvelope) -> ReplicationTracker {
+        ReplicationTracker {
+            world_id: envelope.world_id.clone(),
+            pinned_source: envelope.source,
+            session_nonce: envelope.session_nonce,
+            header_version: envelope.header_version,
+            cursor: envelope.cursor_before,
+            last_frame_digest: envelope.prev_frame_digest,
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        /// #6487 / #6469: `sign` hands out a frame only for its own
+        /// source and only for an envelope every receiver in the state the
+        /// envelope continues accepts; and an envelope it refuses for its
+        /// own source is refused by that receiver with the same rule.
+        #[test]
+        fn signed_envelopes_are_frames_the_receiver_accepts(
+            kind in kind_strategy(),
+            envelope_version in prop_oneof![
+                Just(REPLICATION_ENVELOPE_VERSION),
+                any::<u8>(),
+            ],
+            header_version in prop_oneof![
+                Just(0u32),
+                JOURNAL_VERSION..=MAX_JOURNAL_VERSION,
+                Just(MAX_JOURNAL_VERSION + 1),
+            ],
+            payload_shape in 0u8..7,
+            junk in proptest::collection::vec(any::<u8>(), 0..24),
+            cursor_shape in 0u8..3,
+            other_cursor in (0u64..4, any::<[u8; 32]>()),
+            after_shape in 0u8..3,
+            digest_matches in prop_oneof![3 => Just(true), 1 => Just(false)],
+            prev_frame_digest in any::<[u8; 32]>(),
+            signer_is_source in prop_oneof![3 => Just(true), 1 => Just(false)],
+        ) {
+            let source_key = signing_key(1);
+            let key = if signer_is_source { signing_key(1) } else { signing_key(2) };
+            let source = source_of(&source_key);
+            let payload = payload_for(payload_shape, header_version, &junk);
+            let cursor_before = match cursor_shape {
+                0 => chain_base_cursor(WORLD, &source, header_version),
+                1 => chain_base_cursor(WORLD, &source, header_version.wrapping_add(1)),
+                _ => ReplicationCursor {
+                    ordinal: other_cursor.0,
+                    digest: other_cursor.1,
+                },
+            };
+            let chained = chain_payload(cursor_before, &payload).unwrap_or(cursor_before);
+            let cursor_after = match after_shape {
+                0 => chained,
+                1 => cursor_before,
+                _ => ReplicationCursor {
+                    ordinal: chained.ordinal + 1,
+                    digest: chained.digest,
+                },
+            };
+            let mut payload_digest_bytes = payload_digest(&payload);
+            if !digest_matches {
+                payload_digest_bytes[0] ^= 1;
+            }
+            let envelope = ReplicationEnvelope {
+                version: envelope_version,
+                world_id: WORLD.to_string(),
+                source,
+                header_version,
+                kind,
+                session_nonce: NONCE,
+                cursor_before,
+                cursor_after,
+                prev_frame_digest,
+                payload_digest: payload_digest_bytes,
+                payload,
+            };
+            let local = validate_envelope_local(&envelope);
+
+            match SignedReplicationEnvelope::sign(envelope.clone(), &key) {
+                Some(signed) => {
+                    prop_assert!(signer_is_source, "signed for a key that is not the source");
+                    prop_assert_eq!(&local, &Ok(()));
+                    prop_assert_eq!(signed.verify_signature(), Ok(()));
+                    let frame = signed
+                        .encode_frame()
+                        .map_err(|err| TestCaseError::fail(format!("encode: {err}")))?;
+                    let decoded = SignedReplicationEnvelope::decode_frame(&frame);
+                    prop_assert_eq!(decoded.as_ref(), Some(&signed));
+                    let mut receiver = receiver_for(&envelope);
+                    let accepted = receiver.accept(&frame).map_err(|err| {
+                        TestCaseError::fail(format!("receiver refused a signed frame: {err:?}"))
+                    })?;
+                    prop_assert_eq!(accepted.kind, kind);
+                    prop_assert_eq!(accepted.cursor_after, envelope.cursor_after);
+                    prop_assert_eq!(receiver.cursor(), envelope.cursor_after);
+                    prop_assert_eq!(receiver.last_frame_digest, frame_digest(&frame));
+                }
+                None if !signer_is_source => {}
+                None => {
+                    let rule = local.clone().err().ok_or_else(|| {
+                        TestCaseError::fail("refused an envelope every local rule accepts")
+                    })?;
+                    let frame = sign_bypass(envelope.clone(), &source_key);
+                    let mut receiver = receiver_for(&envelope);
+                    let before = (receiver.cursor(), receiver.last_frame_digest);
+                    prop_assert_eq!(receiver.accept(&frame).err(), Some(rule));
+                    prop_assert_eq!((receiver.cursor(), receiver.last_frame_digest), before);
+                }
+            }
+        }
     }
 }

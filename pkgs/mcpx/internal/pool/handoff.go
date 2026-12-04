@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,6 +46,12 @@ type InstanceHandoff struct {
 	Stdio        *mcpclient.StdioHandoff `json:"stdio"`
 	HTTP         *mcpclient.HTTPHandoff  `json:"http,omitempty"`
 	Session      mcpclient.Session       `json:"session"`
+	// Supervised marks an instance whose child lives under a supervisor
+	// (#9963), not under the daemon: it travels as metadata only, with
+	// no pipes beside it. The successor attaches to the supervisor per
+	// key after commit (see AdoptSupervisedAfterTakeover), so every
+	// lane — not just the default — survives the takeover.
+	Supervised bool `json:"supervised,omitempty"`
 }
 
 // PoolHandoff is one pool's children in transit. PoolID names the process
@@ -116,6 +123,18 @@ func (p *Pool) Detach() (*PoolHandoff, error) {
 			}
 			meta.HTTP = &hs
 			meta.Session = in.Client.SessionState()
+		case *mcpclient.SupervisedTransport:
+			// The child belongs to its supervisor, not to this daemon,
+			// so there are no pipes to hand over: the metadata alone
+			// tells the successor which lanes to attach per key after
+			// commit. The meta is emitted but the instance is NOT
+			// added to handed, so Commit closes this daemon's
+			// supervisor connection promptly (EOF clears the
+			// attachment) instead of holding it until process exit.
+			meta.Supervised = true
+			meta.Session = in.Client.SessionState()
+			out = append(out, meta)
+			continue
 		default:
 			continue
 		}
@@ -171,6 +190,13 @@ func (p *Pool) restore(handed []*Instance) {
 	p.instances = p.parked
 	p.parked = nil
 	p.closed = false
+	// A takeover rollback returns parked children to service. The exec
+	// watch exits while the pool is closed (see watchExec), so restart
+	// it here — otherwise this pool never notices executable changes
+	// again. watchExecLocked no-ops when the watcher survived (a short
+	// closed window with no tick inside it) or when the pool has no
+	// exec check configured.
+	p.watchExecLocked()
 	p.cond.Broadcast()
 	p.mu.Unlock()
 }
@@ -223,6 +249,14 @@ func Adopt(hs []InstanceHandoff) ([]*Adopted, error) {
 			if h.HTTP != nil {
 				continue
 			}
+			if h.Supervised {
+				// A supervised child is not handed over: its
+				// supervisor outlives both daemons, and the
+				// successor attaches per key after commit (see
+				// AdoptSupervisedAfterTakeover). Nothing to adopt
+				// here.
+				continue
+			}
 			abortAll(out)
 			return nil, fmt.Errorf("instance %s: no child or session to adopt", h.ID)
 		}
@@ -249,7 +283,7 @@ func (p *Pool) AdoptSessions(hs []InstanceHandoff) ([]*Adopted, error) {
 		}
 		// Adoption dials an HTTP endpoint; nothing spawns, so the
 		// stored config is its own effective definition here.
-		tr, err := p.dial(context.Background(), p.cfg, "")
+		tr, err := p.dial(context.Background(), p.cfg, "", "")
 		if err != nil {
 			abortAll(out)
 			return nil, fmt.Errorf("instance %s: %w", h.ID, err)
@@ -451,4 +485,91 @@ func (p *Pool) ExecIdentity() string {
 	p.execMu.Lock()
 	defer p.execMu.Unlock()
 	return p.exec
+}
+
+// AdoptRunningSupervised is the state-dir scan of #9962 (Phase 2 of
+// #1384): when a supervisor for this pool's server is already running —
+// left behind by a previous daemon — adopt its child as this pool's
+// instance by attaching, instead of handing the instance off or
+// spawning a duplicate. It reports whether an instance was adopted.
+// No live supervisor, a supervisor another daemon is attached to, and
+// a pool that already serves the default lane are all quiet no-ops:
+// the ordinary spawn path (attach-or-spawn) covers them on first use.
+func (p *Pool) AdoptRunningSupervised(ctx context.Context) bool {
+	adopted, _ := p.AdoptRunningSupervisedDetailed(ctx)
+	return adopted
+}
+
+// AdoptRunningSupervisedDetailed is AdoptRunningSupervised with the
+// transient already-attached refusal distinguished from every other
+// quiet no-op. The predecessor closes its supervisor socket on commit,
+// but the supervisor clears the attachment asynchronously on EOF, so a
+// successor that scans immediately can still be refused as already
+// attached. Only that refusal is worth a bounded retry at the takeover
+// call site; at daemon startup it still means a live predecessor owns
+// the child and must stay a no-op.
+func (p *Pool) AdoptRunningSupervisedDetailed(ctx context.Context) (adopted bool, alreadyAttached bool) {
+	if p.cfg == nil || !p.cfg.Stdio() || !p.cfg.Mcpx.SupervisedEnabled() {
+		return false, false
+	}
+	return p.adoptSupervisedDetailed(ctx, p.cfg.Scope.Resolve(config.CallContext{}), false)
+}
+
+// AdoptSupervisedLane attaches one handed supervised lane after a takeover
+// commits: the child the handoff names under rs.Key kept running under its
+// supervisor, and this pool serves it instead of spawning a duplicate. Only
+// the transient already-attached refusal is distinguished, for the same
+// bounded retry the default-lane scan gets; every other quiet no-op stays
+// quiet. Root and Cwd come from the handoff so ${mcpx.cwd} re-substitutes
+// for the caller that created the lane. Legacy follows its own supervisor
+// beside the modern one (see SupervisedLaneKey); the lane flag says which.
+func (p *Pool) AdoptSupervisedLane(ctx context.Context, rs config.ResolvedScope, legacy bool) (adopted bool, alreadyAttached bool) {
+	if p.cfg == nil || !p.cfg.Stdio() || !p.cfg.Mcpx.SupervisedEnabled() {
+		return false, false
+	}
+	return p.adoptSupervisedDetailed(ctx, rs, legacy)
+}
+
+func (p *Pool) adoptSupervisedDetailed(ctx context.Context, rs config.ResolvedScope, legacy bool) (adopted bool, alreadyAttached bool) {
+	p.mu.Lock()
+	if p.closed || p.starting > 0 || p.findLaneLocked(rs.Key, legacy) != nil {
+		p.mu.Unlock()
+		return false, false
+	}
+	p.starting++
+	p.mu.Unlock()
+
+	in, err := p.startLaneMode(ctx, legacy, rs, dialAttachOnly)
+
+	p.mu.Lock()
+	p.starting--
+	if err != nil {
+		// A supervisor protocol-version refusal is the one adoption
+		// failure status must name (#9963): record it as the pool's
+		// last error instead of silently working around the
+		// supervisor, so `mcpx status` shows why this server is not
+		// running. Other adoption failures (no supervisor yet,
+		// another daemon attached) stay quiet no-ops: the ordinary
+		// spawn path covers them on first use.
+		if mcpclient.IsProtocolRefusal(err) {
+			p.lastErr = err
+		}
+		p.cond.Broadcast()
+		p.mu.Unlock()
+		return false, mcpclient.IsSupervisorRefusal(err) && strings.Contains(err.Error(), "already attached")
+	}
+	if p.closed || p.findLaneLocked(rs.Key, legacy) != nil {
+		// The pool moved on while the attach was in flight; retire
+		// the duplicate the same way Acquire does.
+		p.cond.Broadcast()
+		p.mu.Unlock()
+		go func() { _ = in.Client.Close() }()
+		return false, false
+	}
+	in.key = rs.Key
+	in.lastUsed = time.Now()
+	p.instances = append(p.instances, in)
+	p.cond.Broadcast()
+	p.mu.Unlock()
+	return true, false
 }

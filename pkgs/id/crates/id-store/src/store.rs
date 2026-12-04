@@ -59,7 +59,6 @@ use tokio::fs as afs;
 /// iroh-docs store under `docs/`. Only one process can open it at a time.
 pub const STORE_PATH: &str = ".iroh-store";
 
-
 /// Loads an existing Ed25519 keypair from a file, or creates a new one.
 ///
 /// This function provides lazy initialization for node identity:
@@ -93,6 +92,15 @@ pub const STORE_PATH: &str = ".iroh-store";
 /// # Ok(())
 /// # }
 /// ```
+#[cfg(not(unix))]
+pub async fn load_or_create_keypair(_path: &str) -> Result<SecretKey> {
+    anyhow::bail!(
+        "private key custody is only enforced on Unix (owner-only 0600 files); \
+         refusing to load or create a key file on this platform"
+    )
+}
+
+#[cfg(unix)]
 pub async fn load_or_create_keypair(path: &str) -> Result<SecretKey> {
     match afs::read(path).await {
         Ok(bytes) => {
@@ -104,7 +112,7 @@ pub async fn load_or_create_keypair(path: &str) -> Result<SecretKey> {
                     read_key_after_creation_race(path).await?
                 }
             };
-            restrict_key_permissions(path).await;
+            restrict_key_permissions(path).await?;
             Ok(SecretKey::from(bytes))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -118,7 +126,7 @@ pub async fn load_or_create_keypair(path: &str) -> Result<SecretKey> {
                         .is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) =>
                 {
                     let bytes = read_key_after_creation_race(path).await?;
-                    restrict_key_permissions(path).await;
+                    restrict_key_permissions(path).await?;
                     Ok(SecretKey::from(bytes))
                 }
                 Err(e) => Err(e),
@@ -148,60 +156,98 @@ async fn read_key_after_creation_race(path: &str) -> Result<[u8; 32]> {
 
 /// Write `data` to a new file readable only by the owner (`0600` on Unix).
 ///
-/// The mode is set atomically at creation, so the key is never briefly
-/// world-readable. `create_new` prevents concurrent first-run processes from
-/// overwriting each other's identity.
+/// The mode is set atomically at temporary-file creation, so the key is never
+/// briefly world-readable. A complete file is published atomically without
+/// allowing concurrent first-run processes to overwrite each other's identity.
 pub async fn write_private_file(path: &str, data: &[u8]) -> Result<()> {
+    use std::io::Write as _;
+
+    let path = std::path::PathBuf::from(path);
+    let data = data.to_vec();
+    tokio::task::spawn_blocking(move || {
+        write_private_file_sync(&path, &data, |file, data| file.write_all(data))
+    })
+    .await??;
+    Ok(())
+}
+
+/// Write a complete private temporary file, then publish it without replacing
+/// a key another first-run process may have created in the meantime.
+fn write_private_file_sync(
+    path: &std::path::Path,
+    data: &[u8],
+    write: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io;
     #[cfg(unix)]
-    {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-        let path = path.to_owned();
-        let data = data.to_vec();
-        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path)?;
-            f.write_all(&data)
-        })
-        .await??;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        use tokio::io::AsyncWriteExt as _;
-        let mut file = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .await?;
-        file.write_all(data).await?;
-        Ok(())
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    static NEXT_TEMP_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    let (temp_path, mut file) = loop {
+        let id = NEXT_TEMP_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let temp_path =
+            path.with_file_name(format!(".private-key.{}.{}.tmp", std::process::id(), id));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        match options.open(&temp_path) {
+            Ok(file) => break (temp_path, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+
+    let result = write(&mut file, data)
+        .and_then(|()| file.sync_all())
+        // A hard link publishes atomically and fails rather than replacing an
+        // existing winner (unlike rename on Unix).
+        .and_then(|()| std::fs::hard_link(&temp_path, path));
+    drop(file);
+    let cleanup = std::fs::remove_file(&temp_path);
+    match result {
+        Ok(()) => {
+            if let Err(error) = cleanup {
+                tracing::warn!(
+                    "could not remove temporary private key file {:?}: {error}",
+                    temp_path
+                );
+            }
+            Ok(())
+        }
+        Err(error) => {
+            let _ = cleanup;
+            Err(error)
+        }
     }
 }
 
 /// Tighten an existing key file that is group- or world-accessible.
 ///
 /// Keys written by older versions used the process umask (typically `0644`).
-/// Best effort: failure is logged, not fatal.
-async fn restrict_key_permissions(path: &str) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        if let Ok(meta) = afs::metadata(path).await
-            && meta.permissions().mode() & 0o077 != 0
-        {
-            tracing::warn!("tightening permissions on private key file {path} to 0600");
-            if let Err(e) = afs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await
-            {
-                tracing::warn!("could not tighten permissions on {path}: {e}");
-            }
-        }
+/// Failure refuses the key: a key we cannot make owner-only is not used.
+#[cfg(unix)]
+async fn restrict_key_permissions(path: &str) -> Result<()> {
+    restrict_key_permissions_with(path, |path, mode| std::fs::set_permissions(path, mode)).await
+}
+
+#[cfg(unix)]
+async fn restrict_key_permissions_with(
+    path: &str,
+    set_permissions: impl FnOnce(&str, std::fs::Permissions) -> std::io::Result<()>,
+) -> Result<()> {
+    use anyhow::Context as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    let meta = afs::metadata(path)
+        .await
+        .with_context(|| format!("could not read metadata of private key file {path}"))?;
+    if meta.permissions().mode() & 0o077 != 0 {
+        tracing::warn!("tightening permissions on private key file {path} to 0600");
+        set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("could not tighten permissions on private key file {path}"))?;
     }
-    #[cfg(not(unix))]
-    let _ = path;
+    Ok(())
 }
 
 /// Wrapper enum for persistent vs ephemeral blob stores.
@@ -522,6 +568,27 @@ mod tests {
         assert_eq!(std::fs::read(&key_path).unwrap(), b"too short");
     }
 
+    #[test]
+    fn test_private_key_write_failure_never_publishes_partial_file() {
+        use std::io::Write as _;
+
+        let tmp_dir = TempDir::new().unwrap();
+        let key_path = tmp_dir.path().join("key");
+        let error = write_private_file_sync(&key_path, &[1; 32], |file, data| {
+            file.write_all(&data[..8])?;
+            assert!(
+                !key_path.exists(),
+                "a partial temporary write must not be visible at the final path"
+            );
+            Err(std::io::Error::other("injected write failure"))
+        })
+        .unwrap_err();
+
+        assert_eq!(error.to_string(), "injected write failure");
+        assert!(!key_path.exists(), "partial key must never be published");
+        assert_eq!(std::fs::read_dir(tmp_dir.path()).unwrap().count(), 0);
+    }
+
     #[tokio::test]
     async fn test_load_or_create_keypair_waits_for_partial_existing_key() {
         let tmp_dir = TempDir::new().unwrap();
@@ -603,6 +670,42 @@ mod tests {
         assert_eq!(loaded.public(), key.public(), "the key itself is unchanged");
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[cfg(not(unix))]
+    #[tokio::test]
+    async fn test_non_unix_key_custody_refuses_the_key() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("key");
+        assert!(
+            load_or_create_keypair(path.to_str().unwrap())
+                .await
+                .is_err()
+        );
+        assert!(
+            !path.exists(),
+            "no key file may be written without enforced custody"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_key_tightening_failure_refuses_the_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("key");
+        let key = SecretKey::generate();
+        std::fs::write(&path, key.to_bytes()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let result = restrict_key_permissions_with(path.to_str().unwrap(), |_, _| {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        })
+        .await;
+        assert!(
+            result.is_err(),
+            "a key that cannot be made owner-only must be refused"
+        );
     }
 
     #[tokio::test]

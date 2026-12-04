@@ -44,6 +44,16 @@
 //!
 //! Artifacts travel over iroh only: pushed to a home server on
 //! [`PUSH_ALPN`], and pulled by account from the same endpoint on [`PULL_ALPN`].
+//!
+//! Signed-bytes profile (slice 9110-11, #10176; research 9110-R1, #10146):
+//! every artifact is signed under one immutable profile, [`LEGACY_PROFILE`]
+//! — see [`signed_bytes`]. Those bytes are never re-serialized, re-hashed or
+//! re-signed. The corrected record profile of the V2 design (deterministic
+//! CBOR body, detached signature over a domain prefix, envelope identity
+//! outside its own preimage) is a separate, additive format,
+//! `id_core::signed_envelope`, not a new reading of these bytes.
+//! [`record_profile`] tells the two apart and reports anything else rather
+//! than guessing.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, OpenOptions};
@@ -62,16 +72,16 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use unicode_normalization::is_nfc;
 
-use id_core::connectivity::{DIAL_TIMEOUT, connect, within};
 use id_core::Refusal;
+use id_core::connectivity::{DIAL_TIMEOUT, connect, within};
 
-use crate::hex::{hex_encode, hex_to_array, normalize_key};
-use crate::host::{Availability, SessionHost};
 use crate::envelope_net::{Reply, answer_frames, send};
 use crate::envelope_outbox::{Outcome, check_target};
-use id_events::event_sync::{CLOSE_WAIT, SESSION_DEADLINE};
-use id_core::frames::{read_frame, write_frame};
+use crate::hex::{hex_encode, hex_to_array, normalize_key};
+use crate::host::{Availability, SessionHost};
 use id_core::frames::MAX_FRAME_BYTES;
+use id_core::frames::{read_frame, write_frame};
+use id_events::event_sync::{CLOSE_WAIT, SESSION_DEADLINE};
 
 /// The file, beside `directory.jsonl`, that holds a world's artifacts.
 pub const FILE: &str = "artifacts.jsonl";
@@ -137,9 +147,23 @@ struct SignedBody<'a> {
     after: Vec<String>,
 }
 
-/// The canonical bytes an artifact's hash and signature cover: the
-/// author's key, sequence, predecessor, kind, body and `after` frontier,
-/// length-prefixed and domain-separated.
+/// The name of the one signed-bytes profile artifacts use.
+pub const LEGACY_PROFILE: &str = "id-artifact-serde-json/v1";
+
+/// The bytes an artifact's hash and signature cover, under [`LEGACY_PROFILE`].
+///
+/// Compact `serde_json` of the author's key, sequence, predecessor, kind,
+/// body and `after` frontier, in that field order, with `after` omitted when
+/// empty and body object keys sorted.
+///
+/// There is no length prefix and no domain separation. An earlier version of
+/// this comment claimed both; the bytes never had them, and every existing
+/// hash and signature covers exactly these bytes, so they must not change
+/// (`test-vectors/legacy-artifact-signatures.json` pins them).
+///
+/// # Errors
+///
+/// A JSON serialization failure (not expected for this shape).
 pub fn signed_bytes(
     author: &str,
     seq: u64,
@@ -156,6 +180,59 @@ pub fn signed_bytes(
         body,
         after: after.to_vec(),
     })?)
+}
+
+/// The signed-record profile a stored record's bytes are in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordProfile {
+    /// A JSON [`SignedArtifact`] under [`LEGACY_PROFILE`].
+    LegacyArtifactJson,
+    /// A deterministic-CBOR signed envelope (`id_core::signed_envelope`).
+    SignedEnvelopeCbor,
+}
+
+/// Why a record's bytes name no known profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileError {
+    /// No bytes at all.
+    Empty,
+    /// The first byte opens neither profile.
+    Unrecognized(u8),
+}
+
+impl std::fmt::Display for ProfileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => write!(f, "empty record: no signed-record profile"),
+            Self::Unrecognized(byte) => {
+                write!(f, "first byte 0x{byte:02x} opens no signed-record profile")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ProfileError {}
+
+/// Which signed-record profile `bytes` are in, by their first byte, so a
+/// reader dispatches to one parser instead of trying each in turn.
+///
+/// A JSON artifact opens with `{` (0x7b). A canonical CBOR envelope is a
+/// map, so it opens with a CBOR map head (0xa0 to 0xbb). In CBOR 0x7b is a
+/// text-string head, never a map, so the two ranges cannot overlap and one
+/// profile's bytes are never read as the other's. Anything else, including
+/// JSON with leading whitespace, is reported, not coerced: this only names
+/// the profile, and the chosen parser still checks every byte.
+///
+/// # Errors
+///
+/// [`ProfileError`] when the bytes open neither profile.
+pub const fn record_profile(bytes: &[u8]) -> std::result::Result<RecordProfile, ProfileError> {
+    match bytes.first() {
+        None => Err(ProfileError::Empty),
+        Some(b'{') => Ok(RecordProfile::LegacyArtifactJson),
+        Some(0xa0..=0xbb) => Ok(RecordProfile::SignedEnvelopeCbor),
+        Some(other) => Err(ProfileError::Unrecognized(*other)),
+    }
 }
 
 fn is_hash(text: &str) -> bool {
@@ -1088,11 +1165,43 @@ impl ArtifactLog {
 ///
 /// Fails if the file cannot be written or synced.
 pub fn append(path: &Path, artifact: &SignedArtifact) -> Result<()> {
+    append_with_parent_sync(path, artifact, |dir| fs::File::open(dir)?.sync_all())
+}
+
+/// [`append`] with the parent-directory sync step supplied by the
+/// caller, so a test can inject the post-create sync failure that must
+/// be reported instead of acknowledged as durable. Appends to an
+/// existing file are durable once the file data is synced, but a
+/// freshly created artifact log is a new directory entry: without a
+/// parent sync after creation, a crash can lose the whole log even
+/// though the append reported success — and [`ArtifactLog::open`]
+/// treats the missing file as an empty log, so the artifact would
+/// disappear. The creation path therefore syncs the parent and
+/// propagates a failure.
+fn append_with_parent_sync(
+    path: &Path,
+    artifact: &SignedArtifact,
+    sync_parent: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<()> {
     let mut line = serde_json::to_vec(artifact)?;
     line.push(b'\n');
+    let created = !path.exists();
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     file.write_all(&line)?;
     file.sync_data()?;
+    if created {
+        let dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        sync_parent(dir).with_context(|| {
+            format!(
+                "sync {} (after create; the new file at {} is not durable)",
+                dir.display(),
+                path.display()
+            )
+        })?;
+    }
     Ok(())
 }
 
@@ -1283,7 +1392,7 @@ impl<H: SessionHost> ProtocolHandler for ArtifactPullProtocol<H> {
             return Ok(());
         };
         let request: PullRequest =
-            serde_json::from_slice(&frame).map_err(|error| refused(error.into()))?;
+            crate::checked_json::from_slice_unique(&frame).map_err(refused)?;
         let page = self.page(&request).await.map_err(refused)?;
         let bytes = serde_json::to_vec(&page).map_err(|error| refused(error.into()))?;
         write_frame(&mut send, &bytes).await.map_err(refused)?;
@@ -1330,11 +1439,11 @@ pub async fn push(endpoint: &Endpoint, target: EndpointAddr, artifact: &SignedAr
 }
 
 async fn receive_pushed<H: SessionHost>(hub: &H, body: &[u8]) -> Reply {
-    let artifact: SignedArtifact = match serde_json::from_slice(body) {
+    let artifact: SignedArtifact = match crate::checked_json::from_slice_unique(body) {
         Ok(artifact) => artifact,
         Err(error) => {
             return Reply::Refused {
-                message: format!("not an artifact: {error}"),
+                message: format!("not an artifact: {error:#}"),
             };
         }
     };
@@ -1403,7 +1512,8 @@ pub async fn fetch_page_within(
         let frame = read_frame(&mut recv)
             .await?
             .context("home server closed without a page")?;
-        let page: Page = serde_json::from_slice(&frame).context("artifact page is malformed")?;
+        let page: Page =
+            crate::checked_json::from_slice_unique(&frame).context("artifact page is malformed")?;
         ensure!(
             within_budget(&page.artifacts),
             "artifact page is over its byte budget"
@@ -2031,6 +2141,57 @@ mod tests {
         append(&path, &third).unwrap();
         assert_eq!(ArtifactLog::open(&path).unwrap(), reopened);
     }
+    // Oracle (#16716): creating the artifact log is a new directory
+    // entry and needs a parent-directory sync after the file sync;
+    // appending to an existing log does not (the file-data sync
+    // already covers it).
+    #[test]
+    fn append_syncs_the_parent_only_when_it_creates_the_log() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(FILE);
+        let mut log = ArtifactLog::default();
+        let first = log.sign(&key(1), &removal(1, 2, &["r1"])).unwrap();
+        log.insert(first.clone()).unwrap();
+        let second = log.sign(&key(1), &declared(1, 7)).unwrap();
+        log.insert(second.clone()).unwrap();
+
+        let syncs = std::cell::Cell::new(0_u32);
+        append_with_parent_sync(&path, &first, |synced_dir| {
+            assert_eq!(synced_dir, dir.path());
+            assert!(path.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        append_with_parent_sync(&path, &second, |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "append to an existing log must not re-sync");
+
+        assert_eq!(ArtifactLog::open(&path).unwrap(), log);
+    }
+    // Oracle (#16716): a parent-directory sync failure on first
+    // creation is returned to the caller as an error, not acknowledged
+    // as a durable record.
+    #[test]
+    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(FILE);
+        let log = ArtifactLog::default();
+        let first = log.sign(&key(1), &removal(1, 2, &["r1"])).unwrap();
+        let error = append_with_parent_sync(&path, &first, |_| {
+            Err(io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("injected directory sync failure"),
+            "the caller must see the sync failure: {error:#}"
+        );
+    }
     #[test]
     fn blank_lines_in_the_journal_are_skipped() {
         // #2128: a blank line must not brick the open - Directory::replay
@@ -2261,6 +2422,32 @@ mod tests {
                 (1..=total).collect::<Vec<_>>()
             );
         }
+    }
+
+    /// Guard for #9578: proptest's default SourceParallel persistence
+    /// resolves this test's regression seeds to the artifact.txt file in
+    /// the proptest-regressions directory beside this crate (it walks up
+    /// from the test's source file to the directory holding lib.rs).
+    /// Before the crate split the seed lived at the pkgs/id root
+    /// proptest-regressions directory and was silently never read. Keep a
+    /// real seed at the resolved path so a future move cannot orphan it
+    /// again unnoticed.
+    #[test]
+    fn paging_regression_seed_sits_where_proptest_reads_it() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("proptest-regressions")
+            .join("artifact.txt");
+        let contents = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!(
+                "proptest regression seed missing at {}: {error}",
+                path.display()
+            )
+        });
+        assert!(
+            contents.lines().any(|line| line.starts_with("cc ")),
+            "no saved seed line in {}",
+            path.display()
+        );
     }
     async fn endpoint() -> Endpoint {
         Endpoint::builder(presets::Minimal)
@@ -2535,6 +2722,48 @@ mod tests {
             .spawn();
         let client = endpoint().await;
         fetch_page(&client, loopback(&server), &public(1), 0).await
+    }
+    /// #8794: a pushed artifact with a duplicated key is refused at receipt,
+    /// before the hub stores it, and the refusal names the key.
+    #[tokio::test]
+    async fn a_pushed_artifact_with_a_duplicated_key_is_refused_by_name() {
+        let artifact = ArtifactLog::default()
+            .sign(&key(1), &document("hello"))
+            .unwrap();
+        let body = serde_json::to_vec(&artifact).unwrap();
+        let (duplicated, key) = crate::checked_json::with_duplicated_first_key(&body);
+        match receive_pushed(&crate::host::UnreachedHost, &duplicated).await {
+            Reply::Refused { message } => {
+                assert!(message.contains(&format!("{key:?}")), "{message}");
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+    /// #8794: pull requests and pages from a peer refuse a duplicated key by
+    /// name instead of collapsing it.
+    #[test]
+    fn pull_frames_with_a_duplicated_key_are_refused_by_name() {
+        let request = serde_json::to_vec(&PullRequest {
+            account: public(1),
+            after: 0,
+        })
+        .unwrap();
+        let page = serde_json::to_vec(&Page {
+            artifacts: Vec::new(),
+        })
+        .unwrap();
+        let (request, request_key) = crate::checked_json::with_duplicated_first_key(&request);
+        let (page, page_key) = crate::checked_json::with_duplicated_first_key(&page);
+        let error = crate::checked_json::from_slice_unique::<PullRequest>(&request).unwrap_err();
+        assert!(
+            format!("{error:#}").contains(&format!("{request_key:?}")),
+            "{error:#}"
+        );
+        let error = crate::checked_json::from_slice_unique::<Page>(&page).unwrap_err();
+        assert!(
+            format!("{error:#}").contains(&format!("{page_key:?}")),
+            "{error:#}"
+        );
     }
     /// The client checks the budget of each page it is sent. A page of several
     /// artifacts over the budget is refused, and one oversized artifact alone is not.

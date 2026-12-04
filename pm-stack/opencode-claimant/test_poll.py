@@ -9,12 +9,17 @@ outcome; a running one carries neither. Non-dict / child entries must
 never count.
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import tempfile
+import time
 import unittest
+import urllib.error
+import urllib.parse
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 _spec = importlib.util.spec_from_file_location(
     "poll", Path(__file__).resolve().parent / "poll.py"
@@ -119,6 +124,251 @@ class TestSummarizeCap(unittest.TestCase):
             [root(), root(outcome="failed")], set(), NOW
         )
         self.assertEqual((live, active, room), (2, 1, poll.CAP - 1))
+
+
+class TestPilotCapComparison(unittest.TestCase):
+    """Oracle: #1658's advisory cap-4 arithmetic over the existing
+    non-scheduled active-root proxy, with unknowns preserved. Operational
+    cap-36 accounting and candidate discovery must remain unchanged.
+    Every external reader is mocked; no queue or server is touched.
+    """
+
+    def run_main(self, sessions, active_ids):
+        stdout = io.StringIO()
+        with (
+            patch.object(poll.time, "time", return_value=NOW / 1000),
+            patch.object(poll, "fetch_sessions", return_value=sessions),
+            patch.object(poll, "fetch_active_ids", return_value=active_ids),
+            patch.object(poll, "fetch_claimed_rows", return_value=[]),
+            patch.object(poll, "fetch_handed_off_rows", return_value=[]),
+            patch.object(poll, "fetch_ledger_bindings", return_value={}),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(poll.main(), 0)
+        return json.loads(stdout.getvalue())
+
+    def test_five_active_roots_report_overage_without_changing_launch_room(self):
+        sessions = [root(id=f"ses_{i}") for i in range(5)]
+        out = self.run_main(sessions, {s["id"] for s in sessions})
+        self.assertIn("pilot_cap_comparison", out)
+        self.assertEqual(
+            out["pilot_cap_comparison"],
+            {
+                "proposed_cap": 4,
+                "observed_active_claimant_roots": 5,
+                "available_slots": 0,
+                "over_cap_by": 1,
+            },
+        )
+        self.assertEqual(
+            (out["cap"], out["concurrency_cap"], out["cap_room"]), (36, 36, 31)
+        )
+
+    def test_count_range_obeys_advisory_and_operational_invariants(self):
+        for count in range(41):
+            with self.subTest(count=count):
+                sessions = [root(id=f"ses_{i}") for i in range(count)]
+                out = self.run_main(sessions, {s["id"] for s in sessions})
+                comparison = out["pilot_cap_comparison"]
+                self.assertEqual(comparison["proposed_cap"], 4)
+                self.assertEqual(comparison["observed_active_claimant_roots"], count)
+                self.assertEqual(comparison["available_slots"], max(0, 4 - count))
+                self.assertEqual(comparison["over_cap_by"], max(0, count - 4))
+                self.assertEqual(out["cap_room"], max(0, 36 - count))
+
+    def test_unknown_reads_or_timing_preserve_null_measurements(self):
+        for sessions, active_ids in (
+            (None, set()),
+            ([root()], None),
+            ([root(time={"updated": "unreadable"})], set()),
+        ):
+            with self.subTest(sessions=sessions, active_ids=active_ids):
+                out = self.run_main(sessions, active_ids)
+                self.assertEqual(
+                    out["pilot_cap_comparison"],
+                    {
+                        "proposed_cap": 4,
+                        "observed_active_claimant_roots": None,
+                        "available_slots": None,
+                        "over_cap_by": None,
+                    },
+                )
+                self.assertIsNone(out["cap_room"])
+
+    def test_scheduled_roots_and_children_do_not_consume_advisory_slots(self):
+        sessions = [
+            root(),
+            root(id="scheduled", metadata={"openchamber": {"kind": "scheduled"}}),
+            root(id="legacy", title="Queue lane (scheduled) - code"),
+            root(id="child", parentID="ses_x"),
+        ]
+        out = self.run_main(sessions, {s["id"] for s in sessions})
+        self.assertEqual(
+            out["pilot_cap_comparison"],
+            {
+                "proposed_cap": 4,
+                "observed_active_claimant_roots": 1,
+                "available_slots": 3,
+                "over_cap_by": 0,
+            },
+        )
+        self.assertEqual(out["cap_room"], 35)
+
+
+class TestClaimantCapAccounting(unittest.TestCase):
+    """#5016, ruling `session-cap-5016`: the concurrency cap is the
+    claimant's LAUNCH budget. Scheduled fleet sessions (lane runners,
+    the claimant's own fire, sweeps, the conductor) are infrastructure
+    and never consume a slot; claimant work roots do; a server-active
+    root silent past ACTIVE_SET_STALE_MS is a zombie and releases its
+    slot (#5016's 18h session).
+
+    Oracle: the census table on #5016 — 11 scheduled lane runners, the
+    claimant's own fire, 1 genuinely running bound work session, 1
+    unbound ~18h zombie — plus the invariant that the count equals the
+    number of live claimant work roots regardless of how many scheduled
+    roots sit beside them."""
+
+    def lane_runner(self, i=0, **over):
+        s = {
+            "id": f"ses_lane_{i}",
+            "title": f"Queue lane (scheduled) - code 2026-11-03 1{i}:00",
+            "metadata": {"openchamber": {"kind": "scheduled"}},
+            "time": {"created": NOW - 90 * MIN, "updated": NOW - 90 * MIN},
+        }
+        s.update(over)
+        return s
+
+    def claimant_fire(self, **over):
+        s = {
+            "id": "ses_fire",
+            "title": "Opencode lane claimant/executor - #3026 2026-11-03 10:10",
+            "metadata": {"openchamber": {"kind": "scheduled"}},
+            "time": {"created": NOW - 10 * MIN, "updated": NOW - 1 * MIN},
+        }
+        s.update(over)
+        return s
+
+    def work_root(self, sid="ses_work", **over):
+        s = {
+            "id": sid,
+            "title": f"Queue task 8067 - 5016 claimant cap",
+            "time": {"created": NOW - 30 * MIN, "updated": NOW - 1 * MIN},
+        }
+        s.update(over)
+        return s
+
+    def test_lane_runner_never_consumes_a_claimant_slot(self):
+        live, active, room = poll.summarize_cap(
+            [self.lane_runner(0), self.lane_runner(1), self.work_root()],
+            {"ses_lane_0", "ses_lane_1", "ses_work"},
+            NOW,
+        )
+        self.assertEqual((live, active, room), (3, 1, poll.CAP - 1))
+
+    def test_claimant_fire_session_does_not_count_itself(self):
+        _live, active, _room = poll.summarize_cap(
+            [self.claimant_fire()], {"ses_fire"}, NOW
+        )
+        self.assertEqual(active, 0)
+
+    def test_claimant_work_roots_do_count(self):
+        roots = [self.work_root(f"ses_w{i}") for i in range(12)]
+        _live, active, room = poll.summarize_cap(roots, {r["id"] for r in roots}, NOW)
+        self.assertEqual(active, 12)
+        self.assertEqual(room, max(0, poll.CAP - 12))
+
+    def test_scheduled_roots_never_change_claimant_headroom(self):
+        # Invariant sweep: lane-runner population must not move the
+        # claimant count at any size (0..40), the exact shape that
+        # starved the fleet on 2026-11-03.
+        for n in range(41):
+            sessions = [self.lane_runner(i) for i in range(n)] + [self.work_root()]
+            active_ids = {s["id"] for s in sessions}
+            _live, active, room = poll.summarize_cap(sessions, active_ids, NOW)
+            self.assertEqual(active, 1, f"n={n}")
+            self.assertEqual(room, poll.CAP - 1, f"n={n}")
+
+    def test_issue_5016_census_mix(self):
+        # 11 lane runners + the claimant fire + 1 running bound work
+        # session + the 18h unbound zombie (a lane runner, still in the
+        # server's active set). Claimant count must be 1, not 14.
+        sessions = [self.lane_runner(i) for i in range(11)]
+        sessions.append(self.claimant_fire())
+        sessions.append(self.work_root())
+        zombie = self.lane_runner(
+            99,
+            title="Queue lane (scheduled) - opencode 2026-11-02 16:00",
+            time={"created": NOW - 19 * 60 * MIN, "updated": NOW - 18 * 60 * MIN},
+        )
+        sessions.append(zombie)
+        active_ids = {s["id"] for s in sessions}
+        live, active, room = poll.summarize_cap(sessions, active_ids, NOW)
+        self.assertEqual(live, len(sessions))
+        self.assertEqual(active, 1)
+        self.assertEqual(room, poll.CAP - 1)
+
+    def test_active_set_zombie_releases_its_slot_after_the_bound(self):
+        zombie = self.work_root(
+            "ses_zombie",
+            time={
+                "created": NOW - 19 * 60 * MIN,
+                "updated": NOW - poll.ACTIVE_SET_STALE_MS,
+            },
+        )
+        self.assertFalse(poll.is_active_root(zombie, NOW, {"ses_zombie"}))
+        _live, active, _room = poll.summarize_cap([zombie], {"ses_zombie"}, NOW)
+        self.assertEqual(active, 0)
+
+    def test_boundary_just_inside_the_staleness_bound_still_counts(self):
+        s = self.work_root(
+            "ses_zombie",
+            time={
+                "created": NOW - 19 * 60 * MIN,
+                "updated": NOW - poll.ACTIVE_SET_STALE_MS + 1,
+            },
+        )
+        self.assertTrue(poll.is_active_root(s, NOW, {"ses_zombie"}))
+
+    def test_zombie_does_not_need_a_terminal_marker(self):
+        # #5016's zombie has no outcome and no time.idle; silence past
+        # the bound is the whole evidence.
+        s = self.work_root(
+            "ses_zombie",
+            time={"created": NOW - 19 * 60 * MIN, "updated": NOW - 18 * 60 * MIN},
+        )
+        self.assertIsNone(s.get("outcome"))
+        self.assertIsNone((s.get("time") or {}).get("idle"))
+        self.assertFalse(poll.is_active_root(s, NOW, {"ses_zombie"}))
+
+    def test_scheduled_marker_survives_missing_metadata(self):
+        # The title is the fallback when a legacy row carries no
+        # metadata (rows created before OpenChamber stamped `kind`).
+        legacy = self.lane_runner(0, metadata=None)
+        self.assertTrue(poll.is_scheduled_session(legacy))
+        self.assertFalse(poll.is_scheduled_session(self.work_root()))
+        self.assertFalse(poll.is_scheduled_session({"id": "x", "metadata": "soon"}))
+        self.assertFalse(poll.is_scheduled_session(None))
+
+    def test_claimant_root_count_delegates_to_the_exclusion(self):
+        sessions = [self.lane_runner(i) for i in range(3)] + [
+            self.work_root("ses_w0"),
+            self.work_root("ses_w1"),
+        ]
+        self.assertEqual(
+            poll.count_active_claimant_roots(
+                sessions, NOW, {"ses_lane_0", "ses_w0", "ses_w1"}
+            ),
+            2,
+        )
+
+    def test_unreadable_active_set_stays_unknown_with_scheduled_roots(self):
+        _live, active, room = poll.summarize_cap(
+            [self.lane_runner(0), self.work_root()], None, NOW
+        )
+        self.assertIsNone(active)
+        self.assertIsNone(room)
 
 
 class TestWrongShapeTime(unittest.TestCase):
@@ -560,6 +810,23 @@ class TestFetchClaimedRows(unittest.TestCase):
         entry = poll._candidate_entry(rows[0], "repo-health-code-pilot")
         self.assertEqual(entry["packet"], packet)
 
+    def test_resume_session_hint_is_lifted_to_candidate(self):
+        packet = {"kind": "fix", "resume_session_id": "ses_resume"}
+        rows, _ = self.fetch(
+            {
+                "rows": [
+                    {
+                        "id": 13,
+                        "status": "claimed",
+                        "payload": packet,
+                        "progress": {"lane": "opencode", "stage": "handed_off"},
+                    }
+                ]
+            }
+        )
+        entry = poll._candidate_entry(rows[0], "repo-health-code-pilot")
+        self.assertEqual(entry["resume_session_id"], "ses_resume")
+
     def test_packet_lifted_from_payload_string(self):
         rows, _ = self.fetch(
             {
@@ -603,21 +870,23 @@ class TestFetchClaimedRows(unittest.TestCase):
 
 
 class TestFetchSessions(unittest.TestCase):
-    """Fetch-layer completeness (#4757): /api/session truncates at 50
-    by default and honours limit but not offset, so fetch_sessions
-    escalates the limit until a read comes back below it — and fails
-    closed (None) whenever completeness cannot be proven.
+    """Fetch-layer completeness: session list pages use cursor.next
+    and never request more than the server's 200-row cap.
     _server_get is stubbed; no server is touched."""
 
     def stub_server(self, total, fail_on_call=None):
         calls = []
 
-        def fake_get(path):
+        def fake_get(path, **_kwargs):
             calls.append(path)
             if fail_on_call is not None and len(calls) == fail_on_call:
                 return None
-            limit = int(path.rsplit("limit=", 1)[1])
-            return [{"id": f"ses_{i}"} for i in range(min(limit, total))]
+            query = urllib.parse.parse_qs(path.partition("?")[2])
+            limit = int(query["limit"][0])
+            start = int(query.get("cursor", ["0"])[0])
+            page = [{"id": f"ses_{i}"} for i in range(start, min(start + limit, total))]
+            next_cursor = str(start + limit) if start + limit < total else None
+            return {"data": page, "cursor": {"next": next_cursor}}
 
         return fake_get, calls
 
@@ -630,31 +899,378 @@ class TestFetchSessions(unittest.TestCase):
         finally:
             poll._server_get = original
 
-    def test_short_single_read_is_complete(self):
+    def test_short_single_page_is_complete(self):
         sessions, calls = self.run_fetch(3)
         self.assertEqual(len(sessions), 3)
         self.assertEqual(len(calls), 1)
 
-    def test_escalating_limit_finds_the_whole_list(self):
-        sessions, calls = self.run_fetch(2500)
-        self.assertEqual(len(sessions), 2500)
-        self.assertEqual(len(calls), 2)
-
-    def test_count_exactly_at_a_limit_escalates(self):
-        sessions, calls = self.run_fetch(1000)
-        self.assertEqual(len(sessions), 1000)
-        self.assertEqual(len(calls), 2)
+    def test_more_than_200_sessions_follow_cursor_to_completion(self):
+        sessions, calls = self.run_fetch(450)
+        self.assertEqual(len(sessions), 450)
+        self.assertEqual([s["id"] for s in sessions], [f"ses_{i}" for i in range(450)])
+        self.assertEqual(len(calls), 3)
+        for path in calls:
+            query = urllib.parse.parse_qs(path.partition("?")[2])
+            self.assertLessEqual(int(query["limit"][0]), 200)
+        self.assertEqual(calls[0], "/api/session?limit=200")
+        self.assertIn("cursor=200", calls[1])
 
     def test_failed_read_fails_closed(self):
-        sessions, _ = self.run_fetch(2500, fail_on_call=1)
+        sessions, _ = self.run_fetch(450, fail_on_call=1)
         self.assertIsNone(sessions)
-        sessions, _ = self.run_fetch(2500, fail_on_call=2)
+        sessions, _ = self.run_fetch(450, fail_on_call=2)
         self.assertIsNone(sessions)
 
-    def test_count_at_every_limit_fails_closed(self):
-        sessions, calls = self.run_fetch(10**9)
-        self.assertIsNone(sessions)
-        self.assertEqual(len(calls), len(poll.SESSION_FETCH_LIMITS))
+    def test_http_error_is_not_swallowed_for_session_list(self):
+        error = urllib.error.HTTPError("url", 400, "Bad Request", {}, None)
+        with patch("builtins.open", mock_open(read_data='{"password":"pw"}')):
+            with patch.object(poll.urllib.request, "urlopen", side_effect=error):
+                with self.assertRaises(urllib.error.HTTPError) as raised:
+                    poll._server_get("/api/session?limit=1000", raise_http_errors=True)
+        self.assertEqual(raised.exception.code, 400)
+
+
+class TestStaleBinding(unittest.TestCase):
+    """#5508: progress.session_id clear + lane-ledger binding present
+    must never be offered as a launch candidate."""
+
+    def row(self, **over):
+        r = {
+            "id": 4242,
+            "progress": {"lane": "opencode", "stage": "handed_off"},
+            "lane_id": "code-a",
+        }
+        r.update(over)
+        return r
+
+    def binding(self, **over):
+        b = {
+            "session_id": "ses_bound",
+            "assigned_lane": "opencode",
+            "executed_lane": "opencode",
+            "updated_at": "2026-11-04T13:00:59Z",
+        }
+        b.update(over)
+        return b
+
+    def test_progress_cleared_ledger_bound_is_stale(self):
+        self.assertTrue(poll.is_stale_binding(self.row(), self.binding()))
+
+    def test_progress_cleared_ledger_unbound_is_not_stale(self):
+        self.assertFalse(
+            poll.is_stale_binding(self.row(), self.binding(session_id=None))
+        )
+
+    def test_no_ledger_row_is_not_stale(self):
+        self.assertFalse(poll.is_stale_binding(self.row(), None))
+
+    def test_progress_bound_row_is_never_stale(self):
+        row = self.row(progress={"lane": "opencode", "session_id": "ses_live"})
+        self.assertFalse(poll.is_stale_binding(row, self.binding()))
+
+    def test_direct_lane_row_is_never_stale(self):
+        row = self.row(progress={"lane": "direct"})
+        self.assertFalse(poll.is_stale_binding(row, self.binding()))
+
+    def test_filter_keeps_unbound_and_no_row_candidates(self):
+        bound = self.row(id=1)
+        unbound = self.row(id=2)
+        no_row = self.row(id=3)
+        bindings = {1: self.binding(), 2: self.binding(session_id=None)}
+        launchable, stale = poll.apply_ledger_filter([bound, unbound, no_row], bindings)
+        self.assertEqual(launchable, [unbound, no_row])
+        self.assertEqual(stale, [bound])
+
+    def test_filter_with_empty_ledger_keeps_candidates(self):
+        row = self.row()
+        launchable, stale = poll.apply_ledger_filter([row], {})
+        self.assertEqual(launchable, [row])
+        self.assertEqual(stale, [])
+
+    def test_unreadable_ledger_fails_closed(self):
+        row = self.row()
+        launchable, stale = poll.apply_ledger_filter([row], None)
+        self.assertEqual(launchable, [])
+        self.assertEqual(stale, [row])
+
+    def test_stale_entry_carries_ledger_evidence(self):
+        entry = poll._stale_binding_entry(
+            self.row(), "repo-health-code-pilot", self.binding(), True
+        )
+        self.assertEqual(entry["ledger_session_id"], "ses_bound")
+        self.assertEqual(entry["ledger_updated_at"], "2026-11-04T13:00:59Z")
+        self.assertTrue(entry["ledger_readable"])
+        self.assertIsNone(entry["session_id"])
+
+    def test_stale_entry_marks_unreadable_ledger(self):
+        entry = poll._stale_binding_entry(
+            self.row(), "repo-health-code-pilot", None, False
+        )
+        self.assertIsNone(entry["ledger_session_id"])
+        self.assertFalse(entry["ledger_readable"])
+
+    def test_fetch_ledger_bindings_parses_turso_output(self):
+        stdout = (
+            "HTTP 200\n"
+            "[0] ok affected=0 rowid=None rows=["
+            "[{'type': 'integer', 'value': '4924'}, "
+            "{'type': 'text', 'value': 'ses_x'}, "
+            "{'type': 'text', 'value': 'opencode'}, "
+            "{'type': 'null', 'value': None}, "
+            "{'type': 'text', 'value': '2026-11-04T13:00:59Z'}]]\n"
+        )
+        fake = unittest.mock.Mock(returncode=0, stdout=stdout)
+        with patch.object(poll.subprocess, "run", return_value=fake):
+            bindings = poll.fetch_ledger_bindings([4924])
+        self.assertEqual(bindings[4924]["session_id"], "ses_x")
+        self.assertEqual(bindings[4924]["assigned_lane"], "opencode")
+        self.assertIsNone(bindings[4924]["executed_lane"])
+
+    def test_fetch_ledger_bindings_fails_closed_on_error(self):
+        fake = unittest.mock.Mock(returncode=1, stdout="")
+        with patch.object(poll.subprocess, "run", return_value=fake):
+            self.assertIsNone(poll.fetch_ledger_bindings([4924]))
+        with patch.object(poll.subprocess, "run", side_effect=OSError("no helper")):
+            self.assertIsNone(poll.fetch_ledger_bindings([4924]))
+
+    def test_fetch_ledger_bindings_no_ids_reads_nothing(self):
+        with patch.object(poll.subprocess, "run") as run:
+            self.assertEqual(poll.fetch_ledger_bindings([]), {})
+            run.assert_not_called()
+
+
+class TestFetchRowsReadErrors(unittest.TestCase):
+    """#8042: a failed broker read must be distinguishable from an
+    empty queue — _fetch_rows still returns [] (fail-closed for
+    launches) but records the failure for queue_read_errors."""
+
+    def setUp(self):
+        poll._READ_ERRORS.clear()
+
+    def test_broker_failure_records_read_error(self):
+        with patch.object(
+            poll, "_broker_post", side_effect=RuntimeError("broker down: HTTP 503")
+        ):
+            rows = poll._fetch_rows("repo-health-code-pilot", "claimed")
+        self.assertEqual(rows, [])
+        errors = poll.queue_read_errors("repo-health-code-pilot")
+        self.assertIn("claimed", errors)
+        self.assertIn("broker down", errors["claimed"])
+        self.assertEqual(poll.queue_read_errors("other-queue"), {})
+
+    def test_successful_read_records_no_error(self):
+        with patch.object(poll, "_broker_post", return_value={"rows": []}):
+            rows = poll._fetch_rows("repo-health-code-pilot", "handed_off")
+        self.assertEqual(rows, [])
+        self.assertEqual(poll.queue_read_errors("repo-health-code-pilot"), {})
+
+    def test_unexpected_shape_records_read_error(self):
+        with patch.object(poll, "_broker_post", return_value=42):
+            rows = poll._fetch_rows("repo-health-code-pilot", "claimed")
+        self.assertEqual(rows, [])
+        self.assertIn("claimed", poll.queue_read_errors("repo-health-code-pilot"))
+
+
+class TestPollCompleteness(unittest.TestCase):
+    def test_shorter_than_total_missing_rows_and_capped_are_unknown(self):
+        for response in (
+            {"total": 2, "rows": [{"id": 1}]},
+            {"total": 0},
+            [{"id": i} for i in range(poll.LIST_LIMIT)],
+        ):
+            with (
+                self.subTest(size=len(response)),
+                patch.object(poll, "_broker_post", return_value=response),
+            ):
+                poll._READ_ERRORS.clear()
+                self.assertEqual(poll.fetch_claimed_rows("fixture"), [])
+                self.assertIn("claimed", poll.queue_read_errors("fixture"))
+        poll._READ_ERRORS.clear()
+
+    def test_child_timeout_uses_remaining_budget(self):
+        with (
+            patch.object(poll, "_POLL_DEADLINE", 44.0),
+            patch.object(poll.time, "monotonic", side_effect=[41.0, 45.0]),
+        ):
+            self.assertEqual(poll._poll_timeout(30), 3.0)
+            with self.assertRaises(TimeoutError):
+                poll._poll_timeout(30)
+
+    def test_repeated_census_cursor_is_incomplete(self):
+        page = {"data": [], "cursor": {"next": "same"}}
+        with patch.object(poll, "_server_get", return_value=page) as request:
+            self.assertIsNone(poll.fetch_sessions())
+        self.assertEqual(request.call_count, 2)
+
+
+class TestReadTimeoutConstants(unittest.TestCase):
+    """#13135: every external read is bounded at its transport. The
+    constants carry the historical values — the broker's 30s is also
+    pinned end-to-end by test_poll_transport.py — and the slow-read
+    threshold sits far below every timeout so drift is noted before
+    a read can fail."""
+
+    def test_timeouts_carry_the_historical_values(self):
+        self.assertEqual(poll.SERVER_READ_TIMEOUT_S, 15)
+        self.assertEqual(poll.BROKER_READ_TIMEOUT_S, 30)
+        self.assertEqual(poll.LEDGER_READ_TIMEOUT_S, 60)
+
+    def test_slow_threshold_below_every_timeout(self):
+        self.assertLess(poll.SLOW_READ_MS, poll.SERVER_READ_TIMEOUT_S * 1000)
+        self.assertLess(poll.SLOW_READ_MS, poll.BROKER_READ_TIMEOUT_S * 1000)
+        self.assertLess(poll.SLOW_READ_MS, poll.LEDGER_READ_TIMEOUT_S * 1000)
+
+
+class TestTimedRead(unittest.TestCase):
+    """#13135: _timed_read records a slow-read note for a read that
+    takes at least SLOW_READ_MS and is otherwise transparent — same
+    result, same exceptions."""
+
+    def setUp(self):
+        poll._SLOW_READS.clear()
+
+    def tearDown(self):
+        poll._SLOW_READS.clear()
+
+    def test_fast_read_records_no_note(self):
+        with patch.object(poll, "SLOW_READ_MS", 60_000):
+            self.assertEqual(poll._timed_read("fast", lambda: 42), 42)
+        self.assertEqual(poll.slow_reads(), [])
+
+    def test_slow_read_records_note_and_returns_result(self):
+        def slow():
+            time.sleep(0.05)
+            return "rows"
+
+        with patch.object(poll, "SLOW_READ_MS", 10):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(poll._timed_read("queue q claimed rows", slow), "rows")
+        notes = poll.slow_reads()
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0]["read"], "queue q claimed rows")
+        self.assertGreaterEqual(notes[0]["elapsed_ms"], 10)
+        self.assertIn("slow read queue q claimed rows", err.getvalue())
+
+    def test_slow_failing_read_still_records_and_propagates(self):
+        def slow_fail():
+            time.sleep(0.05)
+            raise RuntimeError("backend down")
+
+        with patch.object(poll, "SLOW_READ_MS", 10):
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(RuntimeError):
+                    poll._timed_read("ledger bindings", slow_fail)
+        self.assertEqual([n["read"] for n in poll.slow_reads()], ["ledger bindings"])
+
+
+class TestMainParallelReads(unittest.TestCase):
+    """#13135: main() runs the independent external reads concurrently
+    and the printed JSON keeps its exact shape and semantics. Every
+    fetch is stubbed; no broker, server or subprocess is touched."""
+
+    SLEEP_S = 0.25
+
+    def run_main(self, sessions_ok):
+        now = int(time.time() * 1000)
+        live_root = {
+            "id": "ses_live",
+            "time": {"created": now - 5 * MIN, "updated": now - MIN},
+        }
+        candidate = {
+            "id": 42,
+            "status": "claimed",
+            "priority": 1,
+            "progress": {"lane": "opencode", "stage": "handed_off"},
+        }
+
+        def fake_sessions():
+            time.sleep(self.SLEEP_S)
+            return [live_root] if sessions_ok else None
+
+        def fake_active():
+            time.sleep(self.SLEEP_S)
+            return set()
+
+        def fake_claimed(queue):
+            time.sleep(self.SLEEP_S)
+            return [dict(candidate)] if queue == poll.QUEUES[0] else []
+
+        def fake_handed_off(queue):
+            time.sleep(self.SLEEP_S)
+            return []
+
+        def fake_bindings(ids):
+            time.sleep(self.SLEEP_S)
+            return {}
+
+        stdout = io.StringIO()
+        start = time.monotonic()
+        with (
+            patch.object(poll, "fetch_sessions", side_effect=fake_sessions),
+            patch.object(poll, "fetch_active_ids", side_effect=fake_active),
+            patch.object(poll, "fetch_claimed_rows", side_effect=fake_claimed),
+            patch.object(poll, "fetch_handed_off_rows", side_effect=fake_handed_off),
+            patch.object(poll, "fetch_ledger_bindings", side_effect=fake_bindings),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            rc = poll.main()
+        elapsed = time.monotonic() - start
+        return rc, json.loads(stdout.getvalue()), elapsed
+
+    def test_reads_overlap_and_output_shape_is_unchanged(self):
+        rc, out, elapsed = self.run_main(True)
+        self.assertEqual(rc, 0)
+        # 11 stubbed reads of SLEEP_S each: sequential would take
+        # ~2.75s; concurrent must finish in a small multiple of one
+        # read (the ledger read still waits for the queue reads).
+        self.assertLess(elapsed, 6 * self.SLEEP_S)
+        self.assertEqual(
+            set(out),
+            {
+                "queues",
+                "candidates",
+                "stuck_bound",
+                "stale_binding",
+                "ledger_readable",
+                "live_root_sessions",
+                "active_root_sessions",
+                "cap",
+                "concurrency_cap",
+                "cap_room",
+                "pilot_cap_comparison",
+            },
+        )
+        self.assertEqual(set(out["queues"]), set(poll.QUEUES))
+        for entry in out["queues"].values():
+            self.assertEqual(
+                set(entry),
+                {
+                    "claimed",
+                    "handed_off",
+                    "candidates",
+                    "stuck_bound",
+                    "stale_binding",
+                    "read_ok",
+                    "read_errors",
+                },
+            )
+            self.assertTrue(entry["read_ok"])
+        self.assertEqual([c["id"] for c in out["candidates"]], [42])
+        self.assertEqual(out["candidates"][0]["queue"], poll.QUEUES[0])
+        self.assertTrue(out["ledger_readable"])
+        self.assertEqual(out["live_root_sessions"], 1)
+        self.assertEqual(out["active_root_sessions"], 1)
+        self.assertEqual(out["cap_room"], poll.CAP - 1)
+
+    def test_unreadable_session_list_still_fails_closed(self):
+        rc, out, _elapsed = self.run_main(False)
+        self.assertEqual(rc, 0)
+        self.assertIsNone(out["live_root_sessions"])
+        self.assertIsNone(out["active_root_sessions"])
+        self.assertIsNone(out["cap_room"])
+        # Queue discovery is unaffected by the server outage.
+        self.assertEqual([c["id"] for c in out["candidates"]], [42])
 
 
 if __name__ == "__main__":

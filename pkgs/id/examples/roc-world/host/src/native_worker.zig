@@ -3,8 +3,8 @@
 //! The server runs this statically linked executable with the app linked in
 //! (`roc build --target=x64musl`); it speaks the world program ABI over
 //! stdin/stdout frames so the host can drive a native program exactly like a
-//! Wasm one: `init`, `update`, `view`, `records`, `wants`, `snapshot`,
-//! `restore`.
+//! Wasm one: `init`, `update`, `view`, `layout`, `records`, `wants`,
+//! `snapshot`, `restore`.
 //!
 //! Frame: big-endian `u32` length (excluding itself), then one opcode byte
 //! and the payload. Reply: big-endian `u32` length, then `0` (failure) or `1`
@@ -27,6 +27,7 @@ const OP_RECORDS: u8 = 4;
 const OP_WANTS: u8 = 5;
 const OP_SNAPSHOT: u8 = 6;
 const OP_RESTORE: u8 = 7;
+const OP_LAYOUT: u8 = 8;
 
 var env: abi.RocEnv = undefined;
 var roc_host: abi.RocHost = undefined;
@@ -115,7 +116,7 @@ fn reply(ok: bool, payload: []const u8) bool {
     return write_all(1, payload);
 }
 
-/// A projection through the shared output slot (view, records, wants,
+/// A projection through the shared output slot (view, layout, records, wants,
 /// snapshot).
 fn project(value: abi.RocStr) bool {
     // The returned string is owned; leak it rather than release it with a
@@ -170,8 +171,7 @@ pub fn main() u8 {
             },
             OP_VIEW => {
                 load_model();
-                const s = abi.RocStr.fromSlice(body, &roc_host);
-                if (!project(abi.roc_view(@ptrFromInt(model), s))) return 1;
+                if (!project(abi.roc_view(@ptrFromInt(model)))) return 1;
             },
             OP_RECORDS => {
                 load_model();
@@ -195,6 +195,16 @@ pub fn main() u8 {
                 stored = copy;
                 load_model();
                 if (!reply(true, "")) return 1;
+            },
+            OP_LAYOUT => {
+                if (body.len != 16) {
+                    _ = reply(false, "");
+                    return 1;
+                }
+                const width = std.mem.readInt(u64, body[0..8], .big);
+                const height = std.mem.readInt(u64, body[8..16], .big);
+                load_model();
+                if (!project(abi.roc_layout(@ptrFromInt(model), width, height))) return 1;
             },
             else => {
                 _ = reply(false, "");

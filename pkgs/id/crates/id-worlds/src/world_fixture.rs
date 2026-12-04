@@ -32,6 +32,9 @@ pub const MAX_FIXTURE_BYTES: u64 = 128 * 1024 * 1024;
 /// The `name` of the install boundary in an `other` line.
 pub const INSTALL_NAME: &str = "program_installed";
 
+/// The `name` of a `notify` provider event in an `other` line (#1062).
+pub const NOTIFICATION_NAME: &str = "notification";
+
 /// The first line of a fixture: which world, which module, the head, and the
 /// records the head must reproduce. Never the seed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +125,10 @@ impl From<&WorldEvent> for FixtureEvent {
             WorldEventKind::ProgramInstalled { .. } => Self::Other {
                 sequence,
                 name: INSTALL_NAME.to_owned(),
+            },
+            WorldEventKind::Notification { .. } => Self::Other {
+                sequence,
+                name: NOTIFICATION_NAME.to_owned(),
             },
         }
     }
@@ -1129,7 +1136,8 @@ mod tests {
         use crate::world_net::{WORLD_ALPN, WorldProtocol};
         use crate::world_session::WorldService;
 
-        const TIC_TAC_TOE: &[u8] = include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm");
+        const TIC_TAC_TOE: &[u8] =
+            include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm");
 
         /// A tic-tac-toe game as a live instance plays it: a leading install,
         /// one chat line, and five moves. Returns the runner and the fixture a
@@ -1220,7 +1228,8 @@ mod tests {
                 ),
             ];
 
-            let fixture_text = include_str!("../../../tests/fixtures/tic-tac-toe-determinism.jsonl");
+            let fixture_text =
+                include_str!("../../../tests/fixtures/tic-tac-toe-determinism.jsonl");
             let fixture = decode(fixture_text).unwrap();
             check_module(&fixture.header, TIC_TAC_TOE).unwrap();
             let runner = Sandbox::compile(TIC_TAC_TOE, SandboxLimits::default()).unwrap();
@@ -1634,6 +1643,7 @@ mod tests {
                 .send_json(&serde_json::json!({
                     "type": "join",
                     "capability": capability.expose(),
+                    "expected_module_hash": module_hash(wasm),
                 }))
                 .await
                 .unwrap();

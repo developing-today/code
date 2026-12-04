@@ -35,6 +35,24 @@
 //! `WorldClient` method against these rules is recorded on issue
 //! #6670. A lax extraction found later is filed as a follow-up
 //! issue, not patched silently and not defaulted around.
+//!
+//! ## The pagination contract (#6622)
+//!
+//! A paged read is complete, bounded, or says so:
+//!
+//! 1. The cursor is validated where read — its type first (where
+//!    the terminator is `null`, a present-but-non-string cursor is
+//!    a malformed reply, never end-of-pages) and its progress
+//!    second (it must satisfy the protocol's advance rule).
+//! 2. The volume is bounded: every page loop carries a page-count
+//!    or accumulated-result bound whose breach is an error naming
+//!    the listing.
+//! 3. Truncation is never silent: a read that stops short either
+//!    paginates to completion, fails closed, or marks the
+//!    truncation explicitly in its output.
+//!
+//! The closing inventory dispositioning every paginated loop in
+//! the repo against these rules is recorded on issue #6623.
 
 use std::collections::HashMap;
 use std::sync::{
@@ -399,9 +417,12 @@ impl StreamIo {
                         .await;
                         if admitted {
                             match read_frame_body(&mut recv, len).await {
-                                Ok(body) => match String::from_utf8(body) {
-                                    Ok(text) => Inbound::Text(text),
-                                    Err(_) => Inbound::Unsupported,
+                                Ok(body) => match crate::frames::unmark_binary_frame(&body) {
+                                    Some(payload) => Inbound::Bytes(payload.to_vec()),
+                                    None => match String::from_utf8(body) {
+                                        Ok(text) => Inbound::Text(text),
+                                        Err(_) => Inbound::Unsupported,
+                                    },
                                 },
                                 Err(_) => Inbound::Closed,
                             }
@@ -458,6 +479,27 @@ impl SessionIo for StreamIo {
             return false;
         }
         write_frame(&mut self.send, frame.as_bytes()).await.is_ok()
+    }
+
+    fn supports_bytes(&self) -> bool {
+        true
+    }
+
+    async fn send_bytes(&mut self, frame: Vec<u8>) -> bool {
+        // Same charge and envelope as a text frame; the body carries
+        // the binary marker so the peer's reader reports it as bytes.
+        let body = crate::frames::mark_binary_frame(&frame);
+        let admitted = charge_frame_with_backpressure(
+            &self.abuse,
+            self.remote,
+            self.authorized.load(Ordering::Acquire),
+            body.len(),
+        )
+        .await;
+        if !admitted {
+            return false;
+        }
+        write_frame(&mut self.send, &body).await.is_ok()
     }
 
     fn mark_authorized(&mut self) {
@@ -649,63 +691,9 @@ impl AdminHistoryBudget {
     }
 }
 
-/// Budget for validating records returned by a plain records query.
-/// Enforces the same caps as `parse_records` and `read_records`.
-#[derive(Default)]
-struct RecordsBudget {
-    record_count: usize,
-    last_key: Option<String>,
-}
-
-impl RecordsBudget {
-    fn validate_record(&mut self, key: &str, value: &serde_json::Value) -> Result<()> {
-        // Check key length and non-empty
-        anyhow::ensure!(
-            !key.is_empty() && key.len() <= crate::world::MAX_RECORD_KEY_BYTES,
-            "record key must be 1..={} bytes",
-            crate::world::MAX_RECORD_KEY_BYTES
-        );
-
-        // Check for control characters
-        anyhow::ensure!(
-            !key.chars().any(char::is_control),
-            "record key {key:?} contains a control character"
-        );
-
-        // Check value size
-        let value_bytes = serde_json::to_vec(value)
-            .context("measure record value")?
-            .len();
-        anyhow::ensure!(
-            value_bytes <= crate::world::MAX_RECORD_VALUE_BYTES,
-            "record {key:?} is {value_bytes} bytes; the limit is {} bytes",
-            crate::world::MAX_RECORD_VALUE_BYTES
-        );
-
-        // Check total count
-        self.record_count = self
-            .record_count
-            .checked_add(1)
-            .context("record count overflow")?;
-        anyhow::ensure!(
-            self.record_count <= crate::world::MAX_RECORDS,
-            "records query contains more than {} records; the limit is {}",
-            self.record_count,
-            crate::world::MAX_RECORDS
-        );
-
-        // Check ordering: keys must be strictly ascending
-        if let Some(last) = &self.last_key {
-            anyhow::ensure!(
-                key > last.as_str(),
-                "records are out of order: key {key:?} <= last key {last:?}"
-            );
-        }
-
-        self.last_key = Some(key.to_owned());
-        Ok(())
-    }
-}
+/// Validation of plain records-query results (split out, #12671).
+mod records_budget;
+use records_budget::RecordsBudget;
 
 /// A client-side world connection (one session).
 #[derive(Debug)]
@@ -1245,6 +1233,65 @@ impl WorldClient {
         Ok(requested_profile)
     }
 
+    /// Replace the world's presentation policy (design #5970 slice 2b).
+    /// Returns the policy the host now holds.
+    ///
+    /// # Errors
+    ///
+    /// Fails with the host's message if the admin token or the policy is
+    /// refused, or if the reply carries no policy.
+    pub async fn set_presentation_policy(
+        &mut self,
+        admin_token: &str,
+        policy: &id_core::presentation_policy::PresentationPolicy,
+    ) -> Result<serde_json::Value> {
+        self.send_json(&serde_json::json!({
+            "type": "set_presentation_policy",
+            "admin_token": admin_token,
+            "policy": policy,
+        }))
+        .await?;
+        let reply = self
+            .recv_json()
+            .await?
+            .context("host closed without replying")?;
+        Self::presentation_policy_from_reply(&reply, "host refused the presentation policy change")
+    }
+
+    /// Read the world's presentation policy. It needs no token: the
+    /// policy is public pre-join metadata (#5970 §5).
+    ///
+    /// # Errors
+    ///
+    /// Fails with the host's message if the query is refused, or if the
+    /// reply carries no policy.
+    pub async fn presentation_policy(&mut self) -> Result<serde_json::Value> {
+        self.send_json(&serde_json::json!({"type": "presentation_policy_info"}))
+            .await?;
+        let reply = self
+            .recv_json()
+            .await?
+            .context("host closed without replying")?;
+        Self::presentation_policy_from_reply(&reply, "host refused the presentation policy query")
+    }
+
+    /// The `policy` object of a `presentation_policy` reply. Any other
+    /// reply is the host's refusal, and a reply without an object
+    /// `policy` is a host that did not confirm one.
+    fn presentation_policy_from_reply(
+        reply: &serde_json::Value,
+        refused: &str,
+    ) -> Result<serde_json::Value> {
+        if reply["type"] != "presentation_policy" {
+            bail!("{}", reply["message"].as_str().unwrap_or(refused));
+        }
+        let policy = reply
+            .get("policy")
+            .filter(|policy| policy.is_object())
+            .context("host returned a malformed presentation policy")?;
+        Ok(policy.clone())
+    }
+
     /// Let other unisolated worlds write into this world, with the admin token.
     /// Returns the world's policy after the change.
     ///
@@ -1508,7 +1555,8 @@ impl WorldClient {
                     .len()
                     .checked_add(4)
                     .context("frame byte count overflow")?;
-                let frame = serde_json::from_slice(&body).context("decode frame")?;
+                let frame = id_core::json_unique::from_slice_without_duplicate_keys(&body)
+                    .context("decode frame")?;
                 Ok(Some((frame, bytes)))
             }
             None => Ok(None),
@@ -2305,166 +2353,9 @@ impl WorldClient {
     }
 }
 
-/// Opaque identity for one independently opened [`WorldSessions`] session.
-///
-/// Cloning a handle refers to the same session; opening the same world again
-/// creates a different handle and stream.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct WorldSessionHandle(u64);
-
-static NEXT_WORLD_SESSION_HANDLE: AtomicU64 = AtomicU64::new(1);
-
-#[derive(Debug)]
-struct CoordinatedSession {
-    endpoint_id: String,
-    client: WorldClient,
-}
-
-/// Client-side coordinator for concurrent world sessions (F13.8, #3845).
-///
-/// [`WorldClient`] is the transport primitive for one server endpoint: one
-/// connection, and sessions as streams on it, each bound to one world for
-/// its lifetime. `WorldSessions` is the client-side owner above it: it
-/// keeps one root connection per distinct server endpoint and retains an
-/// independent opaque handle for every opened session, so a single client
-/// can hold multiple sessions to the same world, several worlds on one server,
-/// or sessions across servers at once.
-///
-/// Boundaries (per the F13.8 design record): a connection never spans
-/// distinct servers (one root [`WorldClient`] per endpoint); hosting is
-/// never started implicitly; every session is opened through the existing
-/// capability-bearing `open_session` path, so per-world capability checks
-/// are unchanged; the sequential `WorldClient::open_session` and one-shot CLI
-/// paths are untouched.
-#[derive(Debug)]
-pub struct WorldSessions {
-    endpoint: Endpoint,
-    /// Root connections, keyed by endpoint id.
-    roots: HashMap<String, WorldClient>,
-    /// Live streams, each retained under its own opaque session handle.
-    sessions: HashMap<WorldSessionHandle, CoordinatedSession>,
-}
-
-impl WorldSessions {
-    /// A coordinator dialing from `endpoint`.
-    #[must_use]
-    pub fn new(endpoint: Endpoint) -> Self {
-        Self {
-            endpoint,
-            roots: HashMap::new(),
-            sessions: HashMap::new(),
-        }
-    }
-
-    fn endpoint_id(addr: &EndpointAddr) -> String {
-        addr.id.to_string()
-    }
-
-    fn allocate_session_handle(&self) -> Result<WorldSessionHandle> {
-        let id = NEXT_WORLD_SESSION_HANDLE
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                current.checked_add(1)
-            })
-            .map_err(|_| anyhow::anyhow!("world session handle space exhausted"))?;
-        Ok(WorldSessionHandle(id))
-    }
-
-    /// Open a new session for (`addr`, `world`) and return its independent
-    /// handle. Opening the same endpoint/world pair more than once creates a
-    /// new stream each time; use the returned handle for all later operations.
-    ///
-    /// The first session to an endpoint dials its root connection; later
-    /// sessions to the same endpoint reuse it via
-    /// [`WorldClient::open_session`]. A session to a different endpoint
-    /// always dials a separate connection.
-    ///
-    /// # Errors
-    ///
-    /// Fails if the endpoint is unreachable, the transport cannot allocate a
-    /// stream, or the session-handle space is exhausted. World and hub
-    /// refusals are returned on the opened session stream after its first
-    /// frame is sent.
-    pub async fn open_session(
-        &mut self,
-        addr: EndpointAddr,
-        world: Option<&str>,
-    ) -> Result<WorldSessionHandle> {
-        let endpoint_id = Self::endpoint_id(&addr);
-        // A root whose connection has closed (server disconnect or
-        // restart) can never serve another stream, and every session
-        // keyed to it rides that dead connection: evict both so this
-        // endpoint redials on its own, instead of staying wedged until
-        // `close_all` also drops healthy sessions on other servers.
-        if self
-            .roots
-            .get(&endpoint_id)
-            .is_some_and(WorldClient::is_closed)
-        {
-            self.roots.remove(&endpoint_id);
-            self.sessions
-                .retain(|_, session| session.endpoint_id != endpoint_id);
-        }
-        if !self.roots.contains_key(&endpoint_id) {
-            let root = WorldClient::connect(&self.endpoint, addr).await?;
-            self.roots.insert(endpoint_id.clone(), root);
-        }
-        let session = self
-            .roots
-            .get(&endpoint_id)
-            .context("root inserted above")?
-            .open_session(world)
-            .await?;
-        let handle = self.allocate_session_handle()?;
-        self.sessions.insert(
-            handle,
-            CoordinatedSession {
-                endpoint_id,
-                client: session,
-            },
-        );
-        Ok(handle)
-    }
-
-    /// The live session for `handle`, if it has not been closed or evicted.
-    pub fn session(&mut self, handle: WorldSessionHandle) -> Option<&mut WorldClient> {
-        self.sessions
-            .get_mut(&handle)
-            .map(|session| &mut session.client)
-    }
-
-    /// Whether `handle` currently names a live session.
-    #[must_use]
-    pub fn has_session(&self, handle: WorldSessionHandle) -> bool {
-        self.sessions.contains_key(&handle)
-    }
-
-    /// Number of distinct server endpoints with a root connection.
-    #[must_use]
-    pub fn endpoint_count(&self) -> usize {
-        self.roots.len()
-    }
-
-    /// Number of live sessions across all endpoints.
-    #[must_use]
-    pub fn session_count(&self) -> usize {
-        self.sessions.len()
-    }
-
-    /// Drop one session by handle. Its stream closes; sibling sessions on the
-    /// same connection are unaffected (unlike [`WorldClient::close`], which
-    /// closes the whole connection).
-    pub fn close_session(&mut self, handle: WorldSessionHandle) -> bool {
-        self.sessions.remove(&handle).is_some()
-    }
-
-    /// Drop every session and close every root connection.
-    pub fn close_all(&mut self) {
-        self.sessions.clear();
-        for (_, root) in self.roots.drain() {
-            root.close();
-        }
-    }
-}
+/// Client-side coordinator for concurrent world sessions (split out, #16255).
+mod sessions;
+pub use sessions::{WorldSessionHandle, WorldSessions};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -2563,6 +2454,11 @@ mod tests {
 
     #[tokio::test]
     async fn accept_enforces_per_peer_connection_cap_and_releases_slots() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::accept_enforces_per_peer_connection_cap_and_releases_slots",
+        ) {
+            return;
+        }
         let host = host(Some("admin")).await;
         let peer_key = [71; 32];
         let peer_id: AbuseEndpointId = *iroh_base::SecretKey::from_bytes(&peer_key)
@@ -2761,6 +2657,11 @@ mod tests {
 
     #[tokio::test]
     async fn successful_join_switches_only_that_stream_to_authorized_limits() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::successful_join_switches_only_that_stream_to_authorized_limits",
+        ) {
+            return;
+        }
         let host = host(Some("admin")).await;
         let client_ep = endpoint().await;
         let mut inviter = WorldClient::connect(&client_ep, host.addr.clone())
@@ -2944,6 +2845,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_records_client_rejects_over_count_page() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_records_client_rejects_over_count_page",
+        ) {
+            return;
+        }
         let mut map = serde_json::Map::new();
         for i in 0..=crate::world::MAX_RECORDS {
             map.insert(format!("k{i:05}"), serde_json::json!(i));
@@ -2959,6 +2865,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_records_client_rejects_oversized_value() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_records_client_rejects_oversized_value",
+        ) {
+            return;
+        }
         let page = records_page(
             serde_json::json!({"a": "x".repeat(crate::world::MAX_RECORD_VALUE_BYTES + 1)}),
             None,
@@ -2972,6 +2883,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_records_client_rejects_control_char_key() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_records_client_rejects_control_char_key",
+        ) {
+            return;
+        }
         let page = records_page(serde_json::json!({"a\u{1}b": 1}), None);
         let err = rogue_records(vec![page]).await.unwrap_err();
         assert!(
@@ -2982,6 +2898,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_records_client_rejects_stuck_cursor() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_records_client_rejects_stuck_cursor",
+        ) {
+            return;
+        }
         // One page, repeated forever: next_after never advances past "a".
         let page = records_page(serde_json::json!({"a": 1}), Some("a"));
         let err = rogue_records(vec![page]).await.unwrap_err();
@@ -2994,6 +2915,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_records_client_rejects_duplicate_key_across_pages() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_records_client_rejects_duplicate_key_across_pages",
+        ) {
+            return;
+        }
         let pages = vec![
             records_page(serde_json::json!({"a": 1, "b": 2}), Some("b")),
             records_page(serde_json::json!({"b": 3}), None),
@@ -3007,6 +2933,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_records_client_rejects_out_of_order_page() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_records_client_rejects_out_of_order_page",
+        ) {
+            return;
+        }
         let pages = vec![
             records_page(serde_json::json!({"m": 1}), Some("m")),
             records_page(serde_json::json!({"a": 2}), None),
@@ -3020,6 +2951,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_records_client_rejects_mismatched_cursor() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_records_client_rejects_mismatched_cursor",
+        ) {
+            return;
+        }
         let page = records_page(serde_json::json!({"a": 1}), Some("zzz"));
         let err = rogue_records(vec![page]).await.unwrap_err();
         assert!(
@@ -3030,6 +2966,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_records_client_rejects_mistyped_cursor() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_records_client_rejects_mistyped_cursor",
+        ) {
+            return;
+        }
         // next_after as a number: present but mistyped must be
         // refused as malformed (#6778), never read as the final page
         // while the host may hold more records.
@@ -3048,6 +2989,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_records_client_rejects_empty_page_with_cursor() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_records_client_rejects_empty_page_with_cursor",
+        ) {
+            return;
+        }
         // Issue #6578, Defect E: an empty page carrying an advancing
         // cursor contributes no records, so the RecordsBudget never
         // moves and the loop never ends (the rogue host repeats the
@@ -3066,6 +3012,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_records_client_rejects_empty_first_page_with_cursor() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_records_client_rejects_empty_first_page_with_cursor",
+        ) {
+            return;
+        }
         // The same shape on the very first page: no prior cursor
         // exists, but an empty page with a cursor is malformed
         // regardless of position (#6578).
@@ -3079,6 +3030,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_records_client_accepts_empty_final_page() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_records_client_accepts_empty_final_page",
+        ) {
+            return;
+        }
         // The legitimate empty-page shape (#6578 control): a final
         // empty page whose cursor is null terminates the read.
         let pages = vec![
@@ -3092,6 +3048,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_records_client_accepts_conforming_pages() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_records_client_accepts_conforming_pages",
+        ) {
+            return;
+        }
         let pages = vec![
             records_page(serde_json::json!({"a": 1, "b": 2}), Some("b")),
             records_page(serde_json::json!({"c": 3}), None),
@@ -3103,6 +3064,11 @@ mod tests {
 
     #[tokio::test]
     async fn peers_invite_join_chat_and_catch_up_over_iroh() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::peers_invite_join_chat_and_catch_up_over_iroh",
+        ) {
+            return;
+        }
         let host = host(Some("admin")).await;
         let client_ep = endpoint().await;
 
@@ -3161,6 +3127,11 @@ mod tests {
 
     #[tokio::test]
     async fn caps_ceiling_is_admin_only_over_iroh_and_applies_at_once() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::caps_ceiling_is_admin_only_over_iroh_and_applies_at_once",
+        ) {
+            return;
+        }
         let host = host(Some("admin")).await;
         let client_ep = endpoint().await;
 
@@ -3565,6 +3536,11 @@ mod tests {
 
     #[tokio::test]
     async fn execution_profile_can_be_queried_and_updated_over_iroh() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::execution_profile_can_be_queried_and_updated_over_iroh",
+        ) {
+            return;
+        }
         let host = host(Some("admin")).await;
         let client_ep = endpoint().await;
 
@@ -3631,6 +3607,93 @@ mod tests {
 
         client_ep.close().await;
         host.router.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn presentation_policy_is_public_to_read_and_admin_only_to_set_over_iroh() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::presentation_policy_is_public_to_read_and_admin_only_to_set_over_iroh",
+        ) {
+            return;
+        }
+        let host = host(Some("admin")).await;
+        let client_ep = endpoint().await;
+
+        // A fresh world holds the default policy, readable with no token:
+        // the policy is pre-join metadata (#5970 §5).
+        let mut outsider = WorldClient::connect(&client_ep, host.addr.clone())
+            .await
+            .unwrap();
+        let fresh = outsider.presentation_policy().await.unwrap();
+        assert_eq!(fresh["assets"]["max_rung"], "rich");
+        assert_eq!(fresh["shaders"]["enabled"], false);
+        outsider.close();
+
+        let mut policy = id_core::presentation_policy::PresentationPolicy::default();
+        policy.assets.max_rung = id_core::presentation_policy::Rung::Tileset;
+        policy.assets.user_uploads = id_core::presentation_policy::Permit::Deny;
+
+        // A wrong admin token is refused and changes nothing.
+        let mut intruder = WorldClient::connect(&client_ep, host.addr.clone())
+            .await
+            .unwrap();
+        let refused = intruder.set_presentation_policy("wrong", &policy).await;
+        assert!(refused.is_err());
+        intruder.close();
+        assert_eq!(
+            host.world.presentation_policy().await.unwrap(),
+            Default::default()
+        );
+
+        // The admin sets it; the reply and a later read both carry it.
+        let mut admin = WorldClient::connect(&client_ep, host.addr.clone())
+            .await
+            .unwrap();
+        let saved = admin
+            .set_presentation_policy("admin", &policy)
+            .await
+            .unwrap();
+        assert_eq!(saved["assets"]["max_rung"], "tileset");
+        assert_eq!(saved["assets"]["user_uploads"], "deny");
+        admin.close();
+        assert_eq!(host.world.presentation_policy().await.unwrap(), policy);
+
+        let mut reader = WorldClient::connect(&client_ep, host.addr.clone())
+            .await
+            .unwrap();
+        let read = reader.presentation_policy().await.unwrap();
+        assert_eq!(read, saved);
+        reader.close();
+
+        client_ep.close().await;
+        host.router.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn a_presentation_policy_reply_must_carry_a_policy_object() {
+        let ok = WorldClient::presentation_policy_from_reply(
+            &serde_json::json!({"type": "presentation_policy", "policy": {"assets": {}}, "message": "ok"}),
+            "refused",
+        )
+        .unwrap();
+        assert_eq!(ok, serde_json::json!({"assets": {}}));
+        for bad in [
+            serde_json::json!({"type": "presentation_policy", "message": "ok"}),
+            serde_json::json!({"type": "presentation_policy", "policy": null, "message": "ok"}),
+            serde_json::json!({"type": "presentation_policy", "policy": 3, "message": "ok"}),
+        ] {
+            let error = WorldClient::presentation_policy_from_reply(&bad, "refused").unwrap_err();
+            assert!(
+                error.to_string().contains("malformed presentation policy"),
+                "{bad}: {error}"
+            );
+        }
+        let error = WorldClient::presentation_policy_from_reply(
+            &serde_json::json!({"type": "error", "message": "admin denied"}),
+            "refused",
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "admin denied");
     }
 
     #[test]
@@ -3949,6 +4012,11 @@ mod tests {
 
     #[tokio::test]
     async fn paged_records_survive_the_iroh_frame_limit() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::paged_records_survive_the_iroh_frame_limit",
+        ) {
+            return;
+        }
         let ep = endpoint().await;
         let world = WorldHandle::spawn_with_program(
             WorldCore::new("lobby", WorldLimits::default()).unwrap(),
@@ -3988,6 +4056,11 @@ mod tests {
 
     #[tokio::test]
     async fn one_connection_reaches_many_worlds_and_many_clients_share_a_host() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::one_connection_reaches_many_worlds_and_many_clients_share_a_host",
+        ) {
+            return;
+        }
         let ep = endpoint().await;
         let opener = crate::world_hub::testing::MemoryOpener::new(false);
         let dyn_opener: Arc<dyn crate::world_hub::WorldOpener> = opener.clone();
@@ -4043,6 +4116,11 @@ mod tests {
 
     #[tokio::test]
     async fn invite_helper_returns_the_capability_or_the_hosts_reason() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::invite_helper_returns_the_capability_or_the_hosts_reason",
+        ) {
+            return;
+        }
         let host = host(Some("admin")).await;
         let client_ep = endpoint().await;
 
@@ -4050,7 +4128,7 @@ mod tests {
             .await
             .unwrap();
         let capability = ok.invite("admin", "ann", None, None).await.unwrap();
-        assert!(!capability.is_empty());
+        assert_ne!(capability, "");
 
         let mut bad = WorldClient::connect(&client_ep, host.addr.clone())
             .await
@@ -4073,6 +4151,11 @@ mod tests {
 
     #[tokio::test]
     async fn node_identity_alone_grants_nothing() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::node_identity_alone_grants_nothing",
+        ) {
+            return;
+        }
         let host = host(Some("admin")).await;
         let client_ep = endpoint().await;
 
@@ -4106,6 +4189,11 @@ mod tests {
 
     #[tokio::test]
     async fn oversized_and_invalid_frames_are_rejected_without_a_panic() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::oversized_and_invalid_frames_are_rejected_without_a_panic",
+        ) {
+            return;
+        }
         let host = host(None).await;
         let client_ep = endpoint().await;
 
@@ -4149,6 +4237,11 @@ mod tests {
 
     #[tokio::test]
     async fn sessions_per_connection_are_bounded() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::sessions_per_connection_are_bounded",
+        ) {
+            return;
+        }
         let host = host(None).await;
         let client_ep = endpoint().await;
         let conn = client_ep
@@ -4189,6 +4282,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_coordinator_surfaces_connection_session_limit_without_redialing() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_coordinator_surfaces_connection_session_limit_without_redialing",
+        ) {
+            return;
+        }
         let host = host(Some("admin")).await;
         let client_ep = endpoint().await;
         let capability = invite_for(&client_ep, &host.addr, None, "ann").await;
@@ -4283,6 +4381,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_coordinator_surfaces_world_hub_limit_without_redialing() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_coordinator_surfaces_world_hub_limit_without_redialing",
+        ) {
+            return;
+        }
         let (router, hub, addr, host_ep) = hub_host_with_limits(crate::world_hub::HubLimits {
             max_sessions: 1,
             ..crate::world_hub::HubLimits::default()
@@ -4386,6 +4489,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_coordinator_holds_two_worlds_on_one_endpoint_concurrently() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_coordinator_holds_two_worlds_on_one_endpoint_concurrently",
+        ) {
+            return;
+        }
         let (router, hub, addr, host_ep) = hub_host().await;
         let client_ep = endpoint().await;
         let cap_alpha = invite_for(&client_ep, &addr, Some("alpha"), "ann").await;
@@ -4475,6 +4583,11 @@ mod tests {
 
     #[tokio::test]
     async fn coordinator_session_cannot_lease_another_world_via_prekeyed_first_frame() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::coordinator_session_cannot_lease_another_world_via_prekeyed_first_frame",
+        ) {
+            return;
+        }
         // Issue #4576: a session the coordinator opened for world `alpha`
         // must not end up leased to `beta` because its first frame arrives
         // pre-keyed with `"world": "beta"`. The bound world wins in
@@ -4532,6 +4645,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_coordinator_keeps_same_world_sessions_independent_by_handle() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_coordinator_keeps_same_world_sessions_independent_by_handle",
+        ) {
+            return;
+        }
         let host = host(Some("admin")).await;
         let client_ep = endpoint().await;
         let cap_ann = invite_for(&client_ep, &host.addr, None, "ann").await;
@@ -4602,6 +4720,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_coordinator_spans_distinct_server_endpoints() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::test_coordinator_spans_distinct_server_endpoints",
+        ) {
+            return;
+        }
         let host_a = host(Some("admin")).await;
         let host_b = host(Some("admin")).await;
         let client_ep = endpoint().await;
@@ -4684,6 +4807,11 @@ mod tests {
 
     #[tokio::test]
     async fn second_join_through_coordinator_does_not_mutate_the_journal() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::second_join_through_coordinator_does_not_mutate_the_journal",
+        ) {
+            return;
+        }
         let host = host(Some("admin")).await;
         let client_ep = endpoint().await;
         let cap = invite_for(&client_ep, &host.addr, None, "ann").await;
@@ -4734,6 +4862,11 @@ mod tests {
 
     #[tokio::test]
     async fn coordinator_replaces_a_closed_root_connection_on_reopen() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::coordinator_replaces_a_closed_root_connection_on_reopen",
+        ) {
+            return;
+        }
         let host = host(Some("admin")).await;
         let client_ep = endpoint().await;
         let cap = invite_for(&client_ep, &host.addr, None, "ann").await;

@@ -23,6 +23,7 @@
 # store) and is read at service start.
 let
   homeDir = "/home/user";
+  acpxPlugin = inputs.nix-openclaw.packages.${system}.openclaw-runtime-plugin-acpx;
   # Local service ports, repeated here because OpenClaw's config is
   # rendered as data, not shell env. (The provider-proxy ports that
   # once had to stay in sync with home/common/default.nix are all
@@ -42,6 +43,38 @@ let
     inherit models;
   };
   model = id: name: { inherit id name; };
+
+  # Telegram load fix (code#1029): nix-openclaw's stage-runtime creates
+  # lib/node_modules/openclaw/dist-runtime as a symlink to dist (module
+  # identity), and bundled-plugin discovery prefers the dist-runtime
+  # spelling — but the gateway's fs-safe plugin loader runs with
+  # rejectSymlinks, so the bundled telegram channel fails to load:
+  # "plugin module path escapes plugin root or fails alias checks:
+  # .../dist-runtime/extensions/telegram/index.js | symlink path
+  # component not allowed". Rebuild the gateway without the symlink:
+  # discovery then falls back to the canonical dist/extensions tree
+  # (same files, no symlink component, module identity preserved).
+  # The bundle only wraps the gateway binary via OPENCLAW_GATEWAY_BIN,
+  # so point it at the fixed gateway. Drop both overrides once
+  # upstream stops staging the symlink or the loader admits
+  # in-package aliases.
+  openclawGatewayNoDistRuntime = pkgs.openclaw-gateway.overrideAttrs (old: {
+    # Inside installPhase, not a post* hook: the npm gateway package
+    # sets dontFixup = true (no fixup phase), and its custom
+    # installPhase script path bypasses the postInstall hook — both
+    # were tried first and the symlink survived (code#1029).
+    installPhase = ''
+      runHook preInstall
+      ${old.installPhase}
+      rm -f $out/lib/node_modules/openclaw/dist-runtime
+      runHook postInstall
+    '';
+  });
+  openclawPackageNoDistRuntime = pkgs.openclaw.overrideAttrs (old: {
+    env = (old.env or { }) // {
+      OPENCLAW_GATEWAY_BIN = "${openclawGatewayNoDistRuntime}/bin/openclaw";
+    };
+  });
 in
 {
   imports = [ inputs.nix-openclaw.homeManagerModules.openclaw ];
@@ -52,19 +85,39 @@ in
   # #1243) so OpenClaw sessions land on the standing shared
   # `opencode serve` at 127.0.0.1:13420 instead of a private per-process
   # server; codex runs the local wrapper in ~/.openclaw/acpx
-  # (bundled adapter, no npx fetch); agy is the system
-  # antigravity-acp server. There is deliberately NO claude agent
-  # here: Drew's order 2026-11-08 - nothing automated may spawn the
+  # (bundled adapter, no npx fetch); agy runs the CLI's built-in `agy acp`
+  # server. The separate agy_acp_server has independent auth state and
+  # prompts for browser OAuth; the CLI server reuses its existing Google
+  # login (verified end-to-end 2026-11-22, code#12766). There is deliberately
+  # NO claude agent here: Drew's order 2026-11-08 - nothing automated may spawn the
   # real Claude Code CLI (code#7098); its old wrapper path is now a
   # fail-closed stub.
   # FALLBACK (#1243): to revert opencode to the private-server path,
   # restore opencode.command below (and agents.opencode in the embedded
   # acpx override) to "/etc/profiles/per-user/user/bin/opencode acp".
+  # code#1711: the codex ACP adapter resolves from the Nix store via a
+  # stable symlink, and the managed wrapper below (separate name, so
+  # plugin admission cannot rewrite it) runs it. OpenClaw's generated
+  # wrappers in ~/.openclaw/acpx stay untouched as rollback until the
+  # plugin-captures tree is removed after verification.
+  home.file = {
+    ".openclaw/acpx/bin/codex-acp.mjs".source =
+      "${acpxPlugin}/node_modules/@agentclientprotocol/codex-acp/dist/index.js";
+    ".openclaw/acpx/managed-codex-acp-wrapper.mjs".source = ./acpx/codex-acp-wrapper.mjs;
+    ".openclaw/acpx/managed-muse-agent-acp-wrapper.mjs".source = ./acpx/muse-agent-acp-wrapper.mjs;
+    ".openclaw/acpx/home-dir.mjs".source = ./acpx/home-dir.mjs;
+  };
   home.file.".acpx/config.json".text = builtins.toJSON {
     agents = {
       opencode.command = "/home/user/code/bin/opencode-acp-adapter.mjs --server http://127.0.0.1:13420";
-      codex.command = "/home/user/.openclaw/acpx/codex-acp-wrapper.mjs";
-      agy.command = "/run/current-system/sw/bin/agy_acp_server";
+      codex.command = "/home/user/.openclaw/acpx/managed-codex-acp-wrapper.mjs";
+      agy.command = "/etc/profiles/per-user/user/bin/agy acp";
+      # muse (#2012, Drew GO 2026-10-28): the ACP<->MSP adapter in this
+      # repo (home/openclaw/acpx/muse-agent-acp-wrapper.mjs) driving the
+      # laptop Muse CLI's `muse serve`. Not a model route: the agent
+      # loop is the muse program itself, auth is its own OAuth login,
+      # and the adapter deletes META_API_KEY from the child env.
+      muse.command = "/home/user/.openclaw/acpx/managed-muse-agent-acp-wrapper.mjs";
     };
   };
 
@@ -79,15 +132,21 @@ in
   # proxy-supervisor era). The commandcode-proxy and agy-proxy units
   # themselves are gone — commandcode in the 2026-11-06 proxy-infra
   # decommission, agy on 2026-10-30 — so their After entries below
-  # are gone too. Only mcpx and the embedding server are Wanted.
+  # are gone too. Only mcpx is Wanted; the embedding server is
+  # Required (see the gateway unit below).
   # Stable local embedding endpoint for memory-lancedb (#1300 phase 1):
   # a dedicated llama-server on a FIXED loopback port, reusing the
   # llama.cpp build and the Qwen3-Embedding-0.6B GGUF that OpenCode's
   # messaging embeddings already keep in ~/.cache/opencode (OpenCode's
   # own per-process embedding servers use dynamic ports, which a static
   # gateway config cannot point at). If that cache is ever cleared, the
-  # ConditionPathExists below fails this unit loudly instead of the
-  # gateway silently losing vector recall.
+  # ConditionPathExists below makes systemd SKIP this unit — silently:
+  # an unmet condition is not a failure, the unit simply never starts
+  # (#18289). The loud failure lives on the gateway side: the gateway
+  # Requires this unit, and its ExecStartPre embedding gate refuses to
+  # start the gateway while the model file is missing or the embedding
+  # endpoint is dead, so a loss of vector recall surfaces as a failed
+  # gateway unit instead of passing unnoticed.
   systemd.user.services.openclaw-embedding = {
     Unit = {
       Description = "Local embedding server for OpenClaw memory (llama.cpp)";
@@ -111,8 +170,20 @@ in
         "opencode.service"
       ];
       Wants = [
-        "openclaw-embedding.service"
         "mcpx.service"
+      ];
+      # #18289: the embedding server is a hard dependency, not a
+      # want: memory-lancedb points at its fixed loopback endpoint,
+      # so a gateway running without it has silently lost vector
+      # recall. Requires pulls the unit in; the ExecStartPre
+      # embedding gate below is what makes its absence LOUD (a
+      # condition-skipped required unit does not by itself fail the
+      # gateway, so the gate checks the model file and the endpoint
+      # and fails the gateway start when either is missing).
+      # Guarded by .github/scripts/check-openclaw-unit-wants.sh
+      # (#18289): dropping the Requires or the gate fails CI.
+      Requires = [
+        "openclaw-embedding.service"
       ];
       # The 2026-11-04 death: a restart raced the OpenCode server's
       # service record, ExecStartPre failed five times inside the
@@ -120,8 +191,39 @@ in
       # start-limit-hit — down for a day, silently. A transient
       # pre-start failure must never be able to do that again: wide
       # window, generous burst, slower restart spacing.
+      # #2875: the gateway's tokens come from /run/secrets/openclaw/*,
+      # which sops-nix materializes only on hosts that declare
+      # nixos/hosts/amd-openclaw-secrets.nix (the amd host block). This
+      # home module is imported for every host that includes
+      # nixos/users/user, so on a host without those secrets (the Intel
+      # `nixos` host) the unit could only ever fail. Skip it explicitly
+      # there instead of letting it crash-loop against a missing
+      # credential file: a condition-skipped unit is inactive and quiet,
+      # and it starts by itself the moment the host declares the
+      # secrets. Delete this when every host carrying the user env also
+      # carries its own openclaw secrets.
+      # Guarded by .github/scripts/check-openclaw-unit-wants.sh (#2875):
+      # while any host block in nixos/hosts/default.nix lacks an
+      # openclaw secrets import, dropping this condition fails CI.
+      ConditionPathExists = "/run/secrets/openclaw/gateway-token";
       StartLimitIntervalSec = "600";
       StartLimitBurst = 30;
+    };
+    # Boot enablement (#9818): the nix-openclaw module renders this
+    # unit with NO [Install] section, so nothing ever pulled it in:
+    # `systemctl is-enabled` read "linked", the unit was absent from
+    # default.target.wants, and the gateway simply never started at
+    # boot/login — found inactive on 2026-11-14 by the pilot on
+    # issue #1190 (port 18789 refusing) and started by hand.
+    # Restart=always cannot help a unit that was never started.
+    # WantedBy=default.target makes home-manager link it into
+    # default.target.wants, exactly like openclaw-embedding above,
+    # so the gateway starts with the user session and Restart=always
+    # (module default) recovers it from any later death. The
+    # comment-loop pre-filter (comment-loop/) additionally carries
+    # a documented start step as the runtime backstop.
+    Install = {
+      WantedBy = [ "default.target" ];
     };
     Service = {
       RestartSec = lib.mkForce "5s"; # module default is 1s — the burst spacing that let 2026-11-04 happen
@@ -160,6 +262,32 @@ in
             exit 1
           fi
           printf 'Basic %s' "$(printf 'opencode:%s' "$PW" | ${pkgs.coreutils}/bin/base64 -w0)" > "$HOME/.local/state/openclaw/opencode-server-auth"
+          # openclaw-embedding-gate (#18289): never start healthy
+          # against a dead embedding endpoint. The embedding unit is
+          # condition-skipped (silently) when the GGUF cache file is
+          # gone, and memory-lancedb points at the fixed endpoint
+          # regardless — so check both, loudly: a missing model file
+          # fails this start at once, and an endpoint that never
+          # answers fails it after the wait. Either way the gateway
+          # unit lands in a failed state with this message in the
+          # journal instead of running without vector recall.
+          model="$HOME/.cache/opencode/models/Qwen3-Embedding-0.6B-Q8_0.gguf"
+          if [ ! -f "$model" ]; then
+            echo "openclaw-embedding-gate: $model is missing — the embedding server cannot run; refusing to start the gateway without vector recall (restore the OpenCode model cache)" >&2
+            exit 1
+          fi
+          healthy=""
+          for attempt in $(seq 1 90); do
+            if ${pkgs.curl}/bin/curl -fsS -o /dev/null "http://127.0.0.1:${toString embeddingPort}/health" 2>/dev/null; then
+              healthy=1
+              break
+            fi
+            sleep 2
+          done
+          if [ -z "$healthy" ]; then
+            echo "openclaw-embedding-gate: embedding endpoint http://127.0.0.1:${toString embeddingPort}/health never became healthy — refusing to start the gateway against a dead embedding server" >&2
+            exit 1
+          fi
         ''
       );
     };
@@ -167,6 +295,8 @@ in
 
   programs.openclaw = {
     enable = true;
+    # Telegram load fix (code#1029): see openclawGatewayNoDistRuntime above.
+    package = openclawPackageNoDistRuntime;
     systemd.enable = true;
 
     # Gateway runtime env: a value that names an existing file is read
@@ -272,7 +402,17 @@ in
       "matrix"
       "signal"
       "codex" # native Codex app-server harness
-      "copilot" # GitHub Copilot agent runtime
+      # NOTE: no "copilot" entry here — since #9551 Part A (Drew
+      # order 2026-11-13) the gateway settings below set
+      # plugins.entries.copilot.enabled = false (its only live
+      # surface was the model picker; its ACP harness is already
+      # excluded from acpx allowedAgents). The pinned nix-openclaw
+      # module asserts a selected runtime plugin is never disabled
+      # in plugins.entries, so selecting it here made the whole
+      # system evaluation fail (latent break, found at the
+      # 2026-11-15 switch). The plugin stays unpackaged and the
+      # picker stays clean; re-enable by restoring this line AND
+      # flipping the entries flag below together.
       "opencode" # OpenCode Zen/Go provider
       "deepseek" # DeepSeek provider (plan routes are via the local proxies below)
       "meta" # Meta provider
@@ -287,7 +427,13 @@ in
       "diffs" # diff rendering for code review in chat
       "tokenjuice" # context compression
       "memory-lancedb" # LanceDB long-term memory; owns plugins.slots.memory (#1300 phase 1)
-      "memory-wiki" # Wiki-backed memory search; favorable evaluation recorded on #6167
+      # NOTE: no "memory-wiki" entry here — like telegram, it is a
+      # bundled core plugin (ships in the gateway package's
+      # dist/extensions), so it is absent from the runtime-plugin
+      # catalog and listing it here fails evaluation ("unsupported
+      # ids: memory-wiki", d42d6cb3c3; broke every amd switch from
+      # 2026-11-12 until this fix). It stays enabled via
+      # plugins.entries."memory-wiki".enabled below (#6167).
     ];
 
     # Instance-local skills that encode how this fleet works.
@@ -391,6 +537,18 @@ in
           dmPolicy = "allowlist";
           allowFrom = [ "U0CBX163G8Z" ]; # Drew
           groupPolicy = "allowlist";
+          # Channel allowlist (groupPolicy = "allowlist" drops every
+          # channel not named here). #alignment (code#2170): the shared
+          # Muse/Aster room, bound and send/read/reply-verified
+          # 2026-11-03; topology ruled one shared channel, one thread
+          # per dispatch ID (Drew, 2026-11-10). Mention-gated, like
+          # every channel: OpenClaw answers mentions, not chatter.
+          channels = {
+            "C0CBYQR65LL" = {
+              enabled = true;
+              requireMention = true;
+            };
+          };
         };
         # Telegram wired 2026-11-07: bot @shed_openclaw_bot (Shed),
         # created via BotFather from Drew's account; token via env
@@ -415,7 +573,15 @@ in
       # underlying pools are reached exclusively through OpenCode
       # routes (see QUOTAS.md).
       models = {
-        mode = "merge";
+        # Part A remainder of #9551 (Drew order 2026-11-13): use only
+        # the explicitly configured OpenCode route provider below. In
+        # `merge`, OpenClaw retains built-in picker providers (including
+        # Claude CLI and Copilot); `replace` removes those catalogue
+        # entries and their provider groups. Restore Claude CLI by
+        # changing this to "merge". To restore Copilot too, also restore
+        # its runtimePlugins entry above and set plugins.entries.copilot
+        # enabled below (both restore steps are documented there).
+        mode = "replace";
         providers = {
           # The OpenCode server facade fronts the route pools
           # (#2518): each model id is an opencode-route pool. The
@@ -433,12 +599,18 @@ in
               provider = "default";
               id = "OPENCODE_SERVER_AUTH";
             };
+            # Picker names are plain pool names (Drew order
+            # 2026-11-13, #9551 Part A): no "(OpenCode route pool)"
+            # suffix, and the Small pool is listed with the other
+            # five -- it exists as a route and was the only one not
+            # exposed here.
             models = [
-              (model "workhorse" "Workhorse (OpenCode route pool)")
-              (model "speed" "Speed (OpenCode route pool)")
-              (model "specialist" "Specialist (OpenCode route pool)")
-              (model "summit" "Summit (OpenCode route pool)")
-              (model "scout" "Scout (OpenCode route pool)")
+              (model "workhorse" "Workhorse pool")
+              (model "speed" "Speed pool")
+              (model "specialist" "Specialist pool")
+              (model "summit" "Summit pool")
+              (model "scout" "Scout pool")
+              (model "small" "Small pool")
             ];
           };
         };
@@ -500,9 +672,11 @@ in
         # so the acpx startup check never resolves a harness to an
         # npx-fetched adapter (that fetch hangs on this laptop's flaky
         # npmjs route; 120s check timeout, 2026-10-26). codex runs
-        # the local wrapper in ~/.openclaw/acpx (adapter bundled with
-        # the acpx plugin; the store repoint is code#1711); agy runs the
-        # system antigravity-acp binary. Drew enabled all four
+        # the managed wrapper in ~/.openclaw/acpx (adapter resolves
+        # from the Nix store, code#1711); agy runs the CLI's built-in
+        # `agy acp` server, which reuses the CLI's Google login; the
+        # separate system agy_acp_server prompts for separate browser OAuth
+        # (verified end-to-end 2026-11-22, code#12766). Drew enabled all four
         # 2026-10-28; claude was REMOVED 2026-11-08 by Drew's order -
         # the real Claude Code CLI must never be spawned headlessly
         # (code#7098: a headless CLI run blanked
@@ -513,6 +687,7 @@ in
           "opencode"
           "codex"
           "agy"
+          "muse"
         ];
         dispatch.enabled = true;
       };
@@ -551,17 +726,25 @@ in
                 ];
               };
               agents.codex = {
-                command = "/home/user/.openclaw/acpx/codex-acp-wrapper.mjs";
+                command = "/home/user/.openclaw/acpx/managed-codex-acp-wrapper.mjs";
+              };
+              agents.muse = {
+                command = "/home/user/.openclaw/acpx/managed-muse-agent-acp-wrapper.mjs";
               };
               agents.agy = {
-                command = "/run/current-system/sw/bin/agy_acp_server";
+                command = "/etc/profiles/per-user/user/bin/agy acp";
               };
             };
           };
           slack.enabled = true;
           telegram.enabled = true;
           codex.enabled = true;
-          copilot.enabled = true;
+          # Hidden from the model picker (Drew order 2026-11-13,
+          # #9551 Part A): the Copilot plugin's only live surface was
+          # its picker provider -- its ACP harness is already not in
+          # acpx allowedAgents above. Re-enable here in settings to
+          # make Copilot visible in the picker again.
+          copilot.enabled = false;
           "memory-lancedb" = {
             enabled = true;
             # Conversation access for the plugin's typed hooks. Without

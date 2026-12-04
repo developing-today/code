@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): recovery-pass note (CODE-6R). The original census lane applied this issue's label fixes before it was interrupted, but its census comment never landed; recording it here after live verification.
+
+STRENGTHS: complete repro and acceptance (failing mcpx test names + commands in the body); actively triaged.
+GAPS: none material for pickup.
+FIXES I APPLIED: none needed in this pass — verified live that the earlier fixes are in place: priority raised normal -> high (mcpx is a daily-driver surface) and the stale status/blocked removed; the queue/blocked label stands because the mcpx-tool-bridge #2940 gate is real and still open.
+REMAINS: fix the failing mcpx tests once #2940's gate clears; no Drewry decision needed.

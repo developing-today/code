@@ -1,5 +1,5 @@
-// The AA cost explorer as data. The source of record is the Supabase
-// `ainventory` schema (the AA import: v_rankings,
+// The AA cost explorer as data. The source of record is the Turso
+// `ainventory_*` tables (the AA import: v_rankings,
 // v_threshold_metrics, measurement_events (the canonical benchmark
 // store, code#4401), and the Test_Runs data in sheet_rows, read
 // through v_latest_import_batch where the store carries batch identity). The collector
@@ -23,10 +23,10 @@ import type {
   AaThreshold,
 } from "./model.ts";
 import { isIsoDate } from "./validate.ts";
-import { serviceIdFor } from "./quota-gather-map.ts";
+import { antigravityPoolForModel, serviceIdFor } from "./quota-gather-map.ts";
 
 // --- scalar coercion ---------------------------------------------------------
-// The Supabase Management API serializes numeric columns as JSON
+// The store's JSON sections can carry numeric columns as JSON
 // strings, so every number crosses a coercion gate here; anything
 // unparseable becomes null ("not measured"), never 0.
 //
@@ -410,15 +410,36 @@ interface MetricRow {
 /** Non-dominated keys on one axis pair (both axes "lower wins" after
  * the caller's sign flips). Rows missing either axis never qualify. */
 function paretoKeys(rows: MetricRow[], pick: (r: MetricRow) => [number, number] | null): Set<string> {
-  const pts = rows
+  const picked = rows
     .map((r) => ({ key: r.key, xy: pick(r) }))
     .filter((p): p is { key: string; xy: [number, number] } => p.xy !== null);
   const out = new Set<string>();
-  for (const p of pts) {
-    const dominated = pts.some(
-      (q) => q !== p && q.xy[0] <= p.xy[0] && q.xy[1] <= p.xy[1] && (q.xy[0] < p.xy[0] || q.xy[1] < p.xy[1]),
-    );
-    if (!dominated) out.add(p.key);
+  // A NaN coordinate is incomparable under the old <= dominance rule.
+  const pts = picked.filter((p) => {
+    if (Number.isNaN(p.xy[0]) || Number.isNaN(p.xy[1])) {
+      out.add(p.key);
+      return false;
+    }
+    return true;
+  });
+  // Sort once, then sweep equal-x groups: only the lowest y in a group can
+  // survive, unless a strictly lower-x group already has an equal/better y.
+  // This replaces the previous all-pairs dominance scan with O(n log n).
+  const compare = (a: number, b: number) => (a < b ? -1 : a > b ? 1 : 0);
+  pts.sort((a, b) => compare(a.xy[0], b.xy[0]) || compare(a.xy[1], b.xy[1]));
+  let bestY = Number.POSITIVE_INFINITY;
+  let hasPreviousX = false;
+  for (let start = 0; start < pts.length; ) {
+    let end = start + 1;
+    const x = pts[start].xy[0];
+    while (end < pts.length && pts[end].xy[0] === x) end++;
+    const groupMinY = pts[start].xy[1];
+    if (!hasPreviousX || bestY > groupMinY) {
+      for (let i = start; i < end && pts[i].xy[1] === groupMinY; i++) out.add(pts[i].key);
+    }
+    bestY = Math.min(bestY, groupMinY);
+    hasPreviousX = true;
+    start = end;
   }
   return out;
 }
@@ -808,8 +829,11 @@ export const SECTION_RISK_SECTIONS = ["workhorse", "speed", "specialist", "summi
  *    pool id (serviceIdFor: _claude -> anthropic:claude-pro,
  *    _muse/meta -> meta, _openai -> _openai.main);
  *  - split pools: a pool id under the door with a dot suffix serves
- *    the door (_antigravity.gemini / _antigravity.claude-gpt serve
- *    _antigravity; opencode-go.<workspace> serves opencode-go);
+ *    the door (opencode-go.<workspace> serves opencode-go). The
+ *    _antigravity split is the exception: its pools split by MODEL,
+ *    so sectionPoolIdsFromConfig attributes _antigravity leaves
+ *    per-model via antigravityPoolForModel instead of this door
+ *    join (#9170);
  *  - plan doors: *-plan pseudo-providers in routes map to the pools
  *    of their base provider (opencode-go-plans -> opencode-go.*,
  *    openai-plan -> _openai.main/_openai.alt, mistral-plan -> mistral). */
@@ -844,10 +868,31 @@ export function sectionPoolIdsFromConfig(text: string, poolIds: readonly string[
       out[section] = [];
       continue;
     }
-    const doors = new Set([...leaves].map((leaf) => leaf.split("/")[0]));
-    out[section] = [
-      ...new Set(poolIds.filter((poolId) => [...doors].some((door) => poolServesDoor(poolId, door)))),
-    ].sort();
+    const doors = new Set<string>();
+    const pools = new Set<string>();
+    for (const leaf of leaves) {
+      const slash = leaf.indexOf("/");
+      const door = slash === -1 ? leaf : leaf.slice(0, slash);
+      // Split-pool exception (#9170): the _antigravity door fans out
+      // to two pools split BY MODEL, so door-level membership would
+      // join both pools to any section touching the door — a healthy
+      // _antigravity.claude-gpt would suppress the speed section's
+      // alert even when speed's only Antigravity leaf is a Gemini
+      // model. Preserve the leaf model and apply the gatherer's own
+      // attribution (antigravityPoolForModel): a Gemini leaf serves
+      // only _antigravity.gemini, any other leaf only
+      // _antigravity.claude-gpt.
+      if (door === "_antigravity" && slash !== -1) {
+        const pool = antigravityPoolForModel(leaf.slice(slash + 1));
+        if (poolIds.includes(pool)) pools.add(pool);
+        continue;
+      }
+      doors.add(door);
+    }
+    for (const poolId of poolIds) {
+      if ([...doors].some((door) => poolServesDoor(poolId, door))) pools.add(poolId);
+    }
+    out[section] = [...pools].sort();
   }
   return out;
 }
@@ -1003,6 +1048,7 @@ export function aaCatalogFromConfig(
           : [];
       entries.push({
         id,
+        configured: true,
         provider: providerId,
         providerName,
         model: modelId,
@@ -1027,12 +1073,54 @@ export function aaCatalogFromConfig(
       });
     }
   }
+  // Rankings can contain valid AA model families that intentionally have
+  // no provider definition (for example Gemini 4 Carbon). Keep these as
+  // explicit, non-routable data rows rather than inventing a provider door.
+  const configuredNames = new Set(
+    entries.map((entry) => normalizeModelName(entry.model)).filter((name) => name !== ""),
+  );
+  const dataOnlyRows = new Map<string, AaRanking>();
+  for (const ranking of measured.rankings) {
+    const norm = normalizeModelName(ranking.family);
+    if (!norm || configuredNames.has(norm)) continue;
+    const effort = ranking.effort ?? "not stated";
+    const id = `aa/${normalizeModelName(ranking.creator).replace(/ /g, "-")}/${norm.replace(/ /g, "-")}/${normalizeModelName(effort).replace(/ /g, "-")}`;
+    if (!dataOnlyRows.has(id)) dataOnlyRows.set(id, ranking);
+  }
+  for (const [id, ranking] of dataOnlyRows) {
+    const effort = ranking.effort ?? "not stated";
+    const provider = `aa/${normalizeModelName(ranking.creator).replace(/ /g, "-")}`;
+    const estimated = ranking.testRunKey.split("|").includes("estimated");
+    entries.push({
+      id,
+      configured: false,
+      effort,
+      estimated,
+      provider,
+      providerName: `${ranking.creator} (AA ranking; unconfigured)`,
+      model: ranking.family,
+      name: `${ranking.family} (${effort})`,
+      contextLimit: null,
+      outputLimit: null,
+      variants: [],
+      routes: [],
+      disabled: false,
+      plan: null,
+      multiplier: null,
+      planNote: null,
+      goCapUsd: null,
+      aaScore: ranking.adjustedScore ?? ranking.rawScore,
+      aaCostPerTask: ranking.costTask,
+      aaTimePerTask: ranking.timeTaskSec,
+      ...(rates ? { rate: null } : {}),
+    });
+  }
   return entries.sort((a, b) => byAlpha(a.id, b.id));
 }
 
 // --- section assembly + validation ---------------------------------------------
 
-/** The collector's raw Supabase payload (one jsonb object; snake-case
+/** The collector's raw store payload (one JSON object; snake-case
  * keys are renamed to the section's camelCase by the SQL itself). */
 export interface AaRawPayload {
   batch?: unknown;
@@ -1175,12 +1263,12 @@ function sheetRowsFromRaw(v: unknown): SheetRow[] {
 }
 
 /**
- * Assemble the feed section from the Supabase payload + the repo's
+ * Assemble the feed section from the store payload + the repo's
  * opencode config text (null/unparseable = coverage omitted, stated in
  * the section by its absence). Returns null when the payload is not
  * recognizably the AA data — the collector degrades to the absent form.
  */
-export function aaSectionFromSupabase(
+export function aaSectionFromPayload(
   raw: AaRawPayload,
   opencodeConfigText: string | null,
   generatedAt: string,

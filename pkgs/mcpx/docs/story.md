@@ -319,6 +319,28 @@ description:  ls, search and types answer from an on-disk cache without
 schema cache keyed to the config file's fingerprint, so a cold daemon answers
 in about 10 ms and a warm one in about 1 ms.
 
+Generated TypeScript and Python clients keep configured namespaces present
+when some schemas are still cold. Cached members retain their signatures;
+uncached members accept dynamic arguments and resolve against the caller's
+scoped schema on invocation. A successfully cached empty namespace stays
+empty. A failed fetch, hidden tool, unknown name or normalized-name collision
+fails rather than guessing a target. Explicit tool selectors still restrict
+calls (their cold static types are intentionally wider until schemas arrive).
+Python cold members accept keyword arguments or one positional argument
+dictionary. TypeScript object/promise machinery such as an unknown `then`
+is not synthesized; use the existing raw `call` escape hatch for such names.
+
+This is a correctness fallback, and since #1868 point 3 slice 2 the CLI no
+longer pays a blocking full refresh up front on implicit entry paths:
+`ensureAnySchemas` starts the schema read in the background and serves the
+cached namespaces immediately, while the first use of a cold namespace
+awaits its read daemon-side. An explicit `--ns` selection still awaits
+that namespace's read. Discovery and generation still perform no
+per-namespace network fetch; only a requested cold-member invocation
+refreshes its target. Virtual namespaces refresh the
+selected mount's source, not every unrelated source. Existing visibility,
+capability, argument and confirmation policies still apply.
+
 The cache is written to `$XDG_CACHE_HOME/mcpx/schemas-<hash>.json` and survives
 daemon restarts, machine reboots, and the MCP server binary being deleted —
 there is a regression test that moves the binary away and checks `mcpx types`
@@ -2244,7 +2266,7 @@ Spawning is **135× slower** than a warm socket, and almost all of it is
 process startup rather than transport. Irrelevant for something run once;
 decisive for anything on the path of every tool call.
 
-`plugin/opencode/mcpx/daemon.ts` therefore talks to the socket directly rather
+`plugin/core/daemon.ts` therefore talks to the socket directly rather
 than shelling out. It returns `undefined` when no daemon is reachable rather
 than throwing, because a plugin that fails to load has broken the editor for
 a tool the user may not even be using.
@@ -3069,7 +3091,7 @@ of the code.*
 
 ---
 
-# Summary
+## Summary
 
 mcpx puts every MCP server behind one command so their schemas stay out of the
 model's context until something asks for them, and leases a separate server
@@ -3080,7 +3102,49 @@ The walk above is the whole interface: `ls` to see what exists, `search` to
 find a tool, `types` to load one namespace, `run` to do the work. Everything
 else in this document is detail underneath those four verbs.
 
-# Notes and links
+## Operator and contributor contract (DOC-01)
+<!-- id: operator-and-contributor-contract-doc-01 since: unreleased -->
+
+The contract with the humans and agents who operate and change mcpx, in the
+shape of the fleet package's DOC-01 (#10728):
+
+- **The surface is the code.** The CLI dispatch table, the settings registry
+  (`mcpx config --schema --plumbing`), the generated `/v1` OpenAPI document
+  (`mcpx openapi`), and `pkg/client` are the authority on what mcpx can do.
+  Documentation — this README (`docs/story.md`, symlinked from `README.md`),
+  the book under `docs/`, and [`docs/coverage.md`](./coverage.md) — must not
+  present a designed spelling as shipped. Where a doc and the code disagree,
+  the code wins and the disagreement is fixed or filed as an issue in the
+  same pass it is found.
+- **The book is part of the same change.** Any change to a command, flag,
+  setting, default, `/v1` route, MCP protocol obligation, or operational
+  procedure updates the matching chapter of `docs/` in the same change.
+  Automated gates hold this true: `TestCommittedRegionsAreCurrent`
+  (`internal/refdoc`), `TestTheDocumentationListsEverySetting` and
+  `TestEveryDocumentHasAChapter` (`internal/settings`),
+  `TestEveryDispatchedCommandIsDeclared` and `TestStoryDocumentIsCurrent`
+  (`internal/cli`), and `TestEveryDocumentationLinkResolves`
+  (`internal/defaults`). Prose edits to `docs/*.md` also require a
+  `docs/changes/` fragment (or trivial marker) checked by `tools/docs-history`
+  in `mcpx.yml`.
+- **The build and symlink contract are mechanical.** `create-missing = false`
+  in `book.toml` makes a missing `SUMMARY.md` chapter a build
+  failure, never a stub; `.#mcpx-docs` (`mcpx-docs.yml`) gates on
+  `tools/docs-twins` twin currency and publishes at the repository Pages root
+  (`https://developing-today.github.io/code/`). `README.md` must be either a
+  valid symlink (git mode `120000`) to `docs/story.md` or the non-empty
+  regular-file front door of #17441, and `docs/story.md` must contain this
+  DOC-01 contract — the docs-check invariant accepts either README form; see
+  [`docs/release-runbook.md`](./release-runbook.md) for the story vs.
+  feature-list split.
+- **Policy ceilings and isolation are boundaries, not conventions.**
+  Capability ceilings, session-scoped process isolation, and credential
+  boundaries are enforced by the daemon and supervisor, never by client
+  goodwill or documentation notes. Live programme state and dependency
+  tracking live in [`docs/program/issue-map.md`](./program/issue-map.md) and
+  [`docs/program/high-level-roadmap.md`](./program/high-level-roadmap.md).
+
+## Notes and links
 
 - [`AGENTS.md`](../AGENTS.md) — the instruction file abridged above. This is
   the text to inject into an agent's session; it is deliberately short, and
@@ -3111,3 +3175,7 @@ else in this document is detail underneath those four verbs.
   documents this pattern as "programmatic tool calling".
 - [Cloudflare, *Code Mode*](https://blog.cloudflare.com/code-mode/) — where the
   idea was first argued publicly.
+- [The mcpx programme prompt](https://github.com/developing-today/code/blob/main/doc/2026-11-23T12-40-29Z_design_mcpx_program_investigation_prompt/2026-11-23T12-40-29Z_design_mcpx_program_investigation_prompt.md) —
+  the full-investigation prompt for the mcpx programme (tracking issue
+  #13264): design completion and build-out for the gateway, its config
+  system, and its fleet, Atlas and ID integration surface.

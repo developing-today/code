@@ -1,0 +1,330 @@
+#!/usr/bin/env bash
+# id-android-tap-demo.sh: the #1831 S3c tap demo on an Android emulator.
+#
+# A live `/id-world/1` host serves the tic-tac-toe app on the runner; the
+# id Android shell on an emulator connects to it, a tap on the host view is
+# relayed back, and the board changes. Three modes, one per workflow step:
+#
+#   build-apk   cargo-ndk + Gradle :app:assembleDebug (the Rust bridge is
+#               built by the Gradle preBuild hook)
+#   start-host  build and start the live_host example in the background;
+#               write its address and join capability to $RUNNER_TEMP
+#   drive       on a booted emulator: install, connect, tap a cell, probe a
+#               long press and two drags, and write screenshots, logcat and
+#               evidence.md into $ID_TAP_DEMO_OUT (default id-android-tap-demo)
+#
+# Needs a GitHub-hosted Ubuntu runner (Android SDK + NDK, JDK 17, rustup)
+# and, for `drive`, adb with one emulator attached.
+set -euo pipefail
+
+usage() { echo "usage: id-android-tap-demo.sh build-apk|start-host|drive" >&2; }
+if [[ $# -ne 1 ]]; then
+  usage
+  exit 2
+fi
+mode=$1
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+idroot="$repo/pkgs/id"
+out="${ID_TAP_DEMO_OUT:-$repo/id-android-tap-demo}"
+tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+host_env="$tmp/id-tap-demo-host.env"
+host_log="$out/host.log"
+apk="$idroot/android/app/build/outputs/apk/debug/app-debug.apk"
+pkg=org.developingtoday.id
+mkdir -p "$out"
+
+build_apk() {
+  cd "$idroot"
+  rustup show active-toolchain || rustup toolchain install
+  rustup target add aarch64-linux-android x86_64-linux-android
+  command -v cargo-ndk >/dev/null || cargo install --locked cargo-ndk --version 4.1.2
+  export JAVA_HOME="${JAVA_HOME_17_X64:-${JAVA_HOME_21_X64:-${JAVA_HOME:-}}}"
+  export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+  [[ -n $JAVA_HOME && -n ${ANDROID_HOME:-} && -n $ANDROID_NDK_HOME ]] || {
+    echo "id-android-tap-demo: JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME must be set" >&2
+    exit 2
+  }
+  local version=8.11.1 dir="$tmp/gradle-dist"
+  local gradle="$dir/gradle-$version/bin/gradle"
+  if [[ ! -x $gradle ]]; then
+    mkdir -p "$dir"
+    local zip="$dir/gradle-$version-bin.zip"
+    curl -fsSL -o "$zip" "https://services.gradle.org/distributions/gradle-$version-bin.zip"
+    local want
+    want=$(curl -fsSL "https://services.gradle.org/distributions/gradle-$version-bin.zip.sha256")
+    echo "$want  $zip" | sha256sum -c - >/dev/null
+    unzip -q -o "$zip" -d "$dir"
+  fi
+  # Maven Central answers runners with 429 Too Many Requests at busy
+  # times (runs 47069663661, 47071173525); what resolved stays in the
+  # Gradle cache, so a later attempt asks for less.
+  local attempt
+  for attempt in 1 2 3 4; do
+    if "$gradle" --no-daemon --console=plain -p "$idroot/android" :app:assembleDebug; then
+      break
+    fi
+    ((attempt < 4)) || exit 1
+    echo "id-android-tap-demo: Gradle attempt $attempt failed; retrying in $((attempt * 90)) s" >&2
+    sleep $((attempt * 90))
+  done
+  [[ -s $apk ]] || {
+    echo "id-android-tap-demo: Gradle produced no APK at $apk" >&2
+    exit 1
+  }
+  bash "$idroot/android/check-android-shell.sh"
+}
+
+start_host() {
+  cd "$idroot"
+  cargo build --locked --release -p id-android-remote --example live_host
+  nohup "$idroot/target/release/examples/live_host" >"$host_log" 2>&1 &
+  echo $! >"$tmp/id-tap-demo-host.pid"
+  disown
+  for _ in $(seq 1 60); do
+    if grep -q '^Host ready' "$host_log"; then
+      local addr cap
+      addr=$(sed -n 's/^ANDROID_ENDPOINT_ADDR=//p' "$host_log")
+      cap=$(sed -n 's/^ANDROID_JOIN_CAPABILITY=//p' "$host_log")
+      [[ -n $addr && -n $cap ]] || break
+      # The capability is a bearer secret for this throwaway host: keep
+      # it out of the log and the uploaded host.log.
+      echo "::add-mask::$cap"
+      sed -i '/^ANDROID_JOIN_CAPABILITY=/d' "$host_log"
+      printf 'addr=%s\ncap=%s\n' "$addr" "$cap" >"$host_env"
+      echo "live host ready at $addr"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "id-android-tap-demo: the live host did not get ready" >&2
+  cat "$host_log" >&2
+  exit 1
+}
+
+# ui desc|text|exact <needle>: print "x1 y1 x2 y2 text" for the first node
+# whose content-desc equals (or, for an empty field, whose hint or shown
+# hint contains), whose text contains, or whose text equals the needle,
+# ignoring case: a Button's all-caps style reaches uiautomator as the
+# transformed text ("CONNECT" for "Connect"; run 47075590393).
+# The last dump is kept in $out/ui-dump.xml for a failed run.
+ui() {
+  timeout 60 adb exec-out uiautomator dump /dev/tty 2>/dev/null >"$out/ui-dump.raw" || true
+  python3 -I -c '
+import re, sys, xml.etree.ElementTree as ET
+kind, needle, path, keep = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+raw = open(path, "rb").read()
+# uiautomator follows the XML with a line of its own; keep only the
+# document, from "<hierarchy" through "</hierarchy>".
+start = raw.find(b"<hierarchy")
+end = raw.find(b"</hierarchy>", max(start, 0))
+if start < 0 or end < 0:
+    sys.exit(1)
+doc = raw[start:end + len(b"</hierarchy>")]
+open(keep, "wb").write(doc)
+root = ET.fromstring(doc.decode("utf-8", "replace"))
+for node in root.iter("node"):
+    text = node.get("text") or ""
+    desc = node.get("content-desc") or ""
+    hint = node.get("hint") or ""
+    hit = {"desc": desc == needle or (needle and needle in hint), "text": needle in text, "exact": text.casefold() == needle.casefold()}[kind]
+    if hit:
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds") or ""))
+        print(x1, y1, x2, y2, (node.get("text") or "").replace("\n", "\\n"))
+        sys.exit(0)
+sys.exit(1)
+' "$1" "$2" "$out/ui-dump.raw" "$out/ui-dump.xml"
+}
+
+# wait_ui <kind> <needle> <seconds>
+wait_ui() {
+  local deadline=$((SECONDS + $3))
+  while ((SECONDS < deadline)); do
+    if ui "$1" "$2"; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
+tap_center() {
+  local x1 y1 x2 y2 _rest
+  read -r x1 y1 x2 y2 _rest <<<"$1"
+  adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+}
+
+hide_keyboard() {
+  if adb shell dumpsys input_method | grep -q 'mInputShown=true'; then
+    adb shell input keyevent 4
+    sleep 1
+  fi
+}
+
+# fill <content-desc> <hint text> <value>
+fill() {
+  local node
+  node=$(wait_ui desc "$1" 30) || node=$(ui text "$2") || {
+    echo "id-android-tap-demo: no field labelled '$1' (screen kept in ui-dump.xml)" >&2
+    adb exec-out screencap -p >"$out/field-missing.png" || true
+    return 1
+  }
+  tap_center "$node"
+  sleep 1
+  adb shell input text "'$3'"
+  hide_keyboard
+}
+
+board_text() {
+  ui text "plays=" | cut -d' ' -f5-
+}
+
+# probe <name> <adb input args...>: run one gesture on the surface and
+# record whether the board changed.
+probe() {
+  local name=$1
+  shift
+  local before after
+  before=$(board_text)
+  adb shell input "$@"
+  sleep 3
+  after=$(board_text)
+  local changed=no
+  [[ $before != "$after" ]] && changed=yes
+  printf '| %s | `adb shell input %s` | `%s` | `%s` | %s |\n' "$name" "$*" "$before" "$after" "$changed" >>"$out/probes.md"
+}
+
+drive() {
+  [[ -s $host_env ]] || {
+    echo "id-android-tap-demo: run start-host first" >&2
+    exit 2
+  }
+  local addr cap
+  addr=$(sed -n 's/^addr=//p' "$host_env")
+  cap=$(sed -n 's/^cap=//p' "$host_env")
+  adb wait-for-device
+  adb shell getprop ro.build.version.release
+  adb install -r "$apk"
+  adb logcat -c
+  adb shell am start -W -n "$pkg/.MainActivity"
+  sleep 3
+
+  fill "World host address" "Node ID" "$addr"
+  fill "World name" "World name" "lobby"
+  fill "World join capability" "Join capability" "$cap"
+  local connect
+  connect=$(ui exact "Connect") || {
+    echo "id-android-tap-demo: no Connect button" >&2
+    exit 1
+  }
+  tap_center "$connect"
+  if ! wait_ui text "Connected to live app" 90 || ! wait_ui text "plays=" 30; then
+    adb exec-out screencap -p >"$out/connect-failed.png" || true
+    adb logcat -d >"$out/logcat.txt" || true
+    echo "id-android-tap-demo: the app did not show the live view" >&2
+    # Put the why in the job log too: the screen's text, the app's own
+    # log lines and the host's last lines (the capability is masked).
+    echo "--- screen text" >&2
+    python3 -I -c '
+import sys, xml.etree.ElementTree as ET
+for node in ET.parse(sys.argv[1]).getroot().iter("node"):
+    text = node.get("text") or node.get("content-desc") or ""
+    if text:
+        print(" ", node.get("class", "").rsplit(".", 1)[-1], repr(text[:300]))
+' "$out/ui-dump.xml" >&2 || true
+    echo "--- app log" >&2
+    grep -iE 'IdRemote|id_android|org\.developingtoday|panic|AndroidRuntime' "$out/logcat.txt" | tail -60 >&2 || true
+    echo "--- host log" >&2
+    tail -40 "$host_log" >&2 || true
+    exit 1
+  fi
+
+  local surface x1 y1 x2 y2 before
+  surface=$(ui text "plays=")
+  read -r x1 y1 x2 y2 before <<<"$surface"
+  echo "surface bounds [$x1,$y1][$x2,$y2] view: $before"
+  adb exec-out screencap -p >"$out/before.png"
+
+  # Cell 0 is the first character of the first line: with the surface's
+  # monospace top-left layout it sits a few pixels in from the corner.
+  local cx=$((x1 + 6)) cy=$((y1 + 12))
+  adb shell input tap "$cx" "$cy"
+  local after="" deadline=$((SECONDS + 30))
+  while ((SECONDS < deadline)); do
+    after=$(board_text || true)
+    [[ -n $after && $after != "$before" ]] && break
+    sleep 0.5
+  done
+  adb exec-out screencap -p >"$out/after.png"
+  echo "after tap: $after"
+
+  printf '| Gesture | Command | Board before | Board after | Changed |\n|---|---|---|---|---|\n' >"$out/probes.md"
+  # One monospace cell is about 0.6 em; the surface text is 16 sp.
+  local density cw
+  density=$(adb shell wm density | sed -n 's/.*density: *\([0-9]*\).*/\1/p' | tail -1)
+  cw=$((16 * ${density:-420} * 6 / 1600))
+  probe "long press on cell 1 (800 ms)" swipe $((x1 + cw + cw / 2)) "$cy" $((x1 + cw + cw / 2)) "$cy" 800
+  probe "slow drag from cell 2 to cell 3 (600 ms)" swipe $((x1 + 2 * cw + cw / 2)) "$cy" $((x1 + 3 * cw + cw / 2)) "$cy" 600
+  probe "quick drag from cell 5 to cell 6 (80 ms)" swipe $((x1 + 5 * cw + cw / 2)) "$cy" $((x1 + 6 * cw + cw / 2)) "$cy" 80
+  probe "vertical scroll over the surface (300 ms)" swipe $(((x1 + x2) / 2)) $((y1 + (y2 - y1) * 3 / 4)) $(((x1 + x2) / 2)) $((y1 + (y2 - y1) / 4)) 300
+  adb exec-out screencap -p >"$out/after-probes.png"
+
+  adb logcat -d >"$out/logcat.txt"
+  grep -a 'IdRemote' "$out/logcat.txt" >"$out/app-log.txt" || true
+
+  python3 -I - "$out" "$before" "$after" <<'PY'
+import pathlib, re, sys
+out, before, after = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+lines = (out / "app-log.txt").read_text(errors="replace").splitlines()
+tap = next((l for l in lines if "tap relayed" in l), None)
+tap_ms = int(re.search(r"uptimeMs=(\d+)", tap).group(1)) if tap else None
+shown = None
+if tap_ms is not None:
+    for l in lines:
+        m = re.search(r"view shown uptimeMs=(\d+) text=(.*)", l)
+        if m and int(m.group(1)) >= tap_ms:
+            shown = (int(m.group(1)), m.group(2))
+            break
+latency = shown[0] - tap_ms if shown else None
+changed = bool(after) and after != before
+md = [
+    "# Android tap relay on an emulator (#1831 S3c)",
+    "",
+    "The id Android shell on an API 34 x86_64 emulator joined the runner's live",
+    "`/id-world/1` host (tic-tac-toe, `live_host` example) over Iroh at",
+    "`node-id@10.0.2.2:port`, and a tap on the first board cell was relayed back.",
+    "",
+    f"- Board before the tap: `{before}`",
+    f"- Board after the tap: `{after}`",
+    f"- The view changed: {'yes' if changed else 'no'}",
+    f"- App log for the tap: `{tap.split('IdRemote', 1)[-1].lstrip(': ') if tap else 'none'}`",
+    f"- Tap-to-view latency: {f'{latency} ms' if latency is not None else 'not measured'}"
+    " (from the app relaying the tap to the app first showing the new view; the shell"
+    " polls the session every 500 ms, so this includes up to one poll interval)",
+    "",
+    "## Other gestures",
+    "",
+    "The shell relays every touch sample through the design's gesture translator",
+    "(#1831 S3d): press, drag_move per cell change, long_press after 500 ms held",
+    "still, and release, classified as a click when the finger was down under",
+    "250 ms without moving. The guest plays a cell only on a click.",
+    "",
+    (out / "probes.md").read_text(),
+    "![Before the tap](before.png)",
+    "",
+    "![After the tap](after.png)",
+    "",
+]
+(out / "evidence.md").write_text("\n".join(md))
+print("\n".join(md))
+sys.exit(0 if changed else 1)
+PY
+}
+
+case $mode in
+build-apk) build_apk ;;
+start-host) start_host ;;
+drive) drive ;;
+*)
+  usage
+  exit 2
+  ;;
+esac

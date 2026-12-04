@@ -20,12 +20,12 @@ import type {
   PaygLine,
   SaasGroup,
   SaasService,
-
+  SnapshotRecord,
   UninstrumentedSaasService,
   UsageMetric,
 } from "./model.ts";
 import { sectionOf } from "./quota-extract.ts";
-import { isFiniteNumber, isNonEmptyString, isNonNegative, isRecord, parseIsoDate } from "./validate.ts";
+import { parseIsoDate } from "./validate.ts";
 
 const DATE_RE = /\d{4}-\d{2}-\d{2}/g;
 
@@ -488,7 +488,6 @@ const modalMetrics: MetricExtractor = (section) => {
   // deliberately NOT numbers: no fallback below matches a bare number,
   // so they stay null instead of masquerading as dollars (Codex P2).
   const usedMatch =
-
     /\$([\d,]+(?:\.\d+)?)\s*(?:monthly\s*)?compute\s+credits?\s*used/i.exec(usage) ??
     /([\d,]+(?:\.\d+)?)\s*credits?\s*used/i.exec(usage) ??
     /used[:\s]+\$([\d,]+(?:\.\d+)?)/i.exec(usage) ??
@@ -623,8 +622,10 @@ const SERVICE_SPECS: ServiceSpec[] = [
     metrics: supabaseMetrics,
     // supabaseMetrics returns fixed placeholders (no pattern extraction
     // from the section), so the service is intentionally uninstrumented
-    // for extraction-health purposes; live numbers arrive through the
-    // supabase-export overlay instead (Codex P2 on PR #3957).
+    // for extraction-health purposes (Codex P2 on PR #3957). The card is
+    // vendor data from the quota view's recorded prose only; nothing
+    // reads Supabase itself (the muse-dev2 project and its usage
+    // exporter are gone; every runtime store is on Turso).
     instrumented: false,
     shellNote: "Free plan (muse-dev); numerical quotas unknown in local records.",
   },
@@ -768,9 +769,10 @@ export function extractSaasServices(doc: string): SaasService[] {
     if (!section) {
       services.push({
         ...shell,
-        extractionHealth: spec.instrumented === false
-          ? intentional
-          : { status: "gap", matched: false, reason: "section-missing", count: 0 },
+        extractionHealth:
+          spec.instrumented === false
+            ? intentional
+            : { status: "gap", matched: false, reason: "section-missing", count: 0 },
       });
       continue;
     }
@@ -970,8 +972,8 @@ export function applyCloudflareExport(
   if (!cf) return services;
   const byId = new Map(
     // A negative measurement is a broken export, not live data: drop it
-    // here as applySupabaseExport does, so the metric keeps its prose or
-    // null fallback instead of stamping a negative used/percent.
+    // here, so the metric keeps its prose or null fallback instead of
+    // stamping a negative used/percent.
     doc.metrics
       .filter(
         (m) => m && typeof m.id === "string" && typeof m.used === "number" && Number.isFinite(m.used) && m.used >= 0,
@@ -1026,169 +1028,214 @@ function cloudflareAlertsNote(alerts: CloudflareExportAlert[] | undefined): stri
   return parts.length ? `; ${parts.join("; ")}` : "";
 }
 
-// --- Supabase live export overlay (#1050) -----------------------------------
-
-/** One metric row of a supabase-quota-export document. */
-export interface SupabaseExportMetric {
-  id: string;
-  label?: string;
-  /** null = the probe could not measure it this tick (a documented gap). */
-  used: number | null;
-  limit?: number | null;
-  unit?: string;
-  source?: string;
-  detail?: string;
-  /** "approaching-paid-trigger" when used >= 80% of the Free limit. */
-  flag?: string;
-}
-
-/** The file-export document written by pm-stack/supabase-export. */
-export interface SupabaseExportDoc {
-  service?: string;
-  source?: string;
-  /** ok | partial (some scope gaps recorded) — measurements are present. */
-  status?: string;
-  measuredAt?: string | null;
-  project?: string;
-  ref?: string;
-  metrics?: SupabaseExportMetric[];
-  billing?: { plan?: string; billedUsd?: number; measured?: boolean; source?: string };
-  scope?: { endpoint?: string; path?: string; status?: number; note?: string }[];
-}
-
-/** Freshness bound mirroring the #1151 tick: > 30 min means the producer is
- * unreachable/stale and the card falls back to its recorded prose. */
-export const SUPABASE_EXPORT_STALE_MS = 30 * 60 * 1000;
-
-/**
- * Prefer a fresh supabase-export document on the Supabase card (#1050).
- * Matching metric ids take `used`, `limit`, `unit` and a measured-at/source
- * note from the export; a metric the probe could not measure keeps today's
- * null-but-recorded behaviour with the export's gap detail. `billedUsd`
- * becomes the export's measured addon read instead of the hardcoded 0 —
- * or unknown (null) when the accepted export carries no valid billing
- * measurement, so a failed billing probe never renders as $0.00 billed.
- * Missing, failed, unparseable or stale documents change nothing.
- */
-export function applySupabaseExport(
-  services: SaasService[],
-  doc: SupabaseExportDoc | null,
-  nowMs: number = Date.now(),
-): SaasService[] {
-  if (!doc || (doc.status !== "ok" && doc.status !== "partial")) return services;
-  // The freshness anchor must be a real calendar date, not merely a
-  // string Date.parse accepts (#2508, #5018): a non-string or impossible
-  // timestamp cannot pass the gate and corrupt the card.
-  if (typeof doc.measuredAt !== "string" || !doc.measuredAt || !Array.isArray(doc.metrics)) return services;
-  const measured = parseIsoDate(doc.measuredAt);
-  if (measured === null) return services;
-  const measuredMs = measured.getTime();
-  const measuredAt = doc.measuredAt;
-  if (nowMs - measuredMs > SUPABASE_EXPORT_STALE_MS || measuredMs > nowMs + 5 * 60 * 1000) return services;
-  const supabase = services.find((s) => s.id === "supabase");
-  if (!supabase) return services;
-  // Element-wise contract check (#2508): a metric needs a non-empty id,
-  // and a present used/limit must be finite and non-negative. A metric
-  // with a null used is a documented gap, not bad data.
-  const isLiveMetric = (m: unknown): m is SupabaseExportMetric =>
-    isRecord(m) &&
-    isNonEmptyString(m.id) &&
-    (m.used == null || isNonNegative(m.used)) &&
-    (m.limit == null || isNonNegative(m.limit));
-  const byId = new Map(doc.metrics.filter(isLiveMetric).map((m) => [m.id, m]));
-  if (!byId.size) return services;
-  supabase.metrics = supabase.metrics.map((m) => {
-    const live = byId.get(m.id);
-    if (!live) return m;
-    const unit = live.unit === "gb" || live.unit === "pct" || live.unit === "count" ? live.unit : m.unit;
-    const used = isFiniteNumber(live.used) ? live.used : null;
-    const limit = isFiniteNumber(live.limit) ? live.limit : m.limit;
-    const parts: string[] = [];
-    if (used == null) {
-      parts.push(`Not measured this tick${live.detail ? ` — ${live.detail}` : ""}`);
-    } else {
-      parts.push(`Live via ${live.source ?? doc.source ?? "file-export/supabase"}, measured ${measuredAt}.`);
-      if (live.detail) parts.push(live.detail);
-      if (live.flag === "approaching-paid-trigger") {
-        parts.push(
-          "Approaching-paid trigger: at or above 80% of the Free-plan limit (Drew's $30/mo ceiling is the decision context).",
-        );
-      }
-    }
-    return {
-      ...m,
-      used,
-      limit,
-      unit,
-      percent: used != null && limit != null && limit > 0 ? Math.round((used / limit) * 1000) / 10 : undefined,
-      note: capUnits(parts.join(" "), 600),
-    };
-  });
-  if (doc.billing && doc.billing.measured !== false && isNonNegative(doc.billing.billedUsd)) {
-    supabase.billedUsd = doc.billing.billedUsd;
-  } else {
-    // Codex P2 (PR #2369 re-review, 2026-10-29): an accepted export with no
-    // valid billing measurement must not keep the hardcoded 0 from
-    // extractSaasServices — the card is stamped fresh/api below, so $0.00
-    // would read as a measured billed amount. Unknown (null) renders as
-    // no billed line at all.
-    supabase.billedUsd = null;
-  }
-  supabase.plan = doc.billing?.plan
-    ? `Free plan (${doc.project ?? "supabase"}); measured ${measuredAt}`
-    : supabase.plan;
-  supabase.measuredAt = measuredAt.slice(0, 10);
-  supabase.sourceClass = "api";
-  const gapCount = (doc.scope ?? []).filter((s) => typeof s.status === "number" && s.status >= 400).length;
-  supabase.sourceNote = `Supabase usage collector (#1050): ${doc.source ?? "file-export/supabase"}, measured ${measuredAt}; ${
-    gapCount ? `${gapCount} documented scope gap(s) — see the export's scope array` : "every probed endpoint answered"
-  }; limits from the Free-plan record.`;
-  return services;
-}
-
 // --- PAYG lines (§1.2) -------------------------------------------------------
+
+/** One invoice cycle for the stewardship stale-estimate flag rule
+ * (#1056): an unreconciled estimate whose period ended longer ago than
+ * this, with no settled record, is flagged on the PAYG card and named
+ * in the stewardship cycle log. */
+export const INVOICE_CYCLE_MS = 31 * 24 * 60 * 60 * 1000;
+
+const roundUsd = (n: number): number => Math.round(n * 100) / 100;
+const signedUsd = (n: number): string => `${n < 0 ? "-$" : "+$"}${Math.abs(n).toFixed(2)}`;
+
+/** Snapshot-store settlement records, keyed by PAYG line id: the settled
+ * counterpart records the reconciliation writes (invoice-source for
+ * Cloudflare; the collected-figure record for Meta). See
+ * recordsFromPaygLines for the writer side of the same keying. */
+const PAYG_SETTLEMENT_KEYS: Record<string, { serviceId: string; metricId: string }> = {
+  "cloudflare-gateway": { serviceId: "cloudflare", metricId: "gateway-accrual" },
+  "meta-payg": { serviceId: "meta", metricId: "payg-settled" },
+};
+
+/** The newest usable settlement record for a PAYG line, or null. A record
+ * settles a line only with a finite non-negative USD value; anything else
+ * is ignored rather than corrupting the card. */
+function newestSettlement(records: readonly SnapshotRecord[] | undefined, lineId: string): SnapshotRecord | null {
+  const key = PAYG_SETTLEMENT_KEYS[lineId];
+  if (!key || !records?.length) return null;
+  let best: SnapshotRecord | null = null;
+  for (const r of records) {
+    if (r.serviceId !== key.serviceId || r.metricId !== key.metricId) continue;
+    if (r.unit !== "usd" || typeof r.value !== "number" || !Number.isFinite(r.value) || r.value < 0) continue;
+    if (!best) {
+      best = r;
+      continue;
+    }
+    // Compare as instants, not strings (CodeRabbit, PR #10433): offsets
+    // make lexical order lie — 2026-11-02T09:30:00-06:00 is LATER than
+    // 2026-11-02T10:00:00Z. Unparseable timestamps fall back to lexical
+    // order rather than dropping the record.
+    const t = Date.parse(r.ts);
+    const bt = Date.parse(best.ts);
+    if (Number.isNaN(t) || Number.isNaN(bt) ? r.ts > best.ts : t > bt) best = r;
+  }
+  return best;
+}
+
+/** The reconciled Cloudflare gateway line (#1056): the invoice record
+ * settles the estimate pair — both estimates stay on the line with the
+ * variance against each, and the note's conclusion about which estimate
+ * was closer is DERIVED from those variances, never hard-coded
+ * (CodeRabbit, PR #10433). Shared by extractPaygLines and
+ * applyPaygSettlements so every path renders the same settled line. */
+function settledGatewayLine(low: number, high: number, settlement: SnapshotRecord): PaygLine {
+  const invoiced = settlement.value as number;
+  const settledAt = settlement.ts.slice(0, 10);
+  const varHigh = roundUsd(invoiced - high);
+  const varLow = roundUsd(invoiced - low);
+  const closer =
+    Math.abs(varHigh) <= Math.abs(varLow)
+      ? `gateway cost attribution was the closer measure (variance ${signedUsd(varHigh)} vs it); the budget-alert figure is rejected`
+      : `the budget alert was the closer measure (variance ${signedUsd(varLow)} vs it); the gateway-attribution figure is rejected`;
+  return {
+    id: "cloudflare-gateway",
+    label: "Cloudflare AI Gateway accrual (DeepSeek V4 Pro, Oct 24–25)",
+    accruedUsd: null,
+    estimate: {
+      low,
+      high,
+      period: "Oct 24–25 accrual",
+      note: "Budget alert vs gateway cost attribution disagreed — both shown; settled by the Nov 2 invoice (see line note).",
+    },
+    settledUsd: invoiced,
+    settledAt,
+    settledTs: settlement.ts,
+    settledSource: settlement.source,
+    settledVarianceUsd: varHigh,
+    estimatePeriodEnd: "2026-10-25",
+    staleEstimate: false,
+    unbilledUsd: 0,
+    note: `Settled by the Nov 2 invoice: $${invoiced.toFixed(2)} paid (invoice record ${settledAt}, source: invoice). Estimates were $${low.toFixed(2)} (budget alert) vs $${high.toFixed(2)} (gateway cost attribution): variance ${signedUsd(varHigh)} vs the high estimate and ${signedUsd(varLow)} vs the low — ${closer}. No line-item decomposition is exposed by the billing API, so the split is inferred from totals (#1056).`,
+    measuredAt: settledAt,
+    sourceClass: "invoice",
+  };
+}
+
+/** Reconcile already-built PAYG lines against snapshot-store settlement
+ * records (#1056). The fleet-feed path builds its lines in the collector
+ * WITHOUT settlements; live.ts applies this with the local history
+ * before rendering, so the feed path settles the gateway card exactly
+ * like the direct-read path (CodeRabbit, PR #10433 — the feed branch
+ * previously returned before any reconciliation could apply). Lines
+ * with no matching settlement pass through untouched. */
+export function applyPaygSettlements(lines: PaygLine[], settlements?: readonly SnapshotRecord[]): PaygLine[] {
+  if (!settlements?.length) return lines;
+  return lines.map((line) => {
+    const settlement = newestSettlement(settlements, line.id);
+    if (!settlement) return line;
+    if (line.id === "cloudflare-gateway" && line.estimate) {
+      if (line.settledTs === settlement.ts && line.settledUsd === settlement.value) return line;
+      return { ...settledGatewayLine(line.estimate.low, line.estimate.high, settlement), label: line.label };
+    }
+    if (line.id === "meta-payg" && line.accruedUsd != null) {
+      const settledUsd = settlement.value as number;
+      if (line.settledTs === settlement.ts && line.settledUsd === settledUsd) return line;
+      const settledVariance = roundUsd(settledUsd - line.accruedUsd);
+      return {
+        ...line,
+        settledUsd,
+        settledAt: settlement.ts.slice(0, 10),
+        settledTs: settlement.ts,
+        settledSource: settlement.source,
+        settledVarianceUsd: settledVariance,
+        unbilledUsd: roundUsd(line.accruedUsd - settledUsd),
+        note: `Oct 19–25 console read (dev.meta.ai, 2026-10-25 09:38 CDT): spill past the plan's short window bills automatically — no charge-past-plan disable exists on the account. Reconciled (#1056): accrued $${line.accruedUsd.toFixed(2)} vs settled $${settledUsd.toFixed(2)} — variance ${signedUsd(settledVariance)}; the settled figure is the snapshot-store settlement record (source: ${settlement.source}), superseding the console collected figure of $${(line.collectedUsd ?? settledUsd).toFixed(2)}.`,
+      };
+    }
+    return line;
+  });
+}
+
+/** The stale-estimate flag (#1056): unreconciled, period ended more than
+ * one invoice cycle before now. An unknown period end never flags — the
+ * flag asserts a closed period, it does not guess one. */
+function isStaleEstimate(periodEnd: string | null, settled: boolean, nowMs: number): boolean {
+  if (settled || !periodEnd) return false;
+  const end = parseIsoDate(periodEnd);
+  if (end === null) return false;
+  return nowMs - end.getTime() > INVOICE_CYCLE_MS;
+}
+
+export interface PaygExtractOptions {
+  /** Snapshot-store records to reconcile against (invoice settlements). */
+  settlements?: readonly SnapshotRecord[];
+  /** Clock for the stale-estimate flag; defaults to Date.now(). */
+  nowMs?: number;
+}
 
 /**
  * The PAYG dollars card's lines. Sources: the Meta Model API section of
  * quota-view.md (console figures) and, when supplied, the provider
  * registry's billing-incidents section (the Cloudflare gateway accrual
- * the two sources price differently — shown, not resolved).
+ * the two sources price differently — shown, not resolved). When
+ * settlement records are supplied, a line whose settled record exists
+ * renders reconciled: settled figure, both estimates kept, variance
+ * named (#1056).
  */
-export function extractPaygLines(doc: string, registryText = ""): PaygLine[] {
+export function extractPaygLines(doc: string, registryText = "", opts: PaygExtractOptions = {}): PaygLine[] {
+  const nowMs = opts.nowMs ?? Date.now();
   const lines: PaygLine[] = [];
   const meta = sectionOf(doc, /^### Meta Model API/);
   const payg = /PAYG Oct 19–25: \$(\d+(?:\.\d+)?) accrued \/ \$(\d+(?:\.\d+)?) collected/.exec(meta);
   if (payg) {
     const accrued = Number(payg[1]);
     const collected = Number(payg[2]);
+    // Reconciled (#1056): the collected figure is the settled one — money
+    // actually moved (Visa card charges in the charges evidence). A
+    // snapshot-store settlement record, when one exists, is the same
+    // figure recorded; the console collected figure stands in for it.
+    const settlement = newestSettlement(opts.settlements, "meta-payg");
+    const settledUsd = settlement ? (settlement.value as number) : collected;
+    const settledVariance = roundUsd(settledUsd - accrued);
     lines.push({
       id: "meta-payg",
       label: "Meta Model API PAYG",
       accruedUsd: accrued,
       collectedUsd: collected,
-      unbilledUsd: Math.round((accrued - collected) * 100) / 100,
-      note: "Oct 19–25 console read (dev.meta.ai, 2026-10-25 09:38 CDT): spill past the plan's short window bills automatically — no charge-past-plan disable exists on the account.",
+      settledUsd,
+      settledAt: settlement ? settlement.ts.slice(0, 10) : "2026-10-25",
+      settledTs: settlement ? settlement.ts : null,
+      settledSource: settlement ? settlement.source : "console",
+      settledVarianceUsd: settledVariance,
+      // The remainder is against the authoritative settlement, not the
+      // console collected observation (CodeRabbit, PR #10433): a store
+      // settlement covering the accrual leaves nothing unbilled even
+      // when the console read showed only part collected. collectedUsd
+      // stays on the line as the original console observation.
+      unbilledUsd: roundUsd(accrued - settledUsd),
+      note: `Oct 19–25 console read (dev.meta.ai, 2026-10-25 09:38 CDT): spill past the plan's short window bills automatically — no charge-past-plan disable exists on the account. Reconciled (#1056): accrued $${accrued.toFixed(2)} vs settled $${settledUsd.toFixed(2)} collected — variance ${signedUsd(settledVariance)}; the collected figure is the settled one (console evidence; no separate Meta invoice document exists).`,
       measuredAt: "2026-10-25",
       sourceClass: "console",
     });
   }
   const gw = /\$(\d+(?:\.\d+)?) per budget alert vs \$(\d+(?:\.\d+)?) per gateway cost attribution/.exec(registryText);
   if (gw) {
-    lines.push({
-      id: "cloudflare-gateway",
-      label: "Cloudflare AI Gateway accrual (DeepSeek V4 Pro, Oct 24–25)",
-      accruedUsd: null,
-      estimate: {
-        low: Number(gw[1]),
-        high: Number(gw[2]),
-        period: "Oct 24–25 accrual",
-        note: "Budget alert vs gateway cost attribution disagree — both shown; the Nov 2 invoice is authoritative.",
-      },
-      unbilledUsd: Math.round(Number(gw[2]) * 1.2 * 100) / 100,
-      note: "Gateway providers were disabled fleet-wide 2026-10-25; accrual is closed, the invoice lands Nov 2.",
-      measuredAt: "2026-10-25",
-      sourceClass: "estimate",
-    });
+    const low = Number(gw[1]);
+    const high = Number(gw[2]);
+    const settlement = newestSettlement(opts.settlements, "cloudflare-gateway");
+    if (settlement) {
+      // Reconciled (#1056): the invoice record settles the estimate pair.
+      lines.push(settledGatewayLine(low, high, settlement));
+    } else {
+      lines.push({
+        id: "cloudflare-gateway",
+        label: "Cloudflare AI Gateway accrual (DeepSeek V4 Pro, Oct 24–25)",
+        accruedUsd: null,
+        estimate: {
+          low,
+          high,
+          period: "Oct 24–25 accrual",
+          note: "Budget alert vs gateway cost attribution disagree — both shown; the Nov 2 invoice is authoritative.",
+        },
+        estimatePeriodEnd: "2026-10-25",
+        staleEstimate: isStaleEstimate("2026-10-25", false, nowMs),
+        unbilledUsd: Math.round(high * 1.2 * 100) / 100,
+        note: "Gateway providers were disabled fleet-wide 2026-10-25; accrual is closed, the invoice lands Nov 2.",
+        measuredAt: "2026-10-25",
+        sourceClass: "estimate",
+      });
+    }
   }
   const cf = extractSaasServices(doc).find((s) => s.id === "cloudflare");
   if (cf?.paygEstimate) {

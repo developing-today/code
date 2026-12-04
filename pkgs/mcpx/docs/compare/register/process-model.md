@@ -16,7 +16,7 @@ that pools upstream processes for many callers: what identifies a caller decides
 today every HTTP host of the daemon is one caller. The full list of state mcpx keeps is in
 [../stateless.md](../stateless.md); this file records the items that are differences.
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID    | Difference                                                       | Labels                                                       | Where it exists                                                                                         | mcpx @ 05c78b2                                                                                                          | Value       | Effort | Risk |
 | ----- | ---------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ----------- | ------ | ---- |

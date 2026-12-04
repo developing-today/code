@@ -1,0 +1,26 @@
+=== ISSUE 12365 ===
+TITLE: ruleset: verify protection for dezren39/MethodOverrideExample_VB.NET
+STATE: open  ID: 6537930422
+LABELS: priority/low, kind/infrastructure, epic/github-dynamic-compute, primary-parent/github-dynamic-compute, stray-work
+ASSIGNEES: 
+BODY:
+Per-repository follow-up from #8445 / audit #7010.
+
+## Scope
+Only `dezren39/MethodOverrideExample_VB.NET`. Add separate active `non_fast_forward` and `deletion` rulesets targeting `~DEFAULT_BRANCH`, with admins exempt via bypass actors; preserve existing settings and read back exact post-state.
+
+## Fresh pre-state (2026-11-22)
+- Repository is public, active, user-owned (`dezren39`), default branch `master`; acting identity has admin permission.
+- Rulesets GET returned an empty list.
+- Classic branch-protection GET returned HTTP 403 “Resource not accessible by integration”; state unknown, not changed.
+
+## Queue disposition
+Parent task 20281 handles #8445 one repository at a time. This follow-up is being processed under that claimed task; no second task will be claimed.
+
+
+--- COMMENTS (last 4) ---
+2026-11-22T03:29:10Z developing-today[bot]: [CODE-4530](https://kaneo.security.cab/dashboard/workspace/6oQgIkST0YGrCcxrnhbHPOUCfgdD3cqE/project/pfcq432h349r20up18gttfv4/task/rmbiu4h1u2cx5knil1am0d4e)
+2026-11-22T03:29:32Z dezren39: ## Result (2026-11-22)  Repository is public, active, user-owned (`dezren39`), default branch `master`; rulesets GET returned an empty list. GitHub rejected ruleset creation with HTTP 422: “ruleset source must be in an o
+2026-11-24T10:27:45Z developing-today-fleet[bot]: ## Triage verdict (2026-11-24, task 22184) — not resolved; platform-blocked, no changes made  Fresh probe at 2026-11-24T10:28Z, verifying the 2026-11-22 pre-state:  - Repository `dezren39/MethodOverrideExample_VB.NET` is
+2026-11-29T14:28:22Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all comments read.  - **Decided exception — not actionable work:** `dezren39/MethodOverrideExample_VB.NET` is public and user-owned; its rulesets rea
+--- BLOCKED_BY ---

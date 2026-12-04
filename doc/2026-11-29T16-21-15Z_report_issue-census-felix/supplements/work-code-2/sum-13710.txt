@@ -1,0 +1,49 @@
+=== ISSUE 13710 ===
+TITLE: impl(id): keyless-custody login — OIDC account-pointer binding and OPAQUE password login over a client-held ID key
+STATE: open  ID: 6568683027
+LABELS: status:in-review, status/in-progress, user/review, priority/high, app/id, work/assigned, meta/protocol-gap
+ASSIGNEES: 
+BODY:
+## Summary
+
+Implement the keyless-custody login chosen by the #5885 feasibility record and assigned to parent #5684 to file: **OIDC (Google) as an account-pointer binding and OPAQUE (RFC 9807) for username/password, both over one random, client-generated, client-held ID signing key.** The authorizer never possesses or can use the user's ID signing key.
+
+Design of record:
+- Parent synthesis: `doc/2026-11-23T20-55-00Z_design_id5684_identity_login_synthesis/` (#5684), especially §4 (signed-hash construction), §5 (feasibility matrix), §11.
+- Feasibility + invariants: #5885 decision record (2026-11-08).
+- Genesis artefact it builds on: #5884 `SetupStatement` (`doc/2026-11-08T23-17-06Z_design_id_setup_ceremony/`).
+- Custody variants it serves: #5887 (b, user-held blob), #5889 (d, pseudo-login grants).
+
+## Scope
+
+1. **Login binding enrolment:** client signs the `"id/login-binding/v1"` binding statement (ID public key, auth issuer + subject hash or OPAQUE account identifier, custody profile, recovery commitment hash); authorizer verifies and stores the public key, statement, and signature. Binding updates require a signature from the existing ID key or the #5888 recovery threshold — an authenticated OIDC session or a password reset is never sufficient.
+2. **OIDC flow:** authorization-code flow with PKCE; ID Token validated (issuer, audience, signature, expiry, nonce); `(iss, sub)` used as the account pointer only. Login success fetches ciphertext artefacts; it never by itself authorises an ID operation.
+3. **OPAQUE flow:** an audited OPAQUE implementation for username/password; the random ID key is wrapped client-side under a key derived from the RFC 9807 `export_key`; the server stores the OPAQUE registration record and ciphertext only. The server OPRF seed is handled as high-entropy secret material (name only; never in code, logs, or this repo's artefacts).
+4. **Challenge verification:** for ID-authorised operations (login acceptance where the ID key is required, new-device enrolment), the authorizer issues a fresh nonce/audience/expiry-bound challenge; the client-held ID key signs; the authorizer verifies against the bound public key. New-device enrolment additionally names the requested pseudo-login scope in the signed challenge (composition with #5887 §4.3 and #5889).
+5. **Composition with existing code:** `pkgs/id/src/key_envelope.rs` already provides the local Argon2id/XChaCha20-Poly1305 passphrase envelope; reuse it for the wrapped-key storage rather than introducing a parallel envelope. Current `AccountSignedUp`'s bearer-secret key reconstruction is explicitly **not** a precedent for this work (#5885).
+
+## Invariants (test oracles — from #5885)
+
+1. The authorizer never receives the unwrapped ID private key.
+2. Auth success alone never registers/replaces an ID key or expands delegation.
+3. Every key-binding/recovery mutation is signed by the current key or an explicit recovery threshold.
+4. Server-stored backup is ciphertext, and its offline-guessing assumptions are disclosed in user-facing copy.
+5. Password reset and OIDC-account recovery are never represented as identity recovery.
+6. Delegation stays least-privilege, expiring, revocable, with pseudo-login provenance preserved in raw records (full delegation implementation is the separate #5889 slice; this issue must not mint standing delegations outside it).
+
+## Non-goals
+
+- The custody-variant implementations themselves (setup ceremony #5884 §13, variant (a) signing service, variant (b) blob UX, recovery codes #5888, grants #5889, management UX #5890) — named as the parent synthesis §11 programme; this issue is the login layer they compose with.
+- Acting as an OIDC *provider* (that is #13658's workstream, a different direction).
+
+## Filing note (queue coverage)
+
+Filed by lane felix from the #5684 parent synthesis (queue task 21487), per the tracked next action in #5885's decision record. Enqueued to the code pilot queue in the same pass by the filing lane.
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T14:53:49Z dezren39: Progress from lane `agent-next-20-local` (task 23926): PR #15635 merged as `87f76fa487dd1e105d138e2a1dedac309898a313`.  The `id-store` now persists validated keyless login-binding history in redb. Restores replay each si
+2026-11-26T14:53:51Z dezren39: <!-- fleet-claim v1 kind=release worker=agent-next-20-local outcome=free ts=2026-11-26T14:53:50Z -->  Released by `agent-next-20-local` (outcome: free). PR #15635 merged with remote verification; #13710 remains open for 
+2026-11-27T00:12:46Z developing-today[bot]: <!-- agent-note:v1 --> state: triaged — implementation remains active; two slices landed, route/CLI integration remains lane: oc-code-02, task 25171  Fresh verification 2026-11-27: - PR #14696 MERGED 2026-11-25 — login-b
+2026-11-27T23:05:04Z developing-today-fleet[bot]: 🤖 **Agent note** · escalated - **Agent:** fleet monitor - **Session / ID:** repo-fleet-monitor cron run 2026-11-27 16:14 CST - **Found via:** monitor reconciliation (Duty 4 protocol check) - **Task:** Protocol gap: this 
+--- BLOCKED_BY ---

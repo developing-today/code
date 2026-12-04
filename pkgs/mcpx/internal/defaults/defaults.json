@@ -87,6 +87,7 @@
     "daemonConnectTimeout": "20s",
     "daemonPollInterval": "50ms",
     "daemonRestartSettle": "100ms",
+    "supervisorReapRetry": "250ms",
     "httpIdleTimeout": "30s",
     "httpRequestTimeout": "10m",
     "followPollInterval": "500ms",
@@ -102,13 +103,16 @@
     "taskResultWait": "2m",
     "statsTop": 20,
     "registryLimit": 20,
-    "handoffRetryInterval": "10ms"
+    "handoffRetryInterval": "10ms",
+    "scriptWait": "2s",
+    "failoverCooldown": "60s"
   },
   "resolve": {
     "dialTimeout": "200ms"
   },
   "preflight": {
-    "npmTimeout": "5s"
+    "npmTimeout": "5s",
+    "probeTimeout": "10s"
   },
   "elicit": {
     "ttl": "120s",
@@ -117,7 +121,8 @@
     "handlerTimeout": "5m",
     "inputRounds": 8,
     "retentionMaxAge": "720h",
-    "retentionMaxTerminalRows": 1000
+    "retentionMaxTerminalRows": 1000,
+    "audienceWindow": "2m"
   },
   "proto": {
     "native": true,
@@ -167,6 +172,7 @@
     "hookTimeout": "60s",
     "resolveTimeout": "3m",
     "resolveWaitDelay": "2s",
+    "callHistoryTtl": "10m",
     "workDirs": 8,
     "programs": 64,
     "entries": 8,
@@ -233,6 +239,7 @@
     "execHashMax": "1MB",
     "execCheckInterval": "30s",
     "execDrainTimeout": "10s",
+    "execDrainGrace": "5s",
     "warmTimeout": "3m",
     "refreshTimeout": "3m",
     "inlineStartTimeout": "5s",

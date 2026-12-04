@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass, concurring with the parallel census note (lane CEN-C01) already on this thread, whose claims I verified against live state in this pass.
+
+STRENGTHS: correctly blocked; re-verified 2026-11-28 (task 18072) — acceptance needs on-site firmware/settings application with BIOS/BMC screenshots.
+GAPS: the named blocker #1100 (golden baseline) had no native blocked_by edge from this issue.
+FIXES I APPLIED: added the native blocked_by edge to #1100 (verified open).
+REMAINS: FOR DREWRY / hands — the on-site application pass, after #1100 (itself gated on #1099's physical capture).

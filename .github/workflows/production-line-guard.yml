@@ -1,25 +1,16 @@
 name: production-line-guard
 
 # F11.10 regression guard (#1411): no production .rs file under pkgs/
-# (or apps/) may exceed 2,500 production lines. Pure bash/awk - no
-# nix, no toolchain - so this stays a seconds-long basic check.
+# (or apps/), and no production .ts file under a pm-stack src/
+# directory (#12671), may exceed 2,500 production lines. Pure
+# bash/awk - no nix, no toolchain - so this stays a seconds-long
+# basic check.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "pkgs/**"
-      - "apps/**"
-      - ".github/scripts/check-production-line-limit.sh"
-      - ".github/scripts/check-production-line-limit.test.sh"
-      - ".github/workflows/production-line-guard.yml"
-  pull_request:
-    paths:
-      - "pkgs/**"
-      - "apps/**"
-      - ".github/scripts/check-production-line-limit.sh"
-      - ".github/scripts/check-production-line-limit.test.sh"
-      - ".github/workflows/production-line-guard.yml"
+  schedule:
+    # Nightly instead of on every push to main (Drew, 2026-11-16; see
+    # .github/ci-policy.md "Nightly main CI").
+    - cron: "17 7 * * *"
   workflow_dispatch:
 
 permissions:

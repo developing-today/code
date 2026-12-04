@@ -59,6 +59,10 @@ type askCall struct {
 	Server  string
 	Key     string
 	Session string
+	// taskCancelled records that this call was abandoned because the
+	// protocol task that owned it was cancelled (SEP-2663): the write
+	// ledger consults it before recording an unknown outcome (#8922).
+	taskCancelled bool
 	// Run is the exec run id when this call is a script, "" otherwise.
 	Run string
 
@@ -248,6 +252,20 @@ func (t *askTable) get(id string) (*askCall, bool) {
 	return a, ok
 }
 
+// forRun returns the ask call that owns the given exec run, if one is
+// registered: a run the call began (beginRun) or a run attached to it
+// afterwards (attachRun / attachRunToRun for a declared script tool
+// nested inside it).
+func (t *askTable) forRun(run string) (*askCall, bool) {
+	if run == "" {
+		return nil, false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	a, ok := t.byRun[run]
+	return a, ok
+}
+
 // owner returns the one call that owns every registered entry on this
 // connection, and how many entries that is. Entries are interruptible calls
 // and the in-flight upstream calls of a running script (its members); plain
@@ -325,6 +343,45 @@ func (r *Registry) attach(ctx context.Context, server, key string, req elicit.Re
 	return a.ID, true
 }
 
+// attachSample records one of mcpx's own sampling questions -- a prompt
+// hook's model request, opened by the broker sampler in consumer.go --
+// against the interruptible call active on ctx, if any, and returns
+// whether it did.
+//
+// No (server, key) attribution is needed or possible here, unlike
+// attach: the context names the call itself, and a run's askCall
+// carries no server of its own. Without this, a sampling question a
+// prompt hook raised during an ask (kind: exec) sat only in the
+// broker, handleAskPoll never surfaced it to the host driving the
+// call, and the hook waited out its timeout instead of being answered
+// (Codex review, PR #9021).
+func (r *Registry) attachSample(ctx context.Context, req elicit.Request, params json.RawMessage) bool {
+	var a *askCall
+	if id, ok := ctx.Value(askCallKey{}).(string); ok && id != "" {
+		a, _ = r.asks.get(id)
+	}
+	if a == nil {
+		// No ask id on the context: the nested /v1/call path restores
+		// only the run id (X-Mcpx-Run, server.go), and runDeclaredScript
+		// associates a script-backed tool's fresh run with that parent
+		// run instead of stamping an ask id, so a prompt hook inside
+		// such a tool carries a run but no askCallKey. Resolve the
+		// owning call through the run before abandoning attachment,
+		// or its question is never exposed to the host driving the
+		// interruptible call and waits out its timeout (Codex review,
+		// PR #9021).
+		a, _ = r.asks.forRun(runFrom(ctx))
+	}
+	if a == nil {
+		return false
+	}
+	a.add(mcpserver.Question{
+		ID: req.ID, Method: "sampling/createMessage", Params: params,
+		Mode: string(req.Mode), Server: req.Server,
+	})
+	return true
+}
+
 // CallAsk runs an interruptible call and registers it for correlation.
 func (r *Registry) CallAsk(ctx context.Context, id, server, tool string, cc config.CallContext, args any) (json.RawMessage, error) {
 	// A mounted tool (#1933 slice 3) delegates to its home server
@@ -333,6 +390,9 @@ func (r *Registry) CallAsk(ctx context.Context, id, server, tool string, cc conf
 		return nil, err
 	} else if handled {
 		return r.CallAsk(ctx, id, target, targetTool, cc, merged)
+	}
+	if err := r.authorizeToolCall(ctx, server, tool); err != nil {
+		return nil, err
 	}
 	p, ok := r.Pool(server)
 	if !ok {
@@ -424,6 +484,32 @@ func (r *Registry) beginAsk(id, server, key, session string) {
 
 func (r *Registry) endAsk(id string) { r.asks.end(id) }
 
+// markAskTaskCancelled flags the ask call id as abandoned by its owning
+// protocol task's cancellation. The abandon route calls it before
+// cancelling the ask, so the flag is in place before the call unwinds
+// into the write ledger.
+func (r *Registry) markAskTaskCancelled(id string) {
+	if r.asks == nil {
+		return
+	}
+	r.asks.mu.Lock()
+	defer r.asks.mu.Unlock()
+	if a, ok := r.asks.byID[id]; ok {
+		a.taskCancelled = true
+	}
+}
+
+// askTaskCancelled reports whether the ask call id was so flagged.
+func (r *Registry) askTaskCancelled(id string) bool {
+	if r.asks == nil || id == "" {
+		return false
+	}
+	r.asks.mu.Lock()
+	defer r.asks.mu.Unlock()
+	a, ok := r.asks.byID[id]
+	return ok && a.taskCancelled
+}
+
 // Asks exposes the table so the routes below can read it.
 func (r *Registry) Asks() *askTable { return r.asks }
 
@@ -463,7 +549,7 @@ func askRequestor(cc config.CallContext) tasks.Requestor {
 
 func (s *Server) handleAskBegin(w http.ResponseWriter, r *http.Request) {
 	var req askReq
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, defaults.HTTPCallBodyLimit)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, s.bodyBytes("http.callBodyLimit", defaults.HTTPCallBodyLimit))).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -483,6 +569,12 @@ func (s *Server) handleAskBegin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf(
 			"kind is tools/call, prompts/get, resources/read or exec, not %q", req.Kind))
 		return
+	}
+	if req.Kind == "tools/call" {
+		if err := s.reg.authorizeToolCall(r.Context(), req.Server, req.Tool); err != nil {
+			writeErr(w, failureStatus(err), err)
+			return
+		}
 	}
 	cc := callContext(r, req.Context, req.Session)
 	ttl := req.TTL
@@ -515,6 +607,13 @@ func (s *Server) handleAskBegin(w http.ResponseWriter, r *http.Request) {
 		// by value rather than through r.Context().
 		ctx = mcpclient.WithClientCapabilities(ctx, mcpclient.ClientCapabilitiesFrom(caps))
 		ctx = mcpclient.WithCallerVersion(ctx, mcpclient.CallerVersionFrom(caps))
+		if mcpclient.TaskExecutionFrom(caps) {
+			// The call is a protocol task's inner call (SEP-2663): the
+			// mark rides by value like the caps above, so the write
+			// ledger can tell the task's cancellation from an unknown
+			// write outcome (#8922).
+			ctx = mcpclient.WithTaskExecution(ctx)
+		}
 		ctx = withCallSettings(ctx, cs)
 		var (
 			raw json.RawMessage
@@ -575,8 +674,20 @@ func (s *Server) runAsk(ctx context.Context, id string, cc config.CallContext, r
 	}
 	s.reg.asks.beginRun(id, run, opts.Session)
 	defer s.reg.endAsk(id)
+	// The call's id rides the run's context, as on the other ask
+	// paths: an in-process question the run raises -- a prompt hook's
+	// sampling request -- is attributed through it (Registry.attachSample),
+	// so the host driving this call can answer it from its ask poll
+	// (Codex review, PR #9021).
+	ctx = withAskCall(ctx, id)
 	start := time.Now()
-	res, err := s.ExecService().Run(ctx, execsvc.Request{Source: req.Source, Opts: opts, RunID: run, CallSettings: callSettingsHeaderValue(callSettingsFrom(ctx))}, nil)
+	// An ask with kind: exec runs the same hooks /v1/exec runs,
+	// config-declared prompt hooks included: resolve the model
+	// layer onto the service or they report no provider here
+	// (Codex review, PR #9021).
+	svc := s.ExecService()
+	s.modelLayerForExec(ctx, svc, opts.Session)
+	res, err := svc.Run(ctx, execsvc.Request{Source: req.Source, Opts: opts, RunID: run, CallSettings: callSettingsHeaderValue(callSettingsFrom(ctx))}, nil)
 	if err != nil && res == nil {
 		return nil, &tasks.Fault{Code: http.StatusBadRequest, Message: err.Error()}
 	}
@@ -745,6 +856,11 @@ func (s *Server) handleAskAnswers(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		ans.By = by
+		// Every answer this route carries is the downstream client's
+		// own result, relayed to the upstream that asked: the only
+		// poster is the MCP relay (daemonAsker.Reply). Mark it so the
+		// broker judges it as a relayed answer (#8922).
+		ans.Relayed = true
 		if err := s.reg.broker.Respond(ans); err != nil {
 			problems[id] = err.Error()
 			continue
@@ -793,6 +909,18 @@ func answerFromResult(id, method string, raw json.RawMessage) (elicit.Answer, er
 
 func (s *Server) handleAskAbandon(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	// A task's cancellation is flagged before the cancel lands, so the
+	// write ledger sees it when the call unwinds (#8922). The body is
+	// optional: ordinary abandons send none.
+	var body struct {
+		TaskCancelled bool `json:"taskCancelled"`
+	}
+	if bodyReader := http.MaxBytesReader(w, r.Body, s.bodyBytes("http.controlBodyLimit", defaults.HTTPControlBodyLimit)); r.Body != nil {
+		_ = json.NewDecoder(bodyReader).Decode(&body)
+	}
+	if body.TaskCancelled {
+		s.reg.markAskTaskCancelled(id)
+	}
 	askRelays.Delete(id)
 	t, ok := s.taskStore().Cancel(id)
 	if !ok {
@@ -939,7 +1067,7 @@ func (s *Server) handleCallPath(w http.ResponseWriter, r *http.Request) {
 	} else {
 		res, err = s.reg.Call(callCtx, r.PathValue("server"), r.PathValue("tool"), cc, args)
 	}
-	s.reportCallFrame(callCtx, r.PathValue("server"), r.PathValue("tool"), args, start, res, err)
+	s.reportCallFrame(callCtx, r.PathValue("server"), r.PathValue("tool"), cc.SessionID, args, start, res, err)
 	if err != nil {
 		writeJSON(w, failureStatus(err), map[string]any{"ok": false, "error": err.Error()})
 		return

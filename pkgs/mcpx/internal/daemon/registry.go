@@ -28,6 +28,8 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/events"
 	"github.com/developing-today/code/pkgs/mcpx/internal/logstore"
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpclient"
+	"github.com/developing-today/code/pkgs/mcpx/internal/mcpserver"
+	"github.com/developing-today/code/pkgs/mcpx/internal/nearmiss"
 	"github.com/developing-today/code/pkgs/mcpx/internal/policy"
 	"github.com/developing-today/code/pkgs/mcpx/internal/pool"
 	"github.com/developing-today/code/pkgs/mcpx/internal/secrets"
@@ -276,6 +278,7 @@ func NewRegistry(cfg *config.Config, paths Paths, logf func(string, ...any)) (*R
 		p, shared := byPoolID[id]
 		if !shared {
 			p = pool.New(s)
+			p.StateDir = paths.State
 			byPoolID[id] = p
 		}
 		r.pools[s.Name] = p
@@ -289,6 +292,17 @@ func NewRegistry(cfg *config.Config, paths Paths, logf func(string, ...any)) (*R
 	}
 	r.warnDeadArgumentRules()
 	return r, nil
+}
+
+// supervisorStateDir returns the state directory supervisor sockets live under:
+// the registry's configured paths.State when set, falling back to
+// mcpclient.StateDir() so paths.state overrides propagate to supervised
+// transports, takeover orphan termination, and startup reaping.
+func (r *Registry) supervisorStateDir() string {
+	if r.paths.State != "" {
+		return r.paths.State
+	}
+	return mcpclient.StateDir()
 }
 
 // warnDeadArgumentRules logs each argument rule (#1986) that matches
@@ -1987,6 +2001,61 @@ func (r *Registry) Tools(namespaces []string) []ToolInfo {
 	return out
 }
 
+// NamespacesFor is Namespaces narrowed to the caller's ceiling: a
+// keyed caller sees only the namespaces its ceiling permits at least
+// one tool in, with the tool count narrowed to the permitted tools, so
+// a denied namespace is absent from the listing rather than merely
+// uncallable. Anonymous callers get the unfiltered listing; a keyed
+// caller whose ceiling cannot be resolved gets the resolution error.
+func (r *Registry) NamespacesFor(ctx context.Context, prof config.Profile) ([]NamespaceInfo, error) {
+	infos := r.Namespaces(prof)
+	ceiling, keyed, err := r.ceilingFor(ctx)
+	if err != nil || !keyed || ceiling.allowsAll() {
+		return infos, err
+	}
+	counts := make(map[string]int)
+	for _, t := range r.Tools(nil) {
+		if ceiling.allowsTool(t.Namespace, t.Tool) {
+			counts[t.Namespace]++
+		}
+	}
+	out := make([]NamespaceInfo, 0, len(infos))
+	for _, info := range infos {
+		n, ok := counts[info.Namespace]
+		if !ok {
+			continue
+		}
+		info.Tools = n
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// ToolsFor is Tools narrowed to the caller's ceiling: a keyed caller
+// sees only the tools its ceiling permits. Anonymous callers get the
+// unfiltered listing; a keyed caller whose ceiling cannot be resolved
+// gets the resolution error.
+func (r *Registry) ToolsFor(ctx context.Context, namespaces []string) ([]ToolInfo, error) {
+	return r.filterToolsForCeiling(ctx, r.Tools(namespaces))
+}
+
+// filterToolsForCeiling drops every tool the context's ceiling does not
+// permit. It is the listing half of authorizeToolCall: what a keyed
+// caller cannot call, it cannot discover either.
+func (r *Registry) filterToolsForCeiling(ctx context.Context, tools []ToolInfo) ([]ToolInfo, error) {
+	ceiling, keyed, err := r.ceilingFor(ctx)
+	if err != nil || !keyed || ceiling.allowsAll() {
+		return tools, err
+	}
+	out := make([]ToolInfo, 0, len(tools))
+	for _, t := range tools {
+		if ceiling.allowsTool(t.Namespace, t.Tool) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
 // Search ranks tools against a free-text query. Exact and prefix matches on
 // the tool name outrank description hits, which is enough to let an agent find
 // the right tool without loading every schema.
@@ -2049,7 +2118,7 @@ func (r *Registry) SearchSemanticOpts(query string, limit int, semantic bool, ta
 		return scored
 	}
 
-	embedder := r.Embedder()
+	embedder, vIdx, gen := r.embedderSnapshot()
 	ctx, cancel := context.WithTimeout(context.Background(), defaults.EmbeddingsSearchTimeout)
 	defer cancel()
 
@@ -2070,12 +2139,11 @@ func (r *Registry) SearchSemanticOpts(query string, limit int, semantic bool, ta
 		keywordScores[t.Function] = t.Score
 	}
 
-	vIdx := r.VectorIndex()
 	scored := make([]ToolInfo, 0, len(all))
 	for _, t := range all {
 		var tVec catalog.Vector
 		if vIdx != nil {
-			tVec, _ = vIdx.Get(t.Function)
+			tVec, _ = vIdx.GetIfCurrent(t.Function, gen)
 		}
 		if len(tVec) == 0 {
 			var err error
@@ -2090,8 +2158,8 @@ func (r *Registry) SearchSemanticOpts(query string, limit int, semantic bool, ta
 				tVec = catalog.Embed(t.Namespace + " " + t.Tool + " " + t.Description)
 			}
 			if vIdx != nil && len(tVec) > 0 {
-				if err := vIdx.Put(t.Function, tVec); err != nil {
-					log.Printf("mcpx: semantic search: cache vector for %s: %v", t.Function, err)
+				if !vIdx.PutIfCurrent(t.Function, tVec, gen) {
+					log.Printf("mcpx: semantic search: cache vector for %s skipped: embedding generation changed", t.Function)
 				}
 			}
 		}
@@ -2100,7 +2168,15 @@ func (r *Registry) SearchSemanticOpts(query string, limit int, semantic bool, ta
 		// Combined hybrid score: 60% semantic cosine, 40% keyword
 		combined := float32(kwScore)*0.4 + (sim*100.0)*0.6
 		if fb := r.FeedbackStore(); fb != nil {
-			execMult, retrMult := fb.ToolFeedbackAdjustment(t.Function)
+			// Feedback recorded by the call path is keyed by the server
+			// identity, while ranking asks by this view's function name;
+			// pass the server identity as an alias so both spellings of
+			// the same tool share one feedback history.
+			alias := ""
+			if t.Server != "" {
+				alias = t.Server + "." + t.Tool
+			}
+			execMult, retrMult := fb.ToolFeedbackAdjustment(t.Function, alias)
 			combined = combined * retrMult * (0.5 + 0.5*execMult)
 		}
 		if combined > 15.0 || kwScore > 0 {
@@ -2149,7 +2225,9 @@ func rankOpts(all []ToolInfo, terms []string, requireAll bool, explain bool) []T
 // scoreTool sums termScore over the query terms and reports whether every
 // term matched something. The tiers, highest first: exact name 100, name
 // prefix 60, tag 50, name substring 40, a split/stemmed name word 40,
-// function substring 30, namespace 20, description 10 (#1923).
+// function substring 30, namespace 20, description 10, and — only when a
+// term matched no exact tier — a typo of a name word or the namespace 5
+// (#1923 slice 2).
 func scoreTool(t ToolInfo, terms []string) (int, bool, []TermScore) {
 	name := strings.ToLower(t.Tool)
 	fn := strings.ToLower(t.Function)
@@ -2188,8 +2266,46 @@ func termScore(term, name, fn, desc, ns string, words []string, tags []string) (
 		return "namespace", 20
 	case strings.Contains(desc, term):
 		return "description", 10
+	case typoMatch(term, ns, words):
+		return "name-typo", 5
 	}
 	return "", 0
+}
+
+// typoMatch is the #1923 slice-2 typo tier: the term is a near miss of a
+// tool-name word or of the namespace, measured by the shared nearmiss
+// matcher (Damerau-Levenshtein, so a transposition costs one edit). The
+// reach is the docs/proposals.md distance of at most 2, scaled by name
+// length in the nearmiss spirit: a name shorter than five characters
+// allows only one edit, because at that length two edits is a different
+// word, not a typo ("disk" is not a misspelling of "dir"). It runs only
+// after every exact tier above has missed, against names only (never
+// descriptions or tags), and scores below all of them, so an exact
+// query's results and ordering are unchanged. A term shorter than three
+// characters is never a typo candidate.
+func typoMatch(term, ns string, words []string) bool {
+	if len(term) < 3 {
+		return false
+	}
+	if ns != "" && nearmiss.Distance(term, ns) <= typoReach(ns) {
+		return true
+	}
+	for _, w := range words {
+		if nearmiss.Distance(term, w) <= typoReach(w) {
+			return true
+		}
+	}
+	return false
+}
+
+// typoReach is how far a name of this length may drift and still count
+// as a typo of the term: two edits for names of five or more characters,
+// one below that.
+func typoReach(name string) int {
+	if len(name) >= 5 {
+		return 2
+	}
+	return 1
 }
 
 // tagMatch: a term matches a tag when it equals the tag, equals the tag
@@ -2377,12 +2493,23 @@ func (r *Registry) CodegenNamespaces(names []string, prof config.Profile) ([]cod
 		}
 		matchedNS[ns], matchedNS[name] = true, true
 
-		all, _, _ := p.CachedSchemas()
+		all, _, at := p.CachedSchemas()
 		cached := visibleTools(view, r.viewCatalogue(name, view, all))
 		cn := codegen.Namespace{
 			Name: ns, Server: name,
 			Description: view.Description,
 			Prelude:     view.Prelude,
+		}
+		cn.Cold = at.IsZero() && !view.ScriptOnly()
+		if view.Virtual() {
+			cn.Cold = !r.virtualCached(view)
+		}
+		if cn.Cold && !wantWhole && len(sels) > 0 {
+			for requested := range wantTools {
+				cn.LazyTools = append(cn.LazyTools, requested)
+				matchedTool[ns+"."+requested], matchedTool[name+"."+requested] = true, true
+			}
+			sort.Strings(cn.LazyTools)
 		}
 		// Server guidance is long and describes a whole namespace, so it is
 		// noise when a single tool was asked for.
@@ -2450,6 +2577,7 @@ func failureStatus(err error) int {
 	var hidden HiddenTool
 	var secret SecretRequired
 	var denied ErrWriteDenied
+	var ceilingDenied toolCeilingDenied
 	var notConfirmed ErrNotConfirmed
 	var argDenied ErrArgumentRuleDenied
 	var unknownOutcome ErrUnknownOutcome
@@ -2460,6 +2588,8 @@ func failureStatus(err error) int {
 	case errors.As(err, &denied):
 		// The write policy refused the call: a permission answer, not
 		// a bad request and not an upstream failure.
+		return http.StatusForbidden
+	case errors.As(err, &ceilingDenied):
 		return http.StatusForbidden
 	case errors.As(err, &notConfirmed):
 		// The confirmation gate refused the call (#6116): nobody
@@ -2616,6 +2746,9 @@ func (r *Registry) Call(ctx context.Context, server, tool string, cc config.Call
 	} else if handled {
 		return r.Call(ctx, target, targetTool, cc, merged)
 	}
+	if err := r.authorizeToolCall(ctx, server, tool); err != nil {
+		return nil, err
+	}
 
 	p, ok := r.Pool(server)
 	if !ok {
@@ -2638,15 +2771,19 @@ func (r *Registry) Call(ctx context.Context, server, tool string, cc config.Call
 }
 
 func toolReadOnly(p *pool.Pool, tool string) bool {
+	return toolReadOnlyFor(context.Background(), p, tool)
+}
+
+func toolReadOnlyFor(ctx context.Context, p *pool.Pool, tool string) bool {
 	if p == nil {
 		return false
 	}
-	tools, _, at := p.CachedSchemas()
+	tools, at, expired := policySchemas(ctx, p)
 	// A missing, invalidated, or expired catalogue cannot be trusted to
 	// exempt the call: Pool.Invalidate clears the timestamp but retains
 	// the old tools, and an expired deadline means the annotations may
 	// no longer hold. Conservatively treat all of those as a write.
-	if at.IsZero() || p.SchemaExpired() {
+	if at.IsZero() || expired {
 		return false
 	}
 	for _, candidate := range tools {
@@ -2668,11 +2805,39 @@ func (r *Registry) callWithLedger(ctx context.Context, p *pool.Pool, server, too
 	// cannot have written, so it must not record an unknown outcome and
 	// block later writes. declaredReadOnly reads the requested server's
 	// view -- the same name this call was made under.
-	readOnly := toolReadOnly(p, tool) || r.declaredReadOnly(server, tool)
-	if err != nil && dispatched.Load() && !readOnly && r.writeLedger != nil && !mcpclient.IsConclusiveUpstreamError(err) {
+	readOnly := toolReadOnlyFor(ctx, p, tool) || r.declaredReadOnly(server, tool)
+	if err != nil && dispatched.Load() && !readOnly && r.writeLedger != nil && !mcpclient.IsConclusiveUpstreamError(err) && !r.taskCancelled(ctx) {
 		return nil, r.recordUnknownOutcome(p, server, tool, args, surface)
 	}
 	return result, err
+}
+
+// taskCancelled reports whether this call is a task's inner call whose
+// task context was cancelled (#8922). A tasks/cancel is a protocol-level
+// disposition owned by the task store: the task's status becomes
+// cancelled, visible to the client that cancelled it, so the outcome is
+// accounted for -- not unknown. Recording it poisoned the server: the
+// conformance suite cancels the task it just created as cleanup, the
+// in-flight upstream call aborted with the cancellation, and every
+// later non-read-only call to that server was refused as an unknown
+// write. A task call that fails while its context is still live (a
+// genuine transport failure) still records, exactly as before. The mark
+// reaches this check three ways: directly, for the in-process surfaces
+// (mcpserver.WithinTask); restored from the X-Mcpx-Task-Execution
+// header for calls that crossed the daemon API, where context values do
+// not travel (mcpclient.TaskExecutionFrom); and, for an interruptible
+// (ask) call, through the ask table -- an asked call starts before its
+// task exists, so the flag can only be set retroactively, when the
+// task's cancellation abandons the ask (Registry.markAskTaskCancelled).
+func (r *Registry) taskCancelled(ctx context.Context) bool {
+	if ctx.Err() == nil {
+		return false
+	}
+	if mcpserver.WithinTask(ctx) || mcpclient.TaskExecutionFrom(ctx) {
+		return true
+	}
+	id, _ := ctx.Value(askCallKey{}).(string)
+	return r.askTaskCancelled(id)
 }
 
 // ledgerLookupFor finds an unknown-outcome block affecting server, across
@@ -2775,10 +2940,10 @@ func (r *Registry) resolveAndGuard(ctx context.Context, p *pool.Pool, server, to
 
 		}
 	}
-	rs := r.resolvedFor(p, cc)
-	// Two policies sit between resolving the instance and using it, and both
-	// are off unless somebody turned them on. See internal/daemon/consumer.go.
-	rs = r.disambiguate(ctx, p, cc, rs)
+	rs, selected := generatedScope(ctx, p)
+	if !selected {
+		rs = r.disambiguate(ctx, p, cc, r.resolvedFor(p, cc))
+	}
 	asked, err := r.applyWritePolicyFor(ctx, p, server, effTool, cc, effArgs, script)
 	if err != nil {
 		return config.ResolvedScope{}, "", nil, nil, err
@@ -3016,6 +3181,37 @@ func (r *Registry) ReleaseCaller(callID string) int {
 	return n
 }
 
+// KillCaller ends the instances created for a caller, even when they are
+// busy (#1931 slice 2). ReleaseCaller detaches the caller and stops only
+// the owned instances that are already idle; KillCaller is the force path:
+// every owned instance is ended and the caller is detached either way. The
+// address in both cases is the caller session handle (the lease key): kill
+// ends what that session created, not one instance by id. The second result
+// reports whether the handle was known at all, so the route can refuse an
+// unknown handle instead of answering an empty success.
+func (r *Registry) KillCaller(callID string) (int, bool) {
+	if callID == "" {
+		return 0, false
+	}
+	r.sessMu.Lock()
+	st := r.leases[callID]
+	delete(r.leases, callID)
+	r.sessMu.Unlock()
+	if st == nil {
+		return 0, false
+	}
+	n := 0
+	for server, key := range st.owned {
+		if p, ok := r.Pool(server); ok {
+			n += p.KillKey(key)
+		}
+	}
+	if n > 0 {
+		r.logf("killed %d instance(s) for caller %s", n, callID)
+	}
+	return n, true
+}
+
 // Reap drops idle instances and abandoned sessions. Called on a timer.
 func (r *Registry) Reap() {
 	now := time.Now()
@@ -3153,19 +3349,83 @@ func (r *Registry) UseSettings(set *settings.Set) {
 	defer r.mu.Unlock()
 	r.set = set
 	if set != nil {
-		backend := set.String("embeddings.backend")
-		var remote *catalog.RemoteEmbedder
-		if u := set.String("embeddings.url"); u != "" {
-			remote = catalog.NewRemoteEmbedder(u, set.String("embeddings.apiKey"), set.String("embeddings.model"))
+		emb, err := buildCascadeEmbedder(context.Background(), set)
+		if err != nil {
+			// Startup must not fail for a bad model path: keep serving
+			// on the fallback tiers and log, while the settings PUT
+			// path refuses the same value with rollback (SwapEmbedder).
+			log.Printf("mcpx: embeddings: %v; serving without wasm", err)
+			emb = catalog.NewCascadeEmbedder(set.String("embeddings.backend"), nil, nil)
 		}
-		var wasm *catalog.WasmEmbedder
-		if p := set.String("embeddings.wasmPath"); p != "" {
-			if w, err := catalog.NewWasmEmbedder(context.Background(), p); err == nil {
-				wasm = w
-			}
-		}
-		r.embedder = catalog.NewCascadeEmbedder(backend, remote, wasm)
+		r.embedder = emb
 	}
+}
+
+// buildCascadeEmbedder constructs the cascade embedder from live settings.
+// Unlike the startup path it returns a wasm load/compile error instead of
+// swallowing it, so the settings PUT handler can refuse the change.
+func buildCascadeEmbedder(ctx context.Context, set *settings.Set) (*catalog.CascadeEmbedder, error) {
+	backend := set.String("embeddings.backend")
+	var remote *catalog.RemoteEmbedder
+	if u := set.String("embeddings.url"); u != "" {
+		remote = catalog.NewRemoteEmbedder(u, set.String("embeddings.apiKey"), set.String("embeddings.model"))
+	}
+	var wasm *catalog.WasmEmbedder
+	if p := set.String("embeddings.wasmPath"); p != "" {
+		w, err := catalog.NewWasmEmbedder(ctx, p)
+		if err != nil {
+			return nil, fmt.Errorf("embeddings.wasmPath %q: %w", p, err)
+		}
+		wasm = w
+	}
+	return catalog.NewCascadeEmbedder(backend, remote, wasm), nil
+}
+
+// SwapEmbedder rebuilds the cascade embedder from the live settings set and
+// atomically replaces the active one, flushing the persistent vector cache
+// so new-model queries never score against old-model tool vectors (#13616).
+// The build and wasm compile happen outside the registry lock; only the
+// pointer swap and cache flush hold it. The retired wasm runtime is closed
+// after the swap, outside the lock, so in-flight embeds drain first via the
+// wasm mutex. A build failure leaves the active embedder and cache untouched.
+func (r *Registry) SwapEmbedder(set *settings.Set) error {
+	fresh, err := buildCascadeEmbedder(context.Background(), set)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	old := r.embedder
+	vIdx := r.vectorIdx
+	if vIdx != nil {
+		if err := vIdx.Flush(); err != nil {
+			r.mu.Unlock()
+			fresh.CloseWasm(context.Background())
+			return err
+		}
+	}
+	r.embedder = fresh
+	r.mu.Unlock()
+	if old, ok := old.(*catalog.CascadeEmbedder); ok {
+		old.CloseWasm(context.Background())
+	}
+	return nil
+}
+
+// embedderSnapshot captures the active embedder, vector index and cache
+// generation under one lock, so a search runs its whole pass in one
+// embedding space even across a concurrent swap.
+func (r *Registry) embedderSnapshot() (catalog.Embedder, *catalog.VectorIndex, uint64) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	emb := r.embedder
+	if emb == nil {
+		emb = &catalog.SubwordEmbedder{}
+	}
+	var gen uint64
+	if r.vectorIdx != nil {
+		gen = r.vectorIdx.Generation()
+	}
+	return emb, r.vectorIdx, gen
 }
 
 func (r *Registry) leaseTTL() time.Duration {
@@ -3185,6 +3445,18 @@ func (r *Registry) Close() { r.CloseWithin(pool.ExecDrainTimeout) }
 // schema cache first; doing it here would write after the daemon has already
 // told its client that it stopped.
 func (r *Registry) CloseWithin(drain time.Duration) {
+	r.closeWithin(drain, false)
+}
+
+// CloseWithinForRestart is CloseWithin for a daemon that is restarting rather
+// than stopping for good (#1414). Pools keep upstream HTTP sessions alive and
+// their persisted records resumable, so the successor process can resume them
+// instead of finding sessions a DELETE already ended.
+func (r *Registry) CloseWithinForRestart(drain time.Duration) {
+	r.closeWithin(drain, true)
+}
+
+func (r *Registry) closeWithin(drain time.Duration, restartIntent bool) {
 	r.mu.RLock()
 	pools := make([]*pool.Pool, 0, len(r.pools))
 	for _, p := range r.pools {
@@ -3194,7 +3466,11 @@ func (r *Registry) CloseWithin(drain time.Duration) {
 	fb := r.feedbackStore
 	r.mu.RUnlock()
 	for _, p := range pools {
-		p.CloseDrainedWithin(drain)
+		if restartIntent {
+			p.CloseDrainedWithinForRestart(drain)
+		} else {
+			p.CloseDrainedWithin(drain)
+		}
 	}
 	for _, p := range pools {
 		p.WaitDrained()

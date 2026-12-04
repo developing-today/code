@@ -6,130 +6,82 @@
 // its result companion) on the same pattern. Everything underneath
 // (GitHub, Kaneo, Grist) stays read-only from here — the fleet jobs
 // apply actions; the dashboard only records them.
-import { readFile, stat } from "node:fs/promises";
-import { createQuotaRefresher, systemdTrigger } from "./quota-refresh.ts";
+//
+// Split (#13052): the wiring lives in server-wiring.ts, the context
+// assemblies in server-contexts.ts, the standalone token pages in
+// server-pages.ts, the Response constructors in server-respond.ts,
+// and the write / alert / decision route families in
+// server-write-routes.ts, server-alert-routes.ts and
+// server-decision-routes.ts. This file keeps the read routes, the
+// dispatch order, and the bootstrap.
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Database } from "bun:sqlite";
+import { buildQuotaAnalytics, primeAttemptAggregates, type QuotaAnalytics } from "./analytics-store.ts";
+import { readRouteApiTarget } from "./route-rollup.ts";
 import { decodePathSegment } from "./path-segment.ts";
 import { errorBoundaryResponse, notFoundResponse } from "./error-boundary.ts";
-import { ACTION_STATES, ActionsStore, validateNewAction, type DashAction } from "./actions.ts";
-import {
-  checkActionAgainstItem,
-  effectiveNeedsOrder,
-  effectiveStandingAuto,
-  findTierItem,
-  questionIdForOption,
-} from "./tier-items.ts";
-import {
-  authorizeCommentAuthor,
-  commentKindCounts,
-  CommentsStore,
-  queuedComments,
-  validateNewComment,
-} from "./comments.ts";
-import type { SavedView, ViewFilters, ViewItemLike } from "./views.ts";
-import { ViewsStore, filtersFromQuery, itemMatchesView, ownerKey } from "./views.ts";
+import { ACTION_STATES } from "./actions.ts";
+import { commentKindCounts, queuedComments } from "./comments.ts";
+import { itemMatchesView } from "./views.ts";
 import { filterBoardForView, filterRoadmapForView, fragBoardUrl, linkedLike } from "./board-view.ts";
-import { EventsStore, emitEvent, pageEvents } from "./events.ts";
-import { FreshnessStore, type FreshnessInput } from "./freshness.ts";
+import { pageEvents } from "./events.ts";
 import { createFreshnessIpcHandler } from "./freshness-ipc.ts";
 import { freshnessDeliveryResponse } from "./freshness-delivery.ts";
-import {
-  IngestionStore,
-  WatchdogEpisodeStabilizer,
-  ingestActivity,
-  createWatchdogGapSyncQueue,
-  watchdogDeliveries,
-  activityCoverageHtml,
-  gapsHtml,
-  ACTIVITY_SOURCE_COVERAGE,
-} from "./activity.ts";
-import { RoadmapAnnotationsStore, validateNewRoadmapAnnotation } from "./roadmap-annotations.ts";
-import { createAccessAuthorEnforcer, enforceAccessAuthor } from "./access-identity.ts";
-import {
-  computeCoverage,
-  CoverageSnapshotStore,
-  nextCoverageSnapshot,
-  type CoverageSnapshotFile,
-  type RepoCensus,
-} from "./coverage.ts";
-import { loadConfig } from "./config.ts";
+import { activityCoverageHtml, gapsHtml, ACTIVITY_SOURCE_COVERAGE } from "./activity.ts";
+import { unconfiguredGithubStatus } from "./github-hot-list.ts";
+import { buildOutcomeView, drillOutcomeFacts, type OutcomeDrillSelector } from "./outcome-view.ts";
+import { renderOutcomesPage } from "./outcome-page.ts";
+import { OutcomeFactStore } from "./outcome-attribution.ts";
+import { FileOutcomeQualityLinkSource } from "./outcome-quality-links.ts";
 import { itemServiceLinks } from "./service-links.ts";
-import { loadFeed } from "./feed.ts";
-import { AA_PLAN_FACTS, sectionPoolIdsFromConfig } from "./aa.ts";
+import { sectionPoolIdsFromConfig } from "./aa.ts";
+import { listOpenNeedsUser } from "./needs-drew.ts";
+import { dismissDecisionSets, listOpenDecisionSets, sweepDecisionSets } from "./decisions.ts";
+import { listStackHealthDown, readStackHealthStates } from "./stack-health.ts";
+import { buildHealth, pageRenderHealth, recordRender } from "./health.ts";
+import { resolveBwsSecret } from "./secrets.ts";
 import {
-  getNeedsDrew,
-  listOpenNeedsDrew,
-  raiseNeedsDrew,
-  recordAnswer,
-  shouldFetchNeedsDrewCensus,
-  validateNeedsDrew,
-  type NeedsDrewCensus,
-  type NeedsDrewQuestion,
-} from "./needs-drew.ts";
-import {
-  decisionSetOpenState,
-  decisionSetProgress,
-  deferWithSubmissions,
-  getDecisionDrafts,
-  getDecisionSet,
-  isDeferLean,
-  decisionSetSummary,
-  decisionSetsForView,
-  isDecisionSetView,
-  listDecisionSets,
-  listOpenDecisionSets,
-  raiseDecisionSet,
-  recordResolutions,
-  requestInfoOpenQuestions,
-  upsertDecisionDrafts,
-  validateDecisionDraftUpsert,
-  validateDecisionSet,
-  type DecisionItem,
-  type DecisionSet,
-  type DecisionSetView,
-  type DecisionSubmission,
-  decisionsDraftScript,
-} from "./decisions.ts";
-import { listStackHealthDown, readStackHealthStates, setStackHealth, validateStackHealth } from "./stack-health.ts";
-import {
-  buildHealth,
-  pageRenderHealth,
-  recordRender,
-  summarizeItemCoverage,
-  type HealthView,
-  type ItemsCoverage,
-} from "./health.ts";
+  buildEpicSlugMap,
+  isConfirmedParentAbsent,
+  openMetadataStore,
+  parseNativeParentResponse,
+  type EpicSlugMap,
+  type IngestionItem,
+  type NativeParentLookup,
+} from "./metadata-ingestion.ts";
+import { fleetMetadataDbPath } from "./metadata-db.ts";
+import { createMetadataWebhookHandler } from "./webhook-listener.ts";
+import { requireHome } from "./home.ts";
+import { createPromptWsSession, type PromptWsSession } from "./prompt-ws.ts";
+import { readHostHealthSnapshot } from "./host-health.ts";
+import { startPmCoreSchedulers } from "./pm-core-wiring.ts";
+import { startNotifyRelay } from "./notify-relay.ts";
+import { applyEdgeAnswer } from "./needs-drew-answer.ts";
+import { alertsIntakeAuthorized } from "./server-alert-routes.ts";
+import { computeEditionDrift, type EditionDrift } from "./edition-drift.ts";
 import { manifestRouteFor } from "./pages.ts";
-import { conflictInbox, type ConflictInbox } from "./conflicts.ts";
-import { watchdogTierItems, WATCHDOG_PROBE_SERVICE_IDS } from "./watchdog.ts";
-import {
-  allRefs,
-  buildAttention,
-  buildQuotaActions,
-  deriveToday,
-  filterAttentionViewByRefs,
-  projectPace,
-  quotaActionTierItems,
-  type RoadmapGrain,
-} from "./derive.ts";
-import {
-  reconcileRoadmap,
-  roadmapDriftReport,
-  unavailableRoadmapReconciliation,
-  type RoadmapReconciliation,
-} from "./roadmap-reconcile.ts";
-import type { Comment, DashComment, GhItem, ProjectPoolItem, QuotaView, RefKey, UsageView } from "./model.ts";
-import { isValidRef } from "./model.ts";
+import { allRefs, filterAttentionViewByRefs, projectPace, type RoadmapGrain } from "./derive.ts";
+import { roadmapDriftReport } from "./roadmap-reconcile.ts";
+import type { DashComment, ProjectPoolItem } from "./model.ts";
 import { buildEpicRollups } from "./epics.ts";
-import { SpendRollupStore } from "./spend-rollups.ts";
-import { buildSpendCards, type SpendCardsView } from "./spend-cards.ts";
-import { buildProgramData, programRefs } from "./program.ts";
+import { buildProgramData } from "./program.ts";
+import { buildReleaseSnapshots } from "./releases.ts";
+import { deriveGenealogy, enrichRoadmapRows } from "./genealogy.ts";
 import {
   PROJECT_CONFIGS,
   allProjectRefs,
   buildProjectDetail,
   buildProjectSummaries,
+  projectDocTarget,
   projectConfigById,
 } from "./project-config.ts";
+import { PHASE12_REPO, parsePhase12Steps, type Phase12Snapshot } from "./phase12.ts";
+import { PHASE_MAPPING_REPO, type PhaseMappingSnapshot } from "./phase-mapping.ts";
+import type { BuildHealthSnapshot } from "./build-health.ts";
+import { parseF12Items, type F12PrRef } from "./f12-readiness.ts";
 import { identitiesFromRecords } from "./registry.ts";
 import {
   attentionFragment,
@@ -149,6 +101,7 @@ import {
   renderOverview,
   renderOverviewBody,
   renderOverviewShell,
+  renderChat,
   renderCommentsQueue,
   renderPages,
   renderProgram,
@@ -157,7 +110,6 @@ import {
   renderQueue,
   renderQueueBody,
   renderQueueShell,
-  buildRoadmapDrill,
   renderRoadmap,
   renderSearch,
   renderServiceDetail,
@@ -165,1539 +117,400 @@ import {
   renderToday,
   renderTodayBody,
   renderTodayShell,
-  type CommentFormOpts,
   eventTableHtml,
 } from "./render.ts";
 import { buildBriefs } from "./brief.ts";
-import { buildDigest, listDigestArchives, readDigestArchive, type Digest, type DigestKind } from "./digest.ts";
-import { timingSafeEqual } from "node:crypto";
-import {
-  getAlertsStore,
-  requestAlertTick,
-  sendClassTestPush,
-  sendTestPush,
-  startAlertEngine,
-  toPublicSubscription,
-  validateNewIncident,
-  validateNewSubscription,
-} from "./alerts.ts";
-import { recordSwProbe, swProbeSummary, VAPID_PUBLIC_KEY } from "./push.ts";
-import { resolveBwsSecret, resolveBwsSecretLookup } from "./secrets.ts";
-import { SW_SOURCE } from "./sw-source.ts";
-import { renderAlerts, renderNotificationPreferences, renderNotifications, renderDigest, esc } from "./render.ts";
-import {
-  deriveSoleDoorPoolIds,
-  isNotificationTestClass,
-  NOTIFICATION_CLASS_DEFAULTS,
-  NOTIFICATION_CLASSES,
-  rollupNotificationSends,
-  type NotificationSnapshot,
-} from "./notifications.ts";
+import { startActionsExecApplier } from "./actions-exec-apply.ts";
+import { listDigestArchives, readDigestArchive } from "./digest.ts";
+import { getAlertsStore, startAlertEngine } from "./alerts.ts";
+import { consoleCandidateStore } from "./console-candidates.ts";
+import { startSpendRollupIngestion } from "./spend-ingestion.ts";
+import { readPushCensus } from "./push-registry.ts";
+import { buildIncidentEnvelope, incidentPageThreshold, incidentTarget, renderIncidentPage } from "./incident-page.ts";
+import { recordSwProbe, swProbeSummary } from "./push.ts";
+import { renderDigest, esc } from "./render.ts";
+import type { QueueSnapshot } from "./queue.ts";
+import { deriveSoleDoorPoolIds, type NotificationSnapshot } from "./notifications.ts";
 import { readJsonBody } from "./request-body.ts";
 import { parseRegistryQuery, queryRegistry } from "./registry-view.ts";
-import { searchWork } from "./search-view.ts";
+import { addConsoleShortcut } from "./console-gate.ts";
 import type { Source } from "./source.ts";
-import { fixtureSource } from "./sources/fixtures.ts";
-import { liveSource } from "./sources/live.ts";
-import { buildQueueView, queueInputsStale } from "./queue-view.ts";
-import { dashboardResponseWithinDeadline } from "./assembly-deadline.ts";
-import { dispatchStateFor, fetchRfaState, RFA_NOT_PICKED_UP } from "./sources/ready-for-agent.ts";
-import { TodayCache, TODAY_CACHE_TTL_MS } from "./today-cache.ts";
 import { boardJsonBody, boardJsonViewBody } from "./board-json.ts";
-import { ItemHistoryStore } from "./item-history.ts";
 import { computeFlowAnalytics } from "./flow-analytics.ts";
+import { buildEscalationTicker, startSnapshotIngestion, startSloSampler } from "./server-schedulers.ts";
+import { FORECAST_CONTRACT_VERSION } from "./forecast-contract.ts";
 import {
-  FORECAST_CONTRACT_VERSION,
-  quotaForecastContract,
-  subjectForecastContracts,
-  type ForecastContract,
-} from "./forecast-contract.ts";
+  cfg,
+  dashboardResponseWithinDeadline,
+  roadmapAnnotationsStore,
+  itemHistoryStore,
+  sloJournal,
+  promptsStore,
+  loadSpendCards,
+  costAnomalyEvidence,
+  spendRollupIngestion,
+  readyAgentDispatchStates,
+  coverageSnapshot,
+  actionsStore,
+  commentsStore,
+  viewsStore,
+  eventsStore,
+  freshnessStore,
+  freshnessReconciler,
+  activityStore,
+  githubHotListConsumer,
+  githubOutcomeConsumer,
+  githubActivityStatus,
+  activitySourceStatusHtml,
+  recordActivity,
+  source,
+  quotaRefresher,
+  briefCommentsFor,
+  assembleConflicts,
+  commentIdentities,
+  commentFormOpts,
+  discussTitle,
+  emptyQuotaView,
+  emptyUsageView,
+} from "./server-wiring.ts";
+import { json, jsonCompact, html, serviceWorkerResponse } from "./server-respond.ts";
+import { paginateSearchResults, parseSearchPagination, SEARCH_DEFAULT_LIMIT } from "./search-view.ts";
+import { AskService, renderAsk, type AskSource } from "./ask.ts";
+import { renderProposal, validateAskProposal } from "./ask-proposals.ts";
+import { questionsHtml, PWA_MANIFEST } from "./server-pages.ts";
+import {
+  boardContext,
+  allForecastContracts,
+  roadmapContext,
+  searchContext,
+  deriveWatchdogItems,
+  attentionContext,
+  ssePatch,
+  sseResponse,
+  boardRender,
+  attentionRender,
+  todaySignals,
+  todayContext,
+  queueContext,
+  overviewContext,
+  projectTrustRuling,
+  programSources,
+  resolveView,
+  poolItemLike,
+  eventContextByRef,
+  eventFilterFromUrl,
+  digestContext,
+  GRAINS,
+  healthContext,
+  sloSummaries,
+  withSearchTiming,
+  withSearchTimings,
+} from "./server-contexts.ts";
+import {
+  handleReportsRead,
+  handleSpacesTimelineRead,
+  handleReportWriteRoutes,
+  handleIdentityRoutes,
+  handleAskWriteRoutes,
+  handleWriteRoutes,
+} from "./server-write-routes.ts";
+import {
+  handleAlertIntakeRoutes,
+  handleAlertAction,
+  handleAlertRead,
+  handleAlertsList,
+  handleAlertPreferences,
+  handleNotificationsPage,
+  UUID_RE,
+} from "./server-alert-routes.ts";
+import {
+  afterNeedsDrewAnswered,
+  handleDecisionRoutes,
+  handleDecisionsIndex,
+  handleDecisionTailRoutes,
+} from "./server-decision-routes.ts";
 
-// Cap `t` at `max` UTF-16 code units, but never leave half of a surrogate
-// pair at the cut (#7740, mirroring the #7694-family capUnits guard): an
-// astral character straddling the cap is dropped whole, so a persisted
-// event field can never end in a lone high surrogate.
-function capUnits(t: string, max: number): string {
-  if (t.length <= max) return t;
-  let end = max;
-  const before = t.charCodeAt(end - 1);
-  const after = t.charCodeAt(end);
-  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
-  return t.slice(0, end);
-}
-
-const cfg = loadConfig();
-const commentsStore = new CommentsStore(cfg.commentsFile);
-const roadmapAnnotationsStore = new RoadmapAnnotationsStore(cfg.roadmapAnnotationsFile);
-const coverageStore = new CoverageSnapshotStore(cfg.coverageSnapshotFile);
-const itemHistoryStore = new ItemHistoryStore(cfg.itemHistoryFile);
-const spendRollupStore = new SpendRollupStore(cfg.snapshotsDir);
-/** #4824: the Projects/Roadmap spend-beside-progress view over the
- * #4823 rollup store. A failed read renders no spend block (the
- * store's absence is already the honest state — ingestion is a
- * separate slice); it never fabricates zeroed cards. */
-const loadSpendCards = async (): Promise<SpendCardsView | null> => {
-  try {
-    return buildSpendCards(await spendRollupStore.readAll());
-  } catch {
-    return null;
-  }
-};
-
-async function readyAgentDispatchStates(items: Map<RefKey, GhItem>) {
-  const targets = [...items.values()].filter(
-    (item) => item.labels.some((label) => label.toLowerCase() === "ready-for-agent") && /#\d+$/.test(item.ref),
-  );
-  if (!targets.length) return [];
-  const observedAt = new Date().toISOString();
-  if (cfg.source !== "live") {
-    // #4969 (Codex on PR #5283): fixtures mode must never read the live
-    // harness — deterministic fixture dispatch data, mirroring the
-    // health.ts fixtures boundary. The canned set has no picked-up
-    // work item, so every labelled fixture item is honestly
-    // "not picked up".
-    return targets.map((item) => ({
-      ref: item.ref,
-      state: RFA_NOT_PICKED_UP,
-      provenance: { source: "ready-for-agent", observedAt, repository: item.ref.split("#")[0], mode: "fixtures" },
-    }));
-  }
-  try {
-    const state = await fetchRfaState(cfg.readyForAgent.baseUrl);
-    return targets
-      .map((item) => {
-        const match = /^(.*)#(\d+)$/.exec(item.ref);
-        if (!match) return null;
-        return {
-          ref: item.ref,
-          state: dispatchStateFor(state, match[1], Number(match[2])) || RFA_NOT_PICKED_UP,
-          provenance: { source: "ready-for-agent", observedAt, repository: match[1] },
-        };
-      })
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-  } catch {
-    return targets.map((item) => ({
-      ref: item.ref,
-      state: "unavailable",
-      provenance: {
-        source: "ready-for-agent",
-        observedAt,
-        repository: item.ref.split("#")[0],
-        error: "harness read failed",
-      },
-    }));
-  }
-}
-
-/** #1220: the coverage snapshot behind the /projects panel — computed
- * from the feed's items + the Project pool, rotated weekly by
- * nextCoverageSnapshot, persisted only when it actually changes. */
-async function coverageSnapshot(
-  census: RepoCensus[] | null,
-  pool: ProjectPoolItem[],
-  poolAvailable: boolean,
-): Promise<CoverageSnapshotFile> {
-  const stored = await coverageStore.read();
-  const next = nextCoverageSnapshot(stored, computeCoverage(census, poolAvailable ? pool : null));
-  const strip = (s: CoverageSnapshotFile | null): string =>
-    s
-      ? JSON.stringify({
-          baseline: s.baseline,
-          weekly: s.weekly ?? null,
-          anchorAt: s.anchorAt ?? "",
-          current: { ...s.current, generatedAt: "" },
-        })
-      : "";
-  if (strip(next) !== strip(stored)) {
-    await coverageStore.write(next).catch(() => {});
-  }
-  return next;
-}
-const actionsStore = new ActionsStore(cfg.actionsFile);
-const viewsStore = new ViewsStore(cfg.viewsFile);
-const eventsStore = new EventsStore(cfg.eventsFile);
-const freshnessStore = new FreshnessStore(cfg.freshnessFile);
-const activityStore = new IngestionStore(cfg.activityFile);
-
-/** #1739: the event log's fire-and-forget sink for source-side
- *  writers (orchestration publishes, registry merges). Never awaited,
- *  never throws: a failed event write loses the event, nothing else. */
-function recordStreamEvent(event: Parameters<typeof emitEvent>[1]): void {
-  void emitEvent(eventsStore, event);
-}
-
-/** #3321: the activity-ingestion sink for the source-side writers
- *  (watchdog episodes, Kaneo board changes). Dedupe + checkpoints
- *  live in the store. The returned promise resolves true only when
- *  every delivery is durable (ingested or already seen): the live
- *  source awaits it as the acknowledgment that lets it discard its
- *  Kaneo baseline (Codex P2, PR #5141) — failed deliveries retain
- *  their cards' baseline entries so the next poll retries the same
- *  stable delivery ids, while acknowledged cards advance. */
-async function recordActivity(
-  deliveries: Parameters<typeof ingestActivity>[2],
-): Promise<{ failed: number; failedIds: string[] }> {
-  const result = await ingestActivity(activityStore, eventsStore, deliveries);
-  return { failed: result.failed, failedIds: result.failedIds };
-}
-
-/** #3977: source freshness notices are not #1739 activity records.
- *  This store is owned by the aggregator process; the projector and
- *  collector reach it only through the loopback publisher listener. */
-async function recordFreshness(input: FreshnessInput): Promise<void> {
-  await freshnessStore.publish(input);
-}
-
-/** #3321: the source-gap sink for the live source's polling gaps
- *  (Codex P2, PR #5141): a non-null `to` records (or extends) the
- *  open gap for the source; a null `to` is recovery — the open gap
- *  resolves as backfilled, since polling has resumed and the next
- *  diff lands against the preserved baseline. Never throws into the
- *  source's read path. */
-async function recordSourceGap(source: string, from: string, to: string | null): Promise<void> {
-  try {
-    if (to !== null) {
-      await activityStore.recordGap(source, from, to);
-      return;
-    }
-    for (const gap of await activityStore.gaps()) {
-      if (gap.source === source && gap.status === "open") {
-        // Recovery happened now, not at the last failed poll: extend
-        // the gap window to the recovery moment as it resolves
-        // (Codex P2, PR #5141).
-        await activityStore.resolveGap(gap.id, "backfilled", new Date().toISOString());
-      }
-    }
-  } catch (err) {
-    console.error(
-      `[activity] WARNING: source gap record failed for ${source}: ${err instanceof Error ? err.message : String(err)}`,
+function runMetadataFleet(args: string[], input?: string): Promise<string> {
+  const fleetBin = process.env.FLEET_BIN ?? "fleet";
+  return new Promise((resolve, reject) => {
+    const child = execFile(fleetBin, args, { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 }, (error, stdout) =>
+      error ? reject(new Error(`fleet ${args[0]} failed: ${(error as Error).message}`)) : resolve(stdout),
     );
+    if (input !== undefined && child.stdin) {
+      child.stdin.write(input);
+      child.stdin.end();
+    }
+  });
+}
+
+async function withMetadataTempFile<T>(prefix: string, content: string, run: (path: string) => Promise<T>): Promise<T> {
+  const directory = await mkdtemp(join(tmpdir(), prefix));
+  const path = join(directory, "payload.json");
+  try {
+    await writeFile(path, content, { mode: 0o600 });
+    return await run(path);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 }
 
-/** #3321: pins watchdog episodes to their first-observed `since`
- *  (Codex P2, PR #5141) — watchdogTierItems assigns `now` for
- *  several breach kinds, so without this the stream would gain a
- *  new "episode" on every attention render of one outage. */
-const watchdogEpisodes = new WatchdogEpisodeStabilizer();
-async function hasStreamEvent(kind: string, ref: string): Promise<boolean> {
-  return eventsStore.has(kind, ref);
-}
-
-function pickSource(): Source {
-  // #1290: the live source reads the standing delegation default from
-  // the actions store's preference records when it stamps the
-  // needs-user fallbacks onto tier items.
-  return cfg.source === "live"
-    ? liveSource(cfg, {
-        standingAuto: async () => effectiveStandingAuto(await actionsStore.all()).standingAuto,
-        onEvent: recordStreamEvent,
-        hasEvent: hasStreamEvent,
-        onActivity: recordActivity,
-        onFreshness: recordFreshness,
-        onSourceGap: recordSourceGap,
-        seenActivityIds: (source) => activityStore.seenIds(source),
-      })
-    : fixtureSource();
-}
-
-const source = pickSource();
-
-/** Lazy quota refresh (#1171): stale page/API loads ask the deployed
- *  gatherer unit to run again; single-flight + cooldown live in the module. */
-const quotaRefresher = createQuotaRefresher({ trigger: systemdTrigger() });
-
-// #1279: prefer the latest-comment-per-ref read so a busy batch cannot
-// truncate an item's most recent activity out of its brief.
-const briefCommentsFor = async (refs: RefKey[]): Promise<Comment[]> =>
-  (source.latestComments ? source.latestComments(refs) : source.comments(refs)).catch(() => []);
-
-/**
- * #1267: the live source populates its provenance strings lazily, one
- * facet per method call — so a consumer that reads provenance()
- * without exercising the facets (exactly what /api/health did)
- * reports "fixtures" for facets that are really live, and its answer
- * depends on which pages were visited since boot. Health therefore
- * exercises every facet method before reading provenance. Priming is
- * cached for 60 s (the #1147 probe-cache cadence): facet reads are
- * mostly cache- or file-backed, and a watchdog polling health must
- * not fan out to every upstream on every hit. Facet failures never
- * fail health — a failed facet keeps its honest fallback string,
- * which is precisely what health exists to report.
- */
-let lastPrimedAt = 0;
-/** #1141: item coverage measured by the latest priming pass (below),
- *  from the same board items() resolution that sets facet provenance. */
-let lastItemsCoverage: ItemsCoverage | null = null;
-let priming: Promise<void> | null = null;
-async function ensureProvenancePrimed(): Promise<void> {
-  if (Date.now() - lastPrimedAt < 60_000) return;
-  priming ??= (async () => {
+const metadataDbPath = fleetMetadataDbPath();
+const metadataDb = openMetadataStore(metadataDbPath, (path) => new Database(path));
+const metadataWebhookHandler = createMetadataWebhookHandler({
+  secret: () => resolveBwsSecret("pm-aggregator.github-webhook-secret"),
+  db: metadataDb,
+  epicSlugs: async (item: IngestionItem): Promise<EpicSlugMap> => {
+    // #16011: server-side kind/epic filtering, so the catalog covers all
+    // matching epics instead of filtering after an unfiltered 1000-item
+    // scan window.
+    const output = await runMetadataFleet([
+      "gh",
+      "issue",
+      "list",
+      "--repo",
+      item.repo,
+      "--state",
+      "all",
+      "--label",
+      "kind/epic",
+      "--limit",
+      "1000",
+      "--json",
+      "number,labels",
+    ]);
+    const rows: unknown = JSON.parse(output);
+    if (!Array.isArray(rows)) throw new Error(`unexpected epic list shape for ${item.repo}`);
+    return buildEpicSlugMap(rows as { number?: unknown; labels?: ({ name?: unknown } | string)[] }[], item.repo);
+  },
+  resolveNativeParent: async (item: { repo: string; number: number }): Promise<NativeParentLookup> => {
+    // #16011: same authoritative contract as the sweeper — a confirmed
+    // 404 means no native parent (null); anything else is retryable
+    // (undefined) and the handler answers non-2xx without writes.
+    let stdout: string;
     try {
-      const { items } = await boardContext();
-      lastItemsCoverage = summarizeItemCoverage(items);
-      const refs = [...items.keys()];
-      await Promise.allSettled([
-        source.roadmap(),
-        source.comments(refs),
-        source.quota(),
-        source.usage(),
-        source.attention(),
-        source.orchestration(),
-        source.dns(),
-        source.aa(),
-        source.registry(),
-        source.projects(),
+      stdout = await runMetadataFleet([
+        "gh",
+        "api",
+        `repos/${item.repo}/issues/${item.number}/parent`,
+        "--jq",
+        "{number: .number, repo_url: .repository_url}",
       ]);
+    } catch (error) {
+      return isConfirmedParentAbsent(error) ? null : undefined;
+    }
+    return parseNativeParentResponse(stdout);
+  },
+  writeBack: async (item, body) => {
+    await withMetadataTempFile("pm-metadata-webhook-", body, async (path) => {
+      await runMetadataFleet([
+        "gh",
+        item.kind === "issue" ? "issue" : "pr",
+        "edit",
+        String(item.number),
+        "--repo",
+        item.repo,
+        "--body-file",
+        path,
+      ]);
+    });
+  },
+  readCurrent: async (item) => {
+    // Stale-snapshot protection (issue #16012): re-read the live item
+    // the snapshot check ran on, mapped like the sweeper's fetchOne so
+    // the recompute sees the same shape. Null (fetch failure or
+    // unparseable shape) skips the write-back; the stored row stands
+    // and the sweeper converges on its next pass. The native parent is
+    // carried over: the webhook path never resolves it (the sweeper's
+    // native-parent lookup covers that on its pass).
+    const command = item.kind === "issue" ? "issue" : "pr";
+    const fields =
+      item.kind === "issue"
+        ? "number,title,body,labels,milestone,state,author,createdAt,updatedAt,closedAt"
+        : "number,title,body,labels,milestone,state,author,createdAt,updatedAt,closedAt,mergedAt";
+    let raw: unknown;
+    try {
+      const output = await runMetadataFleet([
+        "gh",
+        command,
+        "view",
+        String(item.number),
+        "--repo",
+        item.repo,
+        "--json",
+        fields,
+      ]);
+      raw = JSON.parse(output) as unknown;
     } catch {
-      /* facets that failed keep their fallback strings — health reports those */
+      return null;
     }
-    lastPrimedAt = Date.now();
-    priming = null;
-  })();
-  await priming;
-}
-
-/**
- * The source-conflict inbox (#1282 slice 1), assembled from the same facets
- * the rest of the dashboard reads. Read-only: detection collects what the
- * facets already report, and no render changes because of it.
- */
-async function assembleConflicts(): Promise<ConflictInbox> {
-  const [pool, orchestration, usage] = await Promise.all([
-    source.projects().catch(() => []),
-    source.orchestration().catch(() => null),
-    source.usage().catch(() => emptyUsageView()),
-  ]);
-  return conflictInbox({ pool, orchestration, services: usage.services });
-}
-
-/**
- * The one health assembly behind both /health and /api/health
- * (#1147): primed provenance first (so facet truth never depends on
- * request order, #1267), then the feed snapshot the section ages and
- * job lines are measured from, then buildHealth's probes (cached
- * 60 s inside health.ts). Page and API read this same view, so they
- * cannot disagree.
- */
-async function healthContext(prime = true): Promise<HealthView> {
-  // Priming exercises every facet so /health provenance never depends
-  // on request order. Callers that only need the feed snapshot and the
-  // cached probes (the attention path's watchdog assembly, #1148) pass
-  // prime=false: a stalled unrelated facet (e.g. Grist's roadmap API
-  // and its 8s timeout) must not delay attention rendering (Codex P2
-  // on PR #2431). The registry age the watchdog reads comes from the
-  // live source's lastFeed, which attention's own reads already load.
-  if (prime) await ensureProvenancePrimed();
-  const [feed, feedFileMtimeMs] = await Promise.all([
-    loadFeed(cfg.feedFile).catch(() => null),
-    stat(cfg.feedFile)
-      .then((s) => s.mtimeMs)
-      .catch(() => null),
-  ]);
-  return buildHealth({
-    mode: cfg.source,
-    cfg,
-    feed,
-    feedFileMtimeMs,
-    diagnosis: source.diagnostics?.().orchestration,
-    detail: source.provenanceDetail?.(),
-    itemsCoverage: lastItemsCoverage,
-    comments: await commentsStore.pendingCounts().catch(() => undefined),
-    conflicts: await assembleConflicts().catch(() => null),
-  });
-}
-
-/** Author identities for the comment form: standing + registry sessions. */
-async function commentFormOpts(githubRefs: RefKey[] = []): Promise<CommentFormOpts> {
-  const records = await source.registry().catch(() => []);
-  return { githubRefs, identities: identitiesFromRecords(records) };
-}
-
-/** Resolve a discuss-page title for any object ref, best-effort. */
-async function discussTitle(objectRef: string): Promise<{ title: string; githubRefs: RefKey[] }> {
-  if (objectRef.startsWith("gh:")) {
-    const ref = objectRef.slice(3);
-    const items = await source.items([ref]).catch(() => new Map());
-    return { title: items.get(ref)?.title ?? `Comments — ${ref}`, githubRefs: [ref] };
-  }
-  if (objectRef.startsWith("session:")) {
-    const id = objectRef.slice("session:".length);
-    const records = await source.registry().catch(() => []);
-    const rec = records.find((r) => r.id === id);
-    return { title: `Comments — ${rec?.label ?? id}`, githubRefs: rec?.taskRefs ?? [] };
-  }
-  if (objectRef.startsWith("orch:")) {
-    const id = objectRef.slice("orch:".length);
-    const section = await source.orchestration().catch(() => null);
-    const item = [...(section?.tiers.needsDrew ?? []), ...(section?.tiers.needsOrchestrator ?? [])].find(
-      (i) => i.id === id,
-    );
-    return {
-      title: `Comments — ${item?.title ?? id}`,
-      githubRefs: item?.ref ? [item.ref] : [],
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const viewed = raw as {
+      number?: unknown;
+      title?: unknown;
+      body?: unknown;
+      labels?: (string | { name?: unknown })[];
+      milestone?: { title?: unknown; dueOn?: unknown } | null;
+      state?: unknown;
+      author?: { login?: unknown } | null;
+      createdAt?: unknown;
+      updatedAt?: unknown;
+      closedAt?: unknown;
+      mergedAt?: unknown;
     };
-  }
-  const [board, rows] = await Promise.all([source.board().catch(() => []), source.roadmap().catch(() => [])]);
-  const item = board.find((b) => b.id === objectRef);
-  if (item) return { title: `Comments — ${item.title}`, githubRefs: item.links.map((l) => l.ref) };
-  const row = rows.find((r) => r.subject === objectRef);
-  if (row) return { title: `Comments — ${row.title}`, githubRefs: row.links.map((l) => l.ref) };
-  return { title: `Comments — ${objectRef}`, githubRefs: [] };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body, null, 2), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-/** Same response shape as {@link json} without the 2-space pretty-print:
- *  the board JSON legitimately carries seconds of data and the pretty
- *  form adds ~10% bytes for nothing a machine consumer reads (#5082). */
-function jsonCompact(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
-}
-
-function html(body: string, status = 200): Response {
-  return new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
-}
-
-// The real service worker (#3676 — design 2026-11-01T03-54-00Z §6
-// step 2): push + notificationclick handlers, with the kill switch's
-// eviction job carried forward per the §6 fallback (cache purge on
-// activate in the worker; foreign-registration unregister in the
-// page-side probe script). Worker source + history: src/sw-source.ts.
-function serviceWorkerResponse(): Response {
-  return new Response(SW_SOURCE, {
-    headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" },
-  });
-}
-
-// --- Alert throat (#3676) -------------------------------------------------
-
-/** Bearer check for POST /api/alerts: the intake token is resolved
- * by name from Bitwarden (pm-aggregator.alerts-intake-token) and
- * compared in constant time; its value is never logged. */
-async function alertsIntakeAuthorized(req: Request): Promise<boolean> {
-  const header = req.headers.get("authorization") ?? "";
-  const presented = header.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : "";
-  if (!presented) return false;
-  const expected = await resolveBwsSecret("pm-aggregator.alerts-intake-token");
-  if (!expected) return false;
-  const a = Buffer.from(presented);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// --- Needs-Drew questions (#8568) ------------------------------------------
-
-/** The token-carrying answer-page URL for a raised question. */
-function needsDrewAnswerUrl(item: NeedsDrewQuestion): string {
-  return `${cfg.publicOrigin}/answer/${encodeURIComponent(item.ledgerId)}?t=${item.token}`;
-}
-
-const ANSWER_PAGE_STYLE = `<style>
-  body { font-family: system-ui, sans-serif; background: #0e1117; color: #e6edf3; margin: 0; padding: 2rem 1rem; }
-  main { max-width: 40rem; margin: 0 auto; }
-  h1 { font-size: 1.4rem; line-height: 1.35; }
-  .context { color: #9da7b1; white-space: pre-wrap; }
-  .links a { color: #58a6ff; display: block; margin: 0.35rem 0; overflow-wrap: anywhere; }
-  .options { display: grid; gap: 0.6rem; margin: 1.2rem 0; }
-  button.option { text-align: left; padding: 0.8rem 1rem; font-size: 1rem; border-radius: 0.5rem;
-    border: 1px solid #30363d; background: #161b22; color: #e6edf3; cursor: pointer; }
-  button.option:hover { border-color: #58a6ff; }
-  textarea { width: 100%; min-height: 4.5rem; box-sizing: border-box; background: #161b22; color: #e6edf3;
-    border: 1px solid #30363d; border-radius: 0.5rem; padding: 0.6rem; }
-  button.submit { margin-top: 0.6rem; padding: 0.7rem 1.2rem; font-size: 1rem; border-radius: 0.5rem;
-    border: 0; background: #1f6feb; color: #fff; cursor: pointer; }
-  .confirm { border: 1px solid #238636; border-radius: 0.5rem; padding: 1rem; }
-</style>`;
-
-/** Render GET /answer/<ledgerId>. The caller has already verified the
- * token; the 403 shape renders nothing about the question. */
-function renderAnswerPage(item: NeedsDrewQuestion): string {
-  const links = item.links
-    .filter((l) => /^https?:\/\//.test(l))
-    .map((l) => `<a href="${esc(l)}" rel="noreferrer">${esc(l)}</a>`)
-    .join("");
-  if (item.answer) {
-    const chosen = item.answer.optionId
-      ? (item.options.find((o) => o.id === item.answer?.optionId)?.label ?? item.answer.optionId)
-      : null;
-    return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Answered — PM Stack</title>${ANSWER_PAGE_STYLE}</head>
-<body><main><h1>${esc(item.question)}</h1>
-<div class="confirm"><p>Answered${chosen ? `: <strong>${esc(chosen)}</strong>` : ""}.</p>
-${item.answer.freeText ? `<p>${esc(item.answer.freeText)}</p>` : ""}
-<p class="context">Recorded at ${esc(item.answer.at)} — the fleet worker has been unblocked.</p></div>
-</main></body></html>`;
-  }
-  const buttons = item.options
-    .map((o) => `<button class="option" type="button" data-option="${esc(o.id)}">${esc(o.label)}</button>`)
-    .join("");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Needs Drew — PM Stack</title>${ANSWER_PAGE_STYLE}</head>
-<body><main><h1>${esc(item.question)}</h1>
-${item.context ? `<p class="context">${esc(item.context)}</p>` : ""}
-${links ? `<div class="links">${links}</div>` : ""}
-<div class="options">${buttons}</div>
-<label>Or answer in your own words (optional, sent with a tapped option or on its own):
-<textarea id="freeText" placeholder="Free-text answer"></textarea></label>
-<button class="submit" type="button" id="sendText">Send free-text answer</button>
-<p id="status" class="context"></p>
-<script>
-const token = ${JSON.stringify(item.token)};
-const endpoint = ${JSON.stringify(`/api/needs-drew/${encodeURIComponent(item.ledgerId)}/answer`)};
-async function answer(payload) {
-  const status = document.getElementById('status');
-  status.textContent = 'Sending…';
-  try {
-    const res = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token, ...payload }) });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    status.textContent = 'Answer recorded — thank you. The fleet worker has been unblocked.';
-    document.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-  } catch { status.textContent = 'Sending failed — please try again.'; }
-}
-document.querySelectorAll('button.option').forEach((b) => {
-  b.addEventListener('click', () => {
-    const freeText = document.getElementById('freeText').value.trim();
-    answer({ optionId: b.dataset.option, ...(freeText ? { freeText } : {}) });
-  });
-});
-document.getElementById('sendText').addEventListener('click', () => {
-  const freeText = document.getElementById('freeText').value.trim();
-  if (!freeText) { document.getElementById('status').textContent = 'Write an answer first, or tap an option above.'; return; }
-  answer({ freeText });
-});
-</script>
-</main></body></html>`;
-}
-
-function renderAnswerForbidden(): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Not available — PM Stack</title>${ANSWER_PAGE_STYLE}</head>
-<body><main><h1>Answer link not available</h1>
-<p class="context">This answer link is unknown or its token does not match. Nothing about the question is shown without the correct link.</p>
-</main></body></html>`;
-}
-
-// --- Decision sets (#8766) -------------------------------------------------
-
-/** The token-carrying decisions-page URL for a raised set. */
-function decisionsPageUrl(set: DecisionSet): string {
-  return `${cfg.publicOrigin}/decisions/${encodeURIComponent(set.setId)}?t=${set.token}`;
-}
-
-/** Parse a decisions submissions array — shared by /submit and by
- * /defer's filled-answers-win payload (#8766). */
-function parseDecisionSubmissions(
-  raw: unknown,
-): { ok: true; value: DecisionSubmission[] } | { ok: false; error: string } {
-  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 256) {
-    return { ok: false, error: "submissions must be an array of 1-256 entries" };
-  }
-  const submissions: DecisionSubmission[] = [];
-  for (const entry of raw) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-      return { ok: false, error: "submissions entries must be objects" };
+    if (!Number.isSafeInteger(viewed.number) || (viewed.number as number) !== item.number) return null;
+    if (
+      typeof viewed.title !== "string" ||
+      typeof viewed.createdAt !== "string" ||
+      typeof viewed.updatedAt !== "string"
+    ) {
+      return null;
     }
-    const s = entry as Record<string, unknown>;
-    const ledgerId = typeof s.ledgerId === "string" ? s.ledgerId : "";
-    const qid = typeof s.qid === "string" ? s.qid : "";
-    const kind = s.kind;
-    if (!ledgerId || !qid || (kind !== "answered" && kind !== "deferred" && kind !== "request-info")) {
-      return { ok: false, error: "submissions entries require ledgerId, qid and kind answered|deferred|request-info" };
-    }
-    if (kind === "deferred" && !isDeferLean(s.lean)) {
-      return { ok: false, error: "deferred submissions require a lean of none|skeptical|approve" };
-    }
-    submissions.push({
-      ledgerId,
-      qid,
-      kind,
-      ...(typeof s.optionId === "string" ? { optionId: s.optionId } : {}),
-      ...(typeof s.freeText === "string" ? { freeText: s.freeText } : {}),
-      ...(isDeferLean(s.lean) ? { lean: s.lean } : {}),
-      ...(typeof s.note === "string" ? { note: s.note } : {}),
-      ...(typeof s.comment === "string" ? { comment: s.comment } : {}),
+    return {
+      repo: item.repo,
+      number: item.number,
+      kind: item.kind,
+      title: viewed.title,
+      body: typeof viewed.body === "string" ? viewed.body : null,
+      labels: (viewed.labels ?? [])
+        .map((label) => (typeof label === "string" ? label : String(label.name ?? "")))
+        .filter(Boolean),
+      milestoneTitle: typeof viewed.milestone?.title === "string" ? viewed.milestone.title : null,
+      milestoneDueOn: typeof viewed.milestone?.dueOn === "string" ? viewed.milestone.dueOn : null,
+      state: String(viewed.state ?? "OPEN").toUpperCase(),
+      author: typeof viewed.author?.login === "string" ? viewed.author.login : "unknown",
+      createdAt: viewed.createdAt,
+      updatedAt: viewed.updatedAt,
+      closedAt:
+        typeof viewed.closedAt === "string"
+          ? viewed.closedAt
+          : typeof viewed.mergedAt === "string"
+            ? viewed.mergedAt
+            : null,
+      nativeParent: item.nativeParent ?? null,
+    };
+  },
+  enqueueTriage: async (packet) => {
+    await withMetadataTempFile("pm-metadata-triage-", JSON.stringify(packet, null, 2), async (path) => {
+      await runMetadataFleet(["queue", "enqueue", path, "--queue", "repo-health-code-pilot"]);
     });
-  }
-  return { ok: true, value: submissions };
-}
-
-const DECISIONS_PAGE_STYLE = `${ANSWER_PAGE_STYLE}<style>
-  .group { color: #9da7b1; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.85rem; margin: 1.6rem 0 0.4rem; }
-  .item { border: 1px solid #30363d; border-radius: 0.6rem; padding: 1rem; margin: 0.8rem 0; background: #11161d; }
-  .item h2 { font-size: 1.1rem; margin: 0 0 0.3rem; line-height: 1.35; }
-  .q { border-top: 1px solid #21262d; padding: 0.8rem 0 0.2rem; margin-top: 0.8rem; }
-  .q p.qq { font-weight: 600; margin: 0 0 0.3rem; }
-  .opt { display: block; padding: 0.45rem 0; cursor: pointer; }
-  .opt input { margin-right: 0.5rem; }
-  select.defer { width: 100%; box-sizing: border-box; margin-top: 0.5rem; padding: 0.55rem; background: #161b22; color: #e6edf3;
-    border: 1px solid #30363d; border-radius: 0.5rem; }
-  .done { color: #3fb950; font-size: 0.92rem; padding: 0.35rem 0; }
-  .bar { border: 1px solid #30363d; border-radius: 0.6rem; padding: 1rem; margin: 1.2rem 0; background: #11161d; }
-  .bar button { margin: 0.3rem 0.4rem 0.3rem 0; }
-  button.sendback { background: #6e3feb; }
-  .provided { border: 1px solid #1f6feb; border-radius: 0.5rem; padding: 0.6rem 0.8rem; margin: 0.5rem 0; background: #0d1b2e; }
-  .provided .ph { color: #58a6ff; font-weight: 600; margin: 0 0 0.3rem; }
-  .provided p { margin: 0; white-space: pre-wrap; }
-  button.reqinfo { background: #8250df; margin-top: 0.4rem; }
-  .bulkchk { font-size: 0.92rem; color: #9da7b1; }
-  #status { min-height: 1.2em; }
-</style>`;
-
-/** Render GET /decisions/<setId>. The caller has already verified the
- * token; the 403 shape renders nothing about the set. Only open
- * questions are interactive; resolved ones show as a compact recorded
- * line, and an item whose questions are all resolved is not rendered
- * at all — it has gone away, per the spec. */
-function renderDecisionsPage(set: DecisionSet): string {
-  const progress = decisionSetProgress(set);
-  const groups: string[] = [];
-  for (const item of set.items) if (!groups.includes(item.group)) groups.push(item.group);
-  const itemCard = (item: DecisionItem): string => {
-    const open = item.questions.filter((q) => !q.resolution);
-    if (open.length === 0) return "";
-    const links = item.links
-      .filter((l) => /^https?:\/\//.test(l))
-      .map((l) => `<a href="${esc(l)}" rel="noreferrer">${esc(l)}</a>`)
-      .join("");
-    const resolvedLines = item.questions
-      .filter((q) => q.resolution)
-      .map((q) => {
-        const r = q.resolution!;
-        const what =
-          r.kind === "deferred"
-            ? `deferred to the orchestrator${r.lean && r.lean !== "none" ? ` (lean: ${esc(r.lean)})` : ""}${r.optionLabel ? ` — your tentative pick: ${esc(r.optionLabel)}` : ""}${r.comment ? ` — comment: ${esc(r.comment)}` : ""}`
-            : r.kind === "request-info"
-              ? `more information requested${r.note ? ` — you said: ${esc(r.note)}` : ""}`
-              : `answered${r.optionLabel ? `: ${esc(r.optionLabel)}` : r.freeText ? `: ${esc(r.freeText)}` : ""}`;
-        return `<div class="done">✓ ${esc(q.question)} — ${what}</div>`;
-      })
-      .join("");
-    const questionBlocks = open
-      .map((q) => {
-        const radios = q.options
-          .map(
-            (o) =>
-              `<label class="opt"><input type="radio" name="opt-${esc(q.qid)}" value="${esc(o.id)}">${esc(o.label)}</label>`,
-          )
-          .join("");
-        return `<div class="q" data-ledger="${esc(item.ledgerId)}" data-qid="${esc(q.qid)}">
-<p class="qq">${esc(q.question)}</p>
-${q.infoProvided ? `<div class="provided"><p class="ph">Information you requested</p><p>${esc(q.infoProvided)}</p></div>` : ""}
-${q.context ? `<p class="context">${esc(q.context)}</p>` : ""}
-${radios}
-<textarea class="ft" placeholder="Answer in your own words, or a comment (sent back with any action on this question)"></textarea>
-<select class="defer">
-<option value="">I'll answer this one</option>
-<option value="none">Defer</option>
-<option value="skeptical">Defer — leaning no</option>
-<option value="approve">Defer — leaning yes</option>
-</select>
-<textarea class="infonote" placeholder="Need more information first? Say what's missing (optional)"></textarea>
-<button class="reqinfo" type="button" data-reqinfo>Request more information</button>
-</div>`;
-      })
-      .join("");
-    return `<section class="item" data-ledger="${esc(item.ledgerId)}">
-<label class="bulkchk"><input type="checkbox" class="bulk"> select this item for a bulk action below (defer or request info)</label>
-<h2>${esc(item.title)}</h2>
-${links ? `<div class="links">${links}</div>` : ""}
-${resolvedLines}
-${questionBlocks}
-<button class="submit" type="button" data-submit-item="${esc(item.ledgerId)}">Submit this item</button>
-</section>`;
-  };
-  const body = groups
-    .map((g) => {
-      const cards = set.items
-        .filter((i) => i.group === g)
-        .map(itemCard)
-        .join("");
-      return cards ? `<div class="group">${esc(g)}</div>${cards}` : "";
-    })
-    .join("");
-  const caughtUp = progress.openQuestions === 0;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Decisions — PM Stack</title>${DECISIONS_PAGE_STYLE}</head>
-<body><main><h1>${esc(set.title)}</h1>
-<p class="context">${progress.openQuestions} question${progress.openQuestions === 1 ? "" : "s"} open across ${progress.openItems} item${progress.openItems === 1 ? "" : "s"} · ${progress.answered} answered · ${progress.deferred} deferred · ${progress.infoRequested} sent back for more information so far. Fill in what you want — you can submit a partially-filled item; what you filled in is recorded and the rest stays here.</p>
-${caughtUp ? `<div class="confirm"><p>All caught up — every question in this set has been answered or sent back. Nothing left on this page.</p></div>` : body}
-<div class="bar">
-<p class="context">Bulk actions</p>
-<button class="submit" type="button" id="submitAll">Submit everything I've filled in</button>
-<p class="context">Defer checked items to the orchestrator instead of answering — they leave this page and become the orchestrator's job. Precedence per question: (1) the question's own defer setting wins, with its tentative pick and comment riding along as guidance; (2) a filled-in answer submits as an answer; (3) only a question nobody touched uses the default flavor picked here:</p>
-<select class="defer" id="bulkLean">
-<option value="none">Defer</option>
-<option value="skeptical">Defer — leaning no</option>
-<option value="approve">Defer — leaning yes</option>
-</select>
-<button class="submit sendback" type="button" id="deferChecked">Defer checked to orchestrator</button>
-<button class="submit sendback" type="button" id="deferAll">Defer ALL remaining</button>
-<p class="context">Or request more information for the checked items — they leave this page and come back in a later set once the information has been gathered:</p>
-<textarea class="infonote" id="bulkInfoNote" placeholder="Comment for the bulk actions — rides back with the checked items (for request-info: say what's missing)"></textarea>
-<button class="submit reqinfo" type="button" id="reqinfoChecked">Request more info for checked items</button>
-</div>
-<p id="status" class="context"></p>
-<script>
-var TOKEN = ${JSON.stringify(set.token)};
-var SET_ID = ${JSON.stringify(set.setId)};
-function status(msg) { document.getElementById('status').textContent = msg; }
-function collect(scopeLedger) {
-  var subs = [];
-  document.querySelectorAll('.q').forEach(function (block) {
-    var ledger = block.getAttribute('data-ledger');
-    if (scopeLedger && ledger !== scopeLedger) return;
-    var qid = block.getAttribute('data-qid');
-    var lean = block.querySelector('select.defer').value;
-    if (lean) {
-      var dsub = { ledgerId: ledger, qid: qid, kind: 'deferred', lean: lean };
-      var dpick = block.querySelector('input[type=radio]:checked');
-      if (dpick) dsub.optionId = dpick.value;
-      var dtext = block.querySelector('textarea.ft').value.trim();
-      if (dtext) dsub.comment = dtext;
-      subs.push(dsub); return;
-    }
-    var picked = block.querySelector('input[type=radio]:checked');
-    var text = block.querySelector('textarea.ft').value.trim();
-    if (picked || text) {
-      var sub = { ledgerId: ledger, qid: qid, kind: 'answered' };
-      if (picked) sub.optionId = picked.value;
-      if (text) sub.freeText = text;
-      subs.push(sub);
-    }
-  });
-  return subs;
-}
-function applyOpenState(state) {
-  var openByItem = {};
-  state.items.forEach(function (i) { openByItem[i.ledgerId] = i.openQids; });
-  document.querySelectorAll('.q').forEach(function (block) {
-    var open = openByItem[block.getAttribute('data-ledger')] || [];
-    if (open.indexOf(block.getAttribute('data-qid')) === -1) block.remove();
-  });
-  document.querySelectorAll('section.item').forEach(function (card) {
-    if (!card.querySelector('.q')) card.remove();
-  });
-  if (!document.querySelector('section.item')) {
-    status('All caught up — every question in this set is recorded. You can close this page.');
-  }
-}
-async function post(path, payload) {
-  var res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(Object.assign({ token: TOKEN }, payload)) });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  return res.json();
-}
-async function submit(scopeLedger) {
-  var subs = collect(scopeLedger);
-  if (subs.length === 0) { status('Nothing filled in yet — pick an option, write an answer, or choose a defer.'); return; }
-  status('Sending…');
-  try {
-    var out = await post('/api/decisions/' + encodeURIComponent(SET_ID) + '/submit', { submissions: subs });
-    applyOpenState(out);
-    var applied = out.outcomes.filter(function (o) { return o.applied; }).length;
-    status('Recorded ' + applied + ' — ' + out.remainingOpenQuestions + ' question(s) still open.');
-  } catch (e) { status('Sending failed — please try again.'); }
-}
-async function sendBack(all) {
-  // The flavor picked here is only the DEFAULT for questions nobody
-  // touched: the gather below sends each question's own defer setting
-  // and each filled answer as submissions, the server records those
-  // first, and this payload lean reaches only what is still open.
-  var lean = document.getElementById('bulkLean').value;
-  var payload;
-  var scopeIds = null;
-  if (all) { payload = { lean: lean, allRemaining: true }; }
-  else {
-    var ids = [];
-    document.querySelectorAll('section.item').forEach(function (card) {
-      if (card.querySelector('input.bulk').checked) ids.push(card.getAttribute('data-ledger'));
-    });
-    if (ids.length === 0) { status('Check at least one item first, or use ALL remaining.'); return; }
-    payload = { lean: lean, ledgerIds: ids };
-    scopeIds = ids;
-  }
-  // Filled answers win over the bulk defer: everything already filled
-  // in inside the scope rides along as submissions — the server records
-  // them first (answers stay rulings, per-question defers keep their
-  // own lean and comment) and defers only what is still unanswered.
-  var subs = [];
-  document.querySelectorAll('.q').forEach(function (block) {
-    var ledger = block.getAttribute('data-ledger');
-    if (scopeIds && scopeIds.indexOf(ledger) === -1) return;
-    var qid = block.getAttribute('data-qid');
-    var qlean = block.querySelector('select.defer').value;
-    var text = block.querySelector('textarea.ft').value.trim();
-    if (qlean) {
-      var dsub = { ledgerId: ledger, qid: qid, kind: 'deferred', lean: qlean };
-      var dpick = block.querySelector('input[type=radio]:checked');
-      if (dpick) dsub.optionId = dpick.value;
-      if (text) dsub.comment = text;
-      subs.push(dsub); return;
-    }
-    var picked = block.querySelector('input[type=radio]:checked');
-    if (picked || text) {
-      var sub = { ledgerId: ledger, qid: qid, kind: 'answered' };
-      if (picked) sub.optionId = picked.value;
-      if (text) sub.freeText = text;
-      subs.push(sub);
-    }
-  });
-  if (subs.length) payload.submissions = subs;
-  var bulkComment = document.getElementById('bulkInfoNote').value.trim();
-  if (bulkComment) payload.comment = bulkComment;
-  status('Sending back…');
-  try {
-    var out = await post('/api/decisions/' + encodeURIComponent(SET_ID) + '/defer', payload);
-    applyOpenState(out);
-    var recorded = (out.outcomes || []).filter(function (o) { return o.applied; }).length;
-    var msg = 'Deferred ' + out.deferredCount + ' question(s) to the orchestrator';
-    if (recorded) msg = 'Recorded ' + recorded + ' filled-in answer(s) first; deferred the rest — ' + out.deferredCount + ' question(s) deferred to the orchestrator';
-    status(msg + ' — ' + out.remainingOpenQuestions + ' still open.');
-  } catch (e) { status('Sending failed — please try again.'); }
-}
-document.querySelectorAll('[data-submit-item]').forEach(function (b) {
-  b.addEventListener('click', function () { submit(b.getAttribute('data-submit-item')); });
-});
-document.getElementById('submitAll').addEventListener('click', function () { submit(null); });
-document.getElementById('deferChecked').addEventListener('click', function () { sendBack(false); });
-document.getElementById('deferAll').addEventListener('click', function () { sendBack(true); });
-async function requestInfoOne(block) {
-  var note = block.querySelector('textarea.infonote').value.trim();
-  var sub = { ledgerId: block.getAttribute('data-ledger'), qid: block.getAttribute('data-qid'), kind: 'request-info' };
-  if (note) sub.note = note;
-  status('Requesting more information…');
-  try {
-    var out = await post('/api/decisions/' + encodeURIComponent(SET_ID) + '/submit', { submissions: [sub] });
-    applyOpenState(out);
-    status('Recorded — that question will come back in a later set with the information added. ' + out.remainingOpenQuestions + ' question(s) still open.');
-  } catch (e) { status('Sending failed — please try again.'); }
-}
-async function requestInfoChecked() {
-  var ids = [];
-  document.querySelectorAll('section.item').forEach(function (card) {
-    if (card.querySelector('input.bulk').checked) ids.push(card.getAttribute('data-ledger'));
-  });
-  if (ids.length === 0) { status('Check at least one item first.'); return; }
-  var note = document.getElementById('bulkInfoNote').value.trim();
-  var payload = { ledgerIds: ids };
-  if (note) payload.note = note;
-  status('Requesting more information…');
-  try {
-    var out = await post('/api/decisions/' + encodeURIComponent(SET_ID) + '/request-info', payload);
-    applyOpenState(out);
-    status('Recorded ' + out.requestedCount + ' question(s) to come back with more information — ' + out.remainingOpenQuestions + ' still open.');
-  } catch (e) { status('Sending failed — please try again.'); }
-}
-document.querySelectorAll('[data-reqinfo]').forEach(function (b) {
-  b.addEventListener('click', function () { requestInfoOne(b.closest('.q')); });
-});
-document.getElementById('reqinfoChecked').addEventListener('click', requestInfoChecked);
-${decisionsDraftScript(set.setId)}
-</script>
-</main></body></html>`;
-}
-
-/** Render GET /decisions — the decision-sets index (#8867). Lists every
- * set in the store with counts live from decisionSetSummary (the same
- * numbers the set page itself reports), in today / this-week / all
- * views with an open-only toggle, newest first. Each row links to the
- * set's own token-carrying page; the index carries no token of its own
- * and sits behind the same access as every other aggregator page
- * (tailnet origin / Cloudflare Access on pm.security.cab) — no new
- * public surface, and the per-set token model is untouched. */
-const CHICAGO_STAMP = new Intl.DateTimeFormat("en-US", {
-  timeZone: "America/Chicago",
-  year: "numeric",
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  timeZoneName: "short",
+  },
 });
 
-function renderDecisionsIndex(allSets: DecisionSet[], view: DecisionSetView, openOnly: boolean): string {
-  const inView = decisionSetsForView(allSets, view);
-  const visible = openOnly ? inView.filter((s) => decisionSetSummary(s).openQuestions > 0) : inView;
-  const totalOpen = inView.reduce((n, s) => n + decisionSetSummary(s).openQuestions, 0);
-  const viewTab = (v: DecisionSetView, label: string): string =>
-    v === view
-      ? `<strong>${label}</strong>`
-      : `<a href="/decisions?view=${v}${openOnly ? "&open=1" : ""}">${label}</a>`;
-  const toggle = openOnly
-    ? `<strong>Open only</strong> · <a href="/decisions?view=${view}">Show all</a>`
-    : `<a href="/decisions?view=${view}&open=1">Open only</a>`;
-  const rows = visible
-    .map((set) => {
-      const s = decisionSetSummary(set);
-      const stamp = Number.isFinite(Date.parse(s.createdAt))
-        ? CHICAGO_STAMP.format(new Date(s.createdAt))
-        : s.createdAt;
-      const breakdown = `${s.answered} answered · ${s.deferred} deferred · ${s.infoRequested} sent back for more info`;
-      const state = s.fullyResolved ? `all settled — ${breakdown}` : `${s.openQuestions} open · ${breakdown}`;
-      return `<div class="item"><h2><a href="${esc(decisionsPageUrl(set))}">${esc(s.title)}</a></h2>
-<p class="context">Raised ${esc(stamp)} · ${s.items} item${s.items === 1 ? "" : "s"} · ${s.questions} question${s.questions === 1 ? "" : "s"} · ${state}</p>
-<p class="context">Set <code>${esc(s.setId)}</code></p></div>`;
-    })
-    .join("");
-  const empty =
-    allSets.length === 0
-      ? `<p class="context">No decision sets have been raised yet.</p>`
-      : `<p class="context">No sets in this view${openOnly ? " with open questions" : ""}.</p>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Decision sets — PM Stack</title>${DECISIONS_PAGE_STYLE}</head>
-<body><main><h1>Decision sets</h1>
-<p class="context">${inView.length} set${inView.length === 1 ? "" : "s"} · ${totalOpen} question${totalOpen === 1 ? "" : "s"} open. Newest first. Each set opens its own page — the same link its push notification carried.</p>
-<p class="context">${viewTab("today", "New today")} · ${viewTab("week", "This week")} · ${viewTab("all", "All")} &nbsp;|&nbsp; ${toggle}</p>
-${visible.length ? rows : empty}
-</main></body></html>`;
+/** #14084 S2: the census read behind /api/push-census.json and the
+ * /api/health pushCensus field. Null store reads as unavailable. */
+async function readPushCensusForHealth(): Promise<unknown> {
+  const store = await getAlertsStore();
+  if (!store) return { available: false };
+  return readPushCensus(store.registryClient(), store.itemStages());
 }
 
-function renderDecisionsForbidden(): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Not available — PM Stack</title>${ANSWER_PAGE_STYLE}</head>
-<body><main><h1>Decisions link not available</h1>
-<p class="context">This decisions link is unknown or its token does not match. Nothing about the set is shown without the correct link.</p>
-</main></body></html>`;
-}
-
-/** The PWA manifest (#3315 slice a, landed with #3676): start_url is
- * the attention view per the design; icons incl. maskable + iOS. */
-const PWA_MANIFEST = {
-  name: "PM Aggregator",
-  short_name: "PM Stack",
-  description: "The PM-stack aggregator: needs-you queues, quotas, health \u2014 and the alert throat.",
-  start_url: "/attention",
-  scope: "/",
-  display: "standalone",
-  background_color: "#0e1117",
-  theme_color: "#161b22",
-  icons: [
-    { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-    { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-    { src: "/icons/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
-  ],
-};
-
-/** #1211: the fail-soft facet fallbacks — an empty view is the honest
- *  degraded form of a facet whose read threw (the renderers already
- *  banner absent data, e.g. buildAttention's tier-source-missing
- *  flag); a throwing facet must never 500 a whole page. */
-function emptyQuotaView(): QuotaView {
-  return { pools: [], burn: [], choices: { hasHeadroom: [], burnBeforeReset: [], doNotStart: [] } };
-}
-function emptyUsageView(): UsageView {
-  return {
-    services: [],
-    uninstrumentedServices: [],
-    payg: [],
-    charges: [],
-    attention: [],
-    domains: null,
-    subscriptions: [],
-    history: {},
-  };
-}
-
-async function loadBoardContext() {
-  const board = await source.board().catch(() => []);
-  const refs = allRefs(board);
-  const items = await source.items(refs).catch(() => new Map());
-  return { board, items };
-}
-
-// #5082: the board assembly is the stack's most expensive read — a
-// Kaneo login + poll with per-project task pagination, one projector
-// /links call per card, and the items() closure over every ref — and
-// every board-family request used to pay it in full. Under ordinary
-// fleet load the assembly outlives the 10 s dashboard deadline
-// (assembly-deadline.ts), so /board, /api/board.json, and the overview
-// (which embeds the board) 503'd even with every upstream healthy;
-// concurrent cold loads each started their own assembly and multiplied
-// the damage (measured 2026-11-08: 3 concurrent -> 3 assemblies, all
-// 503). The assembly now gets the /today contract (#1179): a short TTL
-// serves warm hits from the last successful read, and concurrent cold
-// requests share one in-flight load.
-//
-// The cache sits BELOW the variant split, which is what makes it safe
-// for every consumer: ?done=all, saved-view filters, and the HTML/JSON
-// renderers are all derived per request from this one context
-// (boardJsonBody / boardJsonViewBody / renderBoard), so no variant can
-// ever be served another variant's body. Provenance stays truthful the
-// same way it does for /today: prov()/provDetail() are still read live
-// per request at the call sites. Fail-soft fallbacks (an empty board
-// when Kaneo is down) are the honest degraded state of the read and
-// are cached as-is until expiry, exactly as #1179 documents; a
-// throwing load is never cached.
-const boardContextCache = new TodayCache<Awaited<ReturnType<typeof loadBoardContext>>>(TODAY_CACHE_TTL_MS);
-async function boardContext(): Promise<Awaited<ReturnType<typeof loadBoardContext>>> {
-  return boardContextCache.get(loadBoardContext);
-}
-
-/** All shared forecast contracts (#3984): epic-completion + stall-risk
- * per epic subject from the stored item history (#3981), and one
- * quota-exhaustion contract per quota pool. The rate for a pool is
- * only usable when the gatherer measured a token burn for a token
- * window with ok freshness — anything else stays the contract's
- * first-class quota_rate_unavailable state, never an invented date. */
-async function allForecastContracts(
-  pool: ProjectPoolItem[],
-): Promise<{ byRef: Map<RefKey, ForecastContract[]>; contracts: ForecastContract[] }> {
-  const byRef = new Map<RefKey, ForecastContract[]>();
-  const contracts: ForecastContract[] = [];
-  const add = (c: ForecastContract) => {
-    contracts.push(c);
-    byRef.set(c.subjectRef, [...(byRef.get(c.subjectRef) ?? []), c]);
-  };
-  const cutoffs = await itemHistoryStore.readAll().catch(() => []);
-  if (cutoffs.length) {
-    const poolByRef = new Map(pool.map((it) => [it.ref, it]));
-    const subjects = new Set<RefKey>();
-    for (const cutoff of cutoffs) {
-      for (const item of cutoff.items) {
-        if (item.parentRef) subjects.add(item.parentRef);
-      }
-    }
-    for (const subjectRef of subjects) {
-      const poolItem = poolByRef.get(subjectRef);
-      const statusDisagreement =
-        poolItem &&
-        poolItem.status &&
-        ((poolItem.state === "closed" && poolItem.status !== "Done") ||
-          (poolItem.state === "open" && poolItem.status === "Done"))
-          ? `GitHub state ${poolItem.state} disagrees with Project Status ${poolItem.status}; both are shown, neither is preferred`
-          : null;
-      for (const c of subjectForecastContracts(cutoffs, subjectRef, {
-        updatedAt: poolItem?.updatedAt ?? null,
-        statusDisagreement,
-        scope: `direct native children of ${subjectRef} in the Project #4 pool item history (curated pool scope, not a repo-wide backlog)`,
-      })) {
-        add(c);
-      }
-    }
-  }
-  const quota = await source.quota().catch(() => emptyQuotaView());
-  const asOf = new Date().toISOString();
-  for (const qpool of quota.pools) {
-    const window = qpool.windows
-      .filter((w) => w.limit !== null && w.limit > 0)
-      .sort((a, b) => (b.percent ?? 0) - (a.percent ?? 0))[0];
-    const rate =
-      window && window.unit === "tokens" && qpool.burnTokensPerMin != null && qpool.freshness?.state === "ok"
-        ? { amountPerHour: qpool.burnTokensPerMin * 60, observedAt: qpool.freshness.measuredAt }
-        : null;
-    add(
-      quotaForecastContract({
-        poolId: qpool.id,
-        provider: qpool.provider,
-        asOf,
-        unit: window?.unit ?? "tokens",
-        remainingAmount: window ? window.limit! - window.used : null,
-        limitAmount: window?.limit ?? null,
-        nextReset: window?.resetsAt ?? null,
-        rate,
-        scope: `quota pool ${qpool.id} (${qpool.provider}/${qpool.plan})`,
-      }),
-    );
-  }
-  return { byRef, contracts };
-}
-
-async function roadmapContext() {
-  const rows = await source.roadmap().catch(() => []);
-  const refs = allRefs(rows);
-  const [items, poolResult] = await Promise.all([
-    source.items(refs).catch(() => new Map()),
-    source.projects().then(
-      (pool) => ({ pool, failed: false }),
-      () => ({ pool: [] as ProjectPoolItem[], failed: true }),
-    ),
-  ]);
-  // #1144: reconcile the Grist rows against the Project's Kind=Epic
-  // pool items on every roadmap read, so the page flag and the JSON
-  // drift report always describe the same pass as the rows themselves.
-  // Codex P2 on PR 2428: an unread source is NOT an empty source — in
-  // live mode, a Grist fixtures fallback or a fleet feed with no
-  // projects section means reconciliation is unavailable, and no
-  // drift may be asserted from it.
-  let reconciliation: RoadmapReconciliation;
-  if (cfg.source === "live") {
-    const reasons: string[] = [];
-    const roadmapProv = source.provenance().roadmap;
-    if (!roadmapProv.startsWith("live")) reasons.push(`Grist roadmap read unavailable (${roadmapProv})`);
-    if (poolResult.failed) reasons.push("Project pool read failed");
-    const feed = await loadFeed(cfg.feedFile).catch(() => null);
-    if (!feed) reasons.push("fleet feed unreadable — Project pool availability unknown");
-    else if (feed.projects === undefined)
-      reasons.push("fleet feed carries no projects section — Project pool availability unknown");
-    reconciliation = reasons.length
-      ? unavailableRoadmapReconciliation(reasons.join("; "))
-      : reconcileRoadmap(rows, poolResult.pool);
-  } else {
-    reconciliation = reconcileRoadmap(rows, poolResult.pool);
-  }
-  // #1168: the drill-down index rides the same pass as the
-  // reconciliation, and only exists when the reconciliation is
-  // available — an unavailable source must not render as "no epic yet".
-  const drill =
-    reconciliation.availability === "available" ? buildRoadmapDrill(rows, reconciliation, poolResult.pool) : undefined;
-  return { rows, items, pool: poolResult.pool, reconciliation, drill };
-}
-
-async function searchContext(query: string) {
-  // #1212 slice 2: registry, DNS, services, and tier items join the
-  // board/roadmap subjects. Each extra source fails soft (empty on
-  // error) so one broken source never takes search down with it.
-  const [board, rows, registry, dns, usage, orchestration] = await Promise.all([
-    source.board(),
-    source.roadmap(),
-    source.registry().catch(() => []),
-    source.dns().catch(() => null),
-    source.usage().catch(() => null),
-    source.orchestration().catch(() => null),
-  ]);
-  const tierItems = orchestration ? [...orchestration.tiers.needsDrew, ...orchestration.tiers.needsOrchestrator] : [];
-  // Codex P2 on PR #7331: refs carried only by the slice-2 sources
-  // (registry taskRefs, tier-item refs) join the resolution set, or
-  // their search badges always render unresolved even when the live
-  // pool/projector could resolve them.
-  const extraRefs = [...registry.flatMap((record) => record.taskRefs), ...tierItems.map((item) => item.ref)].filter(
-    isValidRef,
-  );
-  const refs = [...new Set([...allRefs(board), ...allRefs(rows), ...extraRefs])];
-  const items = await source.items(refs);
-  const extras = { registry, dns, services: usage?.services ?? [], tierItems };
-  return { query, results: searchWork(board, rows, items, query, extras), items };
-}
-
-// #3321: watchdog gap-sync passes run whole and in observation
-// order through this queue (Codex P2, PR #5141 round 5) — see
-// createWatchdogGapSyncQueue in activity.ts for why the bare
-// fire-and-forget sync interleaved.
-const enqueueWatchdogGapSync = createWatchdogGapSyncQueue();
-
-// #1148: the watchdog derives NEEDS ORCHESTRATOR items from the
-// current diagnoses (feed age + probes via the health assembly —
-// its probe cache keeps this cheap — plus the orchestration
-// diagnosis and registry facet age). Live mode only: fixtures mode
-// has no real inputs to watch. Derived per request, never stored,
-// so recovery clears the cards on the next render. The health
-// assembly here is deliberately UNPRIMED (see healthContext): the
-// watchdog needs only the feed file, the cached probes, and the
-// registry age from the source's already-loaded feed.
-async function deriveWatchdogItems(diagnosis?: ReturnType<NonNullable<Source["diagnostics"]>>["orchestration"]) {
-  if (cfg.source !== "live") return [];
-  const [health, projectAudit] = await Promise.all([
-    healthContext(false),
-    source.projectAudit ? source.projectAudit().catch(() => null) : Promise.resolve(null),
-  ]);
-  const items = watchdogTierItems({
-    now: Date.now(),
-    feedAgeMs: health.feed.ageMs,
-    feedGeneratedAt: health.feed.generatedAt,
-    ...(diagnosis ? { orchestration: diagnosis } : {}),
-    projectAudit,
-    ...(source.provenanceDetail ? { registryAgeMs: source.provenanceDetail().registry.ageMs } : {}),
-    probes: health.services
-      .filter((s) => WATCHDOG_PROBE_SERVICE_IDS.includes(s.def.id))
-      .map((s) => ({
-        id: s.def.id,
-        name: s.def.name,
-        ok: s.ok,
-        detail: s.detail,
-        ...(s.probedAt ? { probedAt: s.probedAt } : {}),
-      })),
-  });
-  // #3321: every derivation is also an ingestion pass — the current
-  // breach episodes go to the stream (dedupe makes re-derivation a
-  // no-op) and the gap records sync with the breach set. Episodes
-  // are stabilized first (first-observed `since` wins until the
-  // breach clears), so one continuous outage is one delivery.
-  const stableItems = watchdogEpisodes.stabilize(items);
-  void recordActivity(watchdogDeliveries(stableItems));
-  void enqueueWatchdogGapSync(activityStore, stableItems).catch((err) => {
-    console.error(`[activity] WARNING: watchdog gap sync failed: ${err instanceof Error ? err.message : String(err)}`);
-  });
-  return items;
-}
-
-async function attentionContext(opts: { census?: boolean } = {}) {
-  // #1226/#3970: the Needs-Drew census costs up to eight sequential
-  // GitHub search calls (up to ~64 s when the API is unreachable). Only
-  // the attention page render consumes it, so it opts in; the overview,
-  // Today, /api/attention.json and /api/coverage.json must not inherit
-  // that external dependency (Codex P2 on PR #3970).
-  const wantsCensus = shouldFetchNeedsDrewCensus(opts);
-  const [feed, summary, coverage, census] = await Promise.all([
-    source.attention().catch(() => []),
-    source.orchestration().catch(() => null),
-    source.coverage().catch(() => []),
-    // A source without the census (or a failed sweep) yields null and
-    // the view renders it as unavailable, never as an empty queue.
-    wantsCensus
-      ? ((source.needsDrew?.() ?? Promise.resolve(null)).catch(() => null) as Promise<NeedsDrewCensus | null>)
-      : Promise.resolve<NeedsDrewCensus | null>(null),
-  ]);
-  // Read the diagnosis AFTER orchestration() has run: the live source
-  // recomputes it on every orchestration read (#1139).
-  const diagnosis = source.diagnostics?.().orchestration;
-  const watchdog = await deriveWatchdogItems(diagnosis);
-  const quota = await source.quota().catch(() => null);
-  const view = buildAttention(feed, summary, Date.now(), diagnosis, watchdog);
-  // #1174: the same eligible quota actions as /quota's strip and
-  // /today, as orchestrator-tier task items — derived once here from
-  // the same pure function, so entries clear on every surface the
-  // moment their source condition no longer holds.
-  const quotaItems = quota ? quotaActionTierItems(buildQuotaActions(quota, AA_PLAN_FACTS)) : [];
-  if (quota) {
-    view.orchestratorExtra = [...view.orchestratorExtra, ...quotaItems];
-  }
-  return {
-    view,
-    quotaItems,
-    coverage,
-    orchestration: summary,
-    diagnosis,
-    census,
-  };
-}
-
-/**
- * One Datastar patch-elements event (#1444). The fragment root
- * carries its own id + data-on-load attributes, so "outer" mode
- * replaces the shell's placeholder with a self-refreshing container.
- */
-function ssePatch(selector: string, elementHtml: string): string {
-  const lines = elementHtml
-    .split("\n")
-    .map((l) => `data: elements ${l}`)
-    .join("\n");
-  return `event: datastar-patch-elements\ndata: mode outer\ndata: selector ${selector}\n${lines}\n\n`;
-}
-
-function sseResponse(body: string): Response {
-  return new Response(body, {
-    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
-  });
-}
-
-/** The render inputs the board page and its fragment share. */
-async function boardRender() {
-  const { board, items } = await boardContext();
-  const [pool, orchestration, formOpts, actionsByObject, counts] = await Promise.all([
-    source.projects().catch(() => []),
-    source.orchestration().catch(() => null),
-    commentFormOpts(),
-    actionsStore.byObject(),
-    commentsStore.countsDetailed(),
-  ]);
-  const poolByRef = new Map(pool.map((p) => [p.ref, p]));
-  const refs = [
-    ...new Set(board.flatMap((item) => item.links.map((link) => link.ref)).filter((ref) => poolByRef.has(ref))),
-  ];
-  const comments = refs.length ? await briefCommentsFor(refs) : [];
-  const orchestrationStatus = source.diagnostics?.().orchestration.state;
-  const briefs = buildBriefs(pool, { comments, orchestration, orchestrationStatus });
-  const act = {
-    actionsByObject,
-    poolByRef,
-    identities: formOpts.identities,
-    briefs,
-  };
-  return { board, items, counts, act };
-}
-
-/** The render inputs the attention page and its fragments share:
- *  the view, the action/comment stores grouped by object, and the
- *  effective Needs-you order preference (#1456). */
-async function attentionRender() {
-  const { view, coverage, orchestration, diagnosis, census } = await attentionContext({ census: true });
-  const [pool, formOpts, actionsByObject, commentsByObject, counts, allActions] = await Promise.all([
-    source.projects().catch(() => []),
-    commentFormOpts(),
-    actionsStore.byObject(),
-    commentsStore.byObject(),
-    commentsStore.countsDetailed(),
-    actionsStore.all(),
-  ]);
-  const order = effectiveNeedsOrder(allActions);
-  const refs = [
-    ...new Set([...view.drewExtra, ...view.orchestratorExtra].flatMap((item) => (item.ref ? [item.ref] : []))),
-  ];
-  const comments = refs.length ? await briefCommentsFor(refs) : [];
-  const briefs = buildBriefs(pool, { comments, orchestration, orchestrationStatus: diagnosis?.state });
-  const act = {
-    actionsByObject,
-    identities: formOpts.identities,
-    commentsByObject,
-    commentOpts: formOpts,
-    needsOrder: order.order,
-    needsOrderPending: order.pending,
-  };
-  return { view, coverage, counts, act, briefs, census };
-}
-
-async function loadTodaySignals() {
-  const [health, quotaResult] = await Promise.all([
-    healthContext(false).catch(() => null),
-    source
-      .quota()
-      .then((quota) => ({ quota, unavailable: false }))
-      .catch(() => ({ quota: emptyQuotaView(), unavailable: true })),
-  ]);
-  return { health, quota: quotaResult.quota, quotaUnavailable: quotaResult.unavailable };
-}
-
-// #1179: the shell (/today) and the fragment (/frag/today) both need
-// the health+quota strip, seconds apart on every page view. Bound the
-// repeated live reads with a short TTL; concurrent cold requests share
-// the in-flight load. Provenance stays truthful: prov()/provDetail()
-// are still read live per request at the call sites below.
-const todaySignalsCache = new TodayCache<Awaited<ReturnType<typeof loadTodaySignals>>>(TODAY_CACHE_TTL_MS);
-async function todaySignals(): Promise<Awaited<ReturnType<typeof loadTodaySignals>>> {
-  return todaySignalsCache.get(loadTodaySignals);
-}
-
-async function loadTodayContext() {
-  const [{ board, items }, { rows, pool }, { view, coverage, orchestration }, signals] = await Promise.all([
-    boardContext(),
-    roadmapContext(),
-    attentionContext(),
-    todaySignals(),
-  ]);
-  const diagnosis = source.diagnostics?.().orchestration;
-  const queue = buildQueueView({ board, pool, items, orchestration });
-  return {
-    today: deriveToday(board, rows, items, orchestration, new Date(), diagnosis, pool),
-    view,
-    coverage,
-    ...signals,
-    queue,
-    queueStale: queueInputsStale(signals.health),
-  };
-}
-
-// #1179: /today?full=1, /frag/today, and /api/today.json all render
-// from this one assembly. Same short-TTL + coalescing contract as the
-// signals cache above; a throwing load is never cached (the fetch
-// error boundary still 500s) and expiry triggers a fresh read.
-const todayContextCache = new TodayCache<Awaited<ReturnType<typeof loadTodayContext>>>(TODAY_CACHE_TTL_MS);
-async function todayContext(): Promise<Awaited<ReturnType<typeof loadTodayContext>>> {
-  return todayContextCache.get(loadTodayContext);
-}
-
-async function queueContext() {
-  const [{ board, items }, pool, orchestration] = await Promise.all([
-    boardContext(),
-    source.projects().catch(() => [] as ProjectPoolItem[]),
-    source.orchestration().catch(() => null),
-  ]);
-  return buildQueueView({ board, pool, items, orchestration });
-}
-
-/** The render inputs the overview (front door, #1134) assembles:
- *  the attention view, the Project pool, quota, the health view, and
- *  the board — the same contexts the dedicated pages render from. */
-async function loadOverviewContext() {
-  const [{ view }, pool, quota, health, { board, items }, orchestration, actionsByObject] = await Promise.all([
-    attentionContext(),
-    source.projects().catch(() => [] as ProjectPoolItem[]),
-    source.quota().catch(() => emptyQuotaView()),
-    healthContext(),
-    boardContext(),
-    source.orchestration().catch(() => null),
-    actionsStore.byObject().catch(() => new Map()),
-  ]);
-  return { attention: view, pool, quota, health, board, items, orchestration, actionsByObject };
-}
-
-// #5082: same contract as the board assembly above — the overview
-// fan-out (attention + pool + quota + health + board + orchestration)
-// was re-run live on every /, /frag/overview, and /api/overview.json
-// request and tripped the same 10 s deadline. The per-request
-// derivations (deriveOverview / renderOverview) and the provenance
-// reads stay live; only the assembly is cached. The board leg inside
-// rides the boardContext cache, so a cold overview and a cold board
-// share one board assembly.
-const overviewContextCache = new TodayCache<Awaited<ReturnType<typeof loadOverviewContext>>>(TODAY_CACHE_TTL_MS);
-async function overviewContext(): Promise<Awaited<ReturnType<typeof loadOverviewContext>>> {
-  return overviewContextCache.get(loadOverviewContext);
-}
-
-/** The live-source half of the /program assembly (#1046 + #1121): the
- *  items closure for the program refs, the Project pool, the roadmap,
- *  orchestration, and the coverage census inputs. Everything
- *  view-dependent (saved-view filtering, briefs, forecasts, the
- *  render) is derived per request from this bundle in the handler. */
-async function loadProgramSources() {
-  const [items, pool, rows, orchestration, census, poolAvailable] = await Promise.all([
-    source.items(programRefs()).catch(() => new Map()),
-    source.projects().catch(() => []),
-    source.roadmap().catch(() => []),
-    source.orchestration().catch(() => null),
-    source.coverageCensus ? source.coverageCensus().catch(() => null) : Promise.resolve(null),
-    source.projectsAvailable ? source.projectsAvailable().catch(() => false) : Promise.resolve(true),
-  ]);
-  return { items, pool, rows, orchestration, census, poolAvailable };
-}
-
-// #5082: /program is a bounded dashboard route with the same failure
-// shape — its source fan-out ran live on every request. Same TTL +
-// single-flight contract as the board/overview assemblies above.
-const programSourcesCache = new TodayCache<Awaited<ReturnType<typeof loadProgramSources>>>(TODAY_CACHE_TTL_MS);
-async function programSources(): Promise<Awaited<ReturnType<typeof loadProgramSources>>> {
-  return programSourcesCache.get(loadProgramSources);
-}
-
-// -- Saved views (#1276) -------------------------------------------------
-// A request names a view three ways, in precedence order: explicit
-// vf.* filter params (the shareable-URL form — reproduces the view for
-// any viewer with no store lookup), a view id (store lookup), or the
-// viewer's own default view (the viewer is named by the `viewer` query
-// param, the dashboard author key "<kind>:<id>"). No view named = the
-// pages render exactly as before.
-
-interface ResolvedView {
-  filters: ViewFilters;
-  view: SavedView | null;
-}
-
-async function resolveView(url: URL): Promise<ResolvedView | null> {
-  const fromQuery = filtersFromQuery(url.searchParams);
-  if (fromQuery) {
-    const id = url.searchParams.get("view");
-    return { filters: fromQuery, view: id ? await viewsStore.get(id).catch(() => null) : null };
-  }
-  const id = url.searchParams.get("view");
-  if (id) {
-    const view = await viewsStore.get(id).catch(() => null);
-    return view ? { filters: view.filters, view } : null;
-  }
-  const viewer = url.searchParams.get("viewer");
-  if (viewer) {
-    const view = await viewsStore.defaultFor(viewer).catch(() => null);
-    return view ? { filters: view.filters, view } : null;
-  }
-  return null;
-}
-
-function poolItemLike(item: ProjectPoolItem): ViewItemLike {
-  return {
-    ref: item.ref,
-    repo: item.repo,
-    area: item.area,
-    horizon: item.horizon,
-    owner: item.author ?? null,
-    state: item.state,
-    epic: item.epicRef ?? null,
-  };
-}
-
-function eventContextByRef(pool: readonly ProjectPoolItem[]): Map<string, { project: string; epic: string | null }> {
-  const context = new Map<string, { project: string; epic: string | null }>();
-  for (const item of pool) {
-    const ref = item.ref.replace(/^gh:/i, "").toLowerCase();
-    context.set(ref, {
-      project: item.projectUrl,
-      epic: item.epicRef ?? (item.kind?.toLowerCase() === "epic" ? item.ref : null),
-    });
-  }
-  return context;
-}
-
-function eventFilterFromUrl(
-  url: URL,
-  itemContext: ReadonlyMap<string, { project?: string | null; epic?: string | null }>,
-) {
-  return {
-    kind: url.searchParams.get("kind") ?? undefined,
-    refs: url.searchParams.getAll("ref"),
-    actor: url.searchParams.get("actor") ?? undefined,
-    project: url.searchParams.get("project") ?? undefined,
-    epic: url.searchParams.get("epic") ?? undefined,
-    search: url.searchParams.get("q") ?? undefined,
-    itemContext,
-  };
-}
-
-/** Apply a preference view verb to the views store (#1276). Returns a
- *  result note for the action record, or throws — the caller maps a
- *  throw to a rejected action so the audit trail says what happened. */
-async function applyViewAction(action: DashAction): Promise<string> {
-  const owner = ownerKey(action.author);
-  const pl = action.payload;
-  switch (action.verb) {
-    case "save-view": {
-      const view = await viewsStore.save({ owner, name: pl.viewName!, filters: pl.viewFilters! });
-      return `saved view ${view.id} "${view.name}"`;
-    }
-    case "rename-view": {
-      const view = await viewsStore.rename(pl.viewId!, owner, pl.viewName!);
-      if (!view) throw new Error(`no view ${pl.viewId} for this owner`);
-      return `renamed view ${view.id} to "${view.name}"`;
-    }
-    case "delete-view": {
-      const gone = await viewsStore.remove(pl.viewId!, owner);
-      if (!gone) throw new Error(`no view ${pl.viewId} for this owner`);
-      return `deleted view ${pl.viewId}`;
-    }
-    case "set-default-view": {
-      if (pl.viewId === undefined) {
-        await viewsStore.setDefault(null, owner);
-        return "default view cleared";
-      }
-      const view = await viewsStore.setDefault(pl.viewId, owner);
-      if (!view) throw new Error(`no view ${pl.viewId} for this owner`);
-      return `default view is now ${view.id} "${view.name}"`;
-    }
-    default:
-      throw new Error(`not a view verb: ${action.verb}`);
-  }
-}
-
-/** The digest (#1278): built live from the same Source as every page;
- * the archived form is the JSON the generator script wrote. */
-async function digestContext(kind: DigestKind): Promise<Digest> {
-  // Prime the items facet first (#1267 pattern): items() is the call
-  // that records the pool's feed freshness into provenance — without
-  // it the digest's pool sections would read an unprimed facet.
-  await source.items([]).catch(() => null);
-  const [pool, needsDrew, quota, poolAvailable] = await Promise.all([
-    source.projects(),
-    source.needsDrew ? source.needsDrew().catch(() => null) : Promise.resolve(null),
-    source.quota().catch(() => null),
-    source.projectsAvailable ? source.projectsAvailable().catch(() => undefined) : Promise.resolve(undefined),
-  ]);
-  return buildDigest({
-    pool,
-    needsDrew,
-    quota,
-    provenanceDetail: source.provenanceDetail?.() ?? null,
-    poolAvailable,
-    sourceKind: cfg.source,
-    now: new Date(),
-    kind,
-  });
-}
-
-const GRAINS = new Set<string>(["quarter", "month", "week", "3d", "today"]);
-
-async function handler(req: Request): Promise<Response> {
+async function handler(req: Request, remoteAddress?: string): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
   const prov = () => source.provenance();
   const provDetail = () => source.provenanceDetail?.();
+
+  // #18557 (#1255 v1 slice 1): grounded, read-only /ask. The readers are
+  // the aggregator's named read models only; observedAt is the newest
+  // record stamp the read carried, and fixture provenance is passed
+  // through so fixture-backed answers are named as such. The service is
+  // constructed per request from readers alone — no action store, no
+  // fetch — so this surface cannot write.
+  const askService = () =>
+    new AskService([
+      {
+        name: "projects",
+        label: "Project pool",
+        read: async () => {
+          const pool = await source.projects();
+          return {
+            observedAt: pool.reduce<string | null>(
+              (max, p) => (p.updatedAt && (max === null || p.updatedAt > max) ? p.updatedAt : max),
+              null,
+            ),
+            fixture: prov().items.includes("fixture"),
+            rows: pool.map((p) => ({
+              ref: p.ref,
+              title: p.title,
+              url: p.issueUrl,
+              text: `${p.ref} “${p.title}” is ${p.state}${p.status ? `, project status ${p.status}` : ""}.`,
+              updatedAt: p.updatedAt ?? null,
+            })),
+          };
+        },
+      } satisfies AskSource,
+      {
+        name: "board",
+        label: "Board",
+        read: async () => {
+          const board = await source.board();
+          return {
+            observedAt: board.reduce<string | null>(
+              (max, b) => (b.updatedAt && (max === null || b.updatedAt > max) ? b.updatedAt : max),
+              null,
+            ),
+            fixture: prov().board.includes("fixture"),
+            rows: board.map((b) => ({
+              ref: b.links[0]?.ref ?? b.id,
+              title: b.title,
+              url:
+                b.kaneoUrl ?? (b.links[0] ? `https://github.com/${b.links[0].ref.replace("#", "/issues/")}` : "/board"),
+              text: `${b.title} is ${b.status} on the board (${b.repo}).`,
+              updatedAt: b.updatedAt ?? null,
+            })),
+          };
+        },
+      } satisfies AskSource,
+    ]);
+
+  if (path === "/webhooks/github") return metadataWebhookHandler(req);
+
+  if (req.method === "GET" && (path === "/reports" || path === "/api/reports.json")) {
+    return handleReportsRead(req, path);
+  }
+
+  // C7 leaf 4 (#12351): the four project-space landings and the
+  // quarter-first reports timeline over the stored C7 records.
+  if (
+    req.method === "GET" &&
+    (path === "/spaces" || path === "/api/spaces.json" || path === "/timeline" || path === "/api/timeline.json")
+  ) {
+    return handleSpacesTimelineRead(req, path);
+  }
+
+  // C6 incident page (#15019, design §6): one evidence-backed page
+  // per threshold-meeting incident, assembled live from the alerts
+  // ledger's healthHook records. The path id is the alerts-ledger
+  // incident id; the page identity joins on healthHook.incidentId.
+  const incidentPageMatch = /^\/reports\/incident\/([\w-]+)$/.exec(path);
+  const incidentJsonMatch = /^\/api\/reports\/incident\/([\w-]+)\.json$/.exec(path);
+  if (req.method === "GET" && (incidentPageMatch || incidentJsonMatch)) {
+    const id = (incidentPageMatch ?? incidentJsonMatch)![1];
+    if (!UUID_RE.test(id)) return json({ error: "incident id must be a uuid" }, 400);
+    const store = await getAlertsStore();
+    if (!store) return json({ error: "alerts store unavailable" }, 503);
+    const incident = await store.getIncident(id);
+    if (!incident) return json({ error: "no such incident", id }, 404);
+    const events = await store.listIncidentEvents(id);
+    if (!events.some((e) => e.detail?.healthHook !== undefined)) {
+      return json({ error: "incident has no healthHook evidence records", id }, 404);
+    }
+    const target = incidentTarget(incident);
+    const related = (await store.listIncidents(200)).filter((r) => target !== null && incidentTarget(r) === target);
+    if (!incidentPageThreshold(incident, events, related).qualifies) {
+      return json({ error: "incident does not meet the C6 section 6.2 page threshold", id }, 404);
+    }
+    const envelope = buildIncidentEnvelope({
+      incident,
+      events,
+      related,
+      generatedAt: new Date().toISOString(),
+    });
+    return incidentJsonMatch ? json(envelope) : html(renderIncidentPage(envelope));
+  }
+
+  const reportWriteResponse = await handleReportWriteRoutes(req, path);
+  if (reportWriteResponse) return reportWriteResponse;
 
   // --- #3978: freshness delivery for browsers ------------------------------
   // GET /freshness/stream (SSE) and GET /api/freshness-events.json read the
@@ -1716,315 +529,22 @@ async function handler(req: Request): Promise<Response> {
     return json({ identities: identitiesFromRecords(records) });
   }
 
-  // --- Dashboard comment writes (#906 §2) --------------------------------
-  if (req.method === "POST" && path === "/api/roadmap/annotations") {
-    try {
-      const parsed = validateNewRoadmapAnnotation(await readJsonBody(req));
-      if (!parsed.ok) return json({ error: parsed.error }, 400);
-      // #1253 slice: when Access is configured, authorship derives from
-      // the verified JWT, never the caller-supplied author.
-      const annotationAccess = await enforceAccessAuthor(req, parsed.value.author);
-      if (!annotationAccess.ok) return json({ error: annotationAccess.error }, annotationAccess.status);
-      parsed.value.author = annotationAccess.author;
-      const rows = await source.roadmap().catch(() => []);
-      if (!rows.some((row) => row.subject === parsed.value.objectRef)) {
-        return json({ error: "objectRef is not a current roadmap row" }, 404);
-      }
-      try {
-        const annotation = await roadmapAnnotationsStore.add(parsed.value);
-        return json({ annotation }, 201);
-      } catch (err) {
-        return json({ error: `annotation persistence failed: ${err instanceof Error ? err.message : err}` }, 500);
-      }
-    } catch (err) {
-      return json({ error: `invalid annotation: ${err instanceof Error ? err.message : err}` }, 400);
-    }
-  }
-  if (req.method === "POST" && path === "/api/roadmap/annotations/alias") {
-    try {
-      const body = (await readJsonBody(req)) as { aliasRef?: unknown; stableRef?: unknown };
-      if (typeof body.aliasRef !== "string" || typeof body.stableRef !== "string") {
-        return json({ error: "aliasRef and stableRef are required" }, 400);
-      }
-      const rows = await source.roadmap().catch(() => []);
-      if (!rows.some((row) => row.subject === body.aliasRef)) {
-        return json({ error: "aliasRef is not a current roadmap row" }, 404);
-      }
-      if (!(await roadmapAnnotationsStore.forObject(body.stableRef)).length) {
-        return json({ error: "stableRef has no existing annotation history" }, 404);
-      }
-      await roadmapAnnotationsStore.addAlias(body.aliasRef, body.stableRef);
-      return json({ aliases: await roadmapAnnotationsStore.aliasEntries() });
-    } catch (err) {
-      return json({ error: `invalid annotation alias: ${err instanceof Error ? err.message : err}` }, 400);
-    }
-  }
+  // #9604/#9605: identity-registry admin + stack-token exchange — server-write-routes.ts (#13052).
+  const identityResponse = await handleIdentityRoutes(req, path);
+  if (identityResponse) return identityResponse;
 
-  if (req.method === "POST" && path === "/api/comments") {
-    try {
-      const parsed = validateNewComment(await readJsonBody(req));
-      if (!parsed.ok) return json({ error: parsed.error }, 400);
-      // #1253 slice: when Access is configured, authorship derives from
-      // the verified JWT, never the caller-supplied author.
-      const commentAccess = await enforceAccessAuthor(req, parsed.value.author);
-      if (!commentAccess.ok) return json({ error: commentAccess.error }, commentAccess.status);
-      parsed.value.author = commentAccess.author;
-      // #941: a privileged author additionally requires the operator
-      // token when one is configured (fail closed on a secret-store
-      // outage); with no secret configured the write stays unverified.
-      // Runs on the Access-derived author above, so the two gates
-      // compose: identity first, privilege second.
-      const authorization = authorizeCommentAuthor(
-        parsed.value.author,
-        req.headers.get("authorization"),
-        await resolveBwsSecretLookup("pm-aggregator.comments-operator-token"),
-      );
-      if (!authorization.ok) return json({ error: authorization.error }, authorization.status);
-      // #1509: a persistence failure is a server error, not bad input -
-      // only the validation/body-parse path above earns a 400.
-      let comment;
-      try {
-        comment = await commentsStore.add(parsed.value, { authorVerified: authorization.authorVerified });
-      } catch (err) {
-        return json({ error: `comment persistence failed: ${err instanceof Error ? err.message : err}` }, 500);
-      }
-      return json({ comment }, 201);
-    } catch (err) {
-      return json({ error: `invalid comment: ${err instanceof Error ? err.message : err}` }, 400);
-    }
-  }
-  if (req.method === "POST" && path === "/api/comments/triage") {
-    try {
-      const body = (await readJsonBody(req)) as { ids?: unknown };
-      const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is string => typeof x === "string") : [];
-      return json({ triaged: await commentsStore.markTriaged(ids) });
-    } catch (err) {
-      return json({ error: `invalid triage: ${err instanceof Error ? err.message : err}` }, 400);
-    }
-  }
-  if (req.method === "POST" && path === "/api/comments/github-result") {
-    try {
-      const body = (await readJsonBody(req)) as { id?: unknown; url?: unknown; error?: unknown };
-      if (typeof body.id !== "string") return json({ error: "id required" }, 400);
-      const updated = await commentsStore.markGithubResult(body.id, {
-        url: typeof body.url === "string" ? body.url : undefined,
-        error: typeof body.error === "string" ? body.error : undefined,
-      });
-      return updated ? json({ comment: updated }) : json({ error: "no such github comment" }, 404);
-    } catch (err) {
-      return json({ error: `invalid result: ${err instanceof Error ? err.message : err}` }, 400);
-    }
-  }
-  // --- Dashboard action writes (#1152/#1154/#1156) -----------------------
-  // The triage write path: forms POST DashActions here; the fleet
-  // consumers (orchestration pass) poll state=new and
-  // report outcomes to /api/actions/result. The dashboard itself never
-  // writes GitHub, the Project, or a session server.
-  if (req.method === "POST" && path === "/api/actions") {
-    try {
-      const parsed = validateNewAction(await readJsonBody(req));
-      if (!parsed.ok) return json({ error: parsed.error }, 400);
-      // #1253 slice: gate every action write, including non-triage and
-      // preference actions, on the configured Access identity.
-      const actionAccess = await enforceAccessAuthor(req, parsed.value.author);
-      if (!actionAccess.ok) return json({ error: actionAccess.error }, actionAccess.status);
-      parsed.value.author = actionAccess.author;
-      // #1291/#1293: checks that need the currently published item —
-      // option/survey membership, required-question coverage, proposal
-      // identity, the access/policy auto ban. Enforced only when the
-      // aggregator actually holds a section; with none, the store
-      // stays the permissive boundary of the triage slice and the
-      // consumer rejects what it cannot apply.
-      if (parsed.value.kind === "triage") {
-        const section = await source.orchestration().catch(() => null);
-        let item: ReturnType<typeof findTierItem>;
-        if (section) {
-          item = findTierItem(section, parsed.value.objectRef);
-          const problem = checkActionAgainstItem(parsed.value, item, Date.now());
-          if (problem) return json({ error: problem }, 400);
-        }
-        if (parsed.value.verb === "answer" && parsed.value.payload.optionId) {
-          parsed.value.payload.questionId = questionIdForOption(item, parsed.value.payload.optionId) ?? "$options";
-        }
-      }
-      // #1509: persistence failure -> 5xx (see /api/comments above).
-      let added;
-      try {
-        added = await actionsStore.add(parsed.value);
-      } catch (err) {
-        return json({ error: `action persistence failed: ${err instanceof Error ? err.message : err}` }, 500);
-      }
-      const { action, created } = added;
-      if (added.duplicateOf) {
-        return json(
-          {
-            error: `duplicate answer recorded as ${action.id}; it points to existing answer action ${added.duplicateOf}`,
-            action,
-            duplicateOf: added.duplicateOf,
-          },
-          409,
-        );
-      }
-      // A client-token replay of an already-persisted duplicate attempt
-      // keeps the rejected semantics instead of reading as a fresh
-      // "sent · pending" success (Codex P2 on PR #4024).
-      if (!created && action.duplicateOf) {
-        return json(
-          {
-            error: `duplicate answer recorded as ${action.id}; it points to existing answer action ${action.duplicateOf}`,
-            action,
-            duplicateOf: action.duplicateOf,
-          },
-          409,
-        );
-      }
-      // #1276: saved-view preference verbs are applied by the
-      // aggregator itself to the views store and marked applied (or
-      // rejected, with the reason) in the same request — the action
-      // record stays the audit trail for every view change.
-      if (
-        created &&
-        action.kind === "preference" &&
-        (action.verb === "save-view" ||
-          action.verb === "rename-view" ||
-          action.verb === "delete-view" ||
-          action.verb === "set-default-view")
-      ) {
-        try {
-          const note = await applyViewAction(action);
-          const updated = await actionsStore.markResult(action.id, {
-            outcome: "applied",
-            byRun: "aggregator-views",
-            note,
-          });
-          return json({ action: updated ?? action }, 201);
-        } catch (err) {
-          const updated = await actionsStore.markResult(action.id, {
-            outcome: "rejected",
-            byRun: "aggregator-views",
-            note: err instanceof Error ? err.message : String(err),
-          });
-          return json({ action: updated ?? action, error: err instanceof Error ? err.message : String(err) }, 400);
-        }
-      }
-      return json(created ? { action } : { action, deduped: true }, created ? 201 : 200);
-    } catch (err) {
-      return json({ error: `invalid action: ${err instanceof Error ? err.message : err}` }, 400);
-    }
-  }
-  // #1277: bulk triage — one mediated batch, validated and appended
-  // item by item under the exact single-action rules above. Every
-  // accepted item becomes its OWN attributed audit entry (never one
-  // opaque batch record), so the batch is recoverable from the
-  // entries themselves; every rejected item is reported by ref with
-  // its error and appends nothing, so a partial batch never silently
-  // drops work — the failed items simply remain in Needs-you.
-  if (req.method === "POST" && path === "/api/actions/batch") {
-    try {
-      const body = (await readJsonBody(req)) as { actions?: unknown };
-      if (!Array.isArray(body.actions) || body.actions.length === 0 || body.actions.length > 100) {
-        return json({ error: "actions must be an array of 1-100 action objects" }, 400);
-      }
-      const entries: unknown[] = body.actions;
-      // The published-item checks (#1291/#1293) need the section once,
-      // not once per item.
-      const section = entries.some(
-        (a) => typeof a === "object" && a !== null && (a as { kind?: unknown }).kind === "triage",
-      )
-        ? await source.orchestration().catch(() => null)
-        : null;
-      const results: {
-        index: number;
-        objectRef: string | null;
-        ok: boolean;
-        action?: unknown;
-        deduped?: boolean;
-        error?: string;
-      }[] = [];
-      // One enforcer for the whole batch: the request's JWT is
-      // verified once, not once per action (see access-identity.ts).
-      const enforceBatchAuthor = createAccessAuthorEnforcer(req);
-      for (const [index, raw] of entries.entries()) {
-        const objectRef =
-          typeof raw === "object" && raw !== null && typeof (raw as { objectRef?: unknown }).objectRef === "string"
-            ? (raw as { objectRef: string }).objectRef
-            : null;
-        const parsed = validateNewAction(raw);
-        if (!parsed.ok) {
-          results.push({ index, objectRef, ok: false, error: parsed.error });
-          continue;
-        }
-        const batchAccess = await enforceBatchAuthor(parsed.value.author);
-        if (!batchAccess.ok) {
-          results.push({ index, objectRef, ok: false, error: batchAccess.error });
-          continue;
-        }
-        parsed.value.author = batchAccess.author;
-        if (parsed.value.kind === "triage" && section) {
-          const problem = checkActionAgainstItem(
-            parsed.value,
-            findTierItem(section, parsed.value.objectRef),
-            Date.now(),
-          );
-          if (problem) {
-            results.push({ index, objectRef, ok: false, error: problem });
-            continue;
-          }
-        }
-        try {
-          const { action, created } = await actionsStore.add(parsed.value);
-          results.push({ index, objectRef, ok: true, action, ...(created ? {} : { deduped: true }) });
-        } catch (err) {
-          results.push({
-            index,
-            objectRef,
-            ok: false,
-            error: `action persistence failed: ${err instanceof Error ? err.message : err}`,
-          });
-        }
-      }
-      const recorded = results.filter((r) => r.ok).length;
-      return json({ results, recorded, failed: results.length - recorded }, 200);
-    } catch (err) {
-      return json({ error: `invalid batch: ${err instanceof Error ? err.message : err}` }, 400);
-    }
-  }
-  if (req.method === "POST" && path === "/api/actions/result") {
-    try {
-      const body = (await readJsonBody(req)) as { id?: unknown; outcome?: unknown; byRun?: unknown; note?: unknown };
-      if (typeof body.id !== "string") return json({ error: "id required" }, 400);
-      if (body.outcome !== "applied" && body.outcome !== "rejected") {
-        return json({ error: 'outcome must be "applied" | "rejected"' }, 400);
-      }
-      if (typeof body.byRun !== "string" || body.byRun.trim() === "") return json({ error: "byRun required" }, 400);
-      const result = await actionsStore.markResultTransition(body.id, {
-        outcome: body.outcome,
-        byRun: body.byRun,
-        note: typeof body.note === "string" ? body.note : undefined,
-      });
-      if (result?.transitioned) {
-        const updated = result.action;
-        // #1739: the action-result route is one of the event log's
-        // writers — the outcome lands in the cross-stack stream.
-        // Fire-and-forget: the response never waits on, and is never
-        // failed by, the event append.
-        recordStreamEvent({
-          actor: updated.appliedByRun ?? capUnits(body.byRun, 200),
-          kind: body.outcome === "applied" ? "action-applied" : "action-rejected",
-          ref: updated.objectRef,
-          summary: capUnits(
-            `${updated.kind}/${updated.verb} ${body.outcome} by ${body.byRun}` +
-              (typeof body.note === "string" && body.note ? ` — ${body.note}` : ""),
-            500,
-          ),
-        });
-      }
-      const updated = result?.action;
-      return updated ? json({ action: updated }) : json({ error: "no such action" }, 404);
-    } catch (err) {
-      return json({ error: `invalid result: ${err instanceof Error ? err.message : err}` }, 400);
-    }
-  }
+  // Dashboard writes (#906 §2, #1152/#1154/#1156, #1276/#1277): prompt, comment and
+  // action route families — server-write-routes.ts (#13052).
+  const writeResponse = await handleWriteRoutes(req, url, path, remoteAddress);
+  if (writeResponse) return writeResponse;
+
+  // #18559: the /ask proposal confirm route — same write gates as the
+  // action routes, with target resolution through the ask readers.
+  const askWriteResponse = await handleAskWriteRoutes(req, path, remoteAddress, {
+    findRow: (sourceName, ref) => askService().findRow(sourceName, ref),
+  });
+  if (askWriteResponse) return askWriteResponse;
+
   if (path === "/api/events.json") {
     // #1739/#3323: the same source-native stream and filters as /events.
     const pool = await source.projects().catch(() => [] as ProjectPoolItem[]);
@@ -2112,6 +632,7 @@ async function handler(req: Request): Promise<Response> {
         `<button type="submit">Filter</button></form>` +
         eventTableHtml(page.events) +
         (nextUrl ? `<p><a rel="next" href="${esc(nextUrl.pathname + nextUrl.search)}">Next page →</a></p>` : "") +
+        `<h2>Activity source status</h2>${activitySourceStatusHtml(await githubActivityStatus())}` +
         `<h2>Activity gaps</h2><div class="tblwrap">` +
         gapsHtml(await activityStore.gaps()) +
         `</div><h2>Activity source coverage</h2><div class="tblwrap">` +
@@ -2124,8 +645,18 @@ async function handler(req: Request): Promise<Response> {
     // #3321: activity-ingestion state — per-source checkpoints, gap
     // records, and the documented source coverage. The machine twin
     // of the sections the /events page renders below its table.
-    const [checkpoints, gaps] = await Promise.all([activityStore.checkpoints(), activityStore.gaps()]);
-    return json({ checkpoints, gaps, coverage: ACTIVITY_SOURCE_COVERAGE });
+    const [checkpoints, gaps, sources] = await Promise.all([
+      activityStore.checkpoints(),
+      activityStore.gaps(),
+      activityStore.sourceStatuses(),
+    ]);
+    const github = sources.find((status) => status.source === "github") ?? unconfiguredGithubStatus();
+    return json({
+      checkpoints,
+      gaps,
+      sources: [{ ...github, completeHistory: false }],
+      coverage: ACTIVITY_SOURCE_COVERAGE,
+    });
   }
   if (path === "/api/views.json") {
     // #1276: the saved views, per owner (?owner=<kind>:<id>) or all.
@@ -2182,7 +713,7 @@ async function handler(req: Request): Promise<Response> {
   }
   if (path === "/frag/overview") {
     const data = await overviewContext();
-    const wrapped = `<div id="overview-main" data-frag data-on-load="@get('/frag/overview')" data-on-dashrefresh__window="@get('/frag/overview')">${renderOverviewBody(deriveOverview(data))}</div>`;
+    const wrapped = `<div id="overview-main" data-frag data-on:dashrefresh__window="@get('/frag/overview')">${renderOverviewBody(deriveOverview(data))}</div>`;
     return sseResponse(ssePatch("#overview-main", wrapped));
   }
   if (path === "/board") {
@@ -2213,23 +744,52 @@ async function handler(req: Request): Promise<Response> {
     const fragUrl = fragBoardUrl(url.searchParams);
     const resolved = await resolveView(url);
     const view = resolved ? filterBoardForView(board, items, act.poolByRef, resolved.filters) : { board, items };
-    const wrapped = `<div id="board-main" data-frag data-on-load="@get('${fragUrl}')" data-on-dashrefresh__window="@get('${fragUrl}')">${renderBoardBody(view.board, view.items, counts, act, { showAllDone: url.searchParams.get("done") === "all" })}</div>`;
+    const wrapped = `<div id="board-main" data-frag data-on:dashrefresh__window="@get('${fragUrl}')">${renderBoardBody(view.board, view.items, counts, act, { showAllDone: url.searchParams.get("done") === "all" })}</div>`;
     return sseResponse(ssePatch("#board-main", wrapped));
   }
 
   if (path === "/today") {
     if (url.searchParams.get("full") !== "1") {
       const signals = await todaySignals();
-      return html(renderTodayShell(prov(), provDetail(), signals.health, signals.quota, signals.quotaUnavailable));
+      // #9354: the Questions section lives in the SHELL, outside the
+      // #today-main fragment div (see the /frag/today note below).
+      return html(
+        renderTodayShell(
+          prov(),
+          provDetail(),
+          signals.health,
+          signals.quota,
+          signals.quotaUnavailable,
+          await questionsHtml(),
+        ),
+      );
     }
     const { today, view, coverage, quota, health, quotaUnavailable, queue, queueStale } = await todayContext();
     return html(
-      renderToday(today, view, quota, coverage, prov(), provDetail(), health, quotaUnavailable, queue, queueStale),
+      renderToday(
+        today,
+        view,
+        quota,
+        coverage,
+        prov(),
+        provDetail(),
+        health,
+        quotaUnavailable,
+        queue,
+        queueStale,
+        await questionsHtml(),
+      ),
     );
   }
   if (path === "/frag/today") {
+    // #9354: questionsHtml is deliberately NOT passed here — the
+    // /today shell already renders the Questions section outside the
+    // #today-main fragment div, so a fragment refresh carrying it too
+    // would show the section twice on the live page. The shell's copy
+    // is from page load, which its footer states. (?full=1 never uses
+    // the shell, so it passes questionsHtml via renderToday instead.)
     const { today, view, coverage, quota, health, quotaUnavailable, queue, queueStale } = await todayContext();
-    const wrapped = `<div id="today-main" data-frag data-on-load="@get('/frag/today')" data-on-dashrefresh__window="@get('/frag/today')">${renderTodayBody(today, view, quota, coverage, health, quotaUnavailable, queue, queueStale)}</div>`;
+    const wrapped = `<div id="today-main" data-frag data-on:dashrefresh__window="@get('/frag/today')">${renderTodayBody(today, view, quota, coverage, health, quotaUnavailable, queue, queueStale)}</div>`;
     return sseResponse(ssePatch("#today-main", wrapped));
   }
 
@@ -2253,7 +813,7 @@ async function handler(req: Request): Promise<Response> {
   }
   if (path === "/frag/queue") {
     const view = await queueContext();
-    const wrapped = `<div id="queue-main" data-frag data-on-load="@get('/frag/queue')" data-on-dashrefresh__window="@get('/frag/queue')">${renderQueueBody(view)}</div>`;
+    const wrapped = `<div id="queue-main" data-frag data-on:dashrefresh__window="@get('/frag/queue')">${renderQueueBody(view)}</div>`;
     return sseResponse(ssePatch("#queue-main", wrapped));
   }
 
@@ -2267,12 +827,15 @@ async function handler(req: Request): Promise<Response> {
       comments: briefRefs.length ? await briefCommentsFor(briefRefs) : [],
       orchestration,
       orchestrationStatus,
+      ruling: await projectTrustRuling(),
     });
     const forecasts = (await allForecastContracts(pool)).byRef;
     // #4830: the same twin /api/flow-analytics.json serves, computed
     // the same way — the Roadmap charts render exactly this object.
     const flowAnalytics = computeFlowAnalytics(await itemHistoryStore.readAll().catch(() => []));
     const spendCards = await loadSpendCards();
+    const releaseSnapshots = buildReleaseSnapshots(pool);
+    const prioritiesView = url.searchParams.get("view") === "priorities";
     const g = url.searchParams.get("h") ?? "quarter";
     const grain: RoadmapGrain = GRAINS.has(g) ? (g as RoadmapGrain) : "quarter";
     const resolved = await resolveView(url);
@@ -2306,6 +869,8 @@ async function handler(req: Request): Promise<Response> {
           forecasts,
           flowAnalytics,
           spendCards,
+          releaseSnapshots,
+          prioritiesView,
         ),
       );
     }
@@ -2331,6 +896,8 @@ async function handler(req: Request): Promise<Response> {
         forecasts,
         flowAnalytics,
         spendCards,
+        releaseSnapshots,
+        prioritiesView,
       ),
     );
   }
@@ -2347,6 +914,67 @@ async function handler(req: Request): Promise<Response> {
     });
   }
 
+  if (path === "/api/outcomes.json" || path === "/outcomes") {
+    // #10910: the outcome/rollup view over the append-only outcome-fact
+    // ledger (outcome-view.ts) — totals plus per-job/model/session
+    // groups, with drill-through (?drill=job&key=..., ?drill=session&key=...,
+    // ?drill=model&provider=...&model=..., ?drill=issue&ref=...,
+    // ?drill=unattributed&reason=...) returning the exact facts behind
+    // an aggregate, each with its canonical source URL. A corrupt
+    // ledger is an explicit error, never an empty view: a gap in the
+    // evidence must not render as zero activity.
+    let outcomeFacts: Awaited<ReturnType<OutcomeFactStore["readFacts"]>>;
+    let qualityLinks: Awaited<ReturnType<FileOutcomeQualityLinkSource["read"]>>;
+    try {
+      outcomeFacts = await new OutcomeFactStore(cfg.outcomeFile).readFacts();
+    } catch {
+      return json({ error: "outcome_fact_store_corrupt" }, 500);
+    }
+    try {
+      qualityLinks = await new FileOutcomeQualityLinkSource(cfg.outcomeQualityLinksFile).read();
+    } catch {
+      return json({ error: "outcome_quality_link_source_corrupt" }, 500);
+    }
+    const drill = url.searchParams.get("drill");
+    if (drill === null) {
+      const generatedAt = new Date().toISOString();
+      const view = buildOutcomeView(outcomeFacts, qualityLinks);
+      // #2072 slice 3: /outcomes is the HTML twin of this payload —
+      // the same view object through outcome-page.ts, quality links
+      // included. The corrupt-source errors above are shared, so a
+      // malformed sidecar fails the page closed exactly like the API.
+      if (path === "/outcomes") return html(renderOutcomesPage(view, generatedAt));
+      return json({ generatedAt, ...view });
+    }
+    if (path === "/outcomes") return json({ error: "invalid_outcome_drill" }, 400);
+    let selector: OutcomeDrillSelector | null = null;
+    if (drill === "job" || drill === "session") {
+      const key = url.searchParams.get("key")?.trim();
+      if (key) selector = { dimension: drill, key };
+    } else if (drill === "model") {
+      selector = {
+        dimension: "model",
+        providerID: url.searchParams.get("provider")?.trim() || null,
+        modelID: url.searchParams.get("model")?.trim() || null,
+      };
+    } else if (drill === "issue") {
+      const ref = url.searchParams.get("ref")?.trim();
+      if (ref) selector = { dimension: "issue", subjectRef: ref };
+    } else if (drill === "unattributed") {
+      const reason = url.searchParams.get("reason")?.trim();
+      selector = {
+        dimension: "unattributed",
+        reason: reason === "no-binding" || reason === "source-gap" ? reason : null,
+      };
+    }
+    if (!selector) return json({ error: "invalid_outcome_drill" }, 400);
+    return json({
+      generatedAt: new Date().toISOString(),
+      selector,
+      facts: drillOutcomeFacts(outcomeFacts, selector),
+    });
+  }
+
   if (path === "/api/forecasts.json") {
     // #3984: the shared forecast contract — the identical objects the
     // Roadmap and Projects pages render as one-line summaries.
@@ -2360,6 +988,29 @@ async function handler(req: Request): Promise<Response> {
     });
   }
 
+  if (path === "/api/quota-analytics.json") {
+    // The analytics & projection model behind /quota's section —
+    // the identical object the page renders from.
+    const [quota, usage] = await Promise.all([
+      source.quota().catch(() => emptyQuotaView()),
+      source.usage().catch(() => emptyUsageView()),
+    ]);
+    try {
+      return json(
+        buildQuotaAnalytics({
+          quota,
+          usage,
+          quotaCurrentPath: cfg.quotaCurrentFile,
+          routeApi: readRouteApiTarget(cfg.opencodeServerStateFile),
+          mcpxCallLedgerDir: cfg.mcpxCallLedgerDir,
+          fleetInvocationLedgerFile: cfg.fleetInvocationLedgerFile,
+        }),
+      );
+    } catch {
+      return json({ error: "analytics unavailable" }, 503);
+    }
+  }
+
   if (path === "/quota") {
     const [quota, usage] = await Promise.all([
       source.quota().catch(() => emptyQuotaView()),
@@ -2368,7 +1019,22 @@ async function handler(req: Request): Promise<Response> {
     // Never block on providers (#1171): decide from the stored measurement,
     // ask the gatherer to run in the background, render what we have.
     const refresh = quotaRefresher.request(quota);
-    return html(renderQuota(quota, prov(), usage, provDetail(), refresh));
+    // Analytics fail-soft: a broken ledger read must never take the
+    // quota page down with it (the builder itself also degrades).
+    let analytics: QuotaAnalytics | null = null;
+    try {
+      analytics = buildQuotaAnalytics({
+        quota,
+        usage,
+        quotaCurrentPath: cfg.quotaCurrentFile,
+        routeApi: readRouteApiTarget(cfg.opencodeServerStateFile),
+        mcpxCallLedgerDir: cfg.mcpxCallLedgerDir,
+        fleetInvocationLedgerFile: cfg.fleetInvocationLedgerFile,
+      });
+    } catch {
+      analytics = null;
+    }
+    return html(renderQuota(quota, prov(), usage, provDetail(), refresh, analytics));
   }
 
   if (req.method === "POST" && path === "/quota/refresh") {
@@ -2402,7 +1068,9 @@ async function handler(req: Request): Promise<Response> {
           .filter(Boolean)
       : [];
     if (url.searchParams.get("full") !== "1") {
-      return html(renderAttentionShell(prov(), provDetail(), refsParam ?? undefined));
+      // #9354: Questions section in the shell, below the sessions
+      // fragment; the /frag/attention/* fragments do not carry it.
+      return html(renderAttentionShell(prov(), provDetail(), refsParam ?? undefined, await questionsHtml()));
     }
     const rendered = await attentionRender();
     const view = refs.length ? filterAttentionViewByRefs(rendered.view, refs) : rendered.view;
@@ -2416,6 +1084,7 @@ async function handler(req: Request): Promise<Response> {
         rendered.act,
         rendered.briefs,
         rendered.census,
+        await questionsHtml(),
       ),
     );
   }
@@ -2506,12 +1175,36 @@ async function handler(req: Request): Promise<Response> {
     );
   }
   if (path === "/search") {
-    const { query, results, items } = await searchContext(url.searchParams.get("q") ?? "");
-    return html(renderSearch(query, results, items, prov(), provDetail()));
+    const started = performance.now();
+    const { query, results, items, timings } = await searchContext(url.searchParams.get("q") ?? "");
+    // #14060 slice 2: render one bounded page (default cap), with the
+    // true total in the heading — a common-word query rendered every
+    // match (941 KB HTML measured).
+    const page = paginateSearchResults(results, { limit: SEARCH_DEFAULT_LIMIT, offset: 0 });
+    const body = await withSearchTiming(timings, "render", () =>
+      renderSearch(query, page.page, items, prov(), provDetail(), page.total),
+    );
+    timings.total = performance.now() - started;
+    return withSearchTimings(html(body), timings);
   }
   if (path === "/api/search.json") {
-    const { query, results } = await searchContext(url.searchParams.get("q") ?? "");
-    return json({ query: query.trim(), total: results.length, results });
+    const started = performance.now();
+    const { query, results, timings } = await searchContext(url.searchParams.get("q") ?? "");
+    // #14060 slice 2: paginate + cap the payload (limit/offset params,
+    // default 50, max 200); `total` stays the full match count.
+    const searchPage = paginateSearchResults(results, parseSearchPagination(url.searchParams));
+    const response = await withSearchTiming(timings, "serialize", () =>
+      json({
+        query: query.trim(),
+        total: searchPage.total,
+        results: searchPage.page,
+        limit: searchPage.limit,
+        offset: searchPage.offset,
+        remainingAfterPage: searchPage.remainingAfterPage,
+      }),
+    );
+    timings.total = performance.now() - started;
+    return withSearchTimings(response, timings);
   }
   if (path === "/api/registry.json") {
     const records = await source.registry();
@@ -2519,7 +1212,12 @@ async function handler(req: Request): Promise<Response> {
     const view = queryRegistry(records, parseRegistryQuery(url.searchParams));
     return json({
       records: view.records,
-      identities: identitiesFromRecords(records),
+      // #14060 slice 2: identities are one entry PER RECORD, so scoping
+      // them to the whole store shipped ~28k entries (the bulk of the
+      // measured 6.7 MB twin) beside a 100-record page. The page's own
+      // identities are what a consumer of this page can act on; the
+      // full list stays available from /api/author-identities.
+      identities: identitiesFromRecords(view.records),
       total: view.matched,
       totalAll: view.totalAll,
       hiddenByWindow: view.hiddenByWindow,
@@ -2538,6 +1236,10 @@ async function handler(req: Request): Promise<Response> {
     const area = url.searchParams.get("area");
     const keep = new URLSearchParams();
     if (area) keep.set("area", area);
+    for (const facet of ["status", "kind"]) {
+      const v = url.searchParams.get(facet);
+      if (v) keep.set(facet, v);
+    }
     for (const [k, v] of url.searchParams) {
       if (k === "view" || k === "viewer" || k.startsWith("vf.")) keep.set(k, v);
     }
@@ -2572,7 +1274,12 @@ async function handler(req: Request): Promise<Response> {
       source.orchestration().catch(() => null),
     ]);
     const orchestrationStatus = source.diagnostics?.().orchestration.state;
-    const briefs = buildBriefs(pool, { comments: briefComments, orchestration, orchestrationStatus });
+    const briefs = buildBriefs(pool, {
+      comments: briefComments,
+      orchestration,
+      orchestrationStatus,
+      ruling: await projectTrustRuling(),
+    });
     const resolved = await resolveView(url);
     const outPool = resolved ? pool.filter((it) => itemMatchesView(poolItemLike(it), resolved.filters)) : pool;
     const outRefs = new Set(outPool.map((item) => item.ref));
@@ -2583,6 +1290,7 @@ async function handler(req: Request): Promise<Response> {
       // its state resolved, but only expose briefs for the visible items.
       briefs: Object.fromEntries([...briefs].filter(([ref]) => outRefs.has(ref))),
       audit,
+      designBoards: source.designBoards ? await source.designBoards().catch(() => []) : [],
       coverage: coverage.current,
       coverageBaseline: coverage.baseline,
     });
@@ -2612,6 +1320,7 @@ async function handler(req: Request): Promise<Response> {
     const data = {
       ...buildProgramData(items, viewPool, orchestration),
       projects: buildProjectSummaries(PROJECT_CONFIGS, viewPool, rows),
+      designBoards: source.designBoards ? await source.designBoards().catch(() => []) : [],
     };
     if (path === "/api/program.json") return json(data);
     const coverage = await coverageSnapshot(census, pool, poolAvailable);
@@ -2622,16 +1331,22 @@ async function handler(req: Request): Promise<Response> {
       comments: pool.length ? await briefCommentsFor(pool.map((p) => p.ref)) : [],
       orchestration,
       orchestrationStatus: source.diagnostics?.().orchestration.state,
+      ruling: await projectTrustRuling(),
     });
     return html(
       renderProgram(data, items, prov(), provDetail(), {
         pool: viewPool,
+        designBoards: data.designBoards,
         area: url.searchParams.get("area"),
+        status: url.searchParams.get("status"),
+        kind: url.searchParams.get("kind"),
+        audit: source.projectAudit ? await source.projectAudit().catch(() => null) : null,
         orchestration,
         coverage,
         actionsByObject,
         identities: formOpts.identities,
         briefs,
+        ruling: await projectTrustRuling(),
         forecasts: (await allForecastContracts(viewPool)).byRef,
         // #4830: the Projects page (merged into /program, #1497)
         // renders the #4829 twin as charts, computed as the endpoint
@@ -2652,12 +1367,104 @@ async function handler(req: Request): Promise<Response> {
         404,
       );
     }
-    const [items, pool, rows] = await Promise.all([
+    const [items, pool, rows, orchestration, formOpts, actionsByObject] = await Promise.all([
       source.items(allProjectRefs()).catch(() => new Map()),
       source.projects().catch(() => []),
       source.roadmap().catch(() => []),
+      source.orchestration().catch(() => null),
+      commentFormOpts(),
+      actionsStore.byObject(),
     ]);
-    return html(renderProgramProject(buildProjectDetail(config, items, pool, rows), items, prov(), provDetail(), pool));
+    // #9922: the id page's Path to Phase 12 panel — fetch the #1235
+    // body snapshot when the source carries one, and resolve the
+    // steps' refs into the items map so the join in render sees live
+    // state for every step, not just the config's tracked refs.
+    let phase12: Phase12Snapshot | null = null;
+    if (config.id === "id" && source.phase12) {
+      phase12 = await source.phase12().catch(() => null);
+      if (phase12) {
+        const stepRefs = parsePhase12Steps(phase12.body).map((s) => `${PHASE12_REPO}#${s.issueNumber}`);
+        const missing = stepRefs.filter((r) => !items.has(r));
+        if (missing.length) {
+          const resolved = await source.items(missing).catch(() => new Map());
+          for (const [k, v] of resolved) items.set(k, v);
+        }
+      }
+    }
+    // #9924: the id page's Build health panel — the Actions-API
+    // snapshot, when the source carries one.
+    let buildHealth: BuildHealthSnapshot | null = null;
+    if (config.id === "id" && source.buildHealth) {
+      buildHealth = await source.buildHealth().catch(() => null);
+    }
+    // #9921: the id page's Queue & fleet panel — the read-only
+    // fleet-queue collector snapshot (#9920), when the source
+    // carries one.
+    let queueSnap: QueueSnapshot | null = null;
+    if (config.id === "id" && source.queue) {
+      queueSnap = await source.queue().catch(() => null);
+    }
+    // #9926: the id page's Phase 12 readiness panel — #534's body
+    // (design checklist) and the F-item issues' timeline PR
+    // cross-references, when the source carries them; the F-item
+    // refs join the items map so the projection sees live states.
+    let f12: { design: Phase12Snapshot | null; prRefs: Map<number, F12PrRef[]> | null } | null = null;
+    if (config.id === "id") {
+      const [design, prRefs] = await Promise.all([
+        source.phase12Design ? source.phase12Design().catch(() => null) : Promise.resolve(null),
+        source.f12PrRefs ? source.f12PrRefs().catch(() => null) : Promise.resolve(null),
+      ]);
+      f12 = { design, prRefs };
+      if (phase12) {
+        const fRefs = parseF12Items(phase12.body).map((s) => `${PHASE12_REPO}#${s.issueNumber}`);
+        const missing = fRefs.filter((r) => !items.has(r));
+        if (missing.length) {
+          const resolved = await source.items(missing).catch(() => new Map());
+          for (const [k, v] of resolved) items.set(k, v);
+        }
+      }
+    }
+    // #9923 step 3: the Phase tracker's F-item mapping snapshot
+    // (planning/roadmaps/id.md via the source), when the source
+    // carries one, with the mapped refs resolved into the items map
+    // like the phase12 steps above.
+    let phaseMapping: PhaseMappingSnapshot | null = null;
+    if (config.id === "id" && source.phaseMapping) {
+      phaseMapping = await source.phaseMapping().catch(() => null);
+      if (phaseMapping) {
+        const mapRefs = [...new Set(phaseMapping.entries.map((e) => `${PHASE_MAPPING_REPO}#${e.number}`))];
+        const missing = mapRefs.filter((r) => !items.has(r));
+        if (missing.length) {
+          const resolved = await source.items(missing).catch(() => new Map());
+          for (const [k, v] of resolved) items.set(k, v);
+        }
+      }
+    }
+    // #1108 remainder: the project's derived doc (roadmap
+    // description + newest status record) from the checkout-reading
+    // source, when it carries one; null keeps the registry text.
+    const docTarget = projectDocTarget(config);
+    const projectDoc = docTarget && source.projectDoc ? await source.projectDoc(docTarget).catch(() => null) : null;
+    return html(
+      renderProgramProject(
+        buildProjectDetail(config, items, pool, rows, projectDoc),
+        items,
+        prov(),
+        provDetail(),
+        pool,
+        phase12,
+        buildHealth,
+        f12,
+        queueSnap,
+        phaseMapping,
+        {
+          orchestration,
+          actionsByObject,
+          identities: formOpts.identities,
+          orchestrationState: source.diagnostics?.().orchestration.state,
+        },
+      ),
+    );
   }
   if (path === "/api/program-project.json") {
     const id = url.searchParams.get("id") ?? "";
@@ -2668,7 +1475,9 @@ async function handler(req: Request): Promise<Response> {
       source.projects().catch(() => []),
       source.roadmap().catch(() => []),
     ]);
-    return json(buildProjectDetail(config, items, pool, rows));
+    const docTarget = projectDocTarget(config);
+    const projectDoc = docTarget && source.projectDoc ? await source.projectDoc(docTarget).catch(() => null) : null;
+    return json(buildProjectDetail(config, items, pool, rows, projectDoc));
   }
 
   if (path === "/health") {
@@ -2682,6 +1491,59 @@ async function handler(req: Request): Promise<Response> {
 
   if (path === "/comments") {
     return html(renderCommentsQueue(await commentsStore.all(), prov()));
+  }
+
+  if (path === "/chat") {
+    // #10035 S6: the threaded chat/session view over the prompt
+    // store. list() with includeArchived returns every record; the
+    // render hides archived unless ?archived=1 asks for them.
+    const showArchived = url.searchParams.get("archived") === "1";
+    return html(renderChat(await promptsStore.list({ includeArchived: true }), prov(), { showArchived }));
+  }
+
+  if (path === "/ask") {
+    // #18557: the grounded read-only ask page. Same dashboard handler
+    // and authenticated read path as every other page; a turn runs only
+    // when ?q is present, and nothing is persisted server-side.
+    const svc = askService();
+    const q = url.searchParams.get("q");
+    const sourceName = url.searchParams.get("source") ?? svc.sourceNames()[0] ?? "";
+    const response = q === null ? null : await svc.answer(q, sourceName);
+    return html(renderAsk(response, svc.sourceNames(), q ?? "", sourceName));
+  }
+
+  if (path === "/api/ask.json") {
+    // #18557: the ask query API — stateless, read-only, registered
+    // sources only (see src/ask.ts). No DashAction can be submitted or
+    // applied through this route; it has no store handle at all.
+    const svc = askService();
+    const response = await svc.answer(
+      url.searchParams.get("q") ?? "",
+      url.searchParams.get("source") ?? svc.sourceNames()[0] ?? "",
+    );
+    return json(response, response.kind === "refusal" ? 400 : 200);
+  }
+
+  if (req.method === "POST" && path === "/api/ask/proposals") {
+    // #18559 (#1255 v1 slice 2): validate one typed action proposal
+    // against a fresh read of its cited source and render its
+    // confirmation section. This route submits NOTHING — no action
+    // store handle is used here; only the proposal's explicit confirm
+    // (POST /api/ask/confirm, server-write-routes.ts) can send the
+    // single DashAction, through the same gates as POST /api/actions.
+    try {
+      const body = (await readJsonBody(req)) as Record<string, unknown>;
+      const svc = askService();
+      const citations = Array.isArray(body?.citations) ? body.citations : [];
+      const citedRef = citations.find((c): c is string => typeof c === "string" && c.trim() !== "")?.trim();
+      const row = citedRef ? await svc.findRow(typeof body.source === "string" ? body.source : "", citedRef) : null;
+      const validated = validateAskProposal(body, row);
+      if (!validated.ok) return json({ error: validated.error }, 400);
+      if (!row) return json({ error: "the cited target could not be resolved" }, 400);
+      return json({ proposal: validated.proposal, html: renderProposal(validated.proposal, row) });
+    } catch (err) {
+      return json({ error: `invalid proposal: ${err instanceof Error ? err.message : err}` }, 400);
+    }
   }
 
   if (path === "/api/comments/queue.json") {
@@ -2726,12 +1588,39 @@ async function handler(req: Request): Promise<Response> {
     );
     return jsonCompact({ board: bounded.board, items: bounded.items, view: resolved.view?.id ?? null });
   }
+  if (path === "/api/releases.json") {
+    // #9067 (design section 4/6): milestone close-out snapshots over
+    // the collector's per-item milestone ingestion — program
+    // milestones get retroactive counts, release milestones get the
+    // close-out record (counts split closed vs carried-over, the
+    // release date, and the description line).
+    const pool = await source.projects().catch(() => [] as ProjectPoolItem[]);
+    return json({
+      generatedAt: new Date().toISOString(),
+      source: "project pool milestone ingestion (#9067)",
+      releases: buildReleaseSnapshots(pool),
+    });
+  }
   if (path === "/api/roadmap.json") {
     const { rows, items, reconciliation } = await roadmapContext();
+    const pool = await source.projects().catch(() => [] as ProjectPoolItem[]);
+    const genealogyRows = enrichRoadmapRows(rows, pool);
+    if (url.searchParams.get("view") === "priorities") {
+      genealogyRows.sort((a, b) => {
+        const rank = (row: typeof a) => {
+          const match = /#(\d+)$/.exec(row.priority ?? "");
+          return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+        };
+        return rank(a) - rank(b) || a.title.localeCompare(b.title);
+      });
+    }
     const resolved = await resolveView(url);
     if (!resolved) {
       const annotatedRows = await Promise.all(
-        rows.map(async (row) => ({ ...row, annotations: await roadmapAnnotationsStore.forObject(row.subject) })),
+        genealogyRows.map(async (row) => ({
+          ...row,
+          annotations: await roadmapAnnotationsStore.forObject(row.subject),
+        })),
       );
       return json({
         rows: annotatedRows,
@@ -2740,14 +1629,16 @@ async function handler(req: Request): Promise<Response> {
         annotationAliases: await roadmapAnnotationsStore.aliasEntries(),
       });
     }
-    const pool = await source.projects().catch(() => [] as ProjectPoolItem[]);
     const poolByRef = new Map(pool.map((p) => [p.ref, p]));
     // #8723: the same rule as the HTML twin -- items linked from a
     // kept row ship even when they fail the view themselves.
     const { rows: keptRows, items: keptItemMap } = filterRoadmapForView(rows, items, poolByRef, resolved.filters);
     const keptItems = [...keptItemMap.values()];
     const annotatedKeptRows = await Promise.all(
-      keptRows.map(async (row) => ({ ...row, annotations: await roadmapAnnotationsStore.forObject(row.subject) })),
+      enrichRoadmapRows(keptRows, pool).map(async (row) => ({
+        ...row,
+        annotations: await roadmapAnnotationsStore.forObject(row.subject),
+      })),
     );
     return json({
       rows: annotatedKeptRows,
@@ -2807,13 +1698,17 @@ async function handler(req: Request): Promise<Response> {
       .filter((p) => p.pace);
     return json({ service: svc, history, paces });
   }
-  if (path === "/api/needs-drew.json") {
-    // #1226: the Needs-Drew label census as data — open user/review +
+  if (path === "/api/needs-user.json" || path === "/api/needs-drew.json") {
+    // #1226: the Needs User label census as data — open user/review +
     // user/escalated items across the four repos with per-source
-    // status and freshness. 503 when this source cannot census, so a
-    // consumer never mistakes "unavailable" for "nothing waiting".
+    // status and freshness. Keep the old path as an alias for deployed
+    // clients; both names return the same response shape.
+    const legacyPath = path === "/api/needs-drew.json";
     const census = (await source.needsDrew?.().catch(() => null)) ?? null;
-    if (!census) return json({ error: "needs-drew census unavailable from this source" }, 503);
+    if (!census) {
+      const name = legacyPath ? "needs-drew" : "needs-user";
+      return json({ error: `${name} census unavailable from this source` }, 503);
+    }
     return json(census);
   }
   if (path === "/api/attention.json") {
@@ -2904,6 +1799,20 @@ async function handler(req: Request): Promise<Response> {
       headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=3600" },
     });
   }
+  if (path === "/assets/prompt-badge.js") {
+    const file = Bun.file(new URL("./assets/prompt-badge.js", import.meta.url));
+    if (!(await file.exists())) return json({ error: "asset missing" }, 404);
+    return new Response(file, {
+      headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=3600" },
+    });
+  }
+  if (path === "/assets/freshness-client.js") {
+    const file = Bun.file(new URL("./assets/freshness-client.js", import.meta.url));
+    if (!(await file.exists())) return json({ error: "asset missing" }, 404);
+    return new Response(file, {
+      headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=3600" },
+    });
+  }
   if (path === "/api/sw-probe") {
     // Design §6 step 2: pages report the registrations they see
     // (counted, no content); GET exposes the running summary.
@@ -2918,183 +1827,14 @@ async function handler(req: Request): Promise<Response> {
     return json(swProbeSummary());
   }
 
-  // --- Alert throat (#3676): subscription API -------------------------
-  if (path === "/api/push/subscriptions") {
-    const store = await getAlertsStore();
-    if (!store) return json({ error: "alerts store unavailable" }, 503);
-    if (req.method === "GET")
-      return json({ subscriptions: (await store.listSubscriptions()).map(toPublicSubscription) });
-    if (req.method === "POST") {
-      try {
-        const parsed = validateNewSubscription(await readJsonBody(req));
-        if (!parsed.ok) return json({ error: parsed.error }, 400);
-        return json({ subscription: toPublicSubscription(await store.upsertSubscription(parsed.value)) }, 201);
-      } catch (err) {
-        return json({ error: `invalid subscription: ${err instanceof Error ? err.message : err}` }, 400);
-      }
-    }
-    if (req.method === "DELETE") {
-      try {
-        const body = (await readJsonBody(req)) as { endpoint?: unknown };
-        if (typeof body.endpoint !== "string") return json({ error: "endpoint required" }, 400);
-        const deleted = await store.deleteSubscription(body.endpoint);
-        return deleted ? json({ deleted: true }) : json({ error: "no such subscription" }, 404);
-      } catch (err) {
-        return json({ error: `invalid delete: ${err instanceof Error ? err.message : err}` }, 400);
-      }
-    }
-    return json({ error: "method not allowed" }, 405);
-  }
+  // Alert throat (#3676): subscription API + incident intake — server-alert-routes.ts (#13052).
+  const alertIntakeResponse = await handleAlertIntakeRoutes(req, path);
+  if (alertIntakeResponse) return alertIntakeResponse;
 
-  if (path === "/api/push/test") {
-    if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
-    const store = await getAlertsStore();
-    if (!store) return json({ error: "alerts store unavailable" }, 503);
-    const summary = await sendTestPush(store, cfg.publicOrigin);
-    return json(summary);
-  }
+  // Needs-Drew answers (#8568) + decision-set APIs (#8766/#9335) — server-decision-routes.ts (#13052).
+  const decisionResponse = await handleDecisionRoutes(req, url, path);
+  if (decisionResponse) return decisionResponse;
 
-  // Per-class test sends (#3318): one test per preference class,
-  // honouring the stored class toggles, landing per design §3.
-  if (path === "/api/push/test-class") {
-    if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
-    let cls: unknown;
-    try {
-      cls = ((await readJsonBody(req)) as { class?: unknown })?.class;
-    } catch {
-      return json({ error: "invalid test-class body" }, 400);
-    }
-    if (!isNotificationTestClass(cls)) return json({ error: "unknown notification class" }, 400);
-    const store = await getAlertsStore();
-    if (!store) return json({ error: "alerts store unavailable" }, 503);
-    const summary = await sendClassTestPush(store, cfg.publicOrigin, cls);
-    return json(summary);
-  }
-
-  // --- Alert throat (#3676): incident intake + ack/close --------------
-  if (req.method === "POST" && path === "/api/alerts") {
-    if (!(await alertsIntakeAuthorized(req))) return json({ error: "unauthorized" }, 401);
-    const store = await getAlertsStore();
-    if (!store) return json({ error: "alerts store unavailable" }, 503);
-    try {
-      const rawBody: unknown = await readJsonBody(req);
-      const parsed = validateNewIncident(rawBody);
-      if (!parsed.ok) return json({ error: parsed.error }, 400);
-      const { incident, created } = await store.postIncident(parsed.value);
-      const status = created ? 201 : 200;
-      // #8568/#8766 producer extensions: exactly one of needsDrew /
-      // stackHealth / decisionSet may ride an incident post. The incident insert
-      // above is unchanged; a VALIDATION failure of an extension is a
-      // 400 (the poster's bug should be loud at the poster), while a
-      // store failure is logged and never fails the incident post.
-      const ext =
-        rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? (rawBody as Record<string, unknown>) : {};
-      const hasNeedsDrew = ext.needsDrew !== undefined;
-      const hasStackHealth = ext.stackHealth !== undefined;
-      const hasDecisionSet = ext.decisionSet !== undefined;
-      if ([hasNeedsDrew, hasStackHealth, hasDecisionSet].filter(Boolean).length > 1) {
-        return json({ error: "needsDrew, stackHealth and decisionSet extensions are mutually exclusive" }, 400);
-      }
-      if (hasNeedsDrew) {
-        const v = validateNeedsDrew(ext.needsDrew);
-        if (!v.ok) return json({ error: v.error }, 400);
-        try {
-          const item = await raiseNeedsDrew(cfg.needsDrewFile, v.value, parsed.value.source);
-          requestAlertTick();
-          return json(
-            { incident, created, needsDrew: { ledgerId: item.ledgerId, answerUrl: needsDrewAnswerUrl(item) } },
-            status,
-          );
-        } catch (err) {
-          console.error(`alerts intake: needsDrew raise failed (${err instanceof Error ? err.message : "error"})`);
-          return json({ incident, created }, status);
-        }
-      }
-      if (hasStackHealth) {
-        const v = validateStackHealth(ext.stackHealth);
-        if (!v.ok) return json({ error: v.error }, 400);
-        try {
-          await setStackHealth(cfg.stackHealthFile, v.value);
-          if (v.value.state === "up") {
-            await store.closeOpenIncidentByKey(parsed.value.source, parsed.value.key);
-          }
-          requestAlertTick();
-        } catch (err) {
-          console.error(`alerts intake: stackHealth update failed (${err instanceof Error ? err.message : "error"})`);
-        }
-        return json({ incident, created }, status);
-      }
-      if (hasDecisionSet) {
-        const v = validateDecisionSet(ext.decisionSet);
-        if (!v.ok) return json({ error: v.error }, 400);
-        try {
-          const set = await raiseDecisionSet(cfg.decisionsFile, v.value, parsed.value.source);
-          requestAlertTick();
-          return json({ incident, created, decisionSet: { setId: set.setId, pageUrl: decisionsPageUrl(set) } }, status);
-        } catch (err) {
-          console.error(`alerts intake: decisionSet raise failed (${err instanceof Error ? err.message : "error"})`);
-          return json({ incident, created }, status);
-        }
-      }
-      return json({ incident, created }, status);
-    } catch (err) {
-      return json({ error: `invalid incident: ${err instanceof Error ? err.message : err}` }, 400);
-    }
-  }
-  // --- Needs-Drew answers (#8568) --------------------------------------
-  const needsDrewAnswerMatch = /^\/api\/needs-drew\/([^/]+)\/answer$/.exec(path);
-  if (req.method === "POST" && needsDrewAnswerMatch) {
-    const ledgerId = decodePathSegment(needsDrewAnswerMatch[1]);
-    if (ledgerId === null) return json({ error: "bad ledgerId" }, 400);
-    let body: { token?: unknown; optionId?: unknown; freeText?: unknown };
-    try {
-      body = (await readJsonBody(req)) as typeof body;
-    } catch {
-      return json({ error: "invalid answer body" }, 400);
-    }
-    // No bearer: the per-question token is the authority.
-    const item = await getNeedsDrew(cfg.needsDrewFile, ledgerId).catch(() => null);
-    if (!item || typeof body.token !== "string" || body.token !== item.token) {
-      return json({ error: "unknown question or bad token" }, 403);
-    }
-    const optionId = typeof body.optionId === "string" ? body.optionId : undefined;
-    if (optionId !== undefined && !item.options.some((o) => o.id === optionId)) {
-      return json({ error: "optionId is not one of the question options" }, 400);
-    }
-    const freeText = typeof body.freeText === "string" ? body.freeText : undefined;
-    if (body.freeText !== undefined && freeText === undefined) {
-      return json({ error: "freeText must be a string" }, 400);
-    }
-    if (optionId === undefined && !freeText?.trim()) {
-      return json({ error: "optionId or freeText required" }, 400);
-    }
-    const updated = await recordAnswer(cfg.needsDrewFile, ledgerId, {
-      ...(optionId !== undefined ? { optionId } : {}),
-      ...(freeText !== undefined ? { freeText } : {}),
-      via: "api",
-    });
-    if (!updated?.answer) return json({ error: "answer not recorded" }, 500);
-    return json({
-      ledgerId,
-      answered: true,
-      answer: {
-        ...(updated.answer.optionId !== undefined ? { optionId: updated.answer.optionId } : {}),
-        ...(updated.answer.freeText !== undefined ? { freeText: updated.answer.freeText } : {}),
-        at: updated.answer.at,
-        via: updated.answer.via,
-      },
-    });
-  }
-  const answerPageMatch = /^\/answer\/([^/]+)$/.exec(path);
-  if (req.method === "GET" && answerPageMatch) {
-    const ledgerId = decodePathSegment(answerPageMatch[1]);
-    const token = url.searchParams.get("t") ?? "";
-    const item = ledgerId === null ? null : await getNeedsDrew(cfg.needsDrewFile, ledgerId).catch(() => null);
-    // Unknown question or token mismatch: 403, and the question is
-    // never rendered — the token is the only authority here.
-    if (!item || !token || token !== item.token) return html(renderAnswerForbidden(), 403);
-    return html(renderAnswerPage(item));
-  }
   // --- Decision sets (#8766) -------------------------------------------
   // --- Decision-sets index (#8867) --------------------------------------
   // GET /decisions: every set in the store, counts computed live at
@@ -3103,259 +1843,72 @@ async function handler(req: Request): Promise<Response> {
   // Cloudflare Access), and each row links onward to the set's own
   // token-carrying page.
   if (req.method === "GET" && path === "/decisions") {
-    const sets = await listDecisionSets(cfg.decisionsFile).catch(() => [] as DecisionSet[]);
-    const viewParam = url.searchParams.get("view");
-    const view: DecisionSetView = isDecisionSetView(viewParam) ? viewParam : "all";
-    return html(renderDecisionsIndex(sets, view, url.searchParams.get("open") === "1"));
+    return handleDecisionsIndex(url);
   }
-  const decisionsPageMatch = /^\/decisions\/([^/]+)$/.exec(path);
-  if (req.method === "GET" && decisionsPageMatch) {
-    const setId = decodePathSegment(decisionsPageMatch[1]);
-    const token = url.searchParams.get("t") ?? "";
-    const set = setId === null ? null : await getDecisionSet(cfg.decisionsFile, setId).catch(() => null);
-    // Unknown set or token mismatch: 403, and the set is never rendered
-    // — the per-set token is the only authority here.
-    if (!set || !token || token !== set.token) return html(renderDecisionsForbidden(), 403);
-    return html(renderDecisionsPage(set));
-  }
-  const decisionsSubmitMatch = /^\/api\/decisions\/([^/]+)\/submit$/.exec(path);
-  if (req.method === "POST" && decisionsSubmitMatch) {
-    const setId = decodePathSegment(decisionsSubmitMatch[1]);
-    if (setId === null) return json({ error: "bad setId" }, 400);
-    let body: { token?: unknown; submissions?: unknown };
-    try {
-      body = (await readJsonBody(req)) as typeof body;
-    } catch {
-      return json({ error: "invalid submit body" }, 400);
-    }
-    // No bearer: the per-set token is the authority.
-    const set = await getDecisionSet(cfg.decisionsFile, setId).catch(() => null);
-    if (!set || typeof body.token !== "string" || body.token !== set.token) {
-      return json({ error: "unknown set or bad token" }, 403);
-    }
-    const parsedSubs = parseDecisionSubmissions(body.submissions);
-    if (!parsedSubs.ok) return json({ error: parsedSubs.error }, 400);
-    const result = await recordResolutions(cfg.decisionsFile, setId, parsedSubs.value);
-    if (!result) return json({ error: "unknown set" }, 404);
-    return json({ outcomes: result.outcomes, ...decisionSetOpenState(result.set) });
-  }
-  const decisionsDeferMatch = /^\/api\/decisions\/([^/]+)\/defer$/.exec(path);
-  if (req.method === "POST" && decisionsDeferMatch) {
-    const setId = decodePathSegment(decisionsDeferMatch[1]);
-    if (setId === null) return json({ error: "bad setId" }, 400);
-    let body: {
-      token?: unknown;
-      lean?: unknown;
-      ledgerIds?: unknown;
-      allRemaining?: unknown;
-      submissions?: unknown;
-      comment?: unknown;
-    };
-    try {
-      body = (await readJsonBody(req)) as typeof body;
-    } catch {
-      return json({ error: "invalid defer body" }, 400);
-    }
-    // No bearer: the per-set token is the authority.
-    const set = await getDecisionSet(cfg.decisionsFile, setId).catch(() => null);
-    if (!set || typeof body.token !== "string" || body.token !== set.token) {
-      return json({ error: "unknown set or bad token" }, 403);
-    }
-    if (!isDeferLean(body.lean)) {
-      return json({ error: "lean must be none|skeptical|approve" }, 400);
-    }
-    const all = body.allRemaining === true;
-    const ledgerIds = Array.isArray(body.ledgerIds)
-      ? body.ledgerIds.filter((x): x is string => typeof x === "string")
-      : [];
-    if (!all && ledgerIds.length === 0) {
-      return json({ error: "ledgerIds or allRemaining required" }, 400);
-    }
-    // Filled answers win over the bulk defer (#8766): submissions the
-    // page gathered from filled-in fields are recorded FIRST, and only
-    // the still-unanswered questions in scope are deferred.
-    let submissions: DecisionSubmission[] = [];
-    if (body.submissions !== undefined) {
-      const parsedSubs = parseDecisionSubmissions(body.submissions);
-      if (!parsedSubs.ok) return json({ error: parsedSubs.error }, 400);
-      submissions = parsedSubs.value;
-    }
-    const result = await deferWithSubmissions(
-      cfg.decisionsFile,
-      setId,
-      submissions,
-      all ? { allRemaining: true as const } : { ledgerIds },
-      body.lean,
-      typeof body.comment === "string" ? body.comment : undefined,
-    );
-    if (!result) return json({ error: "unknown set" }, 404);
-    return json({
-      outcomes: result.outcomes,
-      deferredCount: result.deferredCount,
-      ...decisionSetOpenState(result.set),
-    });
-  }
-  const decisionsReqInfoMatch = /^\/api\/decisions\/([^/]+)\/request-info$/.exec(path);
-  if (req.method === "POST" && decisionsReqInfoMatch) {
-    const setId = decodePathSegment(decisionsReqInfoMatch[1]);
-    if (setId === null) return json({ error: "bad setId" }, 400);
-    let body: { token?: unknown; note?: unknown; ledgerIds?: unknown; allRemaining?: unknown };
-    try {
-      body = (await readJsonBody(req)) as typeof body;
-    } catch {
-      return json({ error: "invalid request-info body" }, 400);
-    }
-    // No bearer: the per-set token is the authority.
-    const set = await getDecisionSet(cfg.decisionsFile, setId).catch(() => null);
-    if (!set || typeof body.token !== "string" || body.token !== set.token) {
-      return json({ error: "unknown set or bad token" }, 403);
-    }
-    const all = body.allRemaining === true;
-    const ledgerIds = Array.isArray(body.ledgerIds)
-      ? body.ledgerIds.filter((x): x is string => typeof x === "string")
-      : [];
-    if (!all && ledgerIds.length === 0) {
-      return json({ error: "ledgerIds or allRemaining required" }, 400);
-    }
-    const result = await requestInfoOpenQuestions(
-      cfg.decisionsFile,
-      setId,
-      all ? { allRemaining: true as const } : { ledgerIds },
-      typeof body.note === "string" ? body.note : undefined,
-    );
-    if (!result) return json({ error: "unknown set" }, 404);
-    return json({ requestedCount: result.requestedCount, ...decisionSetOpenState(result.set) });
-  }
+  const decisionTailResponse = await handleDecisionTailRoutes(req, url, path);
+  if (decisionTailResponse) return decisionTailResponse;
 
-  const decisionsDraftsMatch = /^\/api\/decisions\/([^/]+)\/drafts$/.exec(path);
-  if ((req.method === "GET" || req.method === "POST") && decisionsDraftsMatch) {
-    const setId = decodePathSegment(decisionsDraftsMatch[1]);
-    if (setId === null) return json({ error: "bad setId" }, 400);
-    const set = await getDecisionSet(cfg.decisionsFile, setId).catch(() => null);
-    if (req.method === "GET") {
-      const token = url.searchParams.get("t") ?? "";
-      // Unknown set or token mismatch: 403, nothing about the set's
-      // drafts is shown without the correct link.
-      if (!set || !token || token !== set.token) {
-        return json({ error: "unknown set or bad token" }, 403);
-      }
-      const drafts = await getDecisionDrafts(cfg.decisionsFile, setId).catch(() => null);
-      return json({
-        drafts: drafts ?? { questions: {}, bulk: [], bulkLean: "", bulkNote: "", updatedAt: "" },
-      });
-    }
-    let body: { token?: unknown; drafts?: unknown };
+  // --- Decision-set aging operators (#14064) ---------------------------
+  // Dismiss and sweep sit behind the alerts-intake bearer (operator
+  // surface, same as the alert writes): they close questions without
+  // a per-set token, so no token path may reach them.
+  if (req.method === "POST" && path === "/api/decisions/dismiss") {
+    if (!(await alertsIntakeAuthorized(req))) return json({ error: "unauthorized" }, 401);
+    let body: { setIds?: unknown };
     try {
       body = (await readJsonBody(req)) as typeof body;
     } catch {
-      return json({ error: "invalid drafts body" }, 400);
+      return json({ error: "invalid dismiss body" }, 400);
     }
-    // No bearer: the per-set token is the authority.
-    if (!set || typeof body.token !== "string" || body.token !== set.token) {
-      return json({ error: "unknown set or bad token" }, 403);
+    if (!Array.isArray(body.setIds) || body.setIds.length > 512) {
+      return json({ error: "setIds must be an array of up to 512 set ids" }, 400);
     }
-    const parsedDrafts = validateDecisionDraftUpsert(body.drafts);
-    if (!parsedDrafts.ok) return json({ error: parsedDrafts.error }, 400);
-    const result = await upsertDecisionDrafts(cfg.decisionsFile, setId, parsedDrafts.value);
-    if (!result) return json({ error: "unknown set" }, 404);
-    return json({ drafts: result.drafts, applied: result.applied, skipped: result.skipped });
+    const setIds = body.setIds.filter((x): x is string => typeof x === "string" && x.length > 0);
+    const result = await dismissDecisionSets(cfg.decisionsFile, setIds);
+    return json(result);
+  }
+  if (req.method === "POST" && path === "/api/decisions/sweep") {
+    if (!(await alertsIntakeAuthorized(req))) return json({ error: "unauthorized" }, 401);
+    let body: { answeredElsewhere?: unknown };
+    try {
+      body = (await readJsonBody(req)) as typeof body;
+    } catch {
+      return json({ error: "invalid sweep body" }, 400);
+    }
+    if (!Array.isArray(body.answeredElsewhere) || body.answeredElsewhere.length > 1024) {
+      return json({ error: "answeredElsewhere must be an array of up to 1024 entries" }, 400);
+    }
+    const answeredElsewhere = (body.answeredElsewhere as Array<Record<string, unknown>>)
+      .filter((e) => e && typeof e === "object" && typeof e.qid === "string" && e.qid)
+      .map((e) => ({
+        qid: e.qid as string,
+        ...(typeof e.optionId === "string" ? { optionId: e.optionId } : {}),
+        ...(typeof e.optionLabel === "string" ? { optionLabel: e.optionLabel } : {}),
+        ...(typeof e.freeText === "string" ? { freeText: e.freeText } : {}),
+        ...(typeof e.comment === "string" ? { comment: e.comment } : {}),
+      }));
+    const result = await sweepDecisionSets(cfg.decisionsFile, answeredElsewhere);
+    return json(result);
   }
   const alertActionMatch = /^\/api\/alerts\/([\w-]+)\/(ack|close)$/.exec(path);
   if (req.method === "POST" && alertActionMatch) {
-    const id = alertActionMatch[1];
-    if (!UUID_RE.test(id)) return json({ error: "incident id must be a uuid" }, 400);
-    const store = await getAlertsStore();
-    if (!store) return json({ error: "alerts store unavailable" }, 503);
-    const result = alertActionMatch[2] === "ack" ? await store.ackIncident(id) : await store.closeIncident(id);
-    if (!result.incident) return json({ error: "no such incident", id }, 404);
-    return json({ incident: result.incident, transitioned: result.transitioned });
+    return handleAlertAction(alertActionMatch);
+  }
+  // Per-incident read (#12602): the incident plus its full ledger
+  // event history — C6's detail path for the healthHook incident
+  // records stored on the opened/closed event details.
+  const alertReadMatch = /^\/api\/alerts\/([\w-]+)$/.exec(path);
+  if (req.method === "GET" && alertReadMatch) {
+    return handleAlertRead(alertReadMatch);
   }
   if (path === "/alerts" || path === "/api/alerts.json") {
-    const store = await getAlertsStore();
-    if (!store) {
-      return path === "/alerts"
-        ? html(
-            renderAlerts(
-              { available: false, incidents: [], events: [], subscriptions: [], ackWindowMin: cfg.alerts.ackWindowMin },
-              prov(),
-              VAPID_PUBLIC_KEY,
-            ),
-          )
-        : json({ error: "alerts store unavailable" }, 503);
-    }
-    try {
-      const [incidents, events, subscriptions] = await Promise.all([
-        store.listIncidents(),
-        store.recentEvents(),
-        store.listSubscriptions(),
-      ]);
-      if (path === "/api/alerts.json") return json({ incidents, events });
-      return html(
-        renderAlerts(
-          { available: true, incidents, events, subscriptions, ackWindowMin: cfg.alerts.ackWindowMin },
-          prov(),
-          VAPID_PUBLIC_KEY,
-        ),
-      );
-    } catch {
-      return path === "/alerts"
-        ? html(
-            renderAlerts(
-              { available: false, incidents: [], events: [], subscriptions: [], ackWindowMin: cfg.alerts.ackWindowMin },
-              prov(),
-              VAPID_PUBLIC_KEY,
-            ),
-          )
-        : json({ error: "alerts store unavailable" }, 503);
-    }
+    return handleAlertsList(path, prov);
   }
   if (path === "/alerts/preferences" || path === "/api/alerts/preferences.json") {
-    // #3318: subscription preferences — per-class toggles, quiet
-    // hours, this-browser state, per-class test sends. Writes go
-    // through the existing /api/push/subscriptions upsert; this
-    // route only reads the stored subscriptions for the form.
-    const store = await getAlertsStore();
-    if (!store) {
-      return path === "/alerts/preferences"
-        ? html(renderNotificationPreferences({ available: false, subscriptions: [] }, prov(), VAPID_PUBLIC_KEY))
-        : json({ error: "alerts store unavailable" }, 503);
-    }
-    try {
-      const subscriptions = await store.listSubscriptions();
-      if (path === "/api/alerts/preferences.json")
-        return json({
-          available: true,
-          subscriptions: subscriptions.map(toPublicSubscription),
-          classes: NOTIFICATION_CLASSES,
-          defaults: NOTIFICATION_CLASS_DEFAULTS,
-        });
-      return html(renderNotificationPreferences({ available: true, subscriptions }, prov(), VAPID_PUBLIC_KEY));
-    } catch {
-      return path === "/alerts/preferences"
-        ? html(renderNotificationPreferences({ available: false, subscriptions: [] }, prov(), VAPID_PUBLIC_KEY))
-        : json({ error: "alerts store unavailable" }, 503);
-    }
+    return handleAlertPreferences(path, prov);
   }
   if (path === "/notifications" || path === "/api/notifications.json") {
-    // #3319: the weekly sent-vs-acted roll-up over the send ledger.
-    // Same reachability as every dashboard page (the tailnet origin);
-    // the only alerts write surface stays the bearer-gated intake.
-    const store = await getAlertsStore();
-    if (!store) {
-      return path === "/notifications"
-        ? html(renderNotifications({ available: false, rollup: null }, prov()))
-        : json({ error: "alerts store unavailable" }, 503);
-    }
-    try {
-      const sends = await store.listSends();
-      const rollup = rollupNotificationSends(sends, new Date());
-      if (path === "/api/notifications.json") return json(rollup);
-      return html(renderNotifications({ available: true, rollup }, prov()));
-    } catch {
-      return path === "/notifications"
-        ? html(renderNotifications({ available: false, rollup: null }, prov()))
-        : json({ error: "alerts store unavailable" }, 503);
-    }
+    return handleNotificationsPage(path, prov);
   }
   if (path === "/api/health") {
     // #1267: prime first — health's answer must not depend on
@@ -3364,8 +1917,20 @@ async function handler(req: Request): Promise<Response> {
     // #1147 extends the shape in place (services/feed/pages/jobs
     // added from the same assembly /health renders; the existing
     // status/source/sections keys are unchanged).
-    const view = await healthContext();
-    const body: Record<string, unknown> = { status: "ok", source: prov(), version: view.version };
+    const [view, hostHealth] = await Promise.all([
+      healthContext(),
+      // #3989 criterion 6: expose the collector's active host and the
+      // newest verified backup generation (date / finish time / hash /
+      // destinations) on the existing machine health surface. A failed
+      // or unreadable generation remains explicit; never synthesize a
+      // healthy restore point from missing data.
+      readHostHealthSnapshot(cfg.hostHealthFile).catch(() => null),
+    ]);
+    // #14062: the top-level status follows the degraded flag below.
+    const body: Record<string, unknown> = { status: view.status, source: prov(), version: view.version };
+    body.hostHealth = hostHealth
+      ? { host: hostHealth.host, backup: hostHealth.backup, opencode: hostHealth.opencode }
+      : { host: null, backup: null, opencode: null, state: "unavailable" };
     const diag = source.diagnostics?.();
     if (diag) body.sections = diag;
     body.services = view.services.map((s) => ({
@@ -3380,6 +1945,7 @@ async function handler(req: Request): Promise<Response> {
       fileMtime: view.feed.fileMtime,
       sections: view.feed.sections,
     };
+    body.quotaGatherer = view.quotaGatherer;
     body.pages = view.pages.map((p) => ({ route: p.route, lastRenderedAt: p.lastRenderedAt, ok: p.ok }));
     body.jobs = view.jobs;
     body.comments = view.comments;
@@ -3388,8 +1954,30 @@ async function handler(req: Request): Promise<Response> {
     // repository settings, work-item counts and GraphQL errors reach the
     // machine surface too, not only the rendered page.
     body.rfa = view.rfa;
+    // #3976: push health (journal + reconciler state) reaches the
+    // machine surface too, from the same assembly /health renders.
+    body.push = view.push;
+    // #14084 S2: the push census (live endpoints by transport/client,
+    // last successful send, needs-user backlog) rides the same machine
+    // surface. Fail-soft: a store failure reports unavailable, never a
+    // 500 for the whole health read.
+    try {
+      body.pushCensus = await readPushCensusForHealth();
+    } catch {
+      body.pushCensus = { available: false };
+    }
     body.degraded = view.degraded;
     return json(body);
+  }
+
+  if (path === "/api/push-census.json") {
+    // #14084 S2: the one census read — endpoints by transport/client,
+    // last successful send, needs-user backlog with blocked-by totals.
+    try {
+      return json(await readPushCensusForHealth());
+    } catch {
+      return json({ available: false, error: "push registry unavailable" }, 503);
+    }
   }
 
   const itemJsonMatch = /^\/api\/item\/(.+)\.json$/.exec(path);
@@ -3433,6 +2021,7 @@ async function handler(req: Request): Promise<Response> {
         comments: briefComments,
         orchestration,
         orchestrationStatus: source.diagnostics?.().orchestration.state,
+        ruling: await projectTrustRuling(),
       });
       // Dashboard comments for this item live on its own subject ref
       // and on each linked GitHub ref (gh:<ref>) — one merged thread.
@@ -3442,6 +2031,7 @@ async function handler(req: Request): Promise<Response> {
       // #1154: when one of the item's refs is in the Project pool, the
       // item page carries the status-request control for that pool item.
       const pooled = pool.find((p) => refs.includes(p.ref));
+      const genealogy = pooled ? deriveGenealogy(pooled, pool) : null;
       const epicRollup = pooled?.kind === "Epic" ? buildEpicRollups(pool).get(pooled.ref) : undefined;
       const dispatchStates = await readyAgentDispatchStates(items);
       if (itemJsonMatch) {
@@ -3449,6 +2039,7 @@ async function handler(req: Request): Promise<Response> {
           subject,
           linkedItems: [...items.values()],
           dispatchStates,
+          ...(genealogy ? { ancestors: genealogy.ancestors, release: genealogy.release } : {}),
         });
       }
       const extras = {
@@ -3469,6 +2060,7 @@ async function handler(req: Request): Promise<Response> {
             }
           : {}),
         ...(epicRollup ? { epicRollup } : {}),
+        ...(genealogy ? { genealogySentence: genealogy.sentence } : {}),
         briefs,
         ...(dispatchStates.length ? { dispatchStates } : {}),
         activity: {
@@ -3501,14 +2093,14 @@ async function handler(req: Request): Promise<Response> {
  * attribution can never disagree.
  */
 
-async function fetchHandler(req: Request): Promise<Response> {
+async function fetchHandler(req: Request, remoteAddress?: string): Promise<Response> {
   // #1211: the top-level error boundary. A throwing handler degrades
   // to a styled 500 page (JSON for /api) instead of rejecting the
   // fetch; the render-health record below still runs, accounting the
   // failure as an unsuccessful render.
   let res: Response;
   try {
-    res = await dashboardResponseWithinDeadline(req, () => handler(req));
+    res = await dashboardResponseWithinDeadline(req, () => handler(req, remoteAddress));
   } catch (err) {
     console.error(`aggregator: handler failed for ${req.method} ${req.url}:`, err);
     res = errorBoundaryResponse(new URL(req.url).pathname, err);
@@ -3519,27 +2111,144 @@ async function fetchHandler(req: Request): Promise<Response> {
       recordRender(route, res.status < 400);
     }
   }
-  return res;
+  const publicHost = process.env.PM_AGG_CONSOLE_HOST?.trim() || "pm.security.cab";
+  return addConsoleShortcut(res, req, publicHost);
+}
+
+/** Per-socket state for the /ws/prompt/:id channel (#10033 S3). */
+interface PromptWsData {
+  promptId: string;
+  session?: PromptWsSession;
+}
+
+/**
+ * #10033 S3: upgrade a /ws/prompt/:id request. An unknown prompt id is
+ * a plain 404 JSON response (no upgrade attempted); a refused upgrade
+ * is a 400. On success the websocket handlers below own the socket and
+ * this fetch returns nothing further.
+ */
+async function promptWsUpgrade(
+  req: Request,
+  server: Bun.Server<PromptWsData>,
+  pathname: string,
+): Promise<Response | undefined> {
+  const id = decodeURIComponent(pathname.slice("/ws/prompt/".length));
+  const prompt = await promptsStore.get(id);
+  if (!prompt) return json({ error: "prompt not found" }, 404);
+  if (server.upgrade(req, { data: { promptId: id } })) return undefined;
+  return json({ error: "websocket upgrade failed" }, 400);
 }
 
 // One server per bind address (PM_AGG_HOSTS). Deployment on the
 // laptop binds loopback + the tailnet address, like Pad/Grist — no
 // public route (Drew, 2026-10-25: public only behind a password).
 const servers = cfg.hosts.map((hostname) =>
-  Bun.serve({
+  Bun.serve<PromptWsData>({
     hostname,
     port: cfg.port,
     // Phase B §13.1: slow fragments (overview/board/queue renders) exceed
     // Bun's 10s default idle timeout and the patch response gets killed
     // mid-render; 60s gives the heavy contexts room without going unbounded.
     idleTimeout: 60,
-    fetch: fetchHandler,
+    fetch(req, server) {
+      const pathname = new URL(req.url).pathname;
+      // #10033 S3: the sync-ws channel upgrades ahead of the ordinary
+      // request pipeline — it is a socket, not a rendered response.
+      if (pathname.startsWith("/ws/prompt/")) return promptWsUpgrade(req, server, pathname);
+      if (req.method === "POST" && pathname === "/api/prompt") {
+        // A sync-block submission may legitimately hold its request for
+        // the full configured answer wait (120s default), past the 60s
+        // socket idle timeout above; lift this request's cap to cover
+        // the wait plus margin (Bun caps the value at 255).
+        server.timeout(req, Math.min(255, Math.ceil(cfg.promptSyncTimeoutMs / 1000) + 5));
+      }
+      // #9608: the peer address rides along so the outage-queueing
+      // path can require a stack-local origin (design #1253 §6).
+      return fetchHandler(req, server.requestIP(req)?.address);
+    },
+    websocket: {
+      open(ws) {
+        const session = createPromptWsSession({
+          store: promptsStore,
+          promptId: ws.data.promptId,
+          socket: {
+            send: (data) => {
+              ws.send(data);
+            },
+            close: (code, reason) => {
+              ws.close(code, reason);
+            },
+          },
+          timeoutMs: cfg.promptSyncTimeoutMs,
+        });
+        ws.data.session = session;
+        void session.start();
+      },
+      message() {
+        // The channel is server-to-client only; inbound frames are ignored.
+      },
+      close(ws) {
+        ws.data.session?.stop();
+      },
+    },
   }),
 );
 
 for (const server of servers) {
   console.log(`aggregator listening on http://${server.hostname}:${server.port} (source: ${cfg.source})`);
 }
+
+// #5082: warm the quota-analytics aggregates once at boot, and the
+// page assemblies with them. The aggregates warm-up no longer calls
+// buildQuotaAnalytics synchronously: the first build's unsliced scans
+// measure ~12 s of uninterrupted event-loop time over the 21 GB
+// ledger, and a request that arrived during the old warm-up queued
+// behind the whole window — the first /api/program.json after a
+// restart measured 26.4 s against ~0.03 s warm (2026-11-13
+// follow-up). primeAttemptAggregates fills the same cache through
+// the day-sliced stale-while-revalidate refresh instead, so the loop
+// stays responsive; later builds ride that cache as before. Since
+// #2795 the aggregates come from the OpenCode server's rollup API, so
+// there is no synchronous cold build at all: a /quota request landing
+// before the prime settles shows the section as unavailable.
+// programSources joins the warmed assemblies in the same follow-up:
+// it was the one major assembly left out, so /program's first
+// post-restart request always paid its cold fan-out on the request
+// path, inside whatever loop backlog the boot window left behind.
+setTimeout(() => {
+  void (async () => {
+    try {
+      primeAttemptAggregates(readRouteApiTarget(cfg.opencodeServerStateFile));
+      await Promise.allSettled([
+        boardContext(),
+        overviewContext(),
+        todayContext(),
+        programSources(),
+        commentIdentities(),
+        // #14060 remaining slice: precompute the registry projection in
+        // the boot warm-up so the first /sessions or /api/registry.json
+        // request does not pay the cold merge on the request path (feed
+        // parse + laptop map + store merge; 36 s cold first hit in the
+        // #14060 filing, ~0.09 s warm). registry() shares one in-flight
+        // computation with request-path callers and keeps the merged
+        // snapshot while its inputs are unchanged, so this call costs
+        // later requests nothing, and a request landing mid-warm waits
+        // only for the remainder of the merge, never a second one.
+        source.registry(),
+      ]);
+      // #9781: warm the briefs' latest comments for the program pool
+      // too — the board briefs read a subset of the same refs, so one
+      // prime covers both pages, and neither page's first post-restart
+      // request pays the per-ref projector fan-out.
+      const warmed = await programSources().catch(() => null);
+      if (warmed?.pool.length) {
+        await briefCommentsFor(warmed.pool.map((p) => p.ref));
+      }
+    } catch {
+      // fail-soft: the first real request retries its own assembly
+    }
+  })();
+}, 0);
 
 // Cross-process publishers get a separate loopback-only listener; never
 // add this port to PM_AGG_HOSTS or expose it through the Cloudflare tunnel.
@@ -3550,76 +2259,205 @@ const freshnessIpcServer = Bun.serve({
 });
 console.log(`freshness publisher listening on http://${freshnessIpcServer.hostname}:${freshnessIpcServer.port}`);
 
-// Collector feeds are replaced on a ~5-minute cadence. Land their
-// snapshot records from a server-owned writer tick rather than from
-// usage() so GET /quota and /quota/service/* never require store writes.
-const SNAPSHOT_INGEST_INTERVAL_MS = 5 * 60_000;
-if (source.ingestSnapshots) {
-  let snapshotIngestRunning = false;
-  const ingestSnapshots = async (): Promise<void> => {
-    if (snapshotIngestRunning) return;
-    snapshotIngestRunning = true;
+// #3976: start the anti-entropy loop in live mode — one pass now,
+// then the 5-minute cadence. Fixtures mode has no journal to reconcile.
+if (cfg.source === "live") {
+  void freshnessReconciler.reconcile().catch(() => undefined);
+  freshnessReconciler.start();
+}
+
+// #8570: pm-core consolidation — in live mode the quota gatherer and
+// the fleet-feed collector also run as in-process schedulers on the
+// seam's cadences (quota 15 minutes, fleet-feed 5 minutes), ahead of
+// the systemd timer-unit cutover (a later slice of this issue).
+// Shutdown is tied to process signals inside the wiring.
+if (cfg.source === "live") {
+  startPmCoreSchedulers({ feedFile: cfg.feedFile });
+}
+
+// #14043 S3: the answer applier carries recorded broker answers to the
+// queue broker's signed decide verb (live mode only).
+if (cfg.source === "live") {
+  startActionsExecApplier({
+    needsDrewFile: cfg.needsDrewFile,
+    applyFile: cfg.actionsExecApplyFile,
+    brokerUrl: cfg.queueBrokerUrl,
+    brokerTokenFile: cfg.queueBrokerTokenFile,
+  });
+}
+
+// Boot schedulers (snapshot ingestion, SLO sampler, escalation
+// wiring) live in ./server-schedulers.ts (#19013 S3); server.ts
+// starts each of them once here, in boot order.
+startSnapshotIngestion(source.ingestSnapshots);
+
+// The hot-list consumer is a server-owned writer just like snapshot
+// ingestion: it runs immediately on startup and then periodically, never
+// as a side effect of rendering a page. A failed sweep leaves the remote
+// checkpoint untouched and is retried on the next tick.
+const GITHUB_HOT_LIST_INTERVAL_MS = 60_000;
+if (githubHotListConsumer) {
+  const hotListConsumer = githubHotListConsumer;
+  let githubSyncRunning = false;
+  const syncGithubHotList = async (): Promise<void> => {
+    if (githubSyncRunning) return;
+    githubSyncRunning = true;
     try {
-      await source.ingestSnapshots?.();
-    } catch {
-      // Feed and store failures are retried on the next tick; reads stay up.
+      await hotListConsumer.sync();
+      if (githubOutcomeConsumer) {
+        const outcome = await githubOutcomeConsumer.sync();
+        if (outcome.error) {
+          console.error(`[activity] WARNING: GitHub outcome sync ${outcome.state}: ${outcome.error}`);
+        }
+      }
+    } catch (error) {
+      console.error(
+        `[activity] WARNING: GitHub hot-list worker failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
     } finally {
-      snapshotIngestRunning = false;
+      githubSyncRunning = false;
     }
   };
-  void ingestSnapshots(); // recover the latest feed immediately on startup
-  setInterval(() => void ingestSnapshots(), SNAPSHOT_INGEST_INTERVAL_MS);
+  void syncGithubHotList();
+  const timer = setInterval(() => void syncGithubHotList(), GITHUB_HOT_LIST_INTERVAL_MS);
+  timer.unref?.();
+} else {
+  void activityStore.setSourceStatus(unconfiguredGithubStatus()).catch((error) => {
+    console.error(
+      `[activity] WARNING: could not persist unconfigured GitHub source status: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  });
+}
+
+startSloSampler({ enabled: cfg.source !== "fixtures", healthContext, sloJournal });
+
+const escalationTicker = buildEscalationTicker({
+  sloJournal,
+  recordActivity,
+  sloSummaries,
+  publicOrigin: cfg.publicOrigin,
+});
+
+// Watchdog derivation must not depend on dashboard traffic or push
+// subscriptions. Its heartbeat is written only after deriveWatchdogItems
+// completes health/audit reads and gap sync. Keep this timer independent
+// of the alert engine and attention routes: their availability is not
+// evidence that the watchdog itself ran.
+const WATCHDOG_RUN_INTERVAL_MS = 5 * 60_000;
+if (cfg.source === "live") {
+  let watchdogRunInProgress = false;
+  const runWatchdog = async (): Promise<void> => {
+    if (watchdogRunInProgress) return;
+    watchdogRunInProgress = true;
+    try {
+      // Refresh the live orchestration diagnosis before deriving cards.
+      // A source failure is not a successful watchdog pass.
+      await source.orchestration();
+      await deriveWatchdogItems(source.diagnostics?.().orchestration, "scheduled");
+      // #9991: the §4 escalation pass rides the same scheduled tick,
+      // in its own try/catch — an escalation failure must not fail
+      // the watchdog pass whose heartbeat deriveWatchdogItems wrote.
+      try {
+        await escalationTicker.tick();
+      } catch (error) {
+        console.error(
+          `[watchdog] WARNING: escalation pass failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    } catch (error) {
+      console.error(
+        `[watchdog] WARNING: scheduled derivation failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    } finally {
+      watchdogRunInProgress = false;
+    }
+  };
+  void runWatchdog();
+  const timer = setInterval(() => void runWatchdog(), WATCHDOG_RUN_INTERVAL_MS);
+  timer.unref?.();
 }
 
 // The alert throat's engine (#3676): the ~60s delivery/escalation
 // tick (live mode only, fail-soft — see src/alerts.ts).
-startAlertEngine(cfg, async (): Promise<NotificationSnapshot> => {
-  const [
-    attention,
-    quota,
-    health,
-    actions,
-    comments,
-    needsDrewRaised,
-    decisionSets,
-    stackHealthDown,
-    stackHealthStates,
-    opencodeConfigText,
-  ] = await Promise.all([
-    attentionContext(),
-    source.quota().catch(() => emptyQuotaView()),
-    healthContext(false),
-    actionsStore.all().catch(() => []),
-    commentsStore.all().catch(() => []),
-    listOpenNeedsDrew(cfg.needsDrewFile).catch(() => []),
-    listOpenDecisionSets(cfg.decisionsFile).catch(() => []),
-    listStackHealthDown(cfg.stackHealthFile).catch(() => []),
-    readStackHealthStates(cfg.stackHealthFile).catch(() => ({})),
-    // #8882: the section-risk join reads the deployed config's route
-    // leaf sets; a missing/unreadable config yields no membership.
-    readFile(cfg.opencodeConfigFile, "utf8").catch(() => ""),
-  ]);
-  const drewActivity = [
-    ...actions
-      .filter((action) => action.author.kind === "drew")
-      .map((action) => ({ objectRef: action.objectRef, at: action.createdAt })),
-    ...comments
-      .filter((comment) => comment.author.kind === "drew")
-      .map((comment) => ({ objectRef: comment.objectRef, at: comment.createdAt })),
-  ];
-  return {
-    attention: attention.view,
-    quota,
-    health,
-    drewActivity,
-    soleDoorPoolIds: deriveSoleDoorPoolIds(quota),
-    sectionPools: sectionPoolIdsFromConfig(
+startAlertEngine(
+  cfg,
+  async (): Promise<NotificationSnapshot> => {
+    const [
+      attention,
+      quota,
+      health,
+      actions,
+      comments,
+      needsDrewRaised,
+      decisionSets,
+      stackHealthDown,
+      stackHealthStates,
       opencodeConfigText,
-      quota.pools.map((pool) => pool.id),
-    ),
-    needsDrewRaised,
-    decisionSets,
-    stackHealthDown,
-    stackHealthStates,
-  };
-});
+      consoleCandidates,
+    ] = await Promise.all([
+      attentionContext(),
+      source.quota().catch(() => emptyQuotaView()),
+      healthContext(false),
+      actionsStore.all().catch(() => []),
+      commentsStore.all().catch(() => []),
+      listOpenNeedsUser(cfg.needsDrewFile).catch(() => []),
+      listOpenDecisionSets(cfg.decisionsFile).catch(() => []),
+      listStackHealthDown(cfg.stackHealthFile).catch(() => []),
+      readStackHealthStates(cfg.stackHealthFile).catch(() => ({})),
+      // #8882: the section-risk join reads the deployed config's route
+      // leaf sets; a missing/unreadable config yields no membership.
+      readFile(cfg.opencodeConfigFile, "utf8").catch(() => ""),
+      // #14084 S3: console trouble candidates that currently stand.
+      consoleCandidateStore(cfg.notificationsFile)
+        .current()
+        .catch(() => []),
+    ]);
+    const drewActivity = [
+      ...actions
+        .filter((action) => action.author.kind === "drew")
+        .map((action) => ({ objectRef: action.objectRef, at: action.createdAt })),
+      ...comments
+        .filter((comment) => comment.author.kind === "drew")
+        .map((comment) => ({ objectRef: comment.objectRef, at: comment.createdAt })),
+    ];
+    return {
+      attention: attention.view,
+      quota,
+      health,
+      drewActivity,
+      consoleCandidates,
+      soleDoorPoolIds: deriveSoleDoorPoolIds(quota),
+      sectionPools: sectionPoolIdsFromConfig(
+        opencodeConfigText,
+        quota.pools.map((pool) => pool.id),
+      ),
+      needsDrewRaised,
+      decisionSets,
+      stackHealthDown,
+      stackHealthStates,
+    };
+  },
+  { costAnomalyEvidence },
+);
+
+// Production rollup ingestion (#18127): on the same ~60s cadence as
+// the alert tick, when the operator has opted in via
+// PM_SPEND_INGESTION_ENABLED (spend-ingestion.ts, built in
+// server-wiring.ts). Undefined while dormant — no timer, no export
+// reads, no store writes.
+startSpendRollupIngestion(spendRollupIngestion, cfg.alerts.tickMs);
+
+// The notify relay's laptop half (#8569 Phase 2 step 1): ~60s
+// heartbeats to the pm-notify edge Durable Object + the
+// subscription mirror that authorizes its sends. A no-op until
+// PM_AGG_NOTIFY_RELAY_URL is set (the deploy is a separate leg),
+// and fail-soft once running — the edge is a mirror of this
+// stack, never a dependency of it.
+// #13469: answers taken at the edge while the laptop was away are
+// drained on each contact and applied through the laptop's own
+// answer path, with the same side effects.
+startNotifyRelay(
+  cfg,
+  () => getAlertsStore(),
+  (answer) => applyEdgeAnswer(cfg.needsDrewFile, answer, afterNeedsDrewAnswered),
+);

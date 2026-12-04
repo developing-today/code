@@ -8,13 +8,32 @@ embedded singly and in one fixed mixed batch. Provenance (model
 revision, file hashes, runtime version, thread counts, padding and
 pooling semantics) is recorded inside the JSON itself.
 
+## DNS source retrieval fixture (code#2469)
+
+`dns-search-corpus.sql` and `dns-search-spec.json` are a small,
+isolated synthetic fixture for the `atlas-core` vector-search path.
+`dns_config_source_is_retrievable_by_vector_search_fixture` proves
+that a DNS-record query returns a result titled
+`infra/dns/dns_config.yaml` containing the known MX record. Its fixed
+toy vectors exercise retrieval plumbing only; they are **not** a
+production embedding-quality or production-corpus claim.
+
+The production Atlas corpus is maintained outside this repository by
+the local corpus pipeline. First-pass ingestion of code-repository
+documents is tracked separately by code#6025; that work remains gated
+on its corpus-ingestion prerequisites. Do not add this source to the
+personal conversation corpus or claim production ingestion from this
+fixture alone.
+
 Bit-identity is a **version-matched** claim (code#6663): the gate
 must load the ONNX Runtime version named in the provenance
-(1.31.1, the atlas venv build). A different runtime — e.g. the nix
-closure's 1.27.1 — produces ~1e-7 deltas on most components of every
-probe from kernel/fusion differences alone; the gate detects that
-case and fails as NOT APPLICABLE rather than reporting a parity
-verdict. Align the runtime or re-record the fixtures (below) —
+(1.31.1, the atlas venv build). A different runtime — e.g.
+nixpkgs' 1.27.1 — produces ~1e-7 deltas on most components of
+every probe from kernel/fusion differences alone; the gate
+detects that case and fails as NOT APPLICABLE rather than
+reporting a parity verdict. (The packaged nix closure is not a
+different runtime: it carries the vendored 1.31.1 build,
+code#6765.) Align the runtime or re-record the fixtures (below) —
 never read cross-version deltas as parity evidence.
 
 ## Regenerating

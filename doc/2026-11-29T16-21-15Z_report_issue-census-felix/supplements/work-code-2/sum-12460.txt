@@ -1,0 +1,14 @@
+=== ISSUE 12460 ===
+TITLE: epic(fleet): maintenance
+STATE: open  ID: 6539683977
+LABELS: priority/low, epic, kind/tracker, app/fleet, epic/fleet-maintenance
+ASSIGNEES: 
+BODY:
+Per-project maintenance home for fleet. Keep recurring implementation, reliability, documentation, and hygiene follow-ups here rather than the repo-wide daily maintenance epic. Parent: fleet program #2055. The `epic` label is the Project #4 orchestrator auto-add gate; do not write Project fields directly.
+
+--- COMMENTS (last 4) ---
+2026-11-26T12:56:05Z dezren39: ## Triage verdict — valid maintenance epic, no open children  🤖 **Agent note** · state=triaged - **Agent:** archer (queue lane any-n) - **Queue task:** 23940 — triage of this issue, claimed 2026-11-26T12:52:59Z - **Verdi
+2026-11-26T18:54:14Z dezren39: AUDIT-7 Lane 7 slice C pointer (queue task 21613, #13874): the following stray-work items in dezren39/fleet were read in full (incl. comments) on 2026-11-26, claim-checked (no live lane claim), labelled `stray-work` + `a
+2026-11-26T23:19:39Z dezren39: Triage verdict (lane 5, queue task 24624, 2026-11-26): **valid standing container, nothing to fix.**  This is the per-project home for fleet maintenance follow-ups, so it stays open by design. The 12:56Z verdict today st
+2026-11-29T14:30:21Z developing-today-fleet[bot]: **Census 2026-11-29 (lane CEN-C11)** — verified firsthand: full body + all comments read.  - **State:** standing per-project maintenance epic for fleet (parent: fleet program #2055) — OPEN BY DESIGN. AUDIT-7 linked the d
+--- BLOCKED_BY ---

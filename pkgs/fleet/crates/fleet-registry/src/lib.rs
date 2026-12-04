@@ -56,6 +56,58 @@ pub enum Capability {
     /// rotating token (personal + the developing.today App's
     /// installation tokens), code#8887.
     Gh,
+    /// `fleet bridge …` — send and receive through the message bridge's
+    /// fleet mailboxes: central commands one agent, a group or all;
+    /// agents read, answer and ack.
+    Bridge,
+    /// `fleet agent …` and `fleet shell …` — the agent's front door:
+    /// enrol an agent of any kind, check what this seat reaches, take
+    /// the next piece of work down the intake ladder, and run a command
+    /// where builds belong. Composes the other domains' verbs.
+    Agent,
+    /// `fleet commander …` — tier T1 (commander/fleet) of the laptop
+    /// route forms (#13717): the Desktop Commander MCP endpoint.
+    Commander,
+    /// `fleet http …` — tier T2 (http/fleet) of the laptop route
+    /// forms (#13717): the laptop-agent daemon HTTP API, HTTP legs
+    /// only.
+    LaptopHttp,
+    /// `fleet ssh …` — tier T3 (ssh/fleet) of the laptop route forms
+    /// (#13717): real SSH under a binary-owned client contract.
+    LaptopSsh,
+    /// `fleet laptop …` — tier T0 (tiered/fleet) of the laptop route
+    /// forms (#13717): the generic tiered command and the form index.
+    Laptop,
+    /// `fleet cert …` (alias `fleet pki …`) — the PKI/X.509 domain:
+    /// roots, issuers, leaves, chains and bundles (code#9157, fleet CA
+    /// program #9155). A working-seat client surface, so full only.
+    Cert,
+    /// `fleet actions …` — live short-lived exec sessions inside
+    /// GitHub Actions runners (#13774): the seat verbs, the
+    /// runner-side agent, and the egress helper. A working-seat
+    /// client surface, so full only.
+    Actions,
+    /// `fleet orgs …` — the Turso-backed GitHub org/App registry.
+    Orgs,
+    /// `fleet kv …` — identity-scoped key/value bytes in the host-local
+    /// store (code#13314). A working-seat client surface, so full only.
+    Kv,
+    /// `fleet id …` — the iroh-native ID transport surface (design
+    /// #10391 pass 2): session key lifecycle + stamping first
+    /// (code#15430, §4.1); proxy (§4.2) and serve-ws (§4.5) landed
+    /// as later slices of the same design. Full only.
+    Id,
+    /// The pass-1 tool adapters (design #10390 slice S1): the
+    /// `opencode`, `openchamber` and `mcpx` domains and the
+    /// `endpoint`/`raw` verbs of `id`. Full only.
+    Tools,
+    /// `fleet mcp serve --standalone` — fleet itself as a stdio MCP
+    /// server whose tools are this build's effective domain set
+    /// (design #10405 D1, slice S1). Full only.
+    McpServe,
+    /// `fleet remote …` — named connections to other fleet instances
+    /// (design #10393 D3, slice S2). Full only.
+    Remote,
 }
 
 impl Capability {
@@ -76,6 +128,20 @@ impl Capability {
             Capability::LaptopAgent => "laptop-agent",
             Capability::Secrets => "secrets",
             Capability::Gh => "gh",
+            Capability::Bridge => "bridge",
+            Capability::Agent => "agent",
+            Capability::Commander => "commander",
+            Capability::LaptopHttp => "laptop-http",
+            Capability::LaptopSsh => "laptop-ssh",
+            Capability::Laptop => "laptop",
+            Capability::Cert => "cert",
+            Capability::Actions => "actions",
+            Capability::Orgs => "orgs",
+            Capability::Kv => "kv",
+            Capability::Id => "id",
+            Capability::Tools => "tools",
+            Capability::McpServe => "mcp-serve",
+            Capability::Remote => "remote",
         }
     }
 
@@ -95,6 +161,20 @@ impl Capability {
         Capability::LaptopAgent,
         Capability::Secrets,
         Capability::Gh,
+        Capability::Bridge,
+        Capability::Agent,
+        Capability::Commander,
+        Capability::LaptopHttp,
+        Capability::LaptopSsh,
+        Capability::Laptop,
+        Capability::Cert,
+        Capability::Actions,
+        Capability::Orgs,
+        Capability::Kv,
+        Capability::Id,
+        Capability::Tools,
+        Capability::McpServe,
+        Capability::Remote,
     ];
 }
 
@@ -135,6 +215,28 @@ pub fn serve_capabilities() -> CapabilitySet {
 /// The `fleet-connect` build: the proxy client and nothing else (§2).
 pub fn connect_capabilities() -> CapabilitySet {
     capability_set(&[Capability::ProxyConnect, Capability::ProxyRawSplice])
+}
+
+/// Versioned Python CLI compatibility contract (developing-today/code#16088).
+///
+/// `pkgs/fleet/laptop-agent.py` is a strict compatibility selector: it execs
+/// `<fleet> laptop-agent …` only when `fleet capabilities` advertises this
+/// marker AND the laptop-agent domain is available. Advertising it promises
+/// the entire legacy Python CLI's semantics — health, exec, exec-batch, run
+/// (including accepted `--timeout`), poll, kill, jobs, fetch with `--chunk`
+/// and resume, argument boundaries, stdio/exit conventions, and the
+/// detached-job ownership/cursors — never just verb names.
+pub const LAPTOP_AGENT_PYTHON_CLI_CONTRACT: &str = "laptop-agent-python-cli/v1";
+
+/// The `compatibility_contracts` list for `fleet capabilities`: the Python
+/// CLI contract when the laptop-agent domain is available to this
+/// invocation, empty otherwise. Availability alone never advertises.
+pub fn compatibility_contracts_for(laptop_agent_available: bool) -> &'static [&'static str] {
+    if laptop_agent_available {
+        &[LAPTOP_AGENT_PYTHON_CLI_CONTRACT]
+    } else {
+        &[]
+    }
 }
 
 /// A shipped build variant (§2). The variant is a property of the
@@ -220,21 +322,50 @@ pub const DOMAINS: &[Domain] = &[
         aliases: &["repo-queue"],
         subcommands: &[
             "validate",
-            "list",
             "enqueue",
+            "list",
+            "meta",
             "claim",
+            "release",
             "lane",
             "bind",
             "heartbeat",
             "checkpoint",
+            "reprioritize",
+            "resume-update",
+            "manual-only-update",
             "park",
+            "wake",
             "block",
+            "unblock",
+            "dep-recheck",
+            "quarantine-recheck",
+            "time-recheck",
+            "repair",
+            "resolution-backfill",
             "cancel",
+            "revive",
             "fail",
             "complete",
+            "verify-disposition",
+            "timeline",
+            "history",
+            "staleness",
+            "lane-share",
+            "needs-user",
+            "show",
+            "note",
+            "link",
+            "models",
             "health",
             "signal",
             "fallback",
+            "dispatch",
+            "session",
+            "surfaces",
+            "placement-load",
+            "outbox",
+            "stack",
         ],
     },
     Domain {
@@ -252,7 +383,7 @@ pub const DOMAINS: &[Domain] = &[
     },
     Domain {
         name: "proxy",
-        summary: "The session proxy: serve the broker socket, connect or init through it, run recovery SSH, or splice raw TCP streams.",
+        summary: "The session proxy: serve the broker socket, connect or init through it, run recovery SSH, splice raw TCP streams, or transfer files (get/put/copy).",
         capabilities: &[
             Capability::ProxyServe,
             Capability::ProxyConnect,
@@ -260,7 +391,9 @@ pub const DOMAINS: &[Domain] = &[
         ],
         primary: Capability::ProxyConnect,
         aliases: &["laptop-agent-broker"],
-        subcommands: &["serve", "connect", "init", "ssh", "splice"],
+        subcommands: &[
+            "serve", "connect", "init", "ssh", "splice", "get", "put", "copy",
+        ],
     },
     Domain {
         name: "dispatch",
@@ -284,15 +417,161 @@ pub const DOMAINS: &[Domain] = &[
         capabilities: &[Capability::Secrets],
         primary: Capability::Secrets,
         aliases: &[],
-        subcommands: &["get", "list"],
+        subcommands: &["get", "list", "set", "put", "refresh"],
     },
     Domain {
         name: "gh",
-        summary: "The real `gh` CLI, passed through under a rotating fleet token (personal, then the developing.today App's installations); rate-limit and permission failures fail over to the next token.",
+        summary: "The real `gh` CLI, passed through under a rotating fleet token (the developing.today App's installations, then personal last); rate-limit and permission failures fail over to the next token.",
         capabilities: &[Capability::Gh],
         primary: Capability::Gh,
         aliases: &[],
-        subcommands: &[],
+        subcommands: &[
+            "tiers",
+            "cache-serve",
+            "cache-status",
+            "closures",
+            "sync-labels",
+            "sync-view",
+            "sync-comment",
+            "sync-issue-create",
+            "sync-issue-get",
+            "sync-labels-add",
+            "sync-label-ensure",
+            "sync-issue-close",
+        ],
+    },
+    Domain {
+        name: "bridge",
+        summary: "Fleet messaging through the message bridge: central sends messages or commands to an agent, a group or all; agents read their mailbox, answer and ack.",
+        capabilities: &[Capability::Bridge],
+        primary: Capability::Bridge,
+        aliases: &[],
+        subcommands: &[
+            "send",
+            "offer",
+            "offers",
+            "agents",
+            "log",
+            "pipeline",
+            "directory",
+            "credentials",
+            "revoke",
+            "mint-enroll",
+            "enroll-tokens",
+            "revoke-enroll",
+            "wake-hooks",
+            "mint-credential",
+            "hello",
+            "inbox",
+            "post",
+            "ack",
+            "work",
+            "exchange",
+            "notes",
+            "health",
+        ],
+    },
+    Domain {
+        name: "orgs",
+        summary: "Turso-backed GitHub org, App and installation registry.",
+        capabilities: &[Capability::Orgs],
+        primary: Capability::Orgs,
+        aliases: &[],
+        subcommands: &["list", "sync"],
+    },
+    Domain {
+        name: "kv",
+        summary: "Key/value bytes for this session in the host-local store: get, set, list, delete (masking tombstone), clear-override, rebase and revert, per --namespace; snapshot and restore back up the whole host store. --global pins get, set, list and delete to the central store (#13316): authoritative-head reads and compare-and-swap writes; sync sweeps local intents to central, and namespace/blob administer the central plane.",
+        capabilities: &[Capability::Kv],
+        primary: Capability::Kv,
+        aliases: &[],
+        subcommands: &[
+            "get",
+            "set",
+            "list",
+            "delete",
+            "clear-override",
+            "rebase",
+            "revert",
+            "sync",
+            "backup",
+            "snapshot",
+            "restore",
+            "namespace",
+            "grant",
+            "blob",
+        ],
+    },
+    Domain {
+        name: "id",
+        summary: "Iroh-native ID transport (design #10391 pass 2): session-key mints this session's NodeId stamp (FLEET_ID_NODE_ID / FLEET_ID_SECRET, §4.1); proxy-mode reports the §4.2 mode rule and proxy moves bytes to an ID peer (modes 1-2; mode 3 is the initiator surface); serve-ws serves the §4.5 conversion envelope over WebSocket.",
+        capabilities: &[Capability::Id],
+        primary: Capability::Id,
+        aliases: &[],
+        subcommands: &[
+            "session-key",
+            "proxy-mode",
+            "proxy",
+            "serve-ws",
+            "endpoint",
+            "raw",
+        ],
+    },
+    Domain {
+        name: "opencode",
+        summary: "OpenCode through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (flag, [opencode] setting, FLEET_OPENCODE_ENDPOINT, standard http://127.0.0.1:13420); raw sends an exact path and body to it; session, model, generate and media are typed OpenCode API commands (slice S4).",
+        capabilities: &[Capability::Tools],
+        primary: Capability::Tools,
+        aliases: &[],
+        subcommands: &["endpoint", "raw", "session", "model", "generate", "media"],
+    },
+    Domain {
+        name: "openchamber",
+        summary: "OpenChamber through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (no fleet-owned standard, so it delegates to the openchamber CLI unless one is set); raw sends an exact path and body to it.",
+        capabilities: &[Capability::Tools],
+        primary: Capability::Tools,
+        aliases: &[],
+        subcommands: &["endpoint", "raw"],
+    },
+    Domain {
+        name: "mcpx",
+        summary: "mcpx through fleet (design #10390 pass 1): endpoint reports the resolved target and its source (no fleet-owned standard; mcpx owns its socket resolution unless one is set); raw sends an exact path and body to it.",
+        capabilities: &[Capability::Tools],
+        primary: Capability::Tools,
+        aliases: &[],
+        subcommands: &["endpoint", "raw"],
+    },
+    Domain {
+        name: "mcp",
+        summary: "Fleet as an MCP server (design #10405): serve --standalone speaks MCP over stdio, one tool per command of this build's effective domain set, named fleet_<domain>_<verb>; --attach-id / --attach-mcpx <endpoint> add another stdio MCP server's tools as id_<tool> / mcpx_<tool>, re-read on its list_changed, fleet_mcp_refresh or SIGHUP. Without --standalone (design #10393) it registers fleet into mcpx as fleet or fleet_<hostname> and becomes mcpx serve, exiting 69 naming --standalone when mcpx cannot be reached.",
+        capabilities: &[Capability::McpServe],
+        primary: Capability::McpServe,
+        aliases: &[],
+        subcommands: &["serve"],
+    },
+    Domain {
+        name: "remote",
+        summary: "Named connections to other fleet instances (design #10393 D3): add, remove, list, show and stats. Each remote holds an endpoint (ssh://, an http(s) URL or an iroh node ID), the fleet secret route that authenticates it (the name, never the value), a pinned peer identity that fails closed, and a promotable flag. ssh remotes dial today; running any subcommand on them with --on is a later slice.",
+        capabilities: &[Capability::Remote],
+        primary: Capability::Remote,
+        aliases: &[],
+        subcommands: &["add", "remove", "list", "show", "stats"],
+    },
+    Domain {
+        name: "agent",
+        summary: "The agent's front door: enrol an agent of any kind, check what this seat reaches, and take the next piece of work down the intake ladder (pushed command, queue, local shortlist, highest priority).",
+        capabilities: &[Capability::Agent],
+        primary: Capability::Agent,
+        aliases: &[],
+        subcommands: &["kinds", "enroll", "doctor", "next", "shortlist"],
+    },
+    Domain {
+        name: "shell",
+        summary: "Run a command, or open a shell, where builds belong: the laptop, a codespace, or here.",
+        capabilities: &[Capability::Agent],
+        primary: Capability::Agent,
+        aliases: &[],
+        subcommands: &["targets"],
     },
     Domain {
         name: "search",
@@ -300,7 +579,35 @@ pub const DOMAINS: &[Domain] = &[
         capabilities: &[Capability::Search],
         primary: Capability::Search,
         aliases: &["atlas-search"],
-        subcommands: &["search", "get-chunk"],
+        subcommands: &["search", "get-chunk", "serve", "backup"],
+    },
+    Domain {
+        name: "cert",
+        summary: "PKI/X.509: root and issuer CAs, leaf certificates, chains and bundles (alias: pki).",
+        capabilities: &[Capability::Cert],
+        primary: Capability::Cert,
+        aliases: &["pki"],
+        subcommands: &[
+            "root",
+            "issuer",
+            "leaf",
+            "ocsp",
+            "revoke",
+            "crl",
+            "chain",
+            "bundle",
+            "format",
+            "inventory",
+            "key",
+            "publish",
+            "dns",
+            "batch",
+            "trust",
+            "profile",
+            "algorithms",
+            "explain",
+            "doctor",
+        ],
     },
     Domain {
         name: "laptop-agent",
@@ -308,7 +615,66 @@ pub const DOMAINS: &[Domain] = &[
         capabilities: &[Capability::LaptopAgent],
         primary: Capability::LaptopAgent,
         aliases: &["laptop-agent"],
-        subcommands: &["run", "status", "poll", "kill"],
+        subcommands: &[
+            "health",
+            "jobs",
+            "kill",
+            "exec-batch",
+            "exec",
+            "run",
+            "poll",
+            "fetch",
+        ],
+    },
+    Domain {
+        name: "commander",
+        summary: "Tier T1 (commander/fleet) of the laptop route forms (#13717): run commands on the laptop through the Desktop Commander MCP endpoint.",
+        capabilities: &[Capability::Commander],
+        primary: Capability::Commander,
+        aliases: &[],
+        subcommands: &["health", "exec"],
+    },
+    Domain {
+        name: "http",
+        summary: "Tier T2 (http/fleet) of the laptop route forms (#13717): the laptop-agent daemon HTTP API as a fleet subcommand (HTTP legs only; never ssh).",
+        capabilities: &[Capability::LaptopHttp],
+        primary: Capability::LaptopHttp,
+        aliases: &[],
+        subcommands: &[
+            "health", "jobs", "kill", "exec", "run", "sessions", "poll", "attach", "fetch",
+        ],
+    },
+    Domain {
+        name: "ssh",
+        summary: "Tier T3 (ssh/fleet) of the laptop route forms (#13717): real SSH to the laptop under a binary-owned client contract (pinned host key, proxy CONNECT, fleet-owned multiplexing).",
+        capabilities: &[Capability::LaptopSsh],
+        primary: Capability::LaptopSsh,
+        aliases: &[],
+        subcommands: &["health", "sessions", "sweep", "exec", "close"],
+    },
+    Domain {
+        name: "laptop",
+        summary: "Tier T0 (tiered/fleet) of the laptop route forms (#13717): the generic tiered command - walks T1 -> T2 -> T3 and reports the serving tier; `fleet laptop tiers` prints the matrix.",
+        capabilities: &[Capability::Laptop],
+        primary: Capability::Laptop,
+        aliases: &[],
+        subcommands: &["tiers", "exec"],
+    },
+    Domain {
+        name: "host",
+        summary: "Resolve a host name through the machine registry and select a transport offer × invocation form with fleet-pool (#14716); `fleet host laptop` resolves the amd record.",
+        capabilities: &[Capability::Laptop],
+        primary: Capability::Laptop,
+        aliases: &[],
+        subcommands: &[],
+    },
+    Domain {
+        name: "actions",
+        summary: "Live short-lived exec sessions inside GitHub Actions runners (#13774), coordinator-handed-off: start a session in a runner, run commands in it, stream its IO, renew or extend its lease, close it.",
+        capabilities: &[Capability::Actions],
+        primary: Capability::Actions,
+        aliases: &[],
+        subcommands: &["exec", "agent", "put"],
     },
 ];
 
@@ -350,6 +716,10 @@ pub fn alias_route(argv0: &str) -> Option<AliasRoute> {
         }),
         "laptop-agent" => Some(AliasRoute {
             domain: "laptop-agent",
+            implied_arg: None,
+        }),
+        "pki" => Some(AliasRoute {
+            domain: "cert",
             implied_arg: None,
         }),
         _ => None,
@@ -410,6 +780,7 @@ mod tests {
             "laptop-agent-broker",
             "atlas-search",
             "laptop-agent",
+            "pki",
         ] {
             let route = alias_route(name).unwrap_or_else(|| panic!("alias {name} must route"));
             assert!(

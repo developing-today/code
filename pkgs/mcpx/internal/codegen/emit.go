@@ -27,7 +27,11 @@ func Declarations(nss []Namespace) string {
 	sort.Slice(nss, func(i, j int) bool { return nss[i].Name < nss[j].Name })
 	for _, ns := range nss {
 		b.WriteString(namespaceDoc(ns))
-		fmt.Fprintf(&b, "declare namespace %s {\n", ns.Name)
+		if ns.Cold {
+			fmt.Fprintf(&b, "declare const %s: Record<string, (args?: any) => Promise<any>> & {\n", ns.Name)
+		} else {
+			fmt.Fprintf(&b, "declare namespace %s {\n", ns.Name)
+		}
 		tools := append([]Tool(nil), ns.Tools...)
 		sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 		clash := funcCollisions(tools)
@@ -45,7 +49,11 @@ func Declarations(nss []Namespace) string {
 			// The form a script calls it in, and the name it has as a native
 			// tool once projected. Both spelled from the same identifier.
 			fmt.Fprintf(&b, "  // Called as tools.%s.%s(args); native name %s_%s.\n", ns.Name, fn, ns.Name, fn)
-			b.WriteString(toolDecl(t, "  "))
+			decl := toolDecl(t, "  ")
+			if ns.Cold {
+				decl = strings.Replace(decl, "function ", "", 1)
+			}
+			b.WriteString(decl)
 		}
 		b.WriteString("}\n\n")
 	}
@@ -119,6 +127,17 @@ func toolDecl(t Tool, indent string) string {
 	return b.String()
 }
 
+// RecipeMeta is one saved script (a recipe), as search() surfaces it
+// beside tools (CODE-36): the script's name, its summary as the
+// description, and its placeholder names. The daemon renders the
+// recipes it loaded into these; codegen itself reads no files.
+type RecipeMeta struct {
+	Name        string
+	Description string
+	Params      []string
+	Required    []string
+}
+
 // Module renders the importable client module for the TypeScript target
 // (the TypeScript entry in the Language table, language.go). Scripts do:
 //
@@ -127,7 +146,15 @@ func toolDecl(t Tool, indent string) string {
 // or use the default `tools` object. The module is written to disk, so the
 // JavaScript runtime's own module cache applies and startup stays at tens of
 // milliseconds.
+// Module renders the client with no saved scripts in search().
 func Module(nss []Namespace, endpoint, session string) string {
+	return ModuleWithRecipes(nss, endpoint, session, nil)
+}
+
+// ModuleWithRecipes renders the client with the saved scripts named
+// in recipes searchable from inside a script, as kind: "recipe"
+// matches ranked and paged together with the tools (CODE-36).
+func ModuleWithRecipes(nss []Namespace, endpoint, session string, recipes []RecipeMeta) string {
 	var b strings.Builder
 	b.WriteString(moduleHeader)
 	fmt.Fprintf(&b, "const DEFAULT_ENDPOINT = %s;\n", quote(endpoint))
@@ -141,7 +168,11 @@ func Module(nss []Namespace, endpoint, session string) string {
 		sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 
 		b.WriteString(namespaceDoc(ns))
-		fmt.Fprintf(&b, "export const %s = {\n", ns.Name)
+		if ns.Cold {
+			fmt.Fprintf(&b, "export const %s = __lazyNamespace({\n", ns.Name)
+		} else {
+			fmt.Fprintf(&b, "export const %s = {\n", ns.Name)
+		}
 		clash := funcCollisions(tools)
 		done := map[string]bool{}
 		for i, t := range tools {
@@ -165,7 +196,20 @@ func Module(nss []Namespace, endpoint, session string) string {
 			}
 			b.WriteString(toolImpl(ns.Server, t, "  "))
 		}
-		b.WriteString("};\n\n")
+		if ns.Cold {
+			var allowed map[string]string
+			if ns.LazyTools != nil {
+				allowed = map[string]string{}
+			}
+			for _, name := range ns.LazyTools {
+				fn := ToolFuncName(name)
+				allowed[fn] = lazySelector(ns, "typescript", fn)
+			}
+			encoded, _ := json.Marshal(allowed)
+			fmt.Fprintf(&b, "}, %s, %s);\n\n", quote(ns.Server), encoded)
+		} else {
+			b.WriteString("};\n\n")
+		}
 	}
 
 	b.WriteString("export const tools = {\n")
@@ -194,6 +238,7 @@ func Module(nss []Namespace, endpoint, session string) string {
 	// parameters are called once it is compiled, and the descriptions are
 	// only in comments.
 	b.WriteString(toolMeta(nss))
+	b.WriteString(recipeMeta(recipes))
 	b.WriteString("\nexport default tools;\n")
 	return b.String()
 }
@@ -232,6 +277,37 @@ func toolMeta(nss []Namespace) string {
 	}
 	return "/** Parameter names and descriptions, for search() and describe(). */\n" +
 		"const __toolMeta: Record<string, Record<string, { description: string; params: string[]; required: string[] }>> = " +
+		string(b) + ";\n"
+}
+
+// recipeMeta renders what search() reads for saved scripts, as data
+// beside __toolMeta: name, summary and placeholder names. An empty
+// set still emits the (empty) array, so the generated search() has
+// one shape whether or not any recipe was supplied.
+func recipeMeta(recipes []RecipeMeta) string {
+	type meta struct {
+		Name        string   `json:"name"`
+		Description string   `json:"description"`
+		Params      []string `json:"params"`
+		Required    []string `json:"required"`
+	}
+	sorted := append([]RecipeMeta(nil), recipes...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
+	out := make([]meta, 0, len(sorted))
+	for _, r := range sorted {
+		out = append(out, meta{
+			Name:        r.Name,
+			Description: firstLine(r.Description),
+			Params:      append([]string{}, r.Params...),
+			Required:    append([]string{}, r.Required...),
+		})
+	}
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return "const __recipeMeta: Array<{ name: string; description: string; params: string[]; required: string[] }> = [];\n"
+	}
+	return "/** Saved scripts (recipes), for search(): name, summary, placeholders. */\n" +
+		"const __recipeMeta: Array<{ name: string; description: string; params: string[]; required: string[] }> = " +
 		string(b) + ";\n"
 }
 
@@ -709,7 +785,22 @@ function unwrap(server: string, tool: string, raw: RawToolResult): ToolResult {
   return attachRaw(blocks as ToolResult, raw);
 }
 
-async function __call(server: string, tool: string, args: unknown): Promise<ToolResult> {
+function __lazyNamespace<T extends object>(known: T, server: string, allowed: Record<string,string> | null): T & Record<string, (args?: any) => Promise<any>> {
+  return new Proxy(known, {
+    get(target, prop, receiver) {
+      if (typeof prop !== "string") return Reflect.get(target, prop, receiver);
+      // Do not turn namespaces into promises or synthesize object machinery.
+      if (!Object.prototype.hasOwnProperty.call(target, prop) &&
+          (prop === "then" || prop === "catch" || prop === "toJSON" || prop in Object.prototype)) return undefined;
+      if (allowed && !Object.prototype.hasOwnProperty.call(allowed, prop)) return Reflect.get(target, prop, receiver);
+      // Read known getters first so existing collision stubs keep refusing.
+      if (Object.prototype.hasOwnProperty.call(target, prop)) Reflect.get(target, prop, receiver);
+      return (args?: any) => __call(server, prop, args ?? {}, "typescript", allowed?.[prop]);
+    }
+  }) as T & Record<string, (args?: any) => Promise<any>>;
+}
+
+async function __call(server: string, tool: string, args: unknown, lazyLanguage?: string, lazySelector?: string): Promise<ToolResult> {
   let resp: Response;
   try {
     resp = await TRANSPORT.fetch(base() + "/v1/call", {
@@ -726,7 +817,7 @@ async function __call(server: string, tool: string, args: unknown): Promise<Tool
         "x-mcpx-settings": asciiHeader(env("MCPX_SETTINGS")),
         "x-mcpx-input": env("MCPX_INPUT"),
       },
-      body: JSON.stringify({ server, tool, args: args ?? {} }),
+      body: JSON.stringify({ server, tool, args: args ?? {}, ...(lazyLanguage ? {lazyLanguage} : {}), ...(lazySelector ? {lazySelector} : {}) }),
     });
   } catch (e) {
     throw new ToolError(
@@ -850,6 +941,69 @@ export interface Frame {
 }
 
 /**
+ * The best name a CallSite can give its frame.
+ *
+ * getFunctionName is the primary source, but it is not the only one: a
+ * method frame may only answer to getMethodName, and some shims populate
+ * getFunction (whose .name is the same string) while leaving both name
+ * getters empty. Trying all three costs nothing on runtimes where the
+ * first already answers.
+ */
+function frameName(s: any): string | undefined {
+  const fn = s.getFunctionName?.();
+  if (fn) return fn;
+  const mn = s.getMethodName?.();
+  if (mn) return mn;
+  const f = s.getFunction?.();
+  if (f && typeof f.name === "string" && f.name) return f.name;
+  return undefined;
+}
+
+/**
+ * Parse a runtime's default stack string into frames.
+ *
+ * Bun's V8 CallSite shim is lossy: for frames the string form names, the
+ * CallSite getters can all come back empty, and captureStackTrace may
+ * collapse the stack to a single unnamed frame (verified on Bun 1.4.2).
+ * The string is strictly worse where CallSites work -- it carries no
+ * async/native/type flags -- so this is a fallback for the case where
+ * the CallSite path produced no names at all, never a replacement.
+ * Handles both "at name (file:line:col)" and "at file:line:col" lines.
+ */
+function parseStackString(stack: unknown): Frame[] {
+  if (typeof stack !== "string") return [];
+  const frames: Frame[] = [];
+  for (const raw of stack.split("\n")) {
+    const line = raw.trim();
+    if (!line.startsWith("at ")) continue;
+    const rest = line.slice(3);
+    const f: Frame = {};
+    let loc = rest;
+    const open = rest.lastIndexOf(" (");
+    if (open > 0 && rest.endsWith(")")) {
+      const name = rest.slice(0, open);
+      if (name) f.function = name;
+      loc = rest.slice(open + 2, -1);
+    }
+    const m = /^(.*):(\d+):(\d+)$/.exec(loc);
+    if (m) {
+      f.file = m[1].replace(/^file:\/\//, "");
+      f.line = Number(m[2]);
+      f.column = Number(m[3]);
+    } else if (loc) {
+      f.file = loc;
+    }
+    frames.push(f);
+  }
+  return frames;
+}
+
+/** True when no frame carries a function name. */
+function nameless(frames: Frame[]): boolean {
+  return frames.every((f) => !f.function);
+}
+
+/**
  * Capture a stack as structured frames.
  *
  * V8 exposes Error.prepareStackTrace, which hands back CallSite objects
@@ -874,10 +1028,10 @@ export function captureFrames(skip = 0, limit = 32): Frame[] {
         if (typeof line === "number") f.line = line;
         const col = s.getColumnNumber?.();
         if (typeof col === "number") f.column = col;
-        const fn = s.getFunctionName?.();
+        const fn = frameName(s);
         if (fn) f.function = fn;
         const tn = s.getTypeName?.();
-        if (tn) f.type = tn;
+        if (tn && tn !== "undefined") f.type = tn;
         if (s.isAsync?.()) f.async = true;
         if (s.isNative?.()) f.native = true;
         return f;
@@ -885,7 +1039,24 @@ export function captureFrames(skip = 0, limit = 32): Frame[] {
     const holder: any = {};
     E.captureStackTrace?.(holder, captureFrames);
     const frames: Frame[] = holder.stack ?? (new Error() as any).stack ?? [];
-    return Array.isArray(frames) ? frames.slice(skip, skip + limit) : [];
+    if (!Array.isArray(frames)) return [];
+    const sliced = frames.slice(skip, skip + limit);
+    // Under Bun the CallSite shim can return frames with no names at all
+    // (or a single collapsed frame) for a stack the default string form
+    // names correctly. When that happens, read the string form of a
+    // fresh error -- captured with the caller's own prepareStackTrace
+    // restored, so it is the runtime's default rendering -- and parse
+    // it. The first parsed frame is captureFrames itself, which the
+    // CallSite path excludes via captureStackTrace's second argument.
+    if (typeof (globalThis as any).Bun !== "undefined" && nameless(sliced)) {
+      E.prepareStackTrace = previous;
+      const parsed = parseStackString((new Error() as any).stack);
+      if (parsed.length > 1) {
+        const named = parsed.slice(1).slice(skip, skip + limit);
+        if (!nameless(named)) return named;
+      }
+    }
+    return sliced;
   } catch {
     return [];
   } finally {
@@ -906,14 +1077,26 @@ export function errorFrames(err: Error, limit = 32): Frame[] {
         if (file) f.file = String(file).replace(/^file:\/\//, "");
         const line = s.getLineNumber?.();
         if (typeof line === "number") f.line = line;
-        const fn = s.getFunctionName?.();
+        const fn = frameName(s);
         if (fn) f.function = fn;
         if (s.isAsync?.()) f.async = true;
         return f;
       });
     // Reading .stack re-runs prepareStackTrace against the captured sites.
     const frames = (err as any).stack;
-    return Array.isArray(frames) ? frames.slice(0, limit) : [];
+    if (!Array.isArray(frames)) return [];
+    const sliced = frames.slice(0, limit);
+    // Same Bun shim gap as captureFrames: if the CallSite form names
+    // nothing, the error's own default string form may still name the
+    // throwing function. It is only readable if .stack has not already
+    // been memoised in CallSite form; when it has, keep the CallSite
+    // frames rather than failing.
+    if (typeof (globalThis as any).Bun !== "undefined" && nameless(sliced)) {
+      E.prepareStackTrace = previous;
+      const parsed = parseStackString((err as any).stack);
+      if (parsed.length && !nameless(parsed)) return parsed.slice(0, limit);
+    }
+    return sliced;
   } catch {
     return [];
   } finally {
@@ -939,7 +1122,7 @@ function callSite(): LogAttrs | undefined {
   };
 }
 
-function send(kind: "log" | "result" | "artifact", payload: Record<string, unknown>): void {
+function send(kind: "log" | "result" | "artifact" | "final", payload: Record<string, unknown>): void {
   writeStderr(LOG_SENTINEL + JSON.stringify({ kind, ts: new Date().toISOString(), ...payload }));
 }
 
@@ -1059,6 +1242,61 @@ export function emitResult(value: unknown): void {
 export { emitResult as emit };
 
 /**
+ * Report the value of a snippet's final top-level expression
+ * (CODE-19). The runner rewrites that expression to call
+ * __mcpxFinal with its value; the value crosses as a "final"
+ * record, kept apart from stdout and from emit() values. A value
+ * JSON cannot carry degrades to its inspected form rather than
+ * failing the run that produced it.
+ *
+ * An undefined value sends nothing: it means the expression
+ * expressed no result (a void call -- console.log is the common
+ * last line of a print-style snippet), and the ordinary stdout
+ * rule should decide the result instead.
+ */
+// The largest final value carried as itself. The record channel
+// is line-based with an 8 MiB ceiling on the reading side; an
+// unbounded capture could turn a successful script into a failed
+// run, so anything larger crosses in inspected, truncated form.
+const FINAL_VALUE_LIMIT = 1 << 20;
+
+export function captureFinal(value: unknown): void {
+  if (value === undefined) return;
+  try {
+    // JSON.stringify silently drops a function or symbol value
+    // instead of throwing, which would read back as an explicit
+    // null result; inspect those, like the values that throw.
+    if (typeof value === "function" || typeof value === "symbol") {
+      send("final", { value: safeInspect(value) });
+      return;
+    }
+    let raw: string | undefined;
+    try {
+      raw = JSON.stringify(value);
+    } catch {
+      raw = undefined;
+    }
+    if (raw !== undefined && raw.length <= FINAL_VALUE_LIMIT) {
+      send("final", { value });
+      return;
+    }
+    const text = safeInspect(value);
+    send("final", {
+      value: text.length <= FINAL_VALUE_LIMIT ? text : text.slice(0, FINAL_VALUE_LIMIT) + "… [final value truncated]",
+    });
+  } catch {
+    // Even the inspected fallback failed (a hostile toJSON or
+    // inspect): the capture must never fail the run that produced
+    // the value, so report a placeholder and move on.
+    try {
+      send("final", { value: "[final value could not be represented]" });
+    } catch {
+      // Nothing more can be done; the run's own output stands.
+    }
+  }
+}
+
+/**
  * Route console output through the record stream.
  *
  * console.log keeps going to stdout, because that is the script's result and
@@ -1087,13 +1325,18 @@ export function captureConsole(): void {
   // free to be the human form.
   const g = globalThis as any;
   const nodeInspect = builtin("node:util")?.inspect;
+  // Bun must be checked before Deno: Bun exposes a Deno compatibility
+  // global, so under Bun the Deno branch would otherwise win and values
+  // would render in Deno's format instead of the runtime's own. Bun's
+  // console renders with Bun.inspect at depth 2 (deeper values collapse
+  // to [Object ...]), so match both the function and the depth.
   const native: ((v: unknown) => string) | undefined =
     env("MCPX_RUNTIME") === "node" && typeof nodeInspect === "function"
       ? (v) => nodeInspect(v)
+      : typeof g.Bun?.inspect === "function"
+      ? (v) => g.Bun.inspect(v, { depth: 2 })
       : typeof g.Deno?.inspect === "function"
       ? (v) => g.Deno.inspect(v, { colors: false, depth: 4 })
-      : typeof g.Bun?.inspect === "function"
-      ? (v) => g.Bun.inspect(v)
       : typeof nodeInspect === "function"
       ? (v) => nodeInspect(v)
       : undefined;
@@ -1303,8 +1546,19 @@ function safeInspect(v: unknown): string {
  * work: the launcher installs these before importing the module, and the
  * generated declarations tell an editor they exist.
  */
+/** One saved script, as search returns it (CODE-36). */
+export interface RecipeMatch {
+  kind: "recipe";
+  name: string;
+  description: string;
+  /** Placeholder names, so a caller can check before running it. */
+  params: string[];
+  required: string[];
+}
+
 /** One tool, as search returns it. */
 export interface ToolMatch {
+  kind: "tool";
   namespace: string;
   tool: string;
   /** Call it as tools[namespace][tool](args). */
@@ -1316,7 +1570,8 @@ export interface ToolMatch {
 }
 
 /**
- * Find tools by name or description, from inside a script.
+ * Find tools -- and saved scripts (recipes) -- by name or description,
+ * from inside a script. A match's kind says which it is (CODE-36).
  *
  * Without this, discovering a tool means ending the script, running
  * "mcpx search", reading the result, and writing a new script. That round
@@ -1326,11 +1581,11 @@ export interface ToolMatch {
  * Synchronous, because everything it searches is already in this file. A
  * promise here would only be a promise of work already done.
  */
-export function search(query: string, limit = 20): ToolMatch[] {
+export function search(query: string, limit = 20, offset = 0): Array<ToolMatch | RecipeMatch> {
   const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
 
-  const scored: Array<{ score: number; match: ToolMatch }> = [];
+  const scored: Array<{ score: number; match: ToolMatch | RecipeMatch }> = [];
   for (const [ns, group] of Object.entries(tools)) {
     for (const [name, fn] of Object.entries(group as Record<string, unknown>)) {
       if (typeof fn !== "function") continue;
@@ -1351,6 +1606,7 @@ export function search(query: string, limit = 20): ToolMatch[] {
       scored.push({
         score,
         match: {
+          kind: "tool",
           namespace: ns,
           tool: name,
           call: fn as ToolMatch["call"],
@@ -1361,8 +1617,40 @@ export function search(query: string, limit = 20): ToolMatch[] {
       });
     }
   }
-  scored.sort((a, b) => b.score - a.score || a.match.tool.localeCompare(b.match.tool));
-  return scored.slice(0, limit).map((s) => s.match);
+  for (const r of __recipeMeta) {
+    const hay = (r.name + " " + r.description).toLowerCase();
+    let score = 0;
+    for (const w of words) {
+      if (!hay.includes(w)) {
+        score = -1;
+        break;
+      }
+      // The tools weighting: a word in the name beats a word in prose.
+      score += r.name.toLowerCase().includes(w) ? 10 : 1;
+    }
+    if (score < 0) continue;
+    scored.push({
+      score,
+      match: {
+        kind: "recipe",
+        name: r.name,
+        description: r.description,
+        params: r.params,
+        required: r.required,
+      },
+    });
+  }
+  // One stable order across both kinds, so paging the combined list
+  // with limit/offset is exact (CODE-35): a tool sorts by namespace
+  // then name, a recipe by its name under an empty namespace -- a
+  // recipe wins a tie against a tool, by rule rather than by accident.
+  const sortKey = (m: ToolMatch | RecipeMatch): string =>
+    m.kind === "tool" ? m.namespace + "/" + m.tool : "/" + m.name;
+  scored.sort((a, b) => b.score - a.score ||
+    sortKey(a.match).localeCompare(sortKey(b.match)));
+  const start = Math.max(0, Math.trunc(offset));
+  const count = Math.max(0, Math.trunc(limit));
+  return scored.slice(start, start + count).map((s) => s.match);
 }
 
 /**
@@ -1401,9 +1689,11 @@ export function installGlobals(): void {
   installDenoCompat();
   g.log ??= log;
   g.emit ??= emitResult;
+  g.__mcpxFinal ??= captureFinal;
   g.tools ??= tools;
   g.call ??= call;
   g.batch ??= batch;
+  g.generate ??= generate;
   g.readResource ??= readResource;
   g.artifact ??= artifact;
   g.ToolError ??= ToolError;
@@ -1463,6 +1753,76 @@ export async function batch(
   const body = await resp.json();
   if (!resp.ok || body.error) throw new Error(body.error ?? ("http " + resp.status));
   return body.results ?? [];
+}
+
+/** Options for one script-side generate() call (#1925, docs/script-generate.md). */
+export interface GenerateOptions {
+  prompt: string;
+  system?: string;
+  /** A profile name or a provider/model id; empty means model.default. */
+  model?: string;
+  /** The per-call token ask; nonpositive means unset. */
+  maxTokens?: number;
+  stop?: string[];
+  /** A positive Go duration string, e.g. "20s". */
+  timeout?: string;
+  /** A JSON Schema hint, passed to backends that support structured output. */
+  schema?: Record<string, unknown>;
+}
+
+/** The discriminated result of generate(): what answered, or why nothing did. */
+export type GenerateResult =
+  | { ok: true; text: string; model: string; provider: string }
+  | { ok: false; error: string; errorKind: "unavailable" | "timeout" | "rejected" | "provider" };
+
+/**
+ * Ask the daemon's configured model for text, in the middle of a script.
+ *
+ *     const res = await generate({ prompt: "summarise these rows", model: "summaries" });
+ *     if (res.ok) emit({ summary: res.text }); else log.info("generate unavailable: {error}", res);
+ *
+ * A model-side outcome is a value, never a throw -- the result says
+ * unavailable (nothing configured, or a path this surface does not
+ * install), timeout, rejected (the request itself was invalid) or
+ * provider (reached but failed). Only a missing or non-object options
+ * argument throws, because there is no request to describe. The call
+ * goes to the daemon like every other global: local launchers make no
+ * direct provider calls.
+ */
+export async function generate(options: GenerateOptions): Promise<GenerateResult> {
+  if (!options || typeof options !== "object" || Array.isArray(options)) {
+    throw new TypeError("generate: an options object is required");
+  }
+  let resp: any;
+  try {
+    resp = await TRANSPORT.fetch(base() + "/v1/generate", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-mcpx-session": SESSION,
+        "x-mcpx-call": SESSION,
+        "x-mcpx-cwd": env("MCPX_CWD"),
+        "x-mcpx-pid": env("MCPX_PID"),
+        "x-mcpx-parent-session": env("MCPX_PARENT_SESSION_ID"),
+        "x-mcpx-run": env("MCPX_RUN"),
+        "x-mcpx-settings": asciiHeader(env("MCPX_SETTINGS")),
+      },
+      body: JSON.stringify(options),
+    });
+  } catch (e) {
+    return {
+      ok: false,
+      error: "generate: the daemon could not be reached: " + (e instanceof Error ? e.message : String(e)),
+      errorKind: "provider",
+    };
+  }
+  const body = await resp.json().catch(() => null);
+  if (body && typeof body.ok === "boolean") return body as GenerateResult;
+  return {
+    ok: false,
+    error: "generate: the daemon answered http " + resp.status + " without a result",
+    errorKind: "provider",
+  };
 }
 
 /** Read an MCP resource URI. */
@@ -1668,10 +2028,14 @@ func GlobalDeclarations(nss []Namespace) string {
 	b.WriteString("  const log: Logger;\n")
 	b.WriteString("  /** Stream a result before the script finishes. */\n")
 	b.WriteString("  const emit: (value: unknown) => void;\n")
+	b.WriteString("  /** The final-expression capture (CODE-19); installed by the runner, not for direct use. */\n")
+	b.WriteString("  const __mcpxFinal: typeof __mcpx.captureFinal;\n")
 	b.WriteString("  /** Call any tool by name. */\n")
 	b.WriteString("  const call: typeof __mcpx.call;\n")
 	b.WriteString("  /** Execute multiple tool calls in a single turn. */\n")
 	b.WriteString("  const batch: typeof __mcpx.batch;\n")
+	b.WriteString("  /** Ask the configured model for text, mid-script (#1925). */\n")
+	b.WriteString("  const generate: typeof __mcpx.generate;\n")
 	b.WriteString("  const readResource: typeof __mcpx.readResource;\n")
 	b.WriteString("  /** Hand a file back to whoever asked for this run. */\n")
 	b.WriteString("  const artifact: typeof __mcpx.artifact;\n")

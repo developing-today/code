@@ -15,7 +15,8 @@ use rusqlite::{Connection, OpenFlags};
 use crate::backend::SearchBackend;
 use crate::error::{Error, Result};
 use crate::filters::{
-    Filters, LOCAL_SHAPE, MESSAGE_SQL, NEIGHBORS_SQL, details_sql, fts_stmt, local_allowed_stmt,
+    Filters, LOCAL_SHAPE, MESSAGE_CHUNKS_SQL, MESSAGE_SQL, NEIGHBORS_SQL, details_sql, fts_stmt,
+    local_allowed_stmt,
 };
 use crate::types::{
     BranchHit, BranchPools, BranchQuery, ChunkDetail, MessageRow, NeighborRow, Row, Stmt, Value,
@@ -100,6 +101,11 @@ pub struct LocalBackend {
     /// Diagnostics the Python keeps; not part of the envelope.
     pub sens_source: String,
     pub chunk_sens_source: String,
+    /// The effective classification-manifest surface (design §7):
+    /// the loaded manifest (or the built-in fallback) and its
+    /// provenance, in the same pattern as `sens_source`.
+    pub manifest: crate::manifest::Manifest,
+    pub manifest_source: String,
     vec_sources: Vec<VecSource>,
     matrix: Mutex<Option<Option<Matrix>>>,
 }
@@ -132,12 +138,34 @@ impl LocalBackend {
             notes: Mutex::new(Vec::new()),
             sens_source: String::new(),
             chunk_sens_source: String::new(),
+            manifest: crate::manifest::builtin_manifest(),
+            manifest_source: String::new(),
             vec_sources: Vec::new(),
             matrix: Mutex::new(None),
         };
         be.setup_views()?;
+        be.load_manifest_surface();
         be.vec_sources = be.find_vec_sources(vecdb_arg)?;
         Ok(be)
+    }
+
+    /// Load the classification manifest (design §§3/7): from the
+    /// corpus DB itself, or the attached publish copy — the same
+    /// places `session_labels` comes from. A rejected manifest falls
+    /// back to the built-in surface with a warning note, never an
+    /// error (§7: fall back, loudly, never widen).
+    fn load_manifest_surface(&mut self) {
+        let loaded = {
+            let con = self.con.lock().expect("connection mutex");
+            crate::manifest::load_manifest(&con, &["main", "aux"])
+        };
+        if let Some(w) = &loaded.warning {
+            self.push_note(format!(
+                "WARNING: classification manifest rejected ({w}) — built-in filter surface applies"
+            ));
+        }
+        self.manifest_source = loaded.describe();
+        self.manifest = loaded.manifest;
     }
 
     fn push_note(&self, note: String) {
@@ -355,11 +383,7 @@ impl LocalBackend {
         let mut prepared = con
             .prepare(&stmt.sql)
             .map_err(|e| Error::backend(e.to_string()))?;
-        let col_names: Vec<String> = prepared
-            .column_names()
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let col_names: Vec<String> = prepared.column_names().map(str::to_string).collect();
         let params: Vec<RValue> = stmt.args.iter().map(to_rvalue).collect();
         let mut rows = prepared
             .query(rusqlite::params_from_iter(params.iter()))
@@ -585,6 +609,10 @@ impl SearchBackend for LocalBackend {
         "local"
     }
 
+    fn manifest(&self) -> crate::manifest::Manifest {
+        self.manifest.clone()
+    }
+
     fn vec_table(&self) -> &str {
         &self.vec_table
     }
@@ -598,6 +626,17 @@ impl SearchBackend for LocalBackend {
     }
 
     fn branch_pools(&self, q: &BranchQuery, filters: &Filters) -> Result<BranchPools> {
+        // Corpus scoping (#16880) is enforced at shard selection in
+        // the fan-out; this single-store backend carries no
+        // per-corpus branch filter, so a scoped query fails closed
+        // here rather than serving unscoped results.
+        if !filters.corpora.is_empty() {
+            return Err(Error::fatal(
+                "corpus scoping is unavailable on the single-store backend: its branch \
+                 queries carry no per-corpus filter; corpus scopes are served by the \
+                 shard fan-out (#16880)",
+            ));
+        }
         let mut pools = BranchPools::default();
         if let Some(me) = &q.match_expr {
             let rows = self.execute(&fts_stmt(LOCAL_SHAPE, filters, me, q.pool))?;
@@ -614,7 +653,9 @@ impl SearchBackend for LocalBackend {
         if let Some(qvec) = &q.query_vector {
             let rows = self.execute(&local_allowed_stmt(LOCAL_SHAPE, filters))?;
             let allowed: HashSet<i64> = rows.iter().filter_map(|r| r.get_i64("cid")).collect();
-            let hits = self.vector_search(qvec, Some(&allowed), q.pool)?;
+            // #5774: shard_top_k / global_top_k bind the monolith's
+            // single-shard vector pool (see BranchQuery::vector_pool_limit).
+            let hits = self.vector_search(qvec, Some(&allowed), q.vector_pool_limit())?;
             pools.vector = hits
                 .into_iter()
                 .map(|(cid, sim)| BranchHit {
@@ -636,6 +677,14 @@ impl SearchBackend for LocalBackend {
         Ok(rows.iter().filter_map(detail_from_row).collect())
     }
 
+    fn chunk_ids_by_hash(&self, canonical_hash: &str) -> Result<Vec<i64>> {
+        let rows = self.execute(&Stmt::new(
+            "SELECT id FROM chunks WHERE content_hash = ?1 ORDER BY id",
+            vec![Value::text(canonical_hash)],
+        ))?;
+        Ok(rows.iter().filter_map(|row| row.get_i64("id")).collect())
+    }
+
     fn neighbors(&self, message_id: &str, chunk_idx: i64, n: i64) -> Result<Vec<NeighborRow>> {
         let rows = self.execute(&Stmt::new(
             NEIGHBORS_SQL,
@@ -644,6 +693,23 @@ impl SearchBackend for LocalBackend {
                 Value::Integer(chunk_idx - n),
                 Value::Integer(chunk_idx + n),
             ],
+        ))?;
+        Ok(rows
+            .iter()
+            .filter_map(|r| {
+                Some(NeighborRow {
+                    chunk_id: r.get_i64("id")?,
+                    chunk_idx: r.get_i64("chunk_idx")?,
+                    text: r.get_text("text")?.to_string(),
+                })
+            })
+            .collect())
+    }
+
+    fn message_chunks(&self, message_id: &str) -> Result<Vec<NeighborRow>> {
+        let rows = self.execute(&Stmt::new(
+            MESSAGE_CHUNKS_SQL,
+            vec![Value::text(message_id)],
         ))?;
         Ok(rows
             .iter()

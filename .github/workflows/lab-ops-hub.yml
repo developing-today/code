@@ -21,6 +21,14 @@ name: lab-ops-hub
 
 on:
   workflow_dispatch:
+  # Push-to-main only, per the 2026-11-13 main-only CI policy
+  # (.github/ci-policy.md): no pull_request triggers anywhere in
+  # this repo. The suites verify main on every package-touching
+  # merge; workflow_dispatch covers manual runs.
+  schedule:
+    # Nightly instead of on every push to main (Drew, 2026-11-16; see
+    # .github/ci-policy.md "Nightly main CI").
+    - cron: "17 7 * * *"
 
 permissions:
   contents: read
@@ -44,7 +52,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.1.0
         with:
           node-version: 24
 

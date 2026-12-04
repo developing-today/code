@@ -6,10 +6,11 @@
 #   whatever staging produced — a dataset member deleted/renamed at
 #   the source silently shrank the backup set with every check green.
 #   The script now declares the expected set once (EXPECTED_SET):
-#   10 aggregator state files are REQUIRED, meta-quota-export files are
-#   OPTIONAL, and db-dumps is required when the DB dump step ran
-#   (optional when it did not). The snapshots tree + 2 journal logs are
-#   OPTIONAL.
+#   12 aggregator state files are REQUIRED (decisions.json and
+#   decision-events.jsonl since #10293), meta-quota-export files are
+#   OPTIONAL, db-dumps and the Turso store exports are
+#   required when their step ran (optional when it did not). The
+#   snapshots tree + 2 journal logs are OPTIONAL.
 #   manifest.json records every member's status, and the verify step
 #   fails the run — naming the member, before any upload, cursor
 #   unchanged — when a required member is missing.
@@ -133,7 +134,8 @@ setup_home() {
   local f
   for f in actions.json comments.json fleet-feed.json quota-current.json \
     registry.json quota-gatherer-state.json quota-gatherer-heartbeat.json \
-    events.json coverage-snapshot.json aa-last-good.json; do
+    events.json coverage-snapshot.json aa-last-good.json \
+    decisions.json decision-events.jsonl; do
     printf '{}\n' >"$RUN_HOME/.local/state/pm-aggregator/$f"
   done
   printf '{}\n' >"$RUN_HOME/atlas/meta-quota-export/latest.json"
@@ -144,10 +146,13 @@ setup_home() {
 
 run_backup() {
   local name="$1"
+  shift
   HOME="$RUN_HOME" PATH="$BIN:$PATH" BWS_ACCESS_TOKEN="fake-token" \
     RCLONE_STUB_DIR="$TMP_ROOT/$name/rclone-store" \
     RCLONE_CALLS_LOG="$TMP_ROOT/$name/rclone-calls.log" \
     PM_DB_DUMP_SCRIPT="$DUMP_SCRIPT_ARG" \
+    PM_AGG_STORE_EXPORT=off \
+    "$@" \
     bash "$SCRIPT" 2026-10-28 >"$TMP_ROOT/$name.log" 2>&1
   RC=$?
   MARKER_AFTER="$(cat "$RUN_HOME/backups/dashboard/.last-run-epoch" 2>/dev/null || echo missing)"
@@ -225,6 +230,10 @@ else
 fi
 assert_member missing-optional aggregator/snapshots optional missing
 assert_member missing-optional db-dumps optional missing
+# The Turso store exports are conditionally required only when the
+# export ran (backend=file in this harness, so optional).
+assert_member missing-optional turso/agg_actions.json optional missing
+assert_member missing-optional turso/orch_runs.json optional missing
 assert_member missing-optional aggregator/actions.json required present
 assert_member missing-optional meta-quota-export/latest.json optional missing
 assert_member missing-optional meta-quota-export/history.jsonl optional missing
@@ -237,11 +246,68 @@ fi
 if manifest_json missing-optional | python3 -c '
 import json, sys
 m = json.load(sys.stdin)
-sys.exit(0 if len(m.get("expected", [])) == 19 else 1)
+sys.exit(0 if len(m.get("expected", [])) == 48 else 1)
 '; then
-  ok "missing-optional: manifest lists all 19 expected members"
+  ok "missing-optional: manifest lists all 48 expected members"
 else
-  fail "missing-optional: manifest expected list is not the full 19-member set"
+  fail "missing-optional: manifest expected list is not the full 48-member set"
+fi
+
+# --- decisions ledger is required (#10293) -----------------------------------
+setup_home decisions-deleted
+rm "$RUN_HOME/.local/state/pm-aggregator/decisions.json"
+run_backup decisions-deleted
+if [[ $RC -ne 0 ]] && grep -q 'FAILED required dataset member missing: aggregator/decisions.json' "$TMP_ROOT/decisions-deleted.log"; then
+  ok "decisions-deleted: run fails naming aggregator/decisions.json"
+else
+  fail "decisions-deleted: expected a failed run naming decisions.json, rc=$RC; log: $(cat "$TMP_ROOT/decisions-deleted.log")"
+fi
+if [[ $MARKER_AFTER == "$PRESET" ]]; then
+  ok "decisions-deleted: journal marker unchanged"
+else
+  fail "decisions-deleted: marker advanced — was $PRESET, now $MARKER_AFTER"
+fi
+assert_member decisions-deleted aggregator/decisions.json required missing
+
+# --- ledger companions staged; unclassified state named (#10293) ---------------
+setup_home ledger-staged
+agg="$RUN_HOME/.local/state/pm-aggregator"
+printf '{"id":"e1"}\n' >"$agg/decision-events-outbox.jsonl"
+printf '{"offset":1}\n' >"$agg/decision-events-outbox.jsonl.sync-state.json"
+printf '{}\n' >"$agg/needs-drew.json"
+printf '{}\n' >"$agg/needs-user.json"
+mkdir -p "$agg/digests"
+printf '{}\n' >"$agg/digests/daily-2026-10-27.json"
+printf '{}\n' >"$agg/board.json"          # derived: not archived, not flagged
+printf '{}\n' >"$agg/events.json.tmp-1-2" # write temp: skipped
+printf '{}\n' >"$agg/mystery-state.json"  # nobody classified this one
+run_backup ledger-staged
+if [[ $RC -eq 0 ]]; then
+  ok "ledger-staged: script exited 0"
+else
+  fail "ledger-staged: expected exit 0, got $RC; log: $(cat "$TMP_ROOT/ledger-staged.log")"
+fi
+assert_member ledger-staged aggregator/decisions.json required present
+assert_member ledger-staged aggregator/decision-events.jsonl required present
+assert_member ledger-staged aggregator/decision-events-outbox.jsonl optional present
+assert_member ledger-staged aggregator/decision-events-outbox.jsonl.sync-state.json optional present
+assert_member ledger-staged aggregator/needs-drew.json optional present
+assert_member ledger-staged aggregator/needs-user.json optional present
+assert_member ledger-staged aggregator/notifications.jsonl optional missing
+assert_member ledger-staged aggregator/digests optional present
+if manifest_json ledger-staged | python3 -c '
+import json, sys
+m = json.load(sys.stdin)
+sys.exit(0 if m.get("unclassified") == ["mystery-state.json"] else 1)
+'; then
+  ok "ledger-staged: manifest names only the unclassified state file"
+else
+  fail "ledger-staged: manifest unclassified list is wrong: $(manifest_json ledger-staged)"
+fi
+if grep -q 'WARN unclassified state file .*/mystery-state.json' "$TMP_ROOT/ledger-staged.log"; then
+  ok "ledger-staged: log names the unclassified state file"
+else
+  fail "ledger-staged: no WARN naming the unclassified file: $(cat "$TMP_ROOT/ledger-staged.log")"
 fi
 
 # --- dump step ran but produced no dir: conditionally required ----------------
@@ -271,6 +337,79 @@ fi
 assert_member dump-ran-with-dir db-dumps required present
 assert_member dump-ran-with-dir meta-quota-export/latest.json optional present
 assert_member dump-ran-with-dir meta-quota-export/history.jsonl optional present
+
+# --- file backend: remote store export not applicable ---------------------------
+# Default PM_AGG_STORE_EXPORT=auto with no $AGG/.env (or a backend=file
+# .env) runs no store export: the turso/ members stay conditional/optional
+# and the run is green.
+setup_home file-backend
+run_backup file-backend env -u PM_AGG_STORE_EXPORT
+if [[ $RC -eq 0 ]]; then
+  ok "file-backend: script exited 0"
+else
+  fail "file-backend: expected exit 0, got $RC; log: $(cat "$TMP_ROOT/file-backend.log")"
+fi
+assert_member file-backend turso/agg_actions.json optional missing
+if grep -q 'remote store export not applicable' "$TMP_ROOT/file-backend.log"; then
+  ok "file-backend: log names the skipped store export"
+else
+  fail "file-backend: log does not name the skipped export: $(cat "$TMP_ROOT/file-backend.log")"
+fi
+
+# --- turso backend, export off: not applicable ----------------------------------
+setup_home turso-backend-off
+printf 'PM_AGG_STORE_BACKEND=turso\n' >"$RUN_HOME/.local/state/pm-aggregator/.env"
+run_backup turso-backend-off
+if [[ $RC -eq 0 ]]; then
+  ok "turso-backend-off: script exited 0"
+else
+  fail "turso-backend-off: expected exit 0, got $RC; log: $(cat "$TMP_ROOT/turso-backend-off.log")"
+fi
+assert_member turso-backend-off turso/agg_actions.json optional missing
+
+# --- Turso exporter stages every required table, no credentials in fixtures ---
+setup_home turso-export
+# The exporter stub is executed directly by the backup script, so its
+# shebang must be the resolved $BASH like every other stub in this
+# suite: a literal #!/usr/bin/env bash cannot exec in the
+# laptop-backups flake-check sandbox, which has no /usr/bin/env
+# (#17789 — the export step died with "bad interpreter" there while
+# passing on hosts that have one).
+EXPORTER="$TMP_ROOT/turso-fixture-exporter"
+{
+  printf '#!%s\n' "$BASH"
+  cat <<'STUBEOF'
+set -eu
+[[ "$1" == --output-dir && $# == 2 ]]
+mkdir -p "$2"
+for table in agg_actions agg_activity_ingestion agg_activity_gaps agg_usage_snapshots agg_store_documents alerts_incidents alerts_incident_events alerts_push_subscriptions alerts_notification_sends orch_runs push_endpoints push_preferences push_item_stages push_item_stage_events push_registry_meta; do
+  printf '[]' >"$2/$table.json"
+done
+STUBEOF
+} >"$EXPORTER"
+chmod +x "$EXPORTER"
+PATH="$BIN:$PATH" HOME="$RUN_HOME" BWS_ACCESS_TOKEN=fake-token \
+  RCLONE_STUB_DIR="$TMP_ROOT/turso-export/rclone-store" \
+  RCLONE_CALLS_LOG="$TMP_ROOT/turso-export/rclone-calls.log" \
+  PM_DB_DUMP_SCRIPT="$DUMP_SCRIPT_ARG" PM_AGG_STORE_BACKEND=turso \
+  PM_AGG_TURSO_EXPORT_BIN="$EXPORTER" \
+  bash "$SCRIPT" 2026-10-28 >"$TMP_ROOT/turso-export.log" 2>&1
+RC=$?
+if [[ $RC -eq 0 ]]; then ok "turso-export: completed"; else fail "turso-export: rc=$RC $(cat "$TMP_ROOT/turso-export.log")"; fi
+assert_member turso-export turso/agg_actions.json required present
+assert_member turso-export turso/alerts_push_subscriptions.json required present
+assert_member turso-export turso/orch_runs.json required present
+assert_member turso-export turso/push_endpoints.json optional present
+
+setup_home turso-missing
+PATH="$BIN:$PATH" HOME="$RUN_HOME" BWS_ACCESS_TOKEN=fake-token \
+  RCLONE_STUB_DIR="$TMP_ROOT/turso-missing/rclone-store" \
+  RCLONE_CALLS_LOG="$TMP_ROOT/turso-missing/rclone-calls.log" \
+  PM_DB_DUMP_SCRIPT="$DUMP_SCRIPT_ARG" PM_AGG_STORE_BACKEND=turso \
+  PM_AGG_TURSO_EXPORT_BIN=/nonexistent/turso-exporter \
+  bash "$SCRIPT" 2026-10-28 >"$TMP_ROOT/turso-missing.log" 2>&1
+RC=$?
+if [[ $RC -ne 0 ]] && no_upload turso-missing; then ok "turso-missing: fails without uploading"; else fail "turso-missing: did not fail closed"; fi
 
 if ((failures > 0)); then
   echo "pm-dashboard-backup manifest tests: $failures failure(s)" >&2

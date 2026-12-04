@@ -1,5 +1,5 @@
 // Activity ingestion for the cross-stack stream (#3321): the
-// watchdog-event and Kaneo-change writers that map external activity
+// watchdog-event, Kaneo-change, and GitHub-hot-list writers that map external activity
 // into the #1739 StreamEvent log, with the ingestion discipline the
 // local fire-and-forget writers never needed:
 //
@@ -30,14 +30,13 @@
 //   recovery/backfill pass flips the gap's status; the /events page
 //   renders open gaps as holes, never as coverage.
 //
-// The GitHub slice is deliberately NOT here: #3321's boundary says
-// GitHub activity reuses the #2072 webhook/hot-list ingestion rather
-// than a competing receiver, and #2072 has not landed. The coverage
-// table below states that plainly (github: unsupported) instead of
-// implying coverage that does not exist.
+// GitHub activity is consumed from #2072's append-only hot list; this
+// module does not create a competing webhook receiver. Coverage below
+// describes exactly what that bounded source can and cannot represent.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { EventsStore } from "./events.ts";
+import { esc } from "./esc.ts";
+import { type EventsStore, MAX_SOURCE_LINK_LENGTH } from "./events.ts";
 import type { TierItem } from "./model.ts";
 import { isIsoDate, isNonNegative } from "./validate.ts";
 
@@ -50,7 +49,7 @@ export interface ActivityDelivery {
   sourceId: string;
   /** ISO timestamp of the change at the source. */
   at: string;
-  /** StreamEvent kind ("watchdog-event" | "kaneo-change"). */
+  /** StreamEvent kind ("watchdog-event" | "kaneo-change" | "github-event"). */
   kind: string;
   /** StreamEvent ref (the item the change concerns). */
   ref: string;
@@ -96,13 +95,35 @@ export const ACTIVITY_SOURCE_COVERAGE: readonly ActivityCoverage[] = [
   },
   {
     source: "github",
-    status: "unsupported",
-    supported: "Nothing yet.",
+    status: "supported",
+    supported:
+      "Normalized issue, pull-request, comment/review, and push-commit rows present in the #2072/#5204 projector hot list are consumed into github-event records with the hot-list event id and source URL. The consumer checkpoint advances only after a complete fixed-high-water sweep is durably ingested.",
     unsupported:
-      "All GitHub activity. #3321's boundary forbids a competing receiver: GitHub events enter through the #2072 webhook/hot-list ingestion, which has not landed. When it does, its writer joins this module with the same checkpoint/dedupe discipline.",
-    historical: "None claimed. GitHub's own history stays in GitHub until #2072 lands.",
+      "GitHub activity not represented by the hot-list webhook mapping, raw webhook bodies, and webhook deliveries the projector never received. This consumer cannot independently detect or reconstruct missing upstream webhook deliveries; a receiver outage or hot-list API outage is surfaced as a source gap instead of complete history.",
+    historical:
+      "Only rows retained in the #5204 hot list, from that ledger's start. A new consumer begins at the persisted checkpoint (zero on first use) and can consume rows already in the ledger; no pre-ledger GitHub history is claimed.",
   },
 ];
+
+export type ActivitySourceState = "unconfigured" | "current" | "lagging" | "outage" | "unrecoverable";
+
+/** Durable operational status for a source consumer. Cursor distance is
+ *  intentionally not named an event count: hot-list sequence numbers are
+ *  monotonic but not necessarily dense. */
+export interface ActivitySourceStatus {
+  source: string;
+  state: ActivitySourceState;
+  consumer: string | null;
+  /** Last source seq processed locally, including an in-progress fixed sweep. */
+  cursor: number | null;
+  /** Last cursor the projector has durably acknowledged. */
+  checkpointCursor: number | null;
+  highWater: number | null;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  updatedAt: string;
+  error?: string;
+}
 
 // Cap `t` at `max` UTF-16 code units, but never leave half of a surrogate
 // pair at the cut (#7725, mirroring the #7694/#7711 capUnits guard in
@@ -133,6 +154,80 @@ export function watchdogDeliveries(items: readonly TierItem[]): ActivityDelivery
     ref: item.id,
     summary: capUnits(item.title, 500),
   }));
+}
+
+export interface GithubHotEvent {
+  seq: number;
+  event_id: string;
+  delivery_id: string | null;
+  repo: string;
+  event: string;
+  action: string | null;
+  ref: string | null;
+  actor: string | null;
+  source_url: string | null;
+  source_timestamp: string | null;
+  received_at: string;
+}
+
+function validGithubTimestamp(value: string | null): string | null {
+  if (!value || !Number.isFinite(Date.parse(value))) return null;
+  return new Date(value).toISOString();
+}
+
+function githubSourceLink(event: GithubHotEvent): string {
+  if (event.source_url) {
+    try {
+      const url = new URL(event.source_url);
+      if (
+        url.protocol === "https:" &&
+        !url.username &&
+        !url.password &&
+        (url.hostname === "github.com" || url.hostname === "www.github.com")
+      ) {
+        return url.toString();
+      }
+    } catch {
+      // Fall through to the canonical repository link.
+    }
+  }
+  const repo = event.repo.trim();
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error("invalid_hot_event_repo");
+  return `https://github.com/${repo}`;
+}
+
+/** Map one normalized #5204 hot-list row into the #1739 activity contract.
+ *  `event_id` is the source identity, so EventsStore persists the stable
+ *  `activity:github:<event_id>` id and retries remain dedupe-safe. */
+export function githubHotEventDelivery(event: GithubHotEvent): ActivityDelivery {
+  const sourceId = event.event_id.trim();
+  const repo = event.repo.trim();
+  const kind = event.event.trim();
+  if (!sourceId) throw new Error("invalid_hot_event_id");
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw new Error("invalid_hot_event_repo");
+  if (!kind) throw new Error("invalid_hot_event_kind");
+  const at = validGithubTimestamp(event.source_timestamp) ?? validGithubTimestamp(event.received_at);
+  if (!at) throw new Error("invalid_hot_event_timestamp");
+  const sourceRef = event.ref?.trim() ?? "";
+  // EventsStore rejects refs longer than 300 characters or containing
+  // whitespace. Keep the original source ref visible in the bounded
+  // summary, but use the repository as a valid contract ref so one odd
+  // upstream branch name cannot permanently stall this hot-list page.
+  const ref = sourceRef && sourceRef.length <= 300 && !/\s/.test(sourceRef) ? sourceRef : repo;
+  const action = event.action?.trim();
+  const actor = event.actor?.trim();
+  const description = [event.event, action].filter(Boolean).join(" ");
+  const subject = sourceRef ? ` ref ${capUnits(sourceRef, 300)}` : "";
+  const by = actor ? ` by ${actor}` : "";
+  return {
+    source: "github",
+    sourceId,
+    at,
+    kind: "github-event",
+    ref,
+    summary: capUnits(`GitHub ${description} in ${repo}${subject}${by}`, 500),
+    link: githubSourceLink(event),
+  };
 }
 
 /** Pins each watchdog breach episode to the `since` it was FIRST
@@ -288,6 +383,7 @@ export interface IngestionFile {
   checkpoints: Record<string, SourceCheckpoint>;
   seen: Record<string, string[]>;
   gaps: GapRecord[];
+  sourceStatus?: Record<string, ActivitySourceStatus>;
 }
 
 /** Per-source seen-id bound: dedupe memory is finite by design; an id
@@ -325,14 +421,48 @@ function isCheckpoint(v: unknown): v is SourceCheckpoint {
   );
 }
 
+function isActivitySourceStatus(v: unknown): v is ActivitySourceStatus {
+  if (typeof v !== "object" || v === null) return false;
+  const s = v as Record<string, unknown>;
+  const cursor = (n: unknown): boolean => n === null || (Number.isSafeInteger(n) && Number(n) >= 0);
+  return (
+    typeof s.source === "string" &&
+    (s.state === "unconfigured" ||
+      s.state === "current" ||
+      s.state === "lagging" ||
+      s.state === "outage" ||
+      s.state === "unrecoverable") &&
+    (s.consumer === null || typeof s.consumer === "string") &&
+    cursor(s.cursor) &&
+    cursor(s.checkpointCursor) &&
+    cursor(s.highWater) &&
+    (s.lastAttemptAt === null || typeof s.lastAttemptAt === "string") &&
+    (s.lastSuccessAt === null || typeof s.lastSuccessAt === "string") &&
+    typeof s.updatedAt === "string" &&
+    (s.error === undefined || typeof s.error === "string")
+  );
+}
+
+export interface ActivityRemote {
+  /** The whole ingestion document, or null when the remote store is empty. */
+  load(): Promise<IngestionFile | null>;
+  /** Upsert the current checkpoints, seen sets, statuses and gaps. */
+  save(data: IngestionFile): Promise<void>;
+}
+
 export class IngestionStore {
-  private data: IngestionFile = { version: 1, checkpoints: {}, seen: {}, gaps: [] };
+  private data: IngestionFile = { version: 1, checkpoints: {}, seen: {}, gaps: [], sourceStatus: {} };
   private loadPromise: Promise<void> | null = null;
   private ingestChain: Promise<void> = Promise.resolve();
   private writeChain: Promise<void> = Promise.resolve();
   private writeSeq = 0;
 
-  constructor(private readonly file: string) {}
+  constructor(
+    private readonly file: string,
+    /** #6815: when set, the store uses this backend instead of the file.
+     *  The file is then never read or written (no dual write). */
+    private readonly remote?: ActivityRemote,
+  ) {}
 
   async load(): Promise<void> {
     if (!this.loadPromise) this.loadPromise = this.doLoad();
@@ -340,6 +470,11 @@ export class IngestionStore {
   }
 
   private async doLoad(): Promise<void> {
+    if (this.remote) {
+      const stored = await this.remote.load();
+      if (stored) this.data = stored;
+      return;
+    }
     let raw: string;
     try {
       raw = await readFile(this.file, "utf8");
@@ -359,6 +494,12 @@ export class IngestionStore {
         throw new Error("seen is not an object");
       }
       if (!Array.isArray(f.gaps)) throw new Error("gaps is not an array");
+      if (
+        f.sourceStatus !== undefined &&
+        (typeof f.sourceStatus !== "object" || f.sourceStatus === null || Array.isArray(f.sourceStatus))
+      ) {
+        throw new Error("sourceStatus is not an object");
+      }
       for (const cp of Object.values(f.checkpoints)) {
         if (!isCheckpoint(cp)) throw new Error("a checkpoint row is malformed");
       }
@@ -370,11 +511,15 @@ export class IngestionStore {
       for (const gap of f.gaps) {
         if (!isGapRecord(gap)) throw new Error("a gap row is malformed");
       }
+      for (const status of Object.values(f.sourceStatus ?? {})) {
+        if (!isActivitySourceStatus(status)) throw new Error("a source status row is malformed");
+      }
       this.data = {
         version: 1,
         checkpoints: f.checkpoints as Record<string, SourceCheckpoint>,
         seen: f.seen as Record<string, string[]>,
         gaps: f.gaps as GapRecord[],
+        sourceStatus: (f.sourceStatus ?? {}) as Record<string, ActivitySourceStatus>,
       };
     } catch (err) {
       await this.quarantine(`is unparseable (${err instanceof Error ? err.message : String(err)})`);
@@ -399,6 +544,10 @@ export class IngestionStore {
 
   private persist(): Promise<void> {
     const run = this.writeChain.then(async () => {
+      if (this.remote) {
+        await this.remote.save(this.data);
+        return;
+      }
       await mkdir(dirname(this.file), { recursive: true });
       const tmp = `${this.file}.tmp-${process.pid}-${++this.writeSeq}`;
       await writeFile(tmp, JSON.stringify(this.data, null, 2));
@@ -432,6 +581,25 @@ export class IngestionStore {
     return [...this.data.gaps].sort((a, b) => Date.parse(a.from) - Date.parse(b.from));
   }
 
+  async sourceStatuses(): Promise<ActivitySourceStatus[]> {
+    await this.load();
+    return Object.values(this.data.sourceStatus ?? {}).sort((a, b) => a.source.localeCompare(b.source));
+  }
+
+  async setSourceStatus(status: ActivitySourceStatus): Promise<void> {
+    await this.load();
+    if (!this.data.sourceStatus) this.data.sourceStatus = {};
+    this.data.sourceStatus[status.source] = status;
+    await this.persist();
+  }
+
+  /** Whole current document, for backfills and store migration
+   *  (#6815). Returns a copy so callers cannot mutate store state. */
+  async documentForExport(): Promise<IngestionFile> {
+    await this.load();
+    return structuredClone(this.data);
+  }
+
   /**
    * Ingest deliveries into the stream with dedupe + checkpointing.
    * A delivery whose sourceId is already in the source's seen set is
@@ -452,7 +620,13 @@ export class IngestionStore {
   async ingest(
     events: Pick<EventsStore, "record">,
     deliveries: readonly ActivityDelivery[],
-  ): Promise<{ ingested: number; duplicates: number; failed: number; failedIds: string[] }> {
+  ): Promise<{
+    ingested: number;
+    duplicates: number;
+    failed: number;
+    failedIds: string[];
+    rejectedLinkIds: string[];
+  }> {
     const run = this.ingestChain.then(() => this.ingestSerialized(events, deliveries));
     this.ingestChain = run.then(
       () => {},
@@ -464,24 +638,48 @@ export class IngestionStore {
   private async ingestSerialized(
     events: Pick<EventsStore, "record">,
     deliveries: readonly ActivityDelivery[],
-  ): Promise<{ ingested: number; duplicates: number; failed: number; failedIds: string[] }> {
+  ): Promise<{
+    ingested: number;
+    duplicates: number;
+    failed: number;
+    failedIds: string[];
+    rejectedLinkIds: string[];
+  }> {
     await this.load();
     let ingested = 0;
     let duplicates = 0;
     let failed = 0;
     const failedIds: string[] = [];
+    const rejectedLinkIds: string[] = [];
     let dirty = false;
+    // A replay batch may contain thousands of deliveries; build each persisted
+    // seen list's lookup index once instead of rescanning it for every delivery.
+    // A singleton stays on the scan path without allocating an unused index.
+    const seenBySource = deliveries.length > 1 ? new Map<string, Map<string, number>>() : undefined;
     for (const d of deliveries) {
-      const seen = (this.data.seen[d.source] ??= []);
-      const cp = (this.data.checkpoints[d.source] ??= {
-        source: d.source,
-        lastSourceId: null,
-        lastEventAt: null,
-        deliveries: 0,
-        duplicates: 0,
-        updatedAt: new Date().toISOString(),
-      });
-      if (seen.includes(d.sourceId)) {
+      let seen = this.data.seen[d.source];
+      if (!seen) this.data.seen[d.source] = seen = [];
+      let seenCounts = seenBySource?.get(d.source);
+      if (!seenCounts && seenBySource) {
+        seenCounts = new Map();
+        // Loaded lists may contain repeated ids; counts preserve membership
+        // until the last copy is evicted, just like the persisted array.
+        for (const id of seen) seenCounts.set(id, (seenCounts.get(id) ?? 0) + 1);
+        seenBySource.set(d.source, seenCounts);
+      }
+      let cp = this.data.checkpoints[d.source];
+      if (!cp) {
+        cp = {
+          source: d.source,
+          lastSourceId: null,
+          lastEventAt: null,
+          deliveries: 0,
+          duplicates: 0,
+          updatedAt: new Date().toISOString(),
+        };
+        this.data.checkpoints[d.source] = cp;
+      }
+      if (seenCounts ? seenCounts.has(d.sourceId) : seen.includes(d.sourceId)) {
         duplicates++;
         cp.duplicates++;
         cp.updatedAt = new Date().toISOString();
@@ -493,6 +691,17 @@ export class IngestionStore {
         // the record in the retry outbox and rethrows; the replay of this
         // delivery re-presents the same id and returns the landed record
         // instead of appending a duplicate (the v1 rollback this replaces).
+        //
+        // Source-link bound (#16069): the event schema caps
+        // `source.link` at MAX_SOURCE_LINK_LENGTH, and an over-limit
+        // provider link is a data-shape problem, not a retryable
+        // failure — handing it to record() would throw every replay
+        // forever while journaling nothing. Reject the link but
+        // preserve the rest of the event: the delivery still ingests
+        // (and is marked seen, so replay does not retry it), and the
+        // rejection is reported in `rejectedLinkIds`.
+        const linkRejected = typeof d.link === "string" && d.link.length > MAX_SOURCE_LINK_LENGTH;
+        if (linkRejected) rejectedLinkIds.push(d.sourceId);
         await events.record({
           id: `activity:${d.source}:${d.sourceId}`,
           at: d.at,
@@ -500,6 +709,10 @@ export class IngestionStore {
           kind: d.kind,
           ref: d.ref,
           summary: capUnits(d.link ? `${d.summary} — ${d.link}` : d.summary, 500),
+          source: {
+            identity: `pm-stack/aggregator/activity/${d.source}`,
+            ...(d.link && !linkRejected ? { link: d.link } : {}),
+          },
         });
       } catch (err) {
         failed++;
@@ -511,7 +724,17 @@ export class IngestionStore {
         continue;
       }
       seen.push(d.sourceId);
-      if (seen.length > SEEN_RETENTION_MAX) seen.splice(0, seen.length - SEEN_RETENTION_MAX);
+      seenCounts?.set(d.sourceId, 1);
+      if (seen.length > SEEN_RETENTION_MAX) {
+        const evicted = seen.splice(0, seen.length - SEEN_RETENTION_MAX);
+        if (seenCounts) {
+          for (const sourceId of evicted) {
+            const remaining = seenCounts.get(sourceId)! - 1;
+            if (remaining) seenCounts.set(sourceId, remaining);
+            else seenCounts.delete(sourceId);
+          }
+        }
+      }
       cp.deliveries++;
       cp.lastSourceId = d.sourceId;
       if (!cp.lastEventAt || Date.parse(d.at) >= Date.parse(cp.lastEventAt)) cp.lastEventAt = d.at;
@@ -520,7 +743,7 @@ export class IngestionStore {
       dirty = true;
     }
     if (dirty) await this.persist();
-    return { ingested, duplicates, failed, failedIds };
+    return { ingested, duplicates, failed, failedIds, rejectedLinkIds };
   }
 
   /** Record (or extend) an open gap for a source window. An already
@@ -535,8 +758,13 @@ export class IngestionStore {
       await this.persist();
       return open;
     }
+    const baseId = `gap:${source}:${from}`;
+    let id = baseId;
+    for (let suffix = 1; this.data.gaps.some((gap) => gap.id === id); suffix++) {
+      id = `${baseId}:${suffix}`;
+    }
     const gap: GapRecord = {
-      id: `gap:${source}:${from}`,
+      id,
       source,
       from,
       to,
@@ -558,7 +786,10 @@ export class IngestionStore {
    *  failed poll. */
   async resolveGap(id: string, status: Exclude<GapStatus, "open">, to?: string): Promise<GapRecord | null> {
     await this.load();
-    const gap = this.data.gaps.find((g) => g.id === id);
+    // Prefer an open row if older persisted data contains duplicate IDs
+    // from a previously resolved episode and a later reopened gap.
+    const gap =
+      this.data.gaps.find((g) => g.id === id && g.status === "open") ?? this.data.gaps.find((g) => g.id === id);
     if (!gap || gap.status !== "open") return gap ?? null;
     if (to && Date.parse(to) > Date.parse(gap.to)) gap.to = to;
     gap.status = status;
@@ -578,8 +809,14 @@ export async function ingestActivity(
   store: IngestionStore,
   events: Pick<EventsStore, "record">,
   deliveries: readonly ActivityDelivery[],
-): Promise<{ ingested: number; duplicates: number; failed: number; failedIds: string[] }> {
-  if (!deliveries.length) return { ingested: 0, duplicates: 0, failed: 0, failedIds: [] };
+): Promise<{
+  ingested: number;
+  duplicates: number;
+  failed: number;
+  failedIds: string[];
+  rejectedLinkIds: string[];
+}> {
+  if (!deliveries.length) return { ingested: 0, duplicates: 0, failed: 0, failedIds: [], rejectedLinkIds: [] };
   try {
     return await store.ingest(events, deliveries);
   } catch (err) {
@@ -587,7 +824,13 @@ export async function ingestActivity(
       `[activity] WARNING: ingestion failed (${err instanceof Error ? err.message : String(err)}); ` +
         `deliveries stay unseen and a later pass can retry them.`,
     );
-    return { ingested: 0, duplicates: 0, failed: deliveries.length, failedIds: deliveries.map((d) => d.sourceId) };
+    return {
+      ingested: 0,
+      duplicates: 0,
+      failed: deliveries.length,
+      failedIds: deliveries.map((d) => d.sourceId),
+      rejectedLinkIds: [],
+    };
   }
 }
 
@@ -645,14 +888,6 @@ export function createWatchdogGapSyncQueue(): (
 }
 
 // -- rendering ---------------------------------------------------------------
-
-function esc(s: unknown): string {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 /** Render gap records for the /events page: a gap is a hole in the
  *  history, stated as one — never smoothed into apparent coverage. */

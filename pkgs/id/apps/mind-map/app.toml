@@ -1,0 +1,21 @@
+[app]
+id = "mind-map"
+name = "Mind Map"
+version = "0.1.0"
+description = "Stable-ID hierarchical mind map with cycle-rejecting reparenting, typed cross-links, and outline/semantic views."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/mind-map"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/mind-map-web.wasm"
+purity = "pure"
+permissions = []

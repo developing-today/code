@@ -877,8 +877,8 @@ func runDispatched(ctx context.Context, opts Options, d *dispatch) (*Result, err
 		// interpreter, tools and tracebacks see the file it is, while a
 		// raw dispatch keeps the interpreter, not the name, deciding.
 		suffix := ""
-		if d.language == codegen.Python.Name {
-			suffix = codegen.Python.ScriptExt
+		if lang, ok := codegen.Lookup(d.language); ok {
+			suffix = lang.ScriptExt
 		}
 		if workDir == "" {
 			wd, err := os.MkdirTemp("", "mcpx-run-")
@@ -929,7 +929,7 @@ func runDispatched(ctx context.Context, opts Options, d *dispatch) (*Result, err
 		return nil, err
 	}
 	dir = applyChdir(dir, d.chdir)
-	if d.lookupBin != "" {
+	if d.lookupBin != "" && (!devshellIsFlake(opts.Devshell) || !isRocInterpreter(d.lookupBin)) {
 		// The interpreter a shebang names is resolved here, against
 		// the directory the run actually moves to: deciding earlier
 		// would check relative PATH entries against mcpx's own
@@ -940,6 +940,12 @@ func runDispatched(ctx context.Context, opts Options, d *dispatch) (*Result, err
 			return nil, fmt.Errorf("runner: %s interpreter %q not found on PATH: %w", d.source, d.lookupBin, err)
 		}
 		d.bin = abs
+	} else if d.lookupBin != "" {
+		// A Roc shebang under a flake devshell is resolved by that shell,
+		// just like a .roc file dispatched by language. Looking it up on
+		// the host here would reject a compiler that exists only in the
+		// selected devshell.
+		d.bin = d.lookupBin
 	}
 
 	notice := ""
@@ -962,7 +968,21 @@ func runDispatched(ctx context.Context, opts Options, d *dispatch) (*Result, err
 
 	args := append(append([]string{}, d.args...), scriptPath)
 	args = append(args, opts.Args...)
-	cmd := exec.Command(d.bin, args...)
+	// The devshell setting applies to dispatched runs exactly as to
+	// runtime runs: without this wrap a Python or shebang-dispatched
+	// script silently ran on the host, and an invalid devshell value
+	// was never even validated (Codex review, PR #8381). Inside a
+	// flake the interpreter is invoked by the name it was dispatched
+	// under, so the shell resolves its own.
+	invoke := d.lookupBin
+	if invoke == "" {
+		invoke = filepath.Base(d.bin)
+	}
+	bin, cmdArgs, werr := wrapDevshell(opts.Devshell, devshellSpawnName(opts.Devshell, d.bin, invoke), args, exec.LookPath)
+	if werr != nil {
+		return nil, werr
+	}
+	cmd := exec.Command(bin, cmdArgs...)
 	cmd.Dir = dir
 	// The shebang's own environment comes first of the additions: env(1)
 	// would have started from the inherited environment (or an empty one,
@@ -1007,6 +1027,7 @@ func runDispatched(ctx context.Context, opts Options, d *dispatch) (*Result, err
 				Collect:     opts.CollectLogs,
 				Result:      opts.OnResult,
 				Artifact:    opts.OnArtifact,
+				Final:       opts.OnFinal,
 			})
 		}()
 		// The notice rides the same stream as the script's own stderr,

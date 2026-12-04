@@ -20,7 +20,7 @@ type OpSpec = {
   response: "json" | "response"
 }
 
-export const OPERATION_FINGERPRINT = "b550dece6a6208ddcdabac4a9da76397619772151487268e258da04090b4ff72"
+export const OPERATION_FINGERPRINT = "9da2562b7a5534d50a33820d1833bf342fb6c49770e17e511dbde37a46dcb91d"
 
 /** Every /v1 operation, by name. */
 export const OPS: Record<string, OpSpec> = {
@@ -189,6 +189,22 @@ export const OPS: Record<string, OpSpec> = {
       task: { in: "body" },
       session: { in: "body" },
       context: { in: "body" },
+    },
+    response: "json",
+  },
+  call_history: {
+    method: "GET",
+    path: "/v1/calls/{run}",
+    params: {
+      run: { in: "path", required: true },
+    },
+    response: "json",
+  },
+  call_history_begin: {
+    method: "POST",
+    path: "/v1/calls/{run}",
+    params: {
+      run: { in: "path", required: true },
     },
     response: "json",
   },
@@ -367,6 +383,22 @@ export const OPS: Record<string, OpSpec> = {
     },
     response: "json",
   },
+  generate: {
+    method: "POST",
+    path: "/v1/generate",
+    params: {
+      prompt: { in: "body", required: true },
+      system: { in: "body" },
+      model: { in: "body" },
+      maxTokens: { in: "body" },
+      stop: { in: "body" },
+      timeout: { in: "body" },
+      schema: { in: "body" },
+      session: { in: "body" },
+      context: { in: "body" },
+    },
+    response: "json",
+  },
   globals: {
     method: "GET",
     path: "/v1/globals.d.ts",
@@ -471,6 +503,38 @@ export const OPS: Record<string, OpSpec> = {
     params: {},
     response: "json",
   },
+  plugin_session_close: {
+    method: "DELETE",
+    path: "/v1/plugin-sessions/{id}",
+    params: {
+      id: { in: "path", required: true },
+    },
+    response: "json",
+  },
+  plugin_session_get: {
+    method: "GET",
+    path: "/v1/plugin-sessions/{id}",
+    params: {
+      id: { in: "path", required: true },
+    },
+    response: "json",
+  },
+  plugin_sessions_list: {
+    method: "GET",
+    path: "/v1/plugin-sessions",
+    params: {},
+    response: "json",
+  },
+  plugin_sessions_open: {
+    method: "POST",
+    path: "/v1/plugin-sessions",
+    params: {
+      plugin: { in: "body", required: true },
+      capabilities: { in: "body" },
+      hooks: { in: "body" },
+    },
+    response: "json",
+  },
   preflight: {
     method: "POST",
     path: "/v1/preflight",
@@ -507,6 +571,14 @@ export const OPS: Record<string, OpSpec> = {
   },
   recipe_get: {
     method: "GET",
+    path: "/v1/recipes/{name}",
+    params: {
+      name: { in: "path", required: true },
+    },
+    response: "json",
+  },
+  recipe_remove: {
+    method: "DELETE",
     path: "/v1/recipes/{name}",
     params: {
       name: { in: "path", required: true },
@@ -700,6 +772,14 @@ export const OPS: Record<string, OpSpec> = {
     params: {
       name: { in: "path", required: true },
       scope: { in: "query" },
+    },
+    response: "json",
+  },
+  session_kill: {
+    method: "POST",
+    path: "/v1/session/kill",
+    params: {
+      session: { in: "body", required: true },
     },
     response: "json",
   },
@@ -1065,6 +1145,20 @@ export class DaemonOps {
   }
 
   /**
+   * The tool calls one run has made. `GET /v1/calls/{run}`.
+   */
+  callHistory(args: { run: string }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("call_history", args, opts) as Promise<unknown>
+  }
+
+  /**
+   * Start keeping the tool calls of one run. `POST /v1/calls/{run}`.
+   */
+  callHistoryBegin(args: { run: string }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("call_history_begin", args, opts) as Promise<unknown>
+  }
+
+  /**
    * Call one tool, with the pair in the URL. `POST /v1/call/{server}/{tool}`.
    */
   callPath(args: { server: string; tool: string; session?: string; arguments?: Record<string, unknown> }, opts: CallOptions = {}): Promise<unknown> {
@@ -1196,6 +1290,13 @@ export class DaemonOps {
   }
 
   /**
+   * Ask the configured model for text from a script. `POST /v1/generate`.
+   */
+  generate(args: { prompt: string; system?: string; model?: string; maxTokens?: number; stop?: unknown[]; timeout?: string; schema?: Record<string, unknown>; session?: string; context?: Record<string, unknown> }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("generate", args, opts) as Promise<unknown>
+  }
+
+  /**
    * Ambient declarations for the installed globals. `GET /v1/globals.d.ts`.
    */
   globals(args: { ns?: string; profile?: string; skipDefault?: "0" | "1"; allProfiles?: "0" | "1" } = {}, opts: CallOptions = {}): Promise<Response> {
@@ -1274,6 +1375,34 @@ export class DaemonOps {
   }
 
   /**
+   * End a plugin session, dropping everything it owns. `DELETE /v1/plugin-sessions/{id}`.
+   */
+  pluginSessionClose(args: { id: string }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("plugin_session_close", args, opts) as Promise<unknown>
+  }
+
+  /**
+   * One live plugin session. `GET /v1/plugin-sessions/{id}`.
+   */
+  pluginSessionGet(args: { id: string }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("plugin_session_get", args, opts) as Promise<unknown>
+  }
+
+  /**
+   * Live plugin sessions and what each one owns. `GET /v1/plugin-sessions`.
+   */
+  pluginSessionsList(args: Record<string, never> = {}, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("plugin_sessions_list", args, opts) as Promise<unknown>
+  }
+
+  /**
+   * Open a plugin session and be issued its id. `POST /v1/plugin-sessions`.
+   */
+  pluginSessionsOpen(args: { plugin: string; capabilities?: unknown[]; hooks?: unknown[] }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("plugin_sessions_open", args, opts) as Promise<unknown>
+  }
+
+  /**
    * Check a script's servers are ready before running it. `POST /v1/preflight`.
    */
   preflight(args: { source: string }, opts: CallOptions = {}): Promise<unknown> {
@@ -1306,6 +1435,15 @@ export class DaemonOps {
    */
   recipeGet(args: { name: string }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("recipe_get", args, opts) as Promise<unknown>
+  }
+
+  /**
+   * Remove a saved recipe. `DELETE /v1/recipes/{name}`.
+   * Privileged: it changes the daemon rather than reading it.
+   * Destructive: it cannot be undone, and other callers are affected.
+   */
+  recipeRemove(args: { name: string }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("recipe_remove", args, opts) as Promise<unknown>
   }
 
   /**
@@ -1471,6 +1609,15 @@ export class DaemonOps {
    */
   serversRemove(args: { name: string; scope?: "project" | "user" }, opts: CallOptions = {}): Promise<unknown> {
     return this.invoke("servers_remove", args, opts) as Promise<unknown>
+  }
+
+  /**
+   * End the instances a session created, even when busy. `POST /v1/session/kill`.
+   * Privileged: it changes the daemon rather than reading it.
+   * Destructive: it cannot be undone, and other callers are affected.
+   */
+  sessionKill(args: { session: string }, opts: CallOptions = {}): Promise<unknown> {
+    return this.invoke("session_kill", args, opts) as Promise<unknown>
   }
 
   /**

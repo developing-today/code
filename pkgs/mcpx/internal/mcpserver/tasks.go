@@ -179,6 +179,19 @@ func isWithinTask(ctx context.Context) bool {
 	return v
 }
 
+// MarkWithinTask is withinTask for cross-package callers (the daemon's
+// ledger classification, tests): it stamps the context as a task's
+// inner call.
+func MarkWithinTask(ctx context.Context) context.Context {
+	return withinTask(ctx)
+}
+
+// WithinTask is isWithinTask for cross-package callers: it reports
+// whether the context is a task's inner call (see runInner).
+func WithinTask(ctx context.Context) bool {
+	return isWithinTask(ctx)
+}
+
 // Tool-level task support, from execution.taskSupport.
 const (
 	supportForbidden = "forbidden"
@@ -326,7 +339,11 @@ func (s *Server) maybeTask(ctx context.Context, c *Conn, req request, peer Peer)
 		if terr != nil {
 			return &response{JSONRPC: "2.0", ID: req.ID, Error: terr}
 		}
-		return &response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"task": t}}
+		var taskVal any = t
+		if peer.Version == "2025-11-25" {
+			taskVal = coreTask(t)
+		}
+		return &response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{"task": taskVal}}
 	}
 	support := s.taskSupportOf(ctx, req.Params)
 	if !peer.DeclaredExtension(ExtTasks) {
@@ -447,6 +464,22 @@ func (s *Server) askTask(ctx context.Context, req request, peer Peer) (*response
 	return s.created(req, t.TaskID), true
 }
 
+// abandonAsked stops an asked call. A task's own cancellation goes
+// through the driver's AbandonTask when it offers one, so the daemon can
+// tell a protocol task's cancellation (SEP-2663 -- the task store owns
+// the disposition, and the write ledger must not record the call's
+// outcome as unknown, #8922) from a request the client merely dropped,
+// which keeps the ordinary Abandon.
+func (s *Server) abandonAsked(callID string, forTask bool) {
+	if forTask {
+		if ta, ok := s.Ask.(interface{ AbandonTask(string) }); ok {
+			ta.AbandonTask(callID)
+			return
+		}
+	}
+	s.Ask.Abandon(callID)
+}
+
 // driveAsked is the body of an asked task: wait for the call, publishing the
 // questions it is waiting on as the task's inputRequests.
 func (s *Server) driveAsked(ctx context.Context, req request, peer Peer, callID string) (any, *tasks.Fault) {
@@ -455,7 +488,7 @@ func (s *Server) driveAsked(ctx context.Context, req request, peer Peer, callID 
 	for {
 		if ctx.Err() != nil {
 			// Cancelled: tasks/cancel, or the TTL. Nobody will answer.
-			s.Ask.Abandon(callID)
+			s.abandonAsked(callID, true)
 			return nil, &tasks.Fault{Code: codeInternal, Message: "the task was cancelled"}
 		}
 		out, err := s.Ask.Poll(ctx, callID, tm.AskPoll)
@@ -523,6 +556,26 @@ func (s *Server) updateAsked(ctx context.Context, taskID string, at askedTask, r
 	}
 	s.tasks().SetInput(taskID, remaining)
 	return nil
+}
+
+// coreTask renders a task in the 2025-11-25 shape, omitting mcpx-internal
+// retention fields (expiresAt, lastTouched, ttlRemainingMs) that are not
+// defined by the 2025-11-25 schema.
+func coreTask(t Task) map[string]any {
+	out := map[string]any{
+		"taskId":        t.TaskID,
+		"status":        t.Status,
+		"createdAt":     t.CreatedAt,
+		"lastUpdatedAt": t.LastUpdatedAt,
+		"ttl":           t.TTL,
+	}
+	if t.StatusMessage != "" {
+		out["statusMessage"] = t.StatusMessage
+	}
+	if t.PollInterval != 0 {
+		out["pollInterval"] = t.PollInterval
+	}
+	return out
 }
 
 // modernTask renders a task in the extension's shape: ttlMs and
@@ -671,7 +724,15 @@ func (s *Server) handleTask(ctx context.Context, c *Conn, req request, peer Peer
 		if perr != nil {
 			return fail(codeInvalidParams, perr.Error())
 		}
-		out := map[string]any{"tasks": items}
+		var taskList any = items
+		if peer.Version == "2025-11-25" {
+			coreItems := make([]map[string]any, len(items))
+			for i, it := range items {
+				coreItems[i] = coreTask(it)
+			}
+			taskList = coreItems
+		}
+		out := map[string]any{"tasks": taskList}
 		if next != "" {
 			out["nextCursor"] = next
 		}
@@ -682,6 +743,9 @@ func (s *Server) handleTask(ctx context.Context, c *Conn, req request, peer Peer
 		snap, ok := st.Read(p.TaskID)
 		if !ok {
 			return missing()
+		}
+		if peer.Version == "2025-11-25" {
+			return reply(coreTask(snap))
 		}
 		return reply(snap)
 
@@ -725,6 +789,9 @@ func (s *Server) handleTask(ctx context.Context, c *Conn, req request, peer Peer
 		snap, ok := st.CancelImmediate(p.TaskID, "cancelled")
 		if !ok {
 			return missing()
+		}
+		if peer.Version == "2025-11-25" {
+			return reply(coreTask(snap))
 		}
 		return reply(snap)
 	}

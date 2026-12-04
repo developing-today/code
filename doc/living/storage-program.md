@@ -1,8 +1,8 @@
 # Storage program (P8)
 
-> **DRAFT — drafted by the fleet 2026-11-12 from Drew's reprioritization order; awaiting Drew's ratification. Not Drew's own words.**
+> **RATIFIED — ratified by Drew 2026-11-30, as written. Drafted by the fleet 2026-11-12 from Drew's reprioritization order; not Drew's own words.**
 
-- Living document · Status: DRAFT · Program: P8 Storage (band 40) · Register entries: X6, X19, X1, X17 · Tracking epic: developing-today/code#8805 · Milestone: "Storage program" · Label: `epic/storage`
+- Living document · Status: RATIFIED 2026-11-30 · Program: P8 Storage (band 40) · Register entries: X6, X19, X1, X17 · Tracking epic: developing-today/code#8805 · Milestone: "Storage program" · Label: `epic/storage`
 
 ## Purpose
 

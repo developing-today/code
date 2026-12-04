@@ -21,6 +21,9 @@ interface AttentionEntry {
 let proc: Subprocess | undefined;
 let firstAttention: AttentionEntry[] | undefined;
 
+// #10467: starting the aggregator subprocess can take longer than bun's
+// default 5 s hook budget on a loaded machine; give the hook room to
+// reach its own readiness deadline and fail with that message instead.
 beforeAll(async () => {
   const dir = await mkdtemp(join(tmpdir(), "pm-watchdog-"));
   const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60_000).toISOString();
@@ -57,6 +60,17 @@ beforeAll(async () => {
   };
   const feedFile = join(dir, "fleet-feed.json");
   await writeFile(feedFile, JSON.stringify(feed));
+  // #17579: in live mode the server also starts the pm-core schedulers
+  // (#8570), whose fleet-feed job runs once at boot and publishes a
+  // FRESH feed to FLEET_FEED_OUT — pinned to cfg.feedFile, i.e. this
+  // fixture. Unpaused, the collector overwrites the 2h-old fixture
+  // within the boot window, the registry facet's age (derived from the
+  // loaded feed) collapses to ~0, and watchdog:registry never breaches
+  // — the exact first-response contract this test exists to assert.
+  // The pause file beside the feed is the collector's designed
+  // operator seam (createPmCoreJobs: <feed dir>/fleet-feed.pause);
+  // pausing it keeps the fixture the only feed this process serves.
+  await writeFile(join(dir, "fleet-feed.pause"), "watchdog-priming fixture: collector paused\n");
   const port = 5100 + Math.floor(Math.random() * 800);
   proc = spawn({
     cmd: ["bun", "run", "src/server.ts"],
@@ -94,7 +108,7 @@ beforeAll(async () => {
     if (!firstAttention) await Bun.sleep(150);
   }
   expect(firstAttention).toBeDefined();
-});
+}, 60_000);
 
 afterAll(() => {
   proc?.kill();

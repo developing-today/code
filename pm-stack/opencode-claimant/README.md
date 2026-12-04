@@ -7,7 +7,7 @@ This directory contains the slice-1 implementation for the OpenCode execution la
 The claimant/executor is responsible for:
 
 1. **Supervision**: Checking bound sessions for recovery candidates (stuck/zero-message sessions)
-2. **Candidate Discovery**: Finding unbound opencode-lane tasks across four queues
+2. **Candidate Discovery**: Finding unbound opencode-lane tasks in the fleet queue
 3. **Session Management**: Creating and binding worker sessions with atomic operations
 4. **Prompt Delivery**: Sending execution prompts to bound sessions
 5. **Logging**: Recording fire execution results
@@ -29,14 +29,22 @@ Main execution script that implements the 6-step process:
 
 3. **Cap** (Step 3): Checks concurrency limits
    - Queries OpenCode server for active root sessions
-   - Uses 36-session cap (raised from 12→20→36 on 2026-11-05)
+   - Counts CLAIMANT roots only (ruling `session-cap-5016`, #5016):
+     scheduled fleet sessions — lane runners, the claimant's own fire,
+     sweeps, the conductor — are infrastructure outside the cap
+   - A server-active root silent past `ACTIVE_SET_STALE_MS` (2 h) is a
+     zombie and releases its slot (#5016's 18h session)
+   - Uses 36-session cap (raised from 12→20→36 on 2026-11-05; the
+     value is unchanged by #5016)
    - Returns cap_room (available slots) or -1 if unknown
 
-4. **Launch** (Step 4): Creates sessions and binds tasks
-   - Creates worker sessions via OpenCode server API
-   - Verifies session location matches requested directory
-   - Atomically binds session to task using `repo-queue bind`
-   - Sends execution prompt to bound session
+4. **Launch** (Step 4): Creates or resumes sessions and binds tasks
+   - For tasks with `resume_session_id`, continues that session only when its location matches the claimant worktree and the server reports it idle
+   - A missing or wrong-worktree hinted session falls back to a fresh session; the launch record includes the requested id, actual id, and fallback reason
+   - Unknown session/activity reads and active hinted sessions are skipped rather than substituted or taken over
+   - Tasks without a resume hint retain the fresh-session path
+   - Atomically binds the actual session to the task using `repo-queue bind`
+   - Sends the execution prompt to the bound session
    - Respects queue priority (order in QUEUES list)
 
 5. **Terminal States** (Step 5): Handled by worker sessions
@@ -47,16 +55,21 @@ Main execution script that implements the 6-step process:
 
 Candidate discovery and system state reporting:
 
-- **get_candidates()**: Discovers unbound opencode-lane tasks from all four queues
+- **get_candidates()**: Discovers unbound opencode-lane tasks from the fleet queue's four streams
 - **get_stuck_bound()**: Identifies bound tasks with stuck sessions (placeholder implementation)
-- **get_active_root_session_count()**: Queries OpenCode server for active session count
+- **get_active_root_session_count()**: Queries OpenCode server for the
+  active claimant root session count (scheduled fleet sessions excluded)
 - Outputs JSON with candidates, stuck_bound list, and cap_room
 
 ### launch_one.py
 
 Per-task launch trigger (#8187): performs claimant.py's launch
 sequence (prompt.md step 4) for ONE named task, immediately, instead
-of waiting for the next claimant fire.
+of waiting for the next claimant fire. Pass the exact broker queue or
+stream that holds the task. For the one-queue `code` stream, use
+`code:<task_id>` or `--queue code` with `send_to_opencode.py` and
+`dispatch_batch.py`. The legacy pilot names are still supported for
+tasks actually in those queues.
 
 ```bash
 # Read-only: is this task a launch candidate, and what would happen?
@@ -94,7 +107,8 @@ If the mode file doesn't exist or is unreadable, defaults to `shadow`.
 
 ## Queues
 
-The claimant monitors four queues:
+The claimant monitors the one fleet queue (Drew's one-queue model,
+#8097), reading its four streams in this order:
 
 - `repo-health-code-pilot`
 - `repo-health-opencode-pilot`
@@ -107,6 +121,46 @@ The claimant monitors four queues:
 - Monitored via OpenCode server API (`GET /api/session`)
 - Only root sessions without terminal markers count toward cap
 - Cap room = 36 - active_count
+
+## Hand-Back on Saturation (#1187)
+
+When a live fire finds the cap saturated with launchable
+candidates waiting, it hands the **next** candidate back in the
+same fire instead of leaving it silently queued:
+
+1. The claimant targeted-claims the candidate (the broker's park
+   verb only parks a task its caller holds).
+2. It parks the task with reason class `executor-saturated` and
+   the broker's capacity ready-condition (`{"kind": "capacity"}` —
+   a capacity wait: floored at the capacity scale, and the pick
+   may take it early when a slot frees).
+3. It posts a hand-back agent-note on the candidate's issue
+   naming the release path (the queue `wake` verb, or an owner's
+   explicit order).
+
+One hand-back per fire. Shadow fires mutate nothing. The fire
+log records the outcome under its `hand_back` key; a hand-back
+whose claim does not land parks nothing. Saturation is a success
+state, not a failure — a Claude lane can still claim the task if
+urgent.
+
+## Babysitter Rounds (#1338)
+
+Every fire also runs one babysitter round (`babysitter.py`):
+every root session at the location — bound or unbound; unbound
+sessions are observed, never driven — gets a verdict
+(progressing / stalled / done-unreported / blocked / walled /
+idle) under #1338's stall rule (suspect at ≥20 min silent with
+no live CI on the bound PR; confirmed on a second suspect round
+or on expiry-equivalent silence). The round record rides the
+fire log under its `babysitter` key; live fires also append it
+to `babysitter-rounds.jsonl` in the claimant state dir and
+persist the round state (`babysitter-state.json`) that stall
+confirmation reads next fire. Shadow fires compute the round
+and mutate nothing. Pool wall state is read from
+`pool-state.json` in the state dir (operator/tooling-written;
+unread is recorded, never invented). Nudges are not here — they
+are #1187's next slice, consuming this round's confirmed stalls.
 
 ## Recovery Rules (#4758, Phase 3 of #4912)
 
@@ -121,7 +175,7 @@ For bound sessions with:
 
 Process:
 
-1. Verify zero messages via (singular — the plural endpoint 404s; see the Session Contract inventory)`GET /api/session/{id}/messages`
+1. Verify zero messages via (singular — the plural endpoint 404s; see the Session Contract inventory)`GET /api/session/{id}/message`
 2. Delete session via `DELETE /api/session/{id}`
 3. Atomically reclaim task via `bind` with `--launched-by opencode-claimant-recovery:zero-message-deleted`
 4. Task becomes unbound and eligible for next fire
@@ -406,12 +460,25 @@ Logs written to `~/.local/state/opencode-claimant/fires.jsonl`:
 {
   "timestamp": "2026-11-06T23:35:00Z",
   "mode": "shadow",
+  "mode_source": {
+    "path": "/home/user/.local/state/opencode-claimant/mode",
+    "state": "missing",
+    "file_mtime": null,
+    "dir_mtime": "2026-11-14T14:45:12+00:00",
+    "pid": 41234
+  },
   "candidates_seen": [...],
   "sessions_launched": [...],
   "cap_room": 36,
   "skips": [...]
 }
 ```
+
+`mode_source` (#10332) says where the fire's mode came from. `state` is
+`ok`, `missing`, `unreadable` or `invalid`; every state but `ok` means the
+fire fell back to shadow. A deletion changes the state directory's mtime,
+so for a `missing` read `dir_mtime` bounds when the file went, and a
+live-to-shadow flip can be dated from the log alone.
 
 ## Constants
 
@@ -457,3 +524,26 @@ Slice 3+: Additional features and optimizations (future work)
 - Defect: #5857 - Session creation request shape
 - Migration: 0021 - bind_repo_task_lane_session
 - Migration: 0022 - Atomic recovery operations
+
+### Broker Unix transport (#11980)
+
+The read-only poll uses the same configured broker and token resolution for
+both transports: `REPO_QUEUE_BROKER_URL` or
+`~/.config/repo-queue/broker-url`, and `REPO_QUEUE_TOKEN_FILE` or
+`~/.config/queue-broker/token`. An explicit
+`unix:///absolute/path/to/queue-broker.sock` sends HTTP `POST /list`
+over that literal filesystem socket with the usual `X-Agent-Token` header.
+It does not append the API path to the socket filename, probe TCP, or
+redirect to another broker. HTTP(S) URLs retain the existing urllib path.
+Both paths use the existing 30-second socket timeout. Transport, HTTP,
+JSON and broker application errors remain failed reads, not successful
+empty queues; no configuration changes or claimant launches are implied.
+
+Run the ordinary no-network suite unchanged:
+`python3 -I pm-stack/opencode-claimant/run_hermetic_tests.py`.
+
+Run the separate bounded local transport fixtures:
+`python3 -I pm-stack/opencode-claimant/test_poll_transport.py`.
+They serve only `/list` on a temporary Unix socket, use a dummy token,
+guard connections to that fixture path, and mock the TCP regression seam.
+They never run the live poll entry point, claim work, or launch sessions.

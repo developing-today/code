@@ -244,6 +244,34 @@ impl Outbox {
             .collect()
     }
 
+    /// The due entries at `now`, partitioned by a policy re-check
+    /// (#5529 step 3): `(admitted, denied)`. The check runs at call
+    /// time, so enqueue and every retry re-evaluate it — an entry
+    /// queued while its residency evidence was current is denied at
+    /// retry once the evidence has expired, instead of riding the
+    /// enqueue-time decision. Denied entries stay queued (they are
+    /// not finished); a later call may admit them if the check
+    /// passes again.
+    #[must_use]
+    pub fn due_checked(
+        &self,
+        now: u64,
+        check: impl Fn(&Entry) -> bool,
+    ) -> (Vec<String>, Vec<String>) {
+        let mut admitted = Vec::new();
+        let mut denied = Vec::new();
+        for id in self.due(now) {
+            if let Some(entry) = self.entries.get(&id) {
+                if check(entry) {
+                    admitted.push(id);
+                } else {
+                    denied.push(id);
+                }
+            }
+        }
+        (admitted, denied)
+    }
+
     /// The queued envelope with `id`, finished or not.
     #[must_use]
     pub fn entry(&self, id: &str) -> Option<&Entry> {
@@ -310,14 +338,7 @@ impl Outbox {
     }
 
     fn commit(&mut self, record: Record) -> Result<()> {
-        let mut line = serde_json::to_string(&record)?;
-        line.push('\n');
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        file.write_all(line.as_bytes())?;
-        file.sync_data()?;
+        commit_with_parent_sync(&self.path, &record, sync_parent_dir)?;
         self.apply(record)?;
         Ok(())
     }
@@ -596,16 +617,38 @@ fn replace_journal(temporary: &Path, destination: &Path) -> io::Result<()> {
 /// Fails if an outcome cannot be written. Envelopes already recorded stay
 /// recorded.
 pub async fn flush(outbox: &Mutex<Outbox>, endpoint: &Endpoint, now: u64) -> Result<usize> {
-    let due: Vec<(String, String, Payload)> = {
+    let (attempts, _denied) = flush_checked(outbox, endpoint, now, |_| true).await?;
+    Ok(attempts)
+}
+
+/// Like [`flush`], but every due entry is re-checked at send time
+/// (#5529 step 3): entries the check denies are not attempted and
+/// stay queued — they are not recorded as attempts, so a residency
+/// denial at retry (e.g. the evidence expired while the entry
+/// waited) neither sends the payload nor burns an attempt. Returns
+/// how many attempts were made and how many due entries were denied.
+///
+/// # Errors
+///
+/// Fails if an outcome cannot be written. Envelopes already recorded stay
+/// recorded.
+pub async fn flush_checked(
+    outbox: &Mutex<Outbox>,
+    endpoint: &Endpoint,
+    now: u64,
+    check: impl Fn(&Entry) -> bool,
+) -> Result<(usize, usize)> {
+    let (due, denied_count) = {
         let queue = outbox.lock().await;
-        queue
-            .due(now)
+        let (admitted, denied) = queue.due_checked(now, check);
+        let due: Vec<(String, String, Payload)> = admitted
             .into_iter()
             .filter_map(|id| {
                 let entry = queue.entry(&id)?;
                 Some((id.clone(), entry.target.clone(), entry.payload.clone()))
             })
-            .collect()
+            .collect();
+        (due, denied.len())
     };
     for (id, target, payload) in &due {
         let outcome = match check_target(target) {
@@ -617,7 +660,7 @@ pub async fn flush(outbox: &Mutex<Outbox>, endpoint: &Endpoint, now: u64) -> Res
         };
         outbox.lock().await.record(id, now, outcome)?;
     }
-    Ok(due.len())
+    Ok((due.len(), denied_count))
 }
 
 /// Reads a recipient: an endpoint ticket, or a bare node ID that resolves
@@ -634,6 +677,57 @@ pub fn check_target(target: &str) -> Result<EndpointAddr> {
         .parse::<EndpointId>()
         .map(EndpointAddr::from)
         .map_err(|error| anyhow!("{target} is neither an endpoint ticket nor a node ID: {error}"))
+}
+
+/// [`Outbox::commit`] with the parent-directory sync step supplied by
+/// the caller, so a test can inject the post-create sync failure that
+/// must be reported instead of acknowledged as durable. Appends to an
+/// existing journal are durable once the file data is synced, but a
+/// freshly created journal is a new directory entry: without a parent
+/// sync after creation, a crash can lose the whole journal even though
+/// the commit reported success — and [`Outbox::open`] treats a missing
+/// file as an empty log, so the first queued envelope would disappear.
+/// The creation path therefore syncs the parent and propagates a
+/// failure, and `commit` applies the record only after this returns.
+fn commit_with_parent_sync(
+    path: &Path,
+    record: &Record,
+    sync_parent: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<()> {
+    let mut line = serde_json::to_string(record)?;
+    line.push('\n');
+    let created = !path.exists();
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    file.write_all(line.as_bytes())?;
+    file.sync_data()?;
+    if created {
+        let dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        sync_parent(dir).with_context(|| {
+            format!(
+                "sync {} (after create; the new file at {} is not durable)",
+                dir.display(),
+                path.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Syncs a directory so a new entry inside it is durable. Directory
+/// handles are a unixism here; elsewhere the file sync is all the
+/// platform offers (the compaction path makes the same split).
+#[cfg(unix)]
+fn sync_parent_dir(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
+/// No-op counterpart of the unix parent sync on other platforms.
+#[cfg(not(unix))]
+fn sync_parent_dir(_dir: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 fn backoff_ms(attempts: u32) -> u64 {
@@ -743,7 +837,7 @@ mod tests {
             .unwrap();
         let entry = outbox.entry("e1").unwrap();
         assert_eq!((entry.attempts, entry.next_at), (1, NOW + MINUTE));
-        assert!(outbox.due(NOW + MINUTE - 1).is_empty());
+        assert_eq!(outbox.due(NOW + MINUTE - 1), [] as [String; 0]);
         assert_eq!(outbox.due(NOW + MINUTE), vec!["e1".to_owned()]);
 
         for attempt in 2..=MAX_ATTEMPTS {
@@ -754,7 +848,7 @@ mod tests {
         }
         let entry = outbox.entry("e1").unwrap();
         assert_eq!(entry.finish, Some(Finish::GaveUp));
-        assert!(outbox.due(u64::MAX).is_empty());
+        assert_eq!(outbox.due(u64::MAX), [] as [String; 0]);
 
         let reopened = Outbox::open(path(&dir)).unwrap();
         assert_eq!(reopened.entry("e1").unwrap().finish, Some(Finish::GaveUp));
@@ -771,7 +865,7 @@ mod tests {
         let entry = outbox.entry("e1").unwrap();
         assert_eq!(entry.finish, Some(Finish::Refused));
         assert_eq!(entry.last_error.as_deref(), Some("bad signature"));
-        assert!(outbox.due(u64::MAX).is_empty());
+        assert_eq!(outbox.due(u64::MAX), [] as [String; 0]);
         assert!(outbox.record("e1", NOW, Outcome::Delivered).is_err());
         drop(outbox);
 
@@ -905,7 +999,7 @@ mod tests {
         outbox.enqueue(&target(), envelope("e1")).unwrap();
         outbox.withdraw("e1").unwrap();
         assert!(outbox.entry("e1").is_none());
-        assert!(outbox.due(u64::MAX).is_empty());
+        assert_eq!(outbox.due(u64::MAX), [] as [String; 0]);
         assert!(outbox.withdraw("e1").is_err());
         drop(outbox);
 
@@ -1142,9 +1236,81 @@ mod tests {
     }
 
     #[test]
+    fn due_checked_re_evaluates_the_policy_at_call_time() {
+        // #5529 step 3: an entry queued while its evidence was
+        // current is denied at retry once the evidence has expired;
+        // the entry stays queued and unattempted throughout.
+        let dir = tempfile::tempdir().unwrap();
+        let mut outbox = Outbox::open(path(&dir)).unwrap();
+        outbox.enqueue(&target(), envelope("e1")).unwrap();
+        let evidence_expires_at = NOW + MINUTE;
+        let (admitted, denied) = outbox.due_checked(NOW, |_| NOW < evidence_expires_at);
+        assert_eq!(admitted, vec!["e1".to_owned()]);
+        assert_eq!(denied, [] as [String; 0]);
+        let retry_at = NOW + 2 * MINUTE;
+        let (admitted, denied) = outbox.due_checked(retry_at, |_| retry_at < evidence_expires_at);
+        assert_eq!(admitted, [] as [String; 0]);
+        assert_eq!(denied, vec!["e1".to_owned()]);
+        // Denied, not finished: the entry is still queued and due.
+        assert_eq!(outbox.due(retry_at), vec!["e1".to_owned()]);
+        assert!(outbox.entry("e1").unwrap().finish.is_none());
+    }
+
+    #[test]
     fn a_node_id_is_required() {
         assert!(check_target(&target()).is_ok());
         assert!(check_target("https://bo.example/envelope").is_err());
         assert!(check_target("not a node").is_err());
+    }
+
+    // Oracle (#16719): creating the outbox journal is a new directory
+    // entry and needs a parent-directory sync after the file sync;
+    // appending to an existing journal does not (the file-data sync
+    // already covers it).
+    #[test]
+    fn commit_syncs_the_parent_only_when_it_creates_the_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+
+        let syncs = std::cell::Cell::new(0_u32);
+        commit_with_parent_sync(&journal, &queued_record("e1"), |synced_dir| {
+            assert_eq!(synced_dir, dir.path());
+            assert!(journal.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        commit_with_parent_sync(&journal, &queued_record("e2"), |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            syncs.get(),
+            1,
+            "append to an existing journal must not re-sync"
+        );
+
+        let reopened = Outbox::open(journal).unwrap();
+        assert_eq!(reopened.entries().count(), 2);
+    }
+
+    // Oracle (#16719): a parent-directory sync failure on first creation
+    // is returned to the caller as an error, not acknowledged as a
+    // durable record.
+    #[test]
+    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+        let error = commit_with_parent_sync(&journal, &queued_record("e1"), |_| {
+            Err(io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not durable"),
+            "creation sync failure must propagate, got {error:#}"
+        );
     }
 }

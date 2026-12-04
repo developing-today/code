@@ -7,6 +7,8 @@ import { buildBriefs } from "../src/brief.ts";
 import { PAGES, SUBROUTE_PARENTS, manifestRouteFor, pageByRoute, primaryGroupedPages } from "../src/pages.ts";
 import { buildProgramData } from "../src/program.ts";
 import { navLinks, pageDropdown, renderPages, renderProgram } from "../src/render.ts";
+import { STANDING_IDENTITIES } from "../src/registry.ts";
+import { addConsoleShortcut } from "../src/console-gate.ts";
 
 const PROV: Provenance = {
   board: "x",
@@ -62,9 +64,37 @@ const DECISIONS: Record<string, "primary" | "dropdown"> = {
   // it, and new pages do not take primary slots without one.
   digest: "dropdown",
   // Post-#1497 addition (#8867, 2026-11-12): the decision-sets index
-  // enters at dropdown tier — no curation ruling promotes it, and
-  // new pages do not take primary slots without one.
-  decisions: "dropdown",
+  // entered at dropdown tier; #9354 (Drew 2026-11-13, he could not
+  // find the question stack) promotes it to primary — a curation
+  // ruling recorded here like the others.
+  decisions: "primary",
+  // Post-#1497 addition (#12491, 2026-11-22): the report-conflict
+  // review page enters at dropdown tier — no curation ruling promotes
+  // it, and new pages do not take primary slots without one.
+  reports: "dropdown",
+  // Post-#1497 addition (#10035, 2026-11-23): the prompt chat/session
+  // surface enters at dropdown tier — no curation ruling promotes it,
+  // and new pages do not take primary slots without one. Its unread
+  // badge rides the nav bar itself (design #9539 §4), not a bar slot.
+  chat: "dropdown",
+  // Post-#1497 addition (#14084 S1, 2026-11-25): the needs-user list
+  // enters at dropdown tier — no curation ruling promotes it, and new
+  // pages do not take primary slots without one.
+  "needs-user": "dropdown",
+  // Post-#1497 addition (#12351, 2026-11-29): the C7 project-space
+  // landings and the reports timeline enter at dropdown tier — no
+  // curation ruling promotes them, and new pages do not take primary
+  // slots without one.
+  spaces: "dropdown",
+  timeline: "dropdown",
+  // Post-#1497 addition (#18557, 2026-12-02): the grounded read-only
+  // ask surface enters at dropdown tier — no curation ruling promotes
+  // it, and new pages do not take primary slots without one.
+  ask: "dropdown",
+  // Post-#1497 addition (#2072 slice 3, 2026-12-03): the outcomes
+  // rollup page enters at dropdown tier — no curation ruling promotes
+  // it, and new pages do not take primary slots without one.
+  outcomes: "dropdown",
 };
 
 describe("the #1497 decision table is applied to the manifest", () => {
@@ -101,6 +131,22 @@ describe("the #1497 decision table is applied to the manifest", () => {
         .map((p) => p.id)
         .sort(),
     );
+  });
+});
+
+describe("console-gated install shortcut (#12416)", () => {
+  test("the web manifest gains /console/ only on the public Host", async () => {
+    const manifest = { name: "PM Aggregator", start_url: "/attention" };
+    const response = (host: string) =>
+      addConsoleShortcut(
+        new Response(JSON.stringify(manifest), { headers: { "content-type": "application/manifest+json" } }),
+        new Request("http://aggregator/manifest.webmanifest", { headers: { host } }),
+        "pm.security.cab",
+      );
+    const gated = JSON.parse(await (await response("pm.security.cab")).text());
+    expect(gated.shortcuts).toContainEqual({ name: "Console", short_name: "Console", url: "/console/" });
+    const direct = JSON.parse(await (await response("localhost")).text());
+    expect(direct.shortcuts).toBeUndefined();
   });
 });
 
@@ -160,7 +206,10 @@ describe("the Projects merge into Program (#1497)", () => {
         title: "briefed pool card",
         state: "open",
         contentKind: "issue",
-        status: "Todo",
+        // #5082: briefs render on full cards (active work + epics);
+        // a Todo task renders compact, so the forwarded-brief
+        // fixture is active work.
+        status: "In Progress",
         area: "pm-dashboard",
         horizon: null,
         kind: null,
@@ -188,5 +237,49 @@ describe("the Projects merge into Program (#1497)", () => {
     expect(withBriefs).toContain("Last activity by alice");
     const without = renderProgram(data, items, PROV, undefined, { pool, area: null });
     expect(without).not.toContain("Last activity by alice");
+  });
+
+  test("pool rows: active work and epics render full cards, the rest render compact (#5082)", () => {
+    const mk = (n: number, title: string, status: string, kind: string | null): ProjectPoolItem => ({
+      id: `PVTI_${n}`,
+      url: `https://github.com/orgs/developing-today/projects/4?pane=issue&itemId=${n}`,
+      projectUrl: "https://github.com/orgs/developing-today/projects/4",
+      ref: `developing-today/code#${n}`,
+      repo: "developing-today/code",
+      number: n,
+      issueUrl: `https://github.com/developing-today/code/issues/${n}`,
+      title,
+      state: "open",
+      contentKind: "issue",
+      status,
+      area: "pm-dashboard",
+      horizon: null,
+      kind,
+    });
+    const pool: ProjectPoolItem[] = [
+      mk(10, "compact todo marker", "Todo", null),
+      mk(11, "full active marker", "In Progress", null),
+      mk(12, "full epic marker", "Todo", "Epic"),
+      mk(13, "compact done marker", "Done", null),
+    ];
+    const items = new Map();
+    const data = { ...buildProgramData(items, pool, null), projects: [] };
+    const html = renderProgram(data, items, PROV, undefined, { pool, area: null, identities: STANDING_IDENTITIES });
+    // Every item is still listed.
+    for (const t of ["compact todo marker", "full active marker", "full epic marker", "compact done marker"]) {
+      expect(html).toContain(t);
+    }
+    // Full cards (active + epic) carry the brief panel and the
+    // status-request form; compact rows carry neither.
+    expect(html.split('class="brief"').length - 1).toBe(2);
+    expect(html.split('class="aform"').length - 1).toBe(2);
+    const todoAt = html.indexOf("compact todo marker");
+    const todoCard = html.slice(
+      html.lastIndexOf('<div class="card">', todoAt),
+      html.indexOf('<div class="card">', todoAt),
+    );
+    expect(todoCard).not.toContain('class="brief"');
+    expect(todoCard).not.toContain('class="aform"');
+    expect(todoCard).toContain("developing-today/code#10");
   });
 });

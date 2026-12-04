@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
+import { resolveHome } from './home-dir.mjs';
 
 // #2953 (define, don't assign): store an externally-spelled key with
 // define semantics, so "__proto__" becomes an own property instead of
@@ -39,11 +40,11 @@ const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 // is the only home resolution. The old `|| '/home/user'` fallback was
 // a hardcoded-user substitute directory; unset/empty HOME now fails
 // loudly naming HOME instead of syncing another user's config/state.
-const HOME_DIR = process.env.HOME;
-if (!HOME_DIR) {
-  console.error(
-    '[sync-models] Error: HOME is not set or is empty: sync-models requires a non-empty HOME to resolve its config/state paths (home-resolution contract, issues #5762/#5763)',
-  );
+let HOME_DIR;
+try {
+  HOME_DIR = resolveHome(process.env, 'sync-models (config/state paths)');
+} catch (err) {
+  console.error(`[sync-models] Error: ${err.message}`);
   process.exit(2);
 }
 // Config resolution (#591, #4544): the model catalogs this script maintains
@@ -97,6 +98,23 @@ async function fetchModelsDev() {
 // port is logged rather than passed as a flag, and an HTTPS listener is logged
 // the same way, so try each candidate port with each candidate token and keep
 // the first one that returns a catalog.
+class LiveCatalogShapeError extends Error {}
+
+function parseLiveCatalogBody(body) {
+  const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const describe = (value) => (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value);
+  if (!isObject(body)) {
+    throw new LiveCatalogShapeError(`language-server GetAvailableModels: expected a JSON object, got ${describe(body)}`);
+  }
+  if (!isObject(body.response)) {
+    throw new LiveCatalogShapeError(`language-server GetAvailableModels: response must be an object, got ${describe(body.response)}`);
+  }
+  if (!isObject(body.response.models)) {
+    throw new LiveCatalogShapeError(`language-server GetAvailableModels: response.models must be an object, got ${describe(body.response.models)}`);
+  }
+  return body.response.models;
+}
+
 async function fetchLiveCatalog() {
   const tokens = [];
   const ports = [];
@@ -134,9 +152,11 @@ async function fetchLiveCatalog() {
           signal: AbortSignal.timeout(3000)
         });
         if (!res.ok) continue;
-        const models = (await res.json()).response?.models || {};
+        const models = parseLiveCatalogBody(await res.json());
         if (Object.keys(models).length > 0) return models;
-      } catch {}
+      } catch (err) {
+        if (err instanceof LiveCatalogShapeError) throw err;
+      }
     }
   }
   return null;
@@ -171,7 +191,10 @@ async function discoverAntigravityModels() {
 
   // Try 2: agy CLI models command
   try {
-    const agyOut = execSync('HOME=/home/user/.gemini/agy-proxy-env agy models 2>&1', { encoding: 'utf-8' });
+    const agyOut = execSync('agy models 2>&1', {
+      encoding: 'utf-8',
+      env: { ...process.env, HOME: path.join(HOME_DIR, '.gemini', 'agy-proxy-env') },
+    });
     const lines = agyOut.split('\n');
     for (const line of lines) {
       const trimmed = line.trim();
@@ -435,6 +458,56 @@ function setJsoncPath(text, keys, value) {
   return setJsoncMember(text, object, keys.at(-1), value);
 }
 
+// Inserts a member whose value is carried as raw source text (a provider
+// block lifted verbatim from the tracked default, #16853), so the block
+// lands byte-for-byte — its own comments and formatting included — instead
+// of being re-serialized. Lines after the first are dedented by the source
+// member's indent and re-indented to this object's member indent, which
+// preserves the block's relative structure.
+function setJsoncMemberRaw(text, object, key, raw, sourceIndent) {
+  const objectIndent = lineIndent(text, object.start);
+  const memberIndent = `${objectIndent}  `;
+  const reindented = raw
+    .split('\n')
+    .map((line, idx) => {
+      if (idx === 0) return line;
+      const stripped =
+        sourceIndent && line.startsWith(sourceIndent)
+          ? line.slice(sourceIndent.length)
+          : line;
+      return stripped.trim() === '' ? stripped : memberIndent + stripped;
+    })
+    .join('\n');
+  const entry = `${JSON.stringify(key)}: ${reindented}`;
+  if (object.members.length === 0) {
+    return `${text.slice(0, object.start + 1)}\n${memberIndent}${entry}\n${objectIndent}${text.slice(object.start + 1)}`;
+  }
+  // After the last value, so any comma or comment that followed it stays put.
+  const at = object.members.at(-1).value.end;
+  return `${text.slice(0, at)},\n${memberIndent}${entry}${text.slice(at)}`;
+}
+
+// Sets a raw-text value at `keys`, creating missing parent objects, leaving
+// comments alone. The raw counterpart of setJsoncPath.
+function setJsoncRawPath(text, keys, raw, sourceIndent) {
+  let object = parseJsoncTree(text);
+  for (let depth = 0; depth < keys.length - 1; depth++) {
+    let member = object.members.find(m => m.key === keys[depth]);
+    if (!member) {
+      text = setJsoncMember(text, object, keys[depth], {});
+      object = parseJsoncTree(text);
+      member = object.members.find(m => m.key === keys[depth]);
+    }
+    if (member.value.type !== 'object') {
+      throw new Error(
+        `cannot set ${keys.join('/')}: ${keys.slice(0, depth + 1).join('/')} is a ${member.value.type}, expected object`,
+      );
+    }
+    object = member.value;
+  }
+  return setJsoncMemberRaw(text, object, keys.at(-1), raw, sourceIndent);
+}
+
 // Removes the member at `keys` by deleting its lines (and its comma). Comments
 // on other lines are kept; an inline comment on the removed member is refused
 // rather than silently discarded.
@@ -511,6 +584,13 @@ const LEGACY_PROVIDER_IDS = {
   _antigravity: ['antigravity-direct', 'antigravity'],
 };
 
+// Retired providers (Drew, 2026-11-29): providers removed from the
+// tracked default entirely. Section 0.6 deletes their leftover overlay
+// sections: the overlay is machine-maintained state, and a section
+// whose provider no longer exists in the deliberate configuration
+// must not keep resolving in the running server.
+const RETIRED_PROVIDER_IDS = ['_antigravity'];
+
 // Decide what run() should do about one sync target. Mutates `config` only
 // on the migrated path (the legacy section moves onto the target id).
 // Returns { outcome: 'present' }, { outcome: 'migrated', from, section },
@@ -526,6 +606,113 @@ function resolveTargetProvider(config, targetProvider) {
     }
   }
   return { outcome: 'absent' };
+}
+
+// Provider-block carry (#16853): the §0 switchboard pattern applied to
+// provider blocks themselves. A provider added to the tracked default
+// never reached the running server, because the server resolves providers
+// from the overlay layer and this script only refreshed providers the
+// overlay already had. The carry copies a missing provider's block from
+// the tracked default into the overlay verbatim. Providers the overlay
+// already has are never carried — their local edits are theirs, and the
+// model-refresh steps below own their contents. The rename-managed ids
+// (LEGACY_PROVIDER_IDS targets and their legacy spellings) are excluded:
+// resolveTargetProvider owns those sections, and carrying a legacy block
+// would resurrect a retired id beside its replacement.
+const PROVIDER_CARRY_EXCLUDED = new Set([
+  ...Object.keys(LEGACY_PROVIDER_IDS),
+  ...Object.values(LEGACY_PROVIDER_IDS).flat(),
+]);
+
+// Decide which provider blocks to carry. `overlayProviders` is the parsed
+// overlay config's provider container (or undefined); `trackedDefaults` is
+// the candidate list in resolution order (repo config first, then user
+// config), each { source, blocks } with blocks mapping provider name ->
+// { raw, indent } (the block's verbatim source text and its member indent
+// in the source file). Returns [{ name, source, raw, indent }] in
+// resolution order; the first candidate carrying a name wins it.
+function planProviderCarry(overlayProviders, trackedDefaults) {
+  const seen = new Set(Object.keys(overlayProviders || {}));
+  const carried = [];
+  for (const { source, blocks } of trackedDefaults) {
+    for (const [name, block] of Object.entries(blocks || {})) {
+      if (seen.has(name) || PROVIDER_CARRY_EXCLUDED.has(name)) continue;
+      seen.add(name);
+      carried.push({ name, source, raw: block.raw, indent: block.indent });
+    }
+  }
+  return carried;
+}
+
+// New provider blocks (#16853): the tracked default is the deliberate
+// configuration, but the running server resolves providers from the
+// global layer (overlay + user config) only, and sync historically
+// refreshed the models of providers the overlay already had - a provider
+// block added to the tracked default therefore never became usable.
+// Plan the carry of every tracked provider the overlay lacks, in
+// tracked-default resolution order (repo config first, then user config;
+// the first definition of a name wins). A provider the switchboard
+// disables is never carried. A block that is not an
+// object is a shape error in the tracked default: reported as malformed
+// and never carried.
+function planProviderCarries(trackedDefaults, overlayProvider, disabledIds) {
+  const disabled = new Set(disabledIds);
+  const firstBlock = new Map();
+  const malformed = new Set();
+  for (const providers of trackedDefaults) {
+    for (const [name, block] of Object.entries(providers)) {
+      if (firstBlock.has(name) || malformed.has(name)) continue;
+      if (block === null || typeof block !== 'object' || Array.isArray(block)) {
+        malformed.add(name);
+      } else {
+        firstBlock.set(name, block);
+      }
+    }
+  }
+  const carries = [];
+  const skippedDisabled = [];
+  for (const [name, block] of firstBlock) {
+    if (overlayProvider && Object.prototype.hasOwnProperty.call(overlayProvider, name)) continue;
+    if (disabled.has(name)) {
+      skippedDisabled.push(name);
+      continue;
+    }
+    carries.push({ name, block });
+  }
+  return { carries, skippedDisabled, skippedMalformed: [...malformed] };
+}
+
+// Order-insensitive deep equality for the plain JSON values a model
+// entry is made of (objects, arrays, scalars). Key order in the parsed
+// config follows the file, while the desired state is built in code —
+// a key-order difference is not drift and must not cause write churn.
+function jsonValueEqual(a, b) {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  return aKeys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && jsonValueEqual(a[key], b[key]));
+}
+
+// Plan the reconciliation of one existing model entry against its
+// desired state (#1799). Returns one update per drifted key: the full
+// desired `limit` whenever `context` OR `output` differs from the
+// desired limits (or the limit is missing), and the desired `variants`
+// whenever they differ from the variants built from the current effort
+// set. An already-correct entry plans no updates, so a converged sync
+// records no edits. A desired empty variants set plans nothing: the
+// sync never strips variants it did not build.
+function planModelReconciliation(existing, limits, variants) {
+  const updates = [];
+  if (Object.keys(variants).length > 0 && !jsonValueEqual(existing.variants, variants)) {
+    updates.push({ key: 'variants', value: variants });
+  }
+  if (!existing.limit || existing.limit.context !== limits.context || existing.limit.output !== limits.output) {
+    updates.push({ key: 'limit', value: limits });
+  }
+  return updates;
 }
 
 // -----------------------------------------------------------------------------
@@ -555,12 +742,161 @@ async function run() {
   let totalUpdated = 0;
   let totalRemoved = 0;
   const skippedProviders = [];
+  const carriedProviders = [];
+  const retiredProvidersRemoved = [];
   // Every change is recorded here and applied to the text at the end, so the
   // file keeps its comments and formatting.
   const edits = [];
 
-  // 1. Sync _antigravity (the CLI-wire door; antigravity-agy &
-  // antigravity-ls retired 2026-10-30 — see home/common/default.nix)
+  // 0. Carry the provider switchboard (#16565): disabled_providers is
+  // deliberate configuration that lives in the tracked default, but the
+  // server layers this overlay via OPENCODE_CONFIG and an overlay that
+  // lacks the list leaves every built-in provider enabled - including the
+  // meta provider, the pay-as-you-go API-key door Drew ordered disabled.
+  // Mirror the tracked default list into the overlay on every run: repo
+  // config first (this checkout), then the deployed user config - the
+  // same order OPENCODE_CONFIG_PATH itself resolves in.
+  let disabledProvidersChanged = false;
+  let authoritativeDisabled = null;
+  {
+    let authoritative = null;
+    for (const candidate of [REPO_CONFIG_PATH, USER_CONFIG_PATH]) {
+      if (candidate === OPENCODE_CONFIG_PATH) continue;
+      try {
+        const parsed = parseJsonc(fs.readFileSync(candidate, "utf-8"));
+        if (Array.isArray(parsed.disabled_providers)) {
+          authoritative = parsed.disabled_providers.filter(
+            (id) => typeof id === "string",
+          );
+          break;
+        }
+      } catch {
+        // Unreadable or unparseable candidate: try the next one. A read
+        // failure is never an empty list - that would re-enable doors.
+      }
+    }
+    if (authoritative === null) {
+      console.warn(
+        "[sync-models] ! No disabled_providers found in the tracked default (repo or user config) - leaving the overlay list untouched.",
+      );
+    } else if (
+      !jsonValueEqual(config.disabled_providers ?? null, authoritative)
+    ) {
+      edits.push({ set: ["disabled_providers"], value: authoritative });
+      disabledProvidersChanged = true;
+      console.log(
+        `[sync-models] disabled_providers: mirroring the tracked default (${authoritative.length} providers) into the overlay.`,
+      );
+    }
+    authoritativeDisabled = authoritative;
+  }
+
+  // 0b. Carry provider blocks the overlay lacks (#16853): a provider added
+  // to the tracked default (PR #16825's antigravity-acp) never became
+  // usable, because the server resolves providers from this overlay layer
+  // and the steps below only refresh providers the overlay already has.
+  // Same resolution order as §0 — repo config first, then the deployed
+  // user config. The block is carried verbatim (comments included) and
+  // the carry is named in the run log; a provider the overlay already
+  // has is never overwritten (planProviderCarry). Merge reconciliation
+  // (PR #16906): main landed its own §0.5 carry for this issue while
+  // this PR was open; this step is the single operative carry — it
+  // keeps the verbatim raw insertion and adopts §0.5's exclusions
+  // (switchboard-disabled providers are never carried, non-object
+  // blocks are reported malformed and skipped). planProviderCarries
+  // remains above as the tested planning utility for the same rules.
+  {
+    // The switchboard's disabled providers are never carried: the union
+    // of the tracked default's authoritative list (§0) and the overlay's
+    // own list, the same exclusion main's §0.5 plan applied.
+    const disabledIds = new Set([
+      ...(authoritativeDisabled ?? []),
+      ...(Array.isArray(config.disabled_providers) ? config.disabled_providers : []),
+    ]);
+    const trackedDefaults = [];
+    let sawTrackedProviders = false;
+    for (const [source, candidate] of [
+      ["repo", REPO_CONFIG_PATH],
+      ["user", USER_CONFIG_PATH],
+    ]) {
+      if (candidate === OPENCODE_CONFIG_PATH) continue;
+      try {
+        const candidateText = fs.readFileSync(candidate, "utf-8");
+        const providerMember = parseJsoncTree(candidateText).members.find(
+          (m) => m.key === "provider",
+        );
+        if (!providerMember || providerMember.value.type !== "object") {
+          continue;
+        }
+        sawTrackedProviders = true;
+        const blocks = {};
+        for (const member of providerMember.value.members) {
+          if (member.value.type !== "object") {
+            console.warn(
+              `[sync-models] ! Ignoring provider '${member.key}' in the tracked default: block is not an object.`,
+            );
+            continue;
+          }
+          if (disabledIds.has(member.key)) {
+            console.log(
+              `[sync-models] provider '${member.key}': present in the tracked default but disabled - not carried into the overlay.`,
+            );
+            continue;
+          }
+          defineValue(blocks, member.key, {
+            raw: candidateText.slice(member.value.start, member.value.end),
+            indent: lineIndent(candidateText, member.keyStart),
+          });
+        }
+        trackedDefaults.push({ source, blocks });
+      } catch {
+        // Unreadable or unparseable candidate: try the next one, as in §0.
+      }
+    }
+    if (!sawTrackedProviders) {
+      console.warn(
+        "[sync-models] ! No provider section found in the tracked default (repo or user config) - no provider blocks to carry.",
+      );
+    }
+    for (const carry of planProviderCarry(config.provider, trackedDefaults)) {
+      config.provider = config.provider || {};
+      defineValue(config.provider, carry.name, parseJsonc(carry.raw));
+      edits.push({
+        setRaw: ["provider", carry.name],
+        raw: carry.raw,
+        indent: carry.indent,
+      });
+      carriedProviders.push(carry.name);
+      console.log(
+        `[sync-models] + Carried provider '${carry.name}' from the tracked default (${carry.source} config): carried verbatim into the overlay (#16853).`,
+      );
+    }
+  }
+
+
+  // 0.6. Retired providers: a provider removed from the tracked default
+  // leaves its machine-maintained overlay section behind, and nothing
+  // else ever deletes it - the server would keep resolving a provider
+  // that no longer exists in the deliberate configuration. Remove each
+  // retired provider's overlay section outright and name the removal in
+  // the run log.
+  for (const retiredId of RETIRED_PROVIDER_IDS) {
+    if (config.provider?.[retiredId]) {
+      delete config.provider[retiredId];
+      edits.push({ remove: ["provider", retiredId] });
+      retiredProvidersRemoved.push(retiredId);
+      console.log(
+        `[sync-models] provider '${retiredId}': retired - section removed from the overlay.`,
+      );
+    }
+  }
+
+  // 1. _antigravity (the direct CLI-wire provider): retired 2026-11-29
+  // by Drew's order - its definition and its disabled_providers entry
+  // are removed from the tracked default, and section 0.6 removes its
+  // overlay section, so there is nothing left to sync. The catalog
+  // discovery still runs and the cache below is still written: the ACP
+  // bridge and the proxies read it, and they are a different door.
   if (agyModels.length > 0) {
     // Write local cache for proxies
     if (!DRY_RUN) {
@@ -574,119 +910,6 @@ async function run() {
       } catch {}
     }
 
-    // Group models by base name (matching longest suffix first)
-    const effortSuffixes = ['-extra-low', '-xhigh', '-medium', '-high', '-low', '-extra'];
-    const grouped = {};
-
-    for (const m of agyModels) {
-      let baseId = m.id;
-      let effort = null;
-      for (const eff of effortSuffixes) {
-        if (baseId.endsWith(eff)) {
-          effort = eff.slice(1);
-          baseId = baseId.slice(0, -eff.length);
-          break;
-        }
-      }
-      // Antigravity labels the xhigh tier "Extra" in some catalog
-      // spellings (-extra ids, "(Extra)" names); the fleet's variant
-      // name for that tier is xhigh.
-      if (effort === 'extra') effort = 'xhigh';
-      if (!grouped[baseId]) {
-        defineValue(grouped, baseId, {
-          baseId,
-          name: m.name.replace(/\s*\((Low|Medium|High|XHigh|Extra-Low|Extra)\)$/i, ''),
-          efforts: new Set(),
-          variants: {}
-        });
-      }
-      if (effort) {
-        grouped[baseId].efforts.add(effort);
-      }
-    }
-
-    const defaultLimits = (id) => {
-      if (id.includes('claude')) return { context: 1000000, output: 64000 };
-      if (id.includes('gpt-oss')) return { context: 131072, output: 16384 };
-      return { context: 1048576, output: 65536 };
-    };
-
-    for (const targetProvider of ['_antigravity']) {
-      const resolution = resolveTargetProvider(config, targetProvider);
-      if (resolution.outcome === 'absent') {
-        skippedProviders.push(targetProvider);
-        console.warn(
-          `[sync-models] ! Skipping ${targetProvider}: no section in the runtime overlay and no legacy section to migrate - provider NOT in sync (#7333)`,
-        );
-        continue;
-      }
-      if (resolution.outcome === 'migrated') {
-        console.log(
-          `[sync-models] ! Migrated provider section '${resolution.from}' -> '${targetProvider}' (renamed provider; its catalog was orphaned under the legacy id, #7333)`,
-        );
-        edits.push({ set: ['provider', targetProvider], value: resolution.section });
-        edits.push({ remove: ['provider', resolution.from] });
-        totalUpdated++;
-      }
-      const prov = config.provider[targetProvider];
-      prov.models = prov.models || {};
-      const modelsPath = ['provider', targetProvider, 'models'];
-
-      // A provider with a policy carries only what the policy allows.
-      const providerPolicy = policy.providers?.[targetProvider];
-      const allowed = providerPolicy
-        ? allowedModelIds(policy, providerPolicy, [...new Set([...Object.keys(grouped), ...Object.keys(prov.models)])])
-        : null;
-      if (allowed) {
-        for (const id of Object.keys(prov.models)) {
-          if (allowed.has(id)) continue;
-          console.log(`[sync-models] - Removing ${targetProvider}/${id} (not in its policy)`);
-          delete prov.models[id];
-          edits.push({ remove: [...modelsPath, id] });
-          totalRemoved++;
-        }
-      }
-
-      for (const [baseId, info] of Object.entries(grouped)) {
-        if (allowed && !allowed.has(baseId)) continue;
-        const limits = defaultLimits(baseId);
-        const variants = {};
-        for (const eff of Array.from(info.efforts).sort()) {
-          variants[eff] = { options: { reasoning_effort: eff } };
-        }
-
-        const modelEntry = {
-          name: `${info.name} (${targetProvider === 'antigravity-ls' ? 'Direct LS' : targetProvider === 'antigravity-agy' ? 'agy' : 'direct'})`,
-          limit: limits
-        };
-        if (Object.keys(variants).length > 0) {
-          modelEntry.variants = variants;
-        }
-
-        if (!prov.models[baseId]) {
-          console.log(`[sync-models] + Adding ${targetProvider}/${baseId}`);
-          defineValue(prov.models, baseId, modelEntry);
-          edits.push({ set: [...modelsPath, baseId], value: modelEntry });
-          totalAdded++;
-        } else {
-          let changed = false;
-          if (Object.keys(variants).length > 0 && !prov.models[baseId].variants) {
-            prov.models[baseId].variants = variants;
-            edits.push({ set: [...modelsPath, baseId, 'variants'], value: variants });
-            changed = true;
-          }
-          if (prov.models[baseId].limit?.context !== limits.context) {
-            prov.models[baseId].limit = limits;
-            edits.push({ set: [...modelsPath, baseId, 'limit'], value: limits });
-            changed = true;
-          }
-          if (changed) {
-            if (VERBOSE) console.log(`[sync-models] ~ Updated ${targetProvider}/${baseId}`);
-            totalUpdated++;
-          }
-        }
-      }
-    }
   }
 
   // 2. openai-codex: retired 2026-11-03 -- the provider definition was
@@ -728,6 +951,9 @@ async function run() {
   }
 
   console.log(`[sync-models] Summary: ${totalAdded} models added, ${totalUpdated} models updated, ${totalRemoved} models removed.`);
+  if (carriedProviders.length > 0) {
+    console.log(`[sync-models] Provider blocks carried into the overlay: ${carriedProviders.join(', ')}.`);
+  }
 
   if (skippedProviders.length > 0) {
     console.warn(
@@ -735,7 +961,7 @@ async function run() {
     );
   }
 
-  if (totalAdded === 0 && totalUpdated === 0 && totalRemoved === 0) {
+  if (totalAdded === 0 && totalUpdated === 0 && totalRemoved === 0 && !disabledProvidersChanged && carriedProviders.length === 0 && retiredProvidersRemoved.length === 0) {
     if (skippedProviders.length > 0) {
       console.error('[sync-models] Failed: skipped providers above were not synced.');
       process.exit(2);
@@ -748,7 +974,9 @@ async function run() {
   for (const edit of edits) {
     newText = edit.remove
       ? removeJsoncPath(newText, edit.remove)
-      : setJsoncPath(newText, edit.set, edit.value);
+      : edit.setRaw
+        ? setJsoncRawPath(newText, edit.setRaw, edit.raw, edit.indent)
+        : setJsoncPath(newText, edit.set, edit.value);
   }
   // Refuse to write anything that no longer parses.
   parseJsoncTree(newText);

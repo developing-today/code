@@ -19,9 +19,8 @@
 //! and fusion happens once over their completed pools.
 
 use std::collections::{HashMap, VecDeque};
-use std::fs::OpenOptions;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,18 +28,36 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use atlas_core::types::BranchPools;
 use atlas_core::{
-    BranchPoolExecutor, BranchQuery, Error as CoreError, Filters, QueryEmbedder, SearchBackend,
-    SearchMode as CoreSearchMode, SearchOptions, Sensitivity as CoreSensitivity,
-    VectorBackend as CoreVectorBackend, run_get_chunk, run_search_with_executor,
+    BranchPoolExecutor, BranchQuery, DisclosureContext, Error as CoreError, Filters,
+    JsonlFeedbackSink, JsonlTraceSink, Manifest, QueryEmbedStore, QueryEmbedder, SearchBackend,
+    SearchMode as CoreSearchMode, SearchOptions, Sensitivity as CoreSensitivity, TraceContext,
+    VectorBackend as CoreVectorBackend, builtin_manifest, chunk_classification, feedback_for,
+    load_feedback_dir, record_feedback, run_get_chunk_with_context,
+    run_search_with_executor_traced_with_query_embeds,
 };
 use atlas_proto::{
     BranchState, BranchStates, EmbedRequest, EmbedResponse, ErrorResponse, HealthResponse,
     JobCreated, JobDeleted, JobListResponse, JobStatus, JobStatusResponse, JobSummary,
-    SearchMode as ProtoSearchMode, SearchPage, SearchRequest, Sensitivity as ProtoSensitivity,
-    VectorBackend as ProtoVectorBackend,
+    MAX_POOL_ENTRIES, SearchMode as ProtoSearchMode, SearchPage, SearchRequest,
+    Sensitivity as ProtoSensitivity, VectorBackend as ProtoVectorBackend, normalize_corpora,
 };
-use serde::Deserialize;
 use serde_json::{Value as Json, json};
+
+/// The disclosure context a service request runs under
+/// (#12404, #9096 design section 4): a stated context resolves
+/// fail-closed — an unknown value means `public-surface` — and
+/// an unstated one takes this surface's stated default. The
+/// service's callers are authenticated fleet surfaces (the job
+/// API requires a client credential), so the default is
+/// `fleet-internal`; a caller preparing output for any other
+/// destination states that destination's context, and sinks
+/// beyond this service apply their own.
+fn request_context(req: &SearchRequest) -> DisclosureContext {
+    match req.context.as_deref() {
+        Some(name) => DisclosureContext::for_outbound(Some(name)),
+        None => DisclosureContext::FleetInternal,
+    }
+}
 
 // -------------------------------------------------------------- time ----
 
@@ -101,107 +118,14 @@ fn secure_eq(a: &str, b: &str) -> bool {
 
 // ------------------------------------------------------------ config ----
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RuntimeLimits {
-    /// TTL for a completed/failed job's stored result: 10 minutes.
-    pub job_ttl: Duration,
-    /// Hard cap from submit: 60 minutes.
-    pub hard_ttl: Duration,
-    /// Maximum jobs waiting in the global FIFO execution queue.
-    /// Submissions beyond this bound are rejected with 429.
-    pub max_queued_jobs: usize,
-    pub max_concurrent_branch_executions: usize,
-    pub max_concurrent_jobs_per_client: usize,
-    pub max_queued_jobs_per_client: usize,
-    pub retry_after_seconds: u64,
-}
+mod server_config;
 
-impl Default for RuntimeLimits {
-    fn default() -> Self {
-        RuntimeLimits {
-            job_ttl: Duration::from_secs(600),
-            hard_ttl: Duration::from_secs(3600),
-            max_queued_jobs: 8,
-            max_concurrent_branch_executions: 4,
-            max_concurrent_jobs_per_client: 2,
-            max_queued_jobs_per_client: 8,
-            retry_after_seconds: 5,
-        }
-    }
-}
+pub use server_config::{
+    ClientConfig, DEFAULT_SHARD_REFRESH_SECONDS, RuntimeLimits, ServeOverrides, ServeSettings,
+    init_service_config, load_service_settings,
+};
 
-#[derive(Debug, Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct RuntimeLimitsFile {
-    job_ttl_ms: Option<u64>,
-    hard_ttl_ms: Option<u64>,
-    max_queued_jobs: Option<usize>,
-    max_concurrent_branch_executions: Option<usize>,
-    max_concurrent_jobs_per_client: Option<usize>,
-    max_queued_jobs_per_client: Option<usize>,
-    retry_after_seconds: Option<u64>,
-}
-
-impl RuntimeLimitsFile {
-    fn into_limits(self) -> RuntimeLimits {
-        let d = RuntimeLimits::default();
-        RuntimeLimits {
-            job_ttl: self
-                .job_ttl_ms
-                .map(Duration::from_millis)
-                .unwrap_or(d.job_ttl),
-            hard_ttl: self
-                .hard_ttl_ms
-                .map(Duration::from_millis)
-                .unwrap_or(d.hard_ttl),
-            max_queued_jobs: self.max_queued_jobs.unwrap_or(d.max_queued_jobs),
-            max_concurrent_branch_executions: self
-                .max_concurrent_branch_executions
-                .unwrap_or(d.max_concurrent_branch_executions),
-            max_concurrent_jobs_per_client: self
-                .max_concurrent_jobs_per_client
-                .unwrap_or(d.max_concurrent_jobs_per_client),
-            max_queued_jobs_per_client: self
-                .max_queued_jobs_per_client
-                .unwrap_or(d.max_queued_jobs_per_client),
-            retry_after_seconds: self.retry_after_seconds.unwrap_or(d.retry_after_seconds),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClientConfig {
-    pub name: String,
-    /// Secret. Held only in memory and in the 0600 service config;
-    /// never logged, never serialized by this crate's responses.
-    pub token: String,
-    pub ceiling_cap: ProtoSensitivity,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawClientConfig {
-    name: String,
-    token: String,
-    ceiling_cap: String,
-}
-
-#[derive(Debug, Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct ServiceConfigFile {
-    listen: Option<String>,
-    vec_table: Option<String>,
-    limits: Option<RuntimeLimitsFile>,
-    clients: Vec<RawClientConfig>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ServeSettings {
-    pub listen: SocketAddr,
-    pub clients: Vec<ClientConfig>,
-    pub vec_table: String,
-    pub limits: RuntimeLimits,
-}
+use server_config::{require_loopback, validate_limits};
 
 fn home_dir() -> PathBuf {
     // Home-resolution contract (issues #5640 / #5762): a missing or
@@ -221,7 +145,10 @@ pub fn default_service_config_path() -> PathBuf {
 }
 
 pub fn resolve_service_config_path(flag: Option<&Path>) -> PathBuf {
-    if let Some(p) = flag {
+    // An empty flag value counts as absent (same reasoning as
+    // service::base_url: the clap env binding on --config passes a
+    // set-but-empty ATLAS_SEARCH_SERVICE_CONFIG through as a value).
+    if let Some(p) = flag.filter(|p| !p.as_os_str().is_empty()) {
         return p.to_path_buf();
     }
     if let Ok(p) = std::env::var("ATLAS_SEARCH_SERVICE_CONFIG")
@@ -232,260 +159,11 @@ pub fn resolve_service_config_path(flag: Option<&Path>) -> PathBuf {
     default_service_config_path()
 }
 
-/// Optional serve-mode overrides from the command line. Durations
-/// are milliseconds so tests and operators can tune TTL behavior
-/// without editing the service config.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct ServeOverrides {
-    pub listen: Option<SocketAddr>,
-    pub job_ttl_ms: Option<u64>,
-    pub hard_ttl_ms: Option<u64>,
-}
-
-pub fn load_service_settings(
-    path: &Path,
-    overrides: ServeOverrides,
-) -> Result<ServeSettings, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| {
-        format!(
-            "cannot read service config {}: {e}; run `atlas-search init` first",
-            path.display()
-        )
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(path)
-            .map_err(|e| format!("cannot stat service config {}: {e}", path.display()))?
-            .permissions()
-            .mode();
-        if mode & 0o077 != 0 {
-            return Err(format!(
-                "service config {} is mode {:04o}; it carries client tokens and must be 0600",
-                path.display(),
-                mode & 0o777
-            ));
-        }
-    }
-    let raw: ServiceConfigFile =
-        serde_json::from_str(&text).map_err(|e| format!("bad service config JSON: {e}"))?;
-    if raw.clients.is_empty() {
-        return Err("service config has no clients; run `atlas-search init`".to_string());
-    }
-    let mut seen = std::collections::HashSet::new();
-    let mut clients = Vec::new();
-    for c in raw.clients {
-        if c.name.is_empty() || c.token.is_empty() {
-            return Err("service config client rows need a name and a token".to_string());
-        }
-        if !seen.insert(c.name.clone()) {
-            return Err(format!(
-                "duplicate client name in service config: {}",
-                c.name
-            ));
-        }
-        let cap = ProtoSensitivity::from_name(&c.ceiling_cap).ok_or_else(|| {
-            format!(
-                "client {}: ceiling_cap must be one of shareable, personal, local-only, secret-bearing",
-                c.name
-            )
-        })?;
-        clients.push(ClientConfig {
-            name: c.name,
-            token: c.token,
-            ceiling_cap: cap,
-        });
-    }
-    let listen_s = raw.listen.as_deref().unwrap_or("127.0.0.1:18760");
-    let listen: SocketAddr = listen_s
-        .parse()
-        .map_err(|e| format!("service config listen `{listen_s}` is not a socket address: {e}"))?;
-    let listen = overrides.listen.unwrap_or(listen);
-    require_loopback(listen)?;
-    let mut limits = raw.limits.map(|l| l.into_limits()).unwrap_or_default();
-    if let Some(ms) = overrides.job_ttl_ms {
-        limits.job_ttl = Duration::from_millis(ms);
-    }
-    if let Some(ms) = overrides.hard_ttl_ms {
-        limits.hard_ttl = Duration::from_millis(ms);
-    }
-    validate_limits(&limits)?;
-    Ok(ServeSettings {
-        listen,
-        clients,
-        vec_table: raw
-            .vec_table
-            .unwrap_or_else(|| atlas_core::DEFAULT_VEC_TABLE.to_string()),
-        limits,
-    })
-}
-
-fn require_loopback(addr: SocketAddr) -> Result<(), String> {
-    if addr.ip().is_loopback() {
-        Ok(())
-    } else {
-        Err(format!(
-            "refusing to bind {addr}: serve mode binds loopback only in step 4; tailnet exposure is packaging work (#5355)"
-        ))
-    }
-}
-
-fn validate_limits(limits: &RuntimeLimits) -> Result<(), String> {
-    if limits.max_concurrent_branch_executions == 0 {
-        return Err("max_concurrent_branch_executions must be at least 1".to_string());
-    }
-    if limits.max_concurrent_jobs_per_client == 0 {
-        return Err("max_concurrent_jobs_per_client must be at least 1".to_string());
-    }
-    if limits.max_queued_jobs == 0 {
-        return Err("max_queued_jobs must be at least 1".to_string());
-    }
-    if limits.max_queued_jobs_per_client == 0 {
-        return Err("max_queued_jobs_per_client must be at least 1".to_string());
-    }
-    if limits.job_ttl.is_zero() || limits.hard_ttl.is_zero() {
-        return Err("job TTLs must be positive".to_string());
-    }
-    if limits.hard_ttl < limits.job_ttl {
-        return Err("hard_ttl must be at least job_ttl".to_string());
-    }
-    Ok(())
-}
-
-/// The `init` verb: generate the v1 client table (design section
-/// 3) into a new 0600 service config. Token values are written to
-/// the file only — never printed. Returns the client names/caps
-/// for the operator-facing summary.
-pub fn init_service_config(
-    path: &Path,
-    force: bool,
-) -> Result<Vec<(String, ProtoSensitivity)>, String> {
-    if path.exists() && !force {
-        return Err(format!(
-            "service config {} already exists; pass --force to replace it (this rotates every client token)",
-            path.display()
-        ));
-    }
-    let rows: [(&str, ProtoSensitivity); 4] = [
-        ("drew-cli", ProtoSensitivity::SecretBearing),
-        ("openchamber", ProtoSensitivity::Personal),
-        ("fork-server", ProtoSensitivity::Personal),
-        ("sandbox-scripts", ProtoSensitivity::Personal),
-    ];
-    let mut clients = Vec::new();
-    let mut summary = Vec::new();
-    for (name, cap) in rows {
-        clients.push(serde_json::json!({
-            "name": name,
-            "token": new_client_token()?,
-            "ceiling_cap": cap.name(),
-        }));
-        summary.push((name.to_string(), cap));
-    }
-    let doc = serde_json::json!({
-        "listen": "127.0.0.1:18760",
-        "vec_table": atlas_core::DEFAULT_VEC_TABLE,
-        "clients": clients,
-    });
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-    }
-    let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts
-        .open(path)
-        .map_err(|e| format!("cannot write service config {}: {e}", path.display()))?;
-    f.write_all(serde_json::to_string_pretty(&doc).unwrap().as_bytes())
-        .and_then(|_| f.write_all(b"\n"))
-        .map_err(|e| format!("cannot write service config {}: {e}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("cannot set 0600 on {}: {e}", path.display()))?;
-    }
-    Ok(summary)
-}
-
-impl ServeSettings {
-    pub fn authenticate_client(&self, token: &str) -> Option<ClientConfig> {
-        self.clients
-            .iter()
-            .find(|c| secure_eq(&c.token, token))
-            .cloned()
-    }
-}
-
 // ------------------------------------------------------------- error ----
 
-#[derive(Debug, Clone)]
-pub struct ServerError {
-    pub status: u16,
-    pub body: ErrorResponse,
-}
+mod server_error;
 
-impl ServerError {
-    pub fn new(status: u16, code: &str, message: impl Into<String>) -> ServerError {
-        ServerError {
-            status,
-            body: ErrorResponse::new(code, message.into()),
-        }
-    }
-
-    pub fn bad_request(message: impl Into<String>) -> ServerError {
-        ServerError::new(400, "bad_request", message)
-    }
-
-    pub fn unauthorized(message: impl Into<String>) -> ServerError {
-        ServerError::new(401, "unauthorized", message)
-    }
-
-    pub fn forbidden(message: impl Into<String>) -> ServerError {
-        ServerError::new(403, "forbidden", message)
-    }
-
-    pub fn job_expired() -> ServerError {
-        ServerError::new(
-            404,
-            "job_expired_or_unknown",
-            "job is expired or unknown; resubmit the search",
-        )
-    }
-
-    pub fn job_gone() -> ServerError {
-        ServerError::new(
-            410,
-            "job_expired",
-            "job expired before its results were read; resubmit the search",
-        )
-    }
-
-    pub fn rate_limited(retry_after_seconds: u64, queue_depth: usize) -> ServerError {
-        ServerError {
-            status: 429,
-            body: ErrorResponse::rate_limited(
-                "atlas service is saturated; retry after the indicated delay",
-                retry_after_seconds,
-                queue_depth,
-            ),
-        }
-    }
-
-    pub fn from_core(e: &CoreError) -> ServerError {
-        match e {
-            CoreError::Fatal(m) => ServerError::new(400, "search_rejected", m.clone()),
-            CoreError::Backend(m) | CoreError::Embed(m) => {
-                ServerError::new(500, "search_failed", m.clone())
-            }
-        }
-    }
-}
+use server_error::*;
 
 // ------------------------------------------------------ proto mapping ----
 
@@ -514,8 +192,51 @@ fn core_sensitivity(s: ProtoSensitivity) -> CoreSensitivity {
     }
 }
 
-fn build_filters(req: &SearchRequest, effective: ProtoSensitivity) -> Result<Filters, ServerError> {
-    Filters::new(
+/// Resolve a request's generic dimensions against the effective
+/// manifest surface (#6228 Phase 3, slice 2). Only a dimension the
+/// manifest declares with the `generic_list` shape is supported:
+/// an unknown name, a named-field dimension carried in the generic
+/// map, or a declared dimension of any other shape is a 400 before
+/// any scheduling or backend work (fail-closed). The returned
+/// filters carry the dimension's declared match semantics.
+fn generic_filters(
+    req: &SearchRequest,
+    surface: &Manifest,
+) -> Result<Vec<atlas_core::filters::GenericFilter>, ServerError> {
+    let mut out = Vec::new();
+    for (name, values) in &req.filters.dimensions {
+        if values.is_empty() {
+            continue;
+        }
+        let Some(dim) = surface.dimension(name) else {
+            return Err(ServerError::bad_request(format!(
+                "generic filter dimension '{name}' is not supported by this search surface: \
+                 unknown dimension (not declared in the effective manifest)"
+            )));
+        };
+        if dim.shape != atlas_core::manifest::Shape::GenericList {
+            return Err(ServerError::bad_request(format!(
+                "generic filter dimension '{name}' is not supported by this search surface: \
+                 declared shape is '{}', not 'generic_list'",
+                dim.shape.name()
+            )));
+        }
+        out.push(atlas_core::filters::GenericFilter {
+            name: name.clone(),
+            semantics: dim.semantics,
+            values: values.clone(),
+        });
+    }
+    Ok(out)
+}
+
+fn build_filters(
+    req: &SearchRequest,
+    effective: ProtoSensitivity,
+    surface: &Manifest,
+) -> Result<Filters, ServerError> {
+    let generic = generic_filters(req, surface)?;
+    let mut filters = Filters::new(
         req.filters.kind.clone(),
         req.filters.topic.clone(),
         req.filters.project.clone(),
@@ -524,14 +245,20 @@ fn build_filters(req: &SearchRequest, effective: ProtoSensitivity) -> Result<Fil
         req.filters.since.clone(),
         req.filters.until.clone(),
     )
-    .map_err(|e| ServerError::from_core(&e))
+    .map_err(|e| ServerError::from_core(&e))?;
+    filters.generic = generic;
+    // Corpus scope (#16880): enforced at shard selection in the
+    // fan-out; branch paths that cannot scope fail closed on it.
+    filters.corpora = normalize_corpora(&req.corpora);
+    Ok(filters)
 }
 
-fn validate_request(req: &SearchRequest) -> Result<(), ServerError> {
-    if req.pool == 0 || req.pool > 400 {
-        return Err(ServerError::bad_request(
-            "pool must be between 1 and 400 (design section 2)",
-        ));
+fn validate_request(req: &SearchRequest, surface: &Manifest) -> Result<(), ServerError> {
+    generic_filters(req, surface)?;
+    if req.pool == 0 || req.pool > MAX_POOL_ENTRIES {
+        return Err(ServerError::bad_request(format!(
+            "pool must be between 1 and {MAX_POOL_ENTRIES} (design section 2)"
+        )));
     }
     if req.k == 0 {
         return Err(ServerError::bad_request("k must be at least 1"));
@@ -544,6 +271,26 @@ fn validate_request(req: &SearchRequest) -> Result<(), ServerError> {
     {
         return Err(ServerError::bad_request("page_limit must be at least 1"));
     }
+    // Corpus scope (#16880): ids are staging-unit ids — the same
+    // shape the stage registry accepts. A malformed scope is a
+    // bad request, never a silently widened or narrowed search.
+    if req.corpora.len() > 64 {
+        return Err(ServerError::bad_request(
+            "corpora must name at most 64 corpora",
+        ));
+    }
+    for corpus in &req.corpora {
+        if corpus.is_empty()
+            || corpus.len() > 128
+            || !corpus
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        {
+            return Err(ServerError::bad_request(format!(
+                "corpora entry {corpus:?} is not a corpus id ([A-Za-z0-9._-], 1-128 chars)"
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -552,7 +299,31 @@ fn validate_request(req: &SearchRequest) -> Result<(), ServerError> {
 /// What the job manager needs from a search implementation. The
 /// production implementation is [`CoreSearchEngine`] over the
 /// Turso backend; tests substitute a stub.
+/// The snapshot id for an engine with no corpus snapshot: a
+/// constant, so its result-cache entries form one stable
+/// snapshot partition (the Turso monolith today).
+pub const NO_SNAPSHOT_ID: &str = "no-snapshot";
+
 pub trait SearchEngine: Send + Sync {
+    /// The corpus snapshot the next search would serve from
+    /// (#9943): the job manager binds every result-cache entry
+    /// to the snapshot current at submit time, and a changed
+    /// snapshot invalidates all entries at once. Engines whose
+    /// backend carries no shard set report [`NO_SNAPSHOT_ID`].
+    fn snapshot_id(&self) -> String {
+        NO_SNAPSHOT_ID.to_string()
+    }
+
+    /// The effective filter-surface manifest the next search
+    /// would serve under (#6228 Phase 4): the job manager binds
+    /// every cache key to its `(version, content_hash)`, so a
+    /// surface change invalidates coalescing and result reuse
+    /// exactly like a snapshot change. Engines with no manifest
+    /// surface report the built-in manifest.
+    fn surface_manifest(&self) -> Manifest {
+        builtin_manifest()
+    }
+
     fn search(
         &self,
         request: &SearchRequest,
@@ -570,6 +341,21 @@ pub trait SearchEngine: Send + Sync {
         neighbors: usize,
         ceiling: ProtoSensitivity,
     ) -> Result<Json, ServerError>;
+
+    /// Hydrate one content item by its canonical SHA-256 hash, under
+    /// the authenticated client's ceiling.
+    fn content_by_hash(
+        &self,
+        canonical_hash: &str,
+        ceiling: ProtoSensitivity,
+    ) -> Result<Json, ServerError> {
+        let _ = (canonical_hash, ceiling);
+        Err(ServerError::new(
+            404,
+            "chunk_not_found",
+            "content not found",
+        ))
+    }
 
     /// Embed one query text into the production query-vector
     /// space (#6788): the Cloudflare search Worker's miss path
@@ -633,17 +419,31 @@ where
             trunc: request.trunc,
             vector_backend: core_vector_backend(request.vector_backend),
             parameters: request.parameters.clone(),
+            context: request_context(request),
         };
         let executor = ConcurrentBranchExecutor {
             backend: self.backend.as_ref(),
             branch_states: branch_states.clone(),
         };
-        run_search_with_executor(
+        // Trace capture (issue #9973): fail-closed — a trace
+        // write failure fails the search. The service surface
+        // does not retain raw query text (hash only).
+        let trace_sink = JsonlTraceSink::new(JsonlTraceSink::default_dir());
+        // Query-embed store (#18608): same directory as the
+        // trace sink. This surface does not retain raw query
+        // text, so the section 3.3 gate withholds the vector
+        // too — the trace records `query_embed.stored = false`.
+        let embed_store = QueryEmbedStore::new(QueryEmbedStore::default_dir());
+        let trace_ctx = TraceContext::new("service-api", "agent", "atlas-service");
+        run_search_with_executor_traced_with_query_embeds(
             self.backend.as_ref(),
             self.embedder.as_ref(),
             filters,
             &opts,
             &executor,
+            &trace_sink,
+            trace_ctx,
+            &embed_store,
         )
         .map_err(|e| ServerError::from_core(&e))
     }
@@ -674,17 +474,81 @@ where
             .and_then(CoreSensitivity::from_name)
             .map(|s| s <= core_sensitivity(ceiling))
             .unwrap_or(false);
-        if !allowed {
+        // Excluded content (#12404): `excluded_personal_life`
+        // is ineligible in every disclosure context. The label
+        // is not a ladder value, so the check above already
+        // refuses it; this states the rule explicitly so it
+        // survives any change to the label mapping.
+        let excluded = chunk_classification(detail.eff_sensitivity.as_deref()).is_excluded();
+        if !allowed || excluded {
             return Err(not_found());
         }
-        run_get_chunk(self.backend.as_ref(), chunk_id, neighbors)
-            .map_err(|e| ServerError::from_core(&e))
+        // The explicit-id gate keeps its documented form (a
+        // by-id lookup with no caller ceiling; the LocalOwner
+        // context applies, exactly like the Python), while the
+        // caller's actual ceiling is threaded through so the
+        // occurrence provenance is bounded by it — never by the
+        // destination context's standalone ceiling (P1: a
+        // personal-capped caller must not receive secret-tier
+        // source locators, and a personal-only service must not
+        // request a secret-tier fan-out).
+        run_get_chunk_with_context(
+            self.backend.as_ref(),
+            chunk_id,
+            neighbors,
+            DisclosureContext::LocalOwner,
+            core_sensitivity(ceiling),
+        )
+        .map_err(|e| ServerError::from_core(&e))
+    }
+
+    fn content_by_hash(
+        &self,
+        canonical_hash: &str,
+        ceiling: ProtoSensitivity,
+    ) -> Result<Json, ServerError> {
+        let ids = self
+            .backend
+            .chunk_ids_by_hash(canonical_hash)
+            .map_err(|e| ServerError::from_core(&e))?;
+        for chunk_id in ids {
+            match self.chunk(chunk_id, 0, ceiling) {
+                Ok(payload)
+                    if payload
+                        .get("text")
+                        .and_then(Json::as_str)
+                        .is_some_and(|text| {
+                            atlas_core::classify::sha256_hex(text.as_bytes()) == canonical_hash
+                        }) =>
+                {
+                    return Ok(payload);
+                }
+                Ok(_) => continue,
+                Err(error) if error.status == 404 => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(ServerError::new(
+            404,
+            "chunk_not_found",
+            "content not found",
+        ))
     }
 
     fn embed_query(&self, text: &str, trunc: usize) -> Result<Vec<f32>, ServerError> {
         self.embedder
             .embed_query(text, trunc)
             .map_err(|e| ServerError::from_core(&e))
+    }
+
+    fn snapshot_id(&self) -> String {
+        self.backend
+            .snapshot_id()
+            .unwrap_or_else(|| NO_SNAPSHOT_ID.to_string())
+    }
+
+    fn surface_manifest(&self) -> Manifest {
+        self.backend.manifest()
     }
 
     fn embedder_state(&self) -> String {
@@ -812,6 +676,7 @@ where
             };
         }
         let fts_query = BranchQuery {
+            query_text: None,
             match_expr: query.match_expr.clone(),
             query_vector: None,
             pool: query.pool,
@@ -820,6 +685,7 @@ where
             vector_backend: query.vector_backend,
         };
         let vector_query = BranchQuery {
+            query_text: None,
             match_expr: None,
             query_vector: query.query_vector.clone(),
             pool: query.pool,
@@ -874,11 +740,13 @@ where
 //   (query, mode, k, pool, group_by_session, expand, with_message,
 //    model, embedder, trunc, vector_backend,
 //    kind[], topic[], project[], client[], since, until,
-//    effective_ceiling)
+//    effective_ceiling, disclosure_context)
 //
 // Exact-key sharing only: the effective ceiling is IN the key, so
 // a lower-ceiling request can never be served from a
-// higher-ceiling entry; filters are in the key, so a filtered
+// higher-ceiling entry; the disclosure context is in the key for
+// the same reason (#12404) — a payload filtered for one
+// destination surface is never served to another; filters are in the key, so a filtered
 // request is never answered by subsetting an unfiltered ranking
 // (or vice versa). An identical submit while a matching
 // computation is queued/running COALESCES onto it (no second
@@ -892,6 +760,15 @@ where
 /// The dedupe cache key: the effective request, verbatim.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
+    /// Corpus snapshot at submit time (#9943): entries computed
+    /// under a different snapshot never coalesce or serve.
+    snapshot: String,
+    /// The design's sha256 result-cache key (atlas-proto
+    /// `result_cache_key`): sha256(query || snapshot || ceiling
+    /// || flags). Stored alongside the verbatim fields so the
+    /// snapshot-bound result cache and the dedupe cache agree on
+    /// exactly which searches share an outcome.
+    result_key: String,
     query: String,
     mode: ProtoSearchMode,
     k: usize,
@@ -910,20 +787,64 @@ struct CacheKey {
     client: Vec<String>,
     since: Option<String>,
     until: Option<String>,
+    /// Generic dimension filters (#6228 Phase 3), in the
+    /// dimension map's sorted (BTreeMap) order: a request filtered
+    /// on a generic dimension never coalesces with one that is
+    /// not, exactly like the named filters above.
+    dimensions: Vec<(String, Vec<String>)>,
+    /// The effective filter surface's identity (#6228 Phase 4,
+    /// design note §7): `(manifest_version, content_hash)` of the
+    /// manifest the serving backend loaded. Entries computed
+    /// under a different surface never coalesce or serve, even on
+    /// the same corpus snapshot.
+    manifest_version: i64,
+    content_hash: String,
     effective_ceiling: ProtoSensitivity,
+    /// The corpus scope (#16880), canonical form: computations
+    /// under different scopes never coalesce, exactly like the
+    /// ceiling — a wider scope's result must never serve a
+    /// narrower scope's request.
+    corpora: Vec<String>,
+    /// The resolved disclosure context (#12404): cached and
+    /// coalesced payloads are context-filtered, so the context
+    /// is part of the effective request exactly like the
+    /// ceiling.
+    context: DisclosureContext,
 }
 
 impl CacheKey {
-    fn from_request(req: &SearchRequest, effective_ceiling: ProtoSensitivity) -> CacheKey {
+    fn from_request(
+        req: &SearchRequest,
+        effective_ceiling: ProtoSensitivity,
+        snapshot: &str,
+        surface: &Manifest,
+    ) -> CacheKey {
         CacheKey {
+            snapshot: snapshot.to_string(),
+            result_key: req.parameters.result_cache_key(
+                &req.query,
+                snapshot,
+                effective_ceiling.name(),
+                &req.corpora,
+                req.expand,
+                req.group_by_session,
+                req.with_message,
+            ),
             query: req.query.clone(),
             mode: req.mode,
             k: req.k,
             pool: req.pool,
             group_by_session: req.group_by_session,
             expand: req.expand,
-            parameters: serde_json::to_string(&req.parameters)
-                .expect("query parameters are serializable"),
+            // The shared canonical constructor (atlas-proto):
+            // the same material the result-cache key hashes, so
+            // the dedupe key and every outcome cache agree on
+            // exactly which flags distinguish two searches.
+            parameters: req.parameters.canonical_key_material(
+                req.expand,
+                req.group_by_session,
+                req.with_message,
+            ),
             with_message: req.with_message,
             model: req.model.clone(),
             embedder: req.embedder.clone(),
@@ -935,7 +856,17 @@ impl CacheKey {
             client: req.filters.client.clone(),
             since: req.filters.since.clone(),
             until: req.filters.until.clone(),
+            dimensions: req
+                .filters
+                .dimensions
+                .iter()
+                .map(|(name, values)| (name.clone(), values.clone()))
+                .collect(),
+            manifest_version: surface.version,
+            content_hash: surface.content_hash.clone(),
             effective_ceiling,
+            corpora: normalize_corpora(&req.corpora),
+            context: request_context(req),
         }
     }
 }
@@ -1055,6 +986,7 @@ impl JobRecord {
             status,
             branch_states,
             effective_ceiling: comp.effective_ceiling,
+            effective_corpora: normalize_corpora(&comp.request.corpora),
             pool: comp.request.pool,
             queue_depth,
             queue_position,
@@ -1084,9 +1016,32 @@ struct ManagerInner {
     computations: HashMap<String, Arc<Computation>>,
     /// The dedupe cache: effective-request key -> computation.
     cache: HashMap<CacheKey, Arc<Computation>>,
+    /// The snapshot-bound result cache (#9943, design #5667
+    /// s3.2): completed rankings keyed by the same snapshot-bound
+    /// key as the dedupe cache, held for `result_cache_ttl`
+    /// (24h by default) — far beyond a job handle's own TTL, so a
+    /// repeat submit on an unchanged snapshot is served with no
+    /// branch execution at all. In-service memory only (#5354
+    /// privacy rule): nothing is written to disk or shared
+    /// across processes.
+    result_cache: HashMap<CacheKey, ResultCacheEntry>,
+    /// The snapshot the result cache's entries belong to. When a
+    /// submit observes a different snapshot, every entry is
+    /// dropped at once (key change makes them unreachable; this
+    /// is the eager GC of that invalidation).
+    result_cache_snapshot: Option<String>,
     /// FIFO queue of computation ids awaiting branch budget.
     queue: VecDeque<String>,
     active_branch_executions: usize,
+}
+
+/// One completed ranking in the snapshot-bound result cache.
+struct ResultCacheEntry {
+    /// The immutable result envelope, exactly as computed.
+    envelope: Json,
+    /// When the producing computation completed. The entry is a
+    /// GC candidate once this is older than `result_cache_ttl`.
+    stored_at: Instant,
 }
 
 /// The job scheduler + in-memory temp store + dedupe cache. All
@@ -1217,6 +1172,13 @@ impl JobManager {
     fn sweep(self: &Arc<Self>) {
         let spawned = {
             let mut inner = self.inner.lock().unwrap();
+            // Result-cache GC (#9943): the 24h TTL is a memory
+            // bound only — entries past it are dropped here and
+            // on submit; correctness comes from the snapshot key.
+            let gc_now = Instant::now();
+            inner
+                .result_cache
+                .retain(|_, e| gc_now.duration_since(e.stored_at) < self.limits.result_cache_ttl);
             let comps: Vec<Arc<Computation>> = inner.computations.values().cloned().collect();
             for comp in &comps {
                 self.refresh_computation(&mut inner, comp);
@@ -1287,11 +1249,13 @@ impl JobManager {
             self.engine
                 .search(&comp.request, &comp.filters, &comp.branch_states)
         }));
+        let mut completed_envelope: Option<Json> = None;
         {
             let mut state = comp.state.lock().unwrap();
             if state.status == JobStatus::Running {
                 match outcome {
                     Ok(Ok(envelope)) => {
+                        completed_envelope = Some(envelope.clone());
                         state.notes = envelope
                             .get("notes")
                             .and_then(Json::as_array)
@@ -1315,6 +1279,26 @@ impl JobManager {
                     }
                 }
                 state.completed = Some((Instant::now(), now_ms()));
+            }
+        }
+        if let Some(envelope) = completed_envelope {
+            // Snapshot-bound result cache write (#9943): every
+            // completed ranking lands here, including a --no-cache
+            // computation's — the flag bypasses reads and REFRESHES
+            // writes. The entry is stored only while its snapshot
+            // is still the cache's partition; a ranking computed
+            // under a snapshot that has since rotated is dropped
+            // instead of polluting the new partition (its key
+            // would be unreachable either way).
+            let mut inner = self.inner.lock().unwrap();
+            if inner.result_cache_snapshot.as_deref() == Some(comp.key.snapshot.as_str()) {
+                inner.result_cache.insert(
+                    comp.key.clone(),
+                    ResultCacheEntry {
+                        envelope,
+                        stored_at: Instant::now(),
+                    },
+                );
             }
         }
         if matches!(comp.state.lock().map(|s| s.status), Ok(JobStatus::Failed)) {
@@ -1347,9 +1331,20 @@ impl JobManager {
         client: &ClientConfig,
         request: SearchRequest,
     ) -> Result<JobCreated, ServerError> {
-        validate_request(&request)?;
+        let surface = self.engine.surface_manifest();
+        validate_request(&request, &surface)?;
         let effective = request.ceiling.clamped_to(client.ceiling_cap);
-        let key = CacheKey::from_request(&request, effective);
+        // Bind this submit to the corpus snapshot it would serve
+        // from (#9943): the key — dedupe and result cache alike —
+        // carries the snapshot, so nothing computed under another
+        // snapshot can coalesce onto or answer this request.
+        let snapshot = self.engine.snapshot_id();
+        // Bind this submit to the effective filter surface too
+        // (#6228 Phase 4): the key carries the loaded manifest's
+        // (version, content_hash), so a manifest change — a new
+        // generic dimension, a changed shape — can never be
+        // answered from entries computed under the old surface.
+        let key = CacheKey::from_request(&request, effective, &snapshot, &surface);
         let job_id = new_job_id().map_err(|m| ServerError::new(500, "internal", m))?;
         let job_token = new_job_token().map_err(|m| ServerError::new(500, "internal", m))?;
         let now = Instant::now();
@@ -1367,19 +1362,39 @@ impl JobManager {
 
         let (handle, spawned, queue_depth, queue_position) = {
             let mut inner = self.inner.lock().unwrap();
+            // Snapshot rotation (#9943): the result cache is
+            // partitioned by snapshot. A submit that observes a
+            // new snapshot drops every entry at once — they name
+            // a corpus state that no longer exists — and starts
+            // the new partition. (Dedupe entries from the old
+            // snapshot are unreachable by key and expire on their
+            // own TTL.)
+            if inner.result_cache_snapshot.as_deref() != Some(key.snapshot.as_str()) {
+                if inner.result_cache_snapshot.is_some() {
+                    inner.result_cache.clear();
+                }
+                inner.result_cache_snapshot = Some(key.snapshot.clone());
+            }
             // Cache resolution. An entry is attachable while it
             // is queued/running, or done within its TTL. Failed
             // entries were already evicted at completion; expired
             // ones are evicted here and recomputed.
-            let cached = inner.cache.get(&key).cloned();
+            // --no-cache (#9942): skip the read entirely; the
+            // fresh computation still lands in the cache via
+            // new_computation, so the flag REFRESHES the entry.
+            let cached = if request.parameters.no_cache {
+                None
+            } else {
+                inner.cache.get(&key).cloned()
+            };
             let comp = match cached {
                 Some(comp) if comp.status(&self.limits) != JobStatus::Expired => comp,
                 Some(comp) => {
                     inner.cache.remove(&key);
                     inner.computations.remove(&comp.id);
-                    self.new_computation(&mut inner, client, &request, effective, &key)?
+                    self.result_cache_or_new(&mut inner, client, &request, effective, &key)?
                 }
-                None => self.new_computation(&mut inner, client, &request, effective, &key)?,
+                None => self.result_cache_or_new(&mut inner, client, &request, effective, &key)?,
             };
             let handle = Arc::new(JobRecord {
                 job_id: job_id.clone(),
@@ -1401,11 +1416,74 @@ impl JobManager {
             job_token,
             status: handle.status(&self.limits),
             effective_ceiling: effective,
+            effective_corpora: normalize_corpora(&handle.computation.request.corpora),
             queue_depth,
             queue_position,
             submitted_at_ms,
             expires_at_ms: handle.computation.expires_at_ms(&self.limits),
         })
+    }
+
+    /// Resolve a submit that missed the dedupe cache: serve the
+    /// snapshot-bound result cache when it holds a fresh entry
+    /// for this exact key, else create a fresh computation.
+    /// A result-cache hit becomes a NEW computation that is
+    /// already Done over the cached envelope — its own job
+    /// handle, its own job TTL — with no queue slot and no
+    /// branch execution. --no-cache bypasses this read (its
+    /// fresh computation refreshes the entry on completion).
+    fn result_cache_or_new(
+        &self,
+        inner: &mut ManagerInner,
+        client: &ClientConfig,
+        request: &SearchRequest,
+        effective: ProtoSensitivity,
+        key: &CacheKey,
+    ) -> Result<Arc<Computation>, ServerError> {
+        if !request.parameters.no_cache
+            && let Some(entry) = inner.result_cache.get(key)
+        {
+            if Instant::now().duration_since(entry.stored_at) < self.limits.result_cache_ttl {
+                let envelope = entry.envelope.clone();
+                let notes = envelope
+                    .get("notes")
+                    .and_then(Json::as_array)
+                    .map(|notes| {
+                        notes
+                            .iter()
+                            .filter_map(|n| n.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let now = Instant::now();
+                let now_ms_val = now_ms();
+                let comp = Arc::new(Computation {
+                    id: new_job_id().map_err(|m| ServerError::new(500, "internal", m))?,
+                    key: key.clone(),
+                    owner_name: client.name.clone(),
+                    request: request.clone(),
+                    filters: build_filters(request, effective, &self.engine.surface_manifest())?,
+                    effective_ceiling: effective,
+                    demand: request.mode.branch_demand(),
+                    submitted: now,
+                    submitted_at_ms: now_ms_val,
+                    branch_states: Arc::new(Mutex::new(BranchStates::default())),
+                    state: Mutex::new(ComputationState {
+                        status: JobStatus::Done,
+                        started: Some((now, now_ms_val)),
+                        completed: Some((now, now_ms_val)),
+                        result: Some(envelope),
+                        notes,
+                        error: None,
+                    }),
+                });
+                inner.cache.insert(key.clone(), comp.clone());
+                inner.computations.insert(comp.id.clone(), comp.clone());
+                return Ok(comp);
+            }
+            inner.result_cache.remove(key);
+        }
+        self.new_computation(inner, client, request, effective, key)
     }
 
     /// Create + enqueue a fresh computation (admission-checked).
@@ -1428,7 +1506,7 @@ impl JobManager {
                 inner.queue.len(),
             ));
         }
-        let filters = build_filters(request, effective)?;
+        let filters = build_filters(request, effective, &self.engine.surface_manifest())?;
         let comp = Arc::new(Computation {
             id: new_job_id().map_err(|m| ServerError::new(500, "internal", m))?,
             key: key.clone(),
@@ -1673,6 +1751,7 @@ impl JobManager {
             job_id: job.job_id.clone(),
             status: JobStatus::Done,
             effective_ceiling: comp.effective_ceiling,
+            effective_corpora: normalize_corpora(&comp.request.corpora),
             envelope: page_envelope,
             results,
             next_cursor,
@@ -1719,6 +1798,14 @@ impl JobManager {
         }
         self.engine
             .chunk(chunk_id, neighbors, job.computation.effective_ceiling)
+    }
+
+    pub fn content_by_hash(
+        &self,
+        canonical_hash: &str,
+        ceiling: ProtoSensitivity,
+    ) -> Result<Json, ServerError> {
+        self.engine.content_by_hash(canonical_hash, ceiling)
     }
 
     /// Embed one query through the engine's shared embedder
@@ -1768,210 +1855,15 @@ fn parse_cursor(cursor: &str) -> Result<usize, ServerError> {
 
 // -------------------------------------------------------------- HTTP ----
 
-struct HttpRequest {
-    method: String,
-    path: String,
-    query: HashMap<String, String>,
-    headers: HashMap<String, String>,
-    body: Vec<u8>,
-}
+mod server_http;
 
-impl HttpRequest {
-    fn bearer(&self) -> Option<&str> {
-        let h = self.headers.get("authorization")?;
-        h.strip_prefix("Bearer ")
-            .or_else(|| h.strip_prefix("bearer "))
-    }
+use server_http::*;
 
-    fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T, ServerError> {
-        serde_json::from_slice(&self.body)
-            .map_err(|e| ServerError::bad_request(format!("invalid JSON body: {e}")))
-    }
-}
+// ---------------------------------------------------------- feedback ----
 
-struct HttpResponse {
-    status: u16,
-    body: Json,
-    retry_after_seconds: Option<u64>,
-}
+mod server_feedback;
 
-impl HttpResponse {
-    fn json(status: u16, body: Json) -> HttpResponse {
-        HttpResponse {
-            status,
-            body,
-            retry_after_seconds: None,
-        }
-    }
-
-    fn from_error(e: &ServerError) -> HttpResponse {
-        HttpResponse {
-            status: e.status,
-            body: serde_json::to_value(&e.body).unwrap_or_else(
-                |_| json!({"error": {"code": "internal", "message": "unserializable error"}}),
-            ),
-            retry_after_seconds: e.body.error.retry_after_seconds,
-        }
-    }
-}
-
-fn reason(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        202 => "Accepted",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        409 => "Conflict",
-        410 => "Gone",
-        429 => "Too Many Requests",
-        500 => "Internal Server Error",
-        504 => "Gateway Timeout",
-        _ => "Response",
-    }
-}
-
-fn url_decode(s: &str) -> String {
-    let mut out = Vec::new();
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' if i + 2 < bytes.len() => {
-                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
-                match u8::from_str_radix(hex, 16) {
-                    Ok(b) => {
-                        out.push(b);
-                        i += 3;
-                    }
-                    Err(_) => {
-                        out.push(bytes[i]);
-                        i += 1;
-                    }
-                }
-            }
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn read_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>, ServerError> {
-    stream
-        .set_read_timeout(Some(Duration::from_secs(60)))
-        .map_err(|e| ServerError::new(500, "internal", e.to_string()))?;
-    let mut buf: Vec<u8> = Vec::new();
-    let mut chunk = [0u8; 8192];
-    let header_end = loop {
-        if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
-            break pos + 4;
-        }
-        if buf.len() > 64 * 1024 {
-            return Err(ServerError::bad_request("request headers too large"));
-        }
-        let n = stream
-            .read(&mut chunk)
-            .map_err(|e| ServerError::new(400, "bad_request", format!("read failed: {e}")))?;
-        if n == 0 {
-            if buf.is_empty() {
-                return Ok(None);
-            }
-            return Err(ServerError::bad_request("connection closed mid-request"));
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    };
-    let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
-    let mut lines = head.lines();
-    let request_line = lines.next().unwrap_or("");
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or("").to_string();
-    let target = parts.next().unwrap_or("").to_string();
-    if method.is_empty() || target.is_empty() {
-        return Err(ServerError::bad_request("malformed request line"));
-    }
-    let mut headers = HashMap::new();
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
-        }
-    }
-    if headers
-        .get("expect")
-        .map(|v| v.to_ascii_lowercase().contains("100-continue"))
-        .unwrap_or(false)
-    {
-        let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
-    }
-    let content_length: usize = headers
-        .get("content-length")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    if content_length > 4 * 1024 * 1024 {
-        return Err(ServerError::bad_request("request body too large"));
-    }
-    let mut body: Vec<u8> = buf[header_end..].to_vec();
-    while body.len() < content_length {
-        let n = stream
-            .read(&mut chunk)
-            .map_err(|e| ServerError::new(400, "bad_request", format!("read failed: {e}")))?;
-        if n == 0 {
-            return Err(ServerError::bad_request("connection closed mid-body"));
-        }
-        body.extend_from_slice(&chunk[..n]);
-    }
-    body.truncate(content_length);
-    let (path, query) = match target.split_once('?') {
-        Some((p, q)) => {
-            let mut map = HashMap::new();
-            for pair in q.split('&').filter(|s| !s.is_empty()) {
-                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-                map.insert(url_decode(k), url_decode(v));
-            }
-            (url_decode(p), map)
-        }
-        None => (url_decode(&target), HashMap::new()),
-    };
-    Ok(Some(HttpRequest {
-        method,
-        path,
-        query,
-        headers,
-        body,
-    }))
-}
-
-fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
-}
-
-fn write_response(stream: &mut TcpStream, resp: &HttpResponse) {
-    let body = serde_json::to_string(&resp.body).unwrap_or_else(|_| "{}".to_string());
-    let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
-        resp.status,
-        reason(resp.status),
-        body.len()
-    );
-    if resp.status == 401 {
-        head.push_str("WWW-Authenticate: Bearer\r\n");
-    }
-    if let Some(secs) = resp.retry_after_seconds {
-        head.push_str(&format!("Retry-After: {secs}\r\n"));
-    }
-    head.push_str("\r\n");
-    let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(body.as_bytes());
-    let _ = stream.flush();
-}
+use server_feedback::FeedbackRequest;
 
 // ------------------------------------------------------------ routing ----
 
@@ -1986,11 +1878,23 @@ pub struct ServerHandle {
 struct ServerInner {
     settings: ServeSettings,
     manager: Arc<JobManager>,
+    /// Raw feedback store directory (design section 6, #9976):
+    /// the JsonlFeedbackSink default in production; tests point
+    /// it at a temp store via `start_server_with_feedback_dir`.
+    feedback_dir: PathBuf,
 }
 
 pub fn start_server(
     settings: ServeSettings,
     engine: Arc<dyn SearchEngine>,
+) -> Result<ServerHandle, String> {
+    start_server_with_feedback_dir(settings, engine, JsonlFeedbackSink::default_dir())
+}
+
+pub fn start_server_with_feedback_dir(
+    settings: ServeSettings,
+    engine: Arc<dyn SearchEngine>,
+    feedback_dir: PathBuf,
 ) -> Result<ServerHandle, String> {
     require_loopback(settings.listen)?;
     validate_limits(&settings.limits)?;
@@ -2004,6 +1908,7 @@ pub fn start_server(
     let inner = Arc::new(ServerInner {
         settings,
         manager: manager.clone(),
+        feedback_dir,
     });
     std::thread::spawn(move || {
         loop {
@@ -2108,6 +2013,67 @@ impl ServerInner {
                     .unwrap(),
                 ))
             }
+            ("POST", ["v1", "feedback"]) | ("POST", ["feedback"]) => {
+                // Feedback capture (design section 6.1, #9976):
+                // authenticated like every /v1 route — the client
+                // token is the surface's credential, while the
+                // REQUESTER in the body may be anonymous (section
+                // 6.3). The vote lands in the raw feedback store;
+                // the response echoes the stored record.
+                self.require_client(req)?;
+                let request: FeedbackRequest = req.json()?;
+                let input = request.into_input().map_err(ServerError::bad_request)?;
+                let sink = JsonlFeedbackSink::new(self.feedback_dir.clone());
+                let record = record_feedback(&sink, &input)
+                    .map_err(|e| ServerError::new(500, "feedback_store", e.to_string()))?;
+                Ok(HttpResponse::json(201, record.to_json()))
+            }
+            ("GET", ["v1", "feedback"]) | ("GET", ["feedback"]) => {
+                // Retrieval by (query_id, result_id): every raw
+                // record for the query — narrowed to one chunk
+                // when `chunk_id` is given — with its derived
+                // supersede state (section 6.4).
+                self.require_client(req)?;
+                let Some(query_id) = req.query.get("query_id") else {
+                    return Err(ServerError::bad_request(
+                        "query_id query parameter is required",
+                    ));
+                };
+                let chunk_id = match req.query.get("chunk_id") {
+                    Some(raw) => Some(
+                        raw.parse::<i64>()
+                            .map_err(|_| ServerError::bad_request("chunk_id must be an integer"))?,
+                    ),
+                    None => None,
+                };
+                let records = load_feedback_dir(&self.feedback_dir)
+                    .map_err(|e| ServerError::new(500, "feedback_store", e.to_string()))?;
+                let views = feedback_for(&records, query_id, chunk_id);
+                Ok(HttpResponse::json(
+                    200,
+                    json!({
+                        "query_id": query_id,
+                        "chunk_id": chunk_id,
+                        "feedback": views.iter().map(|v| v.to_json()).collect::<Vec<_>>(),
+                    }),
+                ))
+            }
+            ("GET", ["v1", "content", canonical_hash]) => {
+                let client = self.require_client(req)?;
+                if canonical_hash.len() != 64
+                    || !canonical_hash
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                {
+                    return Err(ServerError::bad_request(
+                        "content hash must be 64 lowercase hexadecimal characters",
+                    ));
+                }
+                let payload = self
+                    .manager
+                    .content_by_hash(canonical_hash, client.ceiling_cap)?;
+                Ok(HttpResponse::json(200, payload))
+            }
             ("POST", ["v1", "search"]) => {
                 let client = self.require_client(req)?;
                 let request: SearchRequest = req.json()?;
@@ -2191,6 +2157,7 @@ mod tests {
     use super::*;
     use atlas_core::types::{BranchHit, ChunkDetail, MessageRow, NeighborRow};
     use atlas_core::{FixedEmbedder, SearchBackend};
+    use std::net::TcpStream;
     use std::sync::Condvar;
 
     // ----- stub backend -------------------------------------------------
@@ -2227,6 +2194,10 @@ mod tests {
     struct StubBackend {
         calls: Arc<Mutex<Vec<BranchQuery>>>,
         gate: Option<Arc<Gate>>,
+        /// Mutable corpus snapshot for the result-cache tests
+        /// (#9943): rotating it mid-test models a re-shard /
+        /// promotion bump.
+        snapshot: Option<Arc<Mutex<String>>>,
     }
 
     fn detail(id: i64, text: &str, sensitivity: &str) -> ChunkDetail {
@@ -2269,6 +2240,12 @@ mod tests {
     impl SearchBackend for StubBackend {
         fn name(&self) -> &'static str {
             "turso"
+        }
+
+        fn snapshot_id(&self) -> Option<String> {
+            self.snapshot
+                .as_ref()
+                .map(|snap| snap.lock().unwrap().clone())
         }
 
         fn vec_table(&self) -> &str {
@@ -2324,6 +2301,21 @@ mod tests {
                 .collect())
         }
 
+        fn chunk_ids_by_hash(&self, canonical_hash: &str) -> Result<Vec<i64>, CoreError> {
+            Ok([1, 2, 3]
+                .into_iter()
+                .filter(|id| {
+                    let text = match id {
+                        1 => "alpha one",
+                        2 => "alpha two",
+                        3 => "secret canary",
+                        _ => unreachable!(),
+                    };
+                    atlas_core::classify::sha256_hex(text.as_bytes()) == canonical_hash
+                })
+                .collect())
+        }
+
         fn neighbors(
             &self,
             _message_id: &str,
@@ -2360,7 +2352,83 @@ mod tests {
             ],
             vec_table: atlas_core::DEFAULT_VEC_TABLE.to_string(),
             limits,
+            shards: None,
+            shard_refresh: Duration::from_secs(DEFAULT_SHARD_REFRESH_SECONDS),
+            source_registry: None,
+            stage_registry: None,
         }
+    }
+
+    #[test]
+    fn content_by_hash_reuses_authorized_chunk_hydration_and_refuses_other_content() {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let backend = Arc::new(StubBackend {
+            calls,
+            gate: None,
+            snapshot: None,
+        });
+        let engine = Arc::new(CoreSearchEngine::new(
+            backend,
+            Arc::new(FixedEmbedder {
+                raw: vec![1.0, 0.0],
+            }),
+            Arc::new(|| "ready".to_string()),
+        ));
+        let expected = engine
+            .chunk(1, 0, ProtoSensitivity::Personal)
+            .expect("authorized existing chunk hydration");
+        let handle = start_server(settings(RuntimeLimits::default()), engine).unwrap();
+        let hash = "447ddb49ae0e88206741f4e0d10b13711675bb523d438de9c21de83c81a3fff4";
+
+        let response = http(
+            handle.addr,
+            "GET",
+            &format!("/v1/content/{hash}"),
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, expected);
+
+        let withheld_hash = "694d870b635b9d2084a4b0c32b2303665545a4b90d4a8fbc7300bd4402aa6ab4";
+        let withheld = http(
+            handle.addr,
+            "GET",
+            &format!("/v1/content/{withheld_hash}"),
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(withheld.status, 404);
+        assert_eq!(withheld.body["error"]["code"], "chunk_not_found");
+        assert!(!withheld.body.to_string().contains("secret canary"));
+
+        let missing = http(
+            handle.addr,
+            "GET",
+            &format!("/v1/content/{}", "0".repeat(64)),
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(missing.status, 404);
+        assert_eq!(missing.body, withheld.body);
+
+        let malformed = http(
+            handle.addr,
+            "GET",
+            "/v1/content/not-a-sha256",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(malformed.status, 400);
+
+        let unauthenticated = http(
+            handle.addr,
+            "GET",
+            &format!("/v1/content/{hash}"),
+            None,
+            None,
+        );
+        assert_eq!(unauthenticated.status, 401);
     }
 
     #[test]
@@ -2387,6 +2455,146 @@ mod tests {
             .unwrap_err(),
             "max_queued_jobs_per_client must be at least 1"
         );
+    }
+
+    #[test]
+    fn service_config_source_registry_round_trips() {
+        // #3125 slice 7: `source_registry` in the service config
+        // lands on ServeSettings as a path; it requires `shards`
+        // (attribution rides the fan-out) and must not be empty.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-service-registry-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, body: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        };
+        let client = r#"{"name": "probe", "token": "tok", "ceiling_cap": "personal"}"#;
+        let wired = write(
+            "wired.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "source_registry": "/tmp/catalog.db", "clients": [{client}]}}"#
+            ),
+        );
+        let settings = load_service_settings(&wired, ServeOverrides::default()).unwrap();
+        assert_eq!(
+            settings.source_registry.as_deref(),
+            Some(std::path::Path::new("/tmp/catalog.db"))
+        );
+        let orphan = write(
+            "orphan.json",
+            &format!(r#"{{"source_registry": "/tmp/catalog.db", "clients": [{client}]}}"#),
+        );
+        let err = load_service_settings(&orphan, ServeOverrides::default()).unwrap_err();
+        assert!(
+            err.contains("source_registry requires shards"),
+            "got: {err}"
+        );
+        let empty = write(
+            "empty.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "source_registry": "  ", "clients": [{client}]}}"#
+            ),
+        );
+        let err = load_service_settings(&empty, ServeOverrides::default()).unwrap_err();
+        assert!(
+            err.contains("source_registry path must not be empty"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn service_config_stage_registry_round_trips() {
+        // #18630: `stage_registry` in the service config lands on
+        // ServeSettings as a path; it requires `shards` (the
+        // watermark rides the fan-out) and must not be empty.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-service-stage-registry-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, body: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        };
+        let client = r#"{"name": "probe", "token": "tok", "ceiling_cap": "personal"}"#;
+        let wired = write(
+            "wired.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "stage_registry": "/tmp/stage-registry.db", "clients": [{client}]}}"#
+            ),
+        );
+        let settings = load_service_settings(&wired, ServeOverrides::default()).unwrap();
+        assert_eq!(
+            settings.stage_registry.as_deref(),
+            Some(std::path::Path::new("/tmp/stage-registry.db"))
+        );
+        let orphan = write(
+            "orphan.json",
+            &format!(r#"{{"stage_registry": "/tmp/stage-registry.db", "clients": [{client}]}}"#),
+        );
+        let err = load_service_settings(&orphan, ServeOverrides::default()).unwrap_err();
+        assert!(err.contains("stage_registry requires shards"), "got: {err}");
+        let empty = write(
+            "empty.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "stage_registry": "  ", "clients": [{client}]}}"#
+            ),
+        );
+        let err = load_service_settings(&empty, ServeOverrides::default()).unwrap_err();
+        assert!(
+            err.contains("stage_registry path must not be empty"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn service_config_shards_spec_round_trips() {
+        // #6666 slice 1: `shards` + `shard_refresh_seconds` in the
+        // service config land on ServeSettings; without `shards`
+        // the settings keep the monolith default (None).
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("atlas-service-shards-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, body: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            path
+        };
+        let client = r#"{"name": "probe", "token": "tok", "ceiling_cap": "personal"}"#;
+        let sharded = write(
+            "sharded.json",
+            &format!(
+                r#"{{"shards": "dir:/tmp/shards", "shard_refresh_seconds": 5, "clients": [{client}]}}"#
+            ),
+        );
+        let settings = load_service_settings(&sharded, ServeOverrides::default()).unwrap();
+        assert_eq!(settings.shards.as_deref(), Some("dir:/tmp/shards"));
+        assert_eq!(settings.shard_refresh, Duration::from_secs(5));
+        let plain = write("plain.json", &format!(r#"{{"clients": [{client}]}}"#));
+        let settings = load_service_settings(&plain, ServeOverrides::default()).unwrap();
+        assert_eq!(settings.shards, None);
+        assert_eq!(
+            settings.shard_refresh,
+            Duration::from_secs(DEFAULT_SHARD_REFRESH_SECONDS)
+        );
+        let empty = write(
+            "empty.json",
+            &format!(r#"{{"shards": "  ", "clients": [{client}]}}"#),
+        );
+        let err = load_service_settings(&empty, ServeOverrides::default()).unwrap_err();
+        assert!(err.contains("shards spec must not be empty"), "got: {err}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -2448,6 +2656,31 @@ mod tests {
         let backend = Arc::new(StubBackend {
             calls: calls.clone(),
             gate,
+            snapshot: None,
+        });
+        let engine = Arc::new(CoreSearchEngine::new(
+            backend,
+            Arc::new(FixedEmbedder {
+                raw: vec![1.0, 0.0],
+            }),
+            Arc::new(|| "ready".to_string()),
+        ));
+        let handle = start_server(settings(limits), engine).unwrap();
+        (handle, calls)
+    }
+
+    /// Start a server whose backend reports a mutable corpus
+    /// snapshot (#9943): the test rotates the string to model a
+    /// snapshot bump between submits.
+    fn start_with_snapshot(
+        limits: RuntimeLimits,
+        snapshot: Arc<Mutex<String>>,
+    ) -> (ServerHandle, Arc<Mutex<Vec<BranchQuery>>>) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let backend = Arc::new(StubBackend {
+            calls: calls.clone(),
+            gate: None,
+            snapshot: Some(snapshot),
         });
         let engine = Arc::new(CoreSearchEngine::new(
             backend,
@@ -2548,6 +2781,126 @@ mod tests {
             Some(json!({"query": "  "})),
         );
         assert_eq!(resp.status, 400);
+    }
+
+    fn start_with_feedback(limits: RuntimeLimits) -> (ServerHandle, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-feedback-server-test-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let backend = Arc::new(StubBackend {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            gate: None,
+            snapshot: None,
+        });
+        let engine = Arc::new(CoreSearchEngine::new(
+            backend,
+            Arc::new(FixedEmbedder {
+                raw: vec![1.0, 0.0],
+            }),
+            Arc::new(|| "ready".to_string()),
+        ));
+        let handle = start_server_with_feedback_dir(settings(limits), engine, dir.clone()).unwrap();
+        (handle, dir)
+    }
+
+    #[test]
+    fn feedback_routes_cast_and_retrieve_by_ids() {
+        // Oracle: design section 6.1/6.4 (#9976) — a vote cast via
+        // the service API against a real (query_id, result_id) is
+        // retrievable by those IDs; an unopened down-vote stores
+        // opened=false; a re-vote supersedes with the raw record
+        // preserved.
+        let (handle, dir) = start_with_feedback(RuntimeLimits::default());
+        let addr = handle.addr;
+
+        // Unauthenticated feedback is refused like every /v1 route.
+        let resp = http(
+            addr,
+            "POST",
+            "/v1/feedback",
+            None,
+            Some(json!({"query_id": "q-9", "chunk_id": 42, "vote": "up"})),
+        );
+        assert_eq!(resp.status, 401, "body: {}", resp.body);
+
+        // Cast: thumbs down + comment on an unopened result.
+        let cast = http(
+            addr,
+            "POST",
+            "/v1/feedback",
+            Some(PERSONAL_TOKEN),
+            Some(json!({
+                "query_id": "q-9",
+                "chunk_id": 42,
+                "vote": "down",
+                "comment": "snippet looked right, chunk was stale",
+                "opened": false,
+                "requester": {"kind": "user", "id": "tester"}
+            })),
+        );
+        assert_eq!(cast.status, 201, "body: {}", cast.body);
+        assert_eq!(cast.body["vote"], json!("down"));
+        assert_eq!(cast.body["opened"], json!(false));
+        let first_id = cast.body["feedback_id"].as_str().unwrap().to_string();
+
+        // Retrieve by (query_id, result_id).
+        let got = http(
+            addr,
+            "GET",
+            "/v1/feedback?query_id=q-9&chunk_id=42",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        assert_eq!(got.status, 200, "body: {}", got.body);
+        assert_eq!(got.body["feedback"].as_array().unwrap().len(), 1);
+        assert_eq!(got.body["feedback"][0]["active"], json!(true));
+
+        // Re-vote supersedes; both raw records stay retrievable.
+        let revote = http(
+            addr,
+            "POST",
+            "/feedback",
+            Some(PERSONAL_TOKEN),
+            Some(json!({
+                "query_id": "q-9",
+                "chunk_id": 42,
+                "vote": "up",
+                "opened": true,
+                "requester": {"kind": "user", "id": "tester"}
+            })),
+        );
+        assert_eq!(revote.status, 201, "body: {}", revote.body);
+        let got = http(
+            addr,
+            "GET",
+            "/v1/feedback?query_id=q-9&chunk_id=42",
+            Some(PERSONAL_TOKEN),
+            None,
+        );
+        let rows = got.body["feedback"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "raw records preserved: {}", got.body);
+        let first = rows
+            .iter()
+            .find(|r| r["feedback_id"] == json!(first_id))
+            .unwrap();
+        assert_eq!(first["active"], json!(false));
+        assert_eq!(
+            rows.iter().filter(|r| r["active"] == json!(true)).count(),
+            1
+        );
+
+        // A bad vote is a client error, never a stored record.
+        let bad = http(
+            addr,
+            "POST",
+            "/v1/feedback",
+            Some(PERSONAL_TOKEN),
+            Some(json!({"query_id": "q-9", "chunk_id": 42, "vote": "sideways"})),
+        );
+        assert_eq!(bad.status, 400, "body: {}", bad.body);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     fn submit(addr: SocketAddr, token: &str, body: Json) -> TestResponse {
@@ -2672,11 +3025,11 @@ mod tests {
             json!({"query": "secret canary", "ceiling": "secret-bearing"}),
         );
         assert_eq!(created.status, 202, "{}", created.body);
-        assert_eq!(created.body["effective_ceiling"], "personal");
+        assert_eq!(created.body["effective_ceiling"], "internal");
         let job_id = created.body["job_id"].as_str().unwrap().to_string();
         let job_token = created.body["job_token"].as_str().unwrap().to_string();
         let status = wait_done(addr, &job_id, &job_token);
-        assert_eq!(status["effective_ceiling"], "personal");
+        assert_eq!(status["effective_ceiling"], "internal");
 
         let page = http(
             addr,
@@ -2686,6 +3039,7 @@ mod tests {
             None,
         );
         assert_eq!(page.status, 200);
+        assert_eq!(page.body["effective_ceiling"], "internal");
         assert!(!result_ids(&page.body).contains(&3));
 
         // No token and a wrong token are rejected; another job's
@@ -2744,7 +3098,7 @@ mod tests {
             SECRET_TOKEN,
             json!({"query": "secret canary", "ceiling": "secret-bearing"}),
         );
-        assert_eq!(secret_job.body["effective_ceiling"], "secret-bearing");
+        assert_eq!(secret_job.body["effective_ceiling"], "sensitive");
         let secret_id = secret_job.body["job_id"].as_str().unwrap().to_string();
         let secret_token = secret_job.body["job_token"].as_str().unwrap().to_string();
         wait_done(addr, &secret_id, &secret_token);
@@ -3052,7 +3406,7 @@ mod tests {
         let summary = mine[0];
         assert_eq!(summary["status"], "done");
         assert_eq!(summary["query"], "alpha");
-        assert_eq!(summary["effective_ceiling"], "personal");
+        assert_eq!(summary["effective_ceiling"], "internal");
         assert!(
             summary.get("results").is_none(),
             "list must not carry results"
@@ -3161,10 +3515,16 @@ mod tests {
         let (handle, calls) = start(RuntimeLimits::default(), None);
         let addr = handle.addr;
 
+        // Both jobs state the local-owner disclosure context
+        // (#12404): the canary is secret-bearing, and under the
+        // service's fleet-internal default context it is now
+        // withheld from every caller — only the owner's local
+        // surface may receive it. The variable under test here
+        // stays the effective ceiling.
         let low = submit(
             addr,
             PERSONAL_TOKEN,
-            json!({"query": "secret canary", "ceiling": "secret-bearing"}),
+            json!({"query": "secret canary", "ceiling": "secret-bearing", "context": "local-owner"}),
         );
         let low_id = low.body["job_id"].as_str().unwrap().to_string();
         let low_tok = low.body["job_token"].as_str().unwrap().to_string();
@@ -3176,9 +3536,9 @@ mod tests {
         let high = submit(
             addr,
             SECRET_TOKEN,
-            json!({"query": "secret canary", "ceiling": "secret-bearing"}),
+            json!({"query": "secret canary", "ceiling": "secret-bearing", "context": "local-owner"}),
         );
-        assert_eq!(high.body["effective_ceiling"], "secret-bearing");
+        assert_eq!(high.body["effective_ceiling"], "sensitive");
         let high_id = high.body["job_id"].as_str().unwrap().to_string();
         let high_tok = high.body["job_token"].as_str().unwrap().to_string();
         wait_done(addr, &high_id, &high_tok);
@@ -3208,6 +3568,109 @@ mod tests {
         assert!(
             result_ids(&high_page.body).contains(&3),
             "higher-ceiling job sees its own canary"
+        );
+    }
+
+    #[test]
+    fn dedupe_never_crosses_disclosure_contexts() {
+        // #12404: the caller's ceiling is identical and maximal
+        // for both jobs; only the destination context differs.
+        // The context is part of the cache key, so the public
+        // job executes separately and its stored payload is the
+        // context-filtered one — the owner's unfiltered-by-
+        // context ranking must never be served into it.
+        let (handle, calls) = start(RuntimeLimits::default(), None);
+        let addr = handle.addr;
+
+        let owner = submit(
+            addr,
+            SECRET_TOKEN,
+            json!({"query": "secret canary", "ceiling": "secret-bearing", "context": "local-owner"}),
+        );
+        let owner_id = owner.body["job_id"].as_str().unwrap().to_string();
+        let owner_tok = owner.body["job_token"].as_str().unwrap().to_string();
+        wait_done(addr, &owner_id, &owner_tok);
+        let calls_after_owner = calls.lock().unwrap().len();
+
+        let public = submit(
+            addr,
+            SECRET_TOKEN,
+            json!({"query": "secret canary", "ceiling": "secret-bearing", "context": "public-surface"}),
+        );
+        let public_id = public.body["job_id"].as_str().unwrap().to_string();
+        let public_tok = public.body["job_token"].as_str().unwrap().to_string();
+        wait_done(addr, &public_id, &public_tok);
+        assert!(
+            calls.lock().unwrap().len() > calls_after_owner,
+            "different disclosure context must execute separately"
+        );
+
+        let public_page = http(
+            addr,
+            "GET",
+            &format!("/v1/search/jobs/{public_id}/results"),
+            Some(&public_tok),
+            None,
+        );
+        assert!(
+            !result_ids(&public_page.body).contains(&3),
+            "canary must not cross to the public context"
+        );
+        let owner_page = http(
+            addr,
+            "GET",
+            &format!("/v1/search/jobs/{owner_id}/results"),
+            Some(&owner_tok),
+            None,
+        );
+        assert!(
+            result_ids(&owner_page.body).contains(&3),
+            "owner-context job sees its own canary"
+        );
+    }
+
+    #[cfg(feature = "client")]
+    #[test]
+    fn client_context_public_surface_returns_shareable_only() {
+        // #18936: the body `fleet search --context public-surface
+        // --realtime` puts on the wire is accepted, and the public
+        // surface caps disclosure at shareable, so the personal
+        // `alpha` rows never come back. The fleet-internal body
+        // still sees them.
+        let (handle, _calls) = start(RuntimeLimits::default(), None);
+        let addr = handle.addr;
+        let ids_for = |context: &str| {
+            let request = crate::proto::SearchRequest {
+                mode: crate::proto::SearchMode::Fts,
+                realtime: true,
+                context: Some(context.to_string()),
+                ..crate::proto::SearchRequest::new("alpha")
+            };
+            let job = submit(
+                addr,
+                PERSONAL_TOKEN,
+                serde_json::to_value(&request).unwrap(),
+            );
+            let id = job.body["job_id"].as_str().unwrap().to_string();
+            let tok = job.body["job_token"].as_str().unwrap().to_string();
+            wait_done(addr, &id, &tok);
+            let page = http(
+                addr,
+                "GET",
+                &format!("/v1/search/jobs/{id}/results"),
+                Some(&tok),
+                None,
+            );
+            result_ids(&page.body)
+        };
+        assert!(
+            ids_for("public-surface").is_empty(),
+            "personal rows must not reach the public surface"
+        );
+        let internal = ids_for("fleet-internal");
+        assert!(
+            internal.contains(&1) && internal.contains(&2),
+            "{internal:?}"
         );
     }
 
@@ -3278,6 +3741,27 @@ mod tests {
     }
 
     #[test]
+    fn search_rejects_generic_dimensions_before_backend_work() {
+        let (handle, calls) = start(RuntimeLimits::default(), None);
+        let response = submit(
+            handle.addr,
+            PERSONAL_TOKEN,
+            json!({
+                "query": "alpha",
+                "filters": { "dimensions": { "source-app": ["mail"] } }
+            }),
+        );
+        assert_eq!(response.status, 400, "{}", response.body);
+        assert!(
+            response.body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("not supported")
+        );
+        assert!(calls.lock().unwrap().is_empty(), "refused search did work");
+    }
+
+    #[test]
     fn search_honors_and_dedupes_by_parameters() {
         // Oracle: the API contract flattens SearchParametersV1 onto the
         // request; effective controls reach branch execution and distinguish
@@ -3335,6 +3819,315 @@ mod tests {
             calls.lock().unwrap().len() > first_calls.len(),
             "different effective parameters must not reuse the first ranking"
         );
+    }
+
+    #[test]
+    fn cache_key_binds_manifest_surface_and_generic_dimensions() {
+        // #6228 Phase 3/4, oracle: key equality. Two submits that
+        // differ only in the effective manifest's (version,
+        // content_hash), or only in a generic dimension filter,
+        // must NOT share a cache key; identical surface + filters
+        // must share one.
+        let mut req = SearchRequest::default();
+        req.query = "alpha".to_string();
+        let builtin = builtin_manifest();
+        let base = CacheKey::from_request(&req, ProtoSensitivity::Personal, "snap-1", &builtin);
+        let same = CacheKey::from_request(&req, ProtoSensitivity::Personal, "snap-1", &builtin);
+        assert_eq!(base, same);
+
+        let mut other_surface = builtin.clone();
+        other_surface.version += 1;
+        other_surface.content_hash = other_surface.compute_hash();
+        let diff_surface =
+            CacheKey::from_request(&req, ProtoSensitivity::Personal, "snap-1", &other_surface);
+        assert_ne!(base, diff_surface);
+
+        req.filters
+            .set_dimension("source-app", vec!["mail".to_string()]);
+        let diff_dimension =
+            CacheKey::from_request(&req, ProtoSensitivity::Personal, "snap-1", &builtin);
+        assert_ne!(base, diff_dimension);
+    }
+
+    #[test]
+    fn generic_dimensions_unknown_to_the_surface_are_rejected() {
+        // #6228 Phase 3 slice 2: the built-in surface declares no
+        // generic_list dimension, so any nonempty generic dimension
+        // is unknown there and fails closed with a 400.
+        let mut request = SearchRequest::default();
+        request
+            .filters
+            .set_dimension("source-app", vec!["mail".to_string()]);
+
+        let error =
+            build_filters(&request, ProtoSensitivity::Personal, &builtin_manifest()).unwrap_err();
+        assert_eq!(error.status, 400);
+        assert_eq!(error.body.error.code, "bad_request");
+        assert!(error.body.error.message.contains("not supported"));
+        assert!(error.body.error.message.contains("unknown dimension"));
+    }
+
+    #[test]
+    fn generic_list_dimension_declared_by_the_surface_is_applied() {
+        // #6228 Phase 3 slice 2, oracle: a manifest declaring
+        // `source_app` as generic_list/exact. A request filtering
+        // on it builds core Filters carrying exactly that generic
+        // filter (name, declared semantics, values); a declared
+        // non-generic_list dimension (kind/scalar_in) requested
+        // through the generic map is still a 400.
+        let mut surface = builtin_manifest();
+        surface.dimensions.push(atlas_core::manifest::Dimension {
+            name: "source_app".to_string(),
+            shape: atlas_core::manifest::Shape::GenericList,
+            semantics: atlas_core::manifest::Semantics::Exact,
+            label_column: None,
+        });
+        surface.content_hash = surface.compute_hash();
+
+        let mut request = SearchRequest::default();
+        request
+            .filters
+            .dimensions
+            .insert("source_app".to_string(), vec!["mail".to_string()]);
+        let filters = build_filters(&request, ProtoSensitivity::Personal, &surface)
+            .expect("declared generic_list dimension must build");
+        assert_eq!(filters.generic.len(), 1);
+        assert_eq!(filters.generic[0].name, "source_app");
+        assert_eq!(
+            filters.generic[0].semantics,
+            atlas_core::manifest::Semantics::Exact
+        );
+        assert_eq!(filters.generic[0].values, vec!["mail".to_string()]);
+
+        let mut bad = SearchRequest::default();
+        bad.filters
+            .dimensions
+            .insert("kind".to_string(), vec!["chat".to_string()]);
+        let error = build_filters(&bad, ProtoSensitivity::Personal, &surface).unwrap_err();
+        assert_eq!(error.status, 400);
+        assert!(error.body.error.message.contains("not 'generic_list'"));
+    }
+
+    // ----- snapshot-bound result cache (#9943, slice 3 of #5668) --------
+
+    fn submit_and_page(addr: SocketAddr, body: Json) -> (String, String, Vec<i64>) {
+        let created = submit(addr, PERSONAL_TOKEN, body);
+        assert_eq!(created.status, 202, "{}", created.body);
+        let job_id = created.body["job_id"].as_str().unwrap().to_string();
+        let job_token = created.body["job_token"].as_str().unwrap().to_string();
+        wait_done(addr, &job_id, &job_token);
+        let page = http(
+            addr,
+            "GET",
+            &format!("/v1/search/jobs/{job_id}/results?limit=100"),
+            Some(&job_token),
+            None,
+        );
+        assert_eq!(page.status, 200, "{}", page.body);
+        (job_id, job_token, result_ids(&page.body))
+    }
+
+    #[test]
+    fn result_cache_serves_repeat_after_job_ttl_with_no_backend_calls() {
+        // Oracle: the StubBackend branch-call count. The job TTL
+        // is 250ms; the result-cache TTL is the 24h default. A
+        // repeat submit after the first job's TTL has run must be
+        // served from the snapshot-bound result cache — a fresh,
+        // already-done job with identical results and ZERO new
+        // backend (Turso round-trip) calls.
+        let limits = RuntimeLimits {
+            job_ttl: Duration::from_millis(250),
+            hard_ttl: Duration::from_secs(60),
+            ..RuntimeLimits::default()
+        };
+        let snapshot = Arc::new(Mutex::new("snap-1".to_string()));
+        let (handle, calls) = start_with_snapshot(limits, snapshot);
+        let addr = handle.addr;
+
+        let (id1, _tok1, ids1) = submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_eq!(ids1, vec![1, 2]);
+        let calls_after_first = calls.lock().unwrap().len();
+        assert_eq!(calls_after_first, 1, "one fts computation = 1 branch call");
+
+        std::thread::sleep(Duration::from_millis(400));
+        let (id2, _tok2, ids2) = submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_ne!(id1, id2, "cache serve still mints its own job handle");
+        assert_eq!(ids2, ids1, "cached results are the computed results");
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            calls_after_first,
+            "repeat on an unchanged snapshot must not re-execute"
+        );
+    }
+
+    #[test]
+    fn result_cache_gc_ttl_bounds_serving() {
+        // The 24h TTL is a GC bound only: with a tiny bound, an
+        // entry past it is dropped and the repeat re-executes.
+        let limits = RuntimeLimits {
+            job_ttl: Duration::from_millis(250),
+            hard_ttl: Duration::from_secs(60),
+            result_cache_ttl: Duration::from_millis(250),
+            ..RuntimeLimits::default()
+        };
+        let snapshot = Arc::new(Mutex::new("snap-1".to_string()));
+        let (handle, calls) = start_with_snapshot(limits, snapshot);
+        let addr = handle.addr;
+
+        submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        std::thread::sleep(Duration::from_millis(400));
+        submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            2,
+            "entry past the GC bound must be recomputed"
+        );
+    }
+
+    #[test]
+    fn result_cache_no_cache_bypasses_reads_and_refreshes_writes() {
+        // Acceptance (#9943): --no-cache bypasses result-cache
+        // reads (re-executes even within every TTL) and refreshes
+        // writes (the next ordinary repeat serves the refreshed
+        // entry with no execution).
+        let snapshot = Arc::new(Mutex::new("snap-1".to_string()));
+        let (handle, calls) = start_with_snapshot(RuntimeLimits::default(), snapshot);
+        let addr = handle.addr;
+
+        submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        submit_and_page(
+            addr,
+            json!({"query": "alpha", "mode": "fts", "no_cache": true}),
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            2,
+            "no_cache must bypass the cache read and re-execute"
+        );
+        submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            2,
+            "the refreshed entry serves the next repeat"
+        );
+    }
+
+    #[test]
+    fn result_cache_realtime_never_serves_a_stale_snapshot_entry() {
+        // Acceptance (#18628): realtime serves only a fresh entry.
+        // Service entries are snapshot-bound, so after a snapshot
+        // change a realtime submit runs rather than serves the
+        // pre-change entry (oracle = StubBackend branch-call
+        // count); on the unchanged snapshot a realtime repeat
+        // serves the fresh entry with no new execution, and the
+        // flag does not fragment the key (a plain repeat after a
+        // realtime fill serves the same entry).
+        let snapshot = Arc::new(Mutex::new("snap-1".to_string()));
+        let (handle, calls) = start_with_snapshot(RuntimeLimits::default(), snapshot.clone());
+        let addr = handle.addr;
+
+        submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        submit_and_page(
+            addr,
+            json!({"query": "alpha", "mode": "fts", "realtime": true}),
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            1,
+            "realtime on an unchanged snapshot serves the fresh entry"
+        );
+        *snapshot.lock().unwrap() = "snap-2".to_string();
+        submit_and_page(
+            addr,
+            json!({"query": "alpha", "mode": "fts", "realtime": true}),
+        );
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            2,
+            "realtime after a snapshot change must run, not serve the stale entry"
+        );
+        submit_and_page(addr, json!({"query": "alpha", "mode": "fts"}));
+        assert_eq!(
+            calls.lock().unwrap().len(),
+            2,
+            "the realtime fill serves the next plain repeat (same cache key)"
+        );
+    }
+
+    #[test]
+    fn result_cache_mbt_snapshot_rotation_never_serves_pre_rotation_entries() {
+        // MBT (testing doctrine; oracle = backend call count):
+        // a deterministic model drives submits, snapshot
+        // rotations, and --no-cache submits. The model says an
+        // execution happens exactly when (query, snapshot,
+        // no-cache variant) has no live entry, or the submit is
+        // --no-cache (which then refreshes ITS variant's entry:
+        // the flag is part of the canonical key material, pinned
+        // by atlas-proto's flag-sensitivity tests). After every
+        // step the real backend call count must equal the
+        // model's execution count — so a pre-rotation entry
+        // served post-rotation (a missing execution) fails the
+        // test at that step.
+        let snapshot = Arc::new(Mutex::new("snap-0".to_string()));
+        let (handle, calls) = start_with_snapshot(RuntimeLimits::default(), snapshot.clone());
+        let addr = handle.addr;
+
+        let mut live: std::collections::HashSet<(String, String, bool)> =
+            std::collections::HashSet::new();
+        let mut model_executions = 0usize;
+        let mut rotation = 0usize;
+        // Small deterministic LCG: the sequence is fixed, so a
+        // failure reproduces exactly.
+        let mut rng: u64 = 0x5668_9943;
+        let mut next = move || {
+            rng = rng
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (rng >> 33) as usize
+        };
+        for step in 0..48 {
+            match next() % 4 {
+                0 => {
+                    rotation += 1;
+                    *snapshot.lock().unwrap() = format!("snap-{rotation}");
+                }
+                op => {
+                    let query = if op == 2 { "beta" } else { "alpha" };
+                    let no_cache = op == 3;
+                    let snap_now = snapshot.lock().unwrap().clone();
+                    let key = (query.to_string(), snap_now, no_cache);
+                    if no_cache || !live.contains(&key) {
+                        model_executions += 1;
+                        live.insert(key);
+                    }
+                    let mut body = json!({"query": query, "mode": "fts"});
+                    if no_cache {
+                        body["no_cache"] = json!(true);
+                    }
+                    let (_, _, ids) = submit_and_page(addr, body);
+                    // StubBackend hits: alpha -> [1, 2], beta -> [2].
+                    let expected = if query == "alpha" {
+                        vec![1, 2]
+                    } else {
+                        vec![2]
+                    };
+                    assert_eq!(ids, expected, "step {step}");
+                    assert_eq!(
+                        calls.lock().unwrap().len(),
+                        model_executions,
+                        "step {step}: backend executions diverge from the model                          (a stale-snapshot entry was served, or a live entry missed)"
+                    );
+                }
+            }
+        }
+        assert!(
+            rotation >= 3,
+            "the model must rotate repeatedly, got {rotation}"
+        );
+        assert!(model_executions >= 4, "the model must execute repeatedly");
     }
 
     #[test]
@@ -3434,6 +4227,291 @@ mod tests {
             None,
         );
         assert_eq!(result_ids(&pq.body), vec![2]);
+    }
+    // ----- serve-path occurrence attribution (#3125 slice 8) --------
+
+    /// Fixture text whose canonical hash the shard below records.
+    const ATTRIBUTION_TEXT: &str = "dns shared block\n";
+    /// The occurrence's source locator; registered under the
+    /// `repo` root in the slice-8 catalog.
+    const ATTRIBUTION_SOURCE: &str = "repo@abc:infra/dns/a.yaml";
+    /// Chunk id served by the slice-8 monolith stub.
+    const ATTRIBUTION_CHUNK: i64 = 7;
+
+    /// One internal-tier fixture shard carrying a single
+    /// `chunk_occurrences` row for [`ATTRIBUTION_TEXT`]: the same
+    /// DDL the aggregator writes (mirrors the atlas-core
+    /// occurrences oracle fixture), so discovery and the shard
+    /// fan-out see a production-shaped shard.
+    fn attribution_fixture_shard(dir: &Path, hash: &str) -> PathBuf {
+        use atlas_core::DEFAULT_VEC_TABLE;
+        use atlas_core::shards::parse_shard_name;
+        let name = "atlas-core-internal-work-01";
+        let (tier, topic, part) = parse_shard_name(name).expect("shard name parses");
+        let path = dir.join(format!("{name}.db"));
+        let _ = std::fs::remove_file(&path);
+        let con = rusqlite::Connection::open(&path).expect("create shard");
+        con.execute_batch(&format!(
+            "CREATE TABLE chunks (id INTEGER PRIMARY KEY, message_id TEXT NOT NULL, \
+               chunk_idx INTEGER, text TEXT NOT NULL, content_hash TEXT UNIQUE NOT NULL, \
+               sensitivity TEXT);
+             CREATE TABLE {DEFAULT_VEC_TABLE} (chunk_id INTEGER PRIMARY KEY, vec BLOB NOT NULL);
+             CREATE TABLE atlas_manifest (\"key\" TEXT PRIMARY KEY, value TEXT);"
+        ))
+        .expect("schema");
+        con.execute_batch(
+            "CREATE TABLE chunk_occurrences ( \
+               shard_chunk_id INTEGER NOT NULL REFERENCES chunks(id) ON DELETE CASCADE, \
+               canonical_hash TEXT NOT NULL, source TEXT NOT NULL, \
+               span_start INTEGER NOT NULL, span_end INTEGER NOT NULL, observed_at TEXT NOT NULL, \
+               PRIMARY KEY (shard_chunk_id, source, span_start)); \
+             CREATE INDEX chunk_occurrences_hash ON chunk_occurrences (canonical_hash);",
+        )
+        .expect("occurrence schema");
+        con.execute(
+            "INSERT INTO chunks VALUES (?1, 'm7', 0, ?2, 'h7', 'personal')",
+            rusqlite::params![ATTRIBUTION_CHUNK, ATTRIBUTION_TEXT],
+        )
+        .expect("chunk");
+        con.execute(
+            &format!("INSERT INTO {DEFAULT_VEC_TABLE} VALUES (?1, x'00000000')"),
+            rusqlite::params![ATTRIBUTION_CHUNK],
+        )
+        .expect("vec");
+        con.execute(
+            "INSERT INTO chunk_occurrences \
+             (shard_chunk_id, canonical_hash, source, span_start, span_end, observed_at) \
+             VALUES (?1, ?2, ?3, 0, 17, '2026-11-24T00:00:00Z')",
+            rusqlite::params![ATTRIBUTION_CHUNK, hash, ATTRIBUTION_SOURCE],
+        )
+        .expect("occurrence");
+        for (k, v) in [
+            ("shard", name.to_string()),
+            ("tier", tier.name().to_string()),
+            ("topic", topic),
+            ("part", part.to_string()),
+            ("expected_chunks", "1".to_string()),
+            ("metric", "cosine".to_string()),
+            (
+                "embedding_model",
+                atlas_core::shards::EMBEDDING_MODEL_ID.to_string(),
+            ),
+            ("engine", "tursodb".to_string()),
+        ] {
+            con.execute(
+                "INSERT OR REPLACE INTO atlas_manifest VALUES (?, ?)",
+                rusqlite::params![k, v],
+            )
+            .expect("manifest");
+        }
+        path
+    }
+
+    /// Discovery connector for the slice-8 fixture shards: local
+    /// files only, every tier admissible (mirrors the atlas-core
+    /// occurrences oracle connector).
+    struct AttributionConnector;
+    impl atlas_core::shards::ShardConnector for AttributionConnector {
+        fn can_open(&self, _tier: atlas_core::shards::Tier) -> bool {
+            true
+        }
+        fn connect(
+            &self,
+            ep: &atlas_core::shards::ShardEndpoint,
+            _tier: atlas_core::shards::Tier,
+        ) -> Result<std::sync::Arc<dyn atlas_core::shards::ShardTransport>, CoreError> {
+            use atlas_core::shards::ShardLocation;
+            let ShardLocation::File(p) = &ep.location else {
+                panic!("slice-8 fixtures are files");
+            };
+            Ok(std::sync::Arc::new(
+                atlas_core::shards::LocalShardTransport::open(p)?,
+            ))
+        }
+    }
+
+    /// Stands in for the wrapped monolith: serves the one chunk
+    /// detail whose text the fixture shard records, and no
+    /// branches (the slice-8 jobs run FTS-only, so the vector
+    /// branch — and the embedder — stay out of the proof).
+    struct AttributionMonolith;
+    impl SearchBackend for AttributionMonolith {
+        fn name(&self) -> &'static str {
+            "turso"
+        }
+        fn vec_table(&self) -> &str {
+            atlas_core::DEFAULT_VEC_TABLE
+        }
+        fn notes(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn branch_pools(&self, _q: &BranchQuery, _f: &Filters) -> Result<BranchPools, CoreError> {
+            Ok(BranchPools::default())
+        }
+        fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>, CoreError> {
+            Ok(ids
+                .iter()
+                .filter(|id| **id == ATTRIBUTION_CHUNK)
+                .map(|id| ChunkDetail {
+                    chunk_id: *id,
+                    text: ATTRIBUTION_TEXT.to_string(),
+                    chunk_idx: 0,
+                    message_id: "m7".to_string(),
+                    m_role: Some("user".to_string()),
+                    session_id: "s7".to_string(),
+                    s_title: None,
+                    s_client: None,
+                    s_created_at: None,
+                    l_kind: None,
+                    l_topics: None,
+                    l_projects: None,
+                    eff_sensitivity: Some("personal".to_string()),
+                })
+                .collect())
+        }
+        fn neighbors(
+            &self,
+            _message_id: &str,
+            _chunk_idx: i64,
+            _n: i64,
+        ) -> Result<Vec<NeighborRow>, CoreError> {
+            Ok(Vec::new())
+        }
+        fn message(&self, _message_id: &str) -> Result<Option<MessageRow>, CoreError> {
+            Ok(None)
+        }
+    }
+
+    /// Boot a serve over the fixture shards, with the catalog at
+    /// `registry_path` attached exactly the way the serve verb
+    /// attaches `--source-registry` (`open_source_registry` into
+    /// `with_source_registry`), or with no registry when `None`.
+    fn start_attribution_server(shard_dir: &Path, registry_path: Option<&Path>) -> ServerHandle {
+        use atlas_core::shards::scan::ShardedBackend;
+        use atlas_core::shards::{DirLister, DiscoveryOptions, Tier, TierCeiling, discover};
+        let set = std::sync::Arc::new(
+            discover(
+                &DirLister {
+                    dir: shard_dir.to_path_buf(),
+                },
+                &AttributionConnector,
+                &DiscoveryOptions::new(TierCeiling(Tier::Secret)),
+            )
+            .expect("discovery"),
+        );
+        let mut sharded = ShardedBackend::new(AttributionMonolith, set);
+        if let Some(path) = registry_path {
+            let conn =
+                atlas_core::source_registry::open_source_registry(path).expect("open registry");
+            sharded = sharded.with_source_registry(conn);
+        }
+        let engine = std::sync::Arc::new(CoreSearchEngine::new(
+            std::sync::Arc::new(sharded),
+            std::sync::Arc::new(FixedEmbedder { raw: vec![1.0] }),
+            std::sync::Arc::new(|| "ready".to_string()),
+        ));
+        start_server(settings(RuntimeLimits::default()), engine).expect("start server")
+    }
+
+    /// Submit an FTS-only job and wait it done, returning the
+    /// (job_id, job_token) capability for job-scoped routes.
+    fn attribution_job(addr: SocketAddr, token: &str) -> (String, String) {
+        let created = submit(
+            addr,
+            token,
+            json!({"query": "provisioned shared block", "mode": "fts"}),
+        );
+        assert_eq!(created.status, 202, "{}", created.body);
+        let job_id = created.body["job_id"].as_str().unwrap().to_string();
+        let job_token = created.body["job_token"].as_str().unwrap().to_string();
+        wait_done(addr, &job_id, &job_token);
+        (job_id, job_token)
+    }
+
+    #[test]
+    fn serve_path_carries_occurrence_attribution_over_the_wire() {
+        // #3125 slice 8: end-to-end serve-path proof. A booted
+        // serve (real HTTP over loopback, like every test in this
+        // module) whose shard fan-out carries a source registry
+        // returns get-chunk occurrence rows with `root_id` over
+        // the wire; the same serve without the registry returns
+        // the same rows unattributed — no `root_id` key at all.
+        // Oracle: slice 6's backend-layer contract, now observed
+        // through the served JSON instead of a direct call. The
+        // secret-bearing client admits the internal fixture shard.
+        let base =
+            std::env::temp_dir().join(format!("atlas-serve-attribution-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let shard_dir = base.join("shards");
+        std::fs::create_dir_all(&shard_dir).expect("shard dir");
+        let hash = atlas_core::classify::sha256_hex(ATTRIBUTION_TEXT.as_bytes());
+        attribution_fixture_shard(&shard_dir, &hash);
+
+        // The catalog: one root with one registered locator, built
+        // through the same `open_source_registry` entry point the
+        // serve verb uses for its source-registry path.
+        let catalog = base.join("catalog.db");
+        {
+            use atlas_core::source_registry::{register_locator, register_source_root};
+            let conn =
+                atlas_core::source_registry::open_source_registry(&catalog).expect("open catalog");
+            register_source_root(&conn, "repo", "repo@abc:", "2026-11-24T00:00:00Z").expect("root");
+            register_locator(&conn, "repo", ATTRIBUTION_SOURCE, "2026-11-24T00:00:00Z")
+                .expect("locator");
+        }
+
+        // Wired serve: the occurrence row carries `root_id`.
+        let wired = start_attribution_server(&shard_dir, Some(&catalog));
+        let (job_id, job_token) = attribution_job(wired.addr, SECRET_TOKEN);
+        let chunk = http(
+            wired.addr,
+            "GET",
+            &format!("/v1/search/jobs/{job_id}/chunk/{ATTRIBUTION_CHUNK}"),
+            Some(&job_token),
+            None,
+        );
+        assert_eq!(chunk.status, 200, "{}", chunk.body);
+        let occ = chunk
+            .body
+            .get("occurrences")
+            .and_then(|v| v.as_array())
+            .expect("occurrences present over the wire");
+        assert_eq!(occ.len(), 1, "one fixture row: {occ:?}");
+        assert_eq!(occ[0]["root_id"], json!("repo"), "row attributed: {occ:?}");
+        assert_eq!(occ[0]["source"], json!(ATTRIBUTION_SOURCE));
+        assert_eq!(occ[0]["shard"], json!("atlas-core-internal-work-01"));
+
+        // Unwired serve: the same row, unattributed — no
+        // `root_id` key anywhere in the served body.
+        let plain = start_attribution_server(&shard_dir, None);
+        let (job_id, job_token) = attribution_job(plain.addr, SECRET_TOKEN);
+        let chunk = http(
+            plain.addr,
+            "GET",
+            &format!("/v1/search/jobs/{job_id}/chunk/{ATTRIBUTION_CHUNK}"),
+            Some(&job_token),
+            None,
+        );
+        assert_eq!(chunk.status, 200, "{}", chunk.body);
+        let occ = chunk
+            .body
+            .get("occurrences")
+            .and_then(|v| v.as_array())
+            .expect("occurrences present without a registry");
+        assert_eq!(occ.len(), 1, "same row, unattributed: {occ:?}");
+        assert_eq!(occ[0]["source"], json!(ATTRIBUTION_SOURCE));
+        assert!(
+            occ[0].get("root_id").is_none(),
+            "no attribution without a registry: {occ:?}"
+        );
+        assert!(
+            !serde_json::to_string(&chunk.body)
+                .unwrap()
+                .contains("root_id"),
+            "wire shape unchanged without a registry"
+        );
+
+        std::fs::remove_dir_all(&base).ok();
     }
     #[test]
     fn parse_cursor_refuses_malformed_input_without_panicking() {

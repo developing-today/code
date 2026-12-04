@@ -9,8 +9,14 @@ export class ValidationError extends Error {
 }
 
 /** The queue's design priority scale (repo-queue.py PRIORITY_SCALE).
- * Lower claims sooner: 10 critical, 20 high, 30-50 normal, 70-90 low. */
-export const PRIORITY_SCALE = [10, 20, 30, 40, 50, 70, 90] as const;
+ * Lower claims sooner: 10 critical, 20 high, 30-50 normal, 70-90 low.
+ * Ratified band values expedite=15 and next-up=25 are preserved losslessly
+ * (DST-02, #9452) alongside the standard scale. */
+export const PRIORITY_SCALE = [10, 15, 20, 25, 30, 40, 50, 70, 90] as const;
+
+/** Ratified priority band values preserved exactly and never aliased to
+ * another scale value by snapping (#9452 DST-02). */
+export const RATIFIED_BAND_VALUES = [15, 25] as const;
 
 export const PRIORITY_NAMES: Record<string, number> = {
   critical: 10,
@@ -21,10 +27,18 @@ export const PRIORITY_NAMES: Record<string, number> = {
 
 const DEFAULT_PRIORITY = 40;
 
+function isRatifiedBandValue(input: number): boolean {
+  return (RATIFIED_BAND_VALUES as readonly number[]).includes(input);
+}
+
 /**
  * Resolve a request priority (integer 10-90, its decimal string, a scale name, or absent) to a
- * value on the queue's design scale. Off-scale integers in range snap to
- * the nearest scale value (ties snap down); anything else is a 400.
+ * queue priority value. Scale values and the ratified band values (expedite=15, next-up=25)
+ * pass through exactly (lossless, never aliased). Other off-profile integers are REJECTED
+ * with a 400, never snapped: the shared fleet.queue v1 profile contract (#16859, #9199) is
+ * identical at every producer boundary — the Rust profile rejects with
+ * PriorityError::OffProfile and the packet validator rejects off-scale values, so this
+ * dispatch adapter rejects too. Anything else is a 400.
  */
 export function resolvePriority(input: unknown): number {
   if (input === undefined || input === null) return DEFAULT_PRIORITY;
@@ -37,8 +51,8 @@ export function resolvePriority(input: unknown): number {
     // restricts the lookup to the four real names; every other string
     // takes the same documented 400 as any unknown name.
     const key = input.trim().toLowerCase();
-    // Composite action inputs arrive as strings; use the same validation and
-    // snapping as JSON numbers without accepting JavaScript coercion syntax.
+    // Composite action inputs arrive as strings; use the same validation
+    // as JSON numbers without accepting JavaScript coercion syntax.
     if (/^[+-]?\d+$/.test(key)) return resolvePriority(Number(key));
     if (!Object.hasOwn(PRIORITY_NAMES, key)) {
       throw new ValidationError(
@@ -48,13 +62,12 @@ export function resolvePriority(input: unknown): number {
     return PRIORITY_NAMES[key];
   }
   if (typeof input === "number" && Number.isInteger(input)) {
+    if (isRatifiedBandValue(input)) return input;
     if ((PRIORITY_SCALE as readonly number[]).includes(input)) return input;
     if (input >= 10 && input <= 90) {
-      let best: number = PRIORITY_SCALE[0];
-      for (const v of PRIORITY_SCALE) {
-        if (Math.abs(v - input) < Math.abs(best - input)) best = v;
-      }
-      return best;
+      throw new ValidationError(
+        `priority: ${input} is not on the fleet.queue v1 profile scale (${PRIORITY_SCALE.join(", ")}); off-profile values are rejected, never snapped`,
+      );
     }
   }
   throw new ValidationError(`priority: must be a name (critical|high|normal|low) or an integer 10-90`);
@@ -123,7 +136,9 @@ function optString(body: Record<string, unknown>, field: string): string | undef
  * a blank directory to the repo default, not defeat them with "". */
 function optNonBlankString(body: Record<string, unknown>, field: string): string | undefined {
   const v = optString(body, field);
-  return v !== undefined && v.trim() !== "" ? v : undefined;
+  if (v === undefined) return undefined;
+  const t = v.trim();
+  return t !== "" ? t : undefined;
 }
 
 function optBool(body: Record<string, unknown>, field: string, dflt: boolean): boolean {
@@ -142,6 +157,11 @@ export interface SessionRequest {
   priority: number;
   issue: boolean;
   wait: boolean;
+  /** Optional originating-context identity (#16909 R2b, option (a)
+   * of the design recorded on the issue): when the caller supplies
+   * one, pm-dispatch records the OpenClaw origination mapping for
+   * the launched session; when absent, nothing is recorded. */
+  originContextId?: string;
 }
 
 /** Minimum spec floor for a session prompt with no explicit title (#4925):
@@ -163,6 +183,7 @@ export function parseSessionRequest(body: unknown): SessionRequest {
     priority: resolvePriority(b.priority),
     issue: optBool(b, "issue", true),
     wait: optBool(b, "wait", true),
+    originContextId: optNonBlankString(b, "origin_context_id"),
   };
   // Minimum-spec gate (#4925). It runs after every field validation above so
   // existing per-field errors keep precedence; an explicit title is the
@@ -283,6 +304,19 @@ export interface TaskRequest {
   issue: boolean;
   issueNumber?: number;
   dedupeKey?: string;
+  /** #3418: optional minimum uninterrupted budget in minutes. */
+  requiredBudgetMinutes?: number;
+}
+
+/** Optional `required_budget_minutes` (#3418): when present it must
+ * be a positive integer — the minimum uninterrupted budget the
+ * enqueued task requires a claiming lane to declare. */
+export function parseRequiredBudgetMinutes(input: unknown): number | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input !== "number" || !Number.isInteger(input) || input < 1) {
+    throw new ValidationError(`required_budget_minutes: must be a positive integer`);
+  }
+  return input;
 }
 
 /** Optional `issue_number`: when present it must be a positive integer —
@@ -319,8 +353,41 @@ export function parseTaskRequest(body: unknown): TaskRequest {
     model: parseModel(b.model),
     issue: optBool(b, "issue", false),
     issueNumber: parseIssueNumber(b.issue_number),
-    dedupeKey: optString(b, "dedupe_key"),
+    dedupeKey: optNonBlankString(b, "dedupe_key"),
+    requiredBudgetMinutes: parseRequiredBudgetMinutes(b.required_budget_minutes),
   };
+}
+
+interface AgentWakeRequest {
+  agent: string;
+  messageIds: number[];
+  /** Optional originating-context identity (#16909 R2b): recorded
+   * as the wake session's origination mapping when supplied. */
+  originContextId?: string;
+}
+
+/** Parse the Message Bridge's generic webhook for one Fleet agent address. */
+export function parseAgentWakeRequest(body: unknown): AgentWakeRequest {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    throw new ValidationError("body: must be a JSON object");
+  }
+  const b = body as Record<string, unknown>;
+  if (b.event !== "message.created") throw new ValidationError("event: must be message.created");
+  const address = reqString(b, "address");
+  const match = /^agent:([a-z0-9][a-z0-9._-]{0,63})$/.exec(address);
+  if (!match) throw new ValidationError("address: must be agent:<name>");
+  const rawIds = b.message_ids;
+  if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > 1000) {
+    throw new ValidationError("message_ids: must be a non-empty list of up to 1000 positive integers");
+  }
+  const messageIds: number[] = [];
+  for (const id of rawIds) {
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+      throw new ValidationError("message_ids: must be a non-empty list of up to 1000 positive integers");
+    }
+    messageIds.push(id);
+  }
+  return { agent: match[1]!, messageIds, originContextId: optNonBlankString(b, "origin_context_id") };
 }
 
 /** First line of a prompt, trimmed and length-capped — the fallback title. */

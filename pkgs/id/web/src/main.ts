@@ -8,6 +8,7 @@ import { initHome } from "./home";
 import "./world";
 import "./world";
 import { AutoSaveManager, type SaveResult } from "./auto-save";
+import { DraftStore, restoreOfflineDraftState } from "./draft-store";
 import { buildCollabWsUrl, type CollabConnection, initCollab } from "./collab";
 import { type EditorInstance, getEditorState } from "./editor";
 import { updateHeaderSubtitle } from "./header-subtitle";
@@ -19,12 +20,39 @@ import {
   parseIdentityRegisterResponse,
 } from "./identity-refresh";
 import { clientIdForDisplay } from "./settings-identity";
+import { closeDownloadMenu, toggleDownloadMenu } from "./download-menu";
 import { closeImageBrowser } from "./image-browser";
 import { createNavigation } from "./navigation";
 import { resolveSaveFilename } from "./save-filename";
-import { isCopyFileResponse, isNewFileResponse, isRenameFileResponse, isSaveFileResponse } from "./file-op-responses";
+import { parseTagsResponse, parseTagWsEvent } from "./tags-response";
+import {
+  isCopyFileResponse,
+  isNewFileResponse,
+  isRenameFileResponse,
+  isSaveFileResponse,
+  isSendFileResponse,
+} from "./file-op-responses";
 import { isSaveShortcut } from "./save-shortcut";
+import { registerShellServiceWorker } from "./sw-policy";
 import { cycleTheme, initTheme, setTheme, type Theme } from "./theme";
+
+/**
+ * The offline-draft store (#16808), opened lazily on first use.
+ * IndexedDB can be unavailable (private mode, blocked open); the
+ * promise then resolves null and drafts degrade to no-ops — a draft
+ * failure must never break editing or saving.
+ */
+let draftStorePromise: Promise<DraftStore | null> | null = null;
+
+function getDraftStore(): Promise<DraftStore | null> {
+  if (draftStorePromise === null) {
+    draftStorePromise = DraftStore.open().catch((err: unknown) => {
+      console.warn("[id] Draft store unavailable:", err);
+      return null;
+    });
+  }
+  return draftStorePromise;
+}
 
 declare global {
   interface Window {
@@ -49,9 +77,11 @@ interface IdApp {
   disconnectTagsWs: () => void;
   loadFileTags: (filename: string) => Promise<void>;
   renderEditorTags: (tags: Array<{ key: string; value: string | null }>) => void;
+  renderEditorTagsLoadError: () => void;
   addTagInline: () => Promise<void>;
   removeTag: (subject: string, key: string, value: string | null) => Promise<void>;
   bulkAddTag: () => Promise<void>;
+  bulkSendToServer: () => Promise<void>;
   bulkClearSelection: () => void;
   initBulkSelect: () => void;
   navHistory: string[];
@@ -59,6 +89,9 @@ interface IdApp {
   lastFilename: string | null;
   lastFilePath: string | null;
   autoSave: AutoSaveManager | null;
+  persistDraft: (filename: string, baseHash: string, doc: unknown) => void;
+  dropDraft: (filename: string) => void;
+  syncDraft: (filename: string) => Promise<void>;
   _editorChangeHandler: (() => void) | null;
   triggerSave: () => void;
 }
@@ -663,6 +696,14 @@ async function init(): Promise<void> {
   // Initialize theme system
   initTheme();
 
+  // Offline app shell (#13918): the service worker keeps this build's
+  // assets and visited pages readable with no network. Best-effort and
+  // secure-context only; never blocks start-up.
+  void registerShellServiceWorker(
+    "serviceWorker" in navigator ? navigator.serviceWorker : undefined,
+    window.isSecureContext,
+  );
+
   // A program-only surface (#2146 phase 2) has no Explorer identity
   // or tags endpoints on its listener: registering an identity or
   // connecting the tags WebSocket there would only fail and retry
@@ -701,11 +742,33 @@ async function init(): Promise<void> {
       ws.onopen = () => {
         console.log("[id] Tags WS connected");
         this.tagsWsReconnectAttempts = 0;
+
+        // Reconnection cannot replay missed broadcast events. Refresh the
+        // visible views after every connection so a server close after lag
+        // restores the current state rather than only resuming future events.
+        const fileListContent = document.getElementById("file-list-content");
+        if (fileListContent) {
+          const qs = currentFileListParams().toString();
+          const url = qs ? `/api/files?${qs}` : "/api/files";
+          fetchPartial(url, "#file-list-content");
+        }
+        const editorContainer = document.getElementById("editor-container");
+        if (editorContainer) {
+          const filenameEncoded = editorContainer.dataset.filename;
+          const filename = filenameEncoded ? decodeURIComponent(filenameEncoded) : null;
+          if (filename) this.loadFileTags(filename);
+        }
       };
 
       ws.onmessage = (event: MessageEvent) => {
         try {
-          const data = JSON.parse(event.data as string);
+          // #7983 item 2: the broadcast frame is validated at the
+          // boundary before any field is read. A wrong-shape frame
+          // (scalar, array, or an object without the TagEvent `type`
+          // tag) is ignored — never refreshed against.
+          if (typeof event.data !== "string") return;
+          const data = parseTagWsEvent(JSON.parse(event.data));
+          if (data === null) return;
           console.log("[id] Tag event:", data);
 
           // On any tag change, refresh the file list if we're on the home page
@@ -768,10 +831,23 @@ async function init(): Promise<void> {
     async loadFileTags(filename: string): Promise<void> {
       try {
         const response = await fetch(`/api/tags?subject=${encodeURIComponent(filename)}`);
-        if (!response.ok) return;
-        const raw = await response.json();
-        // API may return { tags: [...] } or a flat array
-        const tags: Array<{ key: string; value: string | null }> = Array.isArray(raw) ? raw : raw.tags || [];
+        if (!response.ok) {
+          console.error(`[id] Failed to load file tags for ${filename}: HTTP ${response.status}`);
+          this.renderEditorTagsLoadError();
+          return;
+        }
+        const raw: unknown = await response.json();
+        // API may return { tags: [...] } or a flat array. Validate the
+        // shape at the fetch boundary (#7841): a wrong-shape 200 fails
+        // closed into the explicit load-failure state — never a false
+        // "none", never the previous file's pills left in place, never
+        // a coerced "[object Object]" pill.
+        const tags = parseTagsResponse(raw);
+        if (tags === null) {
+          console.error(`[id] Failed to load file tags for ${filename}: unexpected /api/tags response shape`);
+          this.renderEditorTagsLoadError();
+          return;
+        }
         // Filter out system tags (created, modified, deleted, archive.*)
         const userTags = tags.filter(
           (t: { key: string }) =>
@@ -779,8 +855,26 @@ async function init(): Promise<void> {
         );
         this.renderEditorTags(userTags);
       } catch (err) {
-        console.warn("[id] Failed to load file tags:", err);
+        console.error("[id] Failed to load file tags:", err);
+        this.renderEditorTagsLoadError();
       }
+    },
+
+    /**
+     * Render the explicit tag load-failure state (#7841): the panel
+     * says the tags could not be loaded, replacing whatever the
+     * previous file's render left behind.
+     */
+    renderEditorTagsLoadError(): void {
+      const list = document.getElementById("editor-tag-list");
+      if (!list) return;
+
+      list.innerHTML = "";
+      const error = document.createElement("span");
+      error.className = "tag-load-error text-muted";
+      error.textContent = "failed to load tags";
+      error.style.fontSize = "9px";
+      list.appendChild(error);
     },
 
     /**
@@ -932,6 +1026,61 @@ async function init(): Promise<void> {
     },
 
     /**
+     * Send each selected file to another server (#5346).
+     *
+     * One POST /api/files/send per selected file: the browser carries
+     * only the file name and the destination node ID — this server
+     * performs each transfer itself, server-to-server. A file counts
+     * as sent only when the response is OK *and* carries a well-shaped
+     * receipt (the server answers 200 only after the destination
+     * confirmed the send); every other outcome is reported as failed
+     * for that file, never as success.
+     */
+    async bulkSendToServer(): Promise<void> {
+      const destInput = document.getElementById("bulk-send-dest") as HTMLInputElement | null;
+      if (!destInput) return;
+
+      const dest = destInput.value.trim();
+      if (!dest) return;
+
+      const checkboxes = document.querySelectorAll(".file-select:checked") as NodeListOf<HTMLInputElement>;
+      const subjects: string[] = [];
+      checkboxes.forEach((cb) => {
+        const name = cb.dataset.name;
+        if (name) subjects.push(name);
+      });
+
+      if (subjects.length === 0) return;
+
+      let successCount = 0;
+      const failures: string[] = [];
+      for (const name of subjects) {
+        try {
+          const response = await fetch("/api/files/send", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, dest }),
+          });
+          const result: unknown = await response.json().catch(() => null);
+          if (response.ok && isSendFileResponse(result)) {
+            successCount++;
+          } else {
+            failures.push(name);
+            console.error("[id] Send failed for", name, result);
+          }
+        } catch (err) {
+          failures.push(name);
+          console.error("[id] Send error for", name, err);
+        }
+      }
+
+      console.log(
+        `[id] Bulk send: sent ${successCount}/${subjects.length} files to ${dest}` +
+          (failures.length > 0 ? `; failed: ${failures.join(", ")}` : ""),
+      );
+    },
+
+    /**
      * Clear all file selection checkboxes on the home page.
      */
     bulkClearSelection(): void {
@@ -991,6 +1140,20 @@ async function init(): Promise<void> {
         if (filename) {
           this.lastFilename = filename;
           this.lastFilePath = this.currentPath;
+          // Restore matching offline draft UI state early (#17070) so `#save-btn`
+          // is explicitly enabled even before the collab WebSocket finishes init.
+          void getDraftStore().then((store) => {
+            if (!store) return;
+            const initialSaveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
+            return restoreOfflineDraftState({
+              store,
+              filename,
+              currentHash: editorContainer.dataset.hash,
+              saveBtn: initialSaveBtn,
+              editorContainer,
+              onDirty: () => this.autoSave?.markDirty(),
+            });
+          });
         }
 
         // Clear container - server doc comes via WebSocket Init message
@@ -1016,9 +1179,12 @@ async function init(): Promise<void> {
             scrollCleanup = initScrollShowHeader();
             // Update back link based on navigation history
             updateBackLink(this.navHistory, this.currentPath);
-            // Enable save button
+            // Enable save button (#17070: clear both property and HTML attribute)
             const saveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
-            if (saveBtn) saveBtn.disabled = false;
+            if (saveBtn) {
+              saveBtn.disabled = false;
+              saveBtn.removeAttribute("disabled");
+            }
             // Create AutoSaveManager and wire editor:change listener
             this.autoSave = new AutoSaveManager(() => this.saveFile());
             const onEditorChange = () => this.autoSave?.onContentChange();
@@ -1031,6 +1197,11 @@ async function init(): Promise<void> {
             // Load tags for the current file
             if (filename) {
               this.loadFileTags(filename);
+            }
+            // Sync any offline draft for this file through the store
+            // layer (#14774 slice 4, #17070); conflicts stay local by design.
+            if (filename) {
+              void this.syncDraft(filename);
             }
           },
           (hash: string, _name: string) => {
@@ -1138,6 +1309,9 @@ async function init(): Promise<void> {
         if (!response.ok) {
           const errorText = await response.text();
           console.error("[id] Save failed:", errorText);
+          // Offline drafts (#14774 slice 4): keep the edited doc in the
+          // local store so a failed save no longer loses it.
+          this.persistDraft(filename, hash, state.doc);
           return { ok: false };
         }
 
@@ -1150,14 +1324,142 @@ async function init(): Promise<void> {
 
         // Update the hash in the container (doc_id stays as filename)
         editorContainer.dataset.hash = result.hash;
+        delete editorContainer.dataset.dirty;
+        delete editorContainer.dataset.draftRestored;
+
+        // The server now holds this content; any offline draft is stale.
+        this.dropDraft(filename);
 
         return { ok: true };
       } catch (err) {
         console.error("[id] Save error:", err);
+        // Network-level failure (offline): persist a local draft.
+        this.persistDraft(filename, hash, state.doc);
         return { ok: false };
       } finally {
-        // Always re-enable save button — fixes the disabled-forever bug
-        if (saveBtn) saveBtn.disabled = false;
+        // Always re-enable save button — fixes the disabled-forever bug (#17070)
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.removeAttribute("disabled");
+        }
+      }
+    },
+
+    /**
+     * Persist an offline draft for `filename` through the store layer
+     * (#14774 slice 4). Best-effort: never throws into the save flow.
+     */
+    persistDraft(filename: string, baseHash: string, doc: unknown): void {
+      void (async () => {
+        const store = await getDraftStore();
+        if (!store) return;
+        try {
+          await store.saveDraft(filename, baseHash, doc);
+        } catch (err) {
+          console.warn(`[id] Could not persist offline draft for ${filename}:`, err);
+        }
+      })();
+    },
+
+    /** Drop the offline draft for `filename`. Best-effort, like persistDraft. */
+    dropDraft(filename: string): void {
+      void (async () => {
+        const store = await getDraftStore();
+        if (!store) return;
+        try {
+          await store.clearDraft(filename);
+        } catch (err) {
+          console.warn(`[id] Could not clear offline draft for ${filename}:`, err);
+        }
+      })();
+    },
+
+    /**
+     * Sync a stored offline draft for `filename` through the normal
+     * save path. Runs at editor open: the draft is pushed only when
+     * the server version it was written against is still current —
+     * otherwise it conflicts and is kept, per the design record
+     * (conflicts surface in the store layer, never as silent
+     * overwrites). When restored (`baseHash === currentHash`), `#save-btn`
+     * is explicitly enabled and dirty state is marked (#17070) so a failed
+     * background sync still lets the user save immediately.
+     */
+    async syncDraft(filename: string): Promise<void> {
+      const store = await getDraftStore();
+      if (!store) return;
+      try {
+        const editorContainer = document.getElementById("editor-container");
+        const saveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
+        const { decision, draft } = await restoreOfflineDraftState({
+          store,
+          filename,
+          currentHash: editorContainer?.dataset.hash,
+          saveBtn,
+          editorContainer,
+          onDirty: () => this.autoSave?.markDirty(),
+        });
+        if (decision === "none" || draft === null) return;
+        if (decision === "conflict") {
+          console.warn(
+            `[id] Offline draft for ${filename} conflicts with the current server version; keeping it unsynced`,
+          );
+          return;
+        }
+        // The save endpoint refuses with 429 while another save of
+        // the same file is in flight (#2466), and at editor open the
+        // editor's own first save races this push — the refusal is
+        // transient, so retry on the server's stated delay (the same
+        // contract the editor's save path follows) instead of
+        // stranding the draft until the next open (#14774).
+        let response = await fetch("/api/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ doc_id: draft.baseHash, name: filename, doc: draft.doc }),
+        });
+        for (let attempt = 0; response.status === 429 && attempt < 3; attempt += 1) {
+          const errorText = await response.text();
+          // Parse "Save rate limited. Try again in Xs." → seconds,
+          // mirroring the editor save path's handling.
+          const match = errorText.match(/(\d+)s/);
+          const serverDelaySec = match ? Number.parseInt(match[1], 10) : 5;
+          await new Promise((resolve) => setTimeout(resolve, serverDelaySec * 1000 + 500));
+          response = await fetch("/api/save", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ doc_id: draft.baseHash, name: filename, doc: draft.doc }),
+          });
+        }
+        if (!response.ok) {
+          console.warn(`[id] Draft sync for ${filename} failed: HTTP ${response.status}; keeping the draft`);
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.removeAttribute("disabled");
+          }
+          return;
+        }
+        const result: unknown = await response.json();
+        if (!isSaveFileResponse(result)) {
+          console.warn(`[id] Draft sync for ${filename} failed: unexpected response shape; keeping the draft`);
+          if (saveBtn) {
+            saveBtn.disabled = false;
+            saveBtn.removeAttribute("disabled");
+          }
+          return;
+        }
+        if (editorContainer) {
+          editorContainer.dataset.hash = result.hash;
+          delete editorContainer.dataset.dirty;
+          delete editorContainer.dataset.draftRestored;
+        }
+        await store.clearDraft(filename);
+        console.log(`[id] Offline draft for ${filename} synced`);
+      } catch (err) {
+        console.warn(`[id] Draft sync for ${filename} failed:`, err);
+        const saveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.removeAttribute("disabled");
+        }
       }
     },
 
@@ -1489,22 +1791,17 @@ async function init(): Promise<void> {
       if (format) {
         app.downloadFile(format);
       }
+      // Choosing an action dismisses the menu; keep focus on the toggle
+      // instead of letting it fall to the body with the hidden item.
+      closeDownloadMenu(document, { restoreFocus: true });
     }
 
     // Toggle download dropdown
-    const downloadBtn = target.closest("#download-btn");
-    if (downloadBtn) {
-      const menu = document.getElementById("download-menu");
-      if (menu) {
-        menu.classList.toggle("show");
-      }
-    } else {
+    if (target.closest("#download-btn")) {
+      toggleDownloadMenu();
+    } else if (!target.closest("#download-dropdown")) {
       // Close dropdown when clicking outside
-      const dropdown = target.closest("#download-dropdown");
-      if (!dropdown) {
-        const menu = document.getElementById("download-menu");
-        if (menu) menu.classList.remove("show");
-      }
+      closeDownloadMenu();
     }
   });
 
@@ -1516,6 +1813,13 @@ async function init(): Promise<void> {
         app.autoSave.saveNow();
       }
       return;
+    }
+
+    // Escape dismisses the download menu and returns focus to its toggle.
+    // A no-op when the menu is closed, so editor dialogs keep their own
+    // Escape handling.
+    if (event.key === "Escape") {
+      closeDownloadMenu(document, { restoreFocus: true });
     }
 
     // Enter key on tag inputs submits the tag

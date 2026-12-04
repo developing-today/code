@@ -11,6 +11,14 @@
 // `node ${../../bin}/<name>.mjs` (the whole bin/ directory is copied to
 // the store), so this sibling import resolves both from a checkout and
 // from the store path. Do not inline-copy this helper into a proxy.
+//
+// The environment-number contract (design #2835, Phase 3 of code#2837):
+// numeric env vars are boot-time arguments, so every one in this family
+// is decimal digits only (no '12abc', '1.5', '0x10', '+7', whitespace or
+// 'NaN'), each kind has a range (port 1-65535, milliseconds
+// 1-2147483647, count >= 1), and a bad value fails at startup naming the
+// variable and the value. Exempt and named: test-only inputs and
+// incident-replay hooks, never deployed configuration.
 
 export const parseProxyPortValue = (name, raw, fallback) => {
   if (raw === undefined || raw === '') return fallback;
@@ -86,6 +94,28 @@ export const parseProxyMillisValue = (name, raw, fallback) => {
 export const parseProxyMillis = (name, fallback) => {
   try {
     return parseProxyMillisValue(name, process.env[name], fallback);
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
+};
+
+const MAX_BODY_BYTES = 2147483647; // 2^31 - 1, the family ceiling above
+
+export const parseProxyBytesValue = (name, raw, fallback) => {
+  if (raw === undefined || raw === '') return fallback;
+  if (/^[0-9]+$/.test(raw)) {
+    const bytes = Number(raw);
+    if (bytes >= 1 && bytes <= MAX_BODY_BYTES) return bytes;
+  }
+  throw new Error(
+    `${name}="${raw}" is not a valid byte count (expected an integer 1-${MAX_BODY_BYTES})`
+  );
+};
+
+export const parseProxyBytes = (name, fallback) => {
+  try {
+    return parseProxyBytesValue(name, process.env[name], fallback);
   } catch (err) {
     console.error(err.message);
     process.exit(1);

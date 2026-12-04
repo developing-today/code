@@ -16,7 +16,16 @@ around it.
 
 ### The contract
 
-- **stdout is the result; stderr is diagnostics.** Use the `log`
+- **A snippet's final expression is its result; otherwise stdout
+  is.** An `mcpx exec` snippet whose last top-level statement is an
+  expression reports that expression's value as the result
+  (CODE-19); a snippet that prints its answer, or one whose final
+  expression is `undefined`, follows the stdout rule instead:
+  stdout is the result, stderr is diagnostics. Snippets with a
+  default or selected named export, and file scripts, keep the
+  entry-point rule and are not rewritten. Under the stdout rule
+  the structured result is populated only when stdout parses as
+  JSON; plain-text stdout remains stdout. Use the `log`
   helper rather than `console.error` for diagnostics:
   `log.info("fetched {count} pages", { count: 3 })` — a message
   may carry `{placeholders}` filled from the attributes, and
@@ -88,11 +97,42 @@ writer hits first:
   properties — that Node itself runs fine once types are
   transformed. An `enum` in a script is guarded by a test
   (`TestNodeRunsNonErasableTypeScript`), not a limitation.
+- **Syntax checking asks the runtime that will run the script.**
+  `script.check=syntax` parses the program with the selected
+  runtime's own parser before any server starts or any phase runs:
+  Node through `module.stripTypeScriptTypes` and `vm.SourceTextModule`
+  (the same transform `--experimental-transform-types` applies; plain
+  `node --check` would reject valid TypeScript), Bun through
+  `bun build --no-bundle`, Deno through `deno fmt` on the program
+  read from stdin. It resolves no import and checks no type, so it
+  catches what the runtime will refuse to parse (a decorator under
+  Node, a stray token anywhere) and nothing else. The failure names
+  the runtime and says that types were not checked.
+  `script.checkOnError` decides what a syntax error does, as for
+  type checking; `script.checkOnUnsupported` applies when the
+  runtime cannot be asked without running the program (a Node with
+  no `stripTypeScriptTypes`, or a checker not on this PATH), and
+  `switch` parses with Deno instead. `script.checkJs` does not gate
+  it: that setting is about type checking JavaScript. Nothing
+  defaults to `syntax`: `run` still defaults to `types` and `exec` to
+  `off`, so it is always asked for.
 - **Typechecking is Deno-only.** `--typecheck` / `script.typecheck`
   remain accepted as legacy spellings for `--script-check` /
   `script.check`. `types` resolves imports and checks types with `deno check`,
   and `strict` also checks declaration files. The old value `on` means `types`.
-  Non-Deno runtimes warn and continue because they strip types rather than checking them.
+  `run` defaults the check on when no value is given; `exec` defaults it off.
+  Non-Deno runtimes warn and continue because they strip types rather than
+  checking them — but only when the check was explicitly requested: a
+  default-on `run` is quiet on bun and node.
+
+- **Compilation is opt-in.** `script.compile=off` keeps the selected runtime's
+  direct path. `always` bundles the program before execution; `auto` leaves
+  Deno and Bun, and Node with native TypeScript support, on that direct path.
+  It bundles only when Node's syntax probe reports that its native
+  TypeScript support is unavailable. Compiled `.mjs` output lives in the
+  existing content-addressed `WorkRoot` for the current client and dependency
+  catalogue, and the selected runtime still executes it. Deno must be on
+  `PATH` when compilation is requested.
 
 ### Authority
 

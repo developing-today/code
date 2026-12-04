@@ -36,6 +36,7 @@ fn account(id: AccountId, ledger: u32, guarded: bool) -> Account {
         flags: AccountFlags {
             debits_must_not_exceed_credits: guarded,
             credits_must_not_exceed_debits: false,
+            history: false,
         },
     }
 }
@@ -220,11 +221,9 @@ fn in_memory_failed_conversion_recovery_reports_resubmission_rejected() {
     assert!(executor.backend.create_transfers(&[drain])[0].is_ok());
     assert!(executor.submit(&mut record).is_err());
     assert_eq!(record.state, IntentState::Submitted);
-    assert!(
-        executor
-            .backend
-            .transfers_with_user_data_128(777)
-            .is_empty()
+    assert_eq!(
+        executor.backend.transfers_with_user_data_128(777),
+        [] as [Transfer; 0]
     );
 
     // Restore liquidity: the blocker that caused the failure is gone,
@@ -304,7 +303,7 @@ fn linked_chain_failure_marks_other_legs_linked_event_failed() {
     let results = ledger.create_transfers(&chain);
     assert_eq!(results[0], Err(TransferError::LinkedEventFailed));
     assert_eq!(results[1], Err(TransferError::DebitsMustNotExceedCredits));
-    assert!(ledger.transfers_with_user_data_128(42).is_empty());
+    assert_eq!(ledger.transfers_with_user_data_128(42), [] as [Transfer; 0]);
 }
 
 #[test]
@@ -463,7 +462,10 @@ fn in_memory_rejects_the_reserved_id_shapes_like_tigerbeetle() {
     // Reserved debit/credit account IDs are refused with the typed
     // errors, not misreported as "not found".
     let results = ledger.create_transfers(&[funding_transfer(777_001, 0, LP_SRC, 10, SRC)]);
-    assert_eq!(results, vec![Err(TransferError::DebitAccountIdMustNotBeZero)]);
+    assert_eq!(
+        results,
+        vec![Err(TransferError::DebitAccountIdMustNotBeZero)]
+    );
     let results =
         ledger.create_transfers(&[funding_transfer(777_002, USER_SRC, u128::MAX, 10, SRC)]);
     assert_eq!(
@@ -682,7 +684,7 @@ fn crash_before_submission_resubmits_same_ids() {
         RecoveryPolicy::Resubmit,
     )
     .expect("second reconcile is a no-op");
-    assert!(outcomes.is_empty());
+    assert_eq!(outcomes, [] as [(u128, ReconcileOutcome); 0]);
 }
 
 #[test]
@@ -694,11 +696,9 @@ fn insufficient_lp_inventory_fails_preflight() {
     big.amount_in = 40_000; // amount_out = 80_000 > LP's 50_000
     assert!(executor.prepare(&big).is_err());
     assert!(executor.store.get(777).unwrap().is_none());
-    assert!(
-        executor
-            .backend
-            .transfers_with_user_data_128(777)
-            .is_empty()
+    assert_eq!(
+        executor.backend.transfers_with_user_data_128(777),
+        [] as [Transfer; 0]
     );
 }
 
@@ -718,11 +718,9 @@ fn user_and_lp_source_must_be_distinct_before_persisting_intent() {
         .expect_err("T1 must reject a same-account transfer before writing an intent");
     assert!(error.to_string().contains("user source and LP source"));
     assert!(executor.store.get(777).unwrap().is_none());
-    assert!(
-        executor
-            .backend
-            .transfers_with_user_data_128(777)
-            .is_empty()
+    assert_eq!(
+        executor.backend.transfers_with_user_data_128(777),
+        [] as [Transfer; 0]
     );
 }
 
@@ -737,11 +735,9 @@ fn fee_and_user_source_must_be_distinct_before_persisting_intent() {
         .expect_err("the fee leg must not debit and credit the same account");
     assert!(error.to_string().contains("user source and fee"));
     assert!(executor.store.get(777).unwrap().is_none());
-    assert!(
-        executor
-            .backend
-            .transfers_with_user_data_128(777)
-            .is_empty()
+    assert_eq!(
+        executor.backend.transfers_with_user_data_128(777),
+        [] as [Transfer; 0]
     );
 }
 
@@ -764,11 +760,9 @@ fn lp_and_user_destination_must_be_distinct_before_persisting_intent() {
             .contains("LP destination and user destination")
     );
     assert!(executor.store.get(777).unwrap().is_none());
-    assert!(
-        executor
-            .backend
-            .transfers_with_user_data_128(777)
-            .is_empty()
+    assert_eq!(
+        executor.backend.transfers_with_user_data_128(777),
+        [] as [Transfer; 0]
     );
 }
 
@@ -799,11 +793,9 @@ fn duplicate_t1_and_fee_transfer_ids_fail_preflight_before_persisting_intent() {
         .expect_err("T1 and fee must not share a transfer ID");
     assert!(error.to_string().contains("duplicate transfer ID 601"));
     assert!(executor.store.get(777).unwrap().is_none());
-    assert!(
-        executor
-            .backend
-            .transfers_with_user_data_128(777)
-            .is_empty()
+    assert_eq!(
+        executor.backend.transfers_with_user_data_128(777),
+        [] as [Transfer; 0]
     );
 }
 
@@ -818,11 +810,9 @@ fn duplicate_t1_and_t3_transfer_ids_fail_preflight_before_persisting_intent() {
         .expect_err("T1 and T3 must not share a transfer ID");
     assert!(error.to_string().contains("duplicate transfer ID 601"));
     assert!(executor.store.get(777).unwrap().is_none());
-    assert!(
-        executor
-            .backend
-            .transfers_with_user_data_128(777)
-            .is_empty()
+    assert_eq!(
+        executor.backend.transfers_with_user_data_128(777),
+        [] as [Transfer; 0]
     );
 }
 
@@ -849,11 +839,9 @@ fn reserved_transfer_ids_fail_preflight_before_persisting_intent() {
                 "the error must name the reserved ID, got: {error}"
             );
             assert!(executor.store.get(777).unwrap().is_none());
-            assert!(
-                executor
-                    .backend
-                    .transfers_with_user_data_128(777)
-                    .is_empty()
+            assert_eq!(
+                executor.backend.transfers_with_user_data_128(777),
+                [] as [Transfer; 0]
             );
         }
     }
@@ -878,11 +866,9 @@ fn fee_without_account_fails_preflight_before_persisting_intent() {
         .expect_err("a fee with no fee account must fail preflight");
     assert!(error.to_string().contains("requires a fee_account"));
     assert!(executor.store.get(777).unwrap().is_none());
-    assert!(
-        executor
-            .backend
-            .transfers_with_user_data_128(777)
-            .is_empty()
+    assert_eq!(
+        executor.backend.transfers_with_user_data_128(777),
+        [] as [Transfer; 0]
     );
 }
 
@@ -897,11 +883,9 @@ fn too_few_transfer_ids_fail_preflight_before_persisting_intent() {
         .expect_err("two IDs cannot cover T1, the fee leg, and T3");
     assert!(error.to_string().contains("expected 3 IDs, got 2"));
     assert!(executor.store.get(777).unwrap().is_none());
-    assert!(
-        executor
-            .backend
-            .transfers_with_user_data_128(777)
-            .is_empty()
+    assert_eq!(
+        executor.backend.transfers_with_user_data_128(777),
+        [] as [Transfer; 0]
     );
 }
 
@@ -916,11 +900,9 @@ fn extra_transfer_ids_fail_preflight_before_persisting_intent() {
         .expect_err("extra transfer IDs must not be silently dropped");
     assert!(error.to_string().contains("expected 3 IDs, got 4"));
     assert!(executor.store.get(777).unwrap().is_none());
-    assert!(
-        executor
-            .backend
-            .transfers_with_user_data_128(777)
-            .is_empty()
+    assert_eq!(
+        executor.backend.transfers_with_user_data_128(777),
+        [] as [Transfer; 0]
     );
 }
 
@@ -937,11 +919,9 @@ fn extra_transfer_ids_without_fee_fail_preflight_before_persisting_intent() {
         .expect_err("a no-fee conversion has only two legs, so a third ID is extra");
     assert!(error.to_string().contains("expected 2 IDs, got 3"));
     assert!(executor.store.get(777).unwrap().is_none());
-    assert!(
-        executor
-            .backend
-            .transfers_with_user_data_128(777)
-            .is_empty()
+    assert_eq!(
+        executor.backend.transfers_with_user_data_128(777),
+        [] as [Transfer; 0]
     );
 }
 
@@ -1015,7 +995,7 @@ fn duplicate_transfer_id_in_one_chain_is_rejected() {
     };
     let results = ledger.create_transfers(&[first, second]);
     assert!(results.iter().all(|result| result.is_err()));
-    assert!(ledger.transfers_with_user_data_128(43).is_empty());
+    assert_eq!(ledger.transfers_with_user_data_128(43), [] as [Transfer; 0]);
     assert_eq!(
         ledger.account_balance(USER_SRC).unwrap().spendable(),
         10_000,
@@ -1182,6 +1162,27 @@ fn file_store_with_recorded_intent(
 }
 
 type PathBufForTests = std::path::PathBuf;
+
+#[test]
+fn an_intent_file_with_a_duplicated_key_is_unreadable() {
+    let (dir, store, _backend) = file_store_with_recorded_intent("dupkey");
+    let path = std::fs::read_dir(&dir)
+        .expect("list intents")
+        .map(|entry| entry.expect("intent entry").path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .expect("the recorded intent");
+    let text = std::fs::read_to_string(&path).expect("read intent");
+    let rest = text.strip_prefix('{').expect("an object");
+    // A lenient decode keeps the last value and lists the intent (#8794).
+    std::fs::write(&path, format!("{{\"x\":1,\"x\":2,{rest}")).expect("rewrite intent");
+
+    let listed = store.unresolved().expect("listing skips the file");
+    assert_eq!(listed, [] as [IntentRecord; 0]);
+    let unreadable = store.unreadable_entries();
+    assert_eq!(unreadable.len(), 1);
+    assert_eq!(unreadable[0].path, path);
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
 #[test]
 fn recovery_continues_past_a_corrupt_sibling_file() {

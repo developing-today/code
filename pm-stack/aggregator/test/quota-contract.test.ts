@@ -36,12 +36,25 @@ const ATTENTION_KINDS = ["credential-lifecycle", "over-limit", "payg-unbilled", 
 const isNumOrNull = (v: unknown) => v === null || (typeof v === "number" && Number.isFinite(v));
 const isStrOrNull = (v: unknown) => v === null || typeof v === "string";
 
+// #10467: starting the aggregator subprocess can take longer than bun's
+// default 5 s hook budget on a loaded machine; give the hook room to
+// reach its own readiness deadline and fail with that message instead.
 beforeAll(async () => {
   port = 5100 + Math.floor(Math.random() * 1000);
   proc = spawn({
     cmd: ["bun", "run", "src/server.ts"],
     cwd: import.meta.dir + "/..",
-    env: { ...Bun.env, PM_AGG_PORT: String(port), PM_AGG_SOURCE: "fixtures" },
+    // The spawned server's freshness IPC listener defaults to the live
+    // port (4871); on any machine running the live aggregator — the
+    // laptop this hub runs on — the bind collides (EADDRINUSE) and the
+    // child dies before readiness. Pin the child to a sibling port the
+    // same way the other server-booting suites do (#1047 slice).
+    env: {
+      ...Bun.env,
+      PM_AGG_PORT: String(port),
+      PM_AGG_FRESHNESS_PORT: String(port + 1000),
+      PM_AGG_SOURCE: "fixtures",
+    },
     stdout: "pipe",
     stderr: "inherit",
   });
@@ -61,7 +74,7 @@ beforeAll(async () => {
     await Bun.sleep(120);
   }
   expect(ready).toBe(true);
-});
+}, 60_000);
 
 afterAll(() => {
   proc?.kill();

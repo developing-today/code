@@ -66,6 +66,7 @@ type Defaults struct {
 		DaemonConnectTimeout string `json:"daemonConnectTimeout"`
 		DaemonPollInterval   string `json:"daemonPollInterval"`
 		DaemonRestartSettle  string `json:"daemonRestartSettle"`
+		SupervisorReapRetry  string `json:"supervisorReapRetry"`
 		HTTPIdleTimeout      string `json:"httpIdleTimeout"`
 		HTTPRequestTimeout   string `json:"httpRequestTimeout"`
 		FollowPollInterval   string `json:"followPollInterval"`
@@ -82,6 +83,8 @@ type Defaults struct {
 		StatsTop             int    `json:"statsTop"`
 		RegistryLimit        int    `json:"registryLimit"`
 		HandoffRetryInterval string `json:"handoffRetryInterval"`
+		ScriptWait           string `json:"scriptWait"`
+		FailoverCooldown     string `json:"failoverCooldown"`
 	} `json:"plumbing"`
 	// Resolve governs GET /v1/resolve, which answers "which daemon serves
 	// this directory" for a caller that has no mcpx binary.
@@ -91,7 +94,8 @@ type Defaults struct {
 	// Preflight governs the resolver's own outbound lookups while it
 	// walks an import graph.
 	Preflight struct {
-		NPMTimeout string `json:"npmTimeout"`
+		NPMTimeout   string `json:"npmTimeout"`
+		ProbeTimeout string `json:"probeTimeout"`
 	} `json:"preflight"`
 	// Elicit governs questions a server asks back.
 	Elicit struct {
@@ -107,6 +111,9 @@ type Defaults struct {
 		// state and are never pruned.
 		RetentionMaxAge          string `json:"retentionMaxAge"`
 		RetentionMaxTerminalRows int    `json:"retentionMaxTerminalRows"`
+		// AudienceWindow is how recent an answerer heartbeat must be for
+		// an audience to count as present (#2438).
+		AudienceWindow string `json:"audienceWindow"`
 	} `json:"elicit"`
 	// Proto governs how mcpx speaks the protocol to its own clients: which
 	// era mechanisms it offers, and how long it will hold a call open while
@@ -197,14 +204,17 @@ type Defaults struct {
 		// build of a large flake can legitimately take minutes.
 		ResolveTimeout   string `json:"resolveTimeout"`
 		ResolveWaitDelay string `json:"resolveWaitDelay"`
-		WorkDirs         int    `json:"workDirs"`
-		Programs         int    `json:"programs"`
-		Entries          int    `json:"entries"`
-		StderrLimit      int    `json:"stderrLimit"`
-		StdoutLimit      int    `json:"stdoutLimit"`
-		Output           string `json:"output"`
-		RemoteOutput     string `json:"remoteOutput"`
-		Delivery         string `json:"delivery"`
+		// CallHistoryTTL is how long a finished run's call history stays
+		// fetchable from execsvc after the run ends.
+		CallHistoryTTL string `json:"callHistoryTtl"`
+		WorkDirs       int    `json:"workDirs"`
+		Programs       int    `json:"programs"`
+		Entries        int    `json:"entries"`
+		StderrLimit    int    `json:"stderrLimit"`
+		StdoutLimit    int    `json:"stdoutLimit"`
+		Output         string `json:"output"`
+		RemoteOutput   string `json:"remoteOutput"`
+		Delivery       string `json:"delivery"`
 	} `json:"exec"`
 	// Cache governs the one content-addressed cache mechanism (#1908):
 	// the byte and age bounds every kind is evicted against, and how old
@@ -277,6 +287,7 @@ type Defaults struct {
 		ExecHashMax          string `json:"execHashMax"`
 		ExecCheckInterval    string `json:"execCheckInterval"`
 		ExecDrainTimeout     string `json:"execDrainTimeout"`
+		ExecDrainGrace       string `json:"execDrainGrace"`
 		WarmTimeout          string `json:"warmTimeout"`
 		RefreshTimeout       string `json:"refreshTimeout"`
 		InlineStartTimeout   string `json:"inlineStartTimeout"`
@@ -459,6 +470,16 @@ var (
 	// JSON has no business being larger, and an unbounded read lets a
 	// bad endpoint make the daemon allocate arbitrarily much (#4354).
 	ProviderResponseBodyLimit = mustBytes(builtin.Upstream.ResponseBodyLimit, "upstream.responseBodyLimit")
+	// OpenAPISpecBodyLimit bounds the buffered peer reads in
+	// internal/openapi: a fetched OpenAPI document (Load) and a tool
+	// call's response body (API.Call). Per contract decision 2
+	// (#4375), both are refused past this cap — read cap+1 and fail
+	// when the extra byte exists — never silently truncated: a
+	// truncated spec parses as a shorter document or fails
+	// downstream with a misleading error (#8271). A plain constant,
+	// not a builtin config key: the bound is a property of the
+	// contract, not an operator tuning knob.
+	OpenAPISpecBodyLimit = int64(32 << 20)
 	// UpstreamSSEReconnectDelay is the resume wait when a server sent no
 	// retry field.
 	UpstreamSSEReconnectDelay = mustDur(builtin.Upstream.SSEReconnectDelay, "upstream.sseReconnectDelay")
@@ -583,6 +604,7 @@ var (
 	DaemonConnectTimeout = mustDur(builtin.Plumbing.DaemonConnectTimeout, "plumbing.daemonConnectTimeout")
 	DaemonPollInterval   = mustDur(builtin.Plumbing.DaemonPollInterval, "plumbing.daemonPollInterval")
 	DaemonRestartSettle  = mustDur(builtin.Plumbing.DaemonRestartSettle, "plumbing.daemonRestartSettle")
+	SupervisorReapRetry  = mustDur(builtin.Plumbing.SupervisorReapRetry, "plumbing.supervisorReapRetry")
 	HTTPIdleTimeout      = mustDur(builtin.Plumbing.HTTPIdleTimeout, "plumbing.httpIdleTimeout")
 	HTTPRequestTimeout   = mustDur(builtin.Plumbing.HTTPRequestTimeout, "plumbing.httpRequestTimeout")
 	FollowPollInterval   = mustDur(builtin.Plumbing.FollowPollInterval, "plumbing.followPollInterval")
@@ -607,6 +629,14 @@ var (
 	// HandoffRetryInterval is how often a takeover re-checks pools that were
 	// busy with in-flight calls.
 	HandoffRetryInterval = mustDur(builtin.Plumbing.HandoffRetryInterval, "plumbing.handoffRetryInterval")
+	// ScriptWait bounds how long a script view's call waits on its output
+	// pipes after the program exits, so a grandchild that inherited them
+	// cannot hold the call open (exec.Cmd.WaitDelay).
+	ScriptWait = mustDur(builtin.Plumbing.ScriptWait, "plumbing.scriptWait")
+	// FailoverCooldown is the fallback skip for a soft-blocked auth
+	// identity whose config names no cooldownSeconds: the Failover
+	// config's own "zero means 60" rule, homed here like every default.
+	FailoverCooldown = mustDur(builtin.Plumbing.FailoverCooldown, "plumbing.failoverCooldown")
 
 	// ResolveDialTimeout bounds the liveness check /v1/resolve makes against
 	// the socket it is about to name. It is a local connect on a unix
@@ -619,6 +649,11 @@ var (
 	// internal bound, so it lives in defaults.json only and is
 	// deliberately absent from the settings registry.
 	PreflightNPMTimeout = mustDur(builtin.Preflight.NPMTimeout, "preflight.npmTimeout")
+	// PreflightProbeTimeout bounds one import probe (a completion dump,
+	// `man`, --help): import probes binaries, and a probe that hangs
+	// would hang the import. Like PreflightNPMTimeout it is an internal
+	// bound, in defaults.json only and absent from the settings registry.
+	PreflightProbeTimeout = mustDur(builtin.Preflight.ProbeTimeout, "preflight.probeTimeout")
 
 	ElicitTTL = mustDur(builtin.Elicit.TTL, "elicit.ttl")
 	// ElicitMaxAge is the absolute ceiling on a question's life under the
@@ -631,6 +666,13 @@ var (
 	// question is kept in the broker store before an open prunes it
 	// (#1677, design #1675 Phase 2: the recorded 30 days).
 	ElicitRetentionMaxAge = mustDur(builtin.Elicit.RetentionMaxAge, "elicit.retentionMaxAge")
+	// ElicitAudienceWindow is how recent an answerer heartbeat must be
+	// for an audience to count as present (#2438). Answerer surfaces
+	// poll on a one-second cadence (mcpx elicit watch) or per user
+	// refresh, so two minutes is generous without letting a long-gone
+	// answerer count. An internal bound: defaults.json only, absent
+	// from the settings registry.
+	ElicitAudienceWindow = mustDur(builtin.Elicit.AudienceWindow, "elicit.audienceWindow")
 	// ElicitRetentionMaxTerminalRows caps how many terminal questions
 	// the broker store keeps, oldest first out (#1677).
 	ElicitRetentionMaxTerminalRows = builtin.Elicit.RetentionMaxTerminalRows
@@ -761,7 +803,9 @@ var (
 	// ExecResolveWaitDelay bounds how long a timed-out resolution's Run
 	// waits for the child's output pipes to close (progspec cmd.WaitDelay).
 	ExecResolveWaitDelay = mustDur(builtin.Exec.ResolveWaitDelay, "exec.resolveWaitDelay")
-	ExecOutput           = builtin.Exec.Output
+	// ExecCallHistoryTTL is how long execsvc keeps a finished run's calls.
+	ExecCallHistoryTTL = mustDur(builtin.Exec.CallHistoryTTL, "exec.callHistoryTtl")
+	ExecOutput         = builtin.Exec.Output
 	// ExecStderrLimit bounds how much of a failed script's stderr is kept to
 	// explain the failure. Unbounded, a script looping on stderr would be
 	// held in memory in full, by the daemon, on someone else's behalf.
@@ -862,8 +906,13 @@ var (
 	// ExecCheckInterval is how often a pool with a live child re-stats the
 	// executable behind it. ExecDrainTimeout bounds how long a child being
 	// replaced waits for calls already running on it.
-	ExecCheckInterval  = mustDur(builtin.Limits.ExecCheckInterval, "limits.execCheckInterval")
-	ExecDrainTimeout   = mustDur(builtin.Limits.ExecDrainTimeout, "limits.execDrainTimeout")
+	ExecCheckInterval = mustDur(builtin.Limits.ExecCheckInterval, "limits.execCheckInterval")
+	ExecDrainTimeout  = mustDur(builtin.Limits.ExecDrainTimeout, "limits.execDrainTimeout")
+	// ExecDrainGrace is the extra settle past ExecDrainTimeout the CLI's
+	// supervisor reap allows: a stopped daemon's detach lands only once its
+	// pools finish draining, and the stop already returned when the HTTP
+	// listener closed first.
+	ExecDrainGrace     = mustDur(builtin.Limits.ExecDrainGrace, "limits.execDrainGrace")
 	WarmTimeout        = mustDur(builtin.Limits.WarmTimeout, "limits.warmTimeout")
 	RefreshTimeout     = mustDur(builtin.Limits.RefreshTimeout, "limits.refreshTimeout")
 	InlineStartTimeout = mustDur(builtin.Limits.InlineStartTimeout, "limits.inlineStartTimeout")

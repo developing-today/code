@@ -32,7 +32,7 @@ and costs an agent the ability to restart a server that has wedged. What they
 carry instead is a description that says so and MCP annotations
 (`readOnlyHint`, `destructiveHint`) for a client that wants to scope on them.
 
-## /v1 operations (89)
+## /v1 operations (98)
 
 | Operation | Route | CLI | MCP tool | Plugin | Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -48,11 +48,13 @@ carry instead is a description that says so and MCP annotations
 | `ask_poll` | `GET /v1/ask/{id}` | `mcpx ask poll` *generated* | `mcpx_ask_poll` | `ops.askPoll()` |  |
 | `ask_abandon` | `POST /v1/ask/{id}/abandon` | `mcpx ask abandon` *generated* | `mcpx_ask_abandon` | `ops.askAbandon()` | Privileged. Destructive. |
 | `ask_answers` | `POST /v1/ask/{id}/answers` | `mcpx ask answers` *generated* | `mcpx_ask_answers` | `ops.askAnswers()` | Privileged. |
-| `authz_decisions_clear` | `DELETE /v1/authz/decisions` | `mcpx authz decisions clear` *generated* | `mcpx_authz_decisions_clear` | `ops.authzDecisionsClear()` | Privileged. |
+| `authz_decisions_clear` | `DELETE /v1/authz/decisions` | `mcpx authz decisions-clear` *generated* | `mcpx_authz_decisions_clear` | `ops.authzDecisionsClear()` | Privileged. |
 | `authz_decisions` | `GET /v1/authz/decisions` | `mcpx authz decisions` *generated* | `mcpx_authz_decisions` | `ops.authzDecisions()` |  |
 | `batch` | `POST /v1/batch` | `mcpx batch` | `mcpx_batch` | `ops.batch()` |  |
 | `call` | `POST /v1/call` | `mcpx call` | `mcpx_call` | `ops.call()`, `call()`, `callAsTask()` |  |
 | `call_path` | `POST /v1/call/{server}/{tool}` | `mcpx call` | `mcpx_call` | `ops.callPath()` |  |
+| `call_history` | `GET /v1/calls/{run}` | `mcpx calls get` *generated* | `mcpx_call_history` | `ops.callHistory()` |  |
+| `call_history_begin` | `POST /v1/calls/{run}` | `mcpx calls begin` *generated* | `mcpx_call_history_begin` | `ops.callHistoryBegin()` |  |
 | `catalog` | `GET /v1/catalog` | `mcpx catalog` | `mcpx_catalog` | `ops.catalog()` |  |
 | `catalog_history` | `GET /v1/catalog/history` | `mcpx history` *generated* | `mcpx_catalog_history` | `ops.catalogHistory()` |  |
 | `chat_completions` | `POST /v1/chat/completions` | `mcpx proxy` | `mcpx_chat_completions` | `ops.chatCompletions()` |  |
@@ -70,6 +72,7 @@ carry instead is a description that says so and MCP annotations
 | `events` | `GET /v1/events` | `mcpx events` *generated* | none: a stream; MCP carries it as `subscriptions/listen` | `ops.events()` | Never ends; read it until you are done. |
 | `exec` | `POST /v1/exec` | `mcpx exec` | `mcpx_exec` | `ops.exec()`, `exec()` | Privileged. |
 | `feedback` | `POST /v1/feedback` | `mcpx feedback` | `mcpx_feedback` | `ops.feedback()` |  |
+| `generate` | `POST /v1/generate` | `mcpx generate` *generated* | `mcpx_generate` | `ops.generate()` |  |
 | `globals` | `GET /v1/globals.d.ts` | `mcpx globals` *generated* | `mcpx_globals` | `ops.globals()` |  |
 | `health` | `GET /v1/health` | `mcpx health` *generated* | `mcpx_health` | `ops.health()`, `health()` |  |
 | `intent` | `POST /v1/intent` | `mcpx prompt` | `mcpx_intent` | `ops.intent()` |  |
@@ -81,11 +84,16 @@ carry instead is a description that says so and MCP annotations
 | `metrics_tools` | `GET /v1/metrics/tools` | `mcpx metrics tools` *generated* | `mcpx_metrics_tools` | `ops.metricsTools()` |  |
 | `namespaces` | `GET /v1/namespaces` | `mcpx ls` | `mcpx_namespaces` | `ops.namespaces()`, `namespaces()` |  |
 | `openapi` | `GET /v1/openapi.json` | `mcpx openapi` | `mcpx_openapi` | `ops.openapi()` |  |
+| `plugin_sessions_list` | `GET /v1/plugin-sessions` | `mcpx plugin-session list` *generated* | `mcpx_plugin_sessions_list` | `ops.pluginSessionsList()` |  |
+| `plugin_sessions_open` | `POST /v1/plugin-sessions` | `mcpx plugin-session open` *generated* | `mcpx_plugin_sessions_open` | `ops.pluginSessionsOpen()` |  |
+| `plugin_session_close` | `DELETE /v1/plugin-sessions/{id}` | `mcpx plugin-session close` *generated* | `mcpx_plugin_session_close` | `ops.pluginSessionClose()` |  |
+| `plugin_session_get` | `GET /v1/plugin-sessions/{id}` | `mcpx plugin-session get` *generated* | `mcpx_plugin_session_get` | `ops.pluginSessionGet()` |  |
 | `preflight` | `POST /v1/preflight` | `mcpx preflight` *generated* | `mcpx_preflight` | `ops.preflight()` |  |
 | `prompt_get` | `POST /v1/prompt` | `mcpx prompts` | `mcpx_prompt_get` | `ops.promptGet()` |  |
 | `prompts` | `GET /v1/prompts` | `mcpx prompts` | `mcpx_prompts` | `ops.prompts()` |  |
 | `protocol` | `GET /v1/protocol` | `mcpx protocol` *generated* | `mcpx_protocol` | `ops.protocol()` |  |
 | `recipes_list` | `GET /v1/recipes` | `mcpx recipes list` | `mcpx_recipes_list` | `ops.recipesList()` |  |
+| `recipe_remove` | `DELETE /v1/recipes/{name}` | `mcpx recipes remove` | `mcpx_recipe_remove` | `ops.recipeRemove()` | Privileged. Destructive. |
 | `recipe_get` | `GET /v1/recipes/{name}` | `mcpx recipes show` | `mcpx_recipe_get` | `ops.recipeGet()` |  |
 | `recipe_save` | `POST /v1/recipes/{name}` | `mcpx recipes save` | `mcpx_recipe_save` | `ops.recipeSave()` |  |
 | `recipe_run` | `POST /v1/recipes/{name}/run` | `mcpx recipes run` | `mcpx_recipe_run` | `ops.recipeRun()` |  |
@@ -108,6 +116,7 @@ carry instead is a description that says so and MCP annotations
 | `servers_add` | `POST /v1/servers` | `mcpx servers add` | `mcpx_servers_add` | `ops.serversAdd()` | Privileged. |
 | `servers_remove` | `DELETE /v1/servers/{name}` | `mcpx servers remove` | `mcpx_servers_remove` | `ops.serversRemove()` | Privileged. Destructive. |
 | `servers_get` | `GET /v1/servers/{name}` | `mcpx servers show` | `mcpx_servers_get` | `ops.serversGet()` |  |
+| `session_kill` | `POST /v1/session/kill` | `mcpx session kill` *generated* | `mcpx_session_kill` | `ops.sessionKill()` | Privileged. Destructive. |
 | `session_release` | `POST /v1/session/release` | `mcpx session release` *generated* | `mcpx_session_release` | `ops.sessionRelease()` | Privileged. |
 | `sessions_read` | `GET /v1/sessions` | `mcpx sessions read` *generated* | `mcpx_sessions_read` | `ops.sessionsRead()` |  |
 | `settings_list` | `GET /v1/settings` | `mcpx settings list` | `mcpx_settings_list` | `ops.settingsList()` |  |
@@ -126,7 +135,7 @@ carry instead is a description that says so and MCP annotations
 | `types` | `GET /v1/types` | `mcpx types` | `mcpx_types` | `ops.types()`, `types()` |  |
 | `writes_clear` | `POST /v1/writes/{server}/clear` | `mcpx writes clear` *generated* | `mcpx_writes_clear` | `ops.writesClear()` | Privileged. |
 
-## CLI commands (72)
+## CLI commands (77)
 
 Every command the binary dispatches, with the operations it reaches. A command
 that reaches none says why: those are decisions, not gaps.
@@ -137,10 +146,12 @@ that reaches none says why: those are decisions, not gaps.
 | `api` | `apis_add`, `apis_remove` |  |
 | `artifact` / `artifacts` | `artifacts_list`, `artifact_put`, `artifact_delete`, `artifact_get` | Generated from the operation table. |
 | `ask` | `ask_begin`, `ask_poll`, `ask_abandon`, `ask_answers` | Generated from the operation table. |
+| `auth` | – | Manages keys in the local daemon state directory; no HTTP endpoint provisions, lists, or revokes credentials. |
 | `authz` | `authz_decisions_clear`, `authz_decisions` | Generated from the operation table. |
 | `batch` | `batch` |  |
 | `cache` | – | Reads and prunes the cache directory on this machine; no daemon is involved. |
 | `call` | `call`, `call_path` |  |
+| `calls` | `call_history`, `call_history_begin` | Generated from the operation table. |
 | `catalog` | `catalog` |  |
 | `client` | `client_module` |  |
 | `complete` | `complete` | Generated from the operation table. |
@@ -157,6 +168,7 @@ that reaches none says why: those are decisions, not gaps.
 | `exec` | `exec` |  |
 | `explore` | – | An interactive interface over the reads above; it consumes the API rather than extending it. |
 | `feedback` | `feedback` |  |
+| `generate` | `generate` | Generated from the operation table. |
 | `globals` | `globals` | Generated from the operation table. |
 | `health` | `health` | Generated from the operation table. |
 | `help` | – | Text about the binary, produced by the binary. |
@@ -170,12 +182,13 @@ that reaches none says why: those are decisions, not gaps.
 | `metrics` | `metrics_tokens`, `metrics_tools` | Generated from the operation table. |
 | `openapi` | `openapi` |  |
 | `plugin` | – | Plugin discovery is local: the CLI and daemon read paths.plugins and PATH on this machine, and the daemon serves each plugin as a server of its own. |
+| `plugin-session` | `plugin_sessions_list`, `plugin_sessions_open`, `plugin_session_close`, `plugin_session_get` | Generated from the operation table. |
 | `preflight` | `preflight` | Generated from the operation table. |
 | `prompt` | `intent` |  |
 | `prompts` | `prompt_get`, `prompts` |  |
 | `protocol` | `protocol` | Generated from the operation table. |
 | `proxy` | `chat_completions` |  |
-| `recipes` | `recipes_list`, `recipe_get`, `recipe_save`, `recipe_run` |  |
+| `recipes` | `recipes_list`, `recipe_remove`, `recipe_get`, `recipe_save`, `recipe_run` |  |
 | `refresh` | `refresh` |  |
 | `registry` | `registry_search` |  |
 | `reload` | `reload` |  |
@@ -189,7 +202,7 @@ that reaches none says why: those are decisions, not gaps.
 | `secrets` | `secret_requests_list`, `secret_request_decline`, `secret_request_get`, `secrets_list`, `secrets_unset`, `secrets_set` |  |
 | `serve` | – | It is the MCP surface: a stdio shim over the daemon, which serves the same tools at `/mcp` itself. |
 | `servers` | `servers_list`, `servers_add`, `servers_remove`, `servers_get` |  |
-| `session` | `session_release` | Generated from the operation table. |
+| `session` | `session_kill`, `session_release` | Generated from the operation table. |
 | `sessions` | `sessions_read` | Generated from the operation table. |
 | `settings` | `settings_list`, `settings_unset`, `settings_get`, `settings_set` |  |
 | `skills` | – | Manages embedded agent skills. |
@@ -204,6 +217,7 @@ that reaches none says why: those are decisions, not gaps.
 | `tui` | – | An interactive interface over the reads above; it consumes the API rather than extending it. |
 | `types` | `types` |  |
 | `upgrade` | – | Replaces the running daemon with another binary, a decision for whoever runs the CLI rather than a tool a model can call. |
+| `want` | – | Local-only: appends to wantlog.jsonl under the state directory, which is never transmitted; there is no /v1 operation for it. |
 | `writes` | `writes_clear` | Generated from the operation table. |
 
 ## Hand-written MCP tools (12)

@@ -36,6 +36,39 @@ test('daemon URL rejects query, fragment and userinfo by name instead of silentl
   assert.throws(() => parseDaemonUrl('http://user@127.0.0.1:7719'), /CODEDB_DAEMON_URL.*userinfo/);
 });
 
+test('daemon URL errors never echo credentials, query values or fragment values (#9829)', () => {
+  const messageOf = (fn) => {
+    try {
+      fn();
+    } catch (err) {
+      return err.message;
+    }
+    throw new Error('expected parseDaemonUrl to throw');
+  };
+  // userinfo branch: neither the username nor the password may appear
+  // (distinctive sentinels -- the word userinfo itself contains user).
+  const userinfo = messageOf(() => parseDaemonUrl('http://svcacct:hunterpass@127.0.0.1:7719/'));
+  assert.match(userinfo, /CODEDB_DAEMON_URL.*userinfo/);
+  assert.ok(!userinfo.includes('hunterpass'), userinfo);
+  assert.ok(!userinfo.includes('svcacct'), userinfo);
+  const userinfoPass = messageOf(() => parseDaemonUrl('http://user:pass@127.0.0.1:7719/'));
+  assert.ok(!userinfoPass.includes('pass'), userinfoPass);
+  // query branch: the token value may not appear.
+  const query = messageOf(() => parseDaemonUrl('http://127.0.0.1:7719/?token=secret'));
+  assert.match(query, /CODEDB_DAEMON_URL.*query/);
+  assert.ok(!query.includes('secret'), query);
+  // fragment branch: the fragment value may not appear.
+  const fragment = messageOf(() => parseDaemonUrl('http://127.0.0.1:7719/#secretfrag'));
+  assert.match(fragment, /CODEDB_DAEMON_URL.*fragment/);
+  assert.ok(!fragment.includes('secretfrag'), fragment);
+  // the pre-existing branches are covered too: a credentialed value that
+  // fails URL parsing or the origin check must not be echoed either.
+  const invalid = messageOf(() => parseDaemonUrl('http://user:pass@127.0.0.1:bad/'));
+  assert.ok(!invalid.includes('pass'), invalid);
+  const nonOrigin = messageOf(() => parseDaemonUrl('https://user:pass@127.0.0.1:7719'));
+  assert.ok(!nonOrigin.includes('pass'), nonOrigin);
+});
+
 test('daemon fetch timeout defaults to a named deadline and accepts a positive integer override', () => {
   assert.equal(DEFAULT_DAEMON_FETCH_TIMEOUT_MS, 10_000);
   assert.equal(parseDaemonFetchTimeoutMs(undefined), DEFAULT_DAEMON_FETCH_TIMEOUT_MS);
@@ -382,4 +415,20 @@ test('null or non-object daemon bodies are isError results, never a throw or a "
   const hot = await call(handle, 'codedb_hot', {});
   assert.equal(hot.result.isError, true);
   assert.match(hot.result.content[0].text, /array JSON body/);
+});
+
+test('a tree answer without string tree text is an isError result, not an empty success (#7983 item 8)', async () => {
+  for (const body of [{}, { tree: null }, { tree: 42 }, { tree: { a: 1 } }]) {
+    const handle = createHandler({
+      fetchFn: stubFetch({ '/explore/tree': body }),
+      daemonUrl: 'http://127.0.0.1:7719',
+    });
+    const tree = await call(handle, 'codedb_tree', {});
+    assert.equal(tree.result.isError, true, JSON.stringify(body));
+    assert.match(tree.result.content[0].text, /no tree text for \/explore\/tree/);
+  }
+  const empty = createHandler({ fetchFn: stubFetch({ '/explore/tree': { tree: '' } }), daemonUrl: 'http://127.0.0.1:7719' });
+  const ok = await call(empty, 'codedb_tree', {});
+  assert.equal(ok.result.isError, undefined);
+  assert.equal(ok.result.content[0].text, '');
 });

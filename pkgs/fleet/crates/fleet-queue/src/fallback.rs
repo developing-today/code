@@ -2,7 +2,7 @@
 //! ordered 2026-11-06; tracking issue developing-today/code#6619's
 //! outage is the motivating incident).
 //!
-//! When the queue backend (queue-broker → Supabase PostgREST) is
+//! When the queue backend (queue-broker → Turso fleet-queue) is
 //! unreachable, the queue's workers starve: they cannot claim, and the
 //! fleet's work sits in GitHub issues doing nothing. Fallback mode
 //! moves the queue's coordination surface into the issues themselves,
@@ -28,6 +28,33 @@
 //!   * A worker RELEASES by posting a release marker with the
 //!     outcome (`done` = the work landed, `free` = handed back
 //!     unworked, which restores the `queue/queued` label).
+//!   * A worker COMPLETES with broker parity (#13023) by handing
+//!     `complete` the disposition record `verify-disposition`
+//!     produced for the issue: the record must pass the broker's
+//!     offline gate (`crate::disposition::check`) locally before
+//!     anything is posted — a rejection posts nothing and the
+//!     claim stays live, exactly as a broker `complete` rejection
+//!     leaves the task claimed. On a pass, `complete` posts the
+//!     release-done marker with the summary and the full record
+//!     in a `fleet-disposition` fenced block, so the record stays
+//!     consumable from the marker stream when the broker returns
+//!     (`disposition_record_in_comment`). The one broker-only
+//!     check — a follow_up's task_id against the live queue
+//!     (`check_successor_task`) — cannot run from a fallback
+//!     seat; a record naming one is completed with that check
+//!     flagged UNCHECKED in the comment and the verb output,
+//!     never silently treated as checked.
+//!   * A BLOCKED item -- its issue carries the `queue/blocked`
+//!     label the broker-backed system maintains -- sits outside
+//!     the scan sweep and cannot be claimed. A worker UNBLOCKS
+//!     it with the fallback form of the broker's manual override
+//!     (#12777): worker-scoped, a reason is required, the
+//!     override is recorded as an `unblock` marker comment (the
+//!     audit; the broker records the same override as an event),
+//!     and the label transition `queue/blocked` -> `queue/queued`
+//!     returns the item to the pool. An issue that is not
+//!     blocked refuses the override, and so does one under a
+//!     live or contested claim.
 //!   * A claim posted while another worker's claim is live CONTESTS
 //!     the issue: hands-off for everyone while the contest is
 //!     younger than the lease. A contest is not permanent (#6668):
@@ -56,11 +83,14 @@
 //!   <!-- fleet-claim v1 kind=claim worker=<id> ts=<rfc3339-utc> -->
 //!   <!-- fleet-claim v1 kind=heartbeat worker=<id> ts=<rfc3339-utc> -->
 //!   <!-- fleet-claim v1 kind=release worker=<id> outcome=<done|free> ts=<rfc3339-utc> -->
+//!   <!-- fleet-claim v1 kind=unblock worker=<id> ts=<rfc3339-utc> -->
 //!
 //! Exit codes mirror the rest of the client: 0 ok, 2 usage,
 //! 3 the GitHub transport itself failed (gh missing/erroring),
 //! 5 the verb ran but the claim state forbids the action (the
-//! NO_CLAIM_EXIT convention from `claim`).
+//! NO_CLAIM_EXIT convention from `claim`), and 1 a `complete`
+//! whose disposition the gate rejected or whose record could
+//! not be read (verify-disposition's own gate-failure code).
 
 use std::process::{Command, exit};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -90,6 +120,13 @@ pub const DEFAULT_LEASE_MIN: i64 = 30;
 
 const MARKER_PREFIX: &str = "<!-- fleet-claim v1 ";
 const MARKER_SUFFIX: &str = " -->";
+
+/// Marker reads paginate issue comments at this page size, up to
+/// MAX_MARKER_PAGES pages. The bound is a safety limit, not a silent
+/// truncation point (#9044): a read that reaches it on a full page
+/// errors instead of returning a partial marker set as complete.
+const MARKER_PAGE_SIZE: usize = 100;
+const MAX_MARKER_PAGES: usize = 10;
 
 const EXIT_USAGE: i32 = 2;
 const EXIT_TRANSPORT: i32 = 3;
@@ -219,6 +256,7 @@ enum MarkerKind {
     Claim,
     Heartbeat,
     Release,
+    Unblock,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,6 +283,7 @@ fn marker_line(kind: &MarkerKind, worker: &str, outcome: Option<&str>, ts: i64) 
         MarkerKind::Claim => "claim",
         MarkerKind::Heartbeat => "heartbeat",
         MarkerKind::Release => "release",
+        MarkerKind::Unblock => "unblock",
     };
     let outcome_s = match outcome {
         Some(o) => format!(" outcome={o}"),
@@ -280,6 +319,7 @@ fn parse_marker(body: &str) -> Option<Marker> {
                 Some(("kind", "claim")) => kind = Some(MarkerKind::Claim),
                 Some(("kind", "heartbeat")) => kind = Some(MarkerKind::Heartbeat),
                 Some(("kind", "release")) => kind = Some(MarkerKind::Release),
+                Some(("kind", "unblock")) => kind = Some(MarkerKind::Unblock),
                 Some(("worker", w)) if valid_worker(w) => worker = Some(w.to_string()),
                 Some(("outcome", o @ ("done" | "free"))) => outcome = Some(o.to_string()),
                 Some(("ts", t)) => match parse_ts(t) {
@@ -474,6 +514,13 @@ fn fold_claim(events: &[Marker], now: i64, lease_seconds: i64) -> ClaimState {
                     }
                 }
             }
+            MarkerKind::Unblock => {
+                // Audit only (#12777): the override is recorded in
+                // the comment stream, but blocked state lives in
+                // the issue's labels, not in this fold -- an
+                // unblock marker neither takes nor releases a
+                // claim.
+            }
             MarkerKind::Release => {
                 if let Some((w, _)) = &holder {
                     if *w == ev.worker {
@@ -540,6 +587,39 @@ fn fold_claim(events: &[Marker], now: i64, lease_seconds: i64) -> ClaimState {
     }
 }
 
+/// The most recent unblock marker in the stream, if any -- the
+/// fallback audit trail for the manual override (#12777).
+fn last_unblock(events: &[Marker]) -> Option<&Marker> {
+    events.iter().rev().find(|m| m.kind == MarkerKind::Unblock)
+}
+
+/// Whether an issue's labels mark its task blocked.
+fn is_blocked(labels: &[String]) -> bool {
+    labels.iter().any(|l| l == "queue/blocked")
+}
+
+/// The fallback unblock guard (#12777), mirroring the broker's
+/// verb_unblock: the override exists only for a blocked task, so
+/// anything else refuses -- a closed issue, an issue that is not
+/// blocked, or one whose claim is live or contested (a blocked
+/// task is unclaimed by construction; a live claim means the
+/// state on the ground disagrees with the label, and the safe
+/// answer is hands-off). Returns the refusal reason, or None
+/// when the override may proceed.
+fn unblock_refusal(open: bool, labels: &[String], state: &ClaimState) -> Option<&'static str> {
+    if !open {
+        return Some("issue_closed");
+    }
+    if !is_blocked(labels) {
+        return Some("not_blocked");
+    }
+    match state {
+        ClaimState::Live { .. } => Some("live_claim"),
+        ClaimState::Contested { .. } => Some("contested"),
+        _ => None,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // GitHub transport: the `gh` CLI only (fleet rule, Drew 2026-11-02).
 // ---------------------------------------------------------------------------
@@ -570,10 +650,27 @@ fn gh_json(args: &[String]) -> Result<Value, String> {
 /// (chronological). The marker's own embedded `ts` is authoritative —
 /// comment metadata is never consulted for lease math.
 fn fetch_markers(repo: &str, number: i64) -> Result<Vec<Marker>, String> {
+    collect_markers(|page| {
+        let path = format!(
+            "repos/{repo}/issues/{number}/comments?per_page={MARKER_PAGE_SIZE}&page={page}"
+        );
+        gh_json(&["api".into(), path])
+    })
+}
+
+/// The page loop behind `fetch_markers`, with fetching injected so
+/// tests can pin the bound behavior. Reads under the bound return
+/// exactly the markers found, in page order. A full final page means
+/// more comments may exist past the bound, so the read fails loudly
+/// (#9044; design #6622 contract rule 3: truncation is never silent)
+/// instead of presenting a partial marker set as complete -- a live
+/// claim past the bound would otherwise read as absent.
+fn collect_markers(
+    mut fetch_page: impl FnMut(usize) -> Result<Value, String>,
+) -> Result<Vec<Marker>, String> {
     let mut markers = Vec::new();
-    for page in 1..=10 {
-        let path = format!("repos/{repo}/issues/{number}/comments?per_page=100&page={page}");
-        let page_json = gh_json(&["api".into(), path])?;
+    for page in 1..=MAX_MARKER_PAGES {
+        let page_json = fetch_page(page)?;
         let Some(comments) = page_json.as_array() else {
             return Err("comments response was not an array".to_string());
         };
@@ -585,11 +682,36 @@ fn fetch_markers(repo: &str, number: i64) -> Result<Vec<Marker>, String> {
                 }
             }
         }
-        if count < 100 {
-            break;
+        if count < MARKER_PAGE_SIZE {
+            return Ok(markers);
         }
     }
-    Ok(markers)
+    Err(format!(
+        "issue comments exceed the {MAX_MARKER_PAGES}-page marker read bound          ({} comments); refusing to return a truncated marker set",
+        MAX_MARKER_PAGES * MARKER_PAGE_SIZE
+    ))
+}
+
+/// One issue's open/closed state and label names, for the verbs
+/// whose state partly lives in labels (unblock's guard, claim's
+/// blocked refusal, status's blocked report).
+fn fetch_issue(repo: &str, number: i64) -> Result<(bool, Vec<String>), String> {
+    let v = gh_json(&["api".into(), format!("repos/{repo}/issues/{number}")])?;
+    let open = v.get("state").and_then(|s| s.as_str()) == Some("open");
+    let labels = v
+        .get("labels")
+        .and_then(|l| l.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|l| {
+                    l.get("name")
+                        .and_then(|n| n.as_str())
+                        .map(|s| s.to_string())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((open, labels))
 }
 
 fn post_comment(repo: &str, number: i64, body: &str) -> Result<String, String> {
@@ -675,7 +797,95 @@ struct FbArgs {
     opts: Map<String, Value>,
 }
 
+// ---------------------------------------------------------------------------
+// Discoverable usage (#10838): per-verb `--help`/`-h`, and every
+// argument-shape rejection carries the verb's usage — the same
+// contract as the primary client's parse_verb_args.
+// ---------------------------------------------------------------------------
+
+/// Group usage for `repo-queue fallback --help`.
+pub(crate) const GROUP_USAGE: &str = "\
+usage: repo-queue fallback <scan|status|claim|heartbeat|release|complete|unblock> ...\n\
+\n\
+GitHub-backed queue used when the primary broker is down; issue\n\
+comments carry the claims. Run `repo-queue fallback <sub> --help`\n\
+for flags:\n\
+  scan [--repo <repo>] [--limit <1..100>] [--lease-min <minutes>]\n\
+  status <repo> <issue-number>\n\
+  claim <repo> <issue-number> --worker <id>\n\
+  heartbeat <repo> <issue-number> --worker <id>\n\
+  release <repo> <issue-number> --worker <id>\n\
+  complete <repo> <issue-number> --worker <id>\n\
+  unblock <repo> <issue-number> --worker <id> --reason <text>";
+
+/// Per-verb usage for the fallback verbs.
+pub(crate) fn usage(verb: &str) -> &'static str {
+    match verb {
+        "scan" => {
+            "usage: repo-queue fallback scan [--repo <repo>] [--limit <1..100>] [--lease-min <minutes>]\n\nScans the fallback repos' labelled issues for live/stale claims."
+        }
+        "status" => {
+            "usage: repo-queue fallback status <repo> <issue-number> [--lease-min <minutes>]\n\nShows the folded claim state for one fallback issue."
+        }
+        "claim" => {
+            "usage: repo-queue fallback claim <repo> <issue-number> --worker <id> [--lease-min <minutes>] [--note <text>]\n\nClaims a fallback issue by posting a claim marker comment (races are detected on read-back)."
+        }
+        "heartbeat" => {
+            "usage: repo-queue fallback heartbeat <repo> <issue-number> --worker <id> [--lease-min <minutes>] [--note <text>]\n\nRefreshes your fallback claim with a progress marker."
+        }
+        "release" => {
+            "usage: repo-queue fallback release <repo> <issue-number> --worker <id> [--lease-min <minutes>] [--outcome done|free] [--summary <text>]\n\nReleases a fallback claim (done keeps the terminal state, free returns it to the pool)."
+        }
+        "complete" => {
+            "usage: repo-queue fallback complete <repo> <issue-number> --worker <id> --summary <text> --result <path> [--pr <n[,n...]>] [--lease-min <minutes>]\n\nCompletes a fallback claim with broker parity (#13023): the disposition record at --result (the output of `repo-queue verify-disposition <issue> --repo <repo> --json`) must pass the broker's offline disposition gate for this issue before anything is posted; a rejection posts nothing, the claim stays live, and the verb exits 1. On a pass it posts the release-done marker with the summary and the full record in a fleet-disposition fenced block, so the record stays consumable from the marker stream when the broker returns. A follow_up naming a task_id is recorded but flagged unchecked \u{2014} only the broker can check it against the queue. Plain `release --outcome done` remains for handing back work that carries no disposition."
+        }
+        "unblock" => {
+            "usage: repo-queue fallback unblock <repo> <issue-number> --worker <id> --reason <text>\n\nReleases a blocked fallback issue back to the claimable pool: posts an unblock marker recording the override and its reason, clears the queue/blocked label and restores queue/queued. Refuses an issue that is closed, not blocked, or under a live or contested claim."
+        }
+        _ => GROUP_USAGE,
+    }
+}
+
+fn is_help_arg(s: &str) -> bool {
+    matches!(s, "--help" | "-h" | "help")
+}
+
+/// True when `rest` asks for help: a help token that is not the value of a
+/// flag. `claim o/r 5 --note help` records the note "help"; it is not a help
+/// request. Every fallback flag takes a value, and the value rule mirrors
+/// `parse_fb_args`: without an inline `=`, the next token is the value.
+fn wants_help(rest: &[String], flags: &[&str]) -> bool {
+    let mut i = 0;
+    while i < rest.len() {
+        let a = rest[i].as_str();
+        if is_help_arg(a) {
+            return true;
+        }
+        if let Some(long) = a.strip_prefix("--")
+            && !long.contains('=')
+            && flags.contains(&long)
+            && i + 1 < rest.len()
+        {
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Die with a usage error (exit 2): the message plus the verb's
+/// usage, so the error teaches the accepted flags.
+fn usage_error(verb: &str, msg: &str) -> ! {
+    die(EXIT_USAGE, &format!("{msg}\n{}", usage(verb)));
+}
+
 fn parse_fb_args(verb: &str, rest: &[String], flags: &[&str]) -> FbArgs {
+    // Help wins over every other argument (#10838).
+    if wants_help(rest, flags) {
+        println!("{}", usage(verb));
+        exit(0);
+    }
     let mut pos = Vec::new();
     let mut opts = Map::new();
     let mut i = 0;
@@ -687,14 +897,14 @@ fn parse_fb_args(verb: &str, rest: &[String], flags: &[&str]) -> FbArgs {
                 None => (long.to_string(), None),
             };
             if !flags.contains(&name.as_str()) {
-                die(
-                    EXIT_USAGE,
+                usage_error(
+                    verb,
                     &format!("fallback {verb}: unrecognized argument: --{name}"),
                 );
             }
             if opts.contains_key(&name) {
-                die(
-                    EXIT_USAGE,
+                usage_error(
+                    verb,
                     &format!("fallback {verb}: argument --{name}: duplicate flag"),
                 );
             }
@@ -705,8 +915,8 @@ fn parse_fb_args(verb: &str, rest: &[String], flags: &[&str]) -> FbArgs {
                 opts.insert(name, Value::String(rest[i + 1].clone()));
                 i += 2;
             } else {
-                die(
-                    EXIT_USAGE,
+                usage_error(
+                    verb,
                     &format!("fallback {verb}: argument --{name}: expected one argument"),
                 );
             }
@@ -730,8 +940,8 @@ impl FbArgs {
             None => None,
             Some(s) => match s.parse::<i64>() {
                 Ok(n) => Some(n),
-                Err(_) => die(
-                    EXIT_USAGE,
+                Err(_) => usage_error(
+                    verb,
                     &format!("fallback {verb}: argument --{name}: invalid int value {s:?}"),
                 ),
             },
@@ -750,15 +960,18 @@ fn resolve_repo(raw: &str) -> String {
 
 fn repo_and_issue(verb: &str, args: &FbArgs) -> (String, i64) {
     if args.pos.len() != 2 {
-        die(
-            EXIT_USAGE,
-            &format!("usage: repo-queue fallback {verb} <repo> <issue-number> [flags]"),
+        usage_error(
+            verb,
+            &format!(
+                "fallback {verb}: expected <repo> <issue-number>, got {} positional argument(s)",
+                args.pos.len()
+            ),
         );
     }
     let repo = resolve_repo(&args.pos[0]);
     if !REPOS.contains(&repo.as_str()) && !repo.contains('/') {
-        die(
-            EXIT_USAGE,
+        usage_error(
+            verb,
             &format!(
                 "fallback {verb}: unknown repo {:?} (want owner/repo or one of: code, opencode, openchamber, nix, fleet)",
                 args.pos[0]
@@ -767,8 +980,8 @@ fn repo_and_issue(verb: &str, args: &FbArgs) -> (String, i64) {
     }
     let number: i64 = match args.pos[1].parse() {
         Ok(n) if n >= 1 => n,
-        _ => die(
-            EXIT_USAGE,
+        _ => usage_error(
+            verb,
             &format!("fallback {verb}: invalid issue number {:?}", args.pos[1]),
         ),
     };
@@ -778,10 +991,7 @@ fn repo_and_issue(verb: &str, args: &FbArgs) -> (String, i64) {
 fn lease_seconds(verb: &str, args: &FbArgs) -> i64 {
     if let Some(m) = args.get_i64(verb, "lease-min") {
         if m < 1 {
-            die(
-                EXIT_USAGE,
-                &format!("fallback {verb}: --lease-min must be >= 1"),
-            );
+            usage_error(verb, &format!("fallback {verb}: --lease-min must be >= 1"));
         }
         return m * 60;
     }
@@ -803,14 +1013,14 @@ fn worker_id(verb: &str, args: &FbArgs) -> String {
         .filter(|s| !s.is_empty());
     match w {
         Some(w) if valid_worker(&w) => w,
-        Some(w) => die(
-            EXIT_USAGE,
+        Some(w) => usage_error(
+            verb,
             &format!(
                 "fallback {verb}: worker id {w:?} is not a valid marker token (letters, digits, '.', '_', '-', max 64)"
             ),
         ),
-        None => die(
-            EXIT_USAGE,
+        None => usage_error(
+            verb,
             &format!(
                 "fallback {verb}: --worker <id> is required (or set FLEET_FALLBACK_WORKER): the claim marker carries your worker id, and two workers sharing an id would share one lease"
             ),
@@ -829,15 +1039,15 @@ fn issue_url(repo: &str, number: i64) -> String {
 fn cmd_scan(rest: &[String]) -> i32 {
     let args = parse_fb_args("scan", rest, &["repo", "limit", "lease-min"]);
     if !args.pos.is_empty() {
-        die(
-            EXIT_USAGE,
-            "usage: repo-queue fallback scan [--repo <repo>]... [--limit <n>] [--lease-min <m>]",
+        usage_error(
+            "scan",
+            "fallback scan: takes no positional arguments (the sweep covers the fallback repos)",
         );
     }
     let lease = lease_seconds("scan", &args);
     let limit = args.get_i64("scan", "limit").unwrap_or(15);
     if !(1..=100).contains(&limit) {
-        die(EXIT_USAGE, "fallback scan: --limit must be 1..=100");
+        usage_error("scan", "fallback scan: --limit must be 1..=100");
     }
     let repos: Vec<String> = match args.get("repo") {
         Some(r) => vec![resolve_repo(&r)],
@@ -848,7 +1058,7 @@ fn cmd_scan(rest: &[String]) -> i32 {
     let mut items: Vec<Value> = Vec::new();
     for repo in &repos {
         let mut by_number: Map<String, Value> = Map::new();
-        for label in ["queue/queued", "queue/claimed"] {
+        for label in ["queue/queued", "queue/claimed", "queue/blocked"] {
             for row in list_labeled_issues(repo, label, limit, &mut notes) {
                 if let Some(n) = row.get("number").and_then(|v| v.as_i64()) {
                     by_number.entry(n.to_string()).or_insert(row);
@@ -880,22 +1090,31 @@ fn cmd_scan(rest: &[String]) -> i32 {
                         .collect()
                 })
                 .unwrap_or_default();
+            let blocked = is_blocked(&labels);
             items.push(json!({
                 "repo": repo,
                 "number": n,
                 "title": row.get("title").cloned().unwrap_or(Value::Null),
                 "url": issue_url(repo, n),
                 "labels": labels,
+                "blocked": blocked,
                 "claim": state.to_json(),
             }));
         }
     }
-    // Claimable work first, then live claims, then contested; stable
-    // by repo order and issue number within each group.
-    let rank = |it: &Value| match it["claim"]["state"].as_str() {
-        Some("free") | Some("released") | Some("stale") => 0,
-        Some("live") => 1,
-        _ => 2,
+    // Claimable work first, then live claims, then contested and
+    // blocked; stable by repo order and issue number within each
+    // group. A blocked item's claim fold may read free -- the
+    // label is the block -- so it never ranks as claimable here.
+    let rank = |it: &Value| {
+        if it["blocked"].as_bool() == Some(true) {
+            return 2;
+        }
+        match it["claim"]["state"].as_str() {
+            Some("free") | Some("released") | Some("stale") => 0,
+            Some("live") => 1,
+            _ => 2,
+        }
     };
     items.sort_by_key(|it| rank(it));
     let claimable = items.iter().filter(|it| rank(it) == 0).count();
@@ -916,12 +1135,18 @@ fn cmd_status(rest: &[String]) -> i32 {
     let lease = lease_seconds("status", &args);
     let markers = fetch_markers(&repo, number).unwrap_or_else(|e| die(EXIT_TRANSPORT, &e));
     let state = fold_claim(&markers, now_epoch(), lease);
+    let (_, labels) = fetch_issue(&repo, number).unwrap_or_else(|e| die(EXIT_TRANSPORT, &e));
     print_json(&json!({
         "mode": "fallback",
         "repo": repo,
         "number": number,
         "url": issue_url(&repo, number),
         "lease_seconds": lease,
+        "blocked": is_blocked(&labels),
+        "last_unblock": match last_unblock(&markers) {
+            Some(m) => json!({"worker": m.worker, "ts": format_ts(m.ts)}),
+            None => Value::Null,
+        },
         "claim": state.to_json(),
     }));
     0
@@ -934,6 +1159,18 @@ fn cmd_claim(rest: &[String]) -> i32 {
     let worker = worker_id("claim", &args);
     let markers = fetch_markers(&repo, number).unwrap_or_else(|e| die(EXIT_TRANSPORT, &e));
     let state = fold_claim(&markers, now_epoch(), lease);
+    // A blocked issue is not claimable (#12777): the manual
+    // override (`fallback unblock`) is the only door back, exactly
+    // as the broker refuses a claim on a blocked task. The block
+    // lives in the issue's labels, so read them before posting.
+    let (_, labels) = fetch_issue(&repo, number).unwrap_or_else(|e| die(EXIT_TRANSPORT, &e));
+    if is_blocked(&labels) {
+        print_json(&json!({
+            "claimed": false, "reason": "blocked",
+            "repo": repo, "number": number, "claim": state.to_json(),
+        }));
+        return EXIT_NO_CLAIM;
+    }
     let mut superseded: Option<String> = None;
     match &state {
         ClaimState::Live { worker: w, .. } if *w != worker => {
@@ -1058,11 +1295,11 @@ fn cmd_release(rest: &[String]) -> i32 {
     let worker = worker_id("release", &args);
     let outcome = args.get("outcome").unwrap_or_else(|| "done".to_string());
     if outcome != "done" && outcome != "free" {
-        die(EXIT_USAGE, "fallback release: --outcome must be done|free");
+        usage_error("release", "fallback release: --outcome must be done|free");
     }
     let summary = args.get("summary").unwrap_or_else(|| {
-        die(
-            EXIT_USAGE,
+        usage_error(
+            "release",
             "fallback release: --summary is required (what landed, with PR links for outcome=done)",
         )
     });
@@ -1118,6 +1355,276 @@ fn cmd_release(rest: &[String]) -> i32 {
     0
 }
 
+/// The info string tagging the fenced block that carries a
+/// completion's disposition record in its comment.
+const DISPOSITION_FENCE: &str = "fleet-disposition";
+
+/// Validate a verify-disposition record for a fallback completion:
+/// the broker's offline gate (`crate::disposition`), run locally.
+/// Pure -- the unit tests are its oracle. Returns the record, its
+/// verdict and `checked_at`, and the follow-up task id only the
+/// broker can check against the live queue: fallback mode has no
+/// queue, so that id comes back as *unchecked*, never as checked.
+fn check_fallback_disposition(
+    record_text: &str,
+    issue: i64,
+    extra_linked: &[i64],
+    now: i64,
+) -> Result<(Value, String, String, Option<i64>), String> {
+    let value: Value = serde_json::from_str(record_text)
+        .map_err(|e| format!("--result is not a JSON disposition record ({e})"))?;
+    let record = crate::disposition::parse_record(&value)
+        .map_err(|e| format!("disposition record is not well-formed ({e})"))?;
+    crate::disposition::check(
+        &record,
+        Some(issue),
+        extra_linked,
+        now,
+        crate::disposition::DEFAULT_STALENESS_SECONDS,
+    )?;
+    let task_id = record.follow_up.as_ref().and_then(|f| f.task_id);
+    Ok((
+        value,
+        record.verdict.clone(),
+        record.checked_at.clone(),
+        task_id,
+    ))
+}
+
+/// The comment body a fallback `complete` posts: the release-done
+/// marker, the summary, and the disposition record in its fenced
+/// block. Pure -- the round-trip test is its oracle.
+fn complete_body(
+    worker: &str,
+    summary: &str,
+    record: &Value,
+    verdict: &str,
+    checked_at: &str,
+    follow_up_task: Option<i64>,
+    ts: i64,
+) -> String {
+    let pretty = serde_json::to_string_pretty(record).unwrap_or_else(|_| record.to_string());
+    let task_note = match follow_up_task {
+        Some(id) => format!(
+            " The record's follow_up names task {id}: only the broker can check it \
+             against the queue, so it is recorded here UNCHECKED -- the broker \
+             runs check_successor_task on it when it returns."
+        ),
+        None => String::new(),
+    };
+    format!(
+        "{}\n\nCompleted by `{worker}` (outcome: done). {summary}\n\nDisposition: verdict `{verdict}`, checked_at {checked_at} -- the record below passed the broker's offline disposition gate at completion time.{task_note}\n\n```{DISPOSITION_FENCE}\n{pretty}\n```",
+        marker_line(&MarkerKind::Release, worker, Some("done"), ts)
+    )
+}
+
+/// Extract the disposition record a fallback `complete` recorded
+/// in a comment body: the first fenced block tagged
+/// `fleet-disposition`. This is the consumption shape for when
+/// the broker returns -- the extracted value is the record
+/// exactly as `verify-disposition` produced it, re-checkable
+/// offline with `crate::disposition::parse_record`.
+pub(crate) fn disposition_record_in_comment(body: &str) -> Option<Value> {
+    let fence = format!("```{DISPOSITION_FENCE}");
+    let mut in_block = false;
+    let mut text = String::new();
+    for line in body.lines() {
+        let t = line.trim();
+        if !in_block {
+            if t == fence {
+                in_block = true;
+            }
+            continue;
+        }
+        if t == "```" {
+            return serde_json::from_str(&text).ok();
+        }
+        text.push_str(line);
+        text.push('\n');
+    }
+    None
+}
+
+fn cmd_complete(rest: &[String]) -> i32 {
+    let args = parse_fb_args(
+        "complete",
+        rest,
+        &["worker", "lease-min", "summary", "result", "pr"],
+    );
+    let (repo, number) = repo_and_issue("complete", &args);
+    let lease = lease_seconds("complete", &args);
+    let worker = worker_id("complete", &args);
+    let summary = args.get("summary").unwrap_or_else(|| {
+        usage_error(
+            "complete",
+            "fallback complete: --summary is required (what landed, with PR links)",
+        )
+    });
+    let result_path = args.get("result").unwrap_or_else(|| {
+        usage_error(
+            "complete",
+            "fallback complete: --result <path> is required -- the disposition record from `repo-queue verify-disposition <issue> --repo <repo> --json`",
+        )
+    });
+    // PRs the completion claims beyond the readback's own
+    // discovery: the gate requires each to be in the record,
+    // exactly as the broker's complete requires the record to
+    // cover the completion's claimed PRs.
+    let mut extra_linked: Vec<i64> = Vec::new();
+    if let Some(raw) = args.get("pr") {
+        for part in raw.split(',') {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            match part.trim_start_matches('#').parse::<i64>() {
+                Ok(n) => {
+                    if !extra_linked.contains(&n) {
+                        extra_linked.push(n);
+                    }
+                }
+                Err(_) => usage_error(
+                    "complete",
+                    &format!("fallback complete: argument --pr: invalid PR number {part:?}"),
+                ),
+            }
+        }
+    }
+    let markers = fetch_markers(&repo, number).unwrap_or_else(|e| die(EXIT_TRANSPORT, &e));
+    let state = fold_claim(&markers, now_epoch(), lease);
+    match state.holder() {
+        Some(w) if w == worker => {}
+        Some(w) => {
+            print_json(&json!({
+                "completed": false, "reason": "held_by_other",
+                "repo": repo, "number": number, "holder": w, "claim": state.to_json(),
+            }));
+            return EXIT_NO_CLAIM;
+        }
+        None => {
+            print_json(&json!({
+                "completed": false, "reason": "no_claim",
+                "repo": repo, "number": number, "claim": state.to_json(),
+            }));
+            return EXIT_NO_CLAIM;
+        }
+    }
+    let record_text = match std::fs::read_to_string(&result_path) {
+        Ok(t) => t,
+        Err(e) => {
+            print_json(&json!({
+                "completed": false, "reason": "result_unreadable",
+                "repo": repo, "number": number,
+                "detail": format!("cannot read --result {result_path:?}: {e}"),
+            }));
+            return 1;
+        }
+    };
+    // The gate runs before anything is posted: a rejected
+    // disposition leaves the claim live, as a broker rejection
+    // leaves the task claimed.
+    let (record, verdict, checked_at, follow_up_task) =
+        match check_fallback_disposition(&record_text, number, &extra_linked, now_epoch()) {
+            Ok(v) => v,
+            Err(e) => {
+                print_json(&json!({
+                    "completed": false, "reason": "disposition_rejected",
+                    "repo": repo, "number": number, "detail": e,
+                }));
+                return 1;
+            }
+        };
+    let body = complete_body(
+        &worker,
+        &summary,
+        &record,
+        &verdict,
+        &checked_at,
+        follow_up_task,
+        now_epoch(),
+    );
+    let comment_url =
+        post_comment(&repo, number, &body).unwrap_or_else(|e| die(EXIT_TRANSPORT, &e));
+    let mut warnings = Vec::new();
+    edit_labels(
+        &repo,
+        number,
+        &[],
+        &["queue/claimed", "work/assigned"],
+        &mut warnings,
+    );
+    print_json(&json!({
+        "completed": true,
+        "repo": repo, "number": number, "worker": worker,
+        "outcome": "done", "verdict": verdict, "checked_at": checked_at,
+        "follow_up_task_unchecked": follow_up_task,
+        "comment_url": comment_url,
+        "warnings": warnings,
+    }));
+    0
+}
+
+fn cmd_unblock(rest: &[String]) -> i32 {
+    let args = parse_fb_args("unblock", rest, &["worker", "reason"]);
+    let (repo, number) = repo_and_issue("unblock", &args);
+    let lease = lease_seconds("unblock", &args);
+    let worker = worker_id("unblock", &args);
+    let reason = args
+        .get("reason")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let reason = match reason {
+        Some(r) => r,
+        None => usage_error(
+            "unblock",
+            "fallback unblock: --reason is required (the override is audited with its reason, like the broker's unblock)",
+        ),
+    };
+    let (open, labels) = fetch_issue(&repo, number).unwrap_or_else(|e| die(EXIT_TRANSPORT, &e));
+    let markers = fetch_markers(&repo, number).unwrap_or_else(|e| die(EXIT_TRANSPORT, &e));
+    let state = fold_claim(&markers, now_epoch(), lease);
+    if let Some(why) = unblock_refusal(open, &labels, &state) {
+        print_json(&json!({
+            "unblocked": false, "reason": why,
+            "repo": repo, "number": number, "claim": state.to_json(),
+        }));
+        return EXIT_NO_CLAIM;
+    }
+    let body = format!(
+        "{}\n\nUnblocked by `{worker}` -- reason: {reason}\n\n(Fleet queue fallback mode: the queue backend is down, so the manual override is recorded here. The `queue/blocked` label is cleared and `queue/queued` restored; when the broker performs this override it records the same fact as an audit event.)",
+        marker_line(&MarkerKind::Unblock, &worker, None, now_epoch())
+    );
+    let comment_url =
+        post_comment(&repo, number, &body).unwrap_or_else(|e| die(EXIT_TRANSPORT, &e));
+    let mut warnings = Vec::new();
+    edit_labels(
+        &repo,
+        number,
+        &["queue/queued"],
+        &["queue/blocked"],
+        &mut warnings,
+    );
+    // Read back, as claim does: the label transition is the state
+    // change here, so an unblock whose labels did not move is
+    // reported as not done, never hidden behind the audit comment.
+    let (_, after_labels) = fetch_issue(&repo, number).unwrap_or_else(|e| die(EXIT_TRANSPORT, &e));
+    if is_blocked(&after_labels) || !after_labels.iter().any(|l| l == "queue/queued") {
+        print_json(&json!({
+            "unblocked": false, "reason": "label_sync_failed",
+            "repo": repo, "number": number, "worker": worker,
+            "comment_url": comment_url, "warnings": warnings,
+        }));
+        return EXIT_NO_CLAIM;
+    }
+    print_json(&json!({
+        "unblocked": true,
+        "repo": repo, "number": number, "url": issue_url(&repo, number),
+        "worker": worker, "reason": reason,
+        "comment_url": comment_url, "warnings": warnings,
+    }));
+    0
+}
+
 /// Programmatic claim-state lookup (#6741): the GitHub-fallback
 /// claim state of one issue, for the queue client's
 /// no-double-serve guard. Same marker fold and lease as
@@ -1135,9 +1642,12 @@ pub fn issue_claim_state(repo: &str, number: i64) -> Result<Value, String> {
 
 pub fn run(args: &[String]) -> i32 {
     if args.is_empty() {
-        eprintln!("usage: repo-queue fallback <scan|status|claim|heartbeat|release> ...");
+        println!("{GROUP_USAGE}");
         return EXIT_USAGE;
     }
+    // A known subverb dispatches even when `--help` is present: the
+    // verb's own parser prints the verb's exact-form usage (#10838).
+    // Bare `fallback --help` prints the group usage.
     let sub = args[0].as_str();
     let rest = &args[1..];
     match sub {
@@ -1146,9 +1656,17 @@ pub fn run(args: &[String]) -> i32 {
         "claim" => cmd_claim(rest),
         "heartbeat" => cmd_heartbeat(rest),
         "release" => cmd_release(rest),
+        "complete" => cmd_complete(rest),
+        "unblock" => cmd_unblock(rest),
+        s if is_help_arg(s) => {
+            println!("{GROUP_USAGE}");
+            0
+        }
         _ => {
-            eprintln!("repo-queue fallback: unknown command {sub:?}");
-            EXIT_USAGE
+            die(
+                EXIT_USAGE,
+                &format!("unknown command {sub:?}\n{GROUP_USAGE}"),
+            );
         }
     }
 }
@@ -1177,6 +1695,175 @@ mod tests {
             outcome: Some(outcome.to_string()),
             ts,
         }
+    }
+
+    // -- fallback complete (#13023): the disposition gate, run
+    // locally by the fallback seat. The oracle is the broker's
+    // own gate semantics (`crate::disposition::check`): a record
+    // the broker would accept must pass here, and one it would
+    // reject must not.
+
+    fn disp_record(checked_epoch: i64, issue: Value, pulls: Value, verdict: &str) -> String {
+        json!({
+            "checked_at": format_ts(checked_epoch),
+            "source": "verify-disposition",
+            "issue": issue,
+            "pulls": pulls,
+            "verdict": verdict,
+        })
+        .to_string()
+    }
+
+    fn merged_pull(n: i64, at: i64) -> Value {
+        json!({"number": n, "state": "merged", "is_draft": false, "merged_at": format_ts(at)})
+    }
+
+    fn draft_pull(n: i64) -> Value {
+        json!({"number": n, "state": "open", "is_draft": true, "merged_at": null})
+    }
+
+    #[test]
+    fn complete_gate_accepts_a_verified_record() {
+        let text = disp_record(
+            T0,
+            json!({"number": 42, "state": "closed"}),
+            json!([merged_pull(7, T0 - 60)]),
+            "closed_verified",
+        );
+        let (record, verdict, checked_at, task) =
+            check_fallback_disposition(&text, 42, &[], T0).expect("verified record passes");
+        assert_eq!(verdict, "closed_verified");
+        assert_eq!(checked_at, format_ts(T0));
+        assert_eq!(task, None);
+        assert_eq!(record["issue"]["number"], json!(42));
+    }
+
+    #[test]
+    fn complete_gate_rejects_a_record_for_another_issue() {
+        let text = disp_record(
+            T0,
+            json!({"number": 42, "state": "closed"}),
+            json!([merged_pull(7, T0 - 60)]),
+            "closed_verified",
+        );
+        let err = check_fallback_disposition(&text, 43, &[], T0).unwrap_err();
+        assert!(err.contains("describes issue #42"), "{err}");
+    }
+
+    #[test]
+    fn complete_gate_rejects_a_stale_record() {
+        let text = disp_record(
+            T0,
+            json!({"number": 42, "state": "closed"}),
+            json!([merged_pull(7, T0 - 60)]),
+            "closed_verified",
+        );
+        let now = T0 + crate::disposition::DEFAULT_STALENESS_SECONDS + 1;
+        let err = check_fallback_disposition(&text, 42, &[], now).unwrap_err();
+        assert!(err.contains("re-run"), "{err}");
+    }
+
+    #[test]
+    fn complete_gate_rejects_unfinished_work_under_a_merged_verdict() {
+        // The #10611 failure class in miniature: a merged verdict
+        // whose readback holds only an open draft.
+        let text = disp_record(
+            T0,
+            json!({"number": 42, "state": "open"}),
+            json!([draft_pull(7)]),
+            "merged_verified",
+        );
+        let err = check_fallback_disposition(&text, 42, &[], T0).unwrap_err();
+        assert!(err.contains("no pull in the readback is merged"), "{err}");
+    }
+
+    #[test]
+    fn complete_gate_rejects_a_claimed_pr_missing_from_the_record() {
+        let text = disp_record(
+            T0,
+            json!({"number": 42, "state": "closed"}),
+            json!([merged_pull(7, T0 - 60)]),
+            "closed_verified",
+        );
+        let err = check_fallback_disposition(&text, 42, &[9], T0).unwrap_err();
+        assert!(err.contains("linked PR #9 is not in the readback"), "{err}");
+    }
+
+    #[test]
+    fn complete_gate_rejects_malformed_records() {
+        assert!(check_fallback_disposition("not json", 42, &[], T0).is_err());
+        assert!(check_fallback_disposition("{}", 42, &[], T0).is_err());
+    }
+
+    #[test]
+    fn complete_gate_surfaces_an_unchecked_follow_up_task() {
+        // An open draft handed to a follow-up task: the offline
+        // gate passes the record, and the task id comes back as
+        // the broker-only check a fallback seat cannot run.
+        let mut v: Value = serde_json::from_str(&disp_record(
+            T0,
+            json!({"number": 42, "state": "open"}),
+            json!([draft_pull(7)]),
+            "open_draft_with_followup",
+        ))
+        .unwrap();
+        v["follow_up"] = json!({"task_id": 99, "reason": "the draft carries the rest"});
+        let (_, verdict, _, task) =
+            check_fallback_disposition(&v.to_string(), 42, &[], T0).expect("record passes");
+        assert_eq!(verdict, "open_draft_with_followup");
+        assert_eq!(task, Some(99));
+    }
+
+    #[test]
+    fn complete_body_round_trips_marker_and_record() {
+        let record: Value = serde_json::from_str(&disp_record(
+            T0,
+            json!({"number": 42, "state": "closed"}),
+            json!([merged_pull(7, T0 - 60)]),
+            "closed_verified",
+        ))
+        .unwrap();
+        let body = complete_body(
+            "lane-kf",
+            "Landed in PR #7.",
+            &record,
+            "closed_verified",
+            &format_ts(T0),
+            None,
+            T0,
+        );
+        // The claim fold must read the body as a release-done.
+        let m = parse_marker(&body).expect("body carries a marker");
+        assert_eq!(m.kind, MarkerKind::Release);
+        assert_eq!(m.outcome.as_deref(), Some("done"));
+        // And the recorded disposition extracts back as the same
+        // JSON value, consumable when the broker returns.
+        assert_eq!(disposition_record_in_comment(&body), Some(record.clone()));
+        // The unchecked-task note appears when a task is named.
+        let body2 = complete_body(
+            "lane-kf",
+            "Handed off.",
+            &record,
+            "open_draft_with_followup",
+            &format_ts(T0),
+            Some(99),
+            T0,
+        );
+        assert!(body2.contains("task 99"), "{body2}");
+        assert!(body2.contains("UNCHECKED"), "{body2}");
+    }
+
+    #[test]
+    fn disposition_record_absent_from_plain_comments() {
+        assert_eq!(disposition_record_in_comment("just a note"), None);
+        assert_eq!(
+            disposition_record_in_comment("```fleet-disposition\nnot json\n```"),
+            None
+        );
+        assert_eq!(
+            disposition_record_in_comment("```fleet-disposition\n{\"a\":1}"),
+            None
+        );
     }
 
     #[test]
@@ -1229,12 +1916,68 @@ mod tests {
     }
 
     #[test]
+    fn collect_markers_full_last_page_is_a_truncation_error() {
+        // #9044 oracle: a marker read whose final (10th) page is full
+        // may be missing markers past 1,000 comments, so it must fail
+        // explicitly -- never return the partial set as complete.
+        let body = marker_line(&MarkerKind::Claim, "a", None, T0);
+        let full_page = Value::Array(
+            (0..MARKER_PAGE_SIZE)
+                .map(|_| json!({"body": body}))
+                .collect(),
+        );
+        let pages = std::cell::Cell::new(0usize);
+        let err = collect_markers(|_page| {
+            pages.set(pages.get() + 1);
+            Ok(full_page.clone())
+        })
+        .expect_err("a full 10th page must error, not truncate silently");
+        assert!(err.contains("truncated marker set"), "error was: {err}");
+        assert_eq!(pages.get(), MAX_MARKER_PAGES);
+    }
+
+    #[test]
+    fn collect_markers_under_the_bound_is_unchanged() {
+        // Reads under the bound return every marker in page order and
+        // stop at the first short page; non-marker comments are skipped.
+        let body = marker_line(&MarkerKind::Claim, "a", None, T0);
+        let full_page = Value::Array(
+            (0..MARKER_PAGE_SIZE)
+                .map(|_| json!({"body": body}))
+                .collect(),
+        );
+        let last_page = json!([
+            {"body": marker_line(&MarkerKind::Heartbeat, "a", None, T0 + 60)},
+            {"body": "an ordinary progress comment"},
+            {"body": marker_line(&MarkerKind::Release, "a", Some("done"), T0 + 120)},
+        ]);
+        let pages = std::cell::Cell::new(0usize);
+        let markers = collect_markers(|page| {
+            pages.set(pages.get() + 1);
+            Ok(if page == 1 {
+                full_page.clone()
+            } else {
+                last_page.clone()
+            })
+        })
+        .expect("a read ending on a short page must succeed");
+        assert_eq!(markers.len(), MARKER_PAGE_SIZE + 2);
+        assert_eq!(markers[MARKER_PAGE_SIZE].kind, MarkerKind::Heartbeat);
+        assert_eq!(markers[MARKER_PAGE_SIZE + 1].kind, MarkerKind::Release);
+        assert_eq!(pages.get(), 2);
+        // A single short (even empty) page is a complete read.
+        let empty = collect_markers(|_page| Ok(json!([]))).expect("empty read must succeed");
+        assert!(empty.is_empty());
+    }
+
+    #[test]
     fn marker_round_trip() {
         for (kind, outcome) in [
             (MarkerKind::Claim, None),
             (MarkerKind::Heartbeat, None),
             (MarkerKind::Release, Some("done")),
             (MarkerKind::Release, Some("free")),
+            (MarkerKind::Unblock, None),
         ] {
             let line = marker_line(&kind, "repo-worker-code", outcome, T0);
             let body = format!("{line}\n\nHuman text follows.");
@@ -1467,6 +2210,101 @@ mod tests {
         }
     }
 
+    #[test]
+    fn unblock_marker_rejects_an_outcome() {
+        // outcome is release-only: an unblock marker carrying one
+        // is not a marker at all.
+        let body = format!(
+            "{MARKER_PREFIX}kind=unblock worker=a outcome=done ts={} -->",
+            format_ts(T0)
+        );
+        assert_eq!(parse_marker(&body), None);
+    }
+
+    #[test]
+    fn fold_ignores_unblock_markers() {
+        // #12777 oracle: the unblock marker is audit-only -- it
+        // neither takes nor releases a claim, wherever it lands in
+        // the stream.
+        let claim = [
+            ev(MarkerKind::Claim, "a", T0),
+            ev(MarkerKind::Unblock, "b", T0 + 10),
+        ];
+        assert_eq!(fold_claim(&claim, T0 + 20, LEASE).name(), "live");
+        let alone = [ev(MarkerKind::Unblock, "b", T0)];
+        assert_eq!(fold_claim(&alone, T0 + 20, LEASE), ClaimState::Free);
+        let after_release = [
+            ev(MarkerKind::Claim, "a", T0),
+            rel("a", "free", T0 + 10),
+            ev(MarkerKind::Unblock, "b", T0 + 20),
+        ];
+        assert_eq!(
+            fold_claim(&after_release, T0 + 30, LEASE).name(),
+            "released"
+        );
+        // last_unblock reports the newest override in the stream.
+        assert_eq!(last_unblock(&after_release).map(|m| m.ts), Some(T0 + 20));
+        assert_eq!(last_unblock(&alone).map(|m| m.worker.as_str()), Some("b"));
+        assert_eq!(last_unblock(&[]), None);
+    }
+
+    #[test]
+    fn unblock_guard_mirrors_the_broker() {
+        // Oracle: the broker's verb_unblock refuses every task
+        // whose status is not blocked; the fallback form adds the
+        // closed-issue refusal and the claim-state safety (a
+        // blocked task is unclaimed by construction, so a live or
+        // contested claim means the label and the ground disagree
+        // -- hands off).
+        let blocked = vec!["queue/blocked".to_string()];
+        let queued = vec!["queue/queued".to_string()];
+        assert_eq!(
+            unblock_refusal(false, &blocked, &ClaimState::Free),
+            Some("issue_closed")
+        );
+        assert_eq!(
+            unblock_refusal(true, &queued, &ClaimState::Free),
+            Some("not_blocked")
+        );
+        assert_eq!(
+            unblock_refusal(
+                true,
+                &blocked,
+                &ClaimState::Live {
+                    worker: "a".to_string(),
+                    last_activity: T0,
+                    age_seconds: 0,
+                }
+            ),
+            Some("live_claim")
+        );
+        assert_eq!(
+            unblock_refusal(
+                true,
+                &blocked,
+                &ClaimState::Contested {
+                    holder: "a".to_string(),
+                    challenger: "b".to_string(),
+                    ts: T0,
+                }
+            ),
+            Some("contested")
+        );
+        assert_eq!(unblock_refusal(true, &blocked, &ClaimState::Free), None);
+        assert_eq!(
+            unblock_refusal(
+                true,
+                &blocked,
+                &ClaimState::Stale {
+                    worker: "a".to_string(),
+                    last_activity: T0,
+                    age_seconds: LEASE + 1,
+                }
+            ),
+            None
+        );
+    }
+
     proptest! {
         /// Invariants over arbitrary marker sequences (increasing
         /// timestamps, two workers): the fold never panics, is
@@ -1526,5 +2364,42 @@ mod tests {
         fn ts_round_trip_any_epoch(epoch in -31_622_400i64..4_102_444_800) {
             prop_assert_eq!(parse_ts(&format_ts(epoch)), Some(epoch));
         }
+    }
+
+    // ---- #10838: discoverable fallback usage ----
+
+    #[test]
+    fn fallback_usage_covers_every_subverb() {
+        for verb in ["scan", "status", "claim", "heartbeat", "release"] {
+            let u = usage(verb);
+            assert!(
+                u.starts_with("usage: repo-queue fallback"),
+                "{verb} usage header: {u:?}"
+            );
+            assert!(u.contains(verb), "{verb} usage names the verb: {u:?}");
+        }
+        assert!(GROUP_USAGE.contains("scan|status|claim|heartbeat|release"));
+        // Unknown verbs fall back to the group usage, never nothing.
+        assert_eq!(usage("bogus"), GROUP_USAGE);
+    }
+
+    #[test]
+    fn fallback_help_flag_matching() {
+        assert!(is_help_arg("--help"));
+        assert!(is_help_arg("-h"));
+        assert!(is_help_arg("help"));
+        assert!(!is_help_arg("--bogus"));
+    }
+
+    #[test]
+    fn a_help_word_given_as_a_flag_value_is_not_a_help_request() {
+        let flags = ["worker", "note"];
+        let v = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(!wants_help(&v(&["o/r", "5", "--note", "help"]), &flags));
+        assert!(!wants_help(&v(&["o/r", "5", "--note", "-h"]), &flags));
+        assert!(!wants_help(&v(&["o/r", "5", "--note", "--help"]), &flags));
+        assert!(wants_help(&v(&["o/r", "5", "--help"]), &flags));
+        assert!(wants_help(&v(&["--note=x", "-h"]), &flags));
+        assert!(wants_help(&v(&["help"]), &flags));
     }
 }

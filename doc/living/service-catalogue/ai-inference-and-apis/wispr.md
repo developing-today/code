@@ -1,0 +1,10 @@
+# Wispr (Wispr Flow)
+
+- **Org:** Wispr, Inc. (wisprflow.ai)
+- **Group:** ai-inference-and-apis
+- **What it is:** Wispr Flow is an AI dictation app for Mac, Windows, iOS and Android: press a key and speak into any app, and it inserts cleaned-up text — filler words removed, formatting and tone adapted to context — in 100+ languages, plus a Command Mode for voice editing and a Notetaker for meetings. It is the dictation tool Drew uses (Wispr Flow Pro).
+- **Offerings:** Free $0; Pro $15/user/mo ($12/mo billed annually, $144/yr) for unlimited dictation; Growth $23/user/mo ($18 annual) for team admin, SSO and reporting; Enterprise custom. Student deal: 3 months of Pro free, then 50% off; educators 40% off.
+- **Free / trial / eval:** Free plan: 2,000 words/week on Mac and Windows (soft cap; dictation slows, hard block at a 5,000-word weekly maximum), about 1,000 words/week on mobile, resetting Sunday 12 a.m. Pacific; includes dictionary, snippets and a limited Notetaker (recordings under 5 minutes do not count). New accounts also get a 14-day Pro trial (30 days via referral).
+- **Value today:** High — as a product, Flow is best-in-class dictation and the paid Pro tier is cheap for the hours it saves a heavy dictation user; the fleet's own workflow runs on it. The free tier itself is only a taste: 2,000 words a week is a day or two of real dictation, so its value is evaluation, not ongoing use. Note Willow Voice now offers an unlimited free plan and undercuts Flow for new users who do not need Flow's cleanup quality.
+- **Watch / caveats:** Cloud-based: audio goes to Wispr's servers for cleanup, so check the privacy posture for sensitive dictation. Word caps can differ by account and change without an app update. The Windows build is heavier (about 800 MB RAM idle, per a competitor benchmark — treat as directional). Notetaker limits are inconsistently documented across Wispr's own pages.
+- **Sources:** https://startupstash.com/tools/wispr-flow/ ; https://dictop.com/answers/wispr-flow-pricing ; https://whathetech.net/ai-compare/tools/wispr-flow

@@ -85,6 +85,16 @@ export function normalizeResetAt(v: unknown): string | null {
  * entriesWithPoolSplits below ALSO files attributable rows under
  * their split pool ids. Antigravity's per-model windows likewise keep
  * their flattened names here; the pool grouping is a split-row step.
+ * The OpenCode Zen door (provider ids `opencode.<workspace>`, the
+ * zen-plans door set in .opencode/route-fallbacks.md;
+ * the group was named opencode-zen-plans until the 2026-11-15 rename) reads
+ * the SAME plan meters as the Go door: on the 2026-11-15 ticks its
+ * per-workspace rows carried windows and reset instants identical to
+ * the matching `opencode-go.<workspace>` rows (#10443). Its rows
+ * therefore file under the Go pool ids below — aliasing, not three
+ * new pools, so the same meter is never double-counted. The provider
+ * id itself stays the Zen config id (canonicalProviderId is a
+ * separate contract; the router matches by exact provider id).
  */
 export function serviceIdFor(providerId: string): string {
   switch (providerId) {
@@ -106,6 +116,17 @@ export function serviceIdFor(providerId: string): string {
       return "meta";
     case "opendesign":
       return "opendesign";
+    case "opencode.drewrypope":
+      return "opencode-go.drewrypope";
+    case "opencode.popesdrew":
+      return "opencode-go.popesdrew";
+    case "opencode.developing-today-0":
+      return "opencode-go.developing-today-0";
+    // The 0x111dev Go and Zen doors read the same workspace meter. Keep
+    // the Zen spelling on the Go account pool, like the named workspace
+    // aliases above, rather than synthesizing a second pool.
+    case "opencode.0x111dev":
+      return "opencode-go.0x111dev";
     default:
       return providerId;
   }
@@ -231,7 +252,7 @@ export function goPoolServiceId(entry: QuotaCurrentEntry): string | null {
  * Claude+GPT pool. Quota grouping must use the same rule, or burn and
  * quota would disagree about which pool a model draws from.
  */
-function antigravityPoolForModel(model: string, legacy = false): string {
+export function antigravityPoolForModel(model: string, legacy = false): string {
   if (legacy)
     return model.startsWith("gemini") ? ANTIGRAVITY_LEGACY_GEMINI_SERVICE_ID : ANTIGRAVITY_LEGACY_CLAUDE_GPT_SERVICE_ID;
   return model.startsWith("gemini") ? ANTIGRAVITY_GEMINI_SERVICE_ID : ANTIGRAVITY_CLAUDE_GPT_SERVICE_ID;
@@ -463,8 +484,8 @@ export const META_SESSION_LAPSE_REMEDY =
 
 /**
  * A configured Meta result that failed because the dev.meta.ai portal
- * session lapsed (#8294). The Meta read rides a live browser session
- * on the hub (there is no stored credential — see meta-renewal.ts);
+ * session lapsed (#8294). The Meta read rides the provider-owned
+ * credential the Meta keeper captures and renews (see meta-renewal.ts);
  * when that session expires, the provider leg fails session-class
  * ("unauthorized", or the exporter's "session-expired" shape) rather
  * than with a provider error. A lapsed session has a known remedy
@@ -1092,10 +1113,124 @@ export function lastKnownEntries(prev: readonly QuotaCurrentEntry[], providerId:
  * signal readers use to classify the entry stale immediately,
  * instead of it reading as fresh until the freshness bound lapses.
  */
-export function markRetained(entries: readonly QuotaCurrentEntry[], failedTickIso: string): QuotaCurrentEntry[] {
+export function markRetained(
+  entries: readonly QuotaCurrentEntry[],
+  failedTickIso: string,
+  failureKind?: string,
+): QuotaCurrentEntry[] {
   return entries.map((e) => ({
     ...e,
     providerId: canonicalProviderId(e.providerId),
     retainedFromFailedTick: failedTickIso,
+    ...(failureKind ? { retentionFailureKind: failureKind } : {}),
   }));
+}
+/** #5928: cross-tick memory for the _claude read. The quota fetcher's
+ * 429 cooldown + last-good cache live inside the long-lived OpenChamber
+ * process; the gatherer is a fresh oneshot every ~15 min, so both reset
+ * every tick. The gatherer therefore persists its own copy —
+ * { lastGoodEntry, cooldownUntil } — as one JSON string value in
+ * quota-gatherer-state.json under this reserved key (the state file is
+ * a flat string map; the key round-trips through readState/writeState
+ * untouched by the snapshot-append bookkeeping). Claude only: every
+ * other provider's finalize/retention behavior is unchanged. */
+export const CLAUDE_CROSS_TICK_STATE_KEY = "claudeCrossTick:v1";
+
+export interface ClaudeCrossTickMemory {
+  lastGoodEntry: QuotaCurrentEntry | null;
+  /** Epoch ms; 0 = no cooldown in force. */
+  cooldownUntil: number;
+}
+
+export const CLAUDE_COOLDOWN_FALLBACK_MS = 5 * 60_000;
+export const CLAUDE_COOLDOWN_CAP_MS = 60 * 60_000;
+
+export function parseClaudeCrossTick(raw: string | undefined): ClaudeCrossTickMemory {
+  if (raw) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed === "object" && parsed !== null) {
+        const rec = parsed as Record<string, unknown>;
+        const entry = rec.lastGoodEntry;
+        const until = rec.cooldownUntil;
+        return {
+          lastGoodEntry:
+            typeof entry === "object" && entry !== null && typeof (entry as QuotaCurrentEntry).providerId === "string"
+              ? (entry as QuotaCurrentEntry)
+              : null,
+          cooldownUntil: typeof until === "number" && Number.isFinite(until) && until > 0 ? until : 0,
+        };
+      }
+    } catch {
+      // unreadable memory = no memory: the read behaves as a first tick
+    }
+  }
+  return { lastGoodEntry: null, cooldownUntil: 0 };
+}
+
+export function serializeClaudeCrossTick(memory: ClaudeCrossTickMemory): string {
+  return JSON.stringify({ lastGoodEntry: memory.lastGoodEntry, cooldownUntil: memory.cooldownUntil });
+}
+
+/** A claude failure is a rate-limit failure when the failure text says
+ * so (HTTP 429 / rate_limit_error / "Rate limited"). The 401 dead-token
+ * mapping ("Claude session expired") is never a rate limit and must
+ * not engage the cooldown — it is a credential fault, not pressure. */
+export function isClaudeRateLimitFailure(text: string): boolean {
+  if (/session expired/i.test(text)) return false;
+  return /\b429\b|rate.?limit/i.test(text);
+}
+
+/** Retry-After carried in a failure text, in ms. Accepts the header
+ * forms "Retry-After: 120" and "retry after 120s"; null when absent or
+ * unparseable (the caller then applies the fallback). */
+export function retryAfterMsFromFailure(text: string): number | null {
+  const m = /retry[- ]after[:\s]*([0-9]+(?:\.[0-9]+)?)\s*(?:s|sec|secs|second|seconds)?\b/i.exec(text);
+  if (!m) return null;
+  const seconds = Number(m[1]);
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return Math.round(seconds * 1000);
+}
+
+/** Cooldown length for a fresh 429: Retry-After when the failure
+ * carries one, else the fetcher's 5-minute default; always capped at
+ * 60 minutes (the issue #5928 fix shape). */
+export function claudeCooldownMs(failureText: string): number {
+  const fromHeader = retryAfterMsFromFailure(failureText);
+  return Math.min(fromHeader ?? CLAUDE_COOLDOWN_FALLBACK_MS, CLAUDE_COOLDOWN_CAP_MS);
+}
+/** #8725: the failure kind recorded on a retained Claude row and on
+ * the heartbeat leg, so a rate-limit retention is distinguishable
+ * from a credential/session failure downstream. */
+export type ClaudeFailureKind = "rate_limited" | "credential" | "other";
+
+export function claudeFailureKind(failureText: string): ClaudeFailureKind {
+  if (isClaudeRateLimitFailure(failureText)) return "rate_limited";
+  if (/session expired|unauthori[sz]ed|401|token.?expired|invalid.*token/i.test(failureText)) return "credential";
+  return "other";
+}
+
+/** #8725: within-tick retry budget for the Claude leg. The tick is
+ * capped at 300s by its systemd unit and each subcommand invocation
+ * self-limits, so the waits stay small: at most 3 retries, base 5s
+ * doubling, capped at 30s, honoring Retry-After when carried. */
+export const CLAUDE_RETRY_MAX_ATTEMPTS = 3;
+export const CLAUDE_RETRY_BASE_MS = 5_000;
+export const CLAUDE_RETRY_CAP_MS = 30_000;
+
+/** Delay before within-tick retry attempt (0-based) of the Claude
+ * leg: Retry-After when the failure carries one, else exponential
+ * backoff from baseMs; either way capped, then jittered to
+ * [50%, 100%] of the capped value so retries do not land in
+ * lockstep. The rand source is injectable for tests. */
+export function claudeRetryDelayMs(
+  attempt: number,
+  failureText: string,
+  rand: () => number = Math.random,
+  baseMs: number = CLAUDE_RETRY_BASE_MS,
+): number {
+  const fromHeader = retryAfterMsFromFailure(failureText);
+  const planned = fromHeader ?? baseMs * 2 ** Math.max(0, attempt);
+  const capped = Math.min(Math.max(planned, 0), CLAUDE_RETRY_CAP_MS);
+  return Math.round(capped * (0.5 + rand() * 0.5));
 }

@@ -4,7 +4,7 @@
 //! using content-addressed storage backed by Iroh.
 
 use anyhow::Result;
-use clap::{CommandFactory, Parser};
+use clap::{CommandFactory, FromArgMatches};
 
 // Import from library
 use id::{
@@ -191,14 +191,22 @@ const NOISY_MODULE_FILTERS: &[&str] = &[
 #[tokio::main]
 async fn main() -> Result<()> {
     // Parse CLI first so we can use flags for logging configuration
-    let cli = Cli::parse_from(id::cli::normalize_args(std::env::args_os()));
+    let mut command = Cli::command();
+    let provenance = id_core::discovery::defaults_provenance();
+    let version: &'static str = Box::leak(
+        format!("{}\n{}", env!("CARGO_PKG_VERSION"), provenance.describe()).into_boxed_str(),
+    );
+    command = command.long_version(version);
+    let matches = command
+        .clone()
+        .get_matches_from(id::cli::normalize_args(std::env::args_os()));
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
     // #2145: `--web-listen` conflicts only with an *explicitly-set*
     // `--bind`/`--port`; clap defaults must not count, so read the value
     // sources from a matches pass (`Cli::parse` above already validated
     // the arguments and would have exited on any error).
     let (bind_explicit, port_explicit) = {
-        let matches = Cli::command().get_matches();
         matches
             .subcommand_matches("serve")
             .map(|serve| {
@@ -291,6 +299,7 @@ async fn main() -> Result<()> {
                 server_config,
                 no_relay,
                 no_gossip,
+                gossip,
                 web,
                 port,
                 bootstrap,
@@ -298,7 +307,6 @@ async fn main() -> Result<()> {
                 topic_secret,
                 no_default_bootstrap,
                 no_default_topic,
-                replace_defaults,
                 no_mdns,
                 dht,
                 iroh_port,
@@ -306,6 +314,10 @@ async fn main() -> Result<()> {
                 web_listen,
                 web_token,
                 web_cookie_secure,
+                gallery_dir,
+                gallery_accept_publish,
+                registry_lists,
+                registry_keys,
                 world,
                 world_admin_token,
                 world_module,
@@ -318,7 +330,11 @@ async fn main() -> Result<()> {
                 world_checkpoint_every,
                 world_max_open,
                 world_max_sessions,
+                world_max_per_account,
+                world_storage_max_per_account,
                 world_idle_secs,
+                world_host,
+                world_partition,
                 world_boot_window_secs,
                 world_caps,
                 world_cap_policy,
@@ -331,7 +347,15 @@ async fn main() -> Result<()> {
                 world_runtime,
                 allow_node,
                 open_writes,
-                ..
+                apps_dir,
+                html_port,
+                gopher_port,
+                gemini_port,
+                telnet_port,
+                telnet_bind,
+                telnet_allow_encrypted_overlay,
+                telnet_line_mode,
+                telnet_app,
             } = args;
             cmd_serve(ServeOptions {
                 ephemeral,
@@ -339,6 +363,7 @@ async fn main() -> Result<()> {
                 groups_log: cli.groups_log,
                 no_relay,
                 no_gossip,
+                gossip,
                 web,
                 port,
                 bootstrap,
@@ -346,7 +371,6 @@ async fn main() -> Result<()> {
                 topic_secret,
                 no_default_bootstrap,
                 no_default_topic,
-                replace_defaults,
                 no_mdns,
                 dht,
                 iroh_port,
@@ -356,6 +380,10 @@ async fn main() -> Result<()> {
                 port_explicit,
                 web_token,
                 web_cookie_secure,
+                gallery_dir,
+                gallery_accept_publish,
+                registry_lists,
+                registry_keys,
                 world,
                 world_admin_token,
                 world_module,
@@ -368,7 +396,11 @@ async fn main() -> Result<()> {
                 world_checkpoint_every,
                 world_max_open,
                 world_max_sessions,
+                world_max_per_account,
+                world_storage_max_per_account,
                 world_idle_secs,
+                world_host,
+                world_partition,
                 world_boot_window_secs,
                 world_caps,
                 world_cap_policy,
@@ -381,11 +413,21 @@ async fn main() -> Result<()> {
                 world_runtime,
                 allow_node,
                 open_writes,
+                apps_dir,
+                html_port,
+                gopher_port,
+                gemini_port,
+                telnet_port,
+                telnet_bind,
+                telnet_allow_encrypted_overlay,
+                telnet_line_mode,
+                telnet_app,
             })
             .await
         }
         Some(Command::Id { client }) => cmd_id(client).await,
         Some(Command::Key { command }) => id::commands::cmd_key(command).await,
+        Some(Command::Keyset { command }) => id::commands::cmd_keyset(command).await,
         Some(Command::Peers {
             gossip,
             rpc,
@@ -397,7 +439,6 @@ async fn main() -> Result<()> {
             topic_secret,
             no_default_bootstrap,
             no_default_topic,
-            replace_defaults,
             no_relay,
             no_mdns,
             node,
@@ -414,7 +455,6 @@ async fn main() -> Result<()> {
                 topic_secret,
                 no_default_bootstrap,
                 no_default_topic,
-                replace_defaults,
                 no_relay,
                 no_mdns,
                 abuse,
@@ -434,11 +474,49 @@ async fn main() -> Result<()> {
         Some(Command::Claim { json, command }) => {
             id::commands::cmd_claim(cli.event_store, json, command).await
         }
+        Some(Command::Nav(args)) => id::commands::cmd_nav(cli.event_store, &args).await,
+        Some(Command::Talk { json, command }) => {
+            id::commands::cmd_talk(cli.event_store, json, command).await
+        }
+        Some(Command::Hosted { json, command }) => {
+            id::commands::cmd_hosted(cli.event_store, json, command).await
+        }
         Some(Command::WriterSets { json, command }) => {
             id::commands::cmd_writer_sets(cli.event_store, json, command).await
         }
+        Some(Command::Compact {
+            json,
+            retain_recent,
+        }) => id::commands::cmd_compact(cli.event_store, json, retain_recent).await,
+        Some(Command::Publish {
+            world,
+            listen,
+            path,
+            acknowledge_shadow,
+        }) => {
+            id::commands::cmd_publish(
+                &world,
+                listen.as_deref(),
+                path.as_deref(),
+                acknowledge_shadow,
+            )
+            .await
+        }
+        Some(Command::Unpublish { listen, path }) => {
+            id::commands::cmd_unpublish(listen.as_deref(), path.as_deref()).await
+        }
+        Some(Command::Publications) => id::commands::cmd_publications().await,
+        Some(Command::Gallery(args)) => id::commands::cmd_gallery(args),
+        Some(Command::Registry(args)) => id::commands::cmd_registry(&args),
+        Some(Command::Petname { json, command }) => id::commands::cmd_petname(command, json),
+        Some(Command::Login { json, command }) => id::commands::cmd_login(command, json).await,
         #[cfg(feature = "sandbox")]
         Some(Command::MatchAudit(command)) => id::commands::cmd_match_audit(command),
+        #[cfg(not(feature = "sandbox"))]
+        Some(Command::MatchAudit(_)) => anyhow::bail!("this build has no sandbox support"),
+        Some(Command::Walk(command)) => id::commands::cmd_walk(command).await,
+        Some(Command::Host(command)) => id::commands::cmd_host(command).await,
+        Some(Command::Mcp(command)) => id::commands::cmd_mcp(cli.event_store, command).await,
         #[cfg(feature = "world")]
         Some(Command::World(world_cmd)) => id::commands::cmd_world(*world_cmd).await,
         #[cfg(not(feature = "world"))]
@@ -453,6 +531,14 @@ async fn main() -> Result<()> {
             no_relay,
         }) => cmd_put_multi(files, content, stdin, hash_only, no_relay).await,
         Some(Command::PutHash { source }) => cmd_put_hash(&source).await,
+        Some(Command::Send {
+            source,
+            name,
+            to,
+            dest_name,
+            replace,
+            no_relay,
+        }) => id::commands::cmd_send(&source, &name, &to, dest_name, replace, no_relay).await,
         Some(Command::Get {
             sources,
             stdin,

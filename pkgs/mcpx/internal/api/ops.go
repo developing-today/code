@@ -116,15 +116,27 @@ type Op struct {
 }
 
 // CLIWords is how the command line reaches this operation: the hand-written
-// command when there is one, otherwise the generated one.
+// command when there is one, otherwise the generated one. A generated
+// command is two words at most: the group (the name's first segment) and
+// the verb, with any further segments hyphenated into the verb --
+// "authz_decisions_clear" is reached as `mcpx authz decisions-clear`,
+// the spelling opGroups builds and help prints. Returning the raw
+// underscore split instead named a command line the parser refuses
+// ("authz decisions: unexpected \"clear\"", #8457), and every
+// consumer that renders or invokes CLIWords -- the parity table,
+// the generated-command reachability tests -- inherited the lie.
 func (o Op) CLIWords() []string {
-	switch {
-	case o.Command != "":
+	if o.Command != "" {
 		return strings.Fields(o.Command)
-	case o.CLI != "":
-		return strings.Fields(o.CLI)
 	}
-	return strings.Split(o.Name, "_")
+	words := strings.Fields(o.CLI)
+	if o.CLI == "" {
+		words = strings.Split(o.Name, "_")
+	}
+	if len(words) <= 2 {
+		return words
+	}
+	return []string{words[0], strings.Join(words[1:], "-")}
 }
 
 // GeneratedCommand reports whether the CLI reaches this operation through a
@@ -227,8 +239,66 @@ func Ops() []Op {
 			Description: "One entry per live instance across every pool, as the same " +
 				"InstanceStatus snapshot /v1/status embeds per server: id, pid, " +
 				"holders, key, calls, uptime and idle seconds. An empty inventory " +
-				"is an empty list. Reading only -- killing, detaching or resuming " +
-				"a session is a later operation (#1931).",
+				"is an empty list. Reading only -- ending one is POST " +
+				"/v1/session/kill, detaching one is POST /v1/session/release, " +
+				"resuming one is a later operation (#1931).",
+		},
+		{
+			// The plugin-session operations carry a CLI name because
+			// their derived group, "plugin", is the hand-written
+			// plugin-discovery command: a generated group of that
+			// name would never run (TestGeneratedCommandsDoNotShadow)
+			// and the operations would have no CLI path (#8457).
+			Name: "plugin_sessions_open", Method: "POST", Path: "/v1/plugin-sessions",
+			CLI:      "plugin-session open",
+			Mutating: true, Permission: PermissionRun,
+			Summary: "Open a plugin session and be issued its id",
+			Description: "A plugin connecting over /v1 opens a session and the daemon issues " +
+				"the session id. The plugin's manifest declarations travel with the open: " +
+				"its capabilities (decision 0003: declared, recorded and reportable, not " +
+				"enforced) and its hook subscriptions (decision 0001: hooks come from the " +
+				"manifest and are owned by the session -- there is no hook-registration " +
+				"route). Everything the session declares or later owns is keyed to this " +
+				"id and dropped atomically when the session ends. A plugin session is " +
+				"not the leasing session a caller names with MCPX_SESSION_ID.",
+			Params: []Param{
+				{Name: "plugin", In: InBody, Type: "string", Required: true, Desc: "the plugin's name, from its manifest"},
+				{Name: "capabilities", In: InBody, Type: "array", Schema: `{"type":"array","items":{"type":"string"}}`, Desc: "capabilities the plugin's manifest declares it intends to use; recorded, never enforced"},
+				{Name: "hooks", In: InBody, Type: "array", Schema: `{"type":"array","items":{"type":"string"}}`, Desc: "hook subscriptions the plugin's manifest declares; owned by the session"},
+			},
+		},
+		{
+			Name: "plugin_sessions_list", Method: "GET", Path: "/v1/plugin-sessions",
+			CLI:        "plugin-session list",
+			Permission: PermissionRead,
+			Summary:    "Live plugin sessions and what each one owns",
+			Description: "One entry per live plugin session: its id, its plugin, the " +
+				"capabilities and hook subscriptions its manifest declared, everything " +
+				"registered to it since, and when it opened. The same list /v1/status " +
+				"embeds as pluginSessions. An empty daemon lists an empty list.",
+		},
+		{
+			Name: "plugin_session_get", Method: "GET", Path: "/v1/plugin-sessions/{id}",
+			CLI:        "plugin-session get",
+			Permission: PermissionRead,
+			Summary:    "One live plugin session",
+			Description: "The session with this id, or a 404 when it is not live -- a " +
+				"closed session is gone, not parked.",
+			Params: []Param{
+				{Name: "id", In: InPath, Type: "string", Required: true, Desc: "the plugin session id"},
+			},
+		},
+		{
+			Name: "plugin_session_close", Method: "DELETE", Path: "/v1/plugin-sessions/{id}",
+			CLI:      "plugin-session close",
+			Mutating: true, Permission: PermissionRun,
+			Summary: "End a plugin session, dropping everything it owns",
+			Description: "The clean end of a plugin session, and the teardown every exit " +
+				"path funnels into: the session and everything it owns are dropped in " +
+				"one atomic step, and the answer is the dropped record.",
+			Params: []Param{
+				{Name: "id", In: InPath, Type: "string", Required: true, Desc: "the plugin session id"},
+			},
 		},
 		{
 			Name: "authz_decisions", Method: "GET", Path: "/v1/authz/decisions",
@@ -525,6 +595,31 @@ func Ops() []Op {
 			}, callContextParams()...),
 		},
 		{
+			Name: "call_history_begin", Method: "POST", Path: "/v1/calls/{run}",
+			CLI:        "calls begin",
+			Permission: PermissionRun,
+			Summary:    "Start keeping the tool calls of one run",
+			Description: "Opens the call history for a run id, so the calls that run makes " +
+				"through this daemon are kept for its outcome hooks to read back from " +
+				"GET /v1/calls/{run}.",
+			Mutating: true,
+			Params: []Param{
+				{Name: "run", In: InPath, Type: "string", Required: true, Desc: "the run id whose calls are kept"},
+			},
+		},
+		{
+			Name: "call_history", Method: "GET", Path: "/v1/calls/{run}",
+			CLI:        "calls get",
+			Permission: PermissionRead,
+			Summary:    "The tool calls one run has made",
+			Description: "The calls kept for a run id since its history was opened, or a 404 " +
+				"when the history was never opened or has expired. truncated is true " +
+				"when older calls were dropped.",
+			Params: []Param{
+				{Name: "run", In: InPath, Type: "string", Required: true, Desc: "the run id whose calls are read"},
+			},
+		},
+		{
 			Name: "batch", Method: "POST", Path: "/v1/batch",
 			Permission:  PermissionRun,
 			Command:     "batch",
@@ -537,6 +632,22 @@ func Ops() []Op {
 				{Name: "stopOnError", In: InBody, Type: "boolean", Desc: "stop execution on first failure (default true)"},
 				{Name: "parallel", In: InBody, Type: "boolean", Desc: "execute calls concurrently (default false)"},
 				{Name: "safePrefix", In: InBody, Type: "boolean", Desc: "execute only the safe prefix (#1927): run calls in order until the first destructiveHint-annotated call, which and everything after it are reported skipped with the reason; forces sequential execution"},
+			}, callContextParams()...),
+		},
+		{
+			Name: "generate", Method: "POST", Path: "/v1/generate",
+			Permission:  PermissionRun,
+			Summary:     "Ask the configured model for text from a script",
+			Description: "The script-side generate surface (#1925, docs/script-generate.md): one one-shot generation through the daemon's model layer, resolved without the sampling or plugin answerers. A model-side outcome is a result value, never an error: ok:false carries errorKind unavailable|timeout|rejected|provider.",
+			Mutating:    true,
+			Params: append([]Param{
+				{Name: "prompt", In: InBody, Type: "string", Required: true, Desc: "the user prompt; non-empty"},
+				{Name: "system", In: InBody, Type: "string", Desc: "an optional system prompt, sent first"},
+				{Name: "model", In: InBody, Type: "string", Desc: "a profile name or provider/model id; empty means model.default"},
+				{Name: "maxTokens", In: InBody, Type: "integer", Desc: "the per-call token ask; nonpositive means unset, capped by the profile budget then model.budget"},
+				{Name: "stop", In: InBody, Type: "array", Desc: "stop sequences, honoured where the backend supports them"},
+				{Name: "timeout", In: InBody, Type: "string", Desc: "a positive Go duration bounding the call, e.g. 20s"},
+				{Name: "schema", In: InBody, Type: "object", Desc: "a JSON Schema hint for backends that support structured output"},
 			}, callContextParams()...),
 		},
 		{
@@ -597,6 +708,22 @@ func Ops() []Op {
 			Admin: true, Mutating: true,
 			Params: []Param{
 				{Name: "session", In: InBody, Type: "string", Required: true, Desc: "the session whose instances should be released"},
+			},
+		},
+		{
+			Name: "session_kill", Method: "POST", Path: "/v1/session/kill",
+			Permission: PermissionAdmin,
+			Summary:    "End the instances a session created, even when busy",
+			Description: "Release detaches the caller: the lease is dropped and only " +
+				"the owned instances that are already idle are stopped. Kill is the " +
+				"force path for the same caller session handle: the lease is dropped " +
+				"and every owned instance is ended even while held, its client closed " +
+				"with its streams and subscriptions. Killing somebody else's session " +
+				"ends servers they are still using, which is why it is privileged " +
+				"and destructive: it cannot be undone.",
+			Admin: true, Mutating: true, Destructive: true,
+			Params: []Param{
+				{Name: "session", In: InBody, Type: "string", Required: true, Desc: "the session whose instances should end"},
 			},
 		},
 		{

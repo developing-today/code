@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: complete tracker with child states maintained in-thread.
+GAPS: none material.
+FIXES I APPLIED: none needed — status/in-review reflects the tracker's review state; note this issue is also the recorded wake-gate for parked queue work on #15339 (task 23871 wakes when #2072 closes), so its close-out should be deliberate when the last child lands.
+REMAINS: close when its remaining children land; no Drewry decision needed.

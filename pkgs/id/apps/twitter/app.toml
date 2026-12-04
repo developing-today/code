@@ -1,0 +1,21 @@
+[app]
+id = "twitter"
+name = "Microblog"
+version = "0.1.0"
+description = "Microblog feed with 280-char posts, replies, quotes, polls, viewer petnames, and ATProto DID/handle verification."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/twitter"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/twitter-web.wasm"
+purity = "impure"
+permissions = ["feed", "stream.post"]

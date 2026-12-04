@@ -5,6 +5,16 @@ Canonical home: developing-today/code, infra/github-backup/.
 Config lives in ../config.json next to this file's parent directory.
 The backup tree (default ~/backups/github) holds only data + generated
 state (plan.json, MANIFEST.json, logs); all logic lives in the repo.
+
+Pagination contract (#6622): a paged read is complete, bounded, or
+says so. (1) The cursor is validated where read — its type first
+(a present-but-malformed cursor is an error, never end-of-pages)
+and its progress second (it must advance). (2) The volume is
+bounded: every page loop carries a page/result bound whose breach
+is an error naming the listing. (3) Truncation is never silent:
+a read that stops short paginates to completion, fails closed,
+or marks the truncation explicitly. The closing inventory that
+dispositioned every paginated loop in the repo is on issue #6623.
 """
 
 import contextlib, json, os, shutil, subprocess, sys, tempfile
@@ -106,8 +116,39 @@ def mirror_path(root, repo):
     return os.path.join(root, repo + ".git")
 
 
-def run(cmd, **kw):
-    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+# Ceiling for every helper subprocess (#10940). The helpers are quick
+# local git/du calls and one paged `gh api graphql`; none should take
+# minutes, but a wedged network call or a stuck filesystem used to hang
+# the whole reconcile/manifest run with no end. Long transfers (clone,
+# fetch) call subprocess themselves with their own, longer limits.
+RUN_TIMEOUT_SECONDS = 600
+
+# Exit status reported for a helper that hit its limit, matching
+# coreutils `timeout`. It is never 0, so every caller reads it as a
+# failed command: valid_mirror() and is_skeleton_mirror() answer False
+# (a timed-out mirror is never treated as a removable skeleton),
+# disk_kb() answers -1, and inventory_owner() records an owner error.
+RUN_TIMEOUT_RETURNCODE = 124
+
+
+def run(cmd, timeout=None, **kw):
+    """subprocess.run with captured text output and a time limit.
+
+    A command that outlives `timeout` seconds (default
+    RUN_TIMEOUT_SECONDS) is killed and reported as a failed
+    CompletedProcess with RUN_TIMEOUT_RETURNCODE, rather than raising,
+    so callers keep their ordinary failure handling.
+    """
+    limit = RUN_TIMEOUT_SECONDS if timeout is None else timeout
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=limit, **kw)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            cmd,
+            RUN_TIMEOUT_RETURNCODE,
+            stdout="",
+            stderr=f"timed out after {limit} seconds: {' '.join(map(str, cmd))[:200]}",
+        )
 
 
 def valid_mirror(path):

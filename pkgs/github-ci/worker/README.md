@@ -1,15 +1,15 @@
 # github-ci Worker
 
-The GitHub webhook receiver (developing-today/code#5693), re-homed
-off the Supabase Edge Function of the same name — the last Edge
-Function on muse-dev2. Ported behavior-for-behavior from the Edge
-Function (ACTIVE v8) so the two receivers can run side by side
-during the dual-run diff period.
+The GitHub webhook receiver (developing-today/code#5693). It writes
+only to Turso; it is the sole receiver for every fleet repo.
 
 ## Shape
 
-- `src/index.ts` — HMAC-SHA256 gate (Web Crypto, same semantics as
-  the Edge Function), routing, workflow_run ingest.
+- `src/index.ts` — HMAC-SHA256 gate (Web Crypto), routing,
+  workflow_run ingest. The gate is
+  unconditional (#6936): with `GITHUB_WEBHOOK_SECRET` unset or empty,
+  every POST is rejected 503 "webhook secret not configured" before
+  any write — the Worker fails closed, never open.
 - `src/policy.ts` — the v4 ingest policy as pure functions:
   completed runs only, conclusion != skipped, raw payload kept
   only for failures, dedupe_key `github:<repo>:<run>:<attempt>:<action>`.
@@ -63,17 +63,77 @@ broker's own agent token — the value in
 `cloudflare.access.queue-broker-client-id` /
 `cloudflare.access.queue-broker-client-secret`).
 
-## Run
+## Run locally
 
 ```sh
-npm install
-npm test        # vitest + @cloudflare/vitest-pool-workers
-npm run deploy  # wrangler deploy (fleet Cloudflare account)
+npm ci
+npm test        # vitest + @cloudflare/vitest-plugin
+npm run dev     # local Worker preview
 ```
 
-Cutover state lives on #5693: deploy dark → replay smoke → one
-repo-level dual-run webhook → (later, separately) org/App flip.
-The Edge Function stays deployed as rollback until then.
+## Production release
+
+Changes to `pkgs/github-ci/worker/` on `main` run
+`.github/workflows/github-ci-worker-deploy.yml`. The release tests and
+type-checks the Worker, uploads a version, stages it at 0% traffic, and
+requests `/version` with a Cloudflare version override. Promotion to 100%
+requires the answer to equal that merge commit; a failed gate leaves the
+previous version serving. A successful release records its commit and
+workflow in `pm-stack/platform/workers.json`. Newly deployed Workers
+with no prior version use the explicit bootstrap path; this Worker used
+the staged promotion path.
+
+The first automatic release completed on 2026-12-02: run
+[46862439118](https://github.com/developing-today/code/actions/runs/46862439118)
+promoted version `14da5bba-5851-43c8-9174-882620661d87`; the public
+`/version` route and `workers.json` both report commit
+`29313e4e735199412d0eae18e1bb1eae4189c26d`.
+
+For a deliberate rollback, use the `rollback` operation in
+`.github/workflows/cf-worker-versions-release.yml` from `main`, supplying
+the target Worker and full version UUID. There is no package-level direct
+production deploy command; use `npm run dev` for local work.
+
+The cutover from the earlier Postgres receiver is complete (#5693,
+closeout below).
+
+## Cutover closeout (2026-11-14, task 16806)
+
+The flip is complete and the Edge Function is retired:
+
+- **Dedupe diff clean.** Every `dedupe_key` in the Postgres
+  `ci.events` ledger (11,203 keys) exists in Turso `ci_events`.
+  The only gap was the Postgres ledger's final 4 rows
+  (2026-11-06T17:47–18:00Z, received after the backfill watermark);
+  those 4 rows were backfilled into Turso and the diff re-ran at
+  zero missing. Turso held 27,648 rows at closeout, 16,445 of them
+  written after the Postgres ledger stopped.
+- **Postgres write-silence verified.** `ci.events` last write is
+  2026-11-06T18:00:26Z — eight days of silence while the fleet
+  produced ~16k Turso events. No sender still reaches the old
+  receiver; every fleet repo's webhook points at this Worker
+  (verified per repo: code, opencode, openchamber, darwin-nix).
+- **Old receiver retired.** The previous receiver was deleted on
+  2026-11-14, and its database project has since been deleted too;
+  Turso is the only store. The Worker → Turso write path was
+  verified live after the deletion (new `ci_events` rows within a
+  minute). Rollback, if ever needed, is a redeploy of this Worker.
+
+## Retention (90 days hot)
+
+`ci_events` keeps 90 days hot in Turso, per the #5693 design.
+The prune is `scripts/prune-ci-events.py` in this package:
+
+```sh
+python3 scripts/prune-ci-events.py            # delete past 90 days
+python3 scripts/prune-ci-events.py --dry-run  # count only
+```
+
+It resolves the Turso token by name (`turso.fleet-platform-rw-token`)
+and prints counts only. First run 2026-11-14 deleted 0 rows — the
+ledger's oldest row is the 2026-10-30 backfill head, so the window
+first binds in late January 2027; run the prune on fleet maintenance
+cadence so the window is enforced from then on.
 
 ## GitHub mirror (#8580)
 
@@ -90,3 +150,26 @@ The mirror is a **read model**: rebuildable from GitHub at any time,
 never a second truth. Staleness is reported, never gated on (#8575).
 Mirror write failures are fatal (500 -> GitHub retries), matching the
 ci_events policy.
+
+### Backfill / repair sweep
+
+`scripts/backfill.ts` reconciles the mirror from the GitHub API —
+the repair path for anything the webhooks missed (a Worker outage,
+a repo whose hook was added late, a deletion, which GitHub never
+replays). It diffs every issue/PR in a repo against the stored rows
+on `(gh_updated_at, body_hash)`, re-upserts changed rows through the
+same statement builders the webhook paths use (all guards apply
+identically), tombstones + deletes stored numbers the API no longer
+returns, re-derives the latest-agent-note pointer for changed items
+from their surviving comments, and stamps
+`github_mirror_meta.last_backfill_at`. It never stamps the webhook
+fields. Run it from this directory:
+
+```sh
+GH_TOKEN=$(gh auth token) \
+TURSO_QUEUE_TOKEN=$(fleet secrets get turso.fleet-queue-rw-token) \
+npm run backfill -- [owner/repo ...]   # default: every FLEET_REPOS repo
+```
+
+Output is one JSON summary line per repo (seen / upserted /
+vanished_deleted / pointers_set / pointers_cleared / unchanged).

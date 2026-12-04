@@ -53,6 +53,29 @@ export interface GhItem {
   resolution?: ItemResolution;
 }
 
+/** A GitHub milestone as the collector ingests it per item (#9067):
+ * the title plus the two stamps the release accounting needs — dueOn
+ * is the release date for release milestones (program milestones are
+ * rolling and carry null), closedAt marks a closed release. */
+export interface MilestoneRef {
+  title: string;
+  dueOn: string | null;
+  closedAt: string | null;
+}
+
+export interface SubIssuesSummary {
+  total: number;
+  completed: number;
+}
+
+export interface SpawnRollup {
+  total: number;
+  done: number;
+  inProgress: number;
+  /** Direct spawned designs that block this design's tracking issue. */
+  blocking: RefKey[];
+}
+
 /**
  * One item of the org GitHub Project pool (#910 stage 5): a Project
  * item plus its linked issue/PR, as read by the fleet-feed collector
@@ -62,6 +85,8 @@ export interface GhItem {
  * linked issue's state) but not arbitrary issues.
  */
 export interface ProjectPoolItem {
+  /** Stable local board-registry key; refs remain board-agnostic. */
+  boardId?: string;
   /** Project item node id (PVTI_…). */
   id: string;
   /** Project item database id, used in the item URL's itemId param. */
@@ -90,6 +115,12 @@ export interface ProjectPoolItem {
    * section selects by these, never by updatedAt (#5279 Codex). */
   closedAt?: string;
   mergedAt?: string;
+  /** The linked issue's GitHub milestone, when it has one (#9067). */
+  milestone?: MilestoneRef;
+  /** GitHub's authoritative direct-child counts for this issue. */
+  subIssuesSummary?: SubIssuesSummary;
+  /** Derived design-spawn counts, added to the projects API projection. */
+  spawnRollup?: SpawnRollup;
   /** Project single-select fields; null when unset on the item. */
   status: string | null;
   area: string | null;
@@ -99,7 +130,8 @@ export interface ProjectPoolItem {
   /** Issue graph edges (#2399, part 1 of #1122): the data contract the
    *  weighted render (part 2, #2400) consumes. All edges are issue-only
    *  (PRs and drafts never carry them) and all are absence-friendly: a
-   *  missing edge means "GitHub has none", never an error. Refs use the
+   *  missing edge means "GitHub has none", never an error; incomplete
+   *  returned endpoints are retained in edgeDiagnostics. Refs use the
    *  same "owner/repo#123" canonical key as ref. */
   /** Sub-issue parent of the linked issue. Absent when it has none. */
   parentRef?: RefKey;
@@ -107,12 +139,25 @@ export interface ProjectPoolItem {
   blockedBy?: RefKey[];
   /** Refs this item blocks (GitHub "blocks"). Absent when none. */
   blocks?: RefKey[];
+  /** Project relation endpoints the collector could not turn into refs.
+   *  These are retained so a graph can distinguish incomplete source data
+   *  from a valid ref outside the loaded pool. */
+  edgeDiagnostics?: ProjectPoolEdgeDiagnostic[];
   /** Epic membership: the nearest sub-issue ancestor (following
    *  parentRef chains within the fetched pool) whose pool item has
    *  Project Kind "Epic". Absent for epics themselves, for items with
    *  no epic ancestor, and when the parent chain leaves the pool (the
    *  collector only knows Kind for items on the board). */
   epicRef?: RefKey;
+  /** Former parent refs retained by the PM metadata record after a split. */
+  historicalParentRefs?: RefKey[];
+}
+
+export interface ProjectPoolEdgeDiagnostic {
+  relation: "parent" | "blockedBy" | "blocks";
+  state: "unavailable" | "malformed";
+  /** Best-effort raw canonical ref; null when the endpoint had no usable identity. */
+  target: string | null;
 }
 
 /** One configured field on Project #4, exported for repository-readable audits. */
@@ -138,6 +183,9 @@ export interface ProjectAudit {
   url: string;
   generatedAt: string;
   totalItems: number;
+  /** Total across all registered boards in a multi-board feed. The audit's
+   *  distributions and totalItems remain scoped to its own board. */
+  poolTotalItems?: number;
   fields: ProjectAuditField[];
   views: ProjectAuditView[];
   counts: {
@@ -217,8 +265,15 @@ export interface RoadmapRow {
   source: string;
   notes: string;
   links: Link[];
+  /** Genealogy overlay from the Project pool; absent when no linked item resolves. */
+  priority?: RefKey | null;
+  afterRefs?: RefKey[];
+  releaseRef?: RefKey | null;
   /** Grist UI link for this row's document (#1136), when known. */
   gristUrl?: string;
+  /** Repo-file link for this row's source file + heading (#1738), when
+   * the row was parsed from a repo roadmap file rather than Grist. */
+  fileUrl?: string;
 }
 
 /** Where each facet's data came from, shown in the UI footer. */
@@ -245,10 +300,27 @@ export interface Provenance {
 export interface ProvenanceFacet {
   /** The provenance string, unchanged — also the chip's tooltip. */
   text: string;
-  state: "live" | "fixtures" | "stale" | "absent" | "invalid" | "error";
+  /** "unavailable" (#14065): live mode could not read the source and
+   * withheld the fixtures rather than render invented rows.
+   * "partial-unavailable" (#14065 slice 3): items served live for the
+   * project pool, with refs outside it left unresolved. */
+  state:
+    | "live"
+    | "partial-fixtures"
+    | "partial-unavailable"
+    | "fixtures"
+    | "stale"
+    | "absent"
+    | "invalid"
+    | "error"
+    | "unavailable";
   ageMs?: number;
   count?: number;
   countLabel?: string;
+  /** #14065: when the facet last turned "unavailable" or
+   * "partial-unavailable" in this process (ISO time). Set only while it
+   * still is, so a reader can say since when the source has been gone. */
+  unavailableSince?: string;
 }
 
 /** Per-facet freshness detail, keyed exactly like Provenance. */
@@ -385,7 +457,7 @@ export interface GathererProviderFreshness {
   serviceId: string;
   credentialLabel?: string;
   state: "ok" | "stale" | "error" | "lapsed";
-  measuredAt: string;
+  measuredAt: string | null;
   source: string;
   error?: string;
 }
@@ -398,6 +470,8 @@ export interface GathererSummary {
   source: string;
   tickAt: string | null;
   ok: boolean;
+  durationMs?: number | null;
+  error?: string;
   providers: GathererProviderFreshness[];
 }
 
@@ -629,7 +703,7 @@ export interface DependencyRef {
   task: string;
   /** "owner/repo#123" when the prerequisite is a GitHub item. */
   ref?: RefKey;
-  status: "in-progress" | "queued" | "stalled" | "done" | "unknown";
+  status: import("./orchestration-dependency.ts").DependencyStatus;
   /** Session working the blocker, when one is. */
   workerSessionId?: string;
   /** Human label for the worker, e.g. "opencode-laptop · Jules 4259…". */
@@ -840,8 +914,8 @@ export interface DnsSection {
 }
 
 // ---------------------------------------------------------------------------
-// AA cost explorer: the Artificial Analysis import data (Supabase
-// `ainventory`, latest import batch) as the collector embeds it in the
+// AA cost explorer: the Artificial Analysis import data (Turso
+// `ainventory_*`, latest import batch) as the collector embeds it in the
 // fleet feed. The figures are the import snapshot's — AA Intelligence
 // Index v4.3.2, Test_Runs snapshots of Sep–Oct 2026 — not a live AA pull;
 // the section's provenance says exactly which batch and files they are.
@@ -1062,8 +1136,14 @@ export interface AaPoint {
  * aaCatalogFromConfig() in src/aa.ts.
  */
 export interface AaCatalogEntry {
-  /** Full catalog id, "provider/model…" (model part may contain /). */
+  /** Full catalog id, "provider/model…" (model part may contain /); data-only rows use aa/<provider>/<model>/<effort>. */
   id: string;
+  /** False for ranking-only rows absent from every configured provider catalog. */
+  configured?: boolean;
+  /** AA ranking effort; populated on ranking-only rows. */
+  effort?: string | null;
+  /** True when the source ranking key explicitly marks this row estimated. */
+  estimated?: boolean;
   provider: string;
   /** The provider's display name in the config, else its id. */
   providerName: string;
@@ -1186,7 +1266,7 @@ export interface AaSection {
   staleReason?: string;
 }
 
-/** The section's degraded form: the collector could not reach Supabase
+/** The section's degraded form: the collector could not reach Turso
  * (or the payload failed its check) and no last good payload exists
  * to fall back to (code#3332) — the page renders the reason, and the
  * feed never fails over it. */
@@ -1219,6 +1299,12 @@ export interface DashAuthor {
   sessionId?: string;
 }
 
+/** How a comment's author was established (#1253 §5). */
+export type CommentProvenance = "verified" | "asserted-legacy";
+
+/** How a registry record's author identity was established (#1253 §5). */
+export type RegistryProvenance = "verified" | "asserted-legacy";
+
 export interface DashComment {
   id: string;
   /** The object ref the thread hangs on (see above). */
@@ -1227,6 +1313,16 @@ export interface DashComment {
   author: DashAuthor;
   /** True only when a privileged Drew/Muse author supplied the configured operator token. */
   authorVerified?: boolean;
+  /**
+   * Where the author came from (#1253 split 4, #9606): "verified" when
+   * the server derived it from a validated Cloudflare Access identity,
+   * "asserted-legacy" when it is the caller's own claim (Access not
+   * configured, or a record written before provenance existed). Absent
+   * on old records; read it through commentProvenance().
+   */
+  provenance?: CommentProvenance;
+  /** Owner-confirmed display link only; never changes author or provenance. */
+  linkedIdentity?: { source: RegistrySource; id: string };
   body: string;
   createdAt: string;
   /** kind "message": the orchestrator's triage state. */
@@ -1269,6 +1365,8 @@ export interface SessionRecord {
   agentId: string;
   /** Display name for the agent identity. */
   agentLabel: string;
+  /** Missing on pre-migration rows; those remain asserted-legacy. */
+  provenance?: RegistryProvenance;
   /** Parent session id for sub-sessions, else null. */
   parentId: string | null;
   startedAt?: string;
@@ -1429,6 +1527,28 @@ export interface PaygLine {
   accruedUsd: number | null;
   collectedUsd?: number | null;
   estimate?: PaygEstimate | null;
+  /** Settled figure reconciled against an invoice record (#1056) — or,
+   * for the Meta line, the collected console figure (money that actually
+   * moved). Present only once the line has been reconciled. */
+  settledUsd?: number | null;
+  /** ISO date of the settling invoice/record. */
+  settledAt?: string | null;
+  /** Full timestamp of the settling record, when the line was reconciled
+   * from one — settledAt is date-only, and the write-back in
+   * recordsFromPaygLines must preserve the record's original instant so
+   * a same-day correction orders correctly (CodeRabbit, PR #10433). */
+  settledTs?: string | null;
+  /** Source class of the settling record ("invoice" for Cloudflare). */
+  settledSource?: UsageSourceClass | null;
+  /** settledUsd minus the comparison figure (the estimate's high when the
+   * line carries an estimate, else accruedUsd), signed USD. */
+  settledVarianceUsd?: number | null;
+  /** ISO date the estimate's period ended, when known — drives the
+   * stale-estimate flag below. */
+  estimatePeriodEnd?: string | null;
+  /** Stewardship flag rule (#1056): an unreconciled estimate whose period
+   * ended more than one invoice cycle ago, with no settled record. */
+  staleEstimate?: boolean;
   /** Unbilled accrual counted toward the $5 bubble (the counted figure). */
   unbilledUsd: number | null;
   note: string;
@@ -1437,6 +1557,12 @@ export interface PaygLine {
 }
 
 /** One observed charge (§2.4 evidence — Plaid/Gmail/receipt class). */
+/**
+ * What kind of money a charge is (#19406): pay-as-you-go usage, a
+ * flat subscription/plan renewal, or not evidenced either way.
+ */
+export type ChargeBillingType = "payg" | "subscription" | "unknown";
+
 export interface ChargeRow {
   /** ISO date the charge posted/was observed. */
   at: string;
@@ -1446,6 +1572,12 @@ export interface ChargeRow {
   method: string;
   /** Evidence source for this row. */
   source: string;
+  /**
+   * PAYG, subscription or unknown, from the source descriptor
+   * (#19406, charges-match classifyBillingType). Set on auto-matched
+   * rows; absent on hand-fed rows, which reads as unknown.
+   */
+  billingType?: ChargeBillingType;
 }
 
 /**
@@ -1545,6 +1677,11 @@ export interface QuotaCurrentEntry {
    *  only one tick old, well inside the freshness bound). Absent on
    *  fresh reads. */
   retainedFromFailedTick?: string;
+  /** #8725: why the tick that retained this entry failed, when the
+   * gatherer classified the failure (Claude leg kinds: rate_limited,
+   * credential, other). A rate-limit retention must never be read
+   * downstream as a credential or session failure. */
+  retentionFailureKind?: string;
   source: string;
   error?: string;
   windows: QuotaCurrentWindow[];
@@ -1557,7 +1694,10 @@ export interface QuotaGatherHeartbeat {
   tickAt: string;
   ok: boolean;
   durationMs: number;
-  perProvider: Record<string, { state: "ok" | "error" | "lapsed"; ms: number; rows: number; error?: string }>;
+  perProvider: Record<
+    string,
+    { state: "ok" | "error" | "lapsed"; ms: number; rows: number; error?: string; errorKind?: string }
+  >;
   /** Set when the tick itself failed before any provider ran (import / credential store). */
   error?: string;
 }

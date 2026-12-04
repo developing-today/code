@@ -31,9 +31,12 @@
 //!
 //! Scope of this first pass: plain [`WorldEventKind::Input`] moves only,
 //! with the binding and the accepted-move records held by
-//! [`WorldCore`](super::WorldCore) at runtime. Journal persistence of the
-//! binding and the move frontiers (so signed play survives a restart
-//! without re-anchoring) is a follow-up; entity-addressed input
+//! [`WorldCore`](super::WorldCore) at runtime. Since #4346 the binding
+//! and the accepted records are journaled (`JournalEntry::AuthorKeyBound`
+//! / `JournalEntry::SignedMoveAccepted`) and restored by journal replay
+//! with chain re-verification, so signed play survives a restart without
+//! re-anchoring; the accepted bytes reach the event store through
+//! `WorldCore::ingest_signed_moves`. Entity-addressed input
 //! (`WorldEventKind::EntityInput`, #3870) is out of scope here.
 //!
 //! [`WorldEventKind::Input`]: super::WorldEventKind::Input
@@ -99,6 +102,8 @@ pub fn sign_move(
             rotation: None,
 
             chat: None,
+            anchor: None,
+            thread: None,
         },
     )
 }
@@ -210,6 +215,54 @@ impl MoveChain {
         Ok(event)
     }
 
+    /// Verify `bytes` as `author`'s next signed move during journal
+    /// replay (#4346): every [`MoveChain::verify`] check except the
+    /// payload commitment, which replay cannot recompute when the
+    /// committed input event has aged out of the journal's retained
+    /// window under compaction. The signature, kind, world group,
+    /// author, sequence, and backlink are all still verified, and the
+    /// caller cross-references the committed input event whenever it
+    /// is retained. The payload commitment itself was verified at
+    /// acceptance time, before the move was journaled.
+    ///
+    /// # Errors
+    ///
+    /// As [`MoveChain::verify`], minus the payload-commitment refusal.
+    pub fn verify_journaled(
+        &self,
+        bytes: &[u8],
+        world_id: &str,
+        author: &[u8; 32],
+    ) -> Result<Event> {
+        ensure!(!world_id.trim().is_empty(), "world ID must not be empty");
+        let event = chain::decode(bytes)
+            .map_err(|err| anyhow::anyhow!("signed move does not decode: {err}"))?;
+        ensure!(
+            event.header.extensions.kind == MOVE_KIND,
+            "signed move has kind {:?}, not {MOVE_KIND:?}",
+            event.header.extensions.kind
+        );
+        ensure!(
+            event.header.extensions.group == Some(world_group(world_id)),
+            "signed move names another world"
+        );
+        ensure!(
+            event.header.verifying_key.as_bytes() == author,
+            "signed move author is not the participant's bound key"
+        );
+        ensure!(
+            event.header.seq_num == self.next_seq,
+            "signed move sequence {} is not the expected {}",
+            event.header.seq_num,
+            self.next_seq
+        );
+        ensure!(
+            event.header.backlink == self.frontier,
+            "signed move backlink does not name the author's current frontier"
+        );
+        Ok(event)
+    }
+
     /// Advance the chain past an accepted move.
     pub fn accept(&mut self, event: &Event) {
         self.next_seq = event.header.seq_num + 1;
@@ -238,6 +291,7 @@ impl MoveChain {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn key() -> SigningKey {
         SigningKey::from_bytes(&[7; 32])
@@ -292,6 +346,62 @@ mod tests {
             );
         }
         assert!(chain.verify(&event.bytes, "ttt", b"", &author).is_err());
+    }
+
+    // #6487 acceptance: sign-accept implies receipt-accept for generated
+    // objects. Every move `sign_move` signs at the author's expected
+    // position verifies (live and journaled) and advances the chain, and
+    // the only moves it refuses there are the ones `verify` refuses on
+    // its intrinsic domain (blank world ID, empty input).
+    fn world_id_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![
+            "[ \t\n]{0,3}",
+            "[a-z0-9_-]{1,8}",
+            "[ ]{0,2}[a-z0-9]{1,6}[ ]{0,2}",
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn signed_moves_are_moves_the_world_accepts(
+            seed in any::<[u8; 32]>(),
+            world_id in world_id_strategy(),
+            inputs in proptest::collection::vec(
+                proptest::collection::vec(any::<u8>(), 0..12),
+                1..6,
+            ),
+        ) {
+            let key = SigningKey::from_bytes(&seed);
+            let author = *key.verifying_key().as_bytes();
+            let mut chain = MoveChain::new();
+            for input in &inputs {
+                let signed = sign_move(&key, &world_id, chain.next_seq(), chain.frontier(), input);
+                let in_domain = !world_id.trim().is_empty() && !input.is_empty();
+                match signed {
+                    Ok(event) => {
+                        prop_assert!(in_domain, "signed a move outside the acceptance domain");
+                        let journaled = chain
+                            .verify_journaled(&event.bytes, &world_id, &author)
+                            .map_err(|err| TestCaseError::fail(format!("journaled verify refused a signed move: {err}")))?;
+                        prop_assert_eq!(journaled.id, event.id);
+                        let accepted = chain
+                            .verify_and_accept(&event.bytes, &world_id, input, &author)
+                            .map_err(|err| TestCaseError::fail(format!("verify refused a signed move: {err}")))?;
+                        prop_assert_eq!(accepted.id, event.id);
+                        prop_assert_eq!(chain.frontier(), Some(event.id));
+                    }
+                    Err(err) => {
+                        prop_assert!(!in_domain, "refused an in-domain move at the expected position: {err:?}");
+                        prop_assert!(matches!(
+                            err,
+                            chain::ChainError::BlankWorldId | chain::ChainError::EmptyInput
+                        ));
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -82,7 +82,8 @@ describe("quota extractors", () => {
     const consumers = [
       {
         id: "_openai.main",
-        view: (reset: string, time: string) => `\n### ChatGPT — main account plans\n7-day 42% used; resets ${reset}, ${time} UTC.\n`,
+        view: (reset: string, time: string) =>
+          `\n### ChatGPT — main account plans\n7-day 42% used; resets ${reset}, ${time} UTC.\n`,
         window: { name: "7-day", percent: 42 },
         extraWindows: 0,
       },
@@ -438,7 +439,7 @@ describe("pass-through pool assembly (Drew, 2026-11-03)", () => {
     // #1114 the board lost anthropic:claude-pro, commandcode, deepseek
     // and BOTH Antigravity pools, and meta survived only through an
     // exemption hack — while the OpenCode quota read reported all of
-    // them. All thirteen pools now render unconditionally; the dated
+    // them. Every pool now renders unconditionally; the dated
     // reads are the live read's fail-soft fallback, nothing more.
     expect(extractQuotaPools(VIEW, NOW).map((p) => p.id)).toEqual([
       "meta",
@@ -454,6 +455,9 @@ describe("pass-through pool assembly (Drew, 2026-11-03)", () => {
       "_antigravity.claude-gpt",
       "opendesign",
       "deepseek",
+      "mistral",
+      "openrouter",
+      "opencode-go.0x111dev",
     ]);
   });
 
@@ -468,14 +472,19 @@ describe("pass-through pool assembly (Drew, 2026-11-03)", () => {
     }
   });
 
-  test("the issue's fixture disabled set (openrouter/copilot) still emits no pool for them", () => {
-    // No pool ever answered to those providers; with the filter gone
+  test("the issue's fixture disabled set (copilot) still emits no pool for it; openrouter is registered since #10575", () => {
+    // No pool ever answered to github-copilot; with the filter gone
     // the guarantee is structural (POOL_SPECS has no such pool), not
-    // a runtime check.
+    // a runtime check. openrouter was in the same position when this
+    // test was written, but the free-tier door was enabled on
+    // 2026-11-15 and its measured read carries a real monthly
+    // window, so #10575 registered it as a shell pool — this
+    // assertion was updated deliberately in that change, not relaxed
+    // silently.
     const pools = extractQuotaPools(VIEW, NOW);
     for (const p of pools) {
-      expect(p.id).not.toBe("openrouter");
       expect(p.id).not.toBe("github-copilot");
     }
+    expect(pools.map((p) => p.id)).toContain("openrouter");
   });
 });

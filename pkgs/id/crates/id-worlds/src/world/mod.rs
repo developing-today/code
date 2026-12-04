@@ -17,7 +17,6 @@
 //! counts are local to the hosting node and need not converge across partitions.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io::Read;
 
 use anyhow::{Context, Result, bail, ensure};
 use rand::RngExt as _;
@@ -32,30 +31,82 @@ pub use crate::groups::worlds::Isolation;
 /// lives in [`crate::time`] so the crate builds without this feature.
 pub(crate) use crate::time::unix_ms;
 mod actor;
+mod admission_lease;
+pub(crate) mod audit;
 mod clock;
+mod coordinator;
 mod core;
 mod handle;
+mod handoff_operations;
 pub mod hotness;
+mod http_fetch;
+mod journal;
 mod metrics;
+pub mod native_handoff;
+mod provider_broker;
 mod replica;
 mod replication;
 mod replication_receiver;
 pub mod signed;
+pub mod spill_controller;
+pub mod spill_gate;
+pub mod spill_pool;
 mod upgrade;
 mod util;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use actor::{WorldActor, WorldCommand};
+pub(crate) use actor::{
+    AUDIT_TRACE_TARGET, AuditRecord, WorldActor, WorldCommand, emit_audit_record,
+    next_audit_correlation_id,
+};
+pub use admission_lease::{
+    ADMISSION_LEASE_DOMAIN, ADMISSION_LEASE_VERSION, AdmissionLease, AdmissionLeaseError,
+    MAX_ADMISSION_LEASE_DURATION_MS, ReplicaAdmissionGate, SignedAdmissionLease,
+};
+pub use audit::{GrantsState, WorldAuditLog, export_otlp_json, replay_grants};
 pub use clock::{Clock, ManualClock, SystemClock};
+pub use coordinator::{
+    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner, ExportReceipt,
+    HandoffCompletion, HandoffStage, ImportReceipt, ObserveOutcome, ReconcileOutcome,
+    STUCK_THRESHOLD_MS, TransitStage,
+};
 pub(crate) use core::AdminHistoryByteLedger;
 pub use core::WorldCore;
 pub use handle::WorldHandle;
+pub use handoff_operations::{
+    ClientRoute, HandoffOperations, HandoffOpsEntry, HandoffOpsSnapshot, OperationKind, OpsError,
+    RouteDecision, StaleRoute,
+};
 pub use hotness::{FiredSignal, HotnessBand, HotnessReport, HotnessSignal};
+/// The F12.14 portal policy types (code#1068), re-exported so the
+/// handle/hub portal surface names the same types the kernel checks.
+pub use id_caps::portal::{PortalGrantState, PortalGrants, PortalRefusal};
+pub use journal::{
+    CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_APPEND_STAMP, JOURNAL_VERSION_BLOB,
+    JOURNAL_VERSION_CHAT_REFUSAL, JOURNAL_VERSION_CHECKPOINT_PARTS,
+    JOURNAL_VERSION_EXECUTION_PROFILE, JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
+    JOURNAL_VERSION_HTTP_FETCH_SOURCES, JOURNAL_VERSION_INSTALL_POLICY, JOURNAL_VERSION_JOIN_TIMES,
+    JOURNAL_VERSION_KV, JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MIRROR_RECEIPT,
+    JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE, JOURNAL_VERSION_PORTALS,
+    JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
+    JOURNAL_VERSION_PROGRAM_UPGRADE, JOURNAL_VERSION_REGION_HANDOFF,
+    JOURNAL_VERSION_SAFETY_RECORDS, JOURNAL_VERSION_SCHEDULE_RECURRENCE,
+    JOURNAL_VERSION_SIGNED_PLAY, JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET,
+    JOURNAL_VERSION_WRITE_LEASE, JournalAckMode, JournalAdminHistory, JournalEntry,
+    JournalSignedMove, JournalSnapshot, JournalSnapshotSource, MAX_JOURNAL_VERSION, TrustBasis,
+    TrustDecision, WorldJournal, journal_version_required_by,
+};
 pub use metrics::{
     HistogramSnapshot, MetricsSnapshot, RegionWrites, WorldMetrics, WriteLocalitySnapshot,
 };
+pub use native_handoff::{
+    HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,
+    NativeTransportError, bind_native_endpoint, initiate_native_handoff, native_socket_path,
+    serve_native_peer,
+};
+pub(crate) use provider_broker::{BeginRequest, ProviderBroker};
 pub use replica::{
     ReplicaCursor, ReplicaRestore, parse_replica_journal, restore_replica_entries,
     restore_replica_entries_with_runtime, restore_replica_journal,
@@ -78,13 +129,14 @@ pub use upgrade::{
 };
 pub use util::{EventPage, hex_encode, publish_records};
 pub(crate) use util::{
-    constant_time_eq, hex_decode_32, is_pre_fix_mint_display_name, legacy_sanitize_display_name,
-    pre_fix_sanitize_display_name, sanitize_chat, sanitize_display_name, token_digest,
+    blob_decode, blob_encode, blob_id, constant_time_eq, hex_decode, hex_decode_32,
+    is_pre_fix_mint_display_name, legacy_sanitize_display_name, pre_fix_sanitize_display_name,
+    sanitize_chat, sanitize_display_name, token_digest,
 };
 
 /// Identity of one live connection. It stays in memory only and is never part
 /// of a world event or journal entry.
-#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct SessionId(u64);
 
 impl SessionId {
@@ -94,7 +146,13 @@ impl SessionId {
 }
 
 /// A chat participant may send at most this many lines during the rolling window.
+///
+/// The runtime reads the cap from `id_caps::abuse_terms::AbuseTerms`
+/// (#18853); these names stay for the tests that exercise it, and a
+/// test pins them to the terms' defaults.
+#[cfg(test)]
 pub(crate) const CHAT_RATE_BURST: u8 = 50;
+#[cfg(test)]
 pub(crate) const CHAT_RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 /// Maximum host-authorized event history kept for fixture export.
 pub(crate) const MAX_ADMIN_HISTORY_EVENTS: usize = 4096;
@@ -134,6 +192,14 @@ pub struct WorldLimits {
     /// Trim the journal behind a program snapshot once this many events were
     /// committed since the last one. `0` disables checkpointing.
     pub checkpoint_every: u64,
+    /// When the world's journal acknowledges an append relative to the
+    /// sync that makes it durable (#557). Runtime configuration, not
+    /// journaled; the default [`JournalAckMode::Sync`] is the original
+    /// durability-before-ack contract. The relaxed modes trade a
+    /// bounded (or, for `Async`, sync-point-bounded) loss window for
+    /// fewer syncs on the input ack path — see [`JournalAckMode`] for
+    /// the guarantees and when to choose each.
+    pub journal_ack_mode: JournalAckMode,
     /// Minimum tick interval a program may subscribe to, in milliseconds.
     /// Subscriptions below this floor are refused at subscription time.
     pub min_tick_ms: u64,
@@ -142,6 +208,13 @@ pub struct WorldLimits {
     /// Capabilities the server allows any world to use. Runtime configuration,
     /// not journaled; a world's own ceiling and grants only narrow it.
     pub server_caps: BTreeSet<String>,
+    /// Hosts the `http.fetch` provider may fetch from (#1062): the
+    /// admin allowlist. Runtime configuration, not journaled; empty
+    /// by default, which refuses every fetch. Entries are matched
+    /// exactly against the URL's normalized host — no wildcards, no
+    /// implied subdomains. A bare host admits only the scheme's
+    /// default port; `host:port` admits that port only.
+    pub http_fetch_hosts: BTreeSet<String>,
 }
 
 impl Default for WorldLimits {
@@ -155,203 +228,21 @@ impl Default for WorldLimits {
             presentation_bytes: 8192,
             snapshot_bytes: 512 * 1024,
             checkpoint_every: 1000,
+            journal_ack_mode: JournalAckMode::Sync,
             min_tick_ms: 1000,
             grant_on_use: false,
             server_caps: crate::world_caps::default_ceiling_names(),
+            http_fetch_hosts: BTreeSet::new(),
         }
     }
 }
 
-/// Permission scopes granted by a world capability.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WorldScopes(u8);
-
-impl WorldScopes {
-    /// Join the world and receive snapshots/events.
-    pub const JOIN: Self = Self(0b001);
-    /// Send chat messages.
-    pub const CHAT: Self = Self(0b010);
-    /// Submit game input events.
-    pub const INPUT: Self = Self(0b100);
-    /// Mint capabilities with a subset of this set.
-    pub const DELEGATE: Self = Self(0b1000);
-    /// Read chat lines without being able to send them. `CHAT` also reads.
-    pub const HISTORY: Self = Self(0b1_0000);
-    /// Install and upgrade the world's program. Carries no capability,
-    /// network, file or process authority: only the install path reads it.
-    pub const BUILDER: Self = Self(0b10_0000);
-    /// Revoke participants. Carries no capability, network, file or process
-    /// authority: only the revoke path reads it.
-    pub const MODERATOR: Self = Self(0b100_0000);
-    /// Default guest permissions.
-    pub const GUEST: Self = Self(Self::JOIN.0 | Self::CHAT.0 | Self::INPUT.0);
-    /// Every participant scope. The admin authority bits `BUILDER` and
-    /// `MODERATOR` are deliberately excluded: they are issued only by the
-    /// admin, never implied by a ceiling or handed out by a delegator.
-    pub const ALL: Self = Self(Self::GUEST.0 | Self::DELEGATE.0 | Self::HISTORY.0);
-    /// Every bit the type recognizes, including the admin authority bits.
-    /// [`Self::from_bits`] accepts these so a journaled builder or moderator
-    /// capability round-trips, without widening [`Self::ALL`].
-    const ALL_BITS: u8 = Self::ALL.0 | Self::BUILDER.0 | Self::MODERATOR.0;
-
-    /// Every recognized bit, including the admin authority bits. Used as
-    /// the seed for authority-aware effective-scope computation: unlike
-    /// [`Self::ALL`], this lets an admin-issued `BUILDER` / `MODERATOR`
-    /// bit survive the ancestor-chain intersection in
-    /// `WorldCore::authorize` (design #835 phase 2). It grants nothing on
-    /// its own — the chain intersection only ever removes bits.
-    pub(crate) const fn all_recognized() -> Self {
-        Self(Self::ALL_BITS)
-    }
-
-    /// Whether this set includes the builder authority (install modules).
-    #[must_use]
-    pub const fn is_builder(self) -> bool {
-        self.contains(Self::BUILDER)
-    }
-
-    /// Whether this set includes the moderator authority (revoke participants).
-    #[must_use]
-    pub const fn is_moderator(self) -> bool {
-        self.contains(Self::MODERATOR)
-    }
-
-    /// Role presets used by `id world invite --role`. `spectator` joins and
-    /// sees the world but not the chat; `observer` also reads chat without
-    /// sending it; `player` submits input; `guest` (the default) also chats;
-    /// `delegator` additionally mints narrower capabilities for others;
-    /// `builder` additionally installs modules; `moderator` additionally
-    /// revokes participants.
-    ///
-    /// The names are stable; the mapping to scopes is part of the protocol.
-    #[must_use]
-    pub fn from_role(name: &str) -> Option<Self> {
-        match name {
-            "spectator" => Some(Self::JOIN),
-            "observer" => Some(Self(Self::JOIN.0 | Self::HISTORY.0)),
-            "player" => Some(Self(Self::JOIN.0 | Self::INPUT.0)),
-            "guest" => Some(Self::GUEST),
-            "delegator" => Some(Self(Self::GUEST.0 | Self::DELEGATE.0)),
-            "builder" => Some(Self(Self::GUEST.0 | Self::BUILDER.0)),
-            "moderator" => Some(Self(Self::GUEST.0 | Self::MODERATOR.0)),
-            _ => None,
-        }
-    }
-
-    /// The names accepted by [`Self::from_role`].
-    pub const ROLES: &'static [&'static str] = &[
-        "spectator",
-        "observer",
-        "player",
-        "guest",
-        "delegator",
-        "builder",
-        "moderator",
-    ];
-
-    /// Raw scope bits, as journaled.
-    #[must_use]
-    pub const fn bits(self) -> u8 {
-        self.0
-    }
-
-    /// Scopes from raw bits; `None` if any bit names no scope. The admin
-    /// authority bits round-trip here even though they are outside [`Self::ALL`].
-    #[must_use]
-    pub const fn from_bits(bits: u8) -> Option<Self> {
-        if bits & !Self::ALL_BITS == 0 {
-            Some(Self(bits))
-        } else {
-            None
-        }
-    }
-
-    /// Every scope either set includes.
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Only the scopes both sets include.
-    #[must_use]
-    pub const fn intersect(self, other: Self) -> Self {
-        Self(self.0 & other.0)
-    }
-
-    /// Whether this scope set includes `required`.
-    #[must_use]
-    pub const fn contains(self, required: Self) -> bool {
-        self.0 & required.0 == required.0
-    }
-
-    /// This set with the scopes it includes by implication: `CHAT` reads, so
-    /// it carries `HISTORY`. Apply it wherever sets are compared as sets.
-    #[must_use]
-    pub const fn implied(self) -> Self {
-        if self.contains(Self::CHAT) {
-            Self(self.0 | Self::HISTORY.0)
-        } else {
-            self
-        }
-    }
-
-    /// Whether a participant with this set may see chat lines.
-    #[must_use]
-    pub const fn reads_chat(self) -> bool {
-        self.0 & (Self::CHAT.0 | Self::HISTORY.0) != 0
-    }
-
-    /// The scopes a delegate of this set may hold: a subset that keeps `JOIN`.
-    /// `None` unless this set includes `DELEGATE` and `requested` is a subset.
-    /// A set with `CHAT` may delegate `HISTORY`, which `CHAT` includes.
-    #[must_use]
-    pub const fn attenuate(self, requested: Self) -> Option<Self> {
-        if self.contains(Self::DELEGATE)
-            && requested.contains(Self::JOIN)
-            && self.implied().contains(requested)
-        {
-            Some(requested)
-        } else {
-            None
-        }
-    }
-
-    /// Whether a participant with this set may cause the effect `cap`. Every
-    /// connected participant may read; `chat.say` also needs `CHAT`.
-    #[must_use]
-    pub fn allows_effect(self, cap: &str) -> bool {
-        match crate::world_caps::PROVIDER_REGISTRY
-            .get(cap)
-            .map_or(crate::world_caps::RequiredScope::Join, |provider| {
-                provider.required_scope
-            }) {
-            crate::world_caps::RequiredScope::Chat => self.contains(Self::CHAT),
-            // Reading chat needs only the right to read it (`CHAT` or
-            // `HISTORY`), the same rule the event stream applies.
-            crate::world_caps::RequiredScope::ChatRead => self.reads_chat(),
-            crate::world_caps::RequiredScope::Join => self.contains(Self::JOIN),
-        }
-    }
-
-    /// Scopes named on the wire (`join`, `chat`, `history`, `input`,
-    /// `delegate`, `builder`, `moderator`), or `None` if a name is unknown.
-    #[must_use]
-    pub fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        names.into_iter().try_fold(Self(0), |scopes, name| {
-            let bit = match name {
-                "join" => Self::JOIN,
-                "chat" => Self::CHAT,
-                "history" => Self::HISTORY,
-                "input" => Self::INPUT,
-                "delegate" => Self::DELEGATE,
-                "builder" => Self::BUILDER,
-                "moderator" => Self::MODERATOR,
-                _ => return None,
-            };
-            Some(Self(scopes.0 | bit.0))
-        })
-    }
-}
+/// Permission scopes granted by a world capability. The definition
+/// lives in `id-caps` ([`id_caps::world_scopes::WorldScopes`]) so
+/// `id-directory` can name the vocabulary without depending on this
+/// crate (crate split step 6a, #4409); re-exported here at its
+/// historical path.
+pub use id_caps::world_scopes::WorldScopes;
 
 /// Bearer secret that grants access to one world. Never serialize it into a snapshot.
 #[derive(Clone, PartialEq, Eq)]
@@ -450,6 +341,20 @@ pub enum WorldEventKind {
         /// The event's JSON.
         event: String,
     },
+    /// A user-visible outbound notification from the world's program,
+    /// sent through the `notify` provider (#1062, F12.5). Host-authored:
+    /// `participant_id` is zero, the host commits it on the program's
+    /// behalf once the grant/ceiling decision and the rate bound pass.
+    /// Broadcast to participant sessions and retained like any committed
+    /// event, but it is not a chat line: it never enters chat history,
+    /// and the join projection shows it to every participant, not only
+    /// chat readers. Journals carrying one require
+    /// [`JOURNAL_VERSION_NOTIFY`].
+    Notification {
+        /// Notification text, UTF-8 and control-character sanitized,
+        /// bounded by the world's `chat_bytes` limit.
+        text: String,
+    },
     /// A world admin installed a new program. `participant_id` is zero for
     /// this host-authored event.
     ProgramInstalled {
@@ -457,6 +362,9 @@ pub enum WorldEventKind {
         module_hash: String,
         /// Seed passed to the program's `init`; with the module and the
         /// inputs after this event it reproduces the program state exactly.
+        /// After an upgrade that carried state (#8546), replay starts from
+        /// the carried snapshot instead of `init(seed)`, then applies the
+        /// inputs after this event.
         /// Journal/admin only: join projections redact it to zero (#240).
         #[serde(default)]
         seed: u64,
@@ -486,6 +394,92 @@ pub enum ModuleProvenance {
     /// The module was forked from another world: the world's state and module
     /// were copied at the fork point, with the origin recorded.
     Fork(ForkProvenance),
+    /// The module was sideloaded from a verified program bundle (#8280,
+    /// design D4): the install record names the bundle's identity, ABI,
+    /// lineage and signature. Journals carrying it need
+    /// [`JOURNAL_VERSION_PROGRAM_BUNDLE`].
+    Bundle(BundleProvenance),
+}
+
+impl ModuleProvenance {
+    /// Whether this provenance is a program-bundle install, which an older
+    /// binary cannot read.
+    #[must_use]
+    pub const fn is_bundle(&self) -> bool {
+        matches!(self, Self::Bundle(_))
+    }
+}
+
+/// How a bundle install follows later versions of its program (D4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallPolicy {
+    /// Exactly this content hash; nothing changes without a new install.
+    #[default]
+    Pinned,
+    /// Discover later versions on this install's exact (author, name) line.
+    Tracking,
+}
+
+impl InstallPolicy {
+    /// Whether this install opts into update discovery for `candidate`.
+    /// This does not authorize applying an update; that remains a separate
+    /// owner decision/flow.
+    #[must_use]
+    pub fn tracks(
+        self,
+        installed: &crate::program_bundle::ProgramIdentity,
+        candidate: &crate::program_bundle::ProgramIdentity,
+    ) -> bool {
+        self == Self::Tracking && installed.same_channel(candidate)
+    }
+}
+
+/// The install record of a sideloaded program bundle (#8280).
+///
+/// It keeps what the verified bundle stated with the install event, so the
+/// world's history says which program, by whom, forked from what, is
+/// running.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BundleProvenance {
+    /// Provenance record schema, independent of the world journal version.
+    pub schema_version: u8,
+    /// The program's D1 identity; its content hash is the module hash.
+    pub program: crate::program_bundle::ProgramIdentity,
+    /// The guest ABI the bundle declared.
+    pub abi: crate::program_bundle::AbiDescriptor,
+    /// Ancestors, oldest first; empty for an original.
+    pub lineage: Vec<crate::program_bundle::ProgramIdentity>,
+    /// The author's licence statement, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub licence: Option<String>,
+    /// The verified bundle signature, lower-case hex.
+    pub bundle_signature: String,
+    /// Exact signed manifest bytes needed by a client-side release verifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_manifest: Option<String>,
+    /// Browser-verifiable signature over the manifest and SHA-256 of the
+    /// installed module bytes. Absent on legacy bundles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_proof_signature: Option<String>,
+    /// Signature that proves the installed module bytes came from the author.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module_signature: Option<String>,
+    /// The server trust-list decision that admitted this installed bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher_trust: Option<TrustDecision>,
+    /// How this install follows later versions.
+    #[serde(default)]
+    pub policy: InstallPolicy,
+}
+
+impl BundleProvenance {
+    /// Whether a candidate belongs to this install's opted-in update channel.
+    /// Fork lineage is deliberately not part of channel identity.
+    #[must_use]
+    pub fn tracks(&self, candidate: &crate::program_bundle::ProgramIdentity) -> bool {
+        self.policy.tracks(&self.program, candidate)
+    }
 }
 
 /// Provenance recorded when one world is forked from another (F12.2). It
@@ -591,6 +585,46 @@ pub enum Authority {
     Admin,
     /// A signed request made with this public key, as lower-case hex.
     Signed(String),
+}
+
+impl Authority {
+    /// The governance actions the process admin token carries: every
+    /// recognized action except `SUCCEED`. The governance design record
+    /// (`pkgs/id/book/design/governance-capabilities.md`, #18842) says
+    /// succession is granted explicitly or not at all, so an operator
+    /// token does not carry it implicitly.
+    pub const OPERATOR_GOVERNANCE: id_caps::governance::GovernanceScopes =
+        id_caps::governance::GovernanceScopes::MODERATION
+            .union(id_caps::governance::GovernanceScopes::ADMIT)
+            .union(id_caps::governance::GovernanceScopes::EXPEL)
+            .union(id_caps::governance::GovernanceScopes::DELEGATE);
+
+    /// The governance actions this authority may take in a world with
+    /// this directory (#18842). The admin token carries
+    /// [`Self::OPERATOR_GOVERNANCE`]. A signed key carries the
+    /// transitional moderator preset
+    /// ([`GovernanceScopes::MODERATION`](id_caps::governance::GovernanceScopes::MODERATION))
+    /// when the directory marks its account a moderator, and nothing
+    /// otherwise.
+    #[must_use]
+    pub fn governance_scopes(
+        &self,
+        directory: &crate::directory::Directory,
+    ) -> id_caps::governance::GovernanceScopes {
+        match self {
+            Self::Admin => Self::OPERATOR_GOVERNANCE,
+            Self::Signed(key) => {
+                if directory
+                    .account_for_key(key)
+                    .is_some_and(|account| directory.is_moderator(&account))
+                {
+                    id_caps::governance::GovernanceScopes::MODERATION
+                } else {
+                    id_caps::governance::GovernanceScopes::EMPTY
+                }
+            }
+        }
+    }
 }
 
 /// Which side of a region-seam handoff a [`HandoffTransferState`] records
@@ -730,14 +764,21 @@ pub const WRITE_LEASE_RENEWAL_INTERVAL_MS: u64 = 10_000;
 /// Why the append gate refused a writer (design #2819, phase 2 of
 /// issue #3804). A refusal is retryable in every case: the writer catches
 /// up, waits for a grant, or retries under the new holder.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]
 pub enum LeaseRejectionReason {
-    /// The writer is not the current lease holder (or there is none).
+    /// No holder stands while the authority is fencing and selecting a
+    /// successor. The caller should retry with backoff against the pool.
+    #[error("world write rejected: holder_lost (retryable)")]
+    HolderLost,
+    /// The writer is not the current lease holder in steady state.
+    #[error("world write rejected: not_holder (retryable)")]
     NotHolder,
     /// The writer presented an epoch other than the current one.
+    #[error("world write rejected: stale_epoch (retryable)")]
     StaleEpoch,
     /// The current lease term had expired on the authority's clock.
+    #[error("world write rejected: expired (retryable)")]
     Expired,
 }
 
@@ -777,6 +818,13 @@ pub struct WriteLeaseTransition {
     /// Why a revocation happened; absent for other kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The transition's durable per-world journal position (#13711):
+    /// strictly increasing across the lease history in journal order.
+    /// `0` means unstamped: a transition recorded before positions
+    /// existed. A checkpoint carries this whole history, so a
+    /// position survives compaction exactly when its transition does.
+    #[serde(default)]
+    pub position: u64,
 }
 
 /// One rejected stale append attempt, as the append authority audited
@@ -799,6 +847,10 @@ pub struct LeaseWriteRejection {
     /// When the authority received the attempt, in unix milliseconds
     /// on the authority's clock.
     pub received_at_ms: u64,
+    /// The audit's durable per-world journal position (#13711);
+    /// `0` means unstamped (pre-positions entry).
+    #[serde(default)]
+    pub position: u64,
 }
 
 /// One entry in a [`WriteLease`]'s audit history, in journal order.
@@ -815,6 +867,117 @@ pub enum WriteLeaseHistory {
     Transition(WriteLeaseTransition),
     /// A rejected append attempt the authority audited.
     Rejection(LeaseWriteRejection),
+}
+
+/// One mirror sync round's confirmed position (#13938 item 2): the
+/// newest journal position — a [`ReplicationCursor`] ordinal, the
+/// count of journal entries absorbed — that the mirror had durably
+/// confirmed for `writer` at `epoch` when the round completed.
+///
+/// Receipts are produced per sync round, validated by
+/// `WorldCore::record_mirror_receipt` (current epoch and lease holder
+/// only, positions monotonic within an epoch), and journaled as
+/// [`JournalEntry::MirrorPositionReceipt`] so a crash between the
+/// sync round and a lease handoff cannot lose the confirmed position:
+/// replay rebuilds the newest receipt for the current epoch, and the
+/// replay barrier a handoff arms targets exactly this position.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MirrorPositionReceipt {
+    /// The mirror-confirmed journal position (a replication-cursor
+    /// ordinal).
+    pub position: u64,
+    /// The write-lease epoch the confirmed position belongs to.
+    pub epoch: u64,
+    /// The write-lease holder whose appends the mirror confirmed.
+    pub writer: String,
+}
+
+/// The replay barrier standing between a lease handoff and the
+/// incoming writer's first append (#13938 item 2): armed when the
+/// write lease changes hands, targeting the mirror-confirmed position
+/// for the outgoing writer's last epoch. While it stands, the persist
+/// funnel refuses every mutation append with
+/// [`ReplayBarrierError::NotCleared`] — refused, never silently
+/// queued. It clears exactly when the replayed (consumed) journal
+/// position reaches `target_position`.
+///
+/// Oracle: no writer appends past the replay barrier, and the barrier
+/// position always equals the newest mirror position receipt for the
+/// current epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayBarrier {
+    /// The mirror-confirmed journal position replay must reach
+    /// before the incoming writer may append: the newest
+    /// [`MirrorPositionReceipt`] position recorded for
+    /// `outgoing_epoch`.
+    pub target_position: u64,
+    /// The outgoing writer's lease epoch — the epoch the target
+    /// receipt was recorded under.
+    pub outgoing_epoch: u64,
+}
+
+/// Why the replay barrier refused an operation (#13938 item 2). Every
+/// refusal is typed so the append boundary can report — and tests can
+/// assert — exactly which barrier rule fired; a refused append is
+/// never silently queued.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ReplayBarrierError {
+    /// The barrier still stands: replay has consumed
+    /// `replayed_position` of the `target_position` journal entries
+    /// the mirror confirmed for the outgoing epoch, so a mutation
+    /// append is refused until replay catches up.
+    #[error(
+        "replay barrier not cleared: replay consumed position {replayed_position} \
+         of mirror-confirmed position {target_position} for epoch {outgoing_epoch}"
+    )]
+    NotCleared {
+        /// Journal position replay has consumed so far.
+        replayed_position: u64,
+        /// Mirror-confirmed position the barrier targets.
+        target_position: u64,
+        /// The outgoing writer's epoch the target belongs to.
+        outgoing_epoch: u64,
+    },
+    /// A mirror position receipt names an epoch other than the
+    /// current write-lease epoch: a stale-epoch receipt is refused
+    /// and never clears — or moves — the barrier.
+    #[error(
+        "mirror position receipt is for epoch {receipt_epoch}, \
+         but the write lease is at epoch {current_epoch}"
+    )]
+    StaleEpoch {
+        /// The epoch the receipt names.
+        receipt_epoch: u64,
+        /// The write-lease epoch in force.
+        current_epoch: u64,
+    },
+    /// A mirror position receipt names a writer other than the
+    /// current write-lease holder.
+    #[error(
+        "mirror position receipt names writer {receipt_writer:?}, \
+         but the write lease is held by {current_holder:?}"
+    )]
+    WriterMismatch {
+        /// The writer the receipt names.
+        receipt_writer: String,
+        /// The write-lease holder in force.
+        current_holder: String,
+    },
+    /// A mirror position receipt for the current epoch confirms a
+    /// position behind the newest receipt already recorded for that
+    /// epoch: confirmed positions are monotonic within an epoch.
+    #[error(
+        "mirror position receipt position {receipt_position} regresses \
+         behind the confirmed position {confirmed_position} for epoch {epoch}"
+    )]
+    PositionRegressed {
+        /// The position the refused receipt confirms.
+        receipt_position: u64,
+        /// The newest position already confirmed for the epoch.
+        confirmed_position: u64,
+        /// The epoch both receipts belong to.
+        epoch: u64,
+    },
 }
 
 /// The journal-resident write lease for one world (design #2819,
@@ -886,6 +1049,27 @@ impl WriteLease {
         *self == Self::bootstrap()
     }
 
+    /// The highest stamped journal position in the lease history
+    /// (#13711): the replay watermark — a successor that has
+    /// replayed this history has replayed through this position.
+    /// `0` when no transition or audit in the history carries a
+    /// stamped position (a world that never spilled, or a legacy
+    /// journal whose lease entries predate positions). History is
+    /// append-only and positions strictly increase in journal order,
+    /// so this is also the position the next live lease record
+    /// must exceed.
+    #[must_use]
+    pub fn last_position(&self) -> u64 {
+        self.history
+            .iter()
+            .map(|entry| match entry {
+                WriteLeaseHistory::Transition(transition) => transition.position,
+                WriteLeaseHistory::Rejection(rejection) => rejection.position,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Whether `now_ms` is past the current term. An untermed holder
     /// never expires; a world with no holder has nothing to expire.
     #[must_use]
@@ -909,6 +1093,9 @@ impl WriteLease {
         presented_epoch: u64,
         now_ms: u64,
     ) -> Result<(), LeaseRejectionReason> {
+        if self.holder.is_none() {
+            return Err(LeaseRejectionReason::HolderLost);
+        }
         if self.holder.as_deref() != Some(writer) {
             return Err(LeaseRejectionReason::NotHolder);
         }
@@ -918,6 +1105,20 @@ impl WriteLease {
         if self.is_expired(now_ms) {
             return Err(LeaseRejectionReason::Expired);
         }
+        Ok(())
+    }
+
+    /// A stamped journal position must advance past every stamped
+    /// position already in the history (#13711); `0` is the
+    /// unstamped legacy marker and neither advances the order nor
+    /// violates it. Checked after the domain validation, so a bad
+    /// epoch or holder reports its own error first.
+    fn ensure_position_advances(&self, position: u64) -> Result<()> {
+        ensure!(
+            position == 0 || position > self.last_position(),
+            "journal lease position {position} does not advance past {}",
+            self.last_position()
+        );
         Ok(())
     }
 
@@ -933,6 +1134,7 @@ impl WriteLease {
         holder: &str,
         epoch: u64,
         expires_at_ms: Option<u64>,
+        position: u64,
     ) -> Result<()> {
         ensure!(
             self.holder.is_none(),
@@ -940,6 +1142,7 @@ impl WriteLease {
             self.holder
         );
         self.advance_epoch(epoch, "grant")?;
+        self.ensure_position_advances(position)?;
         self.holder = Some(holder.to_owned());
         self.expires_at_ms = expires_at_ms;
         self.history
@@ -950,6 +1153,7 @@ impl WriteLease {
                 epoch,
                 expires_at_ms,
                 reason: None,
+                position,
             }));
         Ok(())
     }
@@ -961,7 +1165,13 @@ impl WriteLease {
     ///
     /// A renewal by a non-holder, under a different epoch, or moving
     /// the expiry backwards.
-    pub fn apply_renew(&mut self, holder: &str, epoch: u64, expires_at_ms: u64) -> Result<()> {
+    pub fn apply_renew(
+        &mut self,
+        holder: &str,
+        epoch: u64,
+        expires_at_ms: u64,
+        position: u64,
+    ) -> Result<()> {
         ensure!(
             self.holder.as_deref() == Some(holder),
             "journal renews the write lease for {holder:?}, held by {:?}",
@@ -977,6 +1187,7 @@ impl WriteLease {
                 .is_none_or(|current| expires_at_ms >= current),
             "journal renewal moves the write lease expiry backwards"
         );
+        self.ensure_position_advances(position)?;
         self.expires_at_ms = Some(expires_at_ms);
         self.history
             .push(WriteLeaseHistory::Transition(WriteLeaseTransition {
@@ -986,6 +1197,7 @@ impl WriteLease {
                 epoch,
                 expires_at_ms: Some(expires_at_ms),
                 reason: None,
+                position,
             }));
         Ok(())
     }
@@ -1004,6 +1216,7 @@ impl WriteLease {
         to: &str,
         epoch: u64,
         expires_at_ms: Option<u64>,
+        position: u64,
     ) -> Result<()> {
         ensure!(
             self.holder.as_deref() == Some(from),
@@ -1011,6 +1224,7 @@ impl WriteLease {
             self.holder
         );
         self.advance_epoch(epoch, "handoff")?;
+        self.ensure_position_advances(position)?;
         self.holder = Some(to.to_owned());
         self.expires_at_ms = expires_at_ms;
         self.history
@@ -1021,6 +1235,7 @@ impl WriteLease {
                 epoch,
                 expires_at_ms,
                 reason: None,
+                position,
             }));
         Ok(())
     }
@@ -1033,13 +1248,20 @@ impl WriteLease {
     ///
     /// A revocation of a non-holder, or an epoch that is not
     /// `current + 1`.
-    pub fn apply_revoke(&mut self, former_holder: &str, epoch: u64, reason: &str) -> Result<()> {
+    pub fn apply_revoke(
+        &mut self,
+        former_holder: &str,
+        epoch: u64,
+        reason: &str,
+        position: u64,
+    ) -> Result<()> {
         ensure!(
             self.holder.as_deref() == Some(former_holder),
             "journal revokes the write lease from {former_holder:?}, held by {:?}",
             self.holder
         );
         self.advance_epoch(epoch, "revocation")?;
+        self.ensure_position_advances(position)?;
         self.holder = None;
         self.expires_at_ms = None;
         self.history
@@ -1050,6 +1272,7 @@ impl WriteLease {
                 epoch,
                 expires_at_ms: None,
                 reason: Some(reason.to_owned()),
+                position,
             }));
         Ok(())
     }
@@ -1093,6 +1316,7 @@ impl WriteLease {
             "journal audits rejected write {:?} twice",
             rejection.operation_id
         );
+        self.ensure_position_advances(rejection.position)?;
         self.history.push(WriteLeaseHistory::Rejection(rejection));
         Ok(())
     }
@@ -1118,6 +1342,7 @@ impl WriteLease {
                             .context("lease grant transition names no holder")?,
                         transition.epoch,
                         transition.expires_at_ms,
+                        transition.position,
                     )?,
                     LeaseTransitionKind::Renewed => replayed.apply_renew(
                         transition
@@ -1128,6 +1353,7 @@ impl WriteLease {
                         transition
                             .expires_at_ms
                             .context("lease renewal transition names no expiry")?,
+                        transition.position,
                     )?,
                     LeaseTransitionKind::HandedOff => replayed.apply_handoff(
                         transition
@@ -1140,6 +1366,7 @@ impl WriteLease {
                             .context("lease handoff transition names no target")?,
                         transition.epoch,
                         transition.expires_at_ms,
+                        transition.position,
                     )?,
                     LeaseTransitionKind::Revoked => replayed.apply_revoke(
                         transition
@@ -1151,6 +1378,7 @@ impl WriteLease {
                             .reason
                             .as_deref()
                             .context("lease revocation transition names no reason")?,
+                        transition.position,
                     )?,
                 },
                 WriteLeaseHistory::Rejection(rejection) => {
@@ -1174,115 +1402,6 @@ impl WriteLease {
         self.epoch = epoch;
         Ok(())
     }
-}
-
-/// One durable fact in the region coordinator's own journal (#3870 phase 1,
-/// design #2818 §3). The coordinator records and recovers handoff progress;
-/// it never stores entity payloads and never emulates a cross-region
-/// transaction. Phase 4 of #3870 builds the coordinator state machine on
-/// these records; this packet fixes their format.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "entry", rename_all = "snake_case")]
-pub enum CoordinatorJournalEntry {
-    /// A handoff was requested. Persisted before any shard side effect.
-    HandoffStarted {
-        /// Random 128-bit handoff ID, as hex.
-        handoff_id: String,
-        /// Application-defined stable entity reference.
-        entity_ref: String,
-        /// Region the entity leaves.
-        source_region: String,
-        /// Region the entity enters.
-        target_region: String,
-        /// Owner epoch the coordinator expects at the source.
-        expected_owner_epoch: u64,
-        /// Region-map epoch observed when the transfer was requested.
-        region_map_epoch: u64,
-        /// Program module hash both regions must run for v1.
-        program_module_hash: String,
-        /// Versioned payload schema name.
-        payload_schema: String,
-        /// Unix milliseconds the handoff was requested (operator
-        /// visibility only; ordering comes from journal order).
-        requested_at: u64,
-    },
-    /// The coordinator verified the source's durable, applied export
-    /// receipt for this handoff.
-    HandoffExportObserved {
-        /// Handoff ID.
-        handoff_id: String,
-        /// Digest of the exported payload.
-        payload_digest: String,
-        /// Unix milliseconds the receipt was observed.
-        observed_at: u64,
-    },
-    /// The coordinator verified the destination's durable, applied import
-    /// receipt for this handoff.
-    HandoffImportObserved {
-        /// Handoff ID.
-        handoff_id: String,
-        /// Digest of the imported payload.
-        payload_digest: String,
-        /// Unix milliseconds the receipt was observed.
-        observed_at: u64,
-    },
-    /// The handoff completed: the destination's matching import is durable
-    /// and applied. Persisted before the coordinator changes its in-memory
-    /// owner map or exposes the destination.
-    HandoffCompleted {
-        /// Handoff ID.
-        handoff_id: String,
-        /// Application-defined stable entity reference.
-        entity_ref: String,
-        /// Region the entity left.
-        source_region: String,
-        /// Region the entity entered.
-        target_region: String,
-        /// Digest of the transferred payload.
-        payload_digest: String,
-        /// Owner epoch at the destination (`prior + 1`).
-        new_owner_epoch: u64,
-        /// Region-map epoch after this completion.
-        new_region_map_epoch: u64,
-        /// Program module hash the transfer ran under.
-        program_module_hash: String,
-        /// Versioned payload schema name.
-        payload_schema: String,
-    },
-    /// A handoff was cancelled. Legal only before the source export
-    /// committed; the coordinator must first prove no export exists.
-    HandoffCancelled {
-        /// Handoff ID.
-        handoff_id: String,
-        /// Application-defined stable entity reference.
-        entity_ref: String,
-        /// Why the handoff was cancelled.
-        reason: String,
-    },
-}
-
-/// The basis on which the module trust gate admitted a module (#1069).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TrustBasis {
-    /// A publisher signature verified against the configured trust list.
-    SignatureVerified,
-    /// No trust list is configured, so the gate admits any module.
-    NoTrustList,
-    /// The server compiled the module from source itself, so the upload
-    /// trust gate does not apply.
-    ServerCompiled,
-}
-
-/// A trust gate decision recorded in the journal as part of the
-/// install event it admitted (#1069): the basis, and the publisher key
-/// when one verified.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TrustDecision {
-    /// The basis on which the module was admitted.
-    pub basis: TrustBasis,
-    /// Hex public key of the verifying publisher, if any.
-    pub publisher: Option<String>,
 }
 
 /// A capability authorization denial (design #835): the typed root of
@@ -1319,700 +1438,6 @@ pub fn is_capability_denied(error: &anyhow::Error) -> bool {
     error
         .chain()
         .any(|cause| cause.downcast_ref::<CapabilityDenied>().is_some())
-}
-
-/// One durable fact about a world, in commit order.
-///
-/// Capability secrets are never journaled, only their SHA-256 digests, so a
-/// leaked journal cannot be used to join. Replaying a journal rebuilds the
-/// participants, the event sequence, and (with the module bytes) the program.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "entry", rename_all = "snake_case")]
-pub enum JournalEntry {
-    /// First entry of every journal.
-    Created {
-        /// World this journal belongs to.
-        world_id: String,
-        /// Journal format version.
-        version: u32,
-    },
-    /// A capability was issued.
-    Issued {
-        /// The new participant.
-        participant: Participant,
-        /// Hex SHA-256 of the bearer capability.
-        digest: String,
-        /// Granted scopes (bit set).
-        scopes: u8,
-        /// The capability this one was delegated from, if any.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parent: Option<u64>,
-        /// Unix milliseconds at which the capability stops working.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        expires_at: Option<u64>,
-        /// Committed chat and input actions the capability may take. Host-local:
-        /// only a capability the host issued has one, never a delegation.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        uses: Option<u32>,
-        /// Actions already taken, written at checkpoint so counts survive compaction.
-        /// Host-local, like `uses`.
-        #[serde(default)]
-        used: u32,
-        /// Account the capability acts for; its ceiling and friendships bound it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        subject: Option<String>,
-    },
-    /// A capability was revoked, with every capability delegated from it.
-    /// Replay revokes the same tree.
-    Revoked {
-        /// Participant whose capability was revoked.
-        participant_id: u64,
-        /// The moderator participant who revoked it, when the revoke came
-        /// from a moderator scope rather than the admin. `None` means admin.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        by: Option<u64>,
-    },
-    /// A builder-scoped participant installed a program. Journal-only: it is
-    /// the audit record for the builder authority, written alongside the
-    /// `ProgramInstalled` event that carries the install itself.
-    BuilderInstalled {
-        /// The builder participant who installed the program.
-        by: u64,
-        /// The hash of the installed module.
-        module_hash: String,
-        /// The seed the program was installed with.
-        seed: u64,
-    },
-    /// The world was forked from another world (F12.2). Journal-only: the
-    /// copied entries already reproduce the parent's state, and this entry
-    /// records the origin so a fork can trace its provenance.
-    Forked {
-        /// The world this one was forked from.
-        from_world_id: String,
-        /// The content hash of the module at the fork point.
-        from_module_hash: String,
-        /// Whether the fork was marked reusable as a template.
-        template: bool,
-        /// The sequence the parent had reached when the fork was taken.
-        at_sequence: u64,
-    },
-    /// A sequenced event was committed.
-    Committed {
-        /// The event.
-        event: WorldEvent,
-    },
-    /// A host event delivered to the program (capability result, tick,
-    /// presence). Delivered with sequence 0; the program saw it, so replay
-    /// must too.
-    System {
-        /// The event as it was delivered.
-        event: WorldEvent,
-    },
-    /// The world's granted capability set, written whole on every change.
-    CapsGranted {
-        /// Capability names.
-        granted: Vec<String>,
-    },
-    /// The world's capability ceiling, written whole on every change. Absent
-    /// means the whole catalog. Checkpoints carry it in `caps_ceiling`.
-    CapsCeiling {
-        /// Capability names the world allows.
-        ceiling: Vec<String>,
-    },
-    /// The world's requested execution profile. Limits are resolved against
-    /// the current server hard ceilings when a program instance is created.
-    ExecutionProfile {
-        /// Per-world resource requests; omitted fields inherit server limits.
-        profile: crate::world_limits::WorldExecutionProfile,
-    },
-    /// The world's isolation, written whole on every change. Absent means
-    /// [`Isolation::Isolated`].
-    Isolation {
-        /// The new isolation.
-        isolation: Isolation,
-    },
-    /// Whether other unisolated worlds may write here, set by a moderator or
-    /// the admin. `enabled: false` also clears a force. Absent means off.
-    CrossWorldWrite {
-        /// The new setting.
-        enabled: bool,
-    },
-    /// The admin forced cross-world writes on. Absent means not forced.
-    CrossWorldWriteForced,
-    /// The world's file scope, written whole on every change. Absent means confined.
-    FileScope {
-        /// The new scope.
-        scope: FileScope,
-    },
-    /// Whether the admin let an isolated world write files. Absent means off.
-    FileWriteOverride {
-        /// The new setting.
-        enabled: bool,
-    },
-    /// A `schedule.at` request was accepted: `id` fires once, at `at_ms` (unix
-    /// milliseconds). Written before the request's result is delivered.
-    ScheduleSet {
-        /// The schedule's id, unique among pending schedules.
-        id: String,
-        /// When it fires, in unix milliseconds.
-        at_ms: u64,
-    },
-    /// A pending schedule was cancelled before it fired.
-    ScheduleCancelled {
-        /// The cancelled schedule's id.
-        id: String,
-    },
-    /// A pending schedule fired. It follows the fire's `System` entry, which
-    /// the program accepted first, so the schedule is consumed only once its
-    /// delivery is durable.
-    ScheduleFired {
-        /// The fired schedule's id.
-        id: String,
-    },
-    /// An application-owned entity was exported to another region shard
-    /// (#3870 phase 1, design #2818 §3). Written persist-before-apply: once
-    /// this entry is durable the source is fenced for `entity_ref` and this
-    /// entry is the durable recovery copy of the payload until the
-    /// coordinator journals completion.
-    EntityExported {
-        /// Coordinator-generated handoff ID (hex); the receipt key.
-        handoff_id: String,
-        /// Application-defined stable entity reference.
-        entity_ref: String,
-        /// Region exporting the entity.
-        source_region: String,
-        /// Region importing the entity.
-        target_region: String,
-        /// Owner epoch at the source before this handoff.
-        prior_owner_epoch: u64,
-        /// The host-originated system event removing the entity; replay
-        /// applies it from this same durable fact.
-        source_event: WorldEvent,
-        /// Versioned payload schema name.
-        payload_schema: String,
-        /// Program module hash the destination must match.
-        program_module_hash: String,
-        /// The complete entity snapshot (bounded by the transfer payload
-        /// cap; the cap itself is enforced from phase 2 of #3870).
-        payload: Vec<u8>,
-        /// Digest of `payload`.
-        payload_digest: String,
-    },
-    /// An application-owned entity was imported from another region shard
-    /// (#3870 phase 1, design #2818 §3). Written persist-before-apply; the
-    /// durable receipt for `handoff_id`. An exact retry returns the
-    /// existing receipt; the same ID with a different digest is a hard
-    /// conflict (phase 3 of #3870).
-    EntityImported {
-        /// Coordinator-generated handoff ID (hex); the dedupe key.
-        handoff_id: String,
-        /// Application-defined stable entity reference.
-        entity_ref: String,
-        /// Region that exported the entity.
-        source_region: String,
-        /// Region importing the entity.
-        target_region: String,
-        /// Owner epoch at the source before this handoff.
-        prior_owner_epoch: u64,
-        /// Owner epoch at this destination (`prior_owner_epoch + 1`).
-        new_owner_epoch: u64,
-        /// Program module hash, matched against the export before commit.
-        program_module_hash: String,
-        /// Versioned payload schema name.
-        payload_schema: String,
-        /// Digest of the imported payload.
-        payload_digest: String,
-        /// The host-originated system event adding the entity (it carries
-        /// the payload, hex-encoded, per design #2818 §3).
-        destination_event: WorldEvent,
-    },
-    /// A write lease was granted while no holder stood (design #2819,
-    /// phase 2 of issue #3804). Authority-only: the append authority
-    /// writes this, never a lease holder on its own behalf. `epoch` is
-    /// the resulting epoch (`previous + 1`).
-    LeaseGranted {
-        /// The new holder's authenticated identity.
-        holder: String,
-        /// The resulting lease epoch.
-        epoch: u64,
-        /// When the granted term expires, in unix milliseconds on the
-        /// authority's clock; absent for an untermed holder.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        expires_at_ms: Option<u64>,
-    },
-    /// The current holder's lease term was renewed by the authority
-    /// (design #2819). The epoch is unchanged.
-    LeaseRenewed {
-        /// The holder whose term was renewed.
-        holder: String,
-        /// The (unchanged) lease epoch.
-        epoch: u64,
-        /// The new term expiry, in unix milliseconds.
-        expires_at_ms: u64,
-    },
-    /// The write lease was handed from one holder to another
-    /// (design #2819). This entry's journal position is the ownership
-    /// boundary: before it only the old epoch passes the append gate,
-    /// after it only the new one. `epoch` is the resulting epoch.
-    LeaseHandedOff {
-        /// The holder giving up execution.
-        from: String,
-        /// The holder taking over execution.
-        to: String,
-        /// The resulting lease epoch.
-        epoch: u64,
-        /// When the new holder's term expires, in unix milliseconds;
-        /// absent for an untermed holder.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        expires_at_ms: Option<u64>,
-    },
-    /// The write lease was revoked by the authority (design #2819):
-    /// the former holder is fenced at the resulting epoch and no
-    /// holder stands until the next grant.
-    LeaseRevoked {
-        /// The holder whose lease was revoked.
-        former_holder: String,
-        /// The resulting lease epoch.
-        epoch: u64,
-        /// Why the lease was revoked.
-        reason: String,
-    },
-    /// An authenticated append attempt was refused by the append gate
-    /// and the authority journaled the attempt as an audit record
-    /// (design #2819). The attempted entry itself was not applied.
-    /// Control metadata: replay rebuilds the audit, never the program.
-    LeaseWriteRejected {
-        /// The authenticated writer identity that was refused.
-        writer: String,
-        /// The epoch the writer presented.
-        presented_epoch: u64,
-        /// The client operation ID the writer presented.
-        operation_id: String,
-        /// The authority's epoch when the attempt was refused.
-        observed_epoch: u64,
-        /// Why the attempt was refused.
-        reason: LeaseRejectionReason,
-        /// When the authority received the attempt, in unix
-        /// milliseconds on the authority's clock.
-        received_at_ms: u64,
-    },
-    /// One UTF-8-safe part of a compacted program snapshot. The complete set
-    /// immediately precedes its checkpoint and is keyed by that checkpoint's
-    /// sequence.
-    CheckpointSnapshotPart {
-        /// Sequence of the checkpoint these bytes belong to.
-        sequence: u64,
-        /// Zero-based position within this part set.
-        part_index: u32,
-        /// Number of parts in this set.
-        part_count: u32,
-        /// UTF-8 snapshot bytes for this part.
-        bytes: String,
-    },
-    /// One bounded part of the retained participant-event window.
-    CheckpointEventsPart {
-        /// Sequence of the checkpoint these events belong to.
-        sequence: u64,
-        /// Zero-based position within this part set.
-        part_index: u32,
-        /// Number of parts in this set.
-        part_count: u32,
-        /// Ordered events in this part.
-        events: Vec<WorldEvent>,
-    },
-    /// One bounded part of the retained admin-history window.
-    CheckpointAdminPart {
-        /// Sequence of the checkpoint these events belong to.
-        sequence: u64,
-        /// Zero-based position within this part set.
-        part_index: u32,
-        /// Number of parts in this set.
-        part_count: u32,
-        /// Ordered events in this part.
-        events: Vec<WorldEvent>,
-    },
-    /// The world as of `sequence`, standing in for every event up to it. Only
-    /// ever written by compaction, directly after the participant entries.
-    Checkpoint {
-        /// Sequence of the last event the checkpoint covers.
-        sequence: u64,
-        /// Active program.
-        module_hash: String,
-        /// Seed the program was initialized with.
-        seed: u64,
-        /// Provenance of the active module, if it was recorded.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        provenance: Option<ModuleProvenance>,
-        /// Requested resource profile. Absent in older checkpoints.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        execution_profile: Option<crate::world_limits::WorldExecutionProfile>,
-        /// The world's capability ceiling. Absent in older checkpoints, and
-        /// when it is the whole catalog.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        caps_ceiling: Option<Vec<String>>,
-        /// Pending schedules as `(id, at_ms)`. Absent when none are pending,
-        /// and it must match the `ScheduleSet` entries before it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        schedules: Option<Vec<(String, u64)>>,
-        /// Active region-seam handoffs (#3870 phase 1, design #2818 §3):
-        /// export fences/payloads, import receipts/dedupe keys and owner
-        /// epochs, so compaction cannot resurrect an exported entity or
-        /// forget an import. Absent when no handoff is active, and in
-        /// checkpoints written before journal version 3.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        transfers: Option<Vec<HandoffTransferState>>,
-        /// The journal-resident write lease as of this checkpoint
-        /// (design #2819, phase 2 of issue #3804): current holder,
-        /// epoch and term, the full transition history, and the
-        /// rejection audit, so compaction cannot reset the epoch or
-        /// lose proof of ownership. Absent when the lease is still the
-        /// bootstrap state, and in checkpoints written before journal
-        /// version 7.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        lease: Option<WriteLease>,
-        /// The program's own serialization of its state.
-        snapshot: String,
-        /// Recent events kept for reconnect catch-up.
-        events: Vec<WorldEvent>,
-        /// Ordered sequenced and host-originated events retained for the
-        /// admin-only fixture export. Absent in older checkpoints.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        admin_history: Option<JournalAdminHistory>,
-        /// Participants whose join the program has seen without a later leave.
-        /// `Some(empty)` records a known-empty set; `None` is reserved for
-        /// legacy checkpoints and triggers the documented migration fallback.
-        /// See the journal-version contract.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        open_presence: Option<Vec<u64>>,
-    },
-}
-
-/// The bounded ordered event window carried across journal compaction.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct JournalAdminHistory {
-    pub(crate) events: Vec<WorldEvent>,
-    pub(crate) complete: bool,
-}
-
-/// Version written in a new journal's [`JournalEntry::Created`] header.
-///
-/// Journal upgrade/rollback contract (issue #227): a journal is created at
-/// version 1 and stays at version 1 until it contains an entry kind a
-/// version-1 binary cannot read. New entry kinds raise the header to the
-/// highest required version *before* the entry is appended, by atomically
-/// rewriting the journal (sibling temp file, fsync, rename), so a failed bump
-/// leaves the old journal untouched. The first such entries were an
-/// [`JournalEntry::ExecutionProfile`], a region-handoff entry, an entry
-/// carrying a per-world total memory budget, and a checkpoint carrying
-/// open program-visible presence. A binary refuses any journal newer than
-/// [`MAX_JOURNAL_VERSION`] at the header check in [`WorldCore::restore`],
-/// never mid-read. New binaries accept versions 1..=[`MAX_JOURNAL_VERSION`],
-/// so existing journals stay readable and a journal that never needs a newer
-/// entry kind is never migrated.
-pub const JOURNAL_VERSION: u32 = 1;
-
-/// Header version of a journal that contains a
-/// [`JournalEntry::ExecutionProfile`] or [`JournalEntry::BuilderInstalled`]:
-/// entry kinds a version-1 binary cannot read. See the contract on
-/// [`JOURNAL_VERSION`].
-pub const JOURNAL_VERSION_EXECUTION_PROFILE: u32 = 2;
-
-/// Header version of a journal that contains a region-seam handoff entry
-/// ([`JournalEntry::EntityExported`] / [`JournalEntry::EntityImported`], an
-/// entity-addressed [`WorldEventKind::EntityInput`] event, or a checkpoint
-/// carrying handoff transfers): the first entry kinds a version-2 binary
-/// cannot read (#3870 phase 1, design #2818 §3). See the contract on
-/// [`JOURNAL_VERSION`].
-pub const JOURNAL_VERSION_REGION_HANDOFF: u32 = 3;
-
-/// Header version of a journal that persists a per-world total memory
-/// budget (#557 Phase 1, design `doc/2026-11-01_design_id557.md`): an
-/// [`JournalEntry::ExecutionProfile`] or [`JournalEntry::Checkpoint`]
-/// whose profile sets `total_memory_bytes`. An older binary would parse
-/// the entry yet silently ignore the budget it cannot account for, so the
-/// budget requires a version the old binary refuses at the header check.
-/// Profiles and checkpoints without a budget keep their existing version.
-pub const JOURNAL_VERSION_WORLD_BUDGET: u32 = 4;
-
-/// Header version of a checkpoint that carries open program-visible presence.
-/// Version-4 binaries would ignore the field and fail to close those joins on
-/// restart, so such checkpoints must be refused by them. This follows the
-/// world-budget journal version so both features retain distinct contracts.
-/// (Renumbered from 4 to 5 when this branch merged main: main had already
-/// assigned version 4 to the world-budget contract above.)
-pub const JOURNAL_VERSION_OPEN_PRESENCE: u32 = 5;
-
-/// Header version required by compacted checkpoint part entries. Older
-/// binaries refuse these entries at the header check instead of silently
-/// restoring an incomplete checkpoint.
-pub const JOURNAL_VERSION_CHECKPOINT_PARTS: u32 = 6;
-
-/// Header version of a journal that contains a native-spill write
-/// lease entry ([`JournalEntry::LeaseGranted`] and its siblings), or a
-/// checkpoint carrying a non-bootstrap [`WriteLease`] (design #2819,
-/// phase 2 of issue #3804). Version-6 binaries cannot read the lease
-/// records and would restore a world with no fencing state, so they
-/// must refuse the journal at the header check.
-pub const JOURNAL_VERSION_WRITE_LEASE: u32 = 7;
-
-/// Newest journal version this binary can read. Journals with a higher
-/// header version are refused at the header check, before any entry is
-/// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_WRITE_LEASE;
-
-/// The header version a journal must carry once it contains `entry`: version 2
-/// for execution-profile entries, version 3 for region-handoff entries,
-/// version 4 for entries persisting a per-world total memory budget, version 5
-/// for checkpoints with open-presence metadata, and version 6 for checkpoint
-/// part entries. Checkpoints combine the requirements of their transfers,
-/// retained events, profile and presence field.
-#[must_use]
-pub fn journal_version_required_by(entry: &JournalEntry) -> u32 {
-    // A persisted budget always requires the budget version, on top of any
-    // version the entry kind itself already requires.
-    let budget_version = |profile: Option<&crate::world_limits::WorldExecutionProfile>| {
-        if profile.is_some_and(|p| p.total_memory_bytes.is_some()) {
-            JOURNAL_VERSION_WORLD_BUDGET
-        } else {
-            JOURNAL_VERSION
-        }
-    };
-    match entry {
-        JournalEntry::EntityExported { .. } | JournalEntry::EntityImported { .. } => {
-            JOURNAL_VERSION_REGION_HANDOFF
-        }
-        JournalEntry::LeaseGranted { .. }
-        | JournalEntry::LeaseRenewed { .. }
-        | JournalEntry::LeaseHandedOff { .. }
-        | JournalEntry::LeaseRevoked { .. }
-        | JournalEntry::LeaseWriteRejected { .. } => JOURNAL_VERSION_WRITE_LEASE,
-        JournalEntry::CheckpointSnapshotPart { .. }
-        | JournalEntry::CheckpointEventsPart { .. }
-        | JournalEntry::CheckpointAdminPart { .. } => JOURNAL_VERSION_CHECKPOINT_PARTS,
-        JournalEntry::Committed { event } | JournalEntry::System { event } => match &event.kind {
-            WorldEventKind::EntityInput { .. } => JOURNAL_VERSION_REGION_HANDOFF,
-            _ => JOURNAL_VERSION,
-        },
-        // A checkpoint stands in for the entries it compacted, so it must
-        // require every version its contents require: its transfer list,
-        // and its retained events — a retained `EntityInput` event is a
-        // version-3 kind even when no handoff is active (Codex review on
-        // PR #3922).
-        JournalEntry::Checkpoint {
-            transfers,
-            lease,
-            events,
-            open_presence,
-            execution_profile,
-            ..
-        } => {
-            let base = if lease.is_some() {
-                JOURNAL_VERSION_WRITE_LEASE
-            } else if open_presence.is_some() {
-                JOURNAL_VERSION_OPEN_PRESENCE
-            } else if transfers.is_some()
-                || events
-                    .iter()
-                    .any(|event| matches!(event.kind, WorldEventKind::EntityInput { .. }))
-            {
-                JOURNAL_VERSION_REGION_HANDOFF
-            } else {
-                JOURNAL_VERSION
-            };
-            base.max(budget_version(execution_profile.as_ref()))
-        }
-        JournalEntry::ExecutionProfile { profile } => {
-            JOURNAL_VERSION_EXECUTION_PROFILE.max(budget_version(Some(profile)))
-        }
-        JournalEntry::BuilderInstalled { .. } => JOURNAL_VERSION_EXECUTION_PROFILE,
-        _ => JOURNAL_VERSION,
-    }
-}
-
-/// Durable, append-only record of a world's history.
-///
-/// The actor calls `append` before acknowledging or broadcasting a mutation.
-/// If `append` fails, the world turns read-only: acknowledged history must
-/// never get ahead of durable history.
-pub trait WorldJournal: Send + 'static {
-    /// Durably append one entry.
-    ///
-    /// # Errors
-    ///
-    /// Any I/O failure; the actor then refuses further mutations.
-    fn append(&mut self, entry: &JournalEntry) -> Result<()>;
-
-    /// Capture the exact durable journal bytes and their header version.
-    /// Implementations that do not own a readable journal may leave this
-    /// unsupported; the replication feed is available only for durable
-    /// journals that can provide an atomic snapshot from the world actor.
-    fn replication_snapshot(&mut self) -> Result<JournalSnapshot> {
-        bail!("this journal cannot provide a replication snapshot")
-    }
-
-    /// Capture a lightweight, readable source for the initial replication
-    /// feed. Durable file journals should pin the file and its current length
-    /// here, then defer reading the bytes until the network layer requests it.
-    /// Journals that cannot provide a deferred source should leave this
-    /// unsupported rather than materializing the full image in the actor.
-    fn replication_snapshot_source(&mut self) -> Result<JournalSnapshotSource> {
-        bail!("this journal cannot provide a deferred replication snapshot source")
-    }
-
-    /// Current journal header version, when the implementation can report it.
-    fn replication_header_version(&self) -> Option<u32> {
-        None
-    }
-
-    /// Durably append a group of entries as one all-or-nothing transaction.
-    /// Journals that cannot guarantee atomicity must leave the default in
-    /// place; an install requiring paired event and audit records will then
-    /// fail closed instead of falling back to separate appends.
-    ///
-    /// # Errors
-    ///
-    /// Any I/O failure, or if this journal does not support atomic groups.
-    fn append_transaction(&mut self, _entries: &[JournalEntry]) -> Result<()> {
-        bail!("this journal does not support atomic entry transactions")
-    }
-
-    /// Atomically replace the whole journal with `entries` (a header, the
-    /// participants and a [`JournalEntry::Checkpoint`]). Either the old or
-    /// the new journal survives a crash, never a mixture.
-    ///
-    /// # Errors
-    ///
-    /// Journals that cannot compact (the default), or any I/O failure. After
-    /// an error the journal must still be a complete record of the world.
-    fn compact(&mut self, _entries: &[JournalEntry]) -> Result<()> {
-        bail!("this journal cannot be compacted")
-    }
-}
-
-/// A byte-exact, newline-terminated journal image captured by the actor.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct JournalSnapshot {
-    /// Version in the journal's `Created` header.
-    pub header_version: u32,
-    /// Exact JSONL bytes, including every entry's newline.
-    pub bytes: Vec<u8>,
-}
-
-/// A captured snapshot reader. File-backed journals keep only a pinned file
-/// handle and the captured byte length in the actor; the network layer reads
-/// the bytes after the actor has resumed handling commands.
-pub struct JournalSnapshotSource {
-    /// Version in the journal's `Created` header.
-    pub header_version: u32,
-    /// Number of bytes belonging to this captured image.
-    pub byte_len: u64,
-    reader: Box<dyn Read + Send>,
-}
-
-impl std::fmt::Debug for JournalSnapshotSource {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("JournalSnapshotSource")
-            .field("header_version", &self.header_version)
-            .field("byte_len", &self.byte_len)
-            .finish_non_exhaustive()
-    }
-}
-
-impl JournalSnapshotSource {
-    pub(crate) fn from_reader<R>(header_version: u32, byte_len: u64, reader: R) -> Self
-    where
-        R: Read + Send + 'static,
-    {
-        Self {
-            header_version,
-            byte_len,
-            reader: Box::new(reader),
-        }
-    }
-
-    /// Read exactly the captured image. This consumes the source, so its file
-    /// handle and the resulting byte buffer have one clear owner at a time.
-    ///
-    /// # Errors
-    ///
-    /// If the source cannot be read completely, is too large for this target,
-    /// or does not end at a journal-entry boundary.
-    pub fn read(self) -> Result<JournalSnapshot> {
-        let capacity = usize::try_from(self.byte_len).context("journal snapshot is too large")?;
-        let mut bytes = Vec::with_capacity(capacity);
-        self.reader
-            .take(self.byte_len)
-            .read_to_end(&mut bytes)
-            .context("read captured journal snapshot")?;
-        ensure!(
-            bytes.len() == capacity,
-            "captured journal snapshot changed while reading"
-        );
-        ensure!(
-            bytes.is_empty() || bytes.ends_with(b"\n"),
-            "captured journal snapshot has an unterminated final entry"
-        );
-        Ok(JournalSnapshot {
-            header_version: self.header_version,
-            bytes,
-        })
-    }
-
-    /// Scan the captured file for its first entry above the v1 payload bound
-    /// without materializing the full journal image. The caller creates a
-    /// separate source for this probe and retains its original source for the
-    /// network transfer.
-    ///
-    /// Returns `(ordinal, encoded_size)` with a zero-based ordinal and size
-    /// including the trailing newline.
-    pub(crate) fn first_oversized_entry(self) -> Result<Option<(usize, usize)>> {
-        let mut reader = self.reader.take(self.byte_len);
-        let mut remaining = self.byte_len;
-        let mut buffer = [0_u8; 8192];
-        let mut line = Vec::new();
-        let mut entry_size = 0_usize;
-        let mut ordinal = 0_usize;
-        let mut oversized = None;
-
-        while remaining > 0 {
-            let requested = usize::try_from(remaining.min(buffer.len() as u64))
-                .context("journal snapshot scan length does not fit this target")?;
-            let read = reader
-                .read(&mut buffer[..requested])
-                .context("scan captured journal snapshot")?;
-            ensure!(read > 0, "captured journal snapshot changed while scanning");
-            remaining -= read as u64;
-
-            for byte in &buffer[..read] {
-                line.push(*byte);
-                entry_size = entry_size
-                    .checked_add(1)
-                    .context("journal entry size overflow while scanning")?;
-                if *byte == b'\n' {
-                    if entry_size > replication::MAX_REPLICATION_PAYLOAD_BYTES {
-                        serde_json::from_slice::<JournalEntry>(&line).with_context(|| {
-                            format!("oversized journal entry at ordinal {ordinal} is malformed")
-                        })?;
-                        if oversized.is_none() {
-                            oversized = Some((ordinal, entry_size));
-                        }
-                    }
-                    entry_size = 0;
-                    ordinal = ordinal
-                        .checked_add(1)
-                        .context("journal entry ordinal overflow while scanning")?;
-                    line.clear();
-                }
-            }
-        }
-
-        ensure!(
-            entry_size == 0,
-            "captured journal snapshot has an unterminated final entry"
-        );
-        Ok(oversized)
-    }
 }
 
 /// A durable change delivered to replication subscribers.
@@ -2083,7 +1508,7 @@ pub(crate) fn presence_event(participant: u64, name: &str, joined: bool) -> Stri
 }
 
 pub(crate) fn presence_change(text: &str) -> Option<(u64, bool)> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let value = id_core::json_unique::parse_json_without_duplicate_keys(text).ok()?;
     if value.get("cap")?.as_str()? != "players" {
         return None;
     }
@@ -2095,12 +1520,347 @@ pub(crate) fn presence_change(text: &str) -> Option<(u64, bool)> {
     Some((value.get("participant")?.get("id")?.as_u64()?, joined))
 }
 
+/// A pending schedule (#1355): its next due time, and — for a recurring
+/// schedule — the fixed interval between fires and how many fires remain
+/// (the pending one included). A one-shot schedule is the same state with
+/// no interval and one remaining fire. Recurrence is fixed-rate: after
+/// firing at planned time `t` the next due time is `t + interval`, never
+/// `now + interval`, so late delivery and restarts cannot drift a series.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingSchedule {
+    /// When the next fire is due, in unix milliseconds.
+    pub(crate) at_ms: u64,
+    /// Fixed interval between fires; `None` for a one-shot schedule.
+    pub(crate) interval_ms: Option<u64>,
+    /// Fires remaining, the pending one included. Always at least one.
+    pub(crate) remaining: u32,
+    /// The world the fire is delivered to; `None` delivers here.
+    pub(crate) target: Option<String>,
+}
+
+impl PendingSchedule {
+    /// A one-shot schedule due at `at_ms`.
+    pub(crate) fn one_shot(at_ms: u64) -> Self {
+        Self {
+            at_ms,
+            interval_ms: None,
+            remaining: 1,
+            target: None,
+        }
+    }
+
+    /// The state after one fire: `Some` re-armed state while fires remain,
+    /// `None` when the fire consumed the schedule.
+    pub(crate) fn after_fire(self) -> Option<Self> {
+        if self.remaining <= 1 {
+            return None;
+        }
+        let interval = self.interval_ms?;
+        let at_ms = self.at_ms.checked_add(interval)?;
+        Some(Self {
+            at_ms,
+            interval_ms: Some(interval),
+            remaining: self.remaining - 1,
+            target: self.target,
+        })
+    }
+}
+
+/// Default fires-remaining for a schedule record that names none: one.
+fn default_schedule_remaining() -> u32 {
+    1
+}
+
+/// Whether a schedule record's remaining count is the one-shot default.
+fn is_default_schedule_remaining(remaining: &u32) -> bool {
+    *remaining == 1
+}
+
+/// One pending schedule as a checkpoint declares it (#1355). Serializes
+/// in the legacy `(id, at_ms)` pair form while the schedule is a one-shot,
+/// so a checkpoint of one-shot schedules stays byte-compatible with
+/// journals written before journal version 8; a recurring schedule
+/// serializes as an object. Deserialization accepts both forms.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckpointSchedule {
+    /// The schedule's id, unique among pending schedules.
+    pub id: String,
+    /// When the next fire is due, in unix milliseconds.
+    pub at_ms: u64,
+    /// Fixed interval between fires; `None` for a one-shot schedule.
+    pub interval_ms: Option<u64>,
+    /// Fires remaining, the pending one included.
+    pub remaining: u32,
+    /// The world the fire is delivered to; `None` delivers here.
+    pub target: Option<String>,
+}
+
+impl serde::Serialize for CheckpointSchedule {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.interval_ms.is_none() && self.remaining == 1 && self.target.is_none() {
+            return (self.id.clone(), self.at_ms).serialize(serializer);
+        }
+        #[derive(serde::Serialize)]
+        struct Current<'a> {
+            id: &'a str,
+            at_ms: u64,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            interval_ms: Option<u64>,
+            #[serde(skip_serializing_if = "is_default_schedule_remaining")]
+            remaining: u32,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            target: Option<&'a str>,
+        }
+        Current {
+            id: &self.id,
+            at_ms: self.at_ms,
+            interval_ms: self.interval_ms,
+            remaining: self.remaining,
+            target: self.target.as_deref(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CheckpointSchedule {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Repr {
+            Legacy((String, u64)),
+            Current {
+                id: String,
+                at_ms: u64,
+                #[serde(default)]
+                interval_ms: Option<u64>,
+                #[serde(default = "default_schedule_remaining")]
+                remaining: u32,
+                #[serde(default)]
+                target: Option<String>,
+            },
+        }
+        Ok(match Repr::deserialize(deserializer)? {
+            Repr::Legacy((id, at_ms)) => Self {
+                id,
+                at_ms,
+                interval_ms: None,
+                remaining: 1,
+                target: None,
+            },
+            Repr::Current {
+                id,
+                at_ms,
+                interval_ms,
+                remaining,
+                target,
+            } => Self {
+                id,
+                at_ms,
+                interval_ms,
+                remaining,
+                target,
+            },
+        })
+    }
+}
+
+/// One live entry of the world's `kv` store as a checkpoint declares
+/// it (#1062). The writer also emits one `KvSet` journal entry per
+/// live entry before the checkpoint, and replay refuses a checkpoint
+/// whose declared entries disagree with them — the schedule treatment
+/// ([`CheckpointSchedule`]) applied to the store.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CheckpointKvEntry {
+    /// The entry's key.
+    pub key: String,
+    /// The entry's value, as its JSON encoding: the store keeps the
+    /// encoding, not a parsed `Value`, so journal and checkpoint
+    /// records stay `Eq` and the byte charge is the string's length.
+    pub value: String,
+}
+
+/// One live blob of the world as a checkpoint declares it (#1062):
+/// the blob's index entry, not its content. The writer also emits
+/// one `BlobStored` journal entry per live blob before the
+/// checkpoint, and replay refuses a checkpoint whose declared index
+/// disagrees with them — the schedule treatment
+/// ([`CheckpointSchedule`]) applied to the blob set. Only the index
+/// is declared because the content would exceed the checkpoint
+/// scalar bound on its own; the entries carry the bytes, and the
+/// declared size pins what each entry must hold.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CheckpointBlobEntry {
+    /// The blob's content address: its hash as lowercase hex.
+    pub hash: String,
+    /// The content's length, in bytes.
+    pub size: usize,
+}
+
+/// This world's schedule-delivery consent for one peer world (#1355
+/// part 2): the pair must be reciprocal across the two worlds for a
+/// cross-world fire to happen — the source holds `send` for the target,
+/// the target holds `receive` for the source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScheduleGrant {
+    /// This world may pend schedule fires for the peer.
+    pub(crate) send: bool,
+    /// The peer may deliver schedule fires to this world.
+    pub(crate) receive: bool,
+}
+
+/// A boxed future, so [`ScheduleDelivery`] stays object-safe (the
+/// [`crate::world_hub::WorldOpener`] pattern).
+pub(crate) type ScheduleDeliveryFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>>;
+
+/// Delivers one cross-world schedule fire to its target world (#1355
+/// part 2). Installed on an actor by the composition layer (the hub);
+/// an actor with no sink leaves cross-world schedules pending, exactly
+/// like a target that refuses. `true` means the target durably accepted
+/// the fire (its receipt is journaled), so the source may consume the
+/// occurrence.
+/// Why a portal send or delivery did not happen (F12.14 wiring,
+/// code#1068). A policy refusal is the kernel's own verdict and is
+/// audit-recorded by the refusing side; `Unavailable` is a transport
+/// failure (no sink installed, unknown peer world, closed actor,
+/// target program did not accept) — no policy decision was made, so
+/// no portal audit entry is written for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PortalSendError {
+    /// The mutual-grant/bounds/rate check refused the message.
+    Refused(id_caps::portal::PortalRefusal),
+    /// The transport could not carry the message at all.
+    Unavailable(String),
+}
+
+impl std::fmt::Display for PortalSendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused(refusal) => write!(f, "portal refused: {}", refusal.code()),
+            Self::Unavailable(reason) => write!(f, "portal transport unavailable: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for PortalSendError {}
+
+/// A boxed future, so [`PortalDelivery`] stays object-safe (the
+/// [`ScheduleDelivery`] pattern).
+pub(crate) type PortalDeliveryFuture<'a, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// Carries F12.14 portal messages between world actors (code#1068
+/// wiring slice). Installed on a world's handle by the composition
+/// layer (the hub installs its sink on every lease; see
+/// `WorldHub::lease_with`); a handle with no sink cannot evidence
+/// a peer's grant, so its sends fail as `Unavailable` — a
+/// transport failure, never a policy refusal, because no peer book
+/// was ever read. The sink is the transport only: policy lives in
+/// the actors, which run `id_caps::portal::check_portal_message`
+/// against both worlds' books and record the audit shapes on
+/// their own sides.
+/// Shared storage for a world's installed [`PortalDelivery`] sink:
+/// one slot per world, shared by every clone of its handle, so the
+/// composition layer installs once and every handle clone sends
+/// through the same sink.
+#[derive(Clone, Default)]
+pub(crate) struct PortalDeliverySlot {
+    inner: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<dyn PortalDelivery>>>>,
+}
+
+impl std::fmt::Debug for PortalDeliverySlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PortalDeliverySlot(..)")
+    }
+}
+
+impl PortalDeliverySlot {
+    /// The installed sink, if any.
+    pub(crate) fn get(&self) -> Option<std::sync::Arc<dyn PortalDelivery>> {
+        self.inner.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    /// Install `delivery`, replacing any sink already installed.
+    pub(crate) fn set(&self, delivery: std::sync::Arc<dyn PortalDelivery>) {
+        if let Ok(mut slot) = self.inner.lock() {
+            *slot = Some(delivery);
+        }
+    }
+
+    /// Install `delivery` only when no sink is installed yet (the
+    /// hub's lease path: a world's own explicitly installed sink
+    /// is never displaced). Returns whether it installed.
+    pub(crate) fn install(&self, delivery: std::sync::Arc<dyn PortalDelivery>) -> bool {
+        if let Ok(mut slot) = self.inner.lock() {
+            if slot.is_none() {
+                *slot = Some(delivery);
+                return true;
+            }
+        }
+        false
+    }
+}
+
+pub(crate) trait PortalDelivery: Send + Sync {
+    /// The named world's current portal grant book, or `None` when
+    /// the world cannot be reached (unknown, busy, closed).
+    fn peer_portal_grants<'a>(
+        &'a self,
+        world: &'a str,
+    ) -> PortalDeliveryFuture<'a, Option<id_caps::portal::PortalGrants>>;
+
+    /// Deliver one already-checked message to `target`'s actor,
+    /// which re-checks its own book before accepting.
+    fn deliver_portal<'a>(
+        &'a self,
+        source: &'a str,
+        target: &'a str,
+        message: &'a str,
+    ) -> PortalDeliveryFuture<'a, Result<(), PortalSendError>>;
+}
+
+/// The host event a program receives when a portal message from
+/// `source` is delivered here: it names its source world as `from`
+/// and carries the message text (bounded by the portal check to
+/// `MAX_PORTAL_MESSAGE_BYTES` before delivery).
+pub(crate) fn portal_message_event(source: &str, message: &str) -> String {
+    serde_json::json!({
+        "cap": "portal",
+        "event": "message",
+        "from": source,
+        "message": message,
+    })
+    .to_string()
+}
+
+pub(crate) trait ScheduleDelivery: Send + Sync {
+    /// Deliver the fire of schedule `id`, planned for `at_ms`, from
+    /// `source` to `target`.
+    fn deliver_schedule<'a>(
+        &'a self,
+        source: &'a str,
+        target: &'a str,
+        id: &'a str,
+        at_ms: u64,
+        late: bool,
+    ) -> ScheduleDeliveryFuture<'a>;
+}
+
 /// The host event a program receives when schedule `id` fires. `late` is set
 /// only for a schedule the journal left overdue when the world reopened.
 pub(crate) fn schedule_fired_event(id: &str, late: bool) -> String {
+    schedule_fired_event_from(id, late, None)
+}
+
+/// Like [`schedule_fired_event`], for a fire delivered from another
+/// world: the event names its source world as `from`.
+pub(crate) fn schedule_fired_event_from(id: &str, late: bool, source: Option<&str>) -> String {
     let mut event = serde_json::json!({"cap": "schedule", "event": "fired", "id": id});
     if late {
         event["late"] = serde_json::Value::Bool(true);
+    }
+    if let Some(source) = source {
+        event["from"] = serde_json::json!(source);
     }
     event.to_string()
 }
@@ -2109,21 +1869,34 @@ pub(crate) fn schedule_fired_event(id: &str, late: bool) -> String {
 /// waits while the program cannot take a fire (`deliverable` is false): a due
 /// schedule that cannot be delivered would otherwise wake the loop without end.
 ///
+/// A due schedule whose fire was refused at the account's fuel rate waits
+/// until `not_before` instead (#1067): without this the loop retries the same
+/// refused fire, scans schedules and warns on every pass until rollover. A
+/// schedule that is not due yet keeps its own wake.
+///
 /// The deadline is anchored to `now_instant` (the injected clock's monotonic
 /// face), so a manual clock advancing `now_ms` past a schedule also advances
 /// this deadline.
 pub(crate) fn next_schedule_wake(
-    schedules: &BTreeMap<String, u64>,
+    schedules: &BTreeMap<String, PendingSchedule>,
     now_ms: u64,
     now_instant: std::time::Instant,
     deliverable: bool,
+    not_before: Option<std::time::Instant>,
 ) -> Option<std::time::Instant> {
     if !deliverable {
         return None;
     }
-    let earliest = schedules.values().min().copied()?;
+    let earliest = schedules.values().map(|schedule| schedule.at_ms).min()?;
     let wait = std::time::Duration::from_millis(earliest.saturating_sub(now_ms));
-    Some(now_instant + wait)
+    let wake = now_instant + wait;
+    Some(if wait.is_zero() {
+        not_before
+            .filter(|deadline| *deadline > wake)
+            .unwrap_or(wake)
+    } else {
+        wake
+    })
 }
 
 /// The newest `count` chat lines in `events`, oldest first, each carrying its
@@ -2210,10 +1983,28 @@ pub(crate) fn program_records(program: &mut dyn WorldProgram) -> Result<Option<R
 /// screen naming the failing call, keeps the program's state, and retries on
 /// the next event (see F11.17).
 pub trait WorldProgram: Send + 'static {
+    /// Set the account used to charge the immediately following
+    /// participant-input update. The actor clears this context before it
+    /// handles another command. Programs without account-aware billing may
+    /// ignore it.
+    fn replace_caller_account(&mut self, _account: Option<&str>) -> Option<String> {
+        None
+    }
+
     /// Apply an opaque participant input. Chat is managed by the host and is
     /// not passed to the game program.
     fn update(&mut self, _event: &WorldEvent) -> Result<()> {
         Ok(())
+    }
+
+    /// Project the view supplied to one user's mapped function for the
+    /// next world tick. The actor asks for this only when its optional
+    /// function-tick driver has a bound (user, binding); worlds without
+    /// a function mapping receive the empty view by default. Implementors
+    /// must return only data visible to `user` and must not mutate state.
+    #[cfg(feature = "sandbox")]
+    fn function_view(&mut self, _user: &str, _binding: &str) -> Vec<u8> {
+        Vec::new()
     }
 
     /// Purely validate and prepare one side of an application-owned entity
@@ -2262,6 +2053,14 @@ pub trait WorldProgram: Send + 'static {
     /// faithfully: the journal is trimmed behind it.
     fn snapshot(&mut self) -> Result<Option<String>> {
         Ok(None)
+    }
+
+    /// Replace this program's state with `snapshot`, text another program's
+    /// [`Self::snapshot`] produced, so an upgraded program carries on from the
+    /// state its predecessor left (#8546). A program that cannot start from a
+    /// carried state refuses, and the upgrade is refused with it.
+    fn restore_state(&mut self, _snapshot: &str) -> Result<()> {
+        bail!("program cannot start from a carried state")
     }
 
     /// What the program wants from the server right now (see
@@ -2324,6 +2123,8 @@ pub(crate) struct AdminEventHistory {
 ///   program whose hidden state derives from `init(seed)` must not leak that
 ///   state to every participant.
 /// - A host-originated `System` event is never part of a participant stream.
+/// - A `Notification` is returned as is: it is addressed to the world's
+///   users, not to its chat readers, so the chat-read scope does not gate it.
 /// - Anything else is returned as is.
 ///
 /// The journal, the core's retained events and the admin paths keep the real
@@ -2367,7 +2168,17 @@ pub(crate) struct CapabilityRecord {
     scopes: WorldScopes,
     parent: Option<u64>,
     revoked: bool,
+    /// The moderator participant who revoked this capability directly, so a
+    /// checkpoint keeps the audit actor (#11778). `None` for an admin revoke,
+    /// for one inherited from a revoked ancestor, and while active.
+    revoked_by: Option<u64>,
     bounds: CapabilityBounds,
     used: u32,
     subject: Option<String>,
+    /// When the world issued this capability (#11960); `None` when the
+    /// journal that restored it predates recorded times.
+    issued_at: Option<u64>,
+    /// When this capability was revoked, directly or with an ancestor
+    /// (#11960); `None` while active or when no time was recorded.
+    revoked_at: Option<u64>,
 }

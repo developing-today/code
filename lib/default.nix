@@ -251,20 +251,25 @@ let
     lib.mapAttrs' (
       name: config:
       lib.nameValuePair "unattended-installer_offline_${name}" (
-        inputs.unattended-installer.lib.diskoInstallerWrapper config {
-          # https://github.com/NixOS/nixpkgs/blob/master/nixos/modules/installer/cd-dvd/iso-image.nix
-          config = {
-            # isoImage.squashfsCompression = "gzip -Xcompression-level 1";
-            isoImage.squashfsCompression = "zstd -Xcompression-level 6"; # no longer needed? https://github.com/chrillefkr/nixos-unattended-installer/issues/3  https://www.reddit.com/r/NixOS/s/xvUTQmq1NN
-            unattendedInstaller = {
-              successAction = builtins.readFile (from-root "lib/unattended-installer_successAction.sh");
-              preDisko = builtins.readFile (from-root "lib/unattended-installer_preDisko.sh");
-              postDisko = builtins.readFile (from-root "lib/unattended-installer_postDisko.sh");
-              preInstall = builtins.readFile (from-root "lib/unattended-installer_preInstall.sh");
-              postInstall = builtins.readFile (from-root "lib/unattended-installer_postInstall.sh");
+        inputs.unattended-installer.lib.diskoInstallerWrapper
+          {
+            lib = inputs.nixpkgs.lib;
+            inherit (config) pkgs config;
+          }
+          {
+            # https://github.com/NixOS/nixpkgs/blob/master/nixos/modules/installer/cd-dvd/iso-image.nix
+            config = {
+              # isoImage.squashfsCompression = "gzip -Xcompression-level 1";
+              isoImage.squashfsCompression = "zstd -Xcompression-level 6"; # no longer needed? https://github.com/chrillefkr/nixos-unattended-installer/issues/3  https://www.reddit.com/r/NixOS/s/xvUTQmq1NN
+              unattendedInstaller = {
+                successAction = builtins.readFile (from-root "lib/unattended-installer_successAction.sh");
+                preDisko = builtins.readFile (from-root "lib/unattended-installer_preDisko.sh");
+                postDisko = builtins.readFile (from-root "lib/unattended-installer_postDisko.sh");
+                preInstall = builtins.readFile (from-root "lib/unattended-installer_preInstall.sh");
+                postInstall = builtins.readFile (from-root "lib/unattended-installer_postInstall.sh");
+              };
             };
-          };
-        }
+          }
       )
     ) configurations;
 
@@ -540,6 +545,57 @@ let
               };
               # Import shared configuration (same as shell.nix)
               nixCommon = import ../nix-common.nix { inherit pkgs; };
+
+              # Bun pinned to the pristine official 1.4.5 build
+              # (#13337) — the upstream release binary, installed
+              # untouched. The nixpkgs package is a patchelf repack,
+              # and the repacked binary crashes vitest workers at
+              # startup on the fleet runner hosts (both x86_64 flavors,
+              # at 1.4.2 and 1.4.5), while the pristine 1.4.5 binary
+              # passes the same suite in the same runner; the evidence
+              # table is recorded on #13337. 1.4.5 is also the
+              # fleet-build Containerfile's pin. The pristine binary
+              # needs the system loader at runtime (/lib64/ld-linux or
+              # nix-ld, both present on the fleet's machines and in the
+              # fleet-build container); shells only. Bump version +
+              # hashes together, deliberately.
+              bunPinned =
+                let
+                  zips = {
+                    "x86_64-linux" = {
+                      file = "bun-linux-x64.zip";
+                      hash = "sha256-WCYOHQDhVan4VY5fXl1miwZQ3hNxCUnMeutJdXx0kFY=";
+                    };
+                    "aarch64-linux" = {
+                      file = "bun-linux-aarch64.zip";
+                      hash = "sha256-EkeG+qsv7hosvxqyHtkjizI8eDF5TW5hFYvHbw4SFpQ=";
+                    };
+                    "aarch64-darwin" = {
+                      file = "bun-darwin-aarch64.zip";
+                      hash = "sha256-mNY87B6ZYhDS4b8MDp+pR/7fnXvLes4A0kUdokvavwk=";
+                    };
+                  };
+                  zip = zips.${pkgs.stdenv.hostPlatform.system};
+                in
+                pkgs.stdenvNoCC.mkDerivation {
+                  pname = "bun";
+                  version = "1.4.5";
+                  src = pkgs.fetchzip {
+                    url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/${zip.file}";
+                    inherit (zip) hash;
+                  };
+                  installPhase = ''
+                    runHook preInstall
+                    install -Dm 755 bun $out/bin/bun
+                    ln -s bun $out/bin/bunx
+                    runHook postInstall
+                  '';
+                  meta = {
+                    description = "Incredibly fast JavaScript runtime, bundler, test runner, and package manager (pristine upstream binary)";
+                    homepage = "https://bun.sh";
+                    license = pkgs.lib.licenses.mit;
+                  };
+                };
             in
             {
               default = pkgs.mkShell {
@@ -584,6 +640,32 @@ let
                 ];
               };
 
+              # The mcpx development shell (#1983): the local test
+              # environment at the flake's versions, so a suite run on
+              # a laptop tests what the nix package ships. package.nix
+              # builds with go_1_27 and wraps deno, bun-bin and nodejs
+              # from this same nixpkgs; the host CI legs instead take
+              # deno/bun/node from setup-* actions at unrelated
+              # versions, and only the nix-e2e leg covers the wrapped
+              # set. This shell is that set plus the tools a local
+              # e2e run needs (git, python3 for the sqlite3 seed) and
+              # the linters. Like mcpx-lint above, it is deliberately
+              # lean: the default shell is the whole monorepo
+              # environment, which is the "impractical setup" #1983
+              # set out to remove for mcpx work.
+              mcpx = pkgs.mkShell {
+                packages = with pkgs; [
+                  go_1_27
+                  gopls
+                  deno
+                  bunPinned
+                  nodejs
+                  git
+                  python3
+                  golangci-lint
+                ];
+              };
+
               # Lean shell for the fleet build container and GHA job
               # containers (dezren39/fleet, containers/fleet-build).
               # Same motivation as mcpx-lint above: `default` is the
@@ -604,7 +686,7 @@ let
                   jq
                   ripgrep
                   go_1_27
-                  bun
+                  bunPinned
                   nodejs
                   zig
                 ]);
@@ -659,11 +741,69 @@ let
         name: recipe: !(recipe.private or false) && name != "default"
       ) justRecipes.recipes;
 
-      mcpx = pkgs.callPackage ../pkgs/mcpx/package.nix { };
+      # The standalone flake package is the explicit checked build target.
+      mcpx = pkgs.callPackage ../pkgs/mcpx/package.nix { doCheck = true; };
+      mcpxContainerBinary = pkgs.callPackage ../pkgs/mcpx/package.nix {
+        wrapWithRuntimes = false;
+        doCheck = false;
+      };
       mcpxContainer = pkgs.callPackage ../pkgs/mcpx/container-image.nix {
-        mcpx = pkgs.callPackage ../pkgs/mcpx/package.nix {
-          wrapWithRuntimes = false;
-          doCheck = false;
+        mcpx = mcpxContainerBinary;
+      };
+      mcpxTestImage = pkgs.dockerTools.buildLayeredImage {
+        name = "mcpx-e2e-test";
+        tag = "ci";
+        # This is a test harness, not the shipped image: Go builds the fake
+        # MCP server at test time, and the suite requires all wrapped runtimes.
+        # The mcpx executable is the same unwrapped artifact used by the user
+        # image; source is mounted read-only by the workflow.
+        contents = with pkgs; [
+          bash
+          bun
+          cacert
+          coreutils
+          deno
+          git
+          go_1_27
+          mcpxContainerBinary
+          nodejs
+          python3
+        ];
+        extraCommands = ''
+          mkdir -p tmp work usr/bin
+          chmod 1777 tmp work
+          ln -s ${pkgs.coreutils}/bin/env usr/bin/env
+        '';
+        config = {
+          Entrypoint = [ "${pkgs.bash}/bin/bash" ];
+          Cmd = [
+            "-lc"
+            "cd /workspace/pkgs/mcpx && go test ./internal/e2e -count=1 -timeout 30m"
+          ];
+          User = "0:0";
+          WorkingDir = "/workspace";
+          Env = [
+            "GOFLAGS=-buildvcs=false"
+            "HOME=/tmp"
+            "MCPX_TEST_BINARY=${mcpxContainerBinary}/bin/mcpx"
+            "MCPX_TEST_REQUIRE=deno,bun,node,python3"
+            "PATH=${
+              pkgs.lib.makeBinPath (
+                with pkgs;
+                [
+                  bash
+                  bun
+                  coreutils
+                  deno
+                  git
+                  go_1_27
+                  nodejs
+                  python3
+                ]
+              )
+            }:${mcpxContainerBinary}/bin"
+            "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+          ];
         };
       };
       identity = pkgs.callPackage ../pkgs/identity/package.nix { };
@@ -675,12 +815,50 @@ let
       genericJsRuntime = pkgs.callPackage ../pkgs/generic-containers/js-runtime.nix { };
       genericPythonRuntime = pkgs.callPackage ../pkgs/generic-containers/python-runtime.nix { };
       mcpxDocs = pkgs.callPackage ../pkgs/mcpx/docs.nix { };
+      fleetDocs = pkgs.callPackage ../pkgs/fleet/docs.nix { };
+      atlasDocs = pkgs.callPackage ../pkgs/atlas-search/docs.nix { };
+      idDocs = pkgs.callPackage ../pkgs/id/docs.nix { };
+      pmDocs = pkgs.callPackage ../pm-stack/docs.nix { };
+      codeDocs = pkgs.callPackage ../pkgs/code-book/docs.nix { };
+      labDocs = pkgs.callPackage ../pkgs/lab/docs.nix { };
       mcpxRealServers = pkgs.callPackage ../pkgs/mcpx/real-servers.nix { };
       idMailDeploy = pkgs.callPackage ../nixos/services/id-mail/worker/deploy.nix { };
       pkarrDeploy = pkgs.callPackage ../pkgs/pkarr-worker/deploy.nix {
         cf = pkgs.callPackage ../pkgs/cf { };
       };
       developingTodayBackupDeploy = pkgs.callPackage ../infra/github-backup/deploy.nix { };
+      # Issue #5767, phase 2: Worker flake packages + their deploy apps.
+      coldStoreRehydrator = pkgs.callPackage ../pkgs/cold-store-reaper/worker/package.nix { };
+      coldStoreRehydratorDeploy = pkgs.callPackage ../pkgs/cold-store-reaper/worker/deploy.nix {
+        coldStoreRehydratorBundle = coldStoreRehydrator;
+      };
+      labOpsHub = pkgs.callPackage ../pkgs/lab-ops-hub/package.nix { };
+      labOpsHubDeploy = pkgs.callPackage ../pkgs/lab-ops-hub/deploy.nix {
+        inherit labOpsHub;
+      };
+      cfContainerHello = pkgs.callPackage ../pkgs/cf-container-hello/package.nix { };
+      cfContainerHelloDeploy = pkgs.callPackage ../pkgs/cf-container-hello/deploy.nix {
+        inherit cfContainerHello;
+      };
+      messageBridge = pkgs.callPackage ../pkgs/message-bridge/worker/package.nix { };
+      messageBridgeDeploy = pkgs.callPackage ../pkgs/message-bridge/worker/deploy.nix {
+        inherit messageBridge;
+        cf = pkgs.callPackage ../pkgs/cf { };
+        wrangler = pkgs.callPackage ../pkgs/wrangler { };
+      };
+      # Turso -> D1 move (2026-11-25): Turso-protocol endpoint over D1.
+      d1Gateway = pkgs.callPackage ../pkgs/d1-gateway/worker/package.nix { };
+      d1GatewayDeploy = pkgs.callPackage ../pkgs/d1-gateway/worker/deploy.nix {
+        inherit d1Gateway;
+        wrangler = pkgs.callPackage ../pkgs/wrangler { };
+      };
+      # Issue #5767, external-Worker slice: the hatch-personal Workers'
+      # deploy apps (pinned rev staged at deploy time).
+      agentInboxDeploy = pkgs.callPackage ../pkgs/external-workers/agent-inbox-deploy.nix { };
+      webhookGatewayDeploy = pkgs.callPackage ../pkgs/external-workers/webhook-gateway-deploy.nix { };
+      webhookGatewaySinkDeploy =
+        pkgs.callPackage ../pkgs/external-workers/webhook-gateway-sink-deploy.nix
+          { };
     in
     {
       packages = {
@@ -690,8 +868,27 @@ let
           idMailDeploy
           pkarrDeploy
           developingTodayBackupDeploy
+          coldStoreRehydrator
+          coldStoreRehydratorDeploy
+          labOpsHub
+          labOpsHubDeploy
+          cfContainerHello
+          cfContainerHelloDeploy
+          messageBridge
+          messageBridgeDeploy
+          d1Gateway
+          d1GatewayDeploy
+          agentInboxDeploy
+          webhookGatewayDeploy
+          webhookGatewaySinkDeploy
           ;
         mcpx-docs = mcpxDocs;
+        fleet-docs = fleetDocs;
+        atlas-docs = atlasDocs;
+        id-docs = idDocs;
+        pm-docs = pmDocs;
+        code-docs = codeDocs;
+        lab-docs = labDocs;
         mcpx-real-servers = mcpxRealServers;
         mcpx-container = mcpxContainer;
         identity-image = identityImage;
@@ -699,6 +896,9 @@ let
         generic-runtime = genericRuntime;
         generic-js-runtime = genericJsRuntime;
         generic-python-runtime = genericPythonRuntime;
+      }
+      // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        mcpx-e2e-test-image = mcpxTestImage;
       };
       checks = {
         # The packaging test (#1981): run the built mcpx artifact --
@@ -720,11 +920,58 @@ let
               bash ${../pkgs/mcpx/packaging-test.sh} ${mcpx}
               touch $out
             '';
+
+        # Drift guard for the generated root just-recipes.json (#8029):
+        # fails when the checked-in JSON disagrees with the root justfile
+        # on the semantic recipe fields — the root counterpart of the
+        # pkgs/id just-recipes-drift guard (#2729). The script projects
+        # out generation noise (absolute source path, body
+        # serialisation), so this is green on any correctly regenerated
+        # file. Runs in a copied tree: `just --dump` at the root needs
+        # the root justfile, root.just, and the pkgs/id module file.
+        just-recipes-root-drift =
+          pkgs.runCommand "just-recipes-root-drift-test"
+            {
+              nativeBuildInputs = [
+                pkgs.bash
+                pkgs.jq
+                pkgs.just
+              ];
+            }
+            ''
+              tree=$PWD/tree
+              mkdir -p $tree/pkgs/id $tree/scripts
+              cp ${../justfile} $tree/justfile
+              cp ${../root.just} $tree/root.just
+              cp ${../just-recipes.json} $tree/just-recipes.json
+              cp ${../pkgs/id/justfile} $tree/pkgs/id/justfile
+              cp ${../scripts/just-recipes-root-check.sh} $tree/scripts/just-recipes-root-check.sh
+              cp ${../scripts/just-recipes-root-check-test.sh} $tree/scripts/just-recipes-root-check-test.sh
+              cd $tree
+              bash scripts/just-recipes-root-check.sh
+              bash scripts/just-recipes-root-check-test.sh
+              touch $out
+            '';
+      }
+      // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        # The e2e suite spawns daemon/runtime process trees and needs init to
+        # reap them. Expose the flake-built test image as the check output;
+        # mcpx-test runs the suite in that image with Docker's --init, outside
+        # the Nix build sandbox where those process trees cannot be reaped.
+        mcpx-e2e = mcpxTestImage;
       };
       apps = (pkgs.lib.mapAttrs mkRecipeApp publicRecipes) // {
         id-mail-deploy = mkApp idMailDeploy "Deploy the mail Worker from this checkout (needs Bitwarden and sops access)";
         pkarr-deploy = mkApp pkarrDeploy "Deploy the pkarr Worker via the cf versions flow (needs Bitwarden and sops access)";
         developing-today-backup-deploy = mkApp developingTodayBackupDeploy "Deploy the developing-today-backup Worker (github-backup webhook receiver) via the wrangler versions flow (needs Bitwarden and sops access)";
+        cold-store-rehydrator-deploy = mkApp coldStoreRehydratorDeploy "Deploy the cold-store-rehydrator Worker from its flake bundle via the wrangler versions flow (needs Bitwarden and sops access)";
+        lab-ops-hub-deploy = mkApp labOpsHubDeploy "Deploy the lab-ops-hub Worker and push its crawler container image as one command (needs Bitwarden and sops access)";
+        cf-container-hello-deploy = mkApp cfContainerHelloDeploy "Deploy the cf-container-hello Worker from its flake package (needs Bitwarden and sops access)";
+        message-bridge-deploy = mkApp messageBridgeDeploy "Deploy the message-bridge Worker (Claude custom connector that sends and receives messages, plus history page) through the cf versions flow (tagged version, then deployment) and set its access token; --code-only uploads code with Cloudflare env vars (CI), --deploy-version <id> rolls back, --print-urls prints the connector URL (needs Bitwarden and sops access)";
+        d1-gateway-deploy = mkApp d1GatewayDeploy "Deploy the d1-gateway Worker (Turso-protocol endpoint over D1) through the wrangler versions flow; --deploy-version <id> rolls back (needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID)";
+        agent-inbox-deploy = mkApp agentInboxDeploy "Deploy the agent-inbox Worker from the pinned dezren39/hatch-personal source (needs hatch-personal read access plus Bitwarden and sops access)";
+        webhook-gateway-deploy = mkApp webhookGatewayDeploy "Deploy the webhook-gateway Worker from the pinned dezren39/hatch-personal source — deploy the sink first on a fresh account (needs hatch-personal read access plus Bitwarden and sops access)";
+        webhook-gateway-sink-deploy = mkApp webhookGatewaySinkDeploy "Deploy the webhook-gateway-sink Worker from the pinned dezren39/hatch-personal source (needs hatch-personal read access plus Bitwarden and sops access)";
         mcpx = {
           type = "app";
           program = "${mcpx}/bin/mcpx";
@@ -754,6 +1001,10 @@ let
               self = result // {
                 outPath = "${inputs.self}/pkgs/id";
               };
+              # Root NixOS runtime output; the ID flake's named test
+              # checks remain available and run through id-check CI.
+              checkRuntimePackages = false;
+              inherit (inputs) crane;
             }
           );
         in
@@ -1179,16 +1430,26 @@ let
     let
       pkgs = import inputs.nixpkgs-unstable { inherit system; };
       suites = [
+        "atlas-backup"
         "laptop-autocommit-in-progress"
         "laptop-autocommit-merge-abort"
+        "laptop-autocommit-oversized"
+        "laptop-autocommit-marker-guard"
+        "laptop-autocommit-deletion-guard"
         "laptop-backups-watchdog"
+        "laptop-state-backup"
         "laptop-repo-keeper"
+        "laptop-scratch-sweep"
+        "stable-entrypoints"
         "laptop-untracked-review"
         "openclaw-backup"
+        "oc-password-sync"
+        "opencode-db-backup"
         "pm-dashboard-backup"
         "pm-dashboard-backup-copy"
         "pm-dashboard-backup-date"
         "pm-dashboard-backup-manifest"
+        "pm-dashboard-backup-monthly"
         "pm-dashboard-backup-pmp-links"
         "pm-dashboard-backup-prune"
         "pm-dashboard-backup-record"
@@ -1247,6 +1508,8 @@ let
         sourceRev = inputs.self.rev or "dirty";
         inherit craneLib;
       };
+      machinePlacement = pkgs.callPackage ../pkgs/fleet/machine-placement/package.nix { };
+      placementRecord = pkgs.callPackage ../pkgs/fleet/placement/package.nix { };
     in
     {
       packages = {
@@ -1256,10 +1519,29 @@ let
           fleet-connect
           fleet-brokers
           ;
+        fleet-machine-placement = machinePlacement;
+      }
+      // pkgs.lib.optionalAttrs (system == "x86_64-linux" || system == "aarch64-linux") {
+        fleet-placement-record = placementRecord;
       }
       // pkgs.lib.optionalAttrs (system == "x86_64-linux" || system == "aarch64-linux") {
         inherit (fleetPkgs) fleet-connect-static fleet-static;
       };
+      checks.fleet-machine-placement-package-tests =
+        pkgs.runCommandLocal "check-fleet-machine-placement-package"
+          {
+            nativeBuildInputs = [
+              pkgs.python3
+              machinePlacement
+            ];
+          }
+          ''
+            python3 ${../pkgs/fleet/machine-placement/test_package.py} ${../pkgs/fleet/machine-placement/package.nix}
+            fleet-machine-placement ${../doc/fleet-machine-registry.yaml} \
+              --select --json --require queue_worker --now 2026-12-02T09:00:00Z > selection.json
+            python3 -c 'import json; x=json.load(open("selection.json")); s=x["selected"]; assert s["id"] == "amd-6" and s["tier"] == 2, s'
+            mkdir -p $out
+          '';
     }
   );
 
@@ -1267,7 +1549,9 @@ let
   # dispatch, and git-sync as Nix derivations built from this repo's
   # pm-stack source. The nixos pm-stack module callPackages the same
   # files into its units; these outputs make `nix build .#pm-<app>`
-  # the package-level check.
+  # the package-level check. ready-for-agent joins them from
+  # pkgs/ready-for-agent — the one pm-stack app packaged from its
+  # pinned upstream npm release rather than repo source (#12909).
   make-pm-stack = inputs.flake-utils.lib.eachDefaultSystem (
     system:
     let
@@ -1277,6 +1561,7 @@ let
         pm-aggregator = pkgs.callPackage ../pkgs/pm-aggregator/package.nix { };
         pm-dispatch = pkgs.callPackage ../pkgs/pm-dispatch/package.nix { };
         pm-git-sync = pkgs.callPackage ../pkgs/pm-git-sync/package.nix { };
+        ready-for-agent = pkgs.callPackage ../pkgs/ready-for-agent/package.nix { };
       };
       mkApp = pkg: program: {
         type = "app";
@@ -1294,8 +1579,31 @@ let
         pm-aggregator = mkApp pmPackages.pm-aggregator "pm-aggregator";
         pm-aggregator-gather-quota = mkApp pmPackages.pm-aggregator "pm-aggregator-gather-quota";
         pm-aggregator-generate-digest = mkApp pmPackages.pm-aggregator "pm-aggregator-generate-digest";
+        pm-aggregator-refresh-standing-decision-sets = mkApp pmPackages.pm-aggregator "pm-aggregator-refresh-standing-decision-sets";
         pm-dispatch = mkApp pmPackages.pm-dispatch "pm-dispatch";
         pm-git-sync = mkApp pmPackages.pm-git-sync "pm-git-sync";
+        ready-for-agent = mkApp pmPackages.ready-for-agent "ready-for-agent";
+      };
+    }
+  );
+
+  # Archer Slack collector (pkgs/fleet/archer-slack/collector;
+  # code#2137 S2): the Socket Mode listener the laptop's
+  # archer-slack-collector user service runs (nixos/services/
+  # archer-slack callPackages the same file); this output makes
+  # `nix build .#archer-slack-collector` the package-level check,
+  # per the #8171 app + derivation + service surface.
+  make-archer-slack = inputs.flake-utils.lib.eachDefaultSystem (
+    system:
+    let
+      pkgs = import inputs.nixpkgs-unstable { inherit system; };
+      archerSlackCollector = pkgs.callPackage ../pkgs/fleet/archer-slack/collector/package.nix { };
+    in
+    {
+      packages.archer-slack-collector = archerSlackCollector;
+      apps.archer-slack-collector = {
+        type = "app";
+        program = "${archerSlackCollector}/bin/archer-slack-collector";
       };
     }
   );
@@ -1307,9 +1615,25 @@ let
   make-deploy = inputs.flake-utils.lib.eachDefaultSystem (
     system:
     let
-      pkgs = import inputs.nixpkgs-unstable { inherit system; };
+      pkgs = import inputs.nixpkgs-unstable {
+        inherit system;
+        # Several of the registry's deploy apps wrap bws (Bitwarden
+        # Secrets) into their runtime PATH, and bws is unfree: with the
+        # default config the deploy outputs — the deploy-list checks
+        # included — refuse to evaluate on any host that has not enabled
+        # allowUnfree, CI runners included (#16820). The predicate is
+        # scoped to bws by name; any other unfree package in the graph
+        # still refuses.
+        config.allowUnfreePredicate = pkg: (pkg.pname or "") == "bws";
+      };
       deployPkgs = pkgs.callPackage ../pkgs/deploy {
         sourceRev = inputs.self.rev or "dirty";
+        # nixpkgs attr name has a hyphen, so callPackage cannot
+        # auto-fill it into pkgs/deploy's irohRelayPkg argument.
+        irohRelayPkg = pkgs.iroh-relay;
+        # Same hyphenated-attr pass-through for the pkarr/DNS
+        # server (#14719, slice 3).
+        irohDnsServerPkg = pkgs.iroh-dns-server;
       };
       badRegistry = pkgs.writeText "deploy-targets-malformed.json" (
         builtins.toJSON {
@@ -1428,12 +1752,70 @@ let
               ${deployPkgs.deploy}/bin/deploy list > list.txt
               cat list.txt
               grep -q "queue-broker" list.txt
+              grep -q "cold-store-rehydrator" list.txt
+              grep -q "lab-ops-hub" list.txt
+              grep -q "cf-container-hello" list.txt
+              grep -q "message-bridge" list.txt
+              grep -q "agent-inbox" list.txt
+              grep -q "webhook-gateway" list.txt
+              grep -q "webhook-gateway-sink" list.txt
               grep -q "secrets-broker" list.txt
+              grep -q "pm-aggregator" list.txt
+              grep -q "pm-projector" list.txt
+              grep -q "pm-tunnel" list.txt
+              grep -q "iroh-relay" list.txt
+              grep -q "iroh-dns-server" list.txt
+              ${
+                if deployPkgs.deployReadyForAgentSupported then
+                  ''grep -q "ready-for-agent" list.txt''
+                else
+                  ''
+                    if grep -q "ready-for-agent" list.txt; then
+                      echo "ready-for-agent listed on an unsupported system (${system})" >&2
+                      exit 1
+                    fi''
+              }
+              grep -q "quota-recorder" list.txt
               grep -q "session-proxy" list.txt
               grep -q "mcpx" list.txt
               grep -q "laptop" list.txt
               mkdir -p $out
               cp list.txt $out/list.txt
+            '';
+        # Issue #16063 regression check: the ready-for-agent target is
+        # in the registry exactly on the systems its x86-only payload
+        # supports (today: x86_64-linux, per the package's
+        # meta.platforms), and the gate agrees with that declaration.
+        deploy-ready-for-agent-platform =
+          pkgs.runCommandLocal "check-deploy-ready-for-agent-platform"
+            {
+              nativeBuildInputs = [ pkgs.gnugrep ];
+            }
+            ''
+              ${
+                if
+                  deployPkgs.deployReadyForAgentSupported != pkgs.lib.meta.availableOn pkgs.stdenv.hostPlatform (
+                    pkgs.callPackage ../pkgs/ready-for-agent/package.nix { }
+                  )
+                then
+                  ''
+                    echo "deployReadyForAgentSupported disagrees with ready-for-agent meta.platforms on ${system}" >&2
+                    exit 1''
+                else
+                  "# gate agrees with meta.platforms on ${system}"
+              }
+              ${deployPkgs.deploy}/bin/deploy list > list.txt
+              ${
+                if deployPkgs.deployReadyForAgentSupported then
+                  ''grep -q "ready-for-agent" list.txt''
+                else
+                  ''
+                    if grep -q "ready-for-agent" list.txt; then
+                      echo "ready-for-agent target registered on unsupported system ${system}" >&2
+                      exit 1
+                    fi''
+              }
+              mkdir -p $out
             '';
         deploy-dupkeys-property =
           pkgs.runCommandLocal "check-deploy-dupkeys-property"
@@ -1471,6 +1853,15 @@ let
               python3 ${../pkgs/deploy/test_deploy_slice3.py} ${../pkgs/deploy/deploy.py}
               mkdir -p $out
             '';
+        deploy-slice4-tests =
+          pkgs.runCommandLocal "check-deploy-slice4-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              python3 ${../pkgs/deploy/test_deploy_slice4.py} ${../pkgs/deploy/deploy.py} ${../pkgs/deploy/restore.py}
+              mkdir -p $out
+            '';
         deploy-argv =
           pkgs.runCommandLocal "check-deploy-argv"
             {
@@ -1480,6 +1871,15 @@ let
               python3 ${../pkgs/deploy/test_argv.py} ${../pkgs/deploy/deploy.py}
               mkdir -p $out
             '';
+        deploy-lazy-targets =
+          pkgs.runCommandLocal "check-deploy-lazy-targets"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              python3 ${../pkgs/deploy/test_deploy_lazy_targets.py} ${../pkgs/deploy/deploy.py}
+              mkdir -p $out
+            '';
         deploy-argv-property =
           pkgs.runCommandLocal "check-deploy-argv-property"
             {
@@ -1487,6 +1887,49 @@ let
             }
             ''
               python3 ${../pkgs/deploy/test_argv_property.py} ${../pkgs/deploy/deploy.py}
+              mkdir -p $out
+            '';
+        deploy-cloudflare-tests =
+          pkgs.runCommandLocal "check-deploy-cloudflare-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              python3 ${../pkgs/deploy/test_deploy_cloudflare.py} ${../pkgs/deploy/deploy.py}
+              mkdir -p $out
+            '';
+        deploy-release-tests =
+          pkgs.runCommandLocal "check-deploy-release-tests"
+            {
+              nativeBuildInputs = [
+                pkgs.python3
+                pkgs.git
+              ];
+            }
+            ''
+              python3 ${../pkgs/deploy/test_deploy_release.py} ${../pkgs/deploy/deploy.py}
+              mkdir -p $out
+            '';
+        deploy-iroh-dns-server-tests =
+          pkgs.runCommandLocal "check-deploy-iroh-dns-server-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              mkdir -p repo/pkgs repo/lib
+              cp -r ${../pkgs/deploy} repo/pkgs/deploy
+              cp ${../lib/default.nix} repo/lib/default.nix
+              python3 repo/pkgs/deploy/test_iroh_dns_server.py
+              python3 repo/pkgs/deploy/test_pm_aggregator_target.py
+              mkdir -p $out
+            '';
+        deploy-quota-recorder-tests =
+          pkgs.runCommandLocal "check-deploy-quota-recorder-tests"
+            {
+              nativeBuildInputs = [ pkgs.python3 ];
+            }
+            ''
+              python3 ${../pkgs/deploy}/test_quota_recorder.py
               mkdir -p $out
             '';
         deploy-list-malformed = pkgs.runCommandLocal "check-deploy-list-malformed" { } ''
@@ -1564,18 +2007,19 @@ let
 
   make-mcpx-overlay = {
     overlays = {
+      # Consumer overlays skip the standalone suite; CI checks that target.
       default = final: prev: {
-        mcpx = prev.callPackage ../pkgs/mcpx/package.nix { };
+        mcpx = prev.callPackage ../pkgs/mcpx/package.nix { doCheck = false; };
       };
       mcpx = final: prev: {
-        mcpx = prev.callPackage ../pkgs/mcpx/package.nix { };
+        mcpx = prev.callPackage ../pkgs/mcpx/package.nix { doCheck = false; };
       };
     };
   };
 
   # The mcpx daemon modules (code#4801): the canonical module files
   # live in pkgs/mcpx/modules; these outputs wrap them with this
-  # flake's own mcpx build as the package default. The opencode fork
+  # flake's own mcpx build. The opencode fork
   # re-exports the same files defaulted to its build, and
   # openchamber passes them through — the option set never forks.
   make-mcpx-modules =
@@ -1585,7 +2029,13 @@ let
         { lib, pkgs, ... }:
         {
           imports = [ module ];
-          services.mcpx.package = lib.mkDefault (pkgs.callPackage ../pkgs/mcpx/package.nix { });
+          services.mcpx.package = lib.mkDefault (
+            pkgs.callPackage ../pkgs/mcpx/package.nix {
+              # Keep the runtime module lean; the standalone package output
+              # still runs this Go check phase.
+              doCheck = false;
+            }
+          );
         };
     in
     {
@@ -1640,6 +2090,7 @@ let
         make-mcpx-overlay
         make-mcpx-modules
         make-pm-stack
+        make-archer-slack
         make-laptop-backups-checks
         make-fleet
         make-deploy

@@ -4,7 +4,8 @@
 //                      tracked by a queue task (assigned immediately) and
 //                      usually a GitHub issue.
 //   POST /v1/tasks     enqueue-only: a repo-task/v1 packet into the
-//                      Supabase queue, optionally with a GitHub issue.
+//                      fleet queue via the queue broker, optionally
+//                      with a GitHub issue.
 //   GET  /v1/tasks/:id    authenticated read: that task's status,
 //                      worker and progress (issue #5555) — callers no
 //                      longer cross domains into the queue store.
@@ -17,10 +18,14 @@
 // secret — see auth.ts). Binds loopback + the laptop tailnet address only
 // (DISPATCH_HOSTS); public reachability arrives later via the pm-stack
 // Cloudflare tunnel, not from here.
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { APP_INSTALLED_REPOS, REPO_DIRS, REPO_QUEUES, loadConfig, type Config } from "./config.ts";
-import { AuthError, assertCallerRepo, authenticate, type CallerIdentity } from "./auth.ts";
+import { AuthError, assertCallerRepo, authenticate, timingSafeStringEqual, type CallerIdentity } from "./auth.ts";
 import {
   ValidationError,
+  parseAgentWakeRequest,
   parseSessionRequest,
   parseTaskRequest,
   resolveSessionDirectory,
@@ -33,10 +38,11 @@ import {
   canonicalDedupeKey,
   describeCaller,
   dispatchDedupeKey,
+  issueDispatchDedupeKey,
   randomDispatchSuffix,
   validatePayload,
 } from "./packet.ts";
-import { QueueClient, QueueError, type TaskRow } from "./queue.ts";
+import { ClaimLostError, DISPATCH_WORKER, QueueClient, QueueError, type TaskRow } from "./queue.ts";
 import {
   compensateOrphanedIssue,
   handleLaunchFailure,
@@ -46,11 +52,53 @@ import {
 import { annotateLaunch } from "./launch_annotations.ts";
 import { GitHubClient } from "./github.ts";
 import { OpenCodeClient, OpenCodeError } from "./opencode.ts";
+import { createDispatchWorktree, worktreeNotice } from "./worktree.ts";
+import { WorktreeRegistry, cleanupDispatchWorktree, sweepDispatchWorktrees } from "./worktree_cleanup.ts";
+import { enforcePlacementGuard } from "./placement-guard.ts";
+import { DEFAULT_PM_DISPATCH_HOSTED_URL, runLaptopDriverProbe } from "./hosted_driver_cycle.ts";
 
 const cfg: Config = loadConfig();
-const queue = cfg.supabaseServiceRoleKey ? new QueueClient(cfg.supabaseUrl, cfg.supabaseServiceRoleKey) : null;
+// #9028: the queue client talks to the fleet queue broker. Its token
+// comes from QUEUE_BROKER_TOKEN or the broker token file — never from
+// a database credential: this process holds no service-role key.
+function loadBrokerToken(): string | null {
+  if (cfg.queueBrokerToken) return cfg.queueBrokerToken;
+  try {
+    const t = readFileSync(cfg.queueBrokerTokenFile, "utf8").trim();
+    return t ? t : null;
+  } catch {
+    return null;
+  }
+}
+const brokerToken = loadBrokerToken();
+const queue = brokerToken ? new QueueClient(cfg.queueBrokerUrl, brokerToken) : null;
 const github = new GitHubClient(cfg.githubAppId, cfg.githubAppPrivateKeyPem);
 const opencode = new OpenCodeClient(cfg.opencodeUrl, cfg.opencodeAuthFile);
+const worktreeRegistry = new WorktreeRegistry(cfg.worktreeRegistryFile);
+
+/** Best-effort periodic cleanup. A failed upstream read or unsafe tree is
+ * retained by the cleanup module; cleanup outcomes never affect dispatch. */
+async function sweepWorktrees(): Promise<void> {
+  if (!cfg.worktreeRoot) return;
+  const outcomes = await sweepDispatchWorktrees({
+    registry: worktreeRegistry,
+    getSession: (id) => opencode.getSession(id),
+    listSessions: () => opencode.listSessions(),
+  });
+  for (const outcome of outcomes) {
+    console.info(
+      `[dispatch-worktree] ${outcome.removed ? "removed" : "retained"} ${outcome.worktree}: ${outcome.reason}`,
+    );
+  }
+}
+
+function startWorktreeSweep(): void {
+  if (!cfg.worktreeRoot || cfg.worktreeSweepSeconds == null) return;
+  const interval = setInterval(() => void sweepWorktrees(), cfg.worktreeSweepSeconds * 1000);
+  interval.unref();
+  // One startup pass catches trees from before this process restarted.
+  void sweepWorktrees();
+}
 
 const MAX_BODY_BYTES = 256 * 1024;
 const LEASE_SECONDS = 6 * 60 * 60;
@@ -62,12 +110,104 @@ function json(status: number, body: unknown): Response {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Launch-path request logging (#6992)
+// ---------------------------------------------------------------------------
+
+/**
+ * Per-leg timing for the two write endpoints. pm-dispatch logged nothing
+ * per request, so when a launch stalled inside one leg — the #6992 shape
+ * was a gh subprocess parked on API rate-limit retries while the bounded
+ * fetch legs stacked — the journal could not say which leg ate the
+ * client's patience, and the failure read as a tunnel outage. Each leg
+ * records its elapsed ms as it completes; `done` emits the completion
+ * line (method, path, status, total ms, leg split, task/session ids).
+ * Observation only: logging never throws into the request path.
+ *
+ * The legs must bound every distinct upstream call in the launch path:
+ * a window covered by no leg boundary is time the journal cannot
+ * attribute. That gap is what hid the #6992 failure for weeks — the
+ * 2026-11-27 attribution could only say the request died somewhere
+ * between the `session` leg and the (never logged) `claim` leg, an
+ * 18–33s window holding two different upstreams (the OpenCode prompt
+ * POST and the queue broker's claim-flow). `fail` closes the other
+ * half of the gap: the completion line itself names the error, so the
+ * journal alone says which hop refused, not just that a 502 came back.
+ */
+export class LaunchLog {
+  private readonly startedAt = performance.now();
+  private legStartedAt = this.startedAt;
+  private readonly legs: string[] = [];
+  private failure: string | null = null;
+
+  leg(name: string): void {
+    const now = performance.now();
+    this.legs.push(`${name}=${Math.round(now - this.legStartedAt)}ms`);
+    this.legStartedAt = now;
+  }
+
+  /** Record the error a failed request is answering with, so `done`
+   * can carry it on the completion line. One line, length-capped:
+   * the journal line is a summary, not a stack trace. */
+  fail(e: unknown): void {
+    const msg = e instanceof Error ? e.message : String(e);
+    this.failure = msg.replace(/\s+/g, " ").trim().slice(0, 200);
+  }
+
+  done(method: string, path: string, status: number, taskId?: number | null, sessionId?: string | null): void {
+    const total = Math.round(performance.now() - this.startedAt);
+    const ids = [...(taskId != null ? [`task=${taskId}`] : []), ...(sessionId ? [`session=${sessionId}`] : [])];
+    console.info(
+      `[dispatch-request] ${method} ${path} status=${status} total=${total}ms` +
+        (this.legs.length ? ` legs: ${this.legs.join(" ")}` : "") +
+        (ids.length ? ` ${ids.join(" ")}` : "") +
+        (this.failure ? ` error="${this.failure}"` : ""),
+    );
+  }
+}
+
 async function readJsonBody(req: Request): Promise<unknown> {
-  const text = await req.text();
-  // The cap is in bytes (MAX_BODY_BYTES): measure the UTF-8 byte length,
-  // not String.length (UTF-16 code units) — a multibyte body can be far
-  // larger in bytes than in code units (#3010).
-  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) throw new ValidationError("body: too large");
+  // Never buffer an unbounded stream: check the announced length first,
+  // then read with an early `cancel()` once the cap is passed (#10646).
+  // The cap is in bytes (MAX_BODY_BYTES): count UTF-8 bytes as they
+  // arrive, not String.length (UTF-16 code units) — a multibyte body can
+  // be far larger in bytes than in code units (#3010).
+  const declaredLength = req.headers.get("content-length");
+  if (declaredLength !== null) {
+    const parsed = Number(declaredLength);
+    if (Number.isFinite(parsed) && parsed > MAX_BODY_BYTES) {
+      // Announced too large: never pull a chunk, but still release the
+      // connection where the runtime supports it.
+      await req.body?.cancel().catch(() => {});
+      throw new ValidationError("body: too large");
+    }
+  }
+  const reader = req.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  if (reader) {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        byteLength += value.byteLength;
+        if (byteLength > MAX_BODY_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw new ValidationError("body: too large");
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  const bytes = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const text = new TextDecoder().decode(bytes);
   if (!text.trim()) throw new ValidationError("body: required JSON object");
   try {
     return JSON.parse(text);
@@ -78,7 +218,9 @@ async function readJsonBody(req: Request): Promise<unknown> {
 
 function requireQueue(): QueueClient {
   if (!queue) {
-    throw new QueueError("dispatch is not configured with SUPABASE_SERVICE_ROLE_KEY — queue unavailable");
+    throw new QueueError(
+      "dispatch is not configured with a queue broker token (QUEUE_BROKER_TOKEN or the broker token file) — queue unavailable",
+    );
   }
   return queue;
 }
@@ -117,6 +259,30 @@ async function maybeCreateIssue(
 // POST /v1/sessions
 // ---------------------------------------------------------------------------
 
+/** Failure-path retirement looks up only the exact recorded worktree.
+ * Missing/bad registry state is an explicit retained outcome rather
+ * than a guessed path or an exception that could replace the launch
+ * error. */
+async function retireFailedWorktree(worktree: string | null, sessionId: string | null = null) {
+  if (!worktree) return null;
+  try {
+    // A previous registry bind may have failed even though createSession
+    // returned. Retry the durable binding after the failure handler has
+    // deleted that known session, so cleanup can use confirmed evidence.
+    if (sessionId != null) await worktreeRegistry.setSessionId(worktree, sessionId);
+    const record = (await worktreeRegistry.load()).find((r) => r.worktree === worktree && r.state === "active");
+    if (!record) return { worktree, removed: false, reason: "no active registry record; retained" };
+    return await cleanupDispatchWorktree({
+      record,
+      registry: worktreeRegistry,
+      getSession: (id) => opencode.getSession(id),
+      listSessions: () => opencode.listSessions(),
+    });
+  } catch (e) {
+    return { worktree, removed: false, reason: `cleanup unavailable: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
 async function launchSession(
   caller: CallerIdentity,
   req: SessionRequest,
@@ -125,51 +291,127 @@ async function launchSession(
   directory: string,
   warnings: string[],
   failureContext: LaunchFailureContext,
+  log: LaunchLog,
 ): Promise<string> {
-  const session = await opencode.createSession({
-    directory,
-    title: req.title ?? titleFromPrompt(req.prompt),
-    model: req.model,
-  });
-  const prefix = `[dispatch] Queue task #${task.id} · Issue ${issue ? issue.url : "none"} · Repo ${req.repo}`;
-  await withCreatedSession(session.id, failureContext, async () => {
-    await opencode.sendPrompt(session.id, `${prefix}\n\n${req.prompt}`);
+  // Enforce the monthly guard before creating a worktree or seating a
+  // session. A refusal is a pre-commit launch failure: the caller's
+  // existing compensation path cancels the enqueued task and records the
+  // reason on its tracking issue.
+  // The guard resolves a no-model launch against the dispatcher's
+  // configured default route (#16612), so the active-account lookup
+  // keys off the same effective model the guard will see.
+  const effectiveModel = req.model ?? cfg.placementDefaultModel;
+  const needsActiveGoAccount =
+    cfg.placementGuardEnabled &&
+    (effectiveModel?.providerID === "opencode-go" || effectiveModel?.providerID === "opencode");
+  const activeGoAccountLabel = needsActiveGoAccount
+    ? await opencode.activeIntegrationCredentialLabel("opencode", directory)
+    : undefined;
+  const placement = enforcePlacementGuard(
+    {
+      enabled: cfg.placementGuardEnabled,
+      executable: cfg.placementRecordExecutable,
+      policyFile: cfg.placementPolicyFile,
+      hardStopsFile: cfg.placementHardStopsFile,
+      quotaCurrentFile: cfg.quotaCurrentFile,
+      defaultModel: cfg.placementDefaultModel,
+    },
+    { taskId: task.id, repo: req.repo, model: req.model, activeGoAccountLabel },
+  );
+  if (placement) log.leg("placement");
 
-    // Assign immediately: PATCH the exact row the enqueue created (the
-    // claim RPC claims the next task in a queue, not a specific one). The
-    // worker identity must exist in agent.workers first (worker_id is an
-    // FK), so register it idempotently.
-    await requireQueue().ensureWorker();
-    const now = new Date();
-    await requireQueue().patchTask(task.id, {
-      status: "claimed",
-      worker_id: "dispatch-opencode",
-      claimed_at: now.toISOString(),
-      lease_until: new Date(now.getTime() + LEASE_SECONDS * 1000).toISOString(),
-      progress: {
-        lane: "opencode",
-        session_id: session.id,
-        issue_number: issue?.number ?? null,
-        launched_by: caller,
-      },
+  // code#12213: never run a dispatched session in the primary clone.
+  // A worktree failure throws here, before any session exists, so the
+  // launch fails and the task is cancelled like any pre-session error.
+  let sessionDirectory = directory;
+  let notice = "";
+  let createdWorktree: { directory: string; worktree: string; base: string } | null = null;
+  if (cfg.worktreeRoot) {
+    const primary = resolveSessionDirectory("bearer", req.repo, undefined, REPO_DIRS);
+    const wt = await createDispatchWorktree({
+      primary,
+      requestedDirectory: directory,
+      root: cfg.worktreeRoot,
+      repo: req.repo,
+      taskId: task.id,
     });
-  });
-
-  // Lane ledger: the same assignment the queue workers record after a
-  // claim, so a later completion can record the executed lane. The
-  // launch itself is already real at this point, so a ledger failure is
-  // noted on the task rather than failing the dispatch.
-  try {
-    await requireQueue().assignLane(task.id);
-  } catch (e) {
+    createdWorktree = wt;
+    failureContext.worktree = wt.worktree;
+    sessionDirectory = wt.directory;
+    notice = `\n${worktreeNotice(wt.worktree, primary)}`;
     try {
-      await requireQueue().patchTask(task.id, {
-        last_error: `lane assignment failed (launch unaffected): ${e instanceof Error ? e.message : String(e)}`,
+      await worktreeRegistry.add({
+        taskId: task.id,
+        sessionId: null,
+        repo: req.repo,
+        primary,
+        worktree: wt.worktree,
+        base: wt.base,
+        createdAt: new Date().toISOString(),
       });
-    } catch {
-      /* nothing more to do — the claim stands */
+    } catch (e) {
+      warnings.push(
+        `dispatch worktree registry write failed; cleanup will retain this tree: ${e instanceof Error ? e.message : String(e)}`,
+      );
     }
   }
+  if (createdWorktree) log.leg("worktree");
+  const session = await opencode.createSession({
+    directory: sessionDirectory,
+    title: req.title ?? titleFromPrompt(req.prompt),
+    model: placement?.sessionModel ?? req.model,
+  });
+  if (createdWorktree) {
+    try {
+      await worktreeRegistry.setSessionId(createdWorktree.worktree, session.id);
+    } catch (e) {
+      warnings.push(
+        `dispatch worktree session binding failed; cleanup will retain this tree: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }
+  log.leg("session");
+  const prefix = `[dispatch] Queue task #${task.id} · Issue ${issue ? issue.url : "none"} · Repo ${req.repo}${notice}`;
+  await withCreatedSession(session.id, failureContext, async () => {
+    await opencode.sendPrompt(session.id, `${prefix}\n\n${req.prompt}`);
+    // The prompt POST and the claim-flow below are two different
+    // upstreams (OpenCode server, queue broker); without this leg
+    // boundary their time merges into one unattributable window —
+    // the exact gap the #6992 attribution stopped at.
+    log.leg("prompt");
+
+    // Assign immediately: a broker claim-flow naming the exact row
+    // the enqueue created (claim-by-id + lane ledger + session bind
+    // in one trip, #9028). The claim applies only while the row is
+    // still queued (#10737): a fleet worker that claimed it in the
+    // meantime keeps it, and this launch backs out (ClaimLostError).
+    await requireQueue().claimTask(task, session.id, describeCaller(caller), LEASE_SECONDS);
+  });
+
+  log.leg("claim");
+
+  // Origination mapping (#16909 R2b): when the caller supplied an
+  // origin context id, record which context started this session
+  // through the broker seam R2a landed (PR #17001). Post-claim and
+  // best-effort like the annotations below — a broker failure here
+  // surfaces as a warning and never rejects the launch.
+  if (req.originContextId !== undefined) {
+    try {
+      await requireQueue().recordOrigination({
+        openclawContextId: req.originContextId,
+        opencodeSessionId: session.id,
+        worker: describeCaller(caller),
+        startedAt: new Date().toISOString(),
+      });
+    } catch (e) {
+      warnings.push(`origination record failed (launch unaffected): ${e instanceof Error ? e.message : String(e)}`);
+    }
+    log.leg("origination");
+  }
+
+  // The lane ledger is recorded inside claimTask's claim-flow (a
+  // lane-step failure there is noted on the task by the client and
+  // never fails the launch), so there is no separate ledger call here.
 
   if (issue) {
     // Post-claim annotations are best-effort and individually guarded
@@ -191,10 +433,12 @@ async function launchSession(
       )),
     );
   }
+  if (issue) log.leg("annotate");
   return session.id;
 }
 
 async function handleSessions(req: Request, caller: CallerIdentity): Promise<Response> {
+  const log = new LaunchLog();
   const body = parseSessionRequest(await readJsonBody(req));
   assertCallerRepo(caller, body.repo, cfg.repoAllowlist);
   const warnings: string[] = [];
@@ -209,6 +453,7 @@ async function handleSessions(req: Request, caller: CallerIdentity): Promise<Res
   if (body.issue) {
     const footer = `\n\n---\nLaunched by pm-dispatch for ${body.repo}. Queue task and OpenCode session ids follow in a comment below.`;
     issue = await maybeCreateIssue(body.repo, title, body.prompt + footer, ["source/dispatch"], warnings);
+    log.leg("issue");
   }
 
   // 2. Enqueue the queue task.
@@ -234,15 +479,19 @@ async function handleSessions(req: Request, caller: CallerIdentity): Promise<Res
     // compensate it (note + close as not planned) instead of orphaning it.
     const err = new Error(`internal packet validation failed: ${payloadErrors.join("; ")}`);
     await compensateOrphanedIssue(github, body.repo, issue?.number ?? null, "packet validation", err);
+    log.done("POST", "/v1/sessions", 500);
     return json(500, { error: err.message });
   }
   let task: TaskRow;
   try {
     task = await requireQueue().enqueue(packet, body.repo);
   } catch (e) {
+    log.leg("enqueue");
+    log.fail(e);
     // #4917: same compensation on the enqueue failure path — this is
     // the exact shape that produced the 66 orphan tracking issues.
     const msg = await compensateOrphanedIssue(github, body.repo, issue?.number ?? null, "enqueue", e);
+    log.done("POST", "/v1/sessions", 502);
     return json(502, {
       error: msg,
       issue_number: issue?.number ?? null,
@@ -250,14 +499,19 @@ async function handleSessions(req: Request, caller: CallerIdentity): Promise<Res
     });
   }
 
+  log.leg("enqueue");
+
   // 3-5. Launch + assign. wait=false: answer after the enqueue and finish
   // the launch asynchronously, recording the outcome on the task row.
   if (!body.wait) {
-    const failureContext: LaunchFailureContext = { sessionId: null };
+    const failureContext: LaunchFailureContext = { sessionId: null, worktree: null };
     void (async () => {
       try {
-        await launchSession(caller, body, task, issue, directory, warnings, failureContext);
+        const launchedId = await launchSession(caller, body, task, issue, directory, warnings, failureContext, log);
+        log.done("POST", "/v1/sessions", 201, task.id, launchedId);
       } catch (e) {
+        log.fail(e);
+        log.done("POST", "/v1/sessions", 502, task.id);
         // Mirror the wait:true failure path exactly (#2901): cancel the
         // task and note the failure on the issue — never leave a queued
         // task behind for a session that did not launch.
@@ -270,9 +524,11 @@ async function handleSessions(req: Request, caller: CallerIdentity): Promise<Res
           e,
           failureContext.sessionId,
           (sessionId) => opencode.deleteSession(sessionId),
+          (sessionId) => retireFailedWorktree(failureContext.worktree, sessionId),
         );
       }
     })();
+    log.done("POST", "/v1/sessions", 202, task.id);
     return json(202, {
       task_id: task.id,
       issue_number: issue?.number ?? null,
@@ -283,9 +539,9 @@ async function handleSessions(req: Request, caller: CallerIdentity): Promise<Res
   }
 
   let sessionId: string;
-  const failureContext: LaunchFailureContext = { sessionId: null };
+  const failureContext: LaunchFailureContext = { sessionId: null, worktree: null };
   try {
-    sessionId = await launchSession(caller, body, task, issue, directory, warnings, failureContext);
+    sessionId = await launchSession(caller, body, task, issue, directory, warnings, failureContext, log);
   } catch (e) {
     // Never leave a queued/claimed task behind for a session that did
     // not launch: cancel it and note the failure on the issue (the
@@ -299,10 +555,17 @@ async function handleSessions(req: Request, caller: CallerIdentity): Promise<Res
       e,
       failureContext.sessionId,
       (sessionId) => opencode.deleteSession(sessionId),
+      (failedSessionId) => retireFailedWorktree(failureContext.worktree, failedSessionId),
     );
-    return json(502, { task_id: task.id, error: msg, ...(warnings.length ? { warnings } : {}) });
+    // A lost claim race is a conflict, not an upstream failure: the
+    // task is running under the worker that claimed it (#10737).
+    const status = e instanceof ClaimLostError ? 409 : 502;
+    log.fail(e);
+    log.done("POST", "/v1/sessions", status, task.id);
+    return json(status, { task_id: task.id, error: msg, ...(warnings.length ? { warnings } : {}) });
   }
 
+  log.done("POST", "/v1/sessions", 201, task.id, sessionId);
   return json(201, {
     task_id: task.id,
     session_id: sessionId,
@@ -328,7 +591,7 @@ export const TERMINAL_TASK_STATUSES = new Set(["done", "cancelled", "failed"]);
  * terminal — it is never the task this request just queued.
  *
  * Deliberately clock-independent (issue #4661): the row's created_at is
- * assigned by the Supabase Postgres server while any request-side
+ * assigned by the queue store while any request-side
  * timestamp comes from the dispatch host, so comparing the two
  * misclassifies in both directions under ordinary skew (a DB-behind
  * fresh row reads pre-existing; a DB-ahead live row reads fresh).
@@ -417,6 +680,7 @@ export async function enqueueDispatchTask(args: {
 // ---------------------------------------------------------------------------
 
 async function handleTasks(req: Request, caller: CallerIdentity): Promise<Response> {
+  const log = new LaunchLog();
   const body: TaskRequest = parseTaskRequest(await readJsonBody(req));
   assertCallerRepo(caller, body.repo, cfg.repoAllowlist);
   const warnings: string[] = [];
@@ -436,6 +700,7 @@ async function handleTasks(req: Request, caller: CallerIdentity): Promise<Respon
     }
   } else if (body.issue) {
     issue = await maybeCreateIssue(body.repo, body.title, body.prompt, ["queue/queued", "source/dispatch"], warnings);
+    log.leg("issue");
   }
 
   // Verify the attach target before enqueueing (#3007): a nonexistent
@@ -452,6 +717,8 @@ async function handleTasks(req: Request, caller: CallerIdentity): Promise<Respon
       },
     });
     if (verification.outcome === "reject" || verification.outcome === "lookup_failed") {
+      log.leg("verify");
+      log.done("POST", "/v1/tasks", verification.status);
       return json(verification.status, {
         error: verification.error,
         issue_number: issue.number,
@@ -461,11 +728,15 @@ async function handleTasks(req: Request, caller: CallerIdentity): Promise<Respon
     }
     if (verification.outcome === "unverified") warnings.push(verification.warning);
     attachVerified = verification.outcome === "verified";
+    log.leg("verify");
   }
 
+  // #12527: request idempotency keys are not broker packet identities.
   const dedupeKey =
+    (issue
+      ? issueDispatchDedupeKey(body.kind, body.repo, issue.number, body.dedupeKey, body.issueNumber !== undefined)
+      : null) ??
     body.dedupeKey ??
-    (issue ? canonicalDedupeKey(body.kind, body.repo, issue.number) : null) ??
     dispatchDedupeKey(body.repo);
   const packetInput = {
     repo: body.repo,
@@ -477,6 +748,7 @@ async function handleTasks(req: Request, caller: CallerIdentity): Promise<Respon
     model: body.model,
     directory,
     issue,
+    requiredBudgetMinutes: body.requiredBudgetMinutes,
   };
   const packet = buildPacket(packetInput, dedupeKey);
   const payloadErrors = validatePayload(packet.payload);
@@ -491,6 +763,7 @@ async function handleTasks(req: Request, caller: CallerIdentity): Promise<Respon
       "packet validation",
       err,
     );
+    log.done("POST", "/v1/tasks", 500);
     return json(500, { error: err.message });
   }
   let outcome: EnqueueDispatchOutcome;
@@ -508,14 +781,17 @@ async function handleTasks(req: Request, caller: CallerIdentity): Promise<Respon
       callerSuppliedKey: body.dedupeKey !== undefined,
     });
   } catch (e) {
+    log.leg("enqueue");
     // #4917: compensate an issue THIS request created (never an attach
     // target) on either enqueue failure shape.
     const createdIssueNumber = body.issueNumber === undefined ? (issue?.number ?? null) : null;
     if (e instanceof QueueError && e.message.startsWith("internal packet validation failed")) {
       await compensateOrphanedIssue(github, body.repo, createdIssueNumber, "packet validation", e);
+      log.done("POST", "/v1/tasks", 500);
       return json(500, { error: e.message });
     }
     const msg = await compensateOrphanedIssue(github, body.repo, createdIssueNumber, "enqueue", e);
+    log.done("POST", "/v1/tasks", 502);
     return json(502, {
       error: msg,
       issue_number: issue?.number ?? null,
@@ -523,6 +799,7 @@ async function handleTasks(req: Request, caller: CallerIdentity): Promise<Respon
       ...(warnings.length ? { warnings } : {}),
     });
   }
+  log.leg("enqueue");
   const task: TaskRow = outcome.task;
   warnings.push(...outcome.warnings);
 
@@ -552,8 +829,10 @@ async function handleTasks(req: Request, caller: CallerIdentity): Promise<Respon
         }
       }
     }
+    if (!attachSkipped) log.leg("annotate");
   }
 
+  log.done("POST", "/v1/tasks", 201, task.id);
   return json(201, {
     task_id: task.id,
     issue_number: issue?.number ?? null,
@@ -756,6 +1035,55 @@ async function handleGetSession(caller: CallerIdentity, idSegment: string): Prom
   return json(200, sessionStatusView(raw));
 }
 
+/** A Message Bridge wake starts an OpenCode session that enters the same
+ * fleet intake ladder as a scheduled lane. The prompt is fixed and does not
+ * treat the webhook's text as a work packet; `fleet agent next` reads the
+ * authenticated inbox and claims work itself. The prompt carries Drew's
+ * keep-scanning rule (#16811): an empty draw starts the shortlist/scan
+ * ladder — it is never a stopping condition. Keep this text in step with
+ * the lane procedure in the work-loop core skill. */
+async function handleAgentWake(req: Request): Promise<Response> {
+  const wake = parseAgentWakeRequest(await readJsonBody(req));
+  let session: { id: string };
+  try {
+    session = await opencode.createSession({
+      directory: REPO_DIRS["developing-today/code"],
+      title: `Fleet wake: ${wake.agent}`,
+      model: null,
+    });
+  } catch (error) {
+    return json(502, { error: error instanceof Error ? error.message : String(error) });
+  }
+  // Origination mapping (#16909 R2b): a wake starts a session with
+  // no task, so the caller-supplied context id is the only origin
+  // identity available; record it best-effort under the dispatch
+  // worker identity when present. A failure is logged, never a 502 —
+  // the wake session already exists.
+  if (wake.originContextId !== undefined) {
+    try {
+      await requireQueue().recordOrigination({
+        openclawContextId: wake.originContextId,
+        opencodeSessionId: session.id,
+        worker: DISPATCH_WORKER,
+        startedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error(
+        `[dispatch-wake] origination record failed for session ${session.id}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  const prompt =
+    `A Message Bridge wake arrived for Fleet agent ${wake.agent} (message ids ${wake.messageIds.join(", ")}).\n\n` +
+    `Run \`fleet agent next --agent ${wake.agent}\` once now. If it returns a task, follow its packet and every command in its \`then\` list. If it returns no work, keep going — an empty draw is a signal to scan, never a reason to stop: check the shortlist (\`fleet agent shortlist fill\` when it runs low, and ~/workspace/work-loop/next-issues.json), then scan open issues in developing-today/code, then the other fleet repos, 200 at a time in priority order, adding every workable issue found to the shortlist. Work through the shortlist until at least 3 real-work PRs are completed; report only when work has landed or the run window is nearly out.`;
+  void opencode.sendPrompt(session.id, prompt).catch((error) => {
+    console.error(
+      `[dispatch-wake] prompt failed for session ${session.id}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  });
+  return json(202, { agent: wake.agent, session_id: session.id, status: "started" });
+}
+
 // ---------------------------------------------------------------------------
 // Routing
 // ---------------------------------------------------------------------------
@@ -769,6 +1097,30 @@ export async function handler(req: Request): Promise<Response> {
     if (req.method === "GET" && (path === "/health" || path === "/api/health")) {
       return json(200, { ok: true, status: "ok", version: cfg.buildVersion });
     }
+    if (req.method === "POST" && path === "/v1/driver/cycle") {
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 0) {
+        return json(400, { error: "driver cycle probe accepts an empty JSON object only" });
+      }
+      const tokenFile =
+        process.env.PM_DISPATCH_HOSTED_DRIVER_TOKEN_FILE?.trim() ||
+        join(homedir(), ".config", "fleet", "pm-dispatch-laptop-driver-token");
+      let token: string;
+      try {
+        token = readFileSync(tokenFile, "utf8").trim();
+      } catch {
+        token = "";
+      }
+      if (!token) return json(503, { error: "laptop driver token is not installed" });
+      const authorization = req.headers.get("authorization") ?? "";
+      const supplied = authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length).trim() : "";
+      if (!supplied || !timingSafeStringEqual(supplied, token)) return json(401, { error: "unauthorized" });
+      const result = await runLaptopDriverProbe({
+        baseUrl: process.env.PM_DISPATCH_HOSTED_URL?.trim() || DEFAULT_PM_DISPATCH_HOSTED_URL,
+        token,
+      });
+      return json(result.status, result.body);
+    }
     if (req.method === "POST" && (path === "/v1/sessions" || path === "/v1/tasks")) {
       const caller = await authenticate(req, {
         apiToken: cfg.apiToken,
@@ -776,6 +1128,14 @@ export async function handler(req: Request): Promise<Response> {
         allowlist: cfg.repoAllowlist,
       });
       return path === "/v1/sessions" ? await handleSessions(req, caller) : await handleTasks(req, caller);
+    }
+    if (req.method === "POST" && path === "/v1/agent-wake") {
+      await authenticate(req, {
+        apiToken: cfg.apiToken,
+        oidcAudience: cfg.oidcAudience,
+        allowlist: cfg.repoAllowlist,
+      });
+      return await handleAgentWake(req);
     }
     const taskMatch = path.match(/^\/v1\/tasks\/([^/]+)$/);
     const sessionMatch = path.match(/^\/v1\/sessions\/([^/]+)$/);
@@ -789,7 +1149,7 @@ export async function handler(req: Request): Promise<Response> {
     }
     return json(404, { error: "not found" });
   } catch (e) {
-    if (e instanceof AuthError) return json(401, { error: e.message });
+    if (e instanceof AuthError) return json(e.status, { error: e.message });
     if (e instanceof ValidationError) return json(400, { error: e.message });
     if (e instanceof QueueError) return json(502, { error: e.message });
     return json(500, { error: e instanceof Error ? e.message : String(e) });
@@ -801,4 +1161,5 @@ if (import.meta.main) {
   for (const server of servers) {
     console.log(`dispatch listening on http://${server.hostname}:${server.port} (version: ${cfg.buildVersion})`);
   }
+  startWorktreeSweep();
 }

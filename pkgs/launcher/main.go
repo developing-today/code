@@ -4,16 +4,15 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/log/v2"
+	"charm.land/ssh"
+	"charm.land/wish/v2"
+	"charm.land/wish/v2/activeterm"
+	bm "charm.land/wish/v2/bubbletea"
+	lm "charm.land/wish/v2/logging"
 	"github.com/charmbracelet/keygen"
-	"github.com/charmbracelet/log"
-	"github.com/charmbracelet/ssh"
-	"github.com/charmbracelet/wish"
-	"github.com/charmbracelet/wish/activeterm"
-	bm "github.com/charmbracelet/wish/bubbletea"
-	lm "github.com/charmbracelet/wish/logging"
-	"github.com/charmbracelet/wishlist"
 )
 
 func main() {
@@ -28,8 +27,8 @@ func main() {
 	}
 
 	// wishlist config
-	cfg := &wishlist.Config{
-		Factory: func(e wishlist.Endpoint) (*ssh.Server, error) {
+	cfg := &Config{
+		Factory: func(e Endpoint) (*ssh.Server, error) {
 			return wish.NewServer(
 				wish.WithAddress(e.Address),
 				wish.WithHostKeyPEM(k.RawProtectedPrivateKey()),
@@ -45,11 +44,11 @@ func main() {
 				),
 			)
 		},
-		Endpoints: []*wishlist.Endpoint{
+		Endpoints: []*Endpoint{
 			{
 				Name: "bubbletea",
 				Middlewares: []wish.Middleware{
-					bm.Middleware(func(ssh.Session) (tea.Model, []tea.ProgramOption) {
+					bm.Middleware(func(s ssh.Session) (tea.Model, []tea.ProgramOption) {
 						return initialModel(), nil
 					}),
 				},
@@ -88,7 +87,7 @@ func main() {
 	}
 
 	// start all the servers
-	if err := wishlist.Serve(cfg); err != nil {
+	if err := Serve(cfg); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -98,18 +97,17 @@ type model struct {
 }
 
 func initialModel() model {
-	s := spinner.NewModel()
-	s.Spinner = spinner.Dot
+	s := spinner.New(spinner.WithSpinner(spinner.Dot))
 	return model{spinner: s}
 }
 
 func (m model) Init() tea.Cmd {
-	return spinner.Tick
+	return m.spinner.Tick
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		log.Print("keypress:", msg)
 		switch msg.String() {
 		case "q", "esc", "ctrl+c":
@@ -123,9 +121,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m model) View() string {
+func (m model) View() tea.View {
 	str := fmt.Sprintf("\n\n   %s Loading forever...press q to quit\n\n", m.spinner.View())
-	return str
+	return tea.NewView(str)
 }
 
 // package main

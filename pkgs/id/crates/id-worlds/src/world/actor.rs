@@ -3,11 +3,21 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::Instrument;
 
-use crate::world_caps::{CapError, CapsReport, Decision, Request, Subscription};
+use crate::world_caps::{CapsReport, Decision, Subscription};
+#[cfg(feature = "sandbox")]
+use crate::world_function_tick::FunctionTickDriver;
+#[cfg(feature = "sandbox")]
+use crate::world_intent::IntentResolver;
+
+mod command;
+mod execution;
+mod lease;
+
+pub(crate) use command::WorldCommand;
 
 /// Reserved tracing target for structured administrative and provider-use audit records.
 pub(crate) const AUDIT_TRACE_TARGET: &str = "id::audit";
@@ -29,6 +39,38 @@ pub(crate) struct AuditRecord {
     pub(crate) parameters: serde_json::Value,
     /// `accepted`, `refused`, or a provider-use decision.
     pub(crate) outcome: String,
+    /// What the action acted on: the world for administrative commands,
+    /// the capability for provider use, the named world (or `hub`) for
+    /// session admin frames. Added in schema version 2 (#1063); absent
+    /// (empty) in version-1 records.
+    #[serde(default)]
+    pub(crate) target: String,
+    /// Correlation id tying this record to the frame or command that
+    /// produced it; unique and monotonic per process. Added in schema
+    /// version 2 (#1063); absent (empty) in version-1 records.
+    #[serde(default)]
+    pub(crate) correlation_id: String,
+}
+
+/// Monotonic sequence behind audit correlation ids, shared by the
+/// actor and the session layer so every audit line a process emits
+/// carries a unique correlation id (#1063).
+static AUDIT_CORRELATION_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub(crate) fn next_audit_correlation_id() -> String {
+    let seq = AUDIT_CORRELATION_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("audit:{seq}")
+}
+
+/// Emit one audit record on the reserved target — the single emission
+/// point for the whole audit stream, so the actor and the session
+/// layer can never drift in shape.
+pub(crate) fn emit_audit_record(record: &AuditRecord) {
+    if let Ok(json) = serde_json::to_string(record) {
+        tracing::info!(target: AUDIT_TRACE_TARGET, audit_record = %json);
+    } else {
+        tracing::error!(target: AUDIT_TRACE_TARGET, action = %record.action, "could not serialize audit record");
+    }
 }
 
 fn authority_identity(authority: &Authority) -> String {
@@ -38,358 +80,23 @@ fn authority_identity(authority: &Authority) -> String {
     }
 }
 
-impl WorldCommand {
-    pub(crate) fn name(&self) -> &'static str {
-        match self {
-            Self::Issue { .. } => "Issue",
-            Self::Attenuate { .. } => "Attenuate",
-            Self::DelegateToFriend { .. } => "DelegateToFriend",
-            Self::Directory { .. } => "Directory",
-            Self::ApplyDirectory { .. } => "ApplyDirectory",
-            Self::Revoke { .. } => "Revoke",
-            Self::RevokeAuthorized { .. } => "RevokeAuthorized",
-            Self::ParticipantId { .. } => "ParticipantId",
-            Self::AuthorizeScope { .. } => "AuthorizeScope",
-            Self::BindAuthorKey { .. } => "BindAuthorKey",
-            Self::Chat { .. } => "Chat",
-            Self::Input { .. } => "Input",
-            Self::EntityInput { .. } => "EntityInput",
-            Self::ExportEntity { .. } => "ExportEntity",
-            Self::ImportEntity { .. } => "ImportEntity",
-            Self::Snapshot { .. } => "Snapshot",
-            Self::HostView { .. } => "HostView",
-            Self::EventsAfter { .. } => "EventsAfter",
-            Self::ProjectEvent { .. } => "ProjectEvent",
-            Self::View { .. } => "View",
-            Self::ViewAt { .. } => "ViewAt",
-            Self::InstallProgram { .. } => "InstallProgram",
-            Self::InstallProgramAuthorized { .. } => "InstallProgramAuthorized",
-            Self::Presence { .. } => "Presence",
-            Self::SubmitFormResult { .. } => "SubmitFormResult",
-            Self::UpdateCaps { .. } => "UpdateCaps",
-            Self::SetCapsCeiling { .. } => "SetCapsCeiling",
-            Self::SetExecutionProfile { .. } => "SetExecutionProfile",
-            Self::ExecutionProfileInfo { .. } => "ExecutionProfileInfo",
-            Self::ManifestState { .. } => "ManifestState",
-            Self::AdminScheduleAt { .. } => "AdminScheduleAt",
-            Self::AdminCancelSchedule { .. } => "AdminCancelSchedule",
-            Self::CapsInfo { .. } => "CapsInfo",
-            Self::SetIsolation { .. } => "SetIsolation",
-            Self::IsolationInfo { .. } => "IsolationInfo",
-            Self::SetCrossWorldWrite { .. } => "SetCrossWorldWrite",
-            Self::ForceCrossWorldWrite { .. } => "ForceCrossWorldWrite",
-            Self::SetFileScope { .. } => "SetFileScope",
-            Self::PolicyInfo { .. } => "PolicyInfo",
-            Self::Metrics { .. } => "Metrics",
-            Self::ProgramHealth { .. } => "ProgramHealth",
-            Self::AdminEventHistory { .. } => "AdminEventHistory",
-            Self::ReplicationFeed { .. } => "ReplicationFeed",
-            Self::ReplicationCompact { .. } => "ReplicationCompact",
-            Self::Shutdown { .. } => "Shutdown",
-        }
-    }
-}
+/// The most unsigned inputs one group-commit batch may stage (#8239):
+/// bounding the drain bounds how long the actor loop spends staging
+/// before it persists, and how much one sync must cover.
+const MAX_INPUT_BATCH: usize = 64;
 
-pub(crate) enum WorldCommand {
-    Issue {
-        name: String,
-        scopes: WorldScopes,
-        bounds: CapabilityBounds,
-        reply: oneshot::Sender<Result<(Participant, JoinCapability)>>,
-    },
-    Attenuate {
-        token: JoinCapability,
-        name: String,
-        scopes: WorldScopes,
-        bounds: CapabilityBounds,
-        reply: oneshot::Sender<Result<(Participant, JoinCapability)>>,
-    },
-    DelegateToFriend {
-        token: JoinCapability,
-        friend: String,
-        name: String,
-        scopes: WorldScopes,
-        bounds: CapabilityBounds,
-        reply: oneshot::Sender<Result<(Participant, JoinCapability)>>,
-    },
-    Directory {
-        caller: crate::directory_auth::Caller,
-        action: crate::directory_view::DirectoryAction,
-        /// Whether this server has an outbox to queue what the action sends.
-        outbox: bool,
-        reply: oneshot::Sender<Result<crate::directory_view::DirectoryOutcome>>,
-    },
-    ApplyDirectory {
-        entry: crate::directory::DirectoryEntry,
-        reply: oneshot::Sender<Result<()>>,
-    },
-    Revoke {
-        participant_id: u64,
-        /// The moderator participant who ordered the revoke, for the audit
-        /// journal. `None` means the admin revoked.
-        by: Option<u64>,
-        reply: oneshot::Sender<bool>,
-    },
-    /// Revoke ordered by a joined moderator (design #835 phase 2): the
-    /// actor authorizes the live capability itself and derives the audit
-    /// actor from it; no caller-supplied actor ID is trusted. The reply is
-    /// a `Result` so a journal failure is surfaced instead of being
-    /// reported as an audited success; the in-memory revocation stands
-    /// either way (fail-closed).
-    RevokeAuthorized {
-        token: JoinCapability,
-        participant_id: u64,
-        reply: oneshot::Sender<Result<bool>>,
-    },
-    ParticipantId {
-        token: JoinCapability,
-        reply: oneshot::Sender<Result<u64>>,
-    },
-    /// Authorize a live capability for a scope set without performing
-    /// the operation (design #835 phase 3): session paths check this
-    /// before receiving upload bytes, while the operation commands
-    /// (`InstallProgramAuthorized`, `RevokeAuthorized`) still re-check
-    /// at the effect boundary. Replies with the derived participant ID.
-    AuthorizeScope {
-        token: JoinCapability,
-        required: WorldScopes,
-        reply: oneshot::Sender<Result<u64>>,
-    },
-    Chat {
-        token: JoinCapability,
-        text: String,
-        reply: oneshot::Sender<Result<WorldEvent>>,
-    },
-    Input {
-        token: JoinCapability,
-        input: Vec<u8>,
-        session_id: Option<SessionId>,
-        /// The player-signed move event bytes for this input (#2814), when
-        /// the participant plays signed. `None` is the unsigned path,
-        /// which refuses participants with a bound author key.
-        signed_move: Option<Vec<u8>>,
-        reply: oneshot::Sender<Result<WorldEvent>>,
-    },
-    /// Bind the calling participant's author key for signed play (#2814).
-    BindAuthorKey {
-        token: JoinCapability,
-        author_key: [u8; 32],
-        reply: oneshot::Sender<Result<u64>>,
-    },
-    EntityInput {
-        token: JoinCapability,
-        entity_ref: String,
-        input: Vec<u8>,
-        reply: oneshot::Sender<Result<WorldEvent>>,
-    },
-    ExportEntity {
-        handoff_id: String,
-        entity_ref: String,
-        source_region: String,
-        target_region: String,
-        prior_owner_epoch: u64,
-        reply: oneshot::Sender<Result<HandoffTransferState>>,
-    },
-    ImportEntity {
-        handoff_id: String,
-        entity_ref: String,
-        source_region: String,
-        target_region: String,
-        prior_owner_epoch: u64,
-        program_module_hash: String,
-        payload_schema: String,
-        payload: Vec<u8>,
-        payload_digest: String,
-        reply: oneshot::Sender<Result<HandoffTransferState>>,
-    },
-    Snapshot {
-        token: JoinCapability,
-        reply: oneshot::Sender<Result<WorldSnapshot>>,
-    },
-    /// Admin-authorized web rendering; the caller must validate the admin
-    /// secret before requesting this view. The synthetic viewer is not a
-    /// registered participant and never receives presence or event rights.
-    HostView {
-        reply: oneshot::Sender<Result<(WorldSnapshot, Option<String>)>>,
-    },
-    EventsAfter {
-        token: JoinCapability,
-        sequence: u64,
-        reply: oneshot::Sender<Result<EventPage>>,
-    },
-    ProjectEvent {
-        token: JoinCapability,
-        event: WorldEvent,
-        reply: oneshot::Sender<Result<Option<WorldEvent>>>,
-    },
-    View {
-        token: JoinCapability,
-        reply: oneshot::Sender<Result<Option<String>>>,
-    },
-    ViewAt {
-        token: JoinCapability,
-        width: u16,
-        height: u16,
-        reply: oneshot::Sender<Result<Option<String>>>,
-    },
-    InstallProgram {
-        module_hash: String,
-        seed: u64,
-        provenance: Option<ModuleProvenance>,
-        /// The builder participant who ordered the install, for the audit
-        /// journal. `None` means the admin installed.
-        installed_by: Option<u64>,
-        /// The trust decision that admitted the module, for the audit
-        /// journal (#1069). `None` records no decision.
-        trust: Option<crate::world::TrustDecision>,
-        program: Box<dyn WorldProgram>,
-        reply: oneshot::Sender<Result<WorldEvent>>,
-    },
-    /// Install ordered by a joined builder (design #835 phase 2): the
-    /// actor authorizes the live capability itself at the mutation
-    /// boundary and derives `installed_by` from it.
-    InstallProgramAuthorized {
-        token: JoinCapability,
-        module_hash: String,
-        seed: u64,
-        provenance: Option<ModuleProvenance>,
-        trust: Option<crate::world::TrustDecision>,
-        program: Box<dyn WorldProgram>,
-        reply: oneshot::Sender<Result<WorldEvent>>,
-    },
-    /// A session opened or closed for this participant.
-    Presence {
-        participant: u64,
-        joined: bool,
-    },
-    /// A trusted host submits a deferred answer from its local form presenter.
-    SubmitFormResult {
-        /// When present, the joined session that submitted the answer.
-        token: Option<JoinCapability>,
-        /// Connection context for attribution of resulting program requests.
-        session_id: Option<SessionId>,
-        result: id_core::world_presentation::FormResult,
-        reply: oneshot::Sender<Result<FormSubmissionStatus>>,
-    },
-    /// Admin: change the granted capability set.
-    UpdateCaps {
-        grant: Vec<String>,
-        revoke: Vec<String>,
-        reply: oneshot::Sender<Result<CapsReport>>,
-    },
-    /// Admin: replace the world's capability ceiling. It applies immediately.
-    SetCapsCeiling {
-        ceiling: Vec<String>,
-        reply: oneshot::Sender<Result<CapsReport>>,
-    },
-    /// Admin: durably replace this world's requested runtime profile.
-    SetExecutionProfile {
-        profile: crate::world_limits::WorldExecutionProfile,
-        reply: oneshot::Sender<Result<ExecutionProfileUpdate>>,
-    },
-    /// Read this world's requested runtime profile.
-    ExecutionProfileInfo {
-        reply: oneshot::Sender<crate::world_limits::WorldExecutionProfile>,
-    },
-    /// Admin: read the manifest-reconciliation state — the active install
-    /// seed and the pending schedules. The seed stays inside the actor and
-    /// the admin layer; it is never part of a participant projection (#240).
-    ManifestState {
-        reply: oneshot::Sender<(u64, BTreeMap<String, u64>)>,
-    },
-    /// Admin: pend one schedule, replacing any pending schedule with the
-    /// same id. Replies with the full pending map after the change.
-    AdminScheduleAt {
-        id: String,
-        at_ms: u64,
-        reply: oneshot::Sender<Result<BTreeMap<String, u64>>>,
-    },
-    /// Admin: cancel a pending schedule by id (a no-op when absent).
-    /// Replies with the full pending map after the change.
-    AdminCancelSchedule {
-        id: String,
-        reply: oneshot::Sender<Result<BTreeMap<String, u64>>>,
-    },
-    /// Admin: read the capability report.
-    CapsInfo {
-        reply: oneshot::Sender<Result<CapsReport>>,
-    },
-    /// Admin or moderator: change the world's isolation.
-    SetIsolation {
-        authority: Authority,
-        isolation: Isolation,
-        reply: oneshot::Sender<Result<Isolation>>,
-    },
-    IsolationInfo {
-        reply: oneshot::Sender<Isolation>,
-    },
-    /// Moderator or admin: let other unisolated worlds write here.
-    SetCrossWorldWrite {
-        authority: Authority,
-        enabled: bool,
-        reply: oneshot::Sender<Result<WorldPolicy>>,
-    },
-    /// Admin: force cross-world writes on.
-    ForceCrossWorldWrite {
-        authority: Authority,
-        reply: oneshot::Sender<Result<WorldPolicy>>,
-    },
-    /// Moderator or admin: set the file scope; the admin alone sets the override.
-    SetFileScope {
-        authority: Authority,
-        scope: FileScope,
-        write_override: Option<bool>,
-        reply: oneshot::Sender<Result<WorldPolicy>>,
-    },
-    PolicyInfo {
-        reply: oneshot::Sender<WorldPolicy>,
-    },
-    /// Read this world's host metrics (F11.7): counters and histograms
-    /// recorded by the actor, the journal path, and the session layer.
-    Metrics {
-        reply: oneshot::Sender<MetricsSnapshot>,
-    },
-    /// Whether the program is still healthy: false once the actor has
-    /// latched a guest failure (an input, records, or wants call that
-    /// trapped). Answered in command order, and the run loop awaits
-    /// `after_change` after each command before receiving the next, so
-    /// a health query sent after an input observes that input's
-    /// post-input `after_change` outcome.
-    ProgramHealth {
-        reply: oneshot::Sender<bool>,
-    },
-    /// Admin-only consistent snapshot for replayable fixture export.
-    AdminEventHistory {
-        reply: oneshot::Sender<Result<AdminEventHistory>>,
-    },
-    /// Atomically capture the journal and subscribe to subsequent durable changes.
-    /// When the captured journal is large enough to hold an over-bound entry,
-    /// a second source is returned as a probe: the caller scans it OUTSIDE
-    /// the actor (#8095), because awaiting the scan here would suspend all
-    /// command processing for the duration of a full journal read.
-    ReplicationFeed {
-        reply: oneshot::Sender<
-            Result<(
-                String,
-                JournalSnapshotSource,
-                Option<JournalSnapshotSource>,
-                broadcast::Receiver<ReplicationUpdate>,
-            )>,
-        >,
-    },
-    /// Serialized forced compaction after an out-of-actor probe found an
-    /// oversized legacy entry (#8095). Compaction itself stays an actor
-    /// operation; only the scan moved out.
-    ReplicationCompact {
-        ordinal: usize,
-        encoded_size: usize,
-        reply: oneshot::Sender<Result<()>>,
-    },
-    Shutdown {
-        reply: oneshot::Sender<()>,
-    },
+/// Whether `error` is a fuel-rate admission refusal (#1067): the
+/// program never ran, so the actor stays healthy and the input may
+/// be retried once the account's window rolls. Every other program
+/// error is a guest failure and poisons the program.
+///
+/// Checked before any `.context(...)` is applied: the bare program
+/// error carries the refusal at its outermost layer.
+fn is_fuel_rate_refusal(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<id_caps::account_quota::FuelRateRefusal>()
+        .is_some()
 }
-
 /// Trim `journal` behind a verified snapshot of `program`. `Ok(false)` means
 /// the program cannot snapshot.
 pub(crate) fn compact_journal(
@@ -403,6 +110,15 @@ pub(crate) fn compact_journal(
     let entries = core.checkpoint_entries(snapshot)?;
     journal.compact(&entries)?;
     core.since_checkpoint = 0;
+    // The checkpoint stands in for the append stamps it compacted, so
+    // the stamp sequence restarts with the compacted journal
+    // (#13938 item 1; see the `append_stamp_seq` field contract):
+    // without this reset the live funnel keeps the pre-compaction
+    // count, and the first stamp journaled after the trim carries an
+    // operation ID the restore validator — which restarts the
+    // sequence at the checkpoint — refuses, leaving the world
+    // unrestorable (#17600).
+    core.append_stamp_seq = 0;
     tracing::info!(
         "world {}: journal trimmed at sequence {}",
         core.world_id,
@@ -419,14 +135,48 @@ pub(crate) struct WorldActor {
     pub(crate) auth: crate::directory_auth::DirectoryAuth,
     pub(crate) program: Box<dyn WorldProgram>,
     pub(crate) journal: Option<Box<dyn WorldJournal>>,
+    /// The per-user function mapper, installed by the world's host
+    /// composition when user functions are enabled.
+    #[cfg(feature = "sandbox")]
+    pub(crate) function_tick_driver: Option<FunctionTickDriver>,
+    /// The configured per-entity resolver for the tick the function
+    /// mapper is currently collecting.
+    #[cfg(feature = "sandbox")]
+    pub(crate) intent_resolver: Option<IntentResolver>,
+    /// Cross-world schedule delivery sink (#1355 part 2), installed by
+    /// the composition layer. `None` leaves cross-world schedules
+    /// pending: no sink, no delivery.
+    pub(crate) schedule_delivery: Option<std::sync::Arc<dyn ScheduleDelivery>>,
+    /// (The F12.14 portal transport sink lives on the handle, not
+    /// the actor: send orchestration runs outside this command loop
+    /// so a send never waits on a peer actor while holding it —
+    /// see `WorldHandle::send_portal_message`.)
+    /// Per-ordered-pair portal rate windows (code#1068 wiring
+    /// slice), keyed by target peer world: this actor is always the
+    /// source half of the pair. Actor-lifetime only, like the
+    /// schedule receipts' in-memory mirrors — the kernel window is a
+    /// send-side admission control, not durable state.
+    pub(crate) portal_rate: BTreeMap<String, id_caps::portal::PortalRateWindow>,
     /// Host metrics registry (F11.7), shared with the handle and the
     /// session layer; see [`WorldMetrics`].
     pub(crate) metrics: WorldMetrics,
+    /// Retained audit log (F12.6), shared with the handle and the
+    /// session layer; see [`WorldAuditLog`].
+    pub(crate) audit: WorldAuditLog,
+    /// Client-provider broker (F13.7 step 3), shared with the handle
+    /// and the session layer; see [`ProviderBroker`].
+    pub(crate) provider_broker: ProviderBroker,
     pub(crate) storage_failed: bool,
     /// F12.13 replica mode: the world serves spectators from a verified
     /// journal and refuses every local mutation and side effect. Set only
     /// by the replica open path; a writer never runs this way.
     pub(crate) read_only: bool,
+    /// F12.13 phase 5 policy-B gate on NEW spectator admissions, set
+    /// only for a read-only replica served with an admission gate
+    /// (see [`super::ReplicaAdmissionGate`]). `None` — a writer, or a
+    /// replica served without a gate — keeps the phase-4 posture:
+    /// token admission is journal authorization alone.
+    pub(crate) admission_gate: Option<ReplicaAdmissionGate>,
     pub(crate) program_healthy: bool,
     /// Durable transfers whose journal append succeeded but whose program
     /// apply failed (#3902): their receipts sit in the core dedupe ledger
@@ -451,6 +201,19 @@ pub(crate) struct WorldActor {
     pub(crate) active_subs: BTreeSet<Subscription>,
     /// Request ids already executed, so `wants` states intent, not polling.
     pub(crate) handled_requests: BTreeSet<String>,
+    /// Capability results whose delivery was refused at the account's
+    /// fuel rate (#1067): the side effect already ran, so the result
+    /// event waits here — never re-executed — until the window rolls
+    /// and `retry_pending_results` delivers it. Actor lifetime only,
+    /// like `handled_requests`: a restart falls back to the existing
+    /// restarted-refusal path for the same id.
+    pub(crate) pending_results: std::collections::VecDeque<String>,
+    /// Earliest actor-clock instant a fuel-refused delivery may be
+    /// retried (#1067): one full window past the refusal, which is
+    /// guaranteed to land in a fresh budget window — the refused
+    /// window started no later than the refusal. `None` while no
+    /// refusal is outstanding.
+    pub(crate) fuel_retry_not_before: Option<std::time::Instant>,
     /// Forms registered by `form.present`; actor-lifetime only, so a restart
     /// invalidates outstanding UI submissions instead of replaying stale input.
     pub(crate) pending_forms: BTreeMap<String, PendingForm>,
@@ -467,6 +230,10 @@ pub(crate) struct WorldActor {
     /// device re-enumeration. `None` when the host cannot describe
     /// its device — `device.info` then refuses with `unknown_cap`.
     pub(crate) device_manifest: Option<crate::world_caps::DeviceManifest>,
+    /// Input affordances of the session whose input is currently being
+    /// processed. Unlike `device_manifest`, this describes the presenter,
+    /// not the hosting device, and is only used for this actor turn.
+    pub(crate) acting_device_input: Option<serde_json::Value>,
     /// The host's current location consent (#2341 slice 2): the seam a
     /// host fills from its permission prompt / OS state. The default
     /// host records no consent, so sensor caps refuse
@@ -501,6 +268,9 @@ pub(crate) struct WorldActor {
     /// The connection whose input is being processed. Ephemeral actor context;
     /// it is deliberately absent from `WorldEvent` and the journal.
     pub(crate) acting_session: Option<SessionId>,
+    /// Authenticated billing account for the current participant input. It
+    /// is actor-local, never persisted, and cleared between commands.
+    pub(crate) acting_account: Option<String>,
 }
 
 /// One actor-local form presentation and its host-generated generation token.
@@ -518,20 +288,20 @@ impl WorldActor {
         parameters: serde_json::Value,
         outcome: &str,
     ) {
+        let target = self.core.world_id().to_owned();
         let record = AuditRecord {
-            schema_version: 1,
+            schema_version: 2,
             timestamp_ms: self.core.clock().now_ms(),
             world_id: self.core.world_id().to_owned(),
             actor: actor.into(),
             action: action.to_owned(),
             parameters,
             outcome: outcome.to_owned(),
+            target,
+            correlation_id: next_audit_correlation_id(),
         };
-        if let Ok(json) = serde_json::to_string(&record) {
-            tracing::info!(target: AUDIT_TRACE_TARGET, audit_record = %json);
-        } else {
-            tracing::error!(target: AUDIT_TRACE_TARGET, action, "could not serialize audit record");
-        }
+        self.audit.record(record.clone());
+        emit_audit_record(&record);
     }
 
     fn audit_admin_result(
@@ -549,18 +319,182 @@ impl WorldActor {
         );
     }
 
+    /// Replace the running program with `replacement`, which starts from
+    /// the running program's state instead of `init(seed)` (#8546).
+    ///
+    /// Every fallible step runs before anything is journaled or swapped:
+    /// the running program's verified snapshot, the carry through
+    /// [`upgrade_program`] (its size bound and exact round trip), the
+    /// replacement's start from that state, and a re-snapshot proving the
+    /// replacement holds exactly the carried state. Any refusal leaves the
+    /// old program running and the journal untouched. On success the
+    /// ordinary `ProgramInstalled` event is journaled in one transaction
+    /// with the carried state, so a restart restores the same program in
+    /// the same state.
+    fn upgrade_program_carrying_state(
+        &mut self,
+        module_hash: String,
+        seed: u64,
+        provenance: Option<ModuleProvenance>,
+        upgraded_by: Option<u64>,
+        trust: Option<TrustDecision>,
+        mut replacement: Box<dyn WorldProgram>,
+    ) -> Result<WorldEvent> {
+        self.check_writable()?;
+        ensure!(
+            self.program_healthy && self.pending_transfer_replays.is_empty(),
+            "world program is not healthy; its state cannot be carried into an upgrade"
+        );
+        let Some(from_module_hash) = self.core.active_module_hash.clone() else {
+            anyhow::bail!("world has no installed program to upgrade");
+        };
+        let sequence = self
+            .core
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("world sequence exhausted"))?;
+        let current = self
+            .program
+            .snapshot()
+            .context("running program failed to snapshot its state")?
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "running program cannot snapshot its state, so it cannot be upgraded"
+                )
+            })?;
+        let mut running = RunningProgram {
+            version: 0,
+            snapshot: ProgramSnapshot::new(current.clone().into_bytes())
+                .encode()
+                .context("running program state does not fit a program snapshot")?,
+        };
+        upgrade_program(&mut running, 0, None)?;
+        let carried = String::from_utf8(ProgramSnapshot::decode(&running.snapshot)?.state)
+            .context("carried program state is not text")?;
+        ensure!(
+            carried == current,
+            "program state did not carry across exactly"
+        );
+        replacement
+            .restore_state(&carried)
+            .context("replacement program cannot start from the carried state")?;
+        let started = replacement
+            .snapshot()
+            .context("replacement program failed to snapshot the carried state")?
+            .ok_or_else(|| anyhow::anyhow!("replacement program cannot snapshot its state"))?;
+        ensure!(
+            started == carried,
+            "replacement program does not hold the carried state exactly"
+        );
+        let records = program_records(replacement.as_mut())
+            .context("upgraded world program records failed")?
+            .unwrap_or_default();
+        let candidate = WorldEvent {
+            sequence,
+            participant_id: 0,
+            kind: WorldEventKind::ProgramInstalled {
+                module_hash: module_hash.clone(),
+                seed,
+                provenance: provenance.clone(),
+                trust,
+            },
+        };
+        let mut entries = vec![JournalEntry::Committed {
+            event: candidate.clone(),
+        }];
+        if let Some(by) = upgraded_by {
+            entries.push(JournalEntry::BuilderInstalled {
+                by,
+                module_hash: module_hash.clone(),
+                seed,
+            });
+        }
+        let carried_entry = JournalEntry::ProgramStateCarried {
+            sequence,
+            from_module_hash,
+            snapshot: carried,
+        };
+        let carried_line = serde_json::to_vec(&carried_entry)
+            .context("encode the carried program state")?
+            .len()
+            + 1;
+        entries.push(carried_entry);
+        self.persist_transaction(&entries)?;
+        let event = self.core.commit_prepared(candidate)?;
+        self.core.active_module_hash = Some(module_hash);
+        self.core.active_module_provenance = provenance;
+        self.core.active_seed = seed;
+        // The carried state already reflects every handoff transfer the
+        // old program applied, so none is replayed into the replacement;
+        // and because the program's state continues, so do the requests,
+        // forms, subscriptions and ticks it was tracking.
+        self.program = replacement;
+        self.compaction_off = false;
+        self.republished(records, event.sequence);
+        let _ = self.event_sender.send(event.clone());
+        if carried_line > super::replication::MAX_REPLICATION_PAYLOAD_BYTES {
+            self.fold_oversized_carried_state(carried_line);
+        }
+        Ok(event)
+    }
+
+    /// Fold a carried state too large for one replication payload into a
+    /// checkpoint straight away (#8546). A checkpoint's parts are bounded
+    /// below the payload limit, so a replica never meets the oversized
+    /// entry. The upgrade itself already committed: a checkpoint that
+    /// cannot be taken leaves the complete journal in place, and the feed's
+    /// own compaction-on-demand still applies.
+    fn fold_oversized_carried_state(&mut self, encoded_size: usize) {
+        if self.read_only || self.storage_failed {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let Some(journal) = self.journal.as_mut() else {
+            return;
+        };
+        match compact_journal(&mut self.core, self.program.as_mut(), journal.as_mut()) {
+            Ok(true) => {
+                self.metrics.record_checkpoint(started.elapsed());
+                self.publish_replication_reset();
+            }
+            Ok(false) => {
+                tracing::warn!(
+                    "world {}: carried program state of {encoded_size} encoded bytes was not \
+                     checkpointed: the program cannot snapshot",
+                    self.core.world_id
+                );
+                self.compaction_off = true;
+            }
+            Err(error) => {
+                tracing::warn!(
+                    "world {}: carried program state of {encoded_size} encoded bytes was not \
+                     checkpointed: {error:#}",
+                    self.core.world_id
+                );
+                self.compaction_off = true;
+            }
+        }
+    }
+
     fn audit_provider_decision(&self, capability: &str, decision: &Decision, actor: String) {
         let outcome = match decision {
             Decision::Allow => "allowed",
             Decision::AllowAndGrant => "first_use_grant",
             Decision::Deny(_) => "denied",
         };
-        self.audit_record(
+        let record = AuditRecord {
+            schema_version: 2,
+            timestamp_ms: self.core.clock().now_ms(),
+            world_id: self.core.world_id().to_owned(),
             actor,
-            "provider_use",
-            serde_json::json!({"capability": capability}),
-            outcome,
-        );
+            action: "provider_use".to_owned(),
+            parameters: serde_json::json!({"capability": capability}),
+            outcome: outcome.to_owned(),
+            target: capability.to_owned(),
+            correlation_id: next_audit_correlation_id(),
+        };
+        self.audit.record(record.clone());
+        emit_audit_record(&record);
     }
 
     pub(crate) async fn run(mut self, mut receiver: mpsc::Receiver<WorldCommand>, restored: bool) {
@@ -568,21 +502,35 @@ impl WorldActor {
             self.invalidate_restored_form_presentations().await;
         }
         self.after_change().await;
+        // A command the batch drain stopped at (the first non-Input) is
+        // held here and handled next iteration, in order (#8239).
+        let mut pending: Option<WorldCommand> = None;
         loop {
             // Ticks and schedules sleep until their earliest deadline; with
             // neither armed this branch never wakes.
             let deadline = self.next_deadline();
-            let command = tokio::select! {
+            let command = if let Some(command) = pending.take() {
+                command
+            } else {
+                tokio::select! {
                 command = receiver.recv() => match command {
                     Some(command) => command,
                     None => break,
                 },
+                _ = self.provider_broker.wait_changed() => {
+                    self.drain_provider_completions().await;
+                    continue;
+                },
                 () = Self::sleep_until(deadline) => {
+                    // Give already-executed capability results first claim
+                    // on the fresh fuel window, before recurring timers.
+                    self.after_change().await;
                     self.fire_ticks().await;
                     self.fire_loc_watches().await;
                     self.fire_schedules().await;
                     self.after_change().await;
                     continue;
+                }
                 }
             };
             if matches!(command, WorldCommand::Shutdown { .. }) {
@@ -592,17 +540,74 @@ impl WorldActor {
                 break;
             }
             self.metrics.record_queue_depth(receiver.len() as u64);
-            let started = std::time::Instant::now();
-            let name = command.name();
-            async {
-                self.handle(command).await;
+            // Group commit (#8239): an unsigned Input at the head of the
+            // queue drains the unsigned Inputs already behind it into one
+            // batch, persisted with a single journal sync. The drain stops
+            // at the first other command, held in `pending` for the next
+            // iteration - command order is never changed.
+            let mut command = Some(command);
+            let mut input_batch: Vec<WorldCommand> = Vec::new();
+            if matches!(
+                command.as_ref(),
+                Some(WorldCommand::Input {
+                    signed_move: None,
+                    device_input: None,
+                    ..
+                })
+            ) {
+                if let Some(held) = command.take() {
+                    input_batch.push(held);
+                }
+                while input_batch.len() < MAX_INPUT_BATCH {
+                    match receiver.try_recv() {
+                        Ok(next)
+                            if matches!(
+                                next,
+                                WorldCommand::Input {
+                                    signed_move: None,
+                                    device_input: None,
+                                    ..
+                                }
+                            ) =>
+                        {
+                            input_batch.push(next);
+                        }
+                        Ok(next) => {
+                            pending = Some(next);
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
             }
-            .instrument(tracing::info_span!("command", name))
-            .await;
+            let started = std::time::Instant::now();
+            if input_batch.len() > 1 {
+                async {
+                    self.handle_input_batch(input_batch).await;
+                }
+                .instrument(tracing::info_span!("command", name = "InputBatch"))
+                .await;
+            } else {
+                // An empty batch means the drain above never took the
+                // held command; a non-empty batch pops its element. One
+                // of the two always yields the command.
+                let Some(command) = input_batch.pop().or_else(|| command.take()) else {
+                    continue;
+                };
+                let name = command.name();
+                async {
+                    self.handle(command).await;
+                }
+                .instrument(tracing::info_span!("command", name))
+                .await;
+            }
             self.metrics.record_command(started.elapsed());
             self.after_change().await;
+            self.drain_provider_completions().await;
             self.acting = None;
             self.acting_session = None;
+            self.acting_account = None;
+            self.acting_device_input = None;
         }
     }
 
@@ -620,11 +625,19 @@ impl WorldActor {
     /// A read-only replica never wakes for ticks or schedules: it serves
     /// spectators from its verified journal and fires nothing locally.
     pub(crate) fn next_deadline(&self) -> Option<std::time::Instant> {
-        if self.read_only {
+        if self.read_only || !self.holds_live_do_lease() {
             return None;
         }
         let deliverable = self.program_healthy && !self.storage_failed;
         let clock = self.core.clock();
+        let now_instant = clock.now_instant();
+        // A fuel-rate refusal backs delivery off until one full window
+        // past the refusal (#1067): the budget's window started no
+        // later than the refusal, so that instant is guaranteed to
+        // land in a fresh window.
+        let fuel_backoff = self
+            .fuel_retry_not_before
+            .filter(|deadline| *deadline > now_instant);
         self.ticks
             .values()
             .min()
@@ -633,1693 +646,17 @@ impl WorldActor {
             .chain(next_schedule_wake(
                 &self.core.schedules,
                 clock.now_ms(),
-                clock.now_instant(),
+                now_instant,
                 deliverable,
+                fuel_backoff,
             ))
             .chain(self.loc_watches.values().min().copied())
+            .chain(self.provider_broker.next_deadline())
+            // A queued capability result needs a wake at the retry
+            // deadline too, or the loop would sleep past the rollover
+            // with a result still waiting (#1067).
+            .chain(fuel_backoff.filter(|_| !self.pending_results.is_empty()))
             .min()
-    }
-
-    fn check_storage(&self) -> Result<()> {
-        ensure!(
-            !self.storage_failed,
-            "world storage failed; the world is read-only"
-        );
-        Ok(())
-    }
-
-    /// Refuse a local mutation on a read-only replica (F12.13), or when
-    /// storage failed on a writer. Replicas carry no journal to append to
-    /// and must never originate authoritative events.
-    fn check_not_replica(&self) -> Result<()> {
-        ensure!(
-            !self.read_only,
-            "world is read-only (replica); local mutations are refused"
-        );
-        Ok(())
-    }
-
-    fn check_writable(&self) -> Result<()> {
-        self.check_not_replica()?;
-        self.check_storage()
-    }
-
-    fn record_issued(
-        &mut self,
-        issued: (Participant, JoinCapability),
-    ) -> Result<(Participant, JoinCapability)> {
-        let entry = self
-            .core
-            .issued_entry(issued.0.id)
-            .context("issued capability vanished")?;
-        self.persist(entry)?;
-        Ok(issued)
-    }
-
-    /// Durably record `entry`, or turn the world read-only.
-    fn persist(&mut self, entry: JournalEntry) -> Result<()> {
-        ensure!(
-            !self.read_only,
-            "world is read-only (replica); local mutations are refused"
-        );
-        ensure!(
-            !self.storage_failed,
-            "world storage failed; the world is read-only"
-        );
-        let world_id = self.core.world_id().to_owned();
-        let replication_sender = self.replication_sender.clone();
-        if let Some(journal) = self.journal.as_mut() {
-            // The append includes its fsync, so this is the full durable
-            // cost of the entry (F11.7 journal append + fsync latency).
-            let started = std::time::Instant::now();
-            let version_before = journal.replication_header_version();
-            if let Err(error) = journal.append(&entry) {
-                self.storage_failed = true;
-                tracing::error!("world journal append failed: {error:#}");
-                if version_before != journal.replication_header_version() {
-                    let _ = replication_sender.send(ReplicationUpdate::ResetFailed);
-                }
-                return Err(error.context("world storage failed; the world is read-only"));
-            }
-            self.metrics.record_journal_append(started.elapsed());
-            // Write locality (#2275): an entity-addressed input is a
-            // region-scoped write, so it lands in the locality table
-            // under its entity reference.
-            if let JournalEntry::Committed { event } | JournalEntry::System { event } = &entry {
-                if let WorldEventKind::EntityInput { entity_ref, .. } = &event.kind {
-                    self.metrics.record_write_locality(entity_ref);
-                }
-            }
-            if let Some(header_version) = journal.replication_header_version() {
-                if version_before != Some(header_version) {
-                    let update = journal
-                        .replication_snapshot()
-                        .map(ReplicationUpdate::Reset)
-                        .unwrap_or_else(|error| {
-                            tracing::error!(
-                                "world {world_id}: replication reset snapshot failed: {error:#}"
-                            );
-                            ReplicationUpdate::ResetFailed
-                        });
-                    let _ = replication_sender.send(update);
-                } else {
-                    let _ = replication_sender.send(ReplicationUpdate::Append {
-                        header_version,
-                        entry: journal_entry_line(&entry),
-                    });
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Durably record related entries as one transaction, or turn the world
-    /// read-only. Builder install events and their audit attribution must never
-    /// be split across a crash.
-    fn persist_transaction(&mut self, entries: &[JournalEntry]) -> Result<()> {
-        ensure!(
-            !self.storage_failed,
-            "world storage failed; the world is read-only"
-        );
-        if let Some(journal) = self.journal.as_mut() {
-            let started = std::time::Instant::now();
-            if let Err(error) = journal.append_transaction(entries) {
-                self.storage_failed = true;
-                tracing::error!("world journal transaction failed: {error:#}");
-                return Err(error.context("world storage failed; the world is read-only"));
-            }
-            self.metrics.record_journal_append(started.elapsed());
-        }
-        Ok(())
-    }
-
-    fn export_entity(
-        &mut self,
-        handoff_id: String,
-        entity_ref: String,
-        source_region: String,
-        target_region: String,
-        prior_owner_epoch: u64,
-    ) -> Result<HandoffTransferState> {
-        self.check_storage()?;
-        ensure!(self.program_healthy, "world program is unavailable");
-        ensure!(
-            self.journal.is_some(),
-            "entity export requires a durable world journal"
-        );
-        ensure!(
-            self.core.limits.region_sharded,
-            "entity export requires a region-sharded world"
-        );
-        ensure!(
-            handoff_id.len() == 32 && handoff_id.bytes().all(|b| b.is_ascii_hexdigit()),
-            "handoff ID must be 128-bit hexadecimal"
-        );
-        core::validate_entity_ref(&entity_ref)?;
-        for (name, value) in [
-            ("source region", source_region.as_str()),
-            ("target region", target_region.as_str()),
-        ] {
-            ensure!(!value.trim().is_empty(), "{name} must not be empty");
-            ensure!(value.len() <= 256, "{name} exceeds 256 bytes");
-            ensure!(
-                !value.chars().any(char::is_control),
-                "{name} contains a control character"
-            );
-        }
-        ensure!(
-            source_region != target_region,
-            "source and target regions match"
-        );
-        let program_module_hash = self
-            .core
-            .active_module_hash
-            .clone()
-            .context("world has no installed program for entity export")?;
-        // Exact-retry recovery: if this export already committed (its reply
-        // was lost, or the actor restarted and replayed it), return the
-        // stored receipt instead of preparing a duplicate the core would
-        // refuse. A stored export whose fields differ from the request is
-        // not a retry — it falls through and validate_entity_export
-        // rejects the conflicting handoff ID / entity.
-        if let Some(existing) = self.core.handoff_transfers.iter().find(|transfer| {
-            transfer.direction == HandoffDirection::Export && transfer.handoff_id == handoff_id
-        }) && existing.entity_ref == entity_ref
-            && existing.source_region == source_region
-            && existing.target_region == target_region
-            && existing.prior_owner_epoch == prior_owner_epoch
-            && existing.program_module_hash == program_module_hash
-        {
-            ensure!(
-                !self.transfer_replay_pending(HandoffDirection::Export, &handoff_id),
-                "entity export {handoff_id:?} is durably recorded but has not been applied; replay required"
-            );
-            return Ok(existing.clone());
-        }
-        let request = EntityTransferRequest::Export {
-            handoff_id: handoff_id.clone(),
-            entity_ref: entity_ref.clone(),
-            source_region: source_region.clone(),
-            target_region: target_region.clone(),
-            prior_owner_epoch,
-            program_module_hash: program_module_hash.clone(),
-        };
-        let EntityTransferPlan::Export {
-            payload_schema,
-            payload,
-            app_event,
-        } = self.program.prepare_entity_transfer(&request)?
-        else {
-            bail!("world program returned an import plan for an export request");
-        };
-        ensure!(
-            !payload_schema.trim().is_empty() && payload_schema.len() <= 128,
-            "entity transfer payload schema must be 1..=128 bytes"
-        );
-        ensure!(
-            !payload_schema.chars().any(char::is_control),
-            "entity transfer payload schema contains a control character"
-        );
-        ensure!(
-            payload.len() <= MAX_ENTITY_TRANSFER_PAYLOAD_BYTES,
-            "entity transfer payload exceeds {MAX_ENTITY_TRANSFER_PAYLOAD_BYTES} bytes"
-        );
-        let payload_digest = hex_encode(blake3::hash(&payload).as_bytes());
-        let event_text = serde_json::json!({
-            "protocol": "world.entity-transfer.v1",
-            "direction": "export",
-            "handoff_id": handoff_id,
-            "entity_ref": entity_ref,
-            "source_region": source_region,
-            "target_region": target_region,
-            "prior_owner_epoch": prior_owner_epoch,
-            "module_hash": program_module_hash,
-            "payload_schema": payload_schema,
-            "payload_digest": payload_digest,
-            "app_event": app_event,
-        })
-        .to_string();
-        ensure!(
-            event_text.len() <= crate::world_caps::MAX_EVENT_BYTES,
-            "entity transfer event exceeds {} bytes",
-            crate::world_caps::MAX_EVENT_BYTES
-        );
-        let source_event = WorldEvent {
-            sequence: 0,
-            participant_id: 0,
-            kind: WorldEventKind::System { event: event_text },
-        };
-        let transfer = HandoffTransferState {
-            handoff_id: handoff_id.clone(),
-            entity_ref: entity_ref.clone(),
-            source_region: source_region.clone(),
-            target_region: target_region.clone(),
-            direction: HandoffDirection::Export,
-            prior_owner_epoch,
-            new_owner_epoch: None,
-            program_module_hash: program_module_hash.clone(),
-            payload_schema: payload_schema.clone(),
-            payload_digest: payload_digest.clone(),
-            payload: Some(payload.clone()),
-            event: source_event.clone(),
-        };
-        self.core.validate_entity_export(&transfer)?;
-
-        // The durable entry is the source-side fence. Install it before
-        // applying the prepared event so no subsequent command can mutate
-        // this entity, even when the program rejects the post-append update.
-        self.persist(JournalEntry::EntityExported {
-            handoff_id,
-            entity_ref,
-            source_region,
-            target_region,
-            prior_owner_epoch,
-            source_event: source_event.clone(),
-            payload_schema,
-            program_module_hash,
-            payload,
-            payload_digest,
-        })?;
-        self.core.record_entity_export(transfer.clone());
-        if let Err(error) = self.program.update(&source_event) {
-            self.pending_transfer_replays.push(transfer);
-            self.program_healthy = false;
-            tracing::error!("world program rejected a durable entity export: {error:#}");
-            return Err(
-                error.context("world program rejected a durable entity export; replay required")
-            );
-        }
-        let records = match program_records(self.program.as_mut()) {
-            Ok(records) => records.unwrap_or_default(),
-            Err(error) => {
-                self.program_healthy = false;
-                tracing::error!("world program records failed after entity export: {error:#}");
-                return Err(error.context(
-                    "world program failed after a durable entity export; replay required",
-                ));
-            }
-        };
-        self.republished(records, self.core.sequence);
-        let _ = self.view_changed.send(self.core.sequence);
-        Ok(transfer)
-    }
-
-    /// Whether a durably recorded transfer is still waiting for a program
-    /// to apply it (#3902): while it is, its stored receipt is withheld
-    /// from exact retries instead of being acknowledged.
-    fn transfer_replay_pending(&self, direction: HandoffDirection, handoff_id: &str) -> bool {
-        self.pending_transfer_replays
-            .iter()
-            .any(|pending| pending.direction == direction && pending.handoff_id == handoff_id)
-    }
-
-    fn import_entity(
-        &mut self,
-        handoff_id: String,
-        entity_ref: String,
-        source_region: String,
-        target_region: String,
-        prior_owner_epoch: u64,
-        program_module_hash: String,
-        payload_schema: String,
-        payload: Vec<u8>,
-        payload_digest: String,
-    ) -> Result<HandoffTransferState> {
-        self.check_storage()?;
-        ensure!(self.program_healthy, "world program is unavailable");
-        ensure!(
-            self.journal.is_some(),
-            "entity import requires a durable world journal"
-        );
-        ensure!(
-            self.core.limits.region_sharded,
-            "entity import requires a region-sharded world"
-        );
-        ensure!(
-            handoff_id.len() == 32 && handoff_id.bytes().all(|b| b.is_ascii_hexdigit()),
-            "handoff ID must be 128-bit hexadecimal"
-        );
-        core::validate_entity_ref(&entity_ref)?;
-        for (name, value) in [
-            ("source region", source_region.as_str()),
-            ("target region", target_region.as_str()),
-        ] {
-            ensure!(!value.trim().is_empty(), "{name} must not be empty");
-            ensure!(value.len() <= 256, "{name} exceeds 256 bytes");
-            ensure!(
-                !value.chars().any(char::is_control),
-                "{name} contains a control character"
-            );
-        }
-        ensure!(
-            source_region != target_region,
-            "source and target regions match"
-        );
-        // Validate the envelope before any mutation (design #2818 \§3):
-        // the module hash and payload schema must be ones this destination
-        // runs, and the payload must hash to the digest the source recorded.
-        let active_module_hash = self
-            .core
-            .active_module_hash
-            .clone()
-            .context("world has no installed program for entity import")?;
-        ensure!(
-            program_module_hash == active_module_hash,
-            "entity import program module hash does not match the destination program"
-        );
-        ensure!(
-            !payload_schema.trim().is_empty() && payload_schema.len() <= 128,
-            "entity transfer payload schema must be 1..=128 bytes"
-        );
-        ensure!(
-            !payload_schema.chars().any(char::is_control),
-            "entity transfer payload schema contains a control character"
-        );
-        ensure!(
-            payload.len() <= MAX_ENTITY_TRANSFER_PAYLOAD_BYTES,
-            "entity transfer payload exceeds {MAX_ENTITY_TRANSFER_PAYLOAD_BYTES} bytes"
-        );
-        ensure!(
-            payload_digest == hex_encode(blake3::hash(&payload).as_bytes()),
-            "entity transfer payload digest does not match"
-        );
-        let new_owner_epoch = prior_owner_epoch
-            .checked_add(1)
-            .context("entity import owner epoch overflow")?;
-        // Exact-retry recovery: if this import already committed (its reply
-        // was lost, or the actor restarted and replayed it), return the
-        // stored receipt instead of applying the entity twice. A stored
-        // import whose fields differ from the request is not a retry \— it
-        // falls through and validate_entity_import rejects the conflicting
-        // handoff ID / entity, failing closed, never overwriting.
-        if let Some(existing) = self.core.handoff_transfers.iter().find(|transfer| {
-            transfer.direction == HandoffDirection::Import && transfer.handoff_id == handoff_id
-        }) && existing.entity_ref == entity_ref
-            && existing.source_region == source_region
-            && existing.target_region == target_region
-            && existing.prior_owner_epoch == prior_owner_epoch
-            && existing.new_owner_epoch == Some(new_owner_epoch)
-            && existing.program_module_hash == program_module_hash
-            && existing.payload_schema == payload_schema
-            && existing.payload_digest == payload_digest
-        {
-            ensure!(
-                !self.transfer_replay_pending(HandoffDirection::Import, &handoff_id),
-                "entity import {handoff_id:?} is durably recorded but has not been applied; replay required"
-            );
-            return Ok(existing.clone());
-        }
-        let request = EntityTransferRequest::Import {
-            handoff_id: handoff_id.clone(),
-            entity_ref: entity_ref.clone(),
-            source_region: source_region.clone(),
-            target_region: target_region.clone(),
-            prior_owner_epoch,
-            program_module_hash: program_module_hash.clone(),
-            payload_schema: payload_schema.clone(),
-            payload: payload.clone(),
-            payload_digest: payload_digest.clone(),
-        };
-        let EntityTransferPlan::Import { app_event } =
-            self.program.prepare_entity_transfer(&request)?
-        else {
-            bail!("world program returned an export plan for an import request");
-        };
-        let event_text = serde_json::json!({
-            "protocol": "world.entity-transfer.v1",
-            "direction": "import",
-            "handoff_id": handoff_id,
-            "entity_ref": entity_ref,
-            "source_region": source_region,
-            "target_region": target_region,
-            "prior_owner_epoch": prior_owner_epoch,
-            "new_owner_epoch": new_owner_epoch,
-            "module_hash": program_module_hash,
-            "payload_schema": payload_schema,
-            "payload_digest": payload_digest,
-            "payload_hex": hex_encode(&payload),
-            "app_event": app_event,
-        })
-        .to_string();
-        ensure!(
-            event_text.len() <= crate::world_caps::MAX_EVENT_BYTES,
-            "entity transfer event exceeds {} bytes",
-            crate::world_caps::MAX_EVENT_BYTES
-        );
-        let destination_event = WorldEvent {
-            sequence: 0,
-            participant_id: 0,
-            kind: WorldEventKind::System { event: event_text },
-        };
-        let transfer = HandoffTransferState {
-            handoff_id: handoff_id.clone(),
-            entity_ref: entity_ref.clone(),
-            source_region: source_region.clone(),
-            target_region: target_region.clone(),
-            direction: HandoffDirection::Import,
-            prior_owner_epoch,
-            new_owner_epoch: Some(new_owner_epoch),
-            program_module_hash: program_module_hash.clone(),
-            payload_schema: payload_schema.clone(),
-            payload_digest: payload_digest.clone(),
-            payload: None,
-            event: destination_event.clone(),
-        };
-        self.core.validate_entity_import(&transfer)?;
-
-        // Persist-before-apply: the durable entry is the import receipt.
-        // Record it in the dedupe ledger before applying the prepared
-        // event, so a retry after a crash observes the receipt instead of
-        // applying the entity twice. The receipt is returned only after
-        // the program applies the event; a post-append failure withholds
-        // it and recovery replays the durable entry.
-        self.persist(JournalEntry::EntityImported {
-            handoff_id,
-            entity_ref,
-            source_region,
-            target_region,
-            prior_owner_epoch,
-            new_owner_epoch,
-            program_module_hash,
-            payload_schema,
-            payload_digest,
-            destination_event: destination_event.clone(),
-        })?;
-        self.core.record_entity_import(transfer.clone());
-        if let Err(error) = self.program.update(&destination_event) {
-            self.pending_transfer_replays.push(transfer);
-            self.program_healthy = false;
-            tracing::error!("world program rejected a durable entity import: {error:#}");
-            return Err(
-                error.context("world program rejected a durable entity import; replay required")
-            );
-        }
-        let records = match program_records(self.program.as_mut()) {
-            Ok(records) => records.unwrap_or_default(),
-            Err(error) => {
-                self.program_healthy = false;
-                tracing::error!("world program records failed after entity import: {error:#}");
-                return Err(error.context(
-                    "world program failed after a durable entity import; replay required",
-                ));
-            }
-        };
-        self.republished(records, self.core.sequence);
-        let _ = self.view_changed.send(self.core.sequence);
-        Ok(transfer)
-    }
-
-    /// Publish freshly recomputed records. Participant events push their own
-    /// view frame right after the event; host events signal the views watch.
-    fn republished(&mut self, records: Records, sequence: u64) {
-        publish_records(&self.records_sender, sequence, records);
-    }
-
-    /// Deliver a host-originated event to the program: journal it first is
-    /// impossible (the program must accept it for the journal to be true), so
-    /// the order is update, then journal, exactly like participant input.
-    /// Returns whether the program accepted the event and it was journaled.
-    /// A read-only replica never delivers: host events are authoritative
-    /// program effects and must not originate from a replica.
-    async fn deliver(&mut self, text: String) -> bool {
-        self.deliver_system(text, None).await
-    }
-
-    /// Deliver a form response and durably spend the authenticated submitter's
-    /// use budget only after the system event was accepted and journaled.
-    async fn deliver_form_result(&mut self, text: String, participant_id: Option<u64>) -> bool {
-        self.deliver_system(text, participant_id).await
-    }
-
-    async fn deliver_system(&mut self, text: String, participant_id: Option<u64>) -> bool {
-        if self.read_only {
-            return false;
-        }
-        if !self.program_healthy || self.storage_failed {
-            return false;
-        }
-        if text.len() > crate::world_caps::MAX_EVENT_BYTES {
-            tracing::error!("world event exceeds the delivery bound; dropped");
-            return false;
-        }
-        let event = WorldEvent {
-            sequence: 0,
-            participant_id: 0,
-            kind: WorldEventKind::System { event: text },
-        };
-        if let Err(error) = self.program.update(&event) {
-            self.program_healthy = false;
-            tracing::error!("world program rejected a host event: {error:#}");
-            return false;
-        }
-        match program_records(self.program.as_mut()) {
-            Ok(records) => {
-                let records = records.unwrap_or_default();
-                publish_records(&self.records_sender, self.core.sequence, records);
-            }
-            Err(error) => {
-                self.program_healthy = false;
-                tracing::error!("world program records failed: {error:#}");
-                return false;
-            }
-        }
-        let journaled = self
-            .persist(JournalEntry::System {
-                event: event.clone(),
-            })
-            .is_ok();
-        if journaled {
-            if let Some(participant_id) = participant_id {
-                self.core.spend(participant_id);
-            }
-            self.core.record_admin_history(event);
-            self.core.since_checkpoint = self.core.since_checkpoint.saturating_add(1);
-        }
-        let _ = self.view_changed.send(self.core.sequence);
-        journaled
-    }
-
-    /// Pending forms intentionally are not durable. On reopen, tell a program
-    /// that had form authority to clear stale views and re-present them with
-    /// fresh tokens; otherwise it could leave an unanswerable form on screen.
-    async fn invalidate_restored_form_presentations(&mut self) {
-        if !self.core.ledger.is_granted("form.result") {
-            return;
-        }
-        let event = serde_json::json!({
-            "cap": "form.result",
-            "event": "invalidated",
-            "reason": "restarted",
-        })
-        .to_string();
-        let _ = self.deliver(event).await;
-    }
-
-    /// Recompute the program's `wants` and serve the delta: new subscriptions
-    /// (armed or refused), new requests (executed, result delivered). Passes
-    /// repeat while the program reacts to delivered results, so a chain of
-    /// asks settles inside one change. A read-only replica never runs this:
-    /// program requests are side effects (chat.say, schedule.at) that must
-    /// not originate from a replica. Requests the program already listed
-    /// at a restored open are refused, not executed (see
-    /// [`stale_wants_at_open`](Self::stale_wants_at_open)).
-    pub(crate) async fn after_change(&mut self) {
-        if self.read_only {
-            return;
-        }
-        for _ in 0..64 {
-            if !self.program_healthy || self.storage_failed {
-                break;
-            }
-            let Some(text) = (match self.program.wants() {
-                Ok(wants) => wants,
-                Err(error) => {
-                    self.program_healthy = false;
-                    tracing::error!("world program wants failed: {error:#}");
-                    break;
-                }
-            }) else {
-                break;
-            };
-            let wants = match crate::world_caps::parse_wants(&text) {
-                Ok(wants) => wants,
-                Err(error) => {
-                    self.program_healthy = false;
-                    tracing::error!("world program wants invalid: {error:#}");
-                    break;
-                }
-            };
-            self.apply_subscriptions(&wants).await;
-            let mut fresh = Vec::new();
-            for request in &wants.requests {
-                if self.handled_requests.insert(request.id.clone()) {
-                    fresh.push(request.clone());
-                }
-            }
-            if fresh.is_empty() {
-                break;
-            }
-            // A program inventing endless request ids cannot grow this set
-            // without bound; old ids may then re-execute, which is the
-            // documented at-least-once behavior.
-            if self.handled_requests.len() > 4096 {
-                let current: BTreeSet<String> = wants
-                    .requests
-                    .iter()
-                    .map(|request| request.id.clone())
-                    .collect();
-                self.handled_requests.retain(|id| current.contains(id));
-            }
-            for request in fresh {
-                // Pre-restart intent is never re-executed with world
-                // authority: the side effect may already have happened, and
-                // there is no acting participant to attribute a repeat to.
-                // Refusing (rather than executing) keeps non-idempotent
-                // providers (chat.say today; kv / http.fetch / notify as
-                // they land) to at-most-once per id across a reopen; the
-                // program re-issues the id afterwards if it still wants the
-                // effect, and that new intent executes normally.
-                if self.stale_wants_at_open.remove(&request.id) {
-                    let refusal = crate::world_caps::result_event(
-                        &request.id,
-                        Err(CapError::actor_denied_with("restarted")),
-                    );
-                    self.deliver(refusal).await;
-                    continue;
-                }
-                let outcome = self.execute(&request);
-                self.deliver(crate::world_caps::result_event(&request.id, outcome))
-                    .await;
-            }
-        }
-        self.compact_if_due().await;
-    }
-
-    /// Subscribe new subscriptions, drop removed ones, refuse ungranted ones
-    /// (once per spec), and keep ticks armed only while someone is present.
-    async fn apply_subscriptions(&mut self, wants: &crate::world_caps::Wants) {
-        for sub in &wants.subscribe {
-            if !self.active_subs.insert(sub.clone()) {
-                continue;
-            }
-            // The tick floor is a hard limit, not a grant question: a
-            // sub-floor tick is refused like a denied subscription (once
-            // per spec) and never armed, however it was granted.
-            if let Subscription::Tick(ms) = sub
-                && *ms < self.core.limits.min_tick_ms
-            {
-                let spec = sub.spec();
-                if self.denied_subs.insert(spec.clone()) {
-                    let error = crate::world_caps::CapError::bad_args_with(format!(
-                        "time.tick interval {ms}ms is below the world minimum {}ms",
-                        self.core.limits.min_tick_ms
-                    ));
-                    self.deliver(crate::world_caps::subscription_refused_event(&spec, &error))
-                        .await;
-                }
-                continue;
-            }
-            // A loc.watch spec that fails the core parse (a foreign
-            // shape, a non-numeric interval, or an interval below the
-            // floor) is refused like a sub-floor tick: once per spec,
-            // and never armed (#2341 slice 2).
-            if let Subscription::Unknown(spec) = sub
-                && spec.starts_with("loc.watch")
-                && let Err(error) = crate::world_caps::parse_loc_watch_interval_ms(spec)
-            {
-                if self.denied_subs.insert(spec.clone()) {
-                    self.deliver(crate::world_caps::subscription_refused_event(spec, &error))
-                        .await;
-                }
-                continue;
-            }
-            let decision = self.core.ledger.decide(sub.cap());
-            self.audit_provider_decision(sub.cap(), &decision, "program".to_owned());
-            match decision {
-                Decision::Allow => self.arm(sub),
-                Decision::AllowAndGrant => {
-                    let granted: Vec<String> = self.core.ledger.granted().iter().cloned().collect();
-                    let _ = self.persist(JournalEntry::CapsGranted { granted });
-                    self.arm(sub);
-                }
-                Decision::Deny(error) => {
-                    let spec = sub.spec();
-                    if self.denied_subs.insert(spec.clone()) {
-                        self.deliver(crate::world_caps::subscription_refused_event(&spec, &error))
-                            .await;
-                    }
-                }
-            }
-        }
-        let current = wants.subscribe.clone();
-        self.active_subs.retain(|sub| current.contains(sub));
-        // Timers for subscriptions that just left the wants are
-        // disarmed now, not at their distant deadlines (PR #8643
-        // Codex round-2 P2): otherwise every wants update can leave
-        // up to MAX_LOC_WATCHES stale timers behind, growing the map
-        // — and every next_deadline scan — without bound. This is
-        // the same prune reconcile_subscriptions applies on an
-        // authority change.
-        let active = &self.active_subs;
-        self.loc_watches
-            .retain(|ms, _| active.contains(&Subscription::LocWatch(*ms)));
-        self.denied_subs
-            .retain(|spec| current.iter().any(|sub| &sub.spec() == spec));
-        if self.presence.values().all(|count| *count == 0) {
-            self.ticks.clear();
-            self.loc_watches.clear();
-        }
-    }
-
-    /// Arm a granted subscription's timer, if any and if anyone is present.
-    /// A tick below the world's `min_tick_ms` floor is never armed.
-    fn arm(&mut self, sub: &Subscription) {
-        // A loc.watch arms only while consent stands (#2341 slice 2):
-        // an unconsented watch is known but never delivers, and if
-        // consent later stands, the presence path arms it.
-        if let Subscription::LocWatch(ms) = sub
-            && self.location_consent == crate::world_caps::LocationConsent::Granted
-            && !self.presence.is_empty()
-            && !self.loc_watches.contains_key(ms)
-        {
-            self.loc_watches.insert(
-                *ms,
-                self.core.clock().now_instant() + std::time::Duration::from_millis(*ms),
-            );
-        }
-        if let Subscription::Tick(ms) = sub
-            && *ms >= self.core.limits.min_tick_ms
-            && !self.presence.is_empty()
-            && !self.ticks.contains_key(ms)
-        {
-            self.ticks.insert(
-                *ms,
-                self.core.clock().now_instant() + std::time::Duration::from_millis(*ms),
-            );
-        }
-    }
-
-    /// Deliver one tick event per due interval and re-arm.
-    pub(crate) async fn fire_ticks(&mut self) {
-        if self.read_only {
-            return;
-        }
-        let now = self.core.clock().now_instant();
-        let due: Vec<u64> = self
-            .ticks
-            .iter()
-            .filter(|(_, next)| **next <= now)
-            .map(|(ms, _)| *ms)
-            .collect();
-        for ms in due {
-            self.ticks
-                .insert(ms, now + std::time::Duration::from_millis(ms));
-            let event = serde_json::json!({
-                "cap": "time.tick",
-                "interval": ms,
-                // The tick's "now" reads the injected clock too, so a manual
-                // clock drives the payload as well as the deadline.
-                "now": self.core.clock().now_ms(),
-            });
-            self.deliver(event.to_string()).await;
-        }
-    }
-
-    /// Deliver one reading per due `loc.watch` interval and re-arm
-    /// (#2341 slice 2), mirroring [`fire_ticks`](Self::fire_ticks).
-    /// A watch whose consent has been withdrawn since it armed is
-    /// closed with exactly the revocation event and removed from the
-    /// active subscriptions. With consent standing but no host fix,
-    /// nothing is delivered — a reading is never fabricated.
-    pub(crate) async fn fire_loc_watches(&mut self) {
-        if self.read_only {
-            return;
-        }
-        let now = self.core.clock().now_instant();
-        let due: Vec<u64> = self
-            .loc_watches
-            .iter()
-            .filter(|(_, next)| **next <= now)
-            .map(|(ms, _)| *ms)
-            .collect();
-        for ms in due {
-            // A watch that is no longer an active, granted
-            // subscription is stale (its authority was removed after
-            // it armed): disarm it without delivering a reading.
-            if !self.active_subs.contains(&Subscription::LocWatch(ms))
-                || !self.core.ledger.is_granted("loc.watch")
-            {
-                self.loc_watches.remove(&ms);
-                self.active_subs.remove(&Subscription::LocWatch(ms));
-                continue;
-            }
-            if self.location_consent != crate::world_caps::LocationConsent::Granted {
-                self.loc_watches.remove(&ms);
-                self.active_subs.remove(&Subscription::LocWatch(ms));
-                self.deliver(crate::world_caps::loc_watch_revocation_event())
-                    .await;
-                continue;
-            }
-            self.loc_watches
-                .insert(ms, now + std::time::Duration::from_millis(ms));
-            if let Some(reading) = self.current_location_reading() {
-                self.deliver(crate::world_caps::loc_watch_reading_event(&reading))
-                    .await;
-            }
-        }
-    }
-
-    /// Fire the schedules that are due, earliest first, at most
-    /// [`crate::world_caps::MAX_SCHEDULE_FIRES_PER_WAKEUP`] per wakeup. Each
-    /// fire is delivered as a tick is, and its schedule is consumed only after
-    /// that delivery is journaled. A refused fire, or one that could not be
-    /// journaled, leaves its schedule pending, so the next run delivers it.
-    /// A read-only replica never fires: schedules are writer authority.
-    pub(crate) async fn fire_schedules(&mut self) {
-        if self.read_only {
-            return;
-        }
-        let now = self.core.clock().now_ms();
-        let mut due: Vec<(u64, String)> = self
-            .core
-            .schedules
-            .iter()
-            .filter(|(_, at_ms)| **at_ms <= now)
-            .map(|(id, at_ms)| (*at_ms, id.clone()))
-            .collect();
-        due.sort_unstable();
-        due.truncate(crate::world_caps::MAX_SCHEDULE_FIRES_PER_WAKEUP);
-        for (_, id) in due {
-            let late = self.overdue_at_open.contains(&id);
-            if !self.deliver(schedule_fired_event(&id, late)).await {
-                break;
-            }
-            if self
-                .persist(JournalEntry::ScheduleFired { id: id.clone() })
-                .is_err()
-            {
-                break;
-            }
-            self.core.schedules.remove(&id);
-            self.overdue_at_open.remove(&id);
-        }
-    }
-
-    /// Execute one capability request. Anything the world has not granted is
-    /// an error the program sees.
-    fn execute(&mut self, request: &Request) -> Result<serde_json::Value, CapError> {
-        if request.cap == "form.result" {
-            return Err(CapError::bad_args_with("event_only"));
-        }
-        let actor_permits = match self.acting {
-            None => true,
-            Some(participant) => self
-                .core
-                .effective_scopes(participant)
-                .is_some_and(|scopes| scopes.allows_effect(&request.cap)),
-        };
-        let decision = self.core.ledger.decide_for(&request.cap, actor_permits);
-        let actor = self
-            .acting
-            .map_or_else(|| "program".to_owned(), |id| format!("participant:{id}"));
-        self.audit_provider_decision(&request.cap, &decision, actor.clone());
-        match decision {
-            Decision::Allow => {}
-            Decision::AllowAndGrant => {
-                let granted: Vec<String> = self.core.ledger.granted().iter().cloned().collect();
-                let _ = self.persist(JournalEntry::CapsGranted { granted });
-            }
-            Decision::Deny(error) => return Err(error),
-        }
-        match request.cap.as_str() {
-            "time.now" => Ok(serde_json::json!({"now": unix_ms()})),
-            "random.u64" => Ok(serde_json::json!({"value": rand::rng().random::<u64>()})),
-            "players.list" => Ok(serde_json::json!({"players": self.players_list()})),
-            "world.info" => Ok(serde_json::json!({
-                "world": self.core.world_id,
-                "sequence": self.core.sequence,
-            })),
-            "device.info" => self.execute_device_info(&request.args),
-            "form.present" => self.execute_form_present(&request.args),
-            "form.result" => Err(CapError::bad_args_with("event_only")),
-            "form.cancel" => self.execute_form_cancel(&request.args),
-            "loc.position" => self.execute_loc_position(&request.args),
-            "chat.say" => self.execute_chat(&request.args),
-            "chat.history" => Ok(serde_json::json!({
-                "lines": chat_history(
-                    &self.core.events,
-                    request
-                        .args
-                        .get("count")
-                        .and_then(serde_json::Value::as_u64)
-                        .unwrap_or(16)
-                        .min(crate::world_caps::MAX_CHAT_HISTORY_LINES as u64) as usize,
-                ),
-            })),
-            "records.read" => self.execute_records_read(&request.args),
-            "schedule.at" => self.execute_schedule_at(&request.args),
-            "schedule.cancel" => self.execute_schedule_cancel(&request.args),
-            _ => Err(CapError::unknown()),
-        }
-    }
-
-    /// Opening a form opens the deferred result channel. Apply normal grant,
-    /// ceiling and actor-scope policy here, after the presentation is valid;
-    /// the submission boundary rechecks the grant in case it is later revoked.
-    fn authorize_form_result(&mut self) -> Result<(), CapError> {
-        let actor_permits = match self.acting {
-            None => true,
-            Some(participant) => self
-                .core
-                .effective_scopes(participant)
-                .is_some_and(|scopes| scopes.allows_effect("form.result")),
-        };
-        let decision = self.core.ledger.decide_for("form.result", actor_permits);
-        let actor = self
-            .acting
-            .map_or_else(|| "program".to_owned(), |id| format!("participant:{id}"));
-        self.audit_provider_decision("form.result", &decision, actor);
-        match decision {
-            Decision::Allow => Ok(()),
-            Decision::AllowAndGrant => {
-                let granted: Vec<String> = self.core.ledger.granted().iter().cloned().collect();
-                self.persist(JournalEntry::CapsGranted { granted })
-                    .map_err(|_| CapError::failed_with("capability_grant_persist_failed"))
-            }
-            Decision::Deny(error) => Err(error),
-        }
-    }
-
-    fn fresh_form_presentation_token(&self) -> String {
-        loop {
-            let candidate = format!("{:032x}", rand::rng().random::<u128>());
-            if !self
-                .pending_forms
-                .values()
-                .any(|pending| pending.presentation_token == candidate)
-            {
-                return candidate;
-            }
-        }
-    }
-
-    fn validate_form_presentation_size(
-        &self,
-        form: &id_core::world_presentation::FormSurface,
-        presentation_token: &str,
-    ) -> Result<(), CapError> {
-        use id_core::world_presentation::MAX_FORM_BYTES;
-
-        let mut presented = form.clone();
-        presented.presentation_token = Some(presentation_token.to_owned());
-        presented
-            .validate()
-            .map_err(|_| CapError::bad_args_with("field_invalid"))?;
-        let mut envelope = serde_json::to_value(presented)
-            .map_err(|_| CapError::bad_args_with("field_invalid"))?;
-        envelope["kind"] = serde_json::json!("form");
-        let view_bytes = serde_json::to_vec(&envelope)
-            .map_err(|_| CapError::bad_args_with("field_invalid"))?
-            .len();
-        if view_bytes > MAX_FORM_BYTES {
-            return Err(CapError::bad_args_with("form_view_too_large"));
-        }
-        if view_bytes > self.core.limits.presentation_bytes {
-            return Err(CapError::bad_args_with("presentation_too_large"));
-        }
-        Ok(())
-    }
-
-    /// `device.info` (#2338): the hosting device's capability
-    /// manifest, in the v1 shape the taxonomy specifies. The manifest
-    /// comes from the adapter boundary's cached copy — this provider
-    /// never enumerates the device itself. A host that cannot
-    /// describe its device refuses with `unknown_cap`, and a request
-    /// naming a manifest version this host does not speak is refused
-    /// rather than silently interpreted.
-    fn execute_device_info(&self, args: &serde_json::Value) -> Result<serde_json::Value, CapError> {
-        crate::world_caps::DeviceManifest::requested_version(args)?;
-        let Some(manifest) = &self.device_manifest else {
-            return Err(CapError::unknown());
-        };
-        Ok(manifest.to_json())
-    }
-
-    /// Register a bounded form for the adapter's trusted widget renderer.
-    /// The form itself is also the current `WorldSurface::Form` view; this
-    /// request only opens its deferred result correlation window.
-    fn execute_form_present(
-        &mut self,
-        args: &serde_json::Value,
-    ) -> Result<serde_json::Value, CapError> {
-        use id_core::world_presentation::FormSurface;
-
-        let Some(args) = args.as_object() else {
-            return Err(CapError::bad_args());
-        };
-        if args.len() != 2 || !args.contains_key("form_id") || !args.contains_key("form") {
-            return Err(CapError::bad_args());
-        }
-        let form_id = args
-            .get("form_id")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(CapError::bad_args)?;
-        let mut raw_form = args.get("form").cloned().ok_or_else(CapError::bad_args)?;
-        if let Some(object) = raw_form.as_object_mut()
-            && object.get("kind").and_then(serde_json::Value::as_str) == Some("form")
-        {
-            object.remove("kind");
-        }
-        if let Some(object) = raw_form.as_object_mut() {
-            // A form view may carry a token copied from an earlier
-            // presentation; only this host boundary may mint a new one.
-            object.remove("presentation_token");
-        }
-        let form: FormSurface = serde_json::from_value(raw_form)
-            .map_err(|_| CapError::bad_args_with("field_invalid"))?;
-        form.validate()
-            .map_err(|_| CapError::bad_args_with("field_invalid"))?;
-        if form.form_id != form_id {
-            return Err(CapError::bad_args_with("field_invalid"));
-        }
-        let args_size = serde_json::to_vec(args).map_or(usize::MAX, |encoded| encoded.len());
-        if args_size > crate::world_caps::MAX_ARGS_BYTES {
-            return Err(CapError::bad_args_with("args_too_large"));
-        }
-        if let Some(manifest) = &self.device_manifest
-            && manifest
-                .display
-                .get("kind")
-                .and_then(serde_json::Value::as_str)
-                != Some("headless")
-            && let Err(error) = form.validate_device_input(&manifest.input)
-        {
-            let reason = if format!("{error:#}").contains("text entry unavailable") {
-                "text_entry_unavailable"
-            } else {
-                "input_unavailable"
-            };
-            return Err(CapError::bad_args_with(reason));
-        }
-        if let Some(existing) = self.pending_forms.get(form_id) {
-            if existing.surface != form {
-                return Err(CapError::bad_args_with("field_invalid"));
-            }
-            let presentation_token = self.fresh_form_presentation_token();
-            self.validate_form_presentation_size(&form, &presentation_token)?;
-            self.authorize_form_result()?;
-            let Some(existing) = self.pending_forms.get_mut(form_id) else {
-                return Err(CapError::failed_with("pending_form_disappeared"));
-            };
-            existing.presentation_token = presentation_token.clone();
-            return Ok(serde_json::json!({
-                "form_id": form_id,
-                "presentation_token": presentation_token,
-                "presented": true
-            }));
-        }
-        if self.pending_forms.len() >= crate::world_caps::MAX_PENDING_FORMS {
-            return Err(CapError::failed_with("too_many_pending_forms"));
-        }
-        let presentation_token = self.fresh_form_presentation_token();
-        self.validate_form_presentation_size(&form, &presentation_token)?;
-        self.authorize_form_result()?;
-        self.pending_forms.insert(
-            form_id.to_owned(),
-            PendingForm {
-                surface: form,
-                presentation_token: presentation_token.clone(),
-            },
-        );
-        Ok(serde_json::json!({
-            "form_id": form_id,
-            "presentation_token": presentation_token,
-            "presented": true
-        }))
-    }
-
-    fn execute_form_cancel(
-        &mut self,
-        args: &serde_json::Value,
-    ) -> Result<serde_json::Value, CapError> {
-        let Some(args) = args.as_object() else {
-            return Err(CapError::bad_args());
-        };
-        if args.len() != 1 || !args.contains_key("form_id") {
-            return Err(CapError::bad_args());
-        }
-        let form_id = args
-            .get("form_id")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(CapError::bad_args)?;
-        let cancelled = self.pending_forms.remove(form_id).is_some();
-        Ok(serde_json::json!({"form_id": form_id, "cancelled": cancelled}))
-    }
-
-    /// Consume one host response. Invalid field values are reported once to the
-    /// program and leave the form pending for explicit adapter re-presentation;
-    /// this path never retries or loops on the server.
-    async fn submit_form_result(
-        &mut self,
-        token: Option<JoinCapability>,
-        session_id: Option<SessionId>,
-        result: id_core::world_presentation::FormResult,
-    ) -> Result<FormSubmissionStatus> {
-        let participant_id = if let Some(token) = token {
-            let Ok(participant) = self.core.authorize(&token, crate::world::WorldScopes::JOIN)
-            else {
-                return Ok(FormSubmissionStatus::Unavailable {
-                    error: "join_denied",
-                    reason: "invalid_capability",
-                });
-            };
-            if !self
-                .core
-                .effective_scopes(participant)
-                .is_some_and(|scopes| scopes.allows_effect("form.result"))
-            {
-                return Ok(FormSubmissionStatus::Unavailable {
-                    error: "actor_denied",
-                    reason: "effect_scope_denied",
-                });
-            }
-            Some(participant)
-        } else {
-            None
-        };
-        if !self.core.ledger.is_granted("form.result") {
-            return Ok(FormSubmissionStatus::Unavailable {
-                error: "cap_denied",
-                reason: "capability_revoked",
-            });
-        }
-        let Some(pending) = self.pending_forms.get(&result.form_id) else {
-            return Ok(FormSubmissionStatus::Unavailable {
-                error: "bad_args",
-                reason: "form_cancelled",
-            });
-        };
-        if result.presentation_token != pending.presentation_token {
-            return Ok(FormSubmissionStatus::Unavailable {
-                error: "bad_args",
-                reason: "stale_presentation",
-            });
-        }
-        if let Some(participant_id) = participant_id
-            && self.core.ensure_uses_left(participant_id).is_err()
-        {
-            return Ok(FormSubmissionStatus::Unavailable {
-                error: "actor_denied",
-                reason: "use_limit_exhausted",
-            });
-        }
-        let valid = pending.surface.validate_result(&result).is_ok();
-        let (event, retry_token) = if valid {
-            (
-                serde_json::json!({
-                    "cap": "form.result",
-                    "form_id": result.form_id,
-                    "action": result.action,
-                    "values": result.values,
-                }),
-                None,
-            )
-        } else {
-            let token = self.fresh_form_presentation_token();
-            (
-                serde_json::json!({
-                    "cap": "form.result",
-                    "form_id": result.form_id,
-                    "ok": false,
-                    "error": "bad_args",
-                    "reason": "field_invalid",
-                    "presentation_token": token,
-                }),
-                Some(token),
-            )
-        };
-        let mut event = event;
-        if let Some(participant_id) = participant_id {
-            event["participant_id"] = serde_json::json!(participant_id);
-        }
-        let event = event.to_string();
-        ensure!(
-            event.len() <= crate::world_caps::MAX_EVENT_BYTES,
-            "form.result event exceeds MAX_EVENT_BYTES"
-        );
-        self.acting = participant_id;
-        self.acting_session = participant_id.and(session_id);
-        ensure!(
-            self.deliver_form_result(event, participant_id).await,
-            "form.result event was not delivered"
-        );
-        if valid {
-            self.pending_forms.remove(&result.form_id);
-            Ok(FormSubmissionStatus::Accepted)
-        } else {
-            let presentation_token = retry_token
-                .ok_or_else(|| anyhow::anyhow!("invalid result omitted its retry token"))?;
-            if let Some(pending) = self.pending_forms.get_mut(&result.form_id) {
-                pending.presentation_token = presentation_token.clone();
-            }
-            Ok(FormSubmissionStatus::Rejected { presentation_token })
-        }
-    }
-    /// Record the host location source's latest fix (#2341 slice 2),
-    /// stamped with the world clock so serving can report the fix's
-    /// true age at delivery time.
-    pub(crate) fn set_location_fix(&mut self, reading: crate::world_caps::LocationReading) {
-        self.location_fix_received_at = Some(self.core.clock().now_instant());
-        self.location_fix = Some(reading);
-    }
-
-    /// The cached fix with its age updated to now: `fix_age_ms` is
-    /// defined as the age when delivered, so the elapsed time since
-    /// receipt is added at serve time (PR #8643 Codex round-2 P2).
-    /// A fix recorded without a receipt stamp (a direct field write)
-    /// is served as recorded.
-    fn current_location_reading(&self) -> Option<crate::world_caps::LocationReading> {
-        let mut reading = self.location_fix?;
-        if let Some(received_at) = self.location_fix_received_at {
-            let elapsed = self
-                .core
-                .clock()
-                .now_instant()
-                .saturating_duration_since(received_at);
-            reading.fix_age_ms = reading
-                .fix_age_ms
-                .saturating_add(u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX));
-        }
-        Some(reading)
-    }
-
-    /// `loc.position` (#2341 slice 2): one reading from the host
-    /// location source, gated in order by the cap ledger (in
-    /// [`execute`](Self::execute), before dispatch), the consent seam,
-    /// and the source itself. A consent refusal is the consent seam's
-    /// own error; no source or no fix is `no_fix`; a fix less precise
-    /// than the request's `max_accuracy_m` ceiling is refused with
-    /// `precision_ceiling`, never silently degraded.
-    fn execute_loc_position(
-        &self,
-        args: &serde_json::Value,
-    ) -> Result<serde_json::Value, CapError> {
-        if let Some(refusal) = self.location_consent.refusal() {
-            return Err(refusal);
-        }
-        let Some(reading) = self.current_location_reading() else {
-            return Err(CapError::no_fix());
-        };
-        // A supplied ceiling that is not an unsigned integer is
-        // malformed, not absent: refuse it instead of silently
-        // dropping the precision check (#2341, PR #8643 Codex P2).
-        if let Some(raw_ceiling) = args.get("max_accuracy_m") {
-            let ceiling = raw_ceiling.as_u64().ok_or_else(CapError::bad_args)?;
-            reading.refuse_beyond_ceiling(ceiling as f64)?;
-        }
-        Ok(reading.to_json())
-    }
-
-    fn players_list(&self) -> Vec<serde_json::Value> {
-        self.core
-            .participants()
-            .into_iter()
-            .map(|participant| {
-                serde_json::json!({
-                    "id": participant.id,
-                    "name": participant.display_name,
-                    "present": self.presence.get(&participant.id).is_some_and(|c| *c > 0),
-                })
-            })
-            .collect()
-    }
-
-    /// `records.read`: a byte-bounded, prefix-scoped page of the world's
-    /// published records, key-ordered with the same exclusive `after` cursor
-    /// the session protocol uses. Follow `next_after` while it is non-empty.
-    /// The page is bounded by the cap-result budget
-    /// (world_caps::MAX_RECORDS_RESULT_PAGE_BYTES), not the session
-    /// protocol's larger page budget, so an admitted page always fits
-    /// the result event that delivers it (#4888).
-    fn execute_records_read(
-        &self,
-        args: &serde_json::Value,
-    ) -> Result<serde_json::Value, CapError> {
-        let records = self.records_sender.borrow().1.clone();
-        // #7899: a present-but-non-string prefix/after is bad_args,
-        // not "omitted" — treating it as omitted silently widens a
-        // scoped read to every record, or restarts pagination.
-        let prefix = match args.get("prefix") {
-            None => None,
-            Some(value) => Some(value.as_str().ok_or(CapError::bad_args())?),
-        };
-        let after = match args.get("after") {
-            None => None,
-            Some(value) => Some(value.as_str().ok_or(CapError::bad_args())?),
-        };
-        let mut page: Vec<serde_json::Value> = Vec::new();
-        let mut used = 0usize;
-        let mut last_included: Option<String> = None;
-        let mut more = false;
-        for (key, value) in records.iter() {
-            if let Some(prefix) = prefix
-                && !key.starts_with(prefix)
-            {
-                continue;
-            }
-            if let Some(after) = after
-                && key.as_str() <= after
-            {
-                continue;
-            }
-            // Count the entry as it will actually be serialized in
-            // the result value, plus one byte for its array comma.
-            let size = serde_json::to_vec(&serde_json::json!({"key": key, "value": value}))
-                .map_or(usize::MAX, |entry| entry.len())
-                + 1;
-            if used + size > crate::world_caps::MAX_RECORDS_RESULT_PAGE_BYTES {
-                if page.is_empty() {
-                    return Err(CapError::bad_args());
-                }
-                more = true;
-                break;
-            }
-            used += size;
-            last_included = Some(key.clone());
-            page.push(serde_json::json!({"key": key, "value": value}));
-        }
-        Ok(serde_json::json!({
-            "records": page,
-            "next_after": more.then_some(last_included).flatten(),
-        }))
-    }
-
-    /// `chat.say` commits a host chat line; its result is the new sequence.
-    fn execute_chat(&mut self, args: &serde_json::Value) -> Result<serde_json::Value, CapError> {
-        let Some(text) = args.get("text").and_then(serde_json::Value::as_str) else {
-            return Err(CapError::bad_args());
-        };
-        match self.core.prepare_system_chat(text) {
-            Ok(event) => {
-                if self
-                    .persist(JournalEntry::Committed {
-                        event: event.clone(),
-                    })
-                    .is_err()
-                {
-                    return Err(CapError::failed());
-                }
-                if self.core.commit_prepared(event.clone()).is_err() {
-                    return Err(CapError::failed());
-                }
-                let _ = self.event_sender.send(event.clone());
-                Ok(serde_json::json!({"sequence": event.sequence}))
-            }
-            Err(_) => Err(CapError::bad_args()),
-        }
-    }
-
-    /// `schedule.at`: pend one fire of `id` at `at` (unix ms). The schedule is
-    /// journaled before the result is delivered. A refused request changes
-    /// nothing but the usage count.
-    fn execute_schedule_at(
-        &mut self,
-        args: &serde_json::Value,
-    ) -> Result<serde_json::Value, CapError> {
-        let id = args
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .ok_or(CapError::bad_args())?;
-        let at_ms = args
-            .get("at")
-            .and_then(serde_json::Value::as_u64)
-            .ok_or(CapError::bad_args())?;
-        if let Err(error) = self
-            .core
-            .check_schedule(id, at_ms, self.core.clock().now_ms())
-        {
-            tracing::debug!("world {}: schedule refused: {error:#}", self.core.world_id);
-            return Err(CapError::bad_args_with(format!("{error:#}")));
-        }
-        if self
-            .persist(JournalEntry::ScheduleSet {
-                id: id.to_owned(),
-                at_ms,
-            })
-            .is_err()
-        {
-            return Err(CapError::failed());
-        }
-        self.core.schedules.insert(id.to_owned(), at_ms);
-        Ok(serde_json::json!({"id": id, "fires_at": at_ms}))
-    }
-
-    /// `schedule.cancel`: drop a pending schedule before it fires. `cancelled`
-    /// is false when nothing by that id is pending.
-    fn execute_schedule_cancel(
-        &mut self,
-        args: &serde_json::Value,
-    ) -> Result<serde_json::Value, CapError> {
-        let id = args
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .ok_or(CapError::bad_args())?;
-        if crate::world_caps::validate_schedule_id(id).is_err() {
-            return Err(CapError::bad_args());
-        }
-        if !self.core.schedules.contains_key(id) {
-            return Ok(serde_json::json!({"cancelled": false}));
-        }
-        if self
-            .persist(JournalEntry::ScheduleCancelled { id: id.to_owned() })
-            .is_err()
-        {
-            return Err(CapError::failed());
-        }
-        self.core.schedules.remove(id);
-        self.overdue_at_open.remove(id);
-        Ok(serde_json::json!({"cancelled": true}))
-    }
-
-    /// A participant opened or closed a session: presence transitions deliver
-    /// `players` events and arm or disarm ticks.
-    async fn handle_presence(&mut self, participant: u64, joined: bool) {
-        let was_present = self
-            .presence
-            .get(&participant)
-            .is_some_and(|count| *count > 0);
-        let count = self.presence.entry(participant).or_default();
-        if joined {
-            *count += 1;
-        } else if *count > 0 {
-            *count -= 1;
-        }
-        let now_present = *count > 0;
-        if *count == 0 {
-            self.presence.remove(&participant);
-        }
-        if now_present && !was_present && self.ticks.is_empty() {
-            let intervals: Vec<u64> = self
-                .active_subs
-                .iter()
-                .filter_map(|sub| match sub {
-                    Subscription::Tick(ms)
-                        if *ms >= self.core.limits.min_tick_ms
-                            && self.core.ledger.is_granted(sub.cap()) =>
-                    {
-                        Some(*ms)
-                    }
-                    _ => None,
-                })
-                .collect();
-            for ms in intervals {
-                self.ticks.entry(ms).or_insert_with(|| {
-                    self.core.clock().now_instant() + std::time::Duration::from_millis(ms)
-                });
-            }
-        }
-        if now_present && !was_present && self.loc_watches.is_empty() {
-            let intervals: Vec<u64> = self
-                .active_subs
-                .iter()
-                .filter_map(|sub| match sub {
-                    Subscription::LocWatch(ms)
-                        if self.location_consent == crate::world_caps::LocationConsent::Granted
-                            && self.core.ledger.is_granted(sub.cap()) =>
-                    {
-                        Some(*ms)
-                    }
-                    _ => None,
-                })
-                .collect();
-            for ms in intervals {
-                self.loc_watches.entry(ms).or_insert_with(|| {
-                    self.core.clock().now_instant() + std::time::Duration::from_millis(ms)
-                });
-            }
-        }
-        if self.presence.is_empty() {
-            self.ticks.clear();
-            self.loc_watches.clear();
-        }
-        if now_present != was_present
-            && self.active_subs.contains(&Subscription::Players)
-            && self.core.ledger.is_granted("players")
-        {
-            let name = self
-                .core
-                .participant(participant)
-                .map_or_else(|| participant.to_string(), |p| p.display_name);
-            self.deliver(presence_event(participant, &name, now_present))
-                .await;
-        }
-    }
-
-    fn require_moderation(&self, authority: &Authority, what: &str) -> Result<()> {
-        let directory = self.core.directory();
-        let allowed = match authority {
-            Authority::Admin => true,
-            Authority::Signed(key) => directory
-                .account_for_key(key)
-                .is_some_and(|account| directory.is_moderator(&account)),
-        };
-        if allowed {
-            Ok(())
-        } else {
-            Err(crate::directory::Refusal::Forbidden(format!(
-                "only an admin or a moderator {what}"
-            ))
-            .into())
-        }
-    }
-
-    fn set_isolation(&mut self, authority: &Authority, isolation: Isolation) -> Result<Isolation> {
-        self.check_writable()?;
-        self.require_moderation(authority, "changes isolation")?;
-        self.persist(JournalEntry::Isolation { isolation })?;
-        self.core.isolation = isolation;
-        Ok(isolation)
-    }
-
-    fn set_cross_world_write(
-        &mut self,
-        authority: &Authority,
-        enabled: bool,
-    ) -> Result<WorldPolicy> {
-        self.check_writable()?;
-        self.require_moderation(authority, "changes cross-world writes")?;
-        if !enabled && self.core.cross_world_forced && *authority != Authority::Admin {
-            return Err(crate::directory::Refusal::Forbidden(
-                "the admin forced cross-world writes on; only the admin can turn them off"
-                    .to_owned(),
-            )
-            .into());
-        }
-        self.persist(JournalEntry::CrossWorldWrite { enabled })?;
-        self.core.cross_world_write = enabled;
-        if !enabled {
-            self.core.cross_world_forced = false;
-        }
-        Ok(self.core.policy())
-    }
-
-    fn force_cross_world_write(&mut self, authority: &Authority) -> Result<WorldPolicy> {
-        self.check_writable()?;
-        if *authority != Authority::Admin {
-            return Err(crate::directory::Refusal::Forbidden(
-                "only the admin forces cross-world writes".to_owned(),
-            )
-            .into());
-        }
-        if self.core.isolation == Isolation::Isolated {
-            return Err(crate::directory::Refusal::Forbidden(
-                "an isolated world cannot be forced to accept cross-world writes; unisolate it first"
-                    .to_owned(),
-            )
-            .into());
-        }
-        self.persist(JournalEntry::CrossWorldWriteForced)?;
-        self.core.cross_world_write = true;
-        self.core.cross_world_forced = true;
-        Ok(self.core.policy())
-    }
-
-    fn set_file_scope(
-        &mut self,
-        authority: &Authority,
-        scope: FileScope,
-        write_override: Option<bool>,
-    ) -> Result<WorldPolicy> {
-        self.check_writable()?;
-        self.require_moderation(authority, "changes the file scope")?;
-        if write_override.is_some() && *authority != Authority::Admin {
-            return Err(crate::directory::Refusal::Forbidden(
-                "only the admin sets the file write override".to_owned(),
-            )
-            .into());
-        }
-        self.persist(JournalEntry::FileScope { scope })?;
-        self.core.file_scope = scope;
-        if let Some(enabled) = write_override {
-            self.persist(JournalEntry::FileWriteOverride { enabled })?;
-            self.core.file_write_override = enabled;
-        }
-        Ok(self.core.policy())
-    }
-
-    /// Replace the world's capability ceiling. It takes effect now: uses and
-    /// subscriptions the ceiling excludes are refused from here on. Grants are
-    /// kept, so lifting the ceiling again restores them.
-    fn set_caps_ceiling(&mut self, ceiling: Vec<String>) -> Result<CapsReport> {
-        self.check_writable()?;
-        crate::world_caps::validate_ceiling_names(&ceiling)?;
-        let ceiling: BTreeSet<String> = ceiling.into_iter().collect();
-        self.persist(JournalEntry::CapsCeiling {
-            ceiling: ceiling.iter().cloned().collect(),
-        })?;
-        self.core.caps_ceiling = ceiling;
-        self.core.sync_ledger_ceiling();
-        self.reconcile_subscriptions();
-        self.caps_report()
-    }
-
-    /// Re-check subscriptions after an authority change. An armed one that is
-    /// no longer granted is dropped and its tick disarmed. Every refused one is
-    /// dropped too, so the next pass decides it again: a refusal that still
-    /// holds is announced again, and one the change now grants is armed.
-    fn reconcile_subscriptions(&mut self) {
-        let ledger = &self.core.ledger;
-        let refused = &self.denied_subs;
-        self.active_subs
-            .retain(|sub| !refused.contains(&sub.spec()) && ledger.is_granted(sub.cap()));
-        self.denied_subs.clear();
-        let active = &self.active_subs;
-        self.ticks
-            .retain(|ms, _| active.contains(&Subscription::Tick(*ms)));
-        // Location watches disarm alongside ticks (#2341, PR #8643
-        // Codex P1): a watch whose capability authority was removed
-        // must stop delivering readings, not merely lose its
-        // subscription record.
-        self.loc_watches
-            .retain(|ms, _| active.contains(&Subscription::LocWatch(*ms)));
-    }
-
-    /// The capability report an admin sees.
-    fn caps_report(&mut self) -> Result<CapsReport> {
-        let requested = match self.program.wants() {
-            Ok(Some(text)) => crate::world_caps::parse_wants(&text)
-                .map(|wants| wants.caps().into_iter().collect::<Vec<_>>())
-                .unwrap_or_default(),
-            Ok(None) => Vec::new(),
-            Err(_) => Vec::new(),
-        };
-        let granted: Vec<String> = self.core.ledger.granted().iter().cloned().collect();
-        let effective: Vec<String> = self.core.ledger.effective().into_iter().collect();
-        let missing: Vec<String> = requested
-            .iter()
-            .filter(|cap| !effective.contains(cap))
-            .cloned()
-            .collect();
-        Ok(CapsReport {
-            granted,
-            requested,
-            missing,
-            usage: self.core.ledger.usage().clone(),
-            policy: if self.core.ledger.grant_on_use() {
-                "grant-on-use"
-            } else {
-                "deny"
-            }
-            .to_owned(),
-            catalog: crate::world_caps::PROVIDER_REGISTRY
-                .ordered_names()
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-            ceiling: self.core.caps_ceiling.iter().cloned().collect(),
-            effective,
-            view_failures: self.view_failures,
-        })
     }
 
     pub(crate) async fn handle(&mut self, command: WorldCommand) {
@@ -2435,6 +772,15 @@ impl WorldActor {
                     .and_then(|()| self.core.directory_mut().apply(&entry));
                 let _ = reply.send(result);
             }
+            WorldCommand::DirectoryAccount { account, reply } => {
+                let result = self.check_not_replica().map(|()| {
+                    let directory = self.core.directory();
+                    directory
+                        .account(&account)
+                        .map(|_| directory.is_verified(&account))
+                });
+                let _ = reply.send(result);
+            }
             WorldCommand::Revoke {
                 participant_id,
                 by,
@@ -2459,13 +805,28 @@ impl WorldActor {
                     let _ = reply.send(false);
                     return;
                 }
-                let revoked = self.core.revoke_tree(participant_id);
+                let revoked_at = Some(self.core.clock().now_ms());
+                let revoked = self.core.revoke_tree_at(participant_id, by, revoked_at);
                 let was_active = !revoked.is_empty();
                 if was_active {
-                    let _ = self.persist(JournalEntry::Revoked { participant_id, by });
+                    // Fail-closed: surface a persist failure rather than
+                    // reporting an audited success (design #835 phase 2).
+                    let persisted = self.persist(JournalEntry::Revoked {
+                        participant_id,
+                        by,
+                        revoked_at,
+                    });
                     for id in revoked {
                         let _ = self.revocation_sender.send(id);
                     }
+                    self.audit_admin_result(
+                        by.map_or_else(|| "admin".to_owned(), |id| format!("participant:{id}")),
+                        "Revoke",
+                        serde_json::json!({"participant_id": participant_id, "changed": was_active}),
+                        persisted.is_ok(),
+                    );
+                    let _ = reply.send(persisted.is_ok() && was_active);
+                    return;
                 }
                 self.audit_admin_result(
                     by.map_or_else(|| "admin".to_owned(), |id| format!("participant:{id}")),
@@ -2492,7 +853,10 @@ impl WorldActor {
                             );
                             Ok(false)
                         } else {
-                            let revoked = self.core.revoke_tree(participant_id);
+                            let revoked_at = Some(self.core.clock().now_ms());
+                            let revoked =
+                                self.core
+                                    .revoke_tree_at(participant_id, Some(by), revoked_at);
                             let was_active = !revoked.is_empty();
                             if was_active {
                                 // Fail-closed: the in-memory revocation and
@@ -2503,6 +867,7 @@ impl WorldActor {
                                 let persisted = self.persist(JournalEntry::Revoked {
                                     participant_id,
                                     by: Some(by),
+                                    revoked_at,
                                 });
                                 for id in revoked {
                                     let _ = self.revocation_sender.send(id);
@@ -2525,15 +890,39 @@ impl WorldActor {
                 };
                 let _ = reply.send(result);
             }
-            WorldCommand::ParticipantId { token, reply } => {
-                let _ = reply.send(self.core.authorize(&token, WorldScopes::JOIN));
+            WorldCommand::ParticipantId {
+                token,
+                expected_module_hash,
+                expected_release_identity,
+                require_expected_module,
+                reply,
+            } => {
+                let result = if require_expected_module {
+                    self.check_expected_module_hash(expected_module_hash.as_deref())
+                        .and_then(|()| {
+                            self.check_expected_release_identity(
+                                expected_release_identity.as_deref(),
+                            )
+                        })
+                } else {
+                    Ok(())
+                }
+                .and_then(|()| self.core.authorize(&token, WorldScopes::JOIN))
+                .and_then(|participant| self.check_admission(participant).map(|()| participant));
+                let _ = reply.send(result);
             }
             WorldCommand::AuthorizeScope {
                 token,
                 required,
                 reply,
             } => {
-                let _ = reply.send(self.core.authorize(&token, required));
+                let result = self
+                    .core
+                    .authorize(&token, required)
+                    .and_then(|participant| {
+                        self.check_admission(participant).map(|()| participant)
+                    });
+                let _ = reply.send(result);
             }
             WorldCommand::BindAuthorKey {
                 token,
@@ -2541,10 +930,17 @@ impl WorldActor {
                 reply,
             } => {
                 // Author-key bindings change what later inputs the world
-                // accepts; a replica takes no such local state.
-                let result = self
-                    .check_writable()
-                    .and_then(|()| self.core.bind_author_key(&token, author_key));
+                // accepts; a replica takes no such local state. A new
+                // binding is journaled (#4346) so the participant's chain
+                // position survives a restart.
+                let result = self.check_writable().and_then(|()| {
+                    let (participant_id, entry) =
+                        self.core.bind_author_key_entry(&token, author_key)?;
+                    if let Some(entry) = entry {
+                        self.persist(entry)?;
+                    }
+                    Ok(participant_id)
+                });
                 let _ = reply.send(result);
             }
             WorldCommand::Presence {
@@ -2556,10 +952,13 @@ impl WorldActor {
             WorldCommand::SubmitFormResult {
                 token,
                 session_id,
+                caller_account,
                 result,
                 reply,
             } => {
-                let outcome = self.submit_form_result(token, session_id, result).await;
+                let outcome = self
+                    .submit_form_result(token, session_id, caller_account, result)
+                    .await;
                 let _ = reply.send(outcome);
             }
             WorldCommand::Chat { token, text, reply } => {
@@ -2577,6 +976,18 @@ impl WorldActor {
                         })
                     })
                 };
+                // A refused chat leaves a journaled audit record
+                // (#18853): persist the coalesced refusal entry the
+                // core stashed, if any. A persist failure here does
+                // not change the reply — the refusal stands either
+                // way, and the world has already turned read-only
+                // inside `persist` if the journal is broken.
+                if result.is_err()
+                    && let Some(entry) = self.core.take_chat_refusal_entry()
+                    && let Err(error) = self.persist(entry)
+                {
+                    tracing::warn!("world chat refusal was not journaled: {error:#}");
+                }
                 if let Ok(event) = &result {
                     let _ = self.event_sender.send(event.clone());
                 }
@@ -2586,6 +997,8 @@ impl WorldActor {
                 token,
                 input,
                 session_id,
+                caller_account,
+                device_input,
                 signed_move,
                 reply,
             } => {
@@ -2612,29 +1025,63 @@ impl WorldActor {
                     Ok((candidate, signed)) if self.program_healthy => {
                         self.acting = Some(candidate.participant_id);
                         self.acting_session = session_id;
-                        match self
-                            .program
-                            .update(&candidate)
-                            .and_then(|()| program_records(self.program.as_mut()))
-                        {
-                            Ok(records) => self
-                                .persist(JournalEntry::Committed {
+                        self.acting_account = caller_account;
+                        self.acting_device_input = device_input;
+                        match self.update_for_caller(&candidate) {
+                            Ok(records) => {
+                                // A signed input and its acceptance are one
+                                // journal transaction (Codex review on PR
+                                // #9037): both entries are persisted
+                                // atomically BEFORE either is applied in
+                                // memory. The previous two-append order let
+                                // a crash leave a committed input whose
+                                // signed chain never advanced — restore
+                                // replayed the input, a retry executed it
+                                // again, and the author's next sequence was
+                                // refused.
+                                let committed = JournalEntry::Committed {
                                     event: candidate.clone(),
-                                })
-                                .and_then(|()| self.core.commit_prepared(candidate))
-                                .and_then(|event| {
-                                    if let Some(signed) = &signed {
-                                        self.core.record_signed_move(&event, signed)?;
-                                    }
-                                    Ok(event)
-                                })
-                                .inspect(|event| {
-                                    let records = records.unwrap_or_default();
-                                    self.republished(records, event.sequence);
-                                }),
+                                };
+                                let persisted = match &signed {
+                                    Some(signed) => self
+                                        .core
+                                        .signed_move_record(&candidate, signed)
+                                        .and_then(|record| {
+                                            self.persist_transaction(&[
+                                                committed,
+                                                JournalEntry::SignedMoveAccepted {
+                                                    record: JournalSignedMove::from_record(&record),
+                                                },
+                                            ])
+                                        }),
+                                    None => self.persist(committed),
+                                };
+                                persisted
+                                    .and_then(|()| self.core.commit_prepared(candidate))
+                                    .and_then(|event| {
+                                        if let Some(signed) = &signed {
+                                            self.core.record_signed_move(&event, signed)?;
+                                        }
+                                        Ok(event)
+                                    })
+                                    .inspect(|event| {
+                                        let records = records.unwrap_or_default();
+                                        self.republished(records, event.sequence);
+                                    })
+                            }
                             Err(error) => {
-                                self.program_healthy = false;
-                                Err(error.context("world program rejected input"))
+                                if is_fuel_rate_refusal(&error) {
+                                    // Recoverable admission refusal
+                                    // (#1067): the program never ran
+                                    // and stays healthy; the same
+                                    // input can succeed once the
+                                    // account's window rolls.
+                                    Err(error
+                                        .context("world program refused input at its fuel rate"))
+                                } else {
+                                    self.program_healthy = false;
+                                    Err(error.context("world program rejected input"))
+                                }
                             }
                         }
                     }
@@ -2680,8 +1127,19 @@ impl WorldActor {
                                     self.republished(records.unwrap_or_default(), event.sequence);
                                 }),
                             Err(error) => {
-                                self.program_healthy = false;
-                                Err(error.context("world program rejected entity input"))
+                                if is_fuel_rate_refusal(&error) {
+                                    // Recoverable admission refusal
+                                    // (#1067): the program never ran
+                                    // and stays healthy; the same
+                                    // input can succeed once the
+                                    // account's window rolls.
+                                    Err(error.context(
+                                        "world program refused entity input at its fuel rate",
+                                    ))
+                                } else {
+                                    self.program_healthy = false;
+                                    Err(error.context("world program rejected entity input"))
+                                }
                             }
                         }
                     }
@@ -2712,6 +1170,42 @@ impl WorldActor {
                 );
                 let _ = reply.send(result);
             }
+            WorldCommand::HandoffWriteLease {
+                to,
+                epoch,
+                expires_at_ms,
+                reply,
+            } => {
+                let result = self.handoff_write_lease(to, epoch, expires_at_ms);
+                let _ = reply.send(result);
+            }
+            WorldCommand::RecoverExpiredLease { reply } => {
+                let result = self.recover_expired_lease();
+                let _ = reply.send(result);
+            }
+            WorldCommand::FailoverWriteLease {
+                pool,
+                journal_tip,
+                max_catch_up_lag,
+                term_ms,
+                reply,
+            } => {
+                let result =
+                    self.failover_write_lease(&pool, journal_tip, max_catch_up_lag, term_ms);
+                let _ = reply.send(result);
+            }
+            WorldCommand::DispatchSpillCopy {
+                holder,
+                epoch,
+                replayed_position,
+                journal_copy,
+                reply,
+            } => {
+                let result =
+                    self.core
+                        .dispatch_spill_copy(&holder, epoch, replayed_position, journal_copy);
+                let _ = reply.send(result);
+            }
             WorldCommand::ImportEntity {
                 handoff_id,
                 entity_ref,
@@ -2737,8 +1231,30 @@ impl WorldActor {
                 );
                 let _ = reply.send(result);
             }
-            WorldCommand::Snapshot { token, reply } => {
-                let _ = reply.send(self.core.snapshot(&token));
+            WorldCommand::Snapshot {
+                token,
+                expected_module_hash,
+                expected_release_identity,
+                require_expected_module,
+                reply,
+            } => {
+                // Admission resolves the same JOIN authorization the
+                // snapshot itself performs, so the gate sees exactly
+                // the participant the snapshot would serve.
+                let result = (if require_expected_module {
+                    self.check_expected_module_hash(expected_module_hash.as_deref())
+                        .and_then(|()| {
+                            self.check_expected_release_identity(
+                                expected_release_identity.as_deref(),
+                            )
+                        })
+                } else {
+                    Ok(())
+                })
+                .and_then(|()| self.core.authorize(&token, WorldScopes::JOIN))
+                .and_then(|participant| self.check_admission(participant))
+                .and_then(|()| self.core.snapshot(&token));
+                let _ = reply.send(result);
             }
             WorldCommand::HostView { reply } => {
                 let result = if self.program_healthy {
@@ -2780,7 +1296,14 @@ impl WorldActor {
             } => {
                 let _ = reply.send(self.core.project_for(&token, &event));
             }
-            WorldCommand::View { token, reply } => {
+            WorldCommand::View {
+                token,
+                caller_account,
+                reply,
+            } => {
+                let previous_account = self
+                    .program
+                    .replace_caller_account(caller_account.as_deref());
                 let result = match self.core.viewer(&token) {
                     Ok(viewer) if self.program_healthy => match self.program.view(&viewer) {
                         Ok(view) => {
@@ -2811,14 +1334,20 @@ impl WorldActor {
                     )),
                     Err(error) => Err(error),
                 };
+                self.program
+                    .replace_caller_account(previous_account.as_deref());
                 let _ = reply.send(result);
             }
             WorldCommand::ViewAt {
                 token,
                 width,
                 height,
+                caller_account,
                 reply,
             } => {
+                let previous_account = self
+                    .program
+                    .replace_caller_account(caller_account.as_deref());
                 let result = match self.core.viewer(&token) {
                     Ok(viewer) if self.program_healthy => {
                         match self.program.layout(&viewer, width, height) {
@@ -2891,6 +1420,8 @@ impl WorldActor {
                     )),
                     Err(error) => Err(error),
                 };
+                self.program
+                    .replace_caller_account(previous_account.as_deref());
                 let _ = reply.send(result);
             }
             WorldCommand::InstallProgram {
@@ -2918,6 +1449,19 @@ impl WorldActor {
                     let _ = reply.send(Err(error));
                     return;
                 }
+                let sequence = match self.core.sequence.checked_add(1) {
+                    Some(sequence) => sequence,
+                    None => {
+                        self.audit_admin_result(
+                            installed_by.map_or_else(|| "admin".to_owned(), |id| format!("participant:{id}")),
+                            "InstallProgram",
+                            serde_json::json!({"module_hash": module_hash, "seed": seed, "installed_by": installed_by}),
+                            false,
+                        );
+                        let _ = reply.send(Err(anyhow::anyhow!("world sequence exhausted")));
+                        return;
+                    }
+                };
                 // A program whose initial records are invalid is refused
                 // before anything is journaled.
                 let new_records = match program_records(replacement.as_mut()) {
@@ -2936,7 +1480,7 @@ impl WorldActor {
                 // Actor serialization makes activation and its event atomic
                 // with respect to other world commands.
                 let candidate = WorldEvent {
-                    sequence: self.core.sequence.saturating_add(1),
+                    sequence,
                     participant_id: 0,
                     kind: WorldEventKind::ProgramInstalled {
                         module_hash: module_hash.clone(),
@@ -3090,6 +1634,37 @@ impl WorldActor {
                     }
                 }
             }
+            WorldCommand::UpgradeProgram {
+                module_hash,
+                seed,
+                provenance,
+                upgraded_by,
+                trust,
+                program,
+                reply,
+            } => {
+                let audit_parameters = serde_json::json!({
+                    "module_hash": module_hash,
+                    "seed": seed,
+                    "upgraded_by": upgraded_by,
+                });
+                let result = self.upgrade_program_carrying_state(
+                    module_hash,
+                    seed,
+                    provenance,
+                    upgraded_by,
+                    trust,
+                    program,
+                );
+                self.audit_admin_result(
+                    upgraded_by
+                        .map_or_else(|| "admin".to_owned(), |id| format!("participant:{id}")),
+                    "UpgradeProgram",
+                    audit_parameters,
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
             WorldCommand::UpdateCaps {
                 grant,
                 revoke,
@@ -3159,8 +1734,80 @@ impl WorldActor {
                 // would misattribute a participant read.
                 let _ = reply.send(profile);
             }
+            WorldCommand::SetPresentationPolicy { policy, reply } => {
+                // A summary, not the whole policy: its lists and maps are
+                // bounded but can run to hundreds of entries.
+                let audit_parameters = serde_json::json!({
+                    "user_uploads": policy.assets.user_uploads,
+                    "max_rung": policy.assets.max_rung,
+                    "disguise": policy.filters.disguise,
+                    "shaders": policy.shaders.enabled,
+                });
+                let result = self
+                    .check_writable()
+                    .and_then(|()| {
+                        policy.validate().map_err(|error| {
+                            anyhow::anyhow!("invalid presentation policy: {error}")
+                        })
+                    })
+                    .and_then(|()| {
+                        self.persist(JournalEntry::PresentationPolicy {
+                            policy: policy.clone(),
+                        })
+                    })
+                    .map(|()| {
+                        self.core.presentation = policy;
+                        self.core.presentation.clone()
+                    });
+                self.audit_admin_result(
+                    "admin",
+                    "SetPresentationPolicy",
+                    audit_parameters,
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
+            WorldCommand::PresentationPolicyInfo { reply } => {
+                // No audit record: the policy is public pre-join metadata,
+                // readable without a capability (#5970 §5).
+                let _ = reply.send(self.core.presentation.clone());
+            }
+            WorldCommand::SetHttpFetchSources { sources, reply } => {
+                let audit_parameters = serde_json::json!({
+                    "declared": sources.is_some(),
+                    "sources": sources.as_ref().map_or(0, Vec::len),
+                });
+                let result = self.set_http_fetch_sources(sources);
+                self.audit_admin_result(
+                    "host",
+                    "SetHttpFetchSources",
+                    audit_parameters,
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
+            WorldCommand::HttpFetchSourcesInfo { reply } => {
+                let _ = reply.send(self.core.http_fetch_sources.clone());
+            }
+            WorldCommand::SetInstallPolicy { policy, reply } => {
+                let audit_parameters = serde_json::json!({ "policy": format!("{policy:?}") });
+                let result = self.set_install_policy(policy);
+                self.audit_admin_result(
+                    "host",
+                    "SetInstallPolicy",
+                    audit_parameters,
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
+            WorldCommand::ActiveInstallInfo { reply } => {
+                let _ = reply.send((
+                    self.core.active_module_hash.clone(),
+                    self.core.active_module_provenance.clone(),
+                ));
+            }
             WorldCommand::ManifestState { reply } => {
-                let state = (self.core.active_seed, self.core.schedules.clone());
+                let state = (self.core.active_seed, self.core.schedule_times());
                 // No audit record, for the same reason as Metrics below:
                 // the session layer's WorldState frame accepts a
                 // participant capability (only the seed is withheld from
@@ -3172,8 +1819,8 @@ impl WorldActor {
                 let audit_id = id.clone();
                 let result = (|| -> Result<BTreeMap<String, u64>> {
                     self.check_writable()?;
-                    if self.core.schedules.get(&id) == Some(&at_ms) {
-                        return Ok(self.core.schedules.clone());
+                    if self.core.schedules.get(&id) == Some(&PendingSchedule::one_shot(at_ms)) {
+                        return Ok(self.core.schedule_times());
                     }
                     // Validate the replacement before anything is persisted:
                     // a refusal (say, past the horizon) must leave the
@@ -3192,9 +1839,14 @@ impl WorldActor {
                     self.persist(JournalEntry::ScheduleSet {
                         id: id.clone(),
                         at_ms,
+                        interval_ms: None,
+                        remaining: None,
+                        target: None,
                     })?;
-                    self.core.schedules.insert(id, at_ms);
-                    Ok(self.core.schedules.clone())
+                    self.core
+                        .schedules
+                        .insert(id, PendingSchedule::one_shot(at_ms));
+                    Ok(self.core.schedule_times())
                 })();
                 self.audit_admin_result(
                     "admin",
@@ -3213,7 +1865,7 @@ impl WorldActor {
                         self.core.schedules.remove(&id);
                         self.overdue_at_open.remove(&id);
                     }
-                    Ok(self.core.schedules.clone())
+                    Ok(self.core.schedule_times())
                 })();
                 self.audit_admin_result(
                     "admin",
@@ -3221,6 +1873,143 @@ impl WorldActor {
                     serde_json::json!({"id": id.clone()}),
                     result.is_ok(),
                 );
+                let _ = reply.send(result);
+            }
+            WorldCommand::AdminSetScheduleGrant {
+                peer,
+                send,
+                receive,
+                reply,
+            } => {
+                let audit_peer = peer.clone();
+                let result = (|| -> Result<BTreeMap<String, ScheduleGrant>> {
+                    self.check_writable()?;
+                    crate::world_hub::validate_world_name(&peer)?;
+                    self.persist(JournalEntry::ScheduleGrantSet {
+                        peer: peer.clone(),
+                        send,
+                        receive,
+                    })?;
+                    if send || receive {
+                        self.core
+                            .schedule_grants
+                            .insert(peer, ScheduleGrant { send, receive });
+                    } else {
+                        self.core.schedule_grants.remove(&peer);
+                    }
+                    Ok(self.core.schedule_grants.clone())
+                })();
+                self.audit_admin_result(
+                    "admin",
+                    "AdminSetScheduleGrant",
+                    serde_json::json!({"peer": audit_peer, "send": send, "receive": receive}),
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
+            WorldCommand::DeliverSchedule {
+                source,
+                id,
+                at_ms,
+                late,
+                reply,
+            } => {
+                let accepted = self
+                    .accept_schedule_delivery(&source, &id, at_ms, late)
+                    .await;
+                let _ = reply.send(accepted);
+            }
+            WorldCommand::SetScheduleDelivery { delivery, reply } => {
+                self.schedule_delivery = Some(delivery);
+                let _ = reply.send(());
+            }
+            #[cfg(feature = "sandbox")]
+            WorldCommand::InstallFunctionTickRuntime {
+                driver,
+                resolver,
+                reply,
+            } => {
+                let result = self.check_writable();
+                if result.is_ok() {
+                    self.function_tick_driver = Some(driver);
+                    self.intent_resolver = Some(resolver);
+                }
+                let _ = reply.send(result);
+            }
+            WorldCommand::AdminSetPortalGrant {
+                peer,
+                granted,
+                reply,
+            } => {
+                let audit_peer = peer.clone();
+                let result = (|| -> Result<id_caps::portal::PortalGrants> {
+                    self.check_writable()?;
+                    crate::world_hub::validate_world_name(&peer)?;
+                    if granted {
+                        self.persist(JournalEntry::PortalGrantSet {
+                            peer: peer.clone(),
+                            granted: true,
+                        })?;
+                        self.core.portal_grants.grant(&peer);
+                    } else if self.core.portal_grants.state(&peer)
+                        == Some(id_caps::portal::PortalGrantState::Granted)
+                    {
+                        // Only a live grant's revocation is journaled:
+                        // revoking a peer that was never granted (or is
+                        // already revoked) changes no recorded state,
+                        // so it must not mint a revoked tombstone the
+                        // live book does not have.
+                        self.persist(JournalEntry::PortalGrantSet {
+                            peer: peer.clone(),
+                            granted: false,
+                        })?;
+                        self.core.portal_grants.revoke(&peer);
+                    }
+                    Ok(self.core.portal_grants.clone())
+                })();
+                self.audit_admin_result(
+                    "admin",
+                    "AdminSetPortalGrant",
+                    serde_json::json!({"peer": audit_peer, "granted": granted}),
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
+            WorldCommand::PortalGrantsInfo { reply } => {
+                let _ = reply.send(self.core.portal_grants.clone());
+            }
+            WorldCommand::PortalSendPrecheck {
+                target,
+                bytes,
+                reply,
+            } => {
+                let result = self.portal_send_precheck(&target, bytes);
+                let _ = reply.send(result);
+            }
+            WorldCommand::PortalSendAdmit {
+                target,
+                peer_grants,
+                message,
+                reply,
+            } => {
+                let result = self.portal_send_admit(&target, &peer_grants, &message);
+                let _ = reply.send(result);
+            }
+            WorldCommand::PortalSendRecord {
+                target,
+                bytes,
+                refusal,
+                reply,
+            } => {
+                let result = self.portal_send_record(&target, bytes, refusal);
+                let _ = reply.send(result);
+            }
+            WorldCommand::DeliverPortal {
+                source,
+                message,
+                reply,
+            } => {
+                let result = self.accept_portal_delivery(&source, message).await;
                 let _ = reply.send(result);
             }
             WorldCommand::SetIsolation {
@@ -3233,6 +2022,20 @@ impl WorldActor {
                     authority_identity(&authority),
                     "SetIsolation",
                     serde_json::json!({"isolation": format!("{isolation:?}")}),
+                    result.is_ok(),
+                );
+                let _ = reply.send(result);
+            }
+            WorldCommand::AuthorizeLifecycle {
+                authority,
+                act,
+                reply,
+            } => {
+                let result = self.require_ownership(&authority, act);
+                self.audit_admin_result(
+                    authority_identity(&authority),
+                    "AuthorizeLifecycle",
+                    serde_json::json!({"act": act}),
                     result.is_ok(),
                 );
                 let _ = reply.send(result);
@@ -3298,7 +2101,10 @@ impl WorldActor {
             }
             WorldCommand::Metrics { reply } => {
                 let sessions = self.presence.values().sum::<usize>() as u64;
-                let metrics = self.metrics.snapshot(sessions);
+                let participants = self.presence.values().filter(|n| **n > 0).count() as u64;
+                let metrics = self
+                    .metrics
+                    .snapshot_with_participants(sessions, participants);
                 // No audit record: metrics are readable by any joined
                 // participant holding a capability (the session layer's
                 // Metrics frame), so recording the read as admin would
@@ -3376,6 +2182,18 @@ impl WorldActor {
                     }
                     .await
                 };
+                let _ = reply.send(result);
+            }
+            WorldCommand::ReplicaSidecars { subjects, reply } => {
+                let result = (|| -> Result<(Vec<u8>, Option<String>)> {
+                    let facts = self.core.directory().replica_facts_for(&subjects)?;
+                    let mut bytes = Vec::new();
+                    for entry in &facts {
+                        serde_json::to_writer(&mut bytes, entry)?;
+                        bytes.push(b'\n');
+                    }
+                    Ok((bytes, self.core.active_module_hash.clone()))
+                })();
                 let _ = reply.send(result);
             }
             WorldCommand::ReplicationCompact {
@@ -3526,6 +2344,7 @@ fn oversized_journal_compaction_error(
 mod replication_feed_tests {
     use super::*;
     use std::io::Cursor;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use tempfile::TempDir;
@@ -3593,6 +2412,172 @@ mod replication_feed_tests {
         }
     }
 
+    struct CapturingJournal {
+        entries: Arc<Mutex<Vec<JournalEntry>>>,
+    }
+
+    impl WorldJournal for CapturingJournal {
+        fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+            self.entries.lock().unwrap().push(entry.clone());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn persist_stamps_every_append_with_the_lease_in_force() {
+        // #13938 item 1: the funnel journals an append stamp ahead of
+        // every mutation append — one per persist, one per batch —
+        // naming the write-lease holder at its epoch, and the stamped
+        // journal replays clean through restore validation.
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        let mut actor = WorldActor::for_test(
+            core,
+            Box::new(SnapshotProgram),
+            Some(Box::new(CapturingJournal {
+                entries: captured.clone(),
+            })),
+        );
+        actor
+            .persist(JournalEntry::KvSet {
+                key: "k".to_owned(),
+                value: "\"v\"".to_owned(),
+            })
+            .unwrap();
+        actor
+            .persist_batch(&[
+                JournalEntry::KvSet {
+                    key: "k2".to_owned(),
+                    value: "\"v2\"".to_owned(),
+                },
+                JournalEntry::KvDeleted {
+                    key: "k".to_owned(),
+                },
+            ])
+            .unwrap();
+        let entries = captured.lock().unwrap().clone();
+        assert_eq!(
+            entries,
+            vec![
+                JournalEntry::AppendStamp {
+                    writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+                    epoch: 0,
+                    operation_id: format!("{DO_WRITE_LEASE_HOLDER}:0:1"),
+                },
+                JournalEntry::KvSet {
+                    key: "k".to_owned(),
+                    value: "\"v\"".to_owned(),
+                },
+                JournalEntry::AppendStamp {
+                    writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+                    epoch: 0,
+                    operation_id: format!("{DO_WRITE_LEASE_HOLDER}:0:2"),
+                },
+                JournalEntry::KvSet {
+                    key: "k2".to_owned(),
+                    value: "\"v2\"".to_owned(),
+                },
+                JournalEntry::KvDeleted {
+                    key: "k".to_owned(),
+                },
+            ]
+        );
+        assert_eq!(actor.core.append_stamp_seq, 2);
+        // The funnel's own output passes replay validation end to end.
+        let mut journal = vec![JournalEntry::Created {
+            world_id: "lobby".to_owned(),
+            version: JOURNAL_VERSION_APPEND_STAMP,
+        }];
+        journal.extend(entries);
+        let restored = WorldCore::restore("lobby", WorldLimits::default(), journal).unwrap();
+        assert_eq!(restored.core.append_stamp_seq, 2);
+        assert_eq!(restored.core.kv.len(), 1);
+    }
+
+    #[test]
+    fn persist_refuses_mutations_while_the_replay_barrier_stands() {
+        // #13938 item 2: the persist funnel is the append boundary —
+        // while the replay barrier stands, a mutation append is
+        // refused with the typed `ReplayBarrierError` and nothing is
+        // journaled (not even a stamp); a control entry lands; and
+        // once replay notes the receipt position, appends resume.
+        let restored = WorldCore::restore(
+            "lobby",
+            WorldLimits::default(),
+            [
+                JournalEntry::Created {
+                    world_id: "lobby".to_owned(),
+                    version: JOURNAL_VERSION_MIRROR_RECEIPT,
+                },
+                JournalEntry::MirrorPositionReceipt {
+                    position: 5,
+                    epoch: 0,
+                    writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+                },
+                JournalEntry::LeaseHandedOff {
+                    from: DO_WRITE_LEASE_HOLDER.to_owned(),
+                    to: "native-1".to_owned(),
+                    epoch: 1,
+                    expires_at_ms: Some(30_000),
+                    position: 1,
+                },
+            ],
+        )
+        .unwrap();
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let mut actor = WorldActor::for_test(
+            restored.core,
+            Box::new(SnapshotProgram),
+            Some(Box::new(CapturingJournal {
+                entries: captured.clone(),
+            })),
+        );
+        let error = actor
+            .persist(JournalEntry::KvSet {
+                key: "k".to_owned(),
+                value: "\"v\"".to_owned(),
+            })
+            .unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<ReplayBarrierError>(),
+            Some(&ReplayBarrierError::NotCleared {
+                replayed_position: 3,
+                target_position: 5,
+                outgoing_epoch: 0,
+            })
+        );
+        assert!(captured.lock().unwrap().is_empty());
+        // A batch carrying a mutation is refused whole, too.
+        assert!(
+            actor
+                .persist_batch(&[JournalEntry::KvDeleted {
+                    key: "k".to_owned(),
+                }])
+                .is_err()
+        );
+        assert!(captured.lock().unwrap().is_empty());
+        // A mirror receipt is control metadata: it lands (stamped,
+        // like every funnel append) while the barrier stands.
+        actor
+            .persist(JournalEntry::MirrorPositionReceipt {
+                position: 5,
+                epoch: 1,
+                writer: "native-1".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(captured.lock().unwrap().len(), 2);
+        // Replay reaching the receipt position clears the barrier and
+        // the funnel admits mutations again.
+        actor.core.note_replayed_position(5);
+        actor
+            .persist(JournalEntry::KvSet {
+                key: "k".to_owned(),
+                value: "\"v\"".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(captured.lock().unwrap().len(), 4);
+    }
+
     fn legacy_oversized_checkpoint() -> Vec<JournalEntry> {
         vec![
             JournalEntry::Created {
@@ -3607,6 +2592,8 @@ mod replication_feed_tests {
                 execution_profile: None,
                 caps_ceiling: None,
                 schedules: None,
+                kv: None,
+                blobs: None,
                 transfers: None,
                 lease: None,
                 snapshot: "x".repeat(super::super::replication::MAX_REPLICATION_PAYLOAD_BYTES),
@@ -3649,6 +2636,8 @@ mod replication_feed_tests {
             execution_profile: None,
             caps_ceiling: None,
             schedules: None,
+            kv: None,
+            blobs: None,
             transfers: None,
             lease: None,
             snapshot,
@@ -3662,6 +2651,7 @@ mod replication_feed_tests {
         use proptest::prelude::*;
         prop_oneof![
             any::<u64>().prop_map(|participant_id| JournalEntry::Revoked {
+                revoked_at: None,
                 participant_id,
                 by: None,
             }),
@@ -3697,6 +2687,7 @@ mod replication_feed_tests {
         // the journal TOTAL still ranges past it via the entry count.
         prop_oneof![
             any::<u64>().prop_map(|participant_id| JournalEntry::Revoked {
+                revoked_at: None,
                 participant_id,
                 by: None,
             }),
@@ -3926,7 +2917,18 @@ mod replication_feed_tests {
             .filter(|line| !line.is_empty())
             .map(|line| serde_json::from_slice(line).unwrap())
             .collect();
-        assert_eq!(written.last(), Some(&unconfirmed));
+        // #13938 item 1: the funnel journals the append stamp ahead of
+        // the mutation entry, so with a sync-failing journal the stamp
+        // is the last complete line and the mutation entry never lands.
+        assert_eq!(
+            written.last(),
+            Some(&JournalEntry::AppendStamp {
+                writer: DO_WRITE_LEASE_HOLDER.to_owned(),
+                epoch: 0,
+                operation_id: format!("{DO_WRITE_LEASE_HOLDER}:0:1"),
+            })
+        );
+        assert!(!written.contains(&unconfirmed));
 
         let (reply, response) = oneshot::channel();
         actor.handle(WorldCommand::ReplicationFeed { reply }).await;
@@ -3951,9 +2953,12 @@ mod replication_feed_tests {
         let result = actor.persist(JournalEntry::ExecutionProfile { profile });
 
         assert!(result.is_err());
+        // The header bump now lands on the append-stamp journal
+        // version (#13938 item 1): a journal carrying stamps is
+        // version 19, not the execution-profile version 2.
         assert_eq!(
             actor.journal.as_ref().unwrap().replication_header_version(),
-            Some(2)
+            Some(JOURNAL_VERSION_APPEND_STAMP)
         );
         assert!(matches!(
             updates.try_recv().unwrap(),
@@ -4059,7 +3064,7 @@ mod replication_feed_tests {
         let snapshot = snapshot_source.read().unwrap();
         assert_eq!(reset.bytes, snapshot.bytes);
         let chunks = split_entry_payload(&snapshot.bytes).unwrap();
-        assert!(!chunks.is_empty());
+        assert_ne!(chunks, [] as [Vec<u8>; 0]);
         assert!(
             chunks
                 .iter()
@@ -4323,7 +3328,7 @@ mod replication_feed_tests {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod device_info_tests {
     use super::*;
-    use crate::world_caps::{CapError, DeviceManifest};
+    use crate::world_caps::{CapError, DeviceManifest, Request};
 
     struct DeviceInfoProgram;
 
@@ -4488,8 +3493,190 @@ mod device_info_tests {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod authority_boundary_tests {
+    use super::*;
+    use crate::world_caps::{
+        CATALOG_ENTRIES, CapError, DeviceManifest, ProviderKind, ProviderSide, Request,
+    };
+
+    struct BoundaryProgram;
+
+    impl WorldProgram for BoundaryProgram {
+        fn snapshot(&mut self) -> Result<Option<String>> {
+            Ok(Some("{}".to_owned()))
+        }
+    }
+
+    fn sample_manifest() -> DeviceManifest {
+        DeviceManifest {
+            display: serde_json::json!({"kind": "pixel", "width": 128, "height": 64, "colors": 1}),
+            input: serde_json::json!({"keys": 8, "encoder": true, "pointer": false, "text_entry": "none"}),
+            sensors: serde_json::json!({"gnss": {"accuracy_m": 5}, "microphone": false, "camera": false}),
+            audio: serde_json::json!({"out": "pcm", "in": null}),
+            network: serde_json::json!({"transport": "mqtt", "rtt_class": "slow"}),
+        }
+    }
+
+    /// An actor with every registered provider granted and inside the
+    /// ceiling, so `execute` reaches its dispatch match for each name
+    /// instead of stopping at the ledger.
+    fn boundary_actor() -> WorldActor {
+        let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        let all: BTreeSet<String> = CATALOG_ENTRIES
+            .iter()
+            .map(|entry| entry.name.to_owned())
+            .collect();
+        core.ledger.set_granted(all.clone());
+        core.ledger.set_allowed(all);
+        let mut actor = WorldActor::for_test(core, Box::new(BoundaryProgram), None);
+        // `device.info` reports `unknown_cap` when the host cannot
+        // describe its device; a manifest is supplied so the test
+        // measures the dispatch arm, not the host's self-description.
+        actor.device_manifest = Some(sample_manifest());
+        actor
+    }
+
+    fn request(cap: &str) -> Request {
+        Request {
+            id: "b1".to_owned(),
+            cap: cap.to_owned(),
+            args: serde_json::json!({}),
+        }
+    }
+
+    #[test]
+    fn every_host_request_provider_has_an_execute_arm() {
+        // Oracle: the authority-boundary audit (#12597) — the host
+        // request dispatch must serve every host-side Request-kind
+        // registry entry. A registered provider with no executor is
+        // a fail-closed gap, not a bypass, but the audit pins it
+        // here so registry growth without an executor fails loudly
+        // instead of silently returning `unknown_cap` to a granted
+        // world. The two speech request providers (audit finding F-1) plus
+        // the 15 staged multi-platform / layout-introspection / composition
+        // host Request providers registered in M1 PR-03 ahead of M2/M6 host
+        // execution wiring are documented exceptions that fail closed with
+        // `unknown_cap` until their runtime executors land.
+        const STAGED_NO_EXECUTOR: &[&str] = &[
+            "speech.transcribe",
+            "speech.synthesize",
+            "layout.self",
+            "embed.slot",
+            "layout.inspect.page",
+            "layout.inspect.pages",
+            "layout.inspect.background",
+            "net.connect",
+            "exec.python",
+            "ipc.call",
+            "layout.integrate",
+            "portal.send",
+            "stream.post",
+            "clipboard.read",
+            "clipboard.write",
+            "fs.sandbox.read",
+            "fs.sandbox.write",
+        ];
+        let mut actor = boundary_actor();
+        let mut served = 0;
+        for entry in CATALOG_ENTRIES {
+            if entry.kind != ProviderKind::Request || entry.side != ProviderSide::Host {
+                continue;
+            }
+            match actor.execute(&request(entry.name)) {
+                Ok(_) => served += 1,
+                Err(error) if STAGED_NO_EXECUTOR.contains(&entry.name) => {
+                    assert_eq!(
+                        error.code(),
+                        CapError::unknown().code(),
+                        "{} is registered with no executor and must fail closed",
+                        entry.name
+                    );
+                }
+                Err(error) => {
+                    assert_ne!(
+                        error.code(),
+                        CapError::unknown().code(),
+                        "{} must dispatch to an executor, got unknown_cap",
+                        entry.name
+                    );
+                    served += 1;
+                }
+            }
+        }
+        let expected = CATALOG_ENTRIES
+            .iter()
+            .filter(|entry| entry.kind == ProviderKind::Request && entry.side == ProviderSide::Host)
+            .count()
+            - STAGED_NO_EXECUTOR.len();
+        assert_eq!(
+            served, expected,
+            "every host request provider except the documented staged exceptions must dispatch"
+        );
+    }
+
+    #[test]
+    fn unregistered_names_fail_closed_with_unknown_cap() {
+        // Oracle: the authority-boundary audit (#12597) — a name
+        // outside the registry never reaches an executor: the ledger
+        // denies it before the dispatch match is consulted.
+        let mut actor = boundary_actor();
+        for name in [
+            "not.a.provider",
+            "kv",
+            "http",
+            "client.file.write",
+            "speech",
+            "form.unknown",
+        ] {
+            let error = actor.execute(&request(name)).unwrap_err();
+            assert_eq!(
+                error.code(),
+                CapError::unknown().code(),
+                "{name} must fail closed with unknown_cap"
+            );
+        }
+    }
+
+    #[test]
+    fn client_providers_never_execute_on_the_host() {
+        // Oracle: the authority-boundary audit (#12597) — a
+        // client-side provider is brokered to the originating
+        // session, never executed by the host, even when a caller
+        // reaches `execute` directly instead of the broker route.
+        let mut actor = boundary_actor();
+        let error = actor.execute(&request("client.file.read")).unwrap_err();
+        assert_eq!(error.code(), CapError::failed().code());
+        assert_eq!(
+            error.reason().map(String::as_str),
+            Some("client_provider_async")
+        );
+    }
+
+    #[test]
+    fn event_only_and_subscription_names_do_not_execute() {
+        // Oracle: the authority-boundary audit (#12597) — `execute`
+        // serves host requests only. `form.result` is an event, so
+        // it is refused as event-only; subscriptions are delivered
+        // by arm/fire, so naming one as a request fails closed.
+        let mut actor = boundary_actor();
+        let error = actor.execute(&request("form.result")).unwrap_err();
+        assert_eq!(error.code(), CapError::bad_args().code());
+        for name in ["time.tick", "players", "loc.watch", "speech.capture"] {
+            let error = actor.execute(&request(name)).unwrap_err();
+            assert_eq!(
+                error.code(),
+                CapError::unknown().code(),
+                "{name} is a subscription, not a request"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod form_tests {
     use super::*;
+    use crate::world_caps::{CapError, Request};
     use id_core::world_presentation::{
         FormAction, FormActionKind, FormField, FormResult, FormSurface,
     };
@@ -4564,6 +3751,7 @@ mod form_tests {
             audio: serde_json::json!({}),
             network: serde_json::json!({}),
         });
+        actor.acting_device_input = None;
         (actor, events)
     }
 
@@ -4633,6 +3821,9 @@ mod form_tests {
         let (mut actor, _) = form_actor();
         let headless = crate::world::WorldHandle::host_device_manifest();
         actor.device_manifest = Some(headless.clone());
+        actor.acting_device_input = Some(serde_json::json!({
+            "keys": 128, "text_entry": "keyboard", "encoder": false, "pointer": true
+        }));
         let form = form(vec![FormField::Text {
             id: "name".to_owned(),
             label: "Name".to_owned(),
@@ -4647,6 +3838,108 @@ mod form_tests {
             }))
             .is_ok()
         );
+    }
+
+    #[test]
+    fn presenter_without_text_entry_is_refused_even_when_host_can_type() {
+        let (mut actor, _) = form_actor();
+        actor.acting_device_input = Some(serde_json::json!({
+            "keys": 0, "text_entry": "none", "encoder": false, "pointer": false
+        }));
+        let text_form = form(vec![FormField::Text {
+            id: "name".to_owned(),
+            label: "Name".to_owned(),
+            required: true,
+            max_length: 32,
+        }]);
+        assert_eq!(
+            present(&mut actor, &text_form)
+                .unwrap_err()
+                .reason()
+                .map(String::as_str),
+            Some("text_entry_unavailable")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_form_result_caller_scope_restores_on_every_delivery_outcome() {
+        struct ScopedProgram {
+            account: Option<String>,
+            fail_at: u8,
+            observed: Arc<Mutex<Vec<Option<String>>>>,
+        }
+        impl WorldProgram for ScopedProgram {
+            fn replace_caller_account(&mut self, account: Option<&str>) -> Option<String> {
+                std::mem::replace(&mut self.account, account.map(str::to_owned))
+            }
+            fn update(&mut self, _event: &WorldEvent) -> Result<()> {
+                self.observed.lock().unwrap().push(self.account.clone());
+                match self.fail_at {
+                    1 => anyhow::bail!("update failed"),
+                    2 => Err(id_caps::account_quota::FuelRateRefusal {
+                        limit_per_second: 1,
+                        charged_in_window: 1,
+                        requested_fuel: 1,
+                    }
+                    .into()),
+                    _ => Ok(()),
+                }
+            }
+            fn records(&mut self) -> Result<Option<String>> {
+                self.observed.lock().unwrap().push(self.account.clone());
+                anyhow::ensure!(self.fail_at != 3, "records failed");
+                Ok(None)
+            }
+        }
+
+        // Oracle: the scope invariant holds for both empty and nested caller
+        // contexts, across success, rejection, fuel refusal, records failure,
+        // and the pre-update read-only early return.
+        for previous in [None, Some("outer-account")] {
+            for fail_at in 0..=4 {
+                let observed = Arc::new(Mutex::new(Vec::new()));
+                let (mut actor, _) = form_actor();
+                actor.program = Box::new(ScopedProgram {
+                    account: previous.map(str::to_owned),
+                    fail_at,
+                    observed: Arc::clone(&observed),
+                });
+                actor.acting_account = Some("acct-ada".to_owned());
+                actor.read_only = fail_at == 4;
+                let outcome = actor.deliver_form_result("{}".to_owned(), None).await;
+                assert_eq!(
+                    outcome,
+                    match fail_at {
+                        0 => execution::DeliveryOutcome::Delivered,
+                        2 => execution::DeliveryOutcome::FuelRefused,
+                        _ => execution::DeliveryOutcome::Failed,
+                    }
+                );
+                let calls = observed.lock().unwrap().clone();
+                assert_eq!(
+                    calls.len(),
+                    match fail_at {
+                        0 | 3 => 2,
+                        4 => 0,
+                        _ => 1,
+                    }
+                );
+                assert!(
+                    calls
+                        .iter()
+                        .all(|account| account.as_deref() == Some("acct-ada"))
+                );
+                assert_eq!(
+                    actor.program.replace_caller_account(previous),
+                    previous.map(str::to_owned)
+                );
+                // A subsequent host delivery must not inherit the form caller.
+                actor.read_only = false;
+                actor.program_healthy = true;
+                let _ = actor.deliver("{}".to_owned()).await;
+                assert_eq!(observed.lock().unwrap()[calls.len()].as_deref(), previous);
+            }
+        }
     }
 
     #[tokio::test]
@@ -4672,7 +3965,10 @@ mod form_tests {
         };
         let FormSubmissionStatus::Rejected {
             presentation_token: retry_token,
-        } = actor.submit_form_result(None, None, invalid).await.unwrap()
+        } = actor
+            .submit_form_result(None, None, None, invalid)
+            .await
+            .unwrap()
         else {
             panic!("invalid result must request a re-presentation")
         };
@@ -4703,7 +3999,10 @@ mod form_tests {
                 .clone(),
         };
         assert_eq!(
-            actor.submit_form_result(None, None, valid).await.unwrap(),
+            actor
+                .submit_form_result(None, None, None, valid)
+                .await
+                .unwrap(),
             FormSubmissionStatus::Accepted
         );
         assert!(!actor.pending_forms.contains_key("form-1"));
@@ -4750,7 +4049,12 @@ mod form_tests {
         };
         assert_eq!(
             actor
-                .submit_form_result(Some(capability), Some(crate::world::SessionId(42)), result)
+                .submit_form_result(
+                    Some(capability),
+                    Some(crate::world::SessionId(42)),
+                    None,
+                    result
+                )
                 .await
                 .unwrap(),
             FormSubmissionStatus::Accepted
@@ -4804,7 +4108,7 @@ mod form_tests {
         };
         assert_eq!(
             actor
-                .submit_form_result(Some(capability.clone()), None, result)
+                .submit_form_result(Some(capability.clone()), None, None, result)
                 .await
                 .unwrap(),
             FormSubmissionStatus::Accepted
@@ -4846,7 +4150,7 @@ mod form_tests {
                 .clone(),
         };
         let FormSubmissionStatus::Rejected { presentation_token } = actor
-            .submit_form_result(Some(capability.clone()), None, invalid)
+            .submit_form_result(Some(capability.clone()), None, None, invalid)
             .await
             .unwrap()
         else {
@@ -4863,7 +4167,7 @@ mod form_tests {
         };
         assert!(matches!(
             actor
-                .submit_form_result(Some(capability), None, retry)
+                .submit_form_result(Some(capability), None, None, retry)
                 .await
                 .unwrap(),
             FormSubmissionStatus::Unavailable {
@@ -4899,7 +4203,10 @@ mod form_tests {
                 .clone(),
         };
         assert_eq!(
-            actor.submit_form_result(None, None, valid).await.unwrap(),
+            actor
+                .submit_form_result(None, None, None, valid)
+                .await
+                .unwrap(),
             FormSubmissionStatus::Accepted
         );
         assert_eq!(events.lock().unwrap().len(), 1);
@@ -4970,7 +4277,12 @@ mod form_tests {
             .unwrap()
             .clone(),
         };
-        assert!(actor.submit_form_result(None, None, result).await.is_err());
+        assert!(
+            actor
+                .submit_form_result(None, None, None, result)
+                .await
+                .is_err()
+        );
         assert!(events.lock().unwrap().is_empty());
         assert!(actor.pending_forms.contains_key("form-1"));
     }
@@ -5012,7 +4324,7 @@ mod form_tests {
         };
         assert_eq!(
             actor
-                .submit_form_result(None, None, late_result)
+                .submit_form_result(None, None, None, late_result)
                 .await
                 .unwrap(),
             FormSubmissionStatus::Unavailable {
@@ -5061,7 +4373,10 @@ mod form_tests {
                     .clone(),
             };
             assert_eq!(
-                actor.submit_form_result(None, None, result).await.unwrap(),
+                actor
+                    .submit_form_result(None, None, None, result)
+                    .await
+                    .unwrap(),
                 FormSubmissionStatus::Unavailable {
                     error: "cap_denied",
                     reason: "capability_revoked",
@@ -5112,15 +4427,22 @@ impl WorldActor {
         let overdue_at_open: BTreeSet<String> = core
             .schedules
             .iter()
-            .filter(|(_, at_ms)| **at_ms <= core.clock().now_ms())
+            .filter(|(_, schedule)| schedule.at_ms <= core.clock().now_ms())
             .map(|(id, _)| id.clone())
             .collect();
+        let provider_broker = ProviderBroker::new(core.world_id.clone(), WorldAuditLog::new());
         Self {
             core,
             program,
             journal,
+            #[cfg(feature = "sandbox")]
+            function_tick_driver: None,
+            #[cfg(feature = "sandbox")]
+            intent_resolver: None,
+            provider_broker,
             storage_failed: false,
             read_only: false,
+            admission_gate: None,
             program_healthy,
             pending_transfer_replays: Vec::new(),
             view_failures: 0,
@@ -5133,6 +4455,8 @@ impl WorldActor {
             presence: HashMap::new(),
             active_subs: BTreeSet::new(),
             handled_requests: BTreeSet::new(),
+            pending_results: std::collections::VecDeque::new(),
+            fuel_retry_not_before: None,
             pending_forms: BTreeMap::new(),
             denied_subs: BTreeSet::new(),
             ticks: BTreeMap::new(),
@@ -5140,13 +4464,18 @@ impl WorldActor {
             stale_wants_at_open: BTreeSet::new(),
             acting: None,
             acting_session: None,
+            acting_account: None,
+            acting_device_input: None,
             device_manifest: None,
             location_consent: crate::world_caps::LocationConsent::ConsentRequired,
             location_fix: None,
             location_fix_received_at: None,
             loc_watches: BTreeMap::new(),
+            schedule_delivery: None,
+            portal_rate: BTreeMap::new(),
             auth: crate::directory_auth::DirectoryAuth::default(),
             metrics: WorldMetrics::default(),
+            audit: WorldAuditLog::new(),
         }
     }
 }

@@ -1,0 +1,1 @@
+../app-platforms/sprites.md

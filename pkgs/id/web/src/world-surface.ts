@@ -14,6 +14,8 @@ export type ScreenCell = {
   bg: number;
   bold: boolean;
   columns: number;
+  /** Style token name from the wire model, when the frame carries one. */
+  token?: string | null;
 };
 
 export type ScreenPatch = {
@@ -112,10 +114,52 @@ function isPrintableSymbol(symbol: string): boolean {
   return true;
 }
 
+/**
+ * Flatten an ascending, non-overlapping `[low, high]` range table into
+ * `[low0, high0, low1, high1, ...]` so `rangeContains` can binary-search
+ * it without an array-of-arrays indirection per comparison.
+ */
+function flattenRanges(ranges: ReadonlyArray<readonly [number, number]>): Int32Array {
+  const flat = new Int32Array(ranges.length * 2);
+  for (let index = 0; index < ranges.length; index++) {
+    const [low, high] = ranges[index];
+    flat[index * 2] = low;
+    flat[index * 2 + 1] = high;
+  }
+  return flat;
+}
+
+/**
+ * Membership test over a flattened ascending range table, in O(log n).
+ *
+ * ⚡ Bolt optimization: these tables are ~80–180 entries and were scanned
+ * linearly (`ranges.some(...)`) once per non-ASCII cell of every rendered
+ * world frame. A 120x50 frame of box-drawing glyphs took ~52 ms of CPU
+ * instead of ~1 ms, because each cell paid the full linear scan. Binary
+ * search over the flat `Int32Array` cuts the lookup to a handful of
+ * integer comparisons with no allocation. `flattenRanges` preserves the
+ * table order, so callers must keep the literal tables sorted and
+ * disjoint (verified exhaustively over U+0000..U+10FFFF in this change).
+ */
+function rangeContains(flat: Int32Array, codePoint: number): boolean {
+  let low = 0;
+  let high = (flat.length >> 1) - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const start = flat[mid * 2];
+    const end = flat[mid * 2 + 1];
+    if (codePoint < start) high = mid - 1;
+    else if (codePoint > end) low = mid + 1;
+    else return true;
+  }
+  return false;
+}
+
 // Wide code-point ranges matching Rust unicode-width 0.2's wide table,
 // including the astral planes the previous BMP-only regex missed (#761):
 // emoji blocks (U+1F300–U+1FAF8 ranges) and CJK Ext. B and above
 // (U+20000–U+2FFFD, U+30000–U+3FFFD).
+// Must stay sorted ascending and non-overlapping: `rangeContains` assumes it.
 const WIDE_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x1100, 0x115f],
   [0x17a4, 0x17a4],
@@ -246,8 +290,10 @@ const WIDE_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x30000, 0x3fffd],
 ];
 
+const WIDE_CODE_POINTS = flattenRanges(WIDE_RANGES);
+
 function isWideCodePoint(codePoint: number): boolean {
-  return WIDE_RANGES.some(([low, high]) => codePoint >= low && codePoint <= high);
+  return rangeContains(WIDE_CODE_POINTS, codePoint);
 }
 
 // Code points that measure 2 alone but narrow to 1 when immediately
@@ -342,8 +388,10 @@ const TEXT_PRESENTATION_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x1f6bc, 0x1f6bc],
 ];
 
+const TEXT_PRESENTATION_CODE_POINTS = flattenRanges(TEXT_PRESENTATION_RANGES);
+
 function isTextPresentationCodePoint(codePoint: number): boolean {
-  return TEXT_PRESENTATION_RANGES.some(([low, high]) => codePoint >= low && codePoint <= high);
+  return rangeContains(TEXT_PRESENTATION_CODE_POINTS, codePoint);
 }
 
 // Code points that can start an emoji presentation sequence under
@@ -537,8 +585,11 @@ const EMOJI_PRESENTATION_SEQ_RANGES: ReadonlyArray<readonly [number, number]> = 
   [0x1f6f3, 0x1f6f3],
 ];
 
-function isEmojiPresentationSeqBase(codePoint: number): boolean {
-  return EMOJI_PRESENTATION_SEQ_RANGES.some(([low, high]) => codePoint >= low && codePoint <= high);
+const EMOJI_PRESENTATION_SEQ_CODE_POINTS = flattenRanges(EMOJI_PRESENTATION_SEQ_RANGES);
+
+// Exported for the boundary/parity test against the unicode-width 0.2.2 fixture (#10819).
+export function isEmojiPresentationSeqBase(codePoint: number): boolean {
+  return rangeContains(EMOJI_PRESENTATION_SEQ_CODE_POINTS, codePoint);
 }
 
 // Non-spacing and enclosing marks (Mn, Me) measure 0 under unicode-width
@@ -704,15 +755,32 @@ export function renderWorldSurface(root: HTMLElement, surface: ScreenSurface): b
     }
     if (cell.columns !== 1 && cell.columns !== 2) return false;
 
-    // ⚡ Bolt optimization: a printable ASCII cell is a single code unit in
-    // U+0020..U+007E — exactly one grapheme and exactly one column wide under
-    // unicode-width 0.2. Terminal frames are overwhelmingly ASCII, so this
-    // skips Intl.Segmenter (a full grapheme segmentation per cell) and the
-    // unicode-width regexes on the common path. Every other cell keeps the
-    // existing general path unchanged, so validation semantics are identical.
-    const ascii = cell.symbol.length === 1 ? cell.symbol.charCodeAt(0) : 0;
-    if (ascii >= 0x20 && ascii <= 0x7e) {
-      if (cell.columns !== 1) return false;
+    // ⚡ Bolt optimization: a cell whose symbol is a single Unicode scalar
+    // value is always exactly one grapheme cluster — a grapheme boundary
+    // sits before and after every scalar value (verified exhaustively over
+    // U+0000..U+10FFFF against Intl.Segmenter). Terminal frames are
+    // overwhelmingly single-scalar cells, so this skips Intl.Segmenter
+    // (≈3 µs per call) and the per-cell `Array.from`/`map`/`reduce`
+    // allocations on that path. The width of a one-scalar cluster is the
+    // plain codePointWidth of that code point — exactly what graphemeWidth
+    // reduces to when there is no U+200D, U+FE0F, modifier or U+FE0E
+    // narrowing — so the general path's width check is preserved. A lone
+    // surrogate (not a scalar value) keeps the general path.
+    const firstCodeUnit = cell.symbol.length === 0 ? -1 : cell.symbol.charCodeAt(0);
+    const codePoint = cell.symbol.length === 0 ? 0 : cell.symbol.codePointAt(0)!;
+    // U+200D (ZWJ) is excluded: graphemeWidth gives it width 1 via its
+    // ZWJ shortcut even though codePointWidth returns 0, so it must take
+    // the general path to keep the verdict identical.
+    const isSingleScalar =
+      codePoint !== 0x200d &&
+      ((cell.symbol.length === 1 && (firstCodeUnit < 0xd800 || firstCodeUnit > 0xdfff)) ||
+        (cell.symbol.length === 2 && firstCodeUnit >= 0xd800 && firstCodeUnit <= 0xdbff));
+    if (isSingleScalar) {
+      if (codePoint >= 0x20 && codePoint <= 0x7e) {
+        if (cell.columns !== 1) return false;
+      } else if (codePointWidth(cell.symbol, codePoint) !== cell.columns) {
+        return false;
+      }
     } else {
       const graphemes = segmenter ? Array.from(segmenter.segment(cell.symbol)) : Array.from(cell.symbol);
       if (graphemes.length !== 1) return false;
@@ -750,4 +818,269 @@ export function renderWorldSurface(root: HTMLElement, surface: ScreenSurface): b
 
   root.replaceChildren(grid);
   return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Screen v2: semantic tagged cells (#14731 slice 5, #6010).          */
+/* Screen v1 above is unchanged: a v1 surface carries no tags, a v2   */
+/* surface is a separate explicit type, and neither validator accepts */
+/* the other's version — tags are never silently dropped.             */
+/* ------------------------------------------------------------------ */
+
+/** Screen format version carrying semantic tags. */
+export const SCREEN_VERSION_TAGGED = 2;
+/** Maximum semantic tags on one tagged cell (id-core MAX_CELL_TAGS). */
+export const MAX_CELL_TAGS = 16;
+/** Maximum length of one semantic tag, in bytes (id-core MAX_TAG_BYTES). */
+export const MAX_TAG_BYTES = 64;
+
+const SEMANTIC_TAG_SEGMENT = /^[a-z][a-z0-9_]*$/;
+
+/**
+ * Validate one semantic tag, mirroring id-core `validate_semantic_tag`:
+ * a dotted name rooted at `sys` or `world` with at least one more
+ * segment, each segment starting with a lowercase letter and using
+ * only lowercase letters, digits, or underscores.
+ */
+export function isValidSemanticTag(tag: unknown): tag is string {
+  if (typeof tag !== "string" || tag.length === 0 || tag.length > MAX_TAG_BYTES) return false;
+  const segments = tag.split(".");
+  if (segments.length < 2) return false;
+  if (segments[0] !== "sys" && segments[0] !== "world") return false;
+  return segments.every((segment) => SEMANTIC_TAG_SEGMENT.test(segment));
+}
+
+/**
+ * Validate a cell's tag set: bounded, every tag valid, strictly
+ * ascending with no duplicates — the one canonical wire form, so
+ * diagnostics derived from the set are deterministic.
+ */
+export function isValidTagSet(tags: unknown): tags is string[] {
+  if (!Array.isArray(tags) || tags.length > MAX_CELL_TAGS) return false;
+  for (let index = 0; index < tags.length; index++) {
+    if (!isValidSemanticTag(tags[index])) return false;
+    if (index > 0 && !(tags[index - 1] < tags[index])) return false;
+  }
+  return true;
+}
+
+export type TaggedScreenCell = ScreenCell & {
+  /** The cell's semantic tags, sorted and unique. Present on every v2 cell. */
+  tags: string[];
+};
+
+export type ScreenSurfaceV2 = {
+  kind: "screen";
+  version: typeof SCREEN_VERSION_TAGGED;
+  width: number;
+  height: number;
+  cells: TaggedScreenCell[];
+};
+
+export type ScreenPatchV2 = {
+  version: typeof SCREEN_VERSION_TAGGED;
+  width: number;
+  height: number;
+  runs: Array<{ start: number; cells: TaggedScreenCell[] }>;
+};
+
+function isValidTaggedCell(cell: unknown): cell is TaggedScreenCell {
+  if (!cell || typeof cell !== "object") return false;
+  const candidate = cell as TaggedScreenCell;
+  return (
+    typeof candidate.symbol === "string" &&
+    isPrintableSymbol(candidate.symbol) &&
+    Number.isInteger(candidate.fg) &&
+    candidate.fg >= 0 &&
+    candidate.fg <= 255 &&
+    Number.isInteger(candidate.bg) &&
+    candidate.bg >= 0 &&
+    candidate.bg <= 255 &&
+    typeof candidate.bold === "boolean" &&
+    Number.isInteger(candidate.columns) &&
+    candidate.columns >= 0 &&
+    candidate.columns <= 2 &&
+    (candidate.token === undefined || candidate.token === null || typeof candidate.token === "string") &&
+    isValidTagSet(candidate.tags)
+  );
+}
+
+/** Validate a whole Screen v2 surface: version, bounds, cells, tags. */
+export function isValidScreenSurfaceV2(surface: unknown): surface is ScreenSurfaceV2 {
+  if (!surface || typeof surface !== "object") return false;
+  const candidate = surface as ScreenSurfaceV2;
+  return (
+    candidate.kind === "screen" &&
+    candidate.version === SCREEN_VERSION_TAGGED &&
+    Number.isInteger(candidate.width) &&
+    candidate.width >= 1 &&
+    candidate.width <= MAX_SCREEN_WIDTH &&
+    Number.isInteger(candidate.height) &&
+    candidate.height >= 1 &&
+    candidate.height <= MAX_SCREEN_HEIGHT &&
+    Array.isArray(candidate.cells) &&
+    candidate.cells.length === candidate.width * candidate.height &&
+    candidate.cells.length <= MAX_SCREEN_CELLS &&
+    candidate.cells.every((cell) => isValidTaggedCell(cell))
+  );
+}
+
+/**
+ * Apply a Screen v2 patch, mirroring id-core `ScreenPatchV2::apply`:
+ * versions and dimensions must match, runs must be ordered and in
+ * bounds, and every incoming cell's tag set is validated — an invalid
+ * patch returns null instead of applying with tags dropped.
+ */
+export function applyScreenPatchV2(previous: ScreenSurfaceV2, patch: ScreenPatchV2): ScreenSurfaceV2 | null {
+  if (
+    !isValidScreenSurfaceV2(previous) ||
+    !patch ||
+    patch.version !== SCREEN_VERSION_TAGGED ||
+    patch.width !== previous.width ||
+    patch.height !== previous.height ||
+    !Array.isArray(patch.runs)
+  ) {
+    return null;
+  }
+  const cells = previous.cells.slice();
+  let coveredUntil = 0;
+  for (const run of patch.runs) {
+    if (!run || !Number.isInteger(run.start) || run.start < coveredUntil || !Array.isArray(run.cells)) return null;
+    if (!run.cells.every((cell) => isValidTaggedCell(cell))) return null;
+    const end = run.start + run.cells.length;
+    if (!Number.isSafeInteger(end) || end > cells.length) return null;
+    for (let index = 0; index < run.cells.length; index++) cells[run.start + index] = run.cells[index];
+    coveredUntil = end;
+  }
+  const next = { ...previous, cells };
+  return isValidScreenSurfaceV2(next) ? next : null;
+}
+
+/** The four fallback rungs, richest first (id-core presentation_policy::Rung). */
+export const FALLBACK_RUNGS = ["rich", "static", "tileset", "glyph"] as const;
+export type FallbackRung = (typeof FALLBACK_RUNGS)[number];
+
+export type FallbackCandidateData =
+  | { kind: "asset"; ref: string; retainedTags: string[]; retainedFilters: string[] }
+  | { kind: "glyph"; glyph: string; retainedTags: string[]; retainedFilters: string[] };
+
+export type FallbackPlanData = {
+  rich?: FallbackCandidateData | null;
+  static?: FallbackCandidateData | null;
+  tileset?: FallbackCandidateData | null;
+  glyph: FallbackCandidateData;
+};
+
+export type ResolvedTaggedCellData = {
+  index: number;
+  symbol: string;
+  tags: string[];
+  rung: FallbackRung;
+  art: { kind: "asset"; ref: string } | { kind: "glyph"; glyph: string };
+  droppedTags: string[];
+  droppedFilters: string[];
+  /** The plan's glyph output: non-blank and never "?", at every rung. */
+  fallbackGlyph: string;
+};
+
+function droppedFilterOccurrences(source: string[], retained: string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const filter of retained) counts.set(filter, (counts.get(filter) ?? 0) + 1);
+  const dropped: string[] = [];
+  for (const filter of source) {
+    const count = counts.get(filter) ?? 0;
+    if (count === 0) dropped.push(filter);
+    else counts.set(filter, count - 1);
+  }
+  return dropped;
+}
+
+function candidateIsValidFor(
+  rung: FallbackRung,
+  candidate: FallbackCandidateData,
+  sourceTags: ReadonlySet<string>,
+  sourceFilters: string[],
+): boolean {
+  if (rung === "glyph" ? candidate.kind !== "glyph" : candidate.kind !== "asset") return false;
+  if (candidate.kind === "glyph" && (candidate.glyph.trim() === "" || candidate.glyph === "?")) return false;
+  if (!candidate.retainedTags.every((tag) => sourceTags.has(tag))) return false;
+  // Retained filters must be occurrences of the source chain.
+  const available = new Map<string, number>();
+  for (const filter of sourceFilters) available.set(filter, (available.get(filter) ?? 0) + 1);
+  for (const filter of candidate.retainedFilters) {
+    const count = available.get(filter) ?? 0;
+    if (count === 0) return false;
+    available.set(filter, count - 1);
+  }
+  return true;
+}
+
+/**
+ * Connect the four-rung fallback resolver to one tagged cell,
+ * mirroring id-core `ScreenSurfaceV2::resolve_cell` +
+ * `FallbackPlan::resolve`: select the richest available rung at or
+ * below `startAt`, and report the tags/filters that rung drops, in
+ * deterministic order (tags sorted, filters in source order). Returns
+ * null when the plan does not validate against the cell — a renderer
+ * must never present an unvalidated resolution.
+ */
+export function resolveTaggedCell(
+  cell: TaggedScreenCell,
+  index: number,
+  plan: FallbackPlanData,
+  startAt: FallbackRung,
+  sourceFilters: string[],
+): ResolvedTaggedCellData | null {
+  if (!isValidTaggedCell(cell) || !plan || plan.glyph?.kind !== "glyph") return null;
+  if (plan.glyph.glyph.trim() === "" || plan.glyph.glyph === "?") return null;
+  const sourceTags = new Set(cell.tags);
+  const candidates: Array<[FallbackRung, FallbackCandidateData | null | undefined]> = [
+    ["rich", plan.rich],
+    ["static", plan.static],
+    ["tileset", plan.tileset],
+    ["glyph", plan.glyph],
+  ];
+  const startIndex = FALLBACK_RUNGS.indexOf(startAt);
+  for (const [rung, candidate] of candidates) {
+    if (FALLBACK_RUNGS.indexOf(rung) < startIndex || !candidate) continue;
+    if (!candidateIsValidFor(rung, candidate, sourceTags, sourceFilters)) return null;
+    const retainedTags = new Set(candidate.retainedTags);
+    return {
+      index,
+      symbol: cell.symbol,
+      tags: [...cell.tags],
+      rung,
+      art:
+        candidate.kind === "asset" ? { kind: "asset", ref: candidate.ref } : { kind: "glyph", glyph: candidate.glyph },
+      droppedTags: cell.tags.filter((tag) => !retainedTags.has(tag)),
+      droppedFilters: droppedFilterOccurrences(sourceFilters, candidate.retainedFilters),
+      fallbackGlyph: plan.glyph.glyph,
+    };
+  }
+  return null;
+}
+
+/**
+ * Tag-preserving render data for a whole Screen v2 surface: one
+ * resolved record per cell that has a plan, in row-major order. This
+ * is the web rendering path's input — a DOM presenter renders `symbol`
+ * (or the resolved art) with `droppedTags`/`droppedFilters` as the
+ * presentation diagnostic, exactly as the Rust path does.
+ */
+export function taggedRenderData(
+  surface: ScreenSurfaceV2,
+  plans: ReadonlyMap<number, FallbackPlanData>,
+  startAt: FallbackRung,
+  sourceFilters: string[],
+): ResolvedTaggedCellData[] | null {
+  if (!isValidScreenSurfaceV2(surface)) return null;
+  const out: ResolvedTaggedCellData[] = [];
+  for (let index = 0; index < surface.cells.length; index++) {
+    const plan = plans.get(index);
+    if (!plan) continue;
+    const resolved = resolveTaggedCell(surface.cells[index], index, plan, startAt, sourceFilters);
+    if (!resolved) return null;
+    out.push(resolved);
+  }
+  return out;
 }

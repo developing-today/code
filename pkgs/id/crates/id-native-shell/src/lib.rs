@@ -10,11 +10,51 @@
 //! decision — no shell frame depends on the guest ABI (F12.8/#1065 is a
 //! separate layer a shell never sees).
 //!
-//! Step 1 (this code) lands the isolated app package, the identity /
-//! connection bootstrap, the contract frame builders, and the view
-//! fallback rule, with a transcript fixture checked against the
-//! machine-readable contract. Step 2 adds the window/render plugins and
-//! the live contract-parity session harness.
+//! Step 1 (merged, PR #5573) landed the isolated app package, the
+//! identity / connection bootstrap, the contract frame builders, and
+//! the view fallback rule, with a transcript fixture checked against
+//! the machine-readable contract. Step 2 (this code) adds the
+//! window/render plugin set, the styled [`render`] model + Bevy UI
+//! renderer for validated surfaces, and the [`events`] native
+//! input/paste/resize mapping with frame/presentation parity tests,
+//! and the live `WorldClient` session loop ([`run_session`]) that
+//! feeds the renderer through `render::PresentedView`;
+//! `tests/live_session.rs` proves the durable-outcome half of the
+//! parity criterion against a live host. The #12657 step-2a scene
+//! renderer ([`scene`]) presents validated `scene/1` surfaces as 3D
+//! entities beside the text grid; shells without it keep the scene's
+//! text projection. The #12657 step-2b audio renderer
+//! ([`audio`]) presents validated `audio/1` surfaces as scheduled
+//! cue entities beside it; shells without it keep the audio's text
+//! projection. The #12657 step-2c widget renderer ([`widget`])
+//! presents validated `widget/1` surfaces as placed control
+//! entities beside it; shells without it keep the widget document's
+//! text projection. The first end-user application surface
+//! (#15022, graphical-client design #5782 §3) is the world
+//! directory ([`directory`]): the host's public world list ordered
+//! pinned/recent/discovered, keyboard navigation into per-world
+//! sessions that coexist, and the accessible text table the
+//! graphical list renders line for line.
+
+pub mod audio;
+pub mod commands;
+pub mod directory;
+pub mod events;
+pub mod form;
+pub mod providers;
+pub mod render;
+pub mod scene;
+mod session;
+pub mod widget;
+
+pub use providers::{
+    CLIENT_FILE_READ_PROVIDER, CLIENT_NOTIFY_PROVIDER, ClientProviderExecutor, FileReadExecutor,
+    LocalAuditEntry, LocalBounds, NotifyExecutor, ProviderAdapter, notify_needs_resync,
+};
+pub use session::{
+    ServerUpdate, SessionState, SessionView, join_frame, run_session, run_session_with_providers,
+    semantic_diff_text,
+};
 
 use id::world_presentation::WorldSurface;
 use serde_json::{Value, json};
@@ -145,6 +185,51 @@ pub fn resize_frame(width: u16, height: u16) -> Result<Value, FrameError> {
 #[must_use]
 pub fn chat_frame(text: &str) -> Value {
     json!({ "type": "chat", "text": text })
+}
+
+/// Build the join frame for an agent-profile shell (contract revision
+/// 11, #6300 section 4.2): the `agent_profile` capability flag advertises
+/// that this shell consumes semantic diffs. A host without the revision
+/// ignores the flag and serves full views at reduced fidelity with
+/// identical authority.
+#[must_use]
+pub fn agent_join_frame(capability: &str, after: Option<u64>) -> Value {
+    json!({
+        "type": "join",
+        "capability": capability,
+        "after": after,
+        "agent_profile": true,
+    })
+}
+
+/// Build the contract `screen_subscribe` frame (agent profile, contract
+/// revision 11): subscribe this session to a screen region — `(x, y,
+/// width, height)` in cells — and/or semantic event classes. An empty
+/// class list means all classes; omitting the list means no event diffs.
+#[must_use]
+pub fn screen_subscribe_frame(
+    region: Option<(u16, u16, u16, u16)>,
+    event_classes: Option<&[&str]>,
+) -> Value {
+    let mut frame = json!({ "type": "screen_subscribe" });
+    if let Some((x, y, width, height)) = region {
+        frame["region"] = json!({ "x": x, "y": y, "width": width, "height": height });
+    }
+    if let Some(classes) = event_classes {
+        frame["event_classes"] = json!(classes);
+    }
+    frame
+}
+
+/// Build the contract `input` frame carrying a stale-decision token
+/// (contract revision 11, #6300 section 4.3): the screen revision the
+/// input was decided against. The host applies the input only while
+/// that revision is still current.
+#[must_use]
+pub fn input_frame_with_revision(bytes: &[u8], screen_revision: u64) -> Value {
+    let mut frame = input_frame(bytes);
+    frame["screen_revision"] = json!(screen_revision);
+    frame
 }
 
 /// Decide what the presenter shows for one host `view` frame.

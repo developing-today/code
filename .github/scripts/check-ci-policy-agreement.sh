@@ -1,28 +1,13 @@
 #!/usr/bin/env bash
-# CI-policy agreement checker (#7089, Phase 1 of the ci-policy
-# agreement contract; design: code-ci-policy-agreement.md).
-#
-# The contract: for every workflow in the registry below, three
-# records must agree — the tier(s) .github/ci-policy.md assigns, the
-# triggers the workflow declares, and the recorded waiver set. A
-# disagreement with no waiver fails, naming the workflow and the
-# missing leg; a waiver whose leg now agrees is stale and also
-# fails, so the waiver set cannot silently outlive the disagreement
-# it records. Enablement (Actions API state, e.g. disabled_manually)
-# is not visible from the tree: it is audited on the #6187 recurring
-# cadence, and the currently disabled in-scope venues are exactly
-# the waiver set below (recorded in ci-policy.md, #7089 section).
-#
-# Tier -> trigger mapping (pinned in ci-policy.md, #7089 section;
-# updated for Drew's 2026-11-08 no-merge-queue ruling, which
-# supersedes the design's original merge_group pin):
-#   pr      (basic/PR tier)  -> pull_request trigger
-#   main    (main tier)      -> push trigger (branches: [main])
-#   nightly (nightly tier)   -> schedule trigger
-# A workflow_dispatch-only block satisfies NO tier.
-#
-# Usage: check-ci-policy-agreement.sh [ROOT]   (default: repo root)
+# Check the owner-approved main-only automatic CI policy (2026-11-13).
+# Registry venues must remain main or manually runnable; all workflows reject
+# PR-derived triggers and push events other than canonical branches: [main].
+# Usage: check-ci-policy-agreement.sh [ROOT] (default: repository root).
 set -euo pipefail
+[[ $# -le 1 ]] || {
+  echo "Usage: check-ci-policy-agreement.sh [ROOT]" >&2
+  exit 2
+}
 
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 POLICY="$ROOT/.github/ci-policy.md"
@@ -36,16 +21,30 @@ WF_DIR="$ROOT/.github/workflows"
 # basic-tier guards. Test-suite venues are #6185's registry, not
 # this one; Phase 4 of #7089 inventories widening the scope.
 REGISTRY=(
-  "workflow-lint.yml|workflow-lint|pr"
-  "proxy-port-fallbacks.yml|proxy-port-fallbacks|pr"
-  "fleet-search-parity-guard.yml|fleet-search-parity-guard|pr"
-  "opencode-config-guard.yml|opencode-config-guard|pr,main"
-  "mcpx-fix-test-guard.yml|mcpx fix-test guard|pr,main"
-  "production-line-guard.yml|production-line guard|pr"
-  "go-modules-build.yml|go modules build|pr,main"
-  "identity-build.yml|identity build|pr,main"
-  "map-build.yml|map build|pr,main"
-  "mcpx-nixbuild.yml|mcpx nix build|pr,main"
+  "workflow-lint.yml|workflow-lint|manual"
+  "proxy-port-fallbacks.yml|proxy-port-fallbacks|manual"
+  "fleet-search-parity-guard.yml|fleet-search-parity-guard|manual"
+  "opencode-config-guard.yml|opencode-config-guard|nightly"
+  "mcpx-fix-test-guard.yml|mcpx fix-test guard|nightly"
+  "production-line-guard.yml|production-line guard|nightly"
+  "root-status-guard.yml|root-status guard|nightly"
+  "go-modules-build.yml|go modules build|nightly"
+  "identity-build.yml|identity build|nightly"
+  "map-build.yml|map build|nightly"
+  "mcpx-nixbuild.yml|mcpx nix build|nightly"
+  "pmo-contract-conformance.yml|pmo-contract-conformance|nightly"
+)
+
+# Sanctioned push exceptions: workflows whose non-main push trigger is
+# sanctioned by name in ci-policy.md. Exactly one entry:
+# rebuild-flake-lock.yml is not CI — it is the automation half of the
+# laptop repo-keeper handoff (#12520), and a push to rebuild/** is its
+# input mechanism (sanction recorded in ci-policy.md, 2026-12-01,
+# #17965). Its PR-trigger check below still applies; only the
+# push-target check is excepted. Any other workflow declaring a
+# non-main push still fails.
+SANCTIONED_PUSH_EXCEPTIONS=(
+  "rebuild-flake-lock.yml"
 )
 
 # Waivers: workflow-file|tier-leg|phase issue. Each waiver records a
@@ -63,7 +62,7 @@ WAIVERS=(
 
 required_trigger() {
   case "$1" in
-  pr) echo "pull_request" ;;
+  manual) echo "workflow_dispatch" ;;
   main) echo "push" ;;
   nightly) echo "schedule" ;;
   *) echo "" ;;
@@ -186,6 +185,21 @@ push_targets_main() {
       }
       return tok
     }
+    function flush_block_scalar(   value) {
+      value = clean(block_scalar_value)
+      if (value != "") {
+        if (block_scalar_key == "branches") {
+          seen_branches = 1
+          seen_branch_filter = 1
+          branches_list = branches_list " " value
+        } else if (block_scalar_key == "branches-ignore") {
+          seen_branch_filter = 1
+          ignore_list = ignore_list " " value
+        }
+      }
+      block_scalar_key = ""
+      block_scalar_value = ""
+    }
     function add_tokens(str,   i, c, q, tok, seg, out) {
       sub(/^[[:space:]]*\[/, "", str)
       sub(/\][[:space:]]*$/, "", str)
@@ -207,15 +221,16 @@ push_targets_main() {
           else if (c == q) q = ""
           else tok = tok c
         } else if (c == "\047" || c == "\"") {
-          q = c
+          if (tok == "") q = c
+          else tok = tok c
         } else if (c ~ /[[:space:],]/) {
-          if (tok != "") { out = out " " tok; tok = "" }
+          if (tok != "") { gsub(/[[:space:]]/, sprintf("%c", 31), tok); out = out " " tok; tok = "" }
         } else {
           tok = tok c
         }
       }
       if (q == "\"") tok = tok decode_dq(seg)
-      if (tok != "") out = out " " tok
+      if (tok != "") { gsub(/[[:space:]]/, sprintf("%c", 31), tok); out = out " " tok }
       return out
     }
     # Quote discipline for the structural scanners (Codex P2, PR
@@ -371,8 +386,9 @@ push_targets_main() {
     function resolve_sequence_value(val,   name) {
       sub(/^[[:space:]]+/, "", val)
       sub(/[[:space:]]+$/, "", val)
-      if (val !~ /^\*[A-Za-z0-9_-]+$/) return val
+      if (val !~ /^\*[A-Za-z0-9_-]+([[:space:],}]|$)/) return val
       name = substr(val, 2)
+      sub(/[^A-Za-z0-9_-].*/, "", name)
       if (name in sequence_anchor) return sequence_anchor[name]
       alias_unknown = 1
       return ""
@@ -406,6 +422,7 @@ push_targets_main() {
       # verdict never certifies it as an unfiltered push.
       if (name in anchor_body) {
         apply_inline_filters(anchor_body[name])
+        if (!seen_branch_filter && !seen_tags) alias_unknown = 1
       } else if ((name in anchor_mapping_seen) || (name in anchor_seen_branches) || (name in anchor_seen_ignore) || (name in anchor_seen_tags)) {
         if (name in anchor_seen_ignore) {
           seen_branch_filter = 1
@@ -417,6 +434,7 @@ push_targets_main() {
           branches_list = branches_list anchor_branches[name]
         }
         if (name in anchor_seen_tags) seen_tags = 1
+        if (!(name in anchor_seen_ignore) && !(name in anchor_seen_branches) && !(name in anchor_seen_tags)) alias_unknown = 1
       } else {
         alias_unknown = 1
       }
@@ -455,6 +473,7 @@ push_targets_main() {
       n = split(list, parts, /[[:space:]]+/)
       for (i = 1; i <= n; i++) {
         tok = parts[i]
+        gsub(sprintf("%c", 31), " ", tok)
         if (tok != "" && ("main" ~ glob_regex(tok))) return 1
       }
       return 0
@@ -464,6 +483,7 @@ push_targets_main() {
       n = split(list, parts, /[[:space:]]+/)
       for (i = 1; i <= n; i++) {
         tok = parts[i]
+        gsub(sprintf("%c", 31), " ", tok)
         if (tok == "") continue
         if (substr(tok, 1, 1) == "!") {
           if ("main" ~ glob_regex(substr(tok, 2))) allow = 0
@@ -506,12 +526,22 @@ push_targets_main() {
       # Record anchored bodies so an aliased push resolves to
       # its filters instead of looking like an unfiltered push.
       anchor_here = ""
+      anchor_collect = 0
       if (rest ~ /^&[A-Za-z0-9_-]+([[:space:]]|$)/) {
         anchor_here = rest
         sub(/^&/, "", anchor_here)
         sub(/[[:space:]].*/, "", anchor_here)
         sub(/^&[A-Za-z0-9_-]+[[:space:]]*/, "", rest)
-        if (rest ~ /^\{/) anchor_body[anchor_here] = rest
+        if (rest ~ /^\{/) {
+          anchor_body[anchor_here] = rest
+          if (!has_unquoted_brace(rest)) anchor_collect = 1
+        } else if (rest ~ /^\[/) {
+          # A sequence anchor declared on a non-push event
+          # (`workflow_dispatch: &m [main]`) is referenced later as
+          # `branches: *m` or `{branches: *m}` (#9090 construct 3/4):
+          # record its tokens so the alias resolves before matching.
+          sequence_anchor[anchor_here] = add_tokens(rest)
+        }
       }
       cur_anchor = anchor_here
       anchor_child_indent = 0
@@ -581,6 +611,13 @@ push_targets_main() {
       }
     }
 
+    !inpush && cur_anchor != "" && anchor_collect {
+      inline_line = strip_comment($0)
+      anchor_body[cur_anchor] = anchor_body[cur_anchor] " " inline_line
+      if (has_unquoted_brace(inline_line)) anchor_collect = 0
+      next
+    }
+
     !inpush && cur_anchor != "" && /^ +["\047]?[a-z-]+["\047]?[[:space:]]*:/ {
       line = $0
       match(line, /^ +/)
@@ -646,6 +683,17 @@ push_targets_main() {
       }
       next
     }
+    inpush && block_scalar_key != "" {
+      match($0, /^ */)
+      block_content_indent = RLENGTH
+      if ($0 ~ /^[[:space:]]*$/ || block_content_indent > seq_indent) {
+        block_content = $0
+        sub(/^[[:space:]]*/, "", block_content)
+        if (block_content != "") block_scalar_value = block_scalar_value " " block_content
+        next
+      }
+      flush_block_scalar()
+    }
     inpush && /^ +["\047]?[a-z-]+["\047]?[[:space:]]*:/ {
       line = $0
       match(line, /^ +/)
@@ -661,6 +709,17 @@ push_targets_main() {
       val = substr(line, ind + 1)
       sub(/^[^:]*:[[:space:]]*/, "", val)
       if (subkey == "branches" || subkey == "branches-ignore" || subkey == "tags" || subkey == "tags-ignore") val = strip_comment(val)
+      # A filter key may itself declare the anchor (#9090 construct 3):
+      # `branches: &m [main]` followed by `branches-ignore: *m`. Record
+      # the anchored sequence so the later alias resolves to its tokens
+      # instead of being glob-parsed as a literal `&m [main]` pattern.
+      if (val ~ /^&[A-Za-z0-9_-]+([[:space:]]|$)/) {
+        seq_anchor_name = val
+        sub(/^&/, "", seq_anchor_name)
+        sub(/[[:space:]].*/, "", seq_anchor_name)
+        sub(/^&[A-Za-z0-9_-]+[[:space:]]*/, "", val)
+        if (val ~ /^\[/) sequence_anchor[seq_anchor_name] = add_tokens(val)
+      }
       if ((subkey == "branches" || subkey == "branches-ignore") && flow_unclosed(val)) flow_key = subkey
       if (subkey == "branches" || subkey == "branches-ignore") val = resolve_sequence_value(val)
       if (subkey == "branches") {
@@ -701,6 +760,11 @@ push_targets_main() {
       if (ind != seq_indent) next
       sub(/^ +-[[:space:]]*/, "", item)
       if (subkey == "branches" || subkey == "branches-ignore" || subkey == "tags" || subkey == "tags-ignore") item = strip_comment(item)
+      if ((subkey == "branches" || subkey == "branches-ignore") && item ~ /^[|>][+-]?[0-9]*$/) {
+        block_scalar_key = subkey
+        block_scalar_value = ""
+        next
+      }
       if (subkey == "branches") {
         seen_branches = 1
         seen_branch_filter = 1
@@ -714,6 +778,7 @@ push_targets_main() {
       next
     }
     END {
+      if (block_scalar_key != "") flush_block_scalar()
       if (done) {
         print verdict
         exit
@@ -740,6 +805,17 @@ push_targets_main() {
   ' "$file"
 }
 
+# Narrow test seam: exercise the YAML-aware verdict parser directly, without
+# the repository-wide canonical-syntax guard obscuring its result.
+if [[ -n ${CI_POLICY_TEST_PUSH_TARGETS_FILE:-} ]]; then
+  [[ -f $CI_POLICY_TEST_PUSH_TARGETS_FILE ]] || {
+    echo "test fixture not found: $CI_POLICY_TEST_PUSH_TARGETS_FILE" >&2
+    exit 2
+  }
+  push_targets_main "$CI_POLICY_TEST_PUSH_TARGETS_FILE"
+  exit 0
+fi
+
 waiver_for() { # waiver_for <file> <leg> -> issue or empty
   local entry
   for entry in "${WAIVERS[@]}"; do
@@ -763,6 +839,37 @@ if [ ! -f "$POLICY" ]; then
   echo "::error::ci-policy agreement: $POLICY not found"
   exit 1
 fi
+
+# Owner ruling 2026-11-13: automatic branch pushes are main-only; PR/tag runs are off.
+for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
+  [ -f "$wf" ] || continue
+  if grep -Eq "^[\"']?on[\"']?:.*[{&*]" "$wf"; then
+    echo "::error::Use explicit block-form triggers, not aliases/flow maps: $wf"
+    fail=1
+  fi
+  triggers="$(triggers_of "$wf")"
+  if printf '%s\n' "$triggers" | grep -Eq '^(pull_request.*|merge_group)$'; then
+    echo "::error::PR-derived trigger forbidden: $wf"
+    fail=1
+  fi
+  if printf '%s\n' "$triggers" | grep -qx push; then
+    # Deliberately accept only canonical branches: [main]. Reject broad branches,
+    # ignored branches, tag pushes and unfiltered/inline push events.
+    sanctioned=0
+    for ex in "${SANCTIONED_PUSH_EXCEPTIONS[@]}"; do
+      if [ "$ex" = "$(basename "$wf")" ]; then
+        sanctioned=1
+      fi
+    done
+    if [ "$sanctioned" -eq 0 ]; then
+      block="$(awk '/^  push:/ {p=1;next} p && /^  [a-z_]+:/ {exit} p && /^[^ #]/ {exit} p {print}' "$wf")"
+      if ! printf '%s\n' "$block" | grep -Eq '^    branches: \[main\][[:space:]]*(#.*)?$' || printf '%s\n' "$block" | grep -Eq '^    (tags|tags-ignore|branches-ignore):'; then
+        echo "::error::push must target only branches: [main], without tag filters: $wf"
+        fail=1
+      fi
+    fi
+  fi
+done
 
 for row in "${REGISTRY[@]}"; do
   file="${row%%|*}"
@@ -791,8 +898,8 @@ for row in "${REGISTRY[@]}"; do
       # (#7950): a mis-filtered push keeps the leg in disagreement,
       # so a waiver for it is recorded, never stale.
       case "$(push_targets_main "$wf")" in
-        yes) agrees=1 ;;
-        no) mistargeted=1 ;;
+      yes) agrees=1 ;;
+      no) mistargeted=1 ;;
       esac
     elif printf '%s\n' "$triggers" | grep -qx "$req"; then
       agrees=1

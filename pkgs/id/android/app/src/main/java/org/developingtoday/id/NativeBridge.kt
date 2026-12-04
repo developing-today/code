@@ -1,0 +1,32 @@
+package org.developingtoday.id
+
+/** JNI entry points for the Iroh remote-drive session bridge. */
+class NativeBridge {
+    companion object {
+        init {
+            System.loadLibrary("id_android_remote")
+        }
+
+        /** [nativeTouch] action codes, mirrored in android_jni.rs. */
+        const val TOUCH_DOWN = 0
+        const val TOUCH_MOVE = 1
+        const val TOUCH_UP = 2
+        const val TOUCH_CANCEL = 3
+    }
+
+    external fun nativeStart(address: String, world: String, capability: String): Long
+
+    external fun nativeSnapshot(sessionId: Long): String?
+
+    external fun nativeStop(sessionId: Long)
+
+    /**
+     * Queue one raw touch sample for the live session's gesture
+     * translator (#1831 slice S3d). [action] is one of the TOUCH_*
+     * codes; [pointerId] is the platform's pointer id; [x] and [y]
+     * are surface cells (the shell maps device pixels to cells at its
+     * edge). The native side stamps the sample with its own clock.
+     * Returns true when the sample was queued for a live session.
+     */
+    external fun nativeTouch(sessionId: Long, action: Int, pointerId: Int, x: Int, y: Int): Boolean
+}

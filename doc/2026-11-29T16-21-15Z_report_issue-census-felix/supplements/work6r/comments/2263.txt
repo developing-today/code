@@ -1,0 +1,6 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, native edges) in the CODE-6 recovery pass.
+
+STRENGTHS: decisive verdict of record (ADOPT the two-tier split, 2026-11-27) with per-child dispositions and a named next step.
+GAPS: one discrepancy a pickup lane must resolve first: the 2026-11-27 triage of record states prerequisite #2260 is CLOSED, while the body gates on a "follow-up A" — confirm follow-up A's identity and state before scoping the get.rs wiring. Also carried a stale status/needs-triage despite repeated triage.
+FIXES I APPLIED: removed status/needs-triage, added status/triaged.
+REMAINS: the get.rs surface wiring once follow-up A is confirmed; the #2261 Adopt/Drop/Adapt call is Drewry's (tracked there).

@@ -49,12 +49,17 @@ const row = (overrides: Partial<PushSubscriptionRow> = {}): PushSubscriptionRow 
 });
 
 function stubStore(subs: PushSubscriptionRow[]) {
-  const sends: { class: string; objectRef: string; outcome: string }[] = [];
+  const sends: { class: string; objectRef: string; outcome: string; endpointId?: string }[] = [];
   const gone: string[] = [];
   const alive: string[] = [];
   const store = {
     listSubscriptions: async () => subs,
-    logSend: async (e: { class: string; objectRef: string; outcome: "sent" | "gone" | "error" }) => {
+    logSend: async (e: {
+      class: string;
+      objectRef: string;
+      outcome: "sent" | "gone" | "error";
+      endpointId?: string;
+    }) => {
       sends.push(e);
     },
     noteSubscriptionGone: async (endpoint: string) => {
@@ -89,7 +94,7 @@ describe("deep-link landings for per-class tests (design §3)", () => {
     expect(notificationTestLanding("quota-wall", ORIGIN)).toBe(`${ORIGIN}/quota`);
     expect(notificationTestLanding("quota-near-wall", ORIGIN)).toBe(`${ORIGIN}/quota`);
     expect(notificationTestLanding("stack-health", ORIGIN)).toBe(`${ORIGIN}/health`);
-    expect(notificationTestLanding("needs-drew", ORIGIN)).toBe(`${ORIGIN}/attention#test-needs-drew`);
+    expect(notificationTestLanding("needs-user", ORIGIN)).toBe(`${ORIGIN}/attention#test-needs-user`);
     expect(notificationTestLanding("blocked-age", ORIGIN)).toBe(`${ORIGIN}/attention#test-blocked-age`);
     for (const c of NOTIFICATION_CLASSES) {
       expect(notificationTestLanding(c.id, ORIGIN)).not.toBe(ORIGIN);
@@ -100,7 +105,7 @@ describe("deep-link landings for per-class tests (design §3)", () => {
   test("the digest landing is the only list-shaped one, and it is filtered to its refs", () => {
     const url = notificationTestLanding("digest", ORIGIN);
     expect(url.startsWith(`${ORIGIN}/attention?refs=`)).toBe(true);
-    expect(decodeURIComponent(url.split("refs=")[1])).toBe("test:needs-drew,test:blocked-age");
+    expect(decodeURIComponent(url.split("refs=")[1])).toBe("test:needs-user,test:blocked-age");
   });
 
   test("a real candidate's own URL wins over the class fallback", () => {
@@ -108,7 +113,7 @@ describe("deep-link landings for per-class tests (design §3)", () => {
     const payload = buildClassTestPayload("quota-wall", ORIGIN, candidate);
     expect(payload.url).toBe(`${ORIGIN}/quota`);
     expect(payload.objectRef).toBe("quota:pool-1");
-    const abs = buildClassTestPayload("needs-drew", ORIGIN, {
+    const abs = buildClassTestPayload("needs-user", ORIGIN, {
       objectRef: "session:s1",
       title: "Session one",
       url: "/sessions?id=s1",
@@ -144,7 +149,14 @@ describe("per-class test sends honour the stored toggles", () => {
     expect(summary.eligible).toBe(1);
     expect(summary.sent).toBe(1);
     expect(summary.url).toBe(`${ORIGIN}/quota`);
-    expect(sends).toEqual([{ class: "quota-wall", objectRef: "test:quota-wall", outcome: "sent" }]);
+    expect(sends).toEqual([
+      {
+        class: "quota-wall",
+        objectRef: "test:quota-wall",
+        outcome: "sent",
+        endpointId: "99999999-8888-7777-6666-555555555555",
+      },
+    ]);
     expect(alive).toEqual(["https://push.example.test/send/abc"]);
   });
 
@@ -154,7 +166,14 @@ describe("per-class test sends honour the stored toggles", () => {
     const summary = await sendClassTestPush(store, ORIGIN, "digest", async () => ({ ok: true, status: 201 }));
     expect(summary.eligible).toBe(1);
     expect(summary.sent).toBe(1);
-    expect(sends).toEqual([{ class: "digest", objectRef: "test:digest", outcome: "sent" }]);
+    expect(sends).toEqual([
+      {
+        class: "digest",
+        objectRef: "test:digest",
+        outcome: "sent",
+        endpointId: "99999999-8888-7777-6666-555555555555",
+      },
+    ]);
   });
 
   test("a gone endpoint is logged gone and marked", async () => {
@@ -166,7 +185,14 @@ describe("per-class test sends honour the stored toggles", () => {
       error: "gone",
     }));
     expect(summary.gone).toBe(1);
-    expect(sends).toEqual([{ class: "incident", objectRef: "test:incident", outcome: "gone" }]);
+    expect(sends).toEqual([
+      {
+        class: "incident",
+        objectRef: "test:incident",
+        outcome: "gone",
+        endpointId: "99999999-8888-7777-6666-555555555555",
+      },
+    ]);
     expect(gone).toEqual(["https://push.example.test/send/abc"]);
   });
 });

@@ -25,11 +25,16 @@ in
       "services/id-mail"
       "services/pm-stack"
       "services/lab-tunnel"
+      "services/sandbox-link-tunnel"
+      "services/iroh-pilot"
       "services/pm-apps"
       "services/power-guard"
       "services/openai-cred-watchdog"
       "services/opencode-go-seating-guard"
       "services/opencode-watchdog"
+      "services/keyring-auto-unlock"
+      "services/signal-audit"
+      "services/archer-slack"
       # "microvm"
       # "server"
       "networking/dhcp-nat"
@@ -44,6 +49,7 @@ in
       "user"
       "backup"
       "muse"
+      "dot-ssh"
       "root"
     ];
     wireless = [
@@ -56,6 +62,18 @@ in
     ];
     modules = [
       {
+        # Stamp the running system with the flake revision it was built
+        # from so `nixos-version --json` reports configurationRevision
+        # (absent by default on NixOS 26.11) and the drift census's
+        # laptop plane can observe a converged match (#15926).
+        # agent-rebuild builds from github:developing-today/code/main#amd,
+        # so self.rev is exactly the commit the census compares against.
+        system.configurationRevision = inputs.self.rev or inputs.self.dirtyRev or null;
+      }
+      # U3 (#14134): source the laptop CLI, Fleet brokers, and their
+      # active user-service consumers from the root flake package.
+      ../home/fleet-runtime.nix
+      {
         services.id-mail = {
           transport = "worker";
           workerUrl = "https://mail.security.cab";
@@ -64,7 +82,12 @@ in
       {
         # PM dashboard stack (aggregator + projector, git-sync and
         # quota-gatherer timers) as NixOS-managed user services.
-        services.pm-stack.enable = true;
+        services.pm-stack = {
+          enable = true;
+          projectorSocketActivation = true;
+          aggregatorSocketActivation = true;
+          dispatchSocketActivation = true;
+        };
       }
       {
         # Lab cluster Cloudflare Tunnel (code#6455): connector +
@@ -72,10 +95,20 @@ in
         services.lab-tunnel.enable = true;
       }
       {
+        # Sandbox link Cloudflare Tunnel (code#10356): connector for
+        # sandbox-link.security.cab — the sandbox -> laptop-agent
+        # control path rides it as primary transport; Tailscale is
+        # the client's fallback.
+        services.sandbox-link-tunnel.enable = true;
+      }
+      {
         # PM app servers (code#1752): Kaneo + PostgreSQL, Grist, and
         # Pad as oci-containers, ready-for-agent as a user service —
         # the last hand-run servers, now flake-declared.
-        services.pm-apps.enable = true;
+        services.pm-apps = {
+          enable = true;
+          readyForAgentSocketActivation = true;
+        };
         # Power guard (code#1687): confirm critical battery readings
         # before UPower can hybrid-sleep the machine.
         services.power-guard.enable = true;
@@ -119,6 +152,24 @@ in
         };
       }
       {
+        # Keyring auto-unlock (code#10724): re-unlock the GNOME login
+        # keyring after out-of-session daemon restarts. Caches the
+        # login password in the kernel user keyring at graphical login
+        # (RAM-only, never disk) and replays it via a .path-triggered
+        # user oneshot when the daemon control socket changes.
+        services.keyring-auto-unlock.enable = true;
+      }
+      {
+        # Archer Slack collector (code#2137 S2): the Socket Mode
+        # listener as a user service, running the 3-day parallel run
+        # beside the sandbox seat's watermark puller that the cutover
+        # decision waits on.
+        services.archer-slack-collector.enable = true;
+        # Alignment request responder (code#6651): consume the collector
+        # event store and respond only in the written #alignment scope.
+        services.alignment-handler.enable = true;
+      }
+      {
         # Laptop backups (code#1516, dezren39/nix#976): the dashboard
         # backup (local + R2 + Drive) and the repo-archive restic job,
         # declared in this flake (nixos/home/laptop-backups.nix) as a
@@ -143,12 +194,34 @@ in
         };
       }
       {
+        # Stable deploy entrypoints (code#14187): the OpenChamber and
+        # mcpx user units exec fixed state-home paths instead of
+        # store paths, so a deploy app can repoint a service's
+        # entrypoint and restart it without writing Home Manager's
+        # unit files. The contract lives in
+        # nixos/home/stable-entrypoints.nix and doc/fleet/services.md;
+        # the coordinated consumer is dezren39/darwin-nix#1393.
+        home-manager.users.user = {
+          imports = [ ../home/stable-entrypoints.nix ];
+          services.stable-entrypoints.enable = true;
+        };
+      }
+      {
         # Laptop repo keeper (code#1723): hourly sweep keeping every
         # repo primary on this machine committed, pulled, pushed and
         # on its default branch.
         home-manager.users.user = {
           imports = [ ../home/laptop-repo-keeper.nix ];
           services.laptop-repo-keeper.enable = true;
+        };
+      }
+      {
+        # Queue coverage reconciliation (code#7016, #14929): report
+        # uncovered issues and ready PRs hourly; the first runs are
+        # observe-only until the import mode file is explicitly set.
+        home-manager.users.user = {
+          imports = [ ../home/queue-coverage-reconcile.nix ];
+          services.queue-coverage-reconcile.enable = true;
         };
       }
       {
@@ -201,21 +274,6 @@ in
             ../home/cloudflare-quota-export.nix
           ];
           services.cloudflare-quota-export.enable = true;
-        };
-      }
-      {
-        # Supabase -> Turso coord mirror (code#1723): the daily
-        # sync_agent_to_turso duty that moved to the laptop with
-        # the Tier-2 migration but was never scheduled (its
-        # watermark sat at 2026-10-28). Declared in this flake
-        # (nixos/home/supabase-turso-coord-mirror.nix) per Drew's
-        # all-laptop-services-in-nix rule. The identical hand
-        # units were installed 2026-11-11 ahead of the switch so
-        # the schedule was live; the switch replaces them with
-        # the store units below.
-        home-manager.users.user = {
-          imports = [ ../home/supabase-turso-coord-mirror.nix ];
-          services.supabase-turso-coord-mirror.enable = true;
         };
       }
       {
@@ -295,6 +353,9 @@ in
       ./amd-rustdesk.nix
       ./amd-ipv4-preference.nix
       ./amd-openclaw-secrets.nix
+      # Agent-triggered rebuilds to the amd config on main: passwordless
+      # `sudo agent-rebuild-switch`, or start agent-rebuild-switch.service.
+      ./amd-agent-rebuild.nix
     ];
   };
   # amd-server = host {

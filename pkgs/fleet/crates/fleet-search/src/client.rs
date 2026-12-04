@@ -149,28 +149,47 @@ pub fn health_ok(base: &str) -> bool {
     }
 }
 
+/// Which on-disk wrapper bootstraps the shared laptop-ssh control
+/// connection for [`ensure_sandbox_forward`]: the seat's SSH entry
+/// under `~/tools`, or None when the seat has no wrapper tooling.
+pub(crate) fn ssh_bootstrap_wrapper(home: &PathBuf) -> Option<PathBuf> {
+    // #5343 retired laptop-ssh.sh as an SSH transport (it is the
+    // laptop-agent redirect now and starts no control master); the
+    // SSH wrapper proper is laptop-ssh-real.sh, carrying the same
+    // ControlPath/ProxyCommand options this module mirrors. Seats
+    // that predate the retirement only have the historical name.
+    let real = home.join("tools/laptop-ssh-real.sh");
+    if real.exists() {
+        return Some(real);
+    }
+    let old = home.join("tools/laptop-ssh.sh");
+    old.exists().then_some(old)
+}
+
 /// The sandbox seat's reachability step, following the deployed
 /// atlas-search wrapper's established pattern exactly (code#5356;
 /// the via-service client is proxy-blind, #5597 — this mirrors the
 /// wrapper's mechanism, it does not invent a second one):
 ///
 /// 1. bootstrap the shared laptop-ssh control connection
-///    (`~/tools/laptop-ssh.sh true`, idempotent);
+///    (`~/tools/laptop-ssh-real.sh true`, idempotent — see
+///    [`ssh_bootstrap_wrapper`] for the wrapper's name history);
 /// 2. ask the control master to forward loopback:<port> to the
 ///    laptop's service (`ssh -O forward -L ...` — a nonzero exit
 ///    also covers "already forwarded", so health is the real test);
 /// 3. the caller health-checks and proceeds.
 ///
 /// Sandbox-seat marker: the wrapper tooling exists under $HOME
-/// (`~/tools/laptop-ssh.sh`). On the laptop seat the service binds
+/// (`~/tools/laptop-ssh-real.sh`, or the historical
+/// `~/tools/laptop-ssh.sh`). On the laptop seat the service binds
 /// the same loopback directly and this is never called. Every step
 /// is best-effort: a failure here just means the service attempt
 /// that follows fails and the loud fallback engages.
 pub fn ensure_sandbox_forward(base: &str) {
     let home = home_dir();
-    if !home.join("tools/laptop-ssh.sh").exists() {
+    let Some(wrapper) = ssh_bootstrap_wrapper(&home) else {
         return;
-    }
+    };
     if health_ok(base) {
         return;
     }
@@ -207,7 +226,7 @@ pub fn ensure_sandbox_forward(base: &str) {
     .map(|s| s.to_string())
     .collect();
     let target = "user@100.99.113.103";
-    let _ = std::process::Command::new(home.join("tools/laptop-ssh.sh"))
+    let _ = std::process::Command::new(&wrapper)
         .arg("true")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -256,6 +275,52 @@ fn search_with_token(base: &str, request: &SearchRequest, token: &str) -> Result
     let created: JobCreated = serde_json::from_str(&body)
         .map_err(|e| format!("service at {base} sent a malformed job response: {e}"))?;
     let job_url = format!("{base}/v1/search/jobs/{}", created.job_id);
+
+    // --wait off (#9942, design s3.3): do not block. One status
+    // read; a finished job falls through to the normal path, a
+    // failed one reports its error, and a queued/running one
+    // returns its handle plus an empty first page. (Port of
+    // atlas-search service.rs's wait handling.)
+    if !request.wait {
+        let mut resp = agent
+            .get(&job_url)
+            .header("Authorization", &format!("Bearer {}", created.job_token))
+            .call()
+            .map_err(|e| format!("service at {base} unreachable while checking the job ({e})"))?;
+        let status = resp.status().as_u16();
+        let body = read_body(&mut resp)?;
+        if status != 200 {
+            return Err(format!(
+                "service at {base} lost the job: {}",
+                error_detail(status, &body)
+            ));
+        }
+        let job: JobStatusResponse = serde_json::from_str(&body)
+            .map_err(|e| format!("service at {base} sent malformed job status: {e}"))?;
+        match job.status {
+            JobStatus::Done => {}
+            JobStatus::Failed => {
+                return Err(format!(
+                    "service job failed: {}",
+                    job.error.unwrap_or_else(|| "unknown error".to_string())
+                ));
+            }
+            JobStatus::Expired => {
+                return Err("service job expired before completion".to_string());
+            }
+            JobStatus::Queued | JobStatus::Running => {
+                return Ok(serde_json::json!({
+                    "job_id": created.job_id,
+                    "job_url": job_url,
+                    "status": serde_json::to_value(job.status)
+                        .expect("job status serializes"),
+                    "wait": false,
+                    "results": [],
+                    "note": "job still running; re-run with --wait or poll the job URL for the full fused result",
+                }));
+            }
+        }
+    }
 
     // Poll until the job completes. The job capability token is
     // sufficient for status and results; use it rather than the
@@ -438,6 +503,42 @@ mod tests {
             }
         }
         String::from_utf8_lossy(&buf).to_string()
+    }
+
+    fn wrapper_test_home(tag: &str, real: bool, old: bool) -> PathBuf {
+        let home =
+            std::env::temp_dir().join(format!("fleet-search-wrapper-{tag}-{}", std::process::id()));
+        let tools = home.join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        if real {
+            std::fs::write(tools.join("laptop-ssh-real.sh"), "#!/bin/sh\n").unwrap();
+        }
+        if old {
+            std::fs::write(tools.join("laptop-ssh.sh"), "#!/bin/sh\n").unwrap();
+        }
+        home
+    }
+
+    #[test]
+    fn ssh_bootstrap_wrapper_prefers_the_real_ssh_wrapper() {
+        // #12782: laptop-ssh.sh was retired as an SSH transport
+        // (#5343) — it is the laptop-agent redirect and starts no
+        // control master, so a forward bootstrapped through it
+        // silently never happens. The real wrapper is
+        // laptop-ssh-real.sh; the historical name is the fallback
+        // for seats that predate the retirement.
+        let home = wrapper_test_home("both", true, true);
+        assert_eq!(
+            ssh_bootstrap_wrapper(&home),
+            Some(home.join("tools/laptop-ssh-real.sh"))
+        );
+        let home = wrapper_test_home("old-only", false, true);
+        assert_eq!(
+            ssh_bootstrap_wrapper(&home),
+            Some(home.join("tools/laptop-ssh.sh"))
+        );
+        let home = wrapper_test_home("neither", false, false);
+        assert_eq!(ssh_bootstrap_wrapper(&home), None);
     }
 
     /// A stub atlas service: submit -> 202, status -> done, and a

@@ -9,9 +9,11 @@
 import { readFile } from "node:fs/promises";
 import type { UnmatchedCharge } from "./charges-match.ts";
 import type { CheckoutDrift } from "./checkout-drift.ts";
+import { isBoardSnapshot, type BoardSnapshot } from "./design-boards.ts";
 import { isProjectAudit, isProjectPoolItem } from "./projects.ts";
 import { isRepoCensus, type RepoCensus } from "./coverage.ts";
 import { isSessionRecord } from "./registry.ts";
+import { isDependencyStatus } from "./orchestration-dependency.ts";
 import {
   arrayOf,
   isFiniteNumber,
@@ -44,6 +46,7 @@ import type {
   SessionRecord,
   SnapshotRecord,
 } from "./model.ts";
+import type { BoardDef } from "./board-registry.ts";
 import { isCredentialLifecycleRow, safeProviderReason } from "./credential-lifecycle.ts";
 
 export interface FleetFeed {
@@ -128,15 +131,21 @@ export interface FleetFeed {
   projects?: ProjectPoolItem[];
   /** Scheduled Project #4 audit snapshot (fields, views, totals, and distributions). */
   projectAudit?: ProjectAudit;
+  /** Per-board audits for the registry-driven Projects pool (#9062). */
+  projectAudits?: Record<string, ProjectAudit>;
+  /** Stable board identities and hierarchy used to produce the Projects pool. */
+  projectBoardRegistry?: BoardDef[];
+  /** Collector-cached Projects #4/#5, including draft ideas and dates. */
+  designBoards?: BoardSnapshot[];
   /** Project #4 coverage census (#1220/#1224): per-repo open-issue,
    * gate-label, and timestamped >90-day untouched-issue counts from the
    * collector's Search API reads, embedded beside the projects section.
    * Absent when the collector had no GitHub token or the census failed. */
   coverage?: RepoCensus[];
   /** AA cost explorer section: the ainventory (AA import) data read
-   * by the collector from Supabase, plus pool/catalog coverage computed
+   * by the collector from Turso, plus pool/catalog coverage computed
    * against the repo's opencode config. Present-but-absent
-   * ({status:"absent", reason}) when Supabase was unreachable — the
+   * ({status:"absent", reason}) when Turso was unreachable — the
    * section degrades, the feed never fails over it. */
   aa?: AaFeedSection;
   /** Optional collector outcomes. Older feeds have no metadata and keep
@@ -189,6 +198,10 @@ export interface FeedSectionCollectionStatus {
   at: string;
   /** Sanitized diagnostic for an error outcome only. */
   error?: string;
+  /** Provider-reported expected entry count, when comparable to emittedEntries. */
+  reportedTotal?: number;
+  /** Number of entries actually emitted for this section. */
+  emittedEntries?: number;
 }
 
 export interface FeedMetadata {
@@ -254,7 +267,15 @@ export function sanitizeFeedMetadata(value: unknown): FeedMetadata | undefined {
     ) {
       continue;
     }
-    sections[key] = feedSectionStatus(raw.status, at, raw.error);
+    sections[key] = {
+      ...feedSectionStatus(raw.status, at, raw.error),
+      ...(Number.isSafeInteger(raw.reportedTotal) && (raw.reportedTotal as number) >= 0
+        ? { reportedTotal: raw.reportedTotal as number }
+        : {}),
+      ...(Number.isSafeInteger(raw.emittedEntries) && (raw.emittedEntries as number) >= 0
+        ? { emittedEntries: raw.emittedEntries as number }
+        : {}),
+    };
   }
   return Object.keys(sections).length ? { sections } : undefined;
 }
@@ -369,14 +390,11 @@ function isTierElement(v: unknown): boolean {
   return isRecord(v) && typeof v.id === "string";
 }
 
-const DEPENDENCY_STATUSES: readonly string[] = ["in-progress", "queued", "stalled", "done", "unknown"];
-
 function isDependencyElement(v: unknown): boolean {
   if (!isRecord(v)) return false;
   return (
     typeof v.task === "string" &&
-    typeof v.status === "string" &&
-    DEPENDENCY_STATUSES.includes(v.status) &&
+    isDependencyStatus(v.status) &&
     (v.ref === undefined || typeof v.ref === "string") &&
     (v.taskRef === undefined || typeof v.taskRef === "string") &&
     (v.workerSessionId === undefined || typeof v.workerSessionId === "string") &&
@@ -453,11 +471,16 @@ export function isOrchestrationSection(v: unknown): v is OrchestrationSection {
  */
 export const ORCHESTRATION_STALE_MS = 90 * 60_000;
 
-// The collector is scheduled every five minutes. No grace is possible if a
-// stop just after a write must be visible by the next interval: slow runs,
-// scheduler jitter and transport delays can therefore cause transient alarms.
-// This is evaluated on request, not pushed to an already-open browser.
-export const FEED_STALE_MS = 5 * 60_000;
+// The collector is scheduled every five minutes, so a healthy feed is up to
+// one cadence old plus the run's own time and scheduler jitter. #14062: a
+// threshold of one cadence was crossed on nearly every read (the page's
+// degraded banner never cleared), so the feed is stale only once a whole
+// write has been missed: two cadences, which is also the feed-age SLO's
+// "bad minute" bound (slo-sampler.ts), so the health page and the SLO table
+// agree. A stopped collector still shows within two cadences of its last
+// write. This is evaluated on request, not pushed to an already-open browser.
+export const FEED_COLLECTOR_CADENCE_MS = 5 * 60_000;
+export const FEED_STALE_MS = 2 * FEED_COLLECTOR_CADENCE_MS;
 
 /** Future-skew tolerance for generatedAt stamps (#1564; the aggregator-wide 60s convention ruled for #1541). */
 export const GENERATED_AT_FUTURE_SKEW_MS = 60_000;
@@ -1072,6 +1095,19 @@ export function isPaygLine(v: unknown): v is PaygLine {
     nullableNonNegative(v.accruedUsd) &&
     (v.collectedUsd === undefined || nullableNonNegative(v.collectedUsd)) &&
     (v.estimate === undefined || isEstimate(v.estimate)) &&
+    (v.settledUsd === undefined || nullableNonNegative(v.settledUsd)) &&
+    (v.settledAt === undefined || v.settledAt === null || isIsoDate(v.settledAt)) &&
+    (v.settledTs === undefined || v.settledTs === null || typeof v.settledTs === "string") &&
+    (v.settledSource === undefined ||
+      v.settledSource === null ||
+      v.settledSource === "api" ||
+      v.settledSource === "console" ||
+      v.settledSource === "manual" ||
+      v.settledSource === "estimate" ||
+      v.settledSource === "invoice") &&
+    (v.settledVarianceUsd === undefined || v.settledVarianceUsd === null || isFiniteNumber(v.settledVarianceUsd)) &&
+    (v.estimatePeriodEnd === undefined || v.estimatePeriodEnd === null || isIsoDate(v.estimatePeriodEnd)) &&
+    (v.staleEstimate === undefined || typeof v.staleEstimate === "boolean") &&
     nullableNonNegative(v.unbilledUsd) &&
     typeof v.note === "string" &&
     (v.measuredAt === null || isIsoDate(v.measuredAt)) &&
@@ -1097,10 +1133,19 @@ export function sanitizePayg(v: unknown): PaygSanitization {
   return { rows, dropped: v.length - rows.length };
 }
 
-export async function loadFeed(path: string): Promise<FleetFeed | null> {
+export async function loadFeed(
+  path: string,
+  onTiming?: (stage: "feedReadMs" | "feedParseMs" | "feedSanitizeMs", elapsedMs: number) => void,
+): Promise<FleetFeed | null> {
   try {
-    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+    let started = performance.now();
+    const text = await readFile(path, "utf8");
+    onTiming?.("feedReadMs", performance.now() - started);
+    started = performance.now();
+    const parsed: unknown = JSON.parse(text);
+    onTiming?.("feedParseMs", performance.now() - started);
     if (!isFleetFeed(parsed)) return null;
+    started = performance.now();
     // The gate pins the section-level shape; element-level damage is
     // dropped here so every loadFeed consumer (live source, server)
     // sees only renderer-safe pools/windows (#2429). Drop counts are
@@ -1138,11 +1183,11 @@ export async function loadFeed(path: string): Promise<FleetFeed | null> {
     // The raw optional PAYG section may be malformed or absent. Remove
     // it (and any stale count) before projecting only the sanitized rows
     // and this load's own drop count.
-    const feed = { ...parsed };
-    delete feed.payg;
-    delete feed.paygDropped;
-    return {
-      ...feed,
+    const sanitizedBase = { ...parsed };
+    delete sanitizedBase.payg;
+    delete sanitizedBase.paygDropped;
+    const feed: FleetFeed = {
+      ...sanitizedBase,
       meta,
       quota: san.view,
       saas: saas.rows,
@@ -1169,6 +1214,8 @@ export async function loadFeed(path: string): Promise<FleetFeed | null> {
       ...(payg.dropped > 0 ? { paygDropped: payg.dropped } : {}),
       ...chargesPart,
     };
+    onTiming?.("feedSanitizeMs", performance.now() - started);
+    return feed;
   } catch {
     return null;
   }
@@ -1187,4 +1234,9 @@ export function ageMsText(ageMs: number): string {
 /** "3m old", "2h old", "fresh" — for provenance strings. */
 export function feedAgeText(generatedAt: string, now = Date.now()): string {
   return ageMsText(now - Date.parse(generatedAt));
+}
+
+/** Malformed/missing cached boards stay unavailable. */
+export function designBoardsFromFeed(feed: Partial<FleetFeed> | null | undefined): BoardSnapshot[] {
+  return Array.isArray(feed?.designBoards) ? feed.designBoards.filter(isBoardSnapshot) : [];
 }

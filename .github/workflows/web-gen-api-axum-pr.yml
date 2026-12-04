@@ -1,0 +1,31 @@
+name: web-gen-api-axum
+
+# Main-only CI policy (.github/ci-policy.md): push to main plus manual
+# dispatch; no PR-derived trigger.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/web-gen-api-axum/**"
+      - ".github/workflows/web-gen-api-axum-pr.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-gen-api-axum-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: "basic: web-gen-api-axum package tests"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pkgs/web-gen-api-axum -> target
+      - name: Test web-gen-api-axum
+        run: cargo test --manifest-path pkgs/web-gen-api-axum/Cargo.toml --locked --features ssr --all-targets

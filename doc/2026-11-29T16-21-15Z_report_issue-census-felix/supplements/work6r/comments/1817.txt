@@ -1,0 +1,1 @@
+Census 2026-11-29 (Felix): full re-read (body, labels, all comments, edges) in the CODE-6 recovery pass. STRENGTHS: index epic with children enumerated (#1810/#1811/#1813 open). FIXES I APPLIED: none needed on the epic itself (child-level fixes applied on #1811/#1813 in this pass). REMAINS: its children; the physical head of the chain is #1810 (Drewry hands).

@@ -64,7 +64,7 @@ expect_present "$lab_module" 'OnUnitActiveSec = "2min"' \
 expect_present "$pm_module" 'pm-tunnel-watchdog' \
   "pm-tunnel watchdog is preserved"
 
-expect_present "$deploy_sh" '> tunnel.token' \
+expect_present "$deploy_sh" '>tunnel.token' \
   "deploy.sh renders the raw tunnel.token"
 expect_present "$deploy_sh" 'chmod 600 tunnel.token' \
   "deploy.sh renders tunnel.token at mode 600"

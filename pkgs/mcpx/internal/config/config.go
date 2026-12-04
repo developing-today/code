@@ -110,9 +110,15 @@ type Extras struct {
 	// Supervised runs a stdio server under a per-server supervisor
 	// process (#1385, Phase 1 of #1384): the supervisor owns the child's
 	// pipes for the child's whole life and daemons attach to it, so the
-	// child survives a daemon restart. Default false - the direct spawn
-	// path is unchanged.
-	Supervised bool `json:"supervised,omitempty"`
+	// child survives a daemon restart. Since Phase 3 (#9963) supervised
+	// is the default for stdio servers in any config loaded from a
+	// file: parse materializes true when the key is absent, an explicit
+	// false opts the server back into the legacy direct-spawn path,
+	// and an explicit true is the Phase 1 opt-in, unchanged. A nil here
+	// means no file load has defaulted it (a programmatically built
+	// config) and reads as not supervised. Read it through
+	// SupervisedEnabled, never directly.
+	Supervised *bool `json:"supervised,omitempty"`
 	// Logging overrides the global settings for records about this server, so
 	// a single misbehaving server can be made verbose without drowning in the
 	// rest. Nested rather than flat, because "logging.level" reads as one
@@ -196,6 +202,16 @@ type Extras struct {
 	RequiresServers []string `json:"requiresServers,omitempty"`
 	// Preconditions maps specific tool names to preconditions.
 	Preconditions map[string]Precondition `json:"preconditions,omitempty"`
+}
+
+// SupervisedEnabled reports whether this server's resolved config
+// runs its stdio child under a supervisor: the explicit value, with
+// the Phase 3 default (true) already materialized by parse for
+// file-loaded configs (#9963). Nil Extras or a nil field (a config
+// built in code, never parsed from a file) reads as false, the
+// Phase 1 behaviour.
+func (e *Extras) SupervisedEnabled() bool {
+	return e != nil && e.Supervised != nil && *e.Supervised
 }
 
 // ToolView is one declared view of a tool (#1933 slices 1-3). A view
@@ -414,10 +430,14 @@ type ScriptConfig struct {
 	Hooks []any `json:"hooks,omitempty"`
 }
 
-// HookConfig is one resolved hook: a phase and the script that runs in it.
+// HookConfig is one resolved hook: a phase and the one action that runs
+// in it — a script, or a prompt with its declared effect and model.
 type HookConfig struct {
 	Phase  string `json:"phase"`
 	Script string `json:"script"`
+	Prompt string `json:"prompt,omitempty"`
+	Effect string `json:"effect,omitempty"`
+	Model  string `json:"model,omitempty"`
 	Name   string `json:"name,omitempty"`
 }
 
@@ -458,13 +478,17 @@ func ResolveHooks(layers [][]any) []HookConfig {
 }
 
 // hookEntry decodes one element of a hooks list. An entry that names no phase
-// or no script is dropped here rather than failing every run of the config: it
-// is the one defect a config can carry that would otherwise break unrelated
-// work.
+// or no action (script or prompt) is dropped here rather than failing every
+// run of the config: it is the one defect a config can carry that would
+// otherwise break unrelated work.
 func hookEntry(el any) (HookConfig, bool) {
+	usable := func(h HookConfig) bool {
+		return h.Phase != "" &&
+			(strings.TrimSpace(h.Script) != "" || strings.TrimSpace(h.Prompt) != "")
+	}
 	switch v := el.(type) {
 	case HookConfig:
-		if v.Phase == "" || strings.TrimSpace(v.Script) == "" {
+		if !usable(v) {
 			return HookConfig{}, false
 		}
 		return v, true
@@ -476,10 +500,19 @@ func hookEntry(el any) (HookConfig, bool) {
 		if s, ok := v["script"].(string); ok {
 			h.Script = s
 		}
+		if s, ok := v["prompt"].(string); ok {
+			h.Prompt = s
+		}
+		if s, ok := v["effect"].(string); ok {
+			h.Effect = s
+		}
+		if s, ok := v["model"].(string); ok {
+			h.Model = s
+		}
 		if s, ok := v["name"].(string); ok {
 			h.Name = s
 		}
-		if h.Phase == "" || strings.TrimSpace(h.Script) == "" {
+		if !usable(h) {
 			return HookConfig{}, false
 		}
 		return h, true
@@ -847,6 +880,20 @@ func (c *Config) Resolve(name string) (*Resolved, error) {
 		merged.Name = name
 		merged.AliasOf = s.AliasOf
 		merged.Mcpx = s.Mcpx
+		// Only the supervised bit is inherited from the target: an
+		// alias is a view of the target's process, so how that
+		// process is spawned follows the target, but the rest of the
+		// alias's extras are its own view (hiding is per view, and
+		// the target's excludeTools must not leak into the alias).
+		if target.Mcpx != nil && target.Mcpx.Supervised != nil {
+			if merged.Mcpx == nil {
+				merged.Mcpx = &Extras{Supervised: target.Mcpx.Supervised}
+			} else if merged.Mcpx.Supervised == nil {
+				cp := *merged.Mcpx
+				cp.Supervised = target.Mcpx.Supervised
+				merged.Mcpx = &cp
+			}
+		}
 		s = &merged
 	}
 	// A per-server protocol overrides upstream.protocol, so it is read
@@ -1468,6 +1515,9 @@ func mergeExtras(near, far Extras) Extras {
 	// survive into the nearer config, and a key both files use
 	// composes with allOf rather than being replaced.
 	near.ArgumentRules = mergeArgumentRules(near.ArgumentRules, far.ArgumentRules)
+	if near.Supervised == nil {
+		near.Supervised = far.Supervised
+	}
 	return near
 }
 
@@ -1536,7 +1586,30 @@ func parse(b []byte) (*Config, error) {
 			return nil, fmt.Errorf("server %q: needs command, url, aliasOf or toolViews", name)
 		}
 		if s.URL != "" && s.Transport == "" {
-			s.Transport = "http"
+			if strings.HasPrefix(s.URL, "unix://") {
+				s.Transport = "unix"
+			} else {
+				s.Transport = "http"
+			}
+		}
+		// Phase 3 of #1384 (#9963): supervised stdio is the default.
+		// Materialize it here, at file load, so every consumer of a
+		// parsed config (daemon, CLI, settings views) sees the same
+		// resolved value and an explicit "supervised": false remains
+		// the one opt-out into the legacy direct-spawn path. The
+		// default was paused between #11343 and the #9963 restore
+		// because the supervisor socket was keyed by server name
+		// alone (a second scoped instance was refused by the first
+		// one's supervisor) and supervisors outlived `mcpx stop`;
+		// sockets are now keyed per instance and stop reaps them.
+		if s.Command != "" {
+			if s.Mcpx == nil {
+				s.Mcpx = &Extras{}
+			}
+			if s.Mcpx.Supervised == nil {
+				tr := true
+				s.Mcpx.Supervised = &tr
+			}
 		}
 	}
 	return c, nil

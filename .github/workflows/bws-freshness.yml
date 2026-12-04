@@ -7,39 +7,32 @@ name: bws freshness
 # Two jobs:
 # - fixture-tests runs the lib/bws-to-sops.sh --check contract tests with
 #   stubbed bws/sops binaries. It needs no credentials and runs on the
-#   schedule, on dispatch, and on pull requests that touch the check,
-#   its tests, or this workflow (#6646) — a --check contract regression
-#   is caught before merge, not by the nightly run on main.
+#   schedule and on dispatch only. It briefly ran on pull requests
+#   (#6646, PR #6689) until the 2026-11-13 owner ruling in
+#   .github/ci-policy.md (PR #9377) removed all PR triggers fleet-wide:
+#   CI is main-only, so a --check contract regression is caught by the
+#   nightly run on main, not before merge.
 # - live-check compares live BWS against secrets/sops/common/bws.yaml and
 #   keeps exactly one open drift issue per drift episode (commenting on
 #   repeats, closing it when a later run finds the mirror fresh again).
 #   It runs on schedule/dispatch only, never on pull requests.
 #
-# PREREQUISITE GATE: live-check stays disabled until a secure credentialed
-# runner exists. GitHub-hosted runners have no BWS access token and no SOPS
-# age identity for this repo, and neither may be added as a plain repo
-# secret for a scheduled job without Drew's runner decision on #5451.
-# To enable: provision a secure runner with BWS read access + SOPS
-# decryption for the mirror, point runs-on at it, and set the repository
-# variable BWS_FRESHNESS_ENABLED=true. Until then the schedule fires only
-# the credential-free fixture tests, which is deliberate: a live check
-# that cannot decrypt would fail every night and teach everyone to
-# ignore it.
+# Runner decision on #5451 (2026-11-22): use the laptop that already holds
+# BWS access and the mirror's SOPS age identity; do not add a separate host
+# or copy the vault credential into CI.
+# Enablement (2026-12-03, #18218): `amd-laptop-bws` is registered and online
+# with the `bws-freshness` label, and `runs-on` below targets it. The
+# repository variable `BWS_FRESHNESS_ENABLED` was enabled after the runner
+# route merged. NEVER enable it while runs-on is ubuntu-latest: a
+# GitHub-hosted runner has no BWS token and cannot decrypt the mirror, so
+# the check would exit 2 every night and teach everyone to ignore it.
 
 on:
   workflow_dispatch:
   schedule:
     - cron: "23 6 * * *"
-  # No push trigger exists in this workflow, so pull_request cannot
-  # double-run the fixture suite (ci-policy dedup rule).
-  pull_request:
-    paths:
-      - "lib/bws-to-sops.sh"
-      - "lib/bws-to-sops-check.test.sh"
-      - "lib/bws-freshness-drift-issue.sh"
-      - "lib/bws-freshness-drift-issue.test.sh"
-      - ".github/workflows/bws-freshness.yml"
-
+  # No push or pull_request triggers: main-only CI per the 2026-11-13
+  # owner ruling in .github/ci-policy.md (PR #9377).
 permissions:
   contents: read
 
@@ -62,7 +55,7 @@ jobs:
   live-check:
     name: "full (main tier): bws freshness live check"
     if: vars.BWS_FRESHNESS_ENABLED == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, bws-freshness]
     timeout-minutes: 10
     permissions:
       contents: read

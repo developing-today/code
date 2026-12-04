@@ -126,7 +126,7 @@ type ExecOptions = {
   ns?: string[];
   args?: string[];
   export?: string;
-  typecheck?: "off" | "types" | "strict" | "on"; // on is a legacy alias for types
+  typecheck?: "off" | "syntax" | "types" | "strict" | "on"; // syntax parses only; on is a legacy alias for types
   checkOnError?: "fail" | "warn" | "run";
   checkOnUnsupported?: "skip" | "warn" | "switch"; // switch uses Deno only as the checker
   launcher?: string;
@@ -167,14 +167,29 @@ Three renderings of one run.
   must keep doing so.
 - **structured** — the `/v1` and MCP default. One document:
   `{result, emits[], logs[], stdout, artifacts[], exitCode, durationMs,
-error?}`. A caller over HTTP wants fields, not text it has to scrape.
+error?, errorKind?}`. A caller over HTTP wants fields, not text it has to scrape.
+
+  `errorKind` is the failure's typed kind (CODE-30), present exactly when
+  `error` is: `timeout` (the run exceeded its bound), `not_started` (a
+  missing runtime, an unreadable launcher, a type error found before
+  execution), or `execution` (the script started and failed — it threw,
+  exited non-zero, or the runner reported the failure). The message and
+  exit details are unchanged; the kind is what a caller branches on.
+
 - **stream** — frames as they happen. SSE by default because it is plain
   HTTP and a browser consumes it with no code; NDJSON on
   `Accept: application/x-ndjson`, because a program with a JSON decoder should
   not have to strip `data: ` off every line first.
 
-`result` is the script's stdout parsed when stdout is JSON. That rule is
-inherited from `mcpx --json run` rather than invented, so the two agree.
+`result` is the value of the snippet's final top-level expression when
+it has one (CODE-19): a snippet that ends in an expression statement
+reports that expression's value, REPL-style, with stdout and `emit()`
+values still carried separately under their own names. When the final
+expression is `undefined` -- a print-style snippet ending in
+`console.log(...)` -- or the source declares a default export instead,
+the older rule decides: the script's stdout parsed when stdout is JSON.
+That rule is inherited from `mcpx --json run` rather than invented, so
+the two agree.
 
 ### The frame order, and why it is the order
 
@@ -205,6 +220,59 @@ final one: an `onSuccess`/`onError` hook frame precedes the `result`/`error`
 frame it may have replaced (its frame carries the original when it changed
 the value), and a `suffix` hook frame follows the outcome, before `end`. A
 replaced error produces no `error` frame at all.
+
+A hook entry declares exactly one action. `script` is the deterministic
+action above. `prompt` is the model-backed one (#1929 Approach C): the
+entry's `prompt` text is sent to the configured model provider
+(`model.provider` and friends, resolved per request on the daemon, from
+the same settings for a local CLI run). `@placeholders` in the prompt
+text — the built-ins `@result`, `@error`, `@diagnostic`, `@calls`,
+`@artifacts`, `@source`, plus the call's own placeholder values — are
+substituted JSON-encoded, as data, never as raw text. A per-hook `model`
+names the model to ask, in the provider/model namespace. Prompt hooks are
+declared in the same lists as script hooks — the config `hooks` entries
+and a call's `options.hooks` — and run in declaration order among them,
+so a later hook sees what an earlier one applied.
+
+A prompt hook's `effect` says what its answer may do. Four effects are
+implemented, each only at the phases where it makes sense; any other
+effect, or an effect at a phase it is not allowed at, is refused at
+validation rather than silently downgraded:
+
+- **`advise`** (the default, any phase): the answer rides the hook frame
+  as `advice`, with `model` and `provider` naming what answered. Advice
+  never transforms the result or the error.
+- **`propose`** (`onSuccess` and `onError` only): the answer is a
+  proposed replacement for the outcome, carried in the frame as
+  `propose` beside the original and never applied. A JSON object reply
+  gives the proposal under its `propose` key; any other reply is the
+  proposal itself, a plain-text plan when it is not JSON.
+- **`ask`** (`before` only): a gate on a run that has not started. The
+  reply must be a JSON object with exactly one of `ask` (a question for
+  an operator, raised through the elicitation broker; an empty question
+  lets the run start) or `refuse` (a reason the run must not start). An
+  unanswered or declined question refuses the run, and the frame carries
+  the question as `ask` or the reason as `refuse`. Ask can stop a run but
+  never change its value.
+- **`apply`** (`onSuccess` and `onError` only): the reply must be a JSON
+  object `{"apply": <value>}`, and the value replaces what the caller
+  receives through the same path a script hook's apply takes — on
+  `onError` it replaces the error with a result — so the frame carries
+  `original` beside the change. A reply that is not that object applies
+  nothing and the frame records why.
+
+A key in a reply that its effect may not use (`apply` or `run` in a
+proposal, say) is dropped and named in the frame's `dropped`, never
+honoured. The `run` level of the autonomy dial is not built.
+
+No provider, a provider error, or an empty answer is a normal state for
+`advise`, `propose` and `apply`: the frame carries
+`error: "… unavailable: …"` and the run continues deterministically, so
+those hooks can slow a run down by their timeout but cannot fail it.
+`ask` is the deliberate exception: it is fail-closed, so a gate that
+cannot check (no provider, a provider error, an unparseable reply, no
+broker to put the question to) refuses the run, with the reason in the
+frame.
 
 Artifact **metadata** comes before `end`; artifact **bodies** come strictly
 after it. That is the whole point of the design, and it is step 5 of the

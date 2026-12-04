@@ -22,8 +22,10 @@ import { poolState } from "./derive.ts";
 import { isProviderAuthAlert, reevaluateProviderAuth } from "./provider-auth-alerts.ts";
 import { lifecycleForEntry, safeProviderReason } from "./credential-lifecycle.ts";
 import { computeChoices } from "./quota-guidance.ts";
+import { resolveTursoLimits, type TursoLimits } from "./quota-gather-map.ts";
 import type {
   GathererSummary,
+  QuotaGatherHeartbeat,
   PoolFreshness,
   QuotaCurrentEntry,
   QuotaCredentialRow,
@@ -35,7 +37,15 @@ import type {
   UsageMetric,
   UsageUnit,
 } from "./model.ts";
-import { arrayOf, isFiniteNumber, isIsoDate, isNonEmptyString, isRecord } from "./validate.ts";
+import {
+  arrayOf,
+  isFiniteNumber,
+  isIsoDate,
+  isNonEmptyString,
+  isNonNegative,
+  isRecord,
+  isTimestampNotFuture,
+} from "./validate.ts";
 
 /** Freshness bound for gatherer precedence: two missed ticks. */
 export const QUOTA_CURRENT_FRESH_MS = 20 * 60_000;
@@ -55,7 +65,11 @@ function isQuotaCurrentWindow(value: unknown): value is QuotaCurrentFile["provid
   const finiteOrNull = (v: unknown) => v === null || isFiniteNumber(v);
   return (
     isNonEmptyString(value.name) &&
-    finiteOrNull(value.value) &&
+    // Range gate mirrors isUsageMetric (#5188): a negative window value
+    // is never legitimate usage data, so refuse it here, at the ingest
+    // boundary, instead of letting overlayTursoUsage render it as a
+    // negative `used` (#15162).
+    (value.value === null || isNonNegative(value.value)) &&
     finiteOrNull(value.pctOfLimit) &&
     (value.valueLabel === null || typeof value.valueLabel === "string") &&
     finiteOrNull(value.windowSeconds) &&
@@ -128,9 +142,87 @@ export function parseQuotaCurrent(doc: unknown): QuotaCurrentFile | null {
   return {
     ...doc,
     providers: validProviders,
+    heartbeat: parseQuotaGatherHeartbeat(doc.heartbeat) ?? undefined,
     providerAuth,
     sanitized: { droppedProviders: providers.dropped, droppedWindows },
   } as unknown as QuotaCurrentFile;
+}
+
+/** Validate both embedded and standalone tick health, independently of readings. */
+export function parseQuotaGatherHeartbeat(doc: unknown): QuotaGatherHeartbeat | null {
+  if (
+    !isRecord(doc) ||
+    !isTimestampNotFuture(doc.tickAt, QUOTA_CURRENT_FUTURE_SKEW_MS) ||
+    typeof doc.ok !== "boolean" ||
+    !isFiniteNumber(doc.durationMs) ||
+    doc.durationMs < 0 ||
+    !isRecord(doc.perProvider) ||
+    (doc.error !== undefined && typeof doc.error !== "string")
+  )
+    return null;
+  const perProvider: QuotaGatherHeartbeat["perProvider"] = {};
+  for (const [id, value] of Object.entries(doc.perProvider)) {
+    if (
+      !isRecord(value) ||
+      (value.state !== "ok" && value.state !== "error" && value.state !== "lapsed") ||
+      !isFiniteNumber(value.ms) ||
+      value.ms < 0 ||
+      !Number.isSafeInteger(value.rows) ||
+      (value.rows as number) < 0 ||
+      (value.error !== undefined && typeof value.error !== "string") ||
+      (value.errorKind !== undefined && typeof value.errorKind !== "string")
+    )
+      return null;
+    Object.defineProperty(perProvider, id, {
+      value: {
+        state: value.state,
+        ms: value.ms,
+        rows: value.rows,
+        ...(typeof value.error === "string" ? { error: safeProviderReason(value.error) } : {}),
+        ...(typeof value.errorKind === "string" ? { errorKind: safeProviderReason(value.errorKind) } : {}),
+      },
+      enumerable: true,
+    });
+  }
+  return {
+    tickAt: doc.tickAt as string,
+    ok: doc.ok,
+    durationMs: doc.durationMs,
+    perProvider,
+    ...(typeof doc.error === "string" ? { error: safeProviderReason(doc.error) } : {}),
+  };
+}
+
+export function latestQuotaHeartbeat(
+  embedded: QuotaGatherHeartbeat | undefined,
+  standalone: QuotaGatherHeartbeat | null,
+): QuotaGatherHeartbeat | undefined {
+  const a = parseQuotaGatherHeartbeat(embedded);
+  const b = parseQuotaGatherHeartbeat(standalone);
+  return b && (!a || Date.parse(b.tickAt) > Date.parse(a.tickAt)) ? b : (a ?? undefined);
+}
+
+export async function readQuotaHeartbeatFile(path: string): Promise<QuotaGatherHeartbeat | null> {
+  try {
+    const { readFile } = await import("node:fs/promises");
+    return parseQuotaGatherHeartbeat(JSON.parse(await readFile(path, "utf8")));
+  } catch {
+    return null;
+  }
+}
+
+export function overlayStandaloneQuotaHeartbeat(
+  view: QuotaView,
+  heartbeat: QuotaGatherHeartbeat,
+  now = new Date(),
+): QuotaView {
+  return {
+    ...view,
+    gatherer: summarize(
+      { version: 1, generatedAt: heartbeat.tickAt, source: "standalone-heartbeat", heartbeat, providers: [] },
+      now.getTime(),
+    ),
+  };
 }
 
 type FreshState = PoolFreshness["state"];
@@ -262,6 +354,20 @@ function baseWindowsExpired(pool: QuotaPool, entry: QuotaCurrentEntry): boolean 
   });
 }
 
+/**
+ * #10684: pools whose extraction is intentionally uninstrumented
+ * (opendesign, deepseek, mistral, openrouter — no dated-read
+ * extractor by design) carry no extractor samples, so a failed or
+ * stale gatherer tick must not relabel them "error"/"stale" over
+ * their real window state. Their pool state recomputes from the
+ * standing (or adopted) windows via poolState; the gatherer
+ * failure still rides honestly on freshness. Instrumented pools
+ * keep the error/stale surfacing below.
+ */
+function isIntentionallyUninstrumented(pool: QuotaPool): boolean {
+  return pool.extractionHealth?.status === "intentional" && pool.extractionHealth?.reason === "uninstrumented";
+}
+
 function applyEntry(pool: QuotaPool, entry: QuotaCurrentEntry, state: FreshState, legError?: string): boolean {
   // Returns true when the pool's windows were replaced by a fresh read.
   const freshness: PoolFreshness = {
@@ -281,8 +387,8 @@ function applyEntry(pool: QuotaPool, entry: QuotaCurrentEntry, state: FreshState
   // the honest state until the next collector derivation.
   delete pool.exhaustion;
   if (state === "error") {
-    pool.state = "error";
     adoptEntryWindows(pool, entry);
+    pool.state = isIntentionallyUninstrumented(pool) ? poolState(pool) : "error";
     return false;
   }
   if (state === "lapsed") {
@@ -295,6 +401,29 @@ function applyEntry(pool: QuotaPool, entry: QuotaCurrentEntry, state: FreshState
     return true;
   }
   if (state === "stale") {
+    // #10684: an uninstrumented pool never takes the error/stale
+    // label — its state recomputes from the standing (or adopted)
+    // windows while freshness keeps the stale stamp. The #6942 /
+    // #7033 leg-error conversions below stay for instrumented pools.
+    if (isIntentionallyUninstrumented(pool)) {
+      adoptEntryWindows(pool, entry);
+      pool.state = poolState(pool);
+      return false;
+    }
+    // #9358: meta's base quota-view row can be a fallback transcription
+    // rather than the retained quota-current read. When its provider leg
+    // failed, keep the retained read's windows (including a zero window)
+    // instead of letting that older transcription mask them. Freshness
+    // remains stale under #1268; this does not turn a failed tick into ok.
+    if (pool.id === "meta" && legError && entry.retainedFromFailedTick) {
+      const windows = pctWindows(entry);
+      if (windows.length > 0) {
+        pool.windows = windows;
+        delete pool.note;
+      }
+      pool.state = "stale";
+      return false;
+    }
     // #6942: a retained entry whose gatherer leg errored is that
     // read error surfacing, not mere staleness — but only a pool
     // with no dated windows of its own changes rendering for it.
@@ -418,23 +547,45 @@ function credentialRows(entries: QuotaCurrentEntry[], nowMs: number): QuotaCrede
 }
 
 function summarize(file: QuotaCurrentFile, nowMs: number): GathererSummary {
+  const heartbeat = parseQuotaGatherHeartbeat(file.heartbeat);
+  const providers: GathererSummary["providers"] = file.providers.map((e) => {
+    const run = heartbeat?.perProvider[e.providerId];
+    const state = run?.state === "error" || run?.state === "lapsed" ? run.state : entryState(e, nowMs);
+    // A folded provider run may be successful while carrying one failed
+    // credential's reason. That aggregate reason is not every row's error.
+    const failedEntry = e.state === "error" || e.state === "lapsed" || e.retainedFromFailedTick;
+    const error = e.error ? safeProviderReason(e.error) : failedEntry ? (run?.error ?? errorText(e)) : undefined;
+    return {
+      providerId: e.providerId,
+      serviceId: e.serviceId,
+      state,
+      measuredAt: e.measuredAt,
+      source: e.source,
+      ...(e.credentialLabel ? { credentialLabel: e.credentialLabel } : {}),
+      ...(error ? { error } : {}),
+    };
+  });
+  const present = new Set(providers.map((p) => p.providerId));
+  for (const [providerId, run] of Object.entries(heartbeat?.perProvider ?? {})) {
+    // A tick is not a quota measurement. Never manufacture a fresh success.
+    if (!present.has(providerId) && run.state !== "ok")
+      providers.push({
+        providerId,
+        serviceId: providerId,
+        state: run.state,
+        measuredAt: null,
+        source: "standalone-heartbeat",
+        ...(run.error ? { error: run.error } : {}),
+      });
+  }
   return {
     generatedAt: file.generatedAt,
     source: file.source,
-    tickAt: file.heartbeat?.tickAt ?? null,
-    ok: file.heartbeat?.ok ?? true,
-    providers: file.providers.map((e) => {
-      const s: GathererSummary["providers"][number] = {
-        providerId: e.providerId,
-        serviceId: e.serviceId,
-        state: entryState(e, nowMs),
-        measuredAt: e.measuredAt,
-        source: e.source,
-      };
-      if (e.credentialLabel) s.credentialLabel = e.credentialLabel;
-      if (s.state === "error" || s.state === "lapsed") s.error = errorText(e);
-      return s;
-    }),
+    tickAt: heartbeat?.tickAt ?? null,
+    ok: heartbeat?.ok ?? true,
+    durationMs: heartbeat?.durationMs ?? null,
+    ...(heartbeat?.error ? { error: heartbeat.error } : {}),
+    providers,
   };
 }
 
@@ -447,10 +598,29 @@ function summarize(file: QuotaCurrentFile, nowMs: number): GathererSummary {
  * antigravity-direct.gemini / antigravity-direct.claude-gpt — and
  * opencode-go.drewrypope / opencode-go.popesdrew, produced by
  * entriesWithPoolSplits in quota-gather-map.ts). Synthesizing pools
- * for them would double-render the same read. Every OTHER serviceId
- * the read reports renders as a pool — see the synthesis below.
+ * for them would double-render the same read. "groq" (#10575) is a
+ * different shape of non-pool: Groq exposes no first-party quota
+ * surface at all (its gatherer row is permanently error-state,
+ * failureClass "no-quota-surface", with no windows), so synthesizing
+ * a pool for it would render an identity-only pool that can never
+ * carry a measurement. Every OTHER serviceId the read reports
+ * renders as a pool — see the synthesis below.
  */
-const NON_POOL_SERVICE_IDS: ReadonlySet<string> = new Set(["turso", "antigravity", "_antigravity", "opencode-go"]);
+const NON_POOL_SERVICE_IDS: ReadonlySet<string> = new Set([
+  "turso",
+  "antigravity",
+  "_antigravity",
+  "opencode-go",
+  // These providers publish no API-readable quota surface; their error rows
+  // are attribution records, not standalone pools.
+  "groq",
+  "exaone",
+  "google.muse",
+  "google.gen-lang",
+  "google.personal",
+  "google.drew",
+  "google.developing-today",
+]);
 
 /**
  * Overlay a parsed quota-current document onto a quota view. Pure:
@@ -540,6 +710,28 @@ const TURSO_WINDOW_META: Record<string, { label: string; unit: UsageUnit; limit:
   sync: { label: "Sync / month", unit: "gb", limit: 3 },
 };
 
+/** The card limit for a Turso window under the read's plan (#10436),
+ * in the card's units (storage and sync in decimal GB, as billed). */
+function tursoCardLimit(name: string, limits: TursoLimits, fallback: number): number {
+  switch (name) {
+    case "databases":
+      return limits.databases;
+    case "storage":
+      return limits.storageBytes / 1e9;
+    case "rows-read":
+      return limits.rowsRead;
+    case "rows-written":
+      return limits.rowsWritten;
+    case "sync":
+      return limits.bytesSynced / 1e9;
+    default:
+      return fallback;
+  }
+}
+
+/** "scaler" -> "Scaler": the API's plan name, as a card label. */
+const titleCase = (plan: string): string => plan.charAt(0).toUpperCase() + plan.slice(1);
+
 /**
  * Apply the gatherer's Turso entry (#1049) to the SaaS services —
  * the usage() counterpart of overlayQuotaCurrent, with the same
@@ -564,6 +756,13 @@ export function overlayTursoUsage(services: SaasService[], file: QuotaCurrentFil
   if (freshOk.length > 0) {
     const entry = freshOk[0];
     const prev = new Map(svc.metrics.map((m) => [m.id, m]));
+    // The plan is part of the read (#10436): the card's label and the
+    // limits it shows follow the read's plan, as the metrics do, rather
+    // than the dated local record (which said Starter Free while the
+    // org read Scaler). A read with no plan keeps the record's label
+    // and the Starter limits the windows were divided by.
+    const livePlan = entry.planLabel?.trim() || undefined;
+    const planLimits = livePlan ? resolveTursoLimits(livePlan, null) : null;
     const metrics: UsageMetric[] = [];
     for (const w of entry.windows) {
       const meta = Object.hasOwn(TURSO_WINDOW_META, w.name) ? TURSO_WINDOW_META[w.name] : undefined;
@@ -572,7 +771,7 @@ export function overlayTursoUsage(services: SaasService[], file: QuotaCurrentFil
         id: w.name,
         label: prev.get(w.name)?.label ?? meta.label,
         used: w.value,
-        limit: meta.limit,
+        limit: planLimits ? tursoCardLimit(w.name, planLimits, meta.limit) : meta.limit,
         unit: meta.unit,
         ...(usablePct(w.pctOfLimit) ? { percent: w.pctOfLimit } : {}),
         highlight: prev.get(w.name)?.highlight ?? true,
@@ -598,7 +797,10 @@ export function overlayTursoUsage(services: SaasService[], file: QuotaCurrentFil
       metrics,
       measuredAt: entry.measuredAt,
       sourceClass: "api",
-      sourceNote: `${svc.sourceNote} · live gatherer read (turso-api) at ${entry.measuredAt}`,
+      ...(livePlan ? { plan: `${titleCase(livePlan)} (live read)` } : {}),
+      sourceNote: livePlan
+        ? `${svc.sourceNote} · live gatherer read (turso-api) at ${entry.measuredAt}; plan and limits from the read (${livePlan})`
+        : `${svc.sourceNote} · live gatherer read (turso-api) at ${entry.measuredAt}`,
       ...(resetsAt ? { nextDate: `cycle ends ${resetsAt.slice(0, 10)}` } : {}),
     };
     return out;
@@ -608,4 +810,85 @@ export function overlayTursoUsage(services: SaasService[], file: QuotaCurrentFil
   if (svc.conflicts.includes(flag)) return services;
   out[idx] = { ...svc, conflicts: [...svc.conflicts, flag] };
   return out;
+}
+
+/**
+ * Pause between the two quota-current reads (#10816).
+ */
+export const QUOTA_CURRENT_RETRY_PAUSE_MS = 250;
+
+/** How a quota-current.json read resolved (#10816). */
+export type QuotaCurrentReadVerdict = "ok" | "missing" | "unparseable" | "transport";
+
+export interface QuotaCurrentReadResult {
+  verdict: QuotaCurrentReadVerdict;
+  file: QuotaCurrentFile | null;
+  /** Human-readable detail for the transport/unparseable warnings. */
+  error?: string;
+}
+
+const isEnoent = (err: unknown): boolean =>
+  typeof err === "object" && err !== null && (err as { code?: unknown }).code === "ENOENT";
+
+/**
+ * Read + parse quota-current.json with one retry (#10816): a single
+ * failed read is retried once after QUOTA_CURRENT_RETRY_PAUSE_MS, so a
+ * transient sandbox→laptop transport stall does not collapse into a
+ * "file missing" verdict. Verdicts:
+ * - ok: parsed file attached.
+ * - missing: ENOENT on BOTH attempts (the path never goes absent on
+ *   the writer side — gather-quota.ts writes tmp + rename — so this
+ *   means the gatherer genuinely never wrote).
+ * - transport: the read failed non-ENOENT at least once and never
+ *   succeeded (wait/retry, not a gatherer investigation).
+ * - unparseable: the bytes landed but JSON.parse or parseQuotaCurrent
+ *   rejected them (gatherer investigation).
+ */
+export async function readQuotaCurrentFile(
+  path: string,
+  deps?: {
+    readFile?: (path: string, encoding: "utf8") => Promise<string>;
+    sleep?: (ms: number) => Promise<void>;
+  },
+): Promise<QuotaCurrentReadResult> {
+  const read =
+    deps?.readFile ?? ((await import("node:fs/promises")).readFile as typeof import("node:fs/promises").readFile);
+  const sleep = deps?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let raw: string | null = null;
+  let firstErr: unknown = null;
+  let lastErr: unknown = null;
+  try {
+    raw = await read(path, "utf8");
+  } catch (err) {
+    firstErr = err;
+    await sleep(QUOTA_CURRENT_RETRY_PAUSE_MS);
+    try {
+      raw = await read(path, "utf8");
+    } catch (err2) {
+      lastErr = err2;
+    }
+  }
+  if (raw === null) {
+    const first = firstErr ?? lastErr;
+    if (first !== null && lastErr !== null && isEnoent(first) && isEnoent(lastErr)) {
+      return { verdict: "missing", file: null };
+    }
+    const detail = lastErr ?? firstErr;
+    return {
+      verdict: "transport",
+      file: null,
+      error: detail instanceof Error ? detail.message : String(detail),
+    };
+  }
+  try {
+    const file = parseQuotaCurrent(JSON.parse(raw));
+    if (file) return { verdict: "ok", file };
+    return { verdict: "unparseable", file: null, error: "parseQuotaCurrent rejected the document" };
+  } catch (err) {
+    return {
+      verdict: "unparseable",
+      file: null,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }

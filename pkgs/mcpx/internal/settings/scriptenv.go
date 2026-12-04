@@ -42,6 +42,10 @@ const (
 	// uses to call /v1. Not SetByPlugin -- that is the opencode plugin, a
 	// consumer of mcpx, where this is mcpx loading a plugin of its own.
 	SetByPluginLoader Setter = "plugin-loader"
+	// SetByPool is the client pool (internal/mcpclient), which arms the
+	// supervisor owner watch in its own environment so that every
+	// supervisor it spawns inherits the owner PID (#10774).
+	SetByPool Setter = "pool"
 )
 
 // Describe is the setter as a reader of the documentation knows it.
@@ -59,6 +63,8 @@ func (s Setter) Describe() string {
 		return "the opencode plugin"
 	case SetByPluginLoader:
 		return "the plugin loader, for a discovered plugin"
+	case SetByPool:
+		return "the client pool, arming the supervisor owner watch"
 	case SetByHooks:
 		return "the declared-hook runner, for a hook it runs"
 	}
@@ -109,8 +115,8 @@ func ScriptEnv() []EnvVar {
 		},
 		{
 			Name:    "MCPX_PARENT_SESSION_ID",
-			SetBy:   []Setter{SetByCLI, SetByPlugin},
-			When:    "the CLI passes through what it was given; the plugin at plugin.env=full, when there is a parent",
+			SetBy:   []Setter{SetByCLI, SetByConsumer, SetByPlugin},
+			When:    "the CLI passes through what it was given; the daemon passes the caller's parent session into a script run's environment; the plugin at plugin.env=full, when there is a parent",
 			Meaning: "the session that spawned this one, so a parent agent and its subagents can share a server",
 			ReadBy:  nested + ", and " + client + " for parent-session scoping",
 		},
@@ -292,6 +298,14 @@ func ScriptEnv() []EnvVar {
 			Meaning: "the fingerprint of an adapter's declaration, set on the server an adapter launches: PoolID hashes the environment, so editing the declaration replaces the pool instead of keeping a child started for the old one",
 			ReadBy:  "the pool, as a pool identity input (PoolID hashes the server environment); the daemon, which exempts an adapter's own exact name from the namespace-collision check when the adapter is replaced",
 		},
+		{
+			Name:    "MCPX_ADAPTERS_ALLOW_BARE",
+			SetBy:   []Setter{SetByCLI},
+			When:    "only when the resolved adapters.allowBare is on",
+			Meaning: "the bare-adapter permission the daemon resolved, forwarded to the adapter serve child it spawns for a declaration: the child re-resolves its own settings, and a grant made only by the daemon's flag would otherwise read as the default off there, so the child would refuse the declaration its parent accepted (#13118)",
+			ReadBy:  "`mcpx` run inside the daemon's spawn (the adapter serve child), as its adapters.allowBare setting",
+			Setting: "adapters.allowBare",
+		},
 		// ---- how the script runs ----
 		{
 			Name:    "MCPX_RUNTIME",
@@ -378,5 +392,14 @@ func ScriptEnv() []EnvVar {
 			Meaning: "when the session was created, ISO 8601", ReadBy: "the command"},
 		{Name: "MCPX_SESSION_AGE_MS", SetBy: []Setter{SetByPlugin}, When: "plugin.env=full, when known",
 			Meaning: "the session's age when the command started, in milliseconds", ReadBy: "the command"},
+		// ---- the supervisor owner watch ----
+		{
+			Name:  "MCPX_SUPERVISOR_OWNER_PID",
+			SetBy: []Setter{SetByPool},
+			When:  "a test suite arms the watch via EnableSupervisorOwnerWatch (internal/testsupport); production daemons never set it",
+			Meaning: "the PID of the process a supervisor belongs to; when that process dies, " +
+				"the supervisor terminates its child and exits instead of leaking (#10774)",
+			ReadBy: nested + ", which arms the supervisors it spawns (internal/mcpclient owner watch)",
+		},
 	}
 }

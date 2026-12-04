@@ -81,7 +81,7 @@
 //! | `create_pairing_code` | pairing code (live); one-time maps | consumed check precedes live-map lookup (#4868); the #5644 bounded sweep runs before the collision loop, so expired codes no longer reserve their value; minting supersedes every earlier unexchanged code for the challenge (#4871); 10/account/hour | conforming |
 //! | `exchange_pairing_code` | pairing code; challenge (read only) | removes the code before any check, so it is single-use even on failure; does not consume the challenge | conforming; see (a) |
 //! | `request_delayed_rebind` | challenge; binding; rebind request | expiry: no state change (§3.4, #5048). Session mismatch and bad signature consume the challenge. `active` becomes `rebind_pending`; a pending request reserves the target key | conforming; `SameKey` and `NewKeyBoundElsewhere` after a valid proof leave the challenge consumed, as a successful proof already spent it |
-//! | `cancel_rebind` | rebind request; binding | `pending` becomes `cancelled`; binding `rebind_pending` becomes `active` (re-attested) | known gap tracked by #5643: the request is marked `cancelled` before binding lookup and re-attestation, so `NoBinding` or `RecordEncoding` can fail after that mutation |
+//! | `cancel_rebind` | rebind request; binding | `pending` becomes `cancelled`; binding `rebind_pending` becomes `active` (re-attested) | conforming (#5643): the restored binding and its attestation are prepared before either map is mutated, so `NoBinding` and `RecordEncoding` leave the request and binding unchanged |
 //! | `rebind_with_old_key_authorization` | challenge; binding; rebind request | fast path, or early approval of a pending request (`pending` becomes `effected`). Expiry: no state change. Once proof verification starts, session mismatch or signature failure consumes the challenge; success swaps the key index and appends history | conforming; pre-proof request/binding errors do not consume the challenge; failures after a valid proof leave it consumed |
 //! | `effect_due_rebind` | rebind request; binding | `pending` becomes `effected` once `effective_at` has passed; the target reservation is rechecked before any mutation; `NewKeyBoundElsewhere` leaves the request `pending` | conforming |
 //! | `apply_rebind` (private) | binding; key index; history; rebind records | refuses a foreign key-index owner; appends history; releases the old key from the index; claims the new key | conforming |
@@ -139,6 +139,7 @@ use std::collections::HashMap;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use id_directory::keyset::{self, KeysetState};
 use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -820,7 +821,14 @@ pub struct HostedBindingService {
     pairing_codes: HashMap<String, PairingCode>,
     challenge_issued_at: HashMap<String, Vec<u64>>,
     pairing_issued_at: HashMap<String, Vec<u64>>,
+    /// Folded keysets of migrated identities, by identity ID (#2380,
+    /// keyset ADR Decision 6). A binding whose key belongs to one of
+    /// these is rebound or has a rebind cancelled only on the word of
+    /// an active admin key of that keyset.
+    keysets: HashMap<String, KeysetState>,
     now_override: Option<u64>,
+    #[cfg(test)]
+    fail_attestation_for_test: bool,
 }
 
 impl HostedBindingService {
@@ -850,7 +858,10 @@ impl HostedBindingService {
             pairing_codes: HashMap::new(),
             challenge_issued_at: HashMap::new(),
             pairing_issued_at: HashMap::new(),
+            keysets: HashMap::new(),
             now_override: None,
+            #[cfg(test)]
+            fail_attestation_for_test: false,
         }
     }
 
@@ -871,6 +882,13 @@ impl HostedBindingService {
 
     /// The service attestation public key (32 bytes).
     #[must_use]
+    /// Sign bytes with the service key for artefacts the service
+    /// itself must authenticate — the unkeyed-export manifest of
+    /// §6.1, produced when the user's key is unavailable.
+    pub fn sign_service_bytes(&self, bytes: &[u8]) -> [u8; 64] {
+        self.service_key.sign(bytes).to_bytes()
+    }
+
     pub fn service_public_key(&self) -> [u8; 32] {
         self.service_key.verifying_key().to_bytes()
     }
@@ -1333,6 +1351,68 @@ impl HostedBindingService {
 
     /// Verify `signature` (hex) by the key named `iroh_id_hex` over
     /// `message`, mapping failure to `error`.
+    /// Records the folded keyset of a migrated identity (#2380, keyset
+    /// ADR Decision 6), replacing any earlier state for that identity.
+    /// From then on, a rebind or rebind cancellation of a binding whose
+    /// key is the identity or one of its devices must be authorized by
+    /// an active admin key of the keyset, not by the bound key itself:
+    /// a rotated-away genesis key loses rebind power, and the new admin
+    /// key gains it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the log does not fold from `trusted_genesis_hash`.
+    pub fn register_keyset(
+        &mut self,
+        log: &keyset::Log,
+        trusted_genesis_hash: &str,
+    ) -> anyhow::Result<()> {
+        let state = keyset::fold(log, trusted_genesis_hash)?;
+        self.keysets.insert(state.identity_id.clone(), state);
+        Ok(())
+    }
+
+    /// The keys whose signature may authorize a rebind or rebind
+    /// cancellation for a binding holding `bound_iroh_id`: the active
+    /// admin keys of the migrated identity that key belongs to, or the
+    /// bound key itself for an identity with no registered keyset.
+    fn rebind_authorizers(&self, bound_iroh_id: &str) -> Vec<String> {
+        let state = self.keysets.get(bound_iroh_id).or_else(|| {
+            self.keysets
+                .values()
+                .find(|state| state.devices.contains_key(bound_iroh_id))
+        });
+        match state {
+            Some(state) => state
+                .admin_keys
+                .keys()
+                .filter(|key| state.is_admin(key))
+                .cloned()
+                .collect(),
+            None => vec![bound_iroh_id.to_owned()],
+        }
+    }
+
+    /// [`Self::verify_hex_signature`] against every authorizer of a
+    /// rebind for `bound_iroh_id`: succeeds when any of them signed.
+    fn verify_rebind_authorizer(
+        &self,
+        bound_iroh_id: &str,
+        message: &[u8],
+        signature_hex: &[u8],
+    ) -> Result<(), RebindError> {
+        Signature::from_slice(signature_hex).map_err(|_| RebindError::MalformedSignature)?;
+        let authorized = self.rebind_authorizers(bound_iroh_id).iter().any(|key| {
+            Self::verify_hex_signature(key, message, signature_hex, RebindError::BadOldKeySignature)
+                .is_ok()
+        });
+        if authorized {
+            Ok(())
+        } else {
+            Err(RebindError::BadOldKeySignature)
+        }
+    }
+
     fn verify_hex_signature(
         iroh_id_hex: &str,
         message: &[u8],
@@ -1446,7 +1526,10 @@ impl HostedBindingService {
     ///
     /// [`RebindError::UnknownRebind`] / [`RebindError::RebindNotPending`]
     /// for a dead request; [`RebindError::BadOldKeySignature`] when the
-    /// signature does not verify against the currently bound key.
+    /// signature does not verify against the currently bound key;
+    /// [`RebindError::NoBinding`] when the request's binding is absent; and
+    /// [`RebindError::RecordEncoding`] when the restored binding cannot be
+    /// attested. All errors leave the request and binding maps unchanged.
     pub fn cancel_rebind(
         &mut self,
         rebind_id: &str,
@@ -1460,15 +1543,11 @@ impl HostedBindingService {
         if request.status != RebindRequestStatus::Pending {
             return Err(RebindError::RebindNotPending);
         }
-        Self::verify_hex_signature(
+        self.verify_rebind_authorizer(
             &request.old_iroh_id,
             &rebind_cancel_bytes(rebind_id),
             old_key_signature,
-            RebindError::BadOldKeySignature,
         )?;
-        if let Some(stored) = self.rebind_requests.get_mut(rebind_id) {
-            stored.status = RebindRequestStatus::Cancelled;
-        }
         let mut binding = self
             .bindings
             .get(&request.binding_id)
@@ -1480,6 +1559,14 @@ impl HostedBindingService {
                 .attest_bytes(&binding)
                 .ok_or(RebindError::RecordEncoding)?,
         );
+
+        // All fallible work is complete. Only now commit the restored
+        // binding and the request's terminal status.
+        let stored = self
+            .rebind_requests
+            .get_mut(rebind_id)
+            .ok_or(RebindError::UnknownRebind)?;
+        stored.status = RebindRequestStatus::Cancelled;
         self.bindings
             .insert(binding.binding_id.clone(), binding.clone());
         Ok(binding)
@@ -1550,11 +1637,10 @@ impl HostedBindingService {
         {
             return Err(RebindError::NewKeyBoundElsewhere);
         }
-        Self::verify_hex_signature(
+        self.verify_rebind_authorizer(
             &binding.iroh_id,
             &rebind_authorization_bytes(&binding.binding_id, &challenge.iroh_id, challenge_id),
             old_key_authorization,
-            RebindError::BadOldKeySignature,
         )?;
         let effective_at = unix_secs_to_rfc3339(self.now());
         let rebind_id = request
@@ -1787,7 +1873,13 @@ impl HostedBindingService {
     /// Verify the key signature from the record's own stored transcript
     /// (§1.2): reconstruct the signed message from `challenge_id`, `sub`,
     /// `iroh_id`, `nonce`, and `expires_at` with no hosted-service access.
-    /// Returns `false` on any malformed field or mismatch.
+    /// The transcript names the key that performed the binding ceremony;
+    /// after a rebind that is a superseded key, so the transcript's key
+    /// must be the record's current key or one of its `history` keys —
+    /// the chain steps themselves are backed separately (§4.4 records,
+    /// checked by the caller). The record's current shape, current key
+    /// included, is covered by the service attestation, not by this
+    /// signature. Returns `false` on any malformed field or mismatch.
     #[must_use]
     pub fn verify_key_signature(record: &BindingRecord) -> bool {
         let transcript = &record.challenge_transcript;
@@ -1805,7 +1897,11 @@ impl HostedBindingService {
         };
         if transcript.challenge_id != record.challenge_id
             || transcript.sub != record.sub
-            || transcript.iroh_id != record.iroh_id
+            || (transcript.iroh_id != record.iroh_id
+                && !record
+                    .history
+                    .iter()
+                    .any(|entry| entry.iroh_id == transcript.iroh_id))
         {
             return false;
         }
@@ -1872,6 +1968,10 @@ impl HostedBindingService {
     }
 
     fn attest_bytes(&self, record: &BindingRecord) -> Option<[u8; 64]> {
+        #[cfg(test)]
+        if self.fail_attestation_for_test {
+            return None;
+        }
         let digest = record_digest(record)?;
         Some(self.service_key.sign(&digest).to_bytes())
     }
@@ -2023,7 +2123,7 @@ mod tests {
         assert_eq!(record.sub, SUB);
         assert_eq!(record.status, BindingStatus::Active);
         assert_eq!(record.version, 1);
-        assert!(record.history.is_empty());
+        assert_eq!(record.history, [] as [HistoryEntry; 0]);
         // CSE default is ON absent an explicit choice (#2046 ruling).
         assert!(record.client_side_encryption);
 
@@ -2381,6 +2481,7 @@ mod tests {
             author: bound,
             after: Vec::new(),
             group: None,
+            at: None,
             body: Body::Create(Create {
                 template: Template::Custom,
                 policy: Policy::default(),
@@ -2394,6 +2495,7 @@ mod tests {
             author: bound,
             after: vec![group],
             group: Some(group),
+            at: None,
             body: Body::Device(DeviceOp::Add {
                 device,
                 scope: Role::Read,
@@ -2773,6 +2875,81 @@ mod tests {
     }
 
     #[test]
+    fn delayed_rebind_cancel_no_binding_leaves_request_and_indexes_unchanged() {
+        let mut service = service();
+        let binding = bind(&mut service, SUB, 21);
+        let new_key = root_key(22);
+        let (challenge_id, proof) = signed_challenge(&mut service, SUB, &new_key);
+        let (request, _) = service
+            .request_delayed_rebind(SUB, &challenge_id, &proof)
+            .unwrap();
+
+        // Preserve the request while creating the post-verification lookup
+        // failure that the original implementation handled non-atomically.
+        service.bindings.remove(&binding.binding_id).unwrap();
+        let requests_before = service.rebind_requests.clone();
+        let bindings_before = service.bindings.clone();
+        let by_sub_before = service.binding_by_sub.clone();
+        let by_iroh_before = service.binding_by_iroh.clone();
+        let old_key = root_key(21);
+        let cancel = old_key.sign(&rebind_cancel_bytes(&request.rebind_id));
+
+        assert_eq!(
+            service.cancel_rebind(&request.rebind_id, &cancel.to_bytes()),
+            Err(RebindError::NoBinding)
+        );
+        assert_eq!(service.rebind_requests, requests_before);
+        assert_eq!(service.bindings, bindings_before);
+        assert_eq!(service.binding_by_sub, by_sub_before);
+        assert_eq!(service.binding_by_iroh, by_iroh_before);
+        assert!(!service.bindings.contains_key(&binding.binding_id));
+        assert_eq!(
+            service.rebind_request(&request.rebind_id).unwrap().status,
+            RebindRequestStatus::Pending
+        );
+    }
+
+    #[test]
+    fn delayed_rebind_cancel_record_encoding_leaves_request_and_binding_unchanged() {
+        let mut service = service();
+        let binding = bind(&mut service, SUB, 21);
+        let new_key = root_key(22);
+        let (challenge_id, proof) = signed_challenge(&mut service, SUB, &new_key);
+        let (request, _) = service
+            .request_delayed_rebind(SUB, &challenge_id, &proof)
+            .unwrap();
+
+        let requests_before = service.rebind_requests.clone();
+        let bindings_before = service.bindings.clone();
+        let by_sub_before = service.binding_by_sub.clone();
+        let by_iroh_before = service.binding_by_iroh.clone();
+        let old_key = root_key(21);
+        let cancel = old_key.sign(&rebind_cancel_bytes(&request.rebind_id));
+        service.fail_attestation_for_test = true;
+
+        assert_eq!(
+            service.cancel_rebind(&request.rebind_id, &cancel.to_bytes()),
+            Err(RebindError::RecordEncoding)
+        );
+        assert_eq!(service.rebind_requests, requests_before);
+        assert_eq!(service.bindings, bindings_before);
+        assert_eq!(service.binding_by_sub, by_sub_before);
+        assert_eq!(service.binding_by_iroh, by_iroh_before);
+        assert_eq!(
+            service.binding_for_sub(SUB).unwrap().binding_id,
+            binding.binding_id
+        );
+        assert_eq!(
+            service.rebind_request(&request.rebind_id).unwrap().status,
+            RebindRequestStatus::Pending
+        );
+        assert_eq!(
+            service.binding_for_sub(SUB).unwrap().status,
+            BindingStatus::RebindPending
+        );
+    }
+
+    #[test]
     fn delayed_rebind_effects_at_effective_at_with_signed_publication() {
         let mut service = service();
         let binding = bind(&mut service, SUB, 21);
@@ -2834,6 +3011,36 @@ mod tests {
         service
             .complete_browser_ceremony(OTHER_SUB, &root_key(21), None)
             .unwrap();
+    }
+
+    #[test]
+    fn key_signature_verifies_for_a_rebound_binding() {
+        let mut service = service();
+        let binding = bind(&mut service, SUB, 21);
+        let new_key = root_key(22);
+        let (challenge_id, proof) = signed_challenge(&mut service, SUB, &new_key);
+        let (request, _) = service
+            .request_delayed_rebind(SUB, &challenge_id, &proof)
+            .unwrap();
+        let counter = countersign(
+            &binding.binding_id,
+            &binding.iroh_id,
+            &new_key,
+            REBIND_VIA_DELAYED,
+        );
+        service.set_now_override(Some(T0 + REBIND_WAITING_PERIOD_SECS));
+        let (updated, _) = service
+            .effect_due_rebind(&request.rebind_id, &counter)
+            .unwrap();
+        // The transcript still names the ceremony key, now superseded
+        // into history: the signature verifies, linked to the current
+        // key by the attested history and the rebind records.
+        assert_eq!(updated.challenge_transcript.iroh_id, binding.iroh_id);
+        assert!(HostedBindingService::verify_key_signature(&updated));
+        // A transcript naming a key outside the chain still fails.
+        let mut foreign = updated.clone();
+        foreign.challenge_transcript.iroh_id = hex_encode(&root_key(77).verifying_key().to_bytes());
+        assert!(!HostedBindingService::verify_key_signature(&foreign));
     }
 
     #[test]
@@ -2964,7 +3171,7 @@ mod tests {
             service.rebind_request(&other_request.rebind_id),
             Some(&other_request_before)
         );
-        assert!(service.rebind_records().is_empty());
+        assert_eq!(service.rebind_records(), [] as [RebindRecord; 0]);
     }
 
     #[test]
@@ -2998,7 +3205,7 @@ mod tests {
         );
         assert_eq!(service.binding_by_sub, by_sub_before);
         assert_eq!(service.binding_by_iroh, by_iroh_before);
-        assert!(service.rebind_records().is_empty());
+        assert_eq!(service.rebind_records(), [] as [RebindRecord; 0]);
     }
 
     #[test]
@@ -3066,6 +3273,137 @@ mod tests {
         ));
     }
 
+    /// A migrated identity whose genesis key `seed` rotated admin power
+    /// to `new_admin`: the folded keyset the service is told about.
+    fn rotated_keyset(seed: u8, new_admin: u8) -> (keyset::Log, String) {
+        use id_directory::keyset::{KeysetEntry, KeysetRecord};
+        let genesis_key = root_key(seed);
+        let identity = hex_encode(&genesis_key.verifying_key().to_bytes());
+        let genesis = KeysetRecord::sign(
+            &genesis_key,
+            0,
+            "",
+            KeysetEntry::Genesis {
+                admin_key: identity.clone(),
+                device_key: identity,
+                label: "original device".to_owned(),
+            },
+            None,
+        )
+        .unwrap();
+        let rotation = KeysetRecord::sign(
+            &genesis_key,
+            1,
+            genesis.hash.clone(),
+            KeysetEntry::AdminKeyRotated {
+                new_admin_key: hex_encode(&root_key(new_admin).verifying_key().to_bytes()),
+            },
+            Some(&root_key(new_admin)),
+        )
+        .unwrap();
+        let mut log = keyset::Log::default();
+        log.insert(genesis.clone()).unwrap();
+        log.insert(rotation).unwrap();
+        (log, genesis.hash)
+    }
+
+    #[test]
+    fn migrated_identity_rebinds_on_the_folded_admin_key_only() {
+        let mut service = service();
+        let binding = bind(&mut service, SUB, 21);
+        let (log, genesis) = rotated_keyset(21, 23);
+        service.register_keyset(&log, &genesis).unwrap();
+        let new_key = root_key(22);
+        let counter = countersign(
+            &binding.binding_id,
+            &binding.iroh_id,
+            &new_key,
+            REBIND_VIA_OLD_KEY,
+        );
+
+        // The rotated-away genesis key no longer authorizes a rebind.
+        let (challenge_id, proof) = signed_challenge(&mut service, SUB, &new_key);
+        let stale = root_key(21).sign(&rebind_authorization_bytes(
+            &binding.binding_id,
+            &new_key.verifying_key().to_bytes(),
+            &challenge_id,
+        ));
+        assert_eq!(
+            service.rebind_with_old_key_authorization(
+                SUB,
+                None,
+                &challenge_id,
+                &proof,
+                &stale.to_bytes(),
+                &counter,
+            ),
+            Err(RebindError::BadOldKeySignature)
+        );
+        assert_eq!(
+            service.binding_for_sub(SUB).unwrap().iroh_id,
+            binding.iroh_id
+        );
+
+        // The keyset's active admin key does.
+        let (challenge_id, proof) = signed_challenge(&mut service, SUB, &new_key);
+        let authorization = root_key(23).sign(&rebind_authorization_bytes(
+            &binding.binding_id,
+            &new_key.verifying_key().to_bytes(),
+            &challenge_id,
+        ));
+        let (updated, _) = service
+            .rebind_with_old_key_authorization(
+                SUB,
+                None,
+                &challenge_id,
+                &proof,
+                &authorization.to_bytes(),
+                &counter,
+            )
+            .unwrap();
+        assert_eq!(
+            updated.iroh_id,
+            hex_encode(&new_key.verifying_key().to_bytes())
+        );
+    }
+
+    #[test]
+    fn migrated_identity_cancels_on_the_folded_admin_key_only() {
+        let mut service = service();
+        bind(&mut service, SUB, 21);
+        let (log, genesis) = rotated_keyset(21, 23);
+        service.register_keyset(&log, &genesis).unwrap();
+        let new_key = root_key(22);
+        let (challenge_id, proof) = signed_challenge(&mut service, SUB, &new_key);
+        let (request, _) = service
+            .request_delayed_rebind(SUB, &challenge_id, &proof)
+            .unwrap();
+
+        let stale = root_key(21).sign(&rebind_cancel_bytes(&request.rebind_id));
+        assert_eq!(
+            service.cancel_rebind(&request.rebind_id, &stale.to_bytes()),
+            Err(RebindError::BadOldKeySignature)
+        );
+        let admin = root_key(23).sign(&rebind_cancel_bytes(&request.rebind_id));
+        let restored = service
+            .cancel_rebind(&request.rebind_id, &admin.to_bytes())
+            .unwrap();
+        assert_eq!(restored.status, BindingStatus::Active);
+    }
+
+    #[test]
+    fn a_keyset_that_does_not_fold_is_not_registered() {
+        let mut service = service();
+        let binding = bind(&mut service, SUB, 21);
+        let (log, _) = rotated_keyset(21, 23);
+        assert!(service.register_keyset(&log, &"00".repeat(32)).is_err());
+        // The unmigrated rule still holds: the bound key authorizes.
+        assert_eq!(
+            service.rebind_authorizers(&binding.iroh_id),
+            vec![binding.iroh_id.clone()]
+        );
+    }
+
     #[test]
     fn fast_path_rebind_cannot_take_a_pending_request_target() {
         let mut service = service();
@@ -3118,7 +3456,7 @@ mod tests {
             service.rebind_request(&request.rebind_id).unwrap().status,
             RebindRequestStatus::Pending
         );
-        assert!(service.rebind_records().is_empty());
+        assert_eq!(service.rebind_records(), [] as [RebindRecord; 0]);
     }
 
     #[test]

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -363,6 +362,31 @@ func (a *App) runOp(ctx context.Context, cmd string, op api.Op, args []string) e
 	if err != nil {
 		return err
 	}
+	// Generated discovery routes serve the schema cache. An explicit ns
+	// selection is a first use: await its schema read instead of serving
+	// the cold-cache stub (an empty tools list), while the implicit path
+	// only starts the read in the background. Mirrors CmdSchema/run.
+	for _, p := range op.Params {
+		if p.Name != "ns" {
+			continue
+		}
+		if raw, ok := values["ns"]; ok {
+			if s, _ := raw.(string); s != "" {
+				if selectors := splitCSV(s); len(selectors) > 0 {
+					if err := a.ensureSchemas(ctx, c, selectors); err != nil {
+						return err
+					}
+				} else if err := a.ensureAnySchemas(ctx, c); err != nil {
+					return err
+				}
+			} else if err := a.ensureAnySchemas(ctx, c); err != nil {
+				return err
+			}
+		} else if err := a.ensureAnySchemas(ctx, c); err != nil {
+			return err
+		}
+		break
+	}
 	if op.Streams {
 		// -o is printed in this command's usage like any other, so it has to
 		// work here too: a flag that is advertised and ignored is the bug
@@ -553,9 +577,7 @@ func (c *Client) streamOp(ctx context.Context, method, path string, body []byte,
 		return &HTTPError{Status: resp.StatusCode, Body: b,
 			Msg: fmt.Sprintf("http %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))}
 	}
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 0, c.set.Bytes("http.streamBufferInit")),
-		int(c.set.Bytes("http.streamBufferMax")))
+	sc := newStreamScanner(resp.Body, c.set.Bytes("http.streamBufferInit"), c.set.Bytes("http.streamBufferMax"))
 	var frames int
 	for sc.Scan() {
 		if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok {

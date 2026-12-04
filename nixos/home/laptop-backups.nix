@@ -12,7 +12,8 @@
 # Jobs:
 # - pm-dashboard-backup (daily ~04:30): the PM dashboard / orchestration
 #   state set as a dated tar.zst with a sha256 manifest to the local
-#   backup dir, Cloudflare R2 (supabase-backups) and Google Drive
+#   backup dir, Cloudflare R2 (bucket supabase-backups, a legacy R2
+#   bucket name) and Google Drive
 #   (Cloud/cold-store/db-backups/pm-aggregator/<date>/), every copy
 #   sha256-verified, 30-day retention. Runs the code#1514 DB-dump script
 #   first when it exists at ~/tools/pm-stack-db-backup.sh, and its dumps
@@ -23,6 +24,21 @@
 #   (~/repo-archive -> local + R2 + Drive). The unit + timer are declared
 #   here so the schedule lives in the flake; the script itself stays at
 #   ~/tools/repo-archive-backup.sh, the path its author maintains.
+# - laptop-state-backup (daily ~05:40): the small irreplaceable laptop
+#   state no other routine covers (code#1849) — ~/.local/state/opencode,
+#   ~/secrets/*.sops.yaml, ~/.ssh — as restic snapshots to a dedicated
+#   restic-laptop-state repository on each backend (local + R2 +
+#   Drive), same password key as repo-archive, independent
+#   retention/listing. Script: ./laptop-state-backup.sh (vendored here;
+#   same Bitwarden-at-runtime credential pattern).
+# - opencode-db-backup (daily ~06:05): the OpenCode session database
+#   (~/.local/share/opencode/opencode.db, ~25G and the fleet's working
+#   memory; code#10297) snapshotted with a consistent sqlite snapshot (VACUUM INTO; .backup restarts indefinitely on this write-hot DB)
+#   against the running server), integrity-checked, then restic-backed
+#   up to local + R2 + Drive (restic-opencode-db repositories),
+#   keep-last 7 / keep-daily 7 / keep-weekly 4 / keep-monthly 12.
+#   Script: ./opencode-db-backup.sh (vendored here; same
+#   Bitwarden-at-runtime credential pattern).
 # - openclaw-backup (daily ~04:05): the OpenClaw state dir (~/.openclaw,
 #   minus the tmp/ and cache/ scratch trees) as a dated tar.zst with a
 #   sha256 manifest to the local backup dir, R2 (supabase-backups,
@@ -31,12 +47,6 @@
 #   The agent state DB is snapshotted with sqlite3 .backup so the
 #   archived copy is transaction-consistent. Script:
 #   ./openclaw-backup.sh (vendored here; same credential pattern).
-# - supabase-backup (twice daily 04:42 + 16:42): pg_dump of the muse-dev
-#   Supabase project to R2 (supabase-backups), content-hashed names.
-#   Migrated from the sandbox 2026-10-28 (developing-today/code#1723);
-#   the unit is declared here per Drew's all-services-in-nix rule the
-#   same day. Script: ~/tools/supabase-backup.sh (wrapper; the dump
-#   program + config live in ~/tools/supabase-backup/).
 # - atlas-backup (daily ~04:47): the canonical local atlas.db
 #   (~/atlas/turso-atlas/data/atlas.db) snapshotted with sqlite3
 #   .backup, gzipped deterministically, and filed to the local backup
@@ -46,9 +56,13 @@
 #   7/7/4 retention (laptop/R2 dates, Drive archives). Migrated from
 #   the sandbox cron 2026-10-30 per Drew's laptop-only execution rule
 #   (code#1515). Script: ./atlas-backup.sh (vendored here; credentials
-#   from Bitwarden by name at runtime, never in the store).
+#   from Bitwarden by name at runtime, never in the store). Since
+#   code#14129 the unit runs the shell script's port in the fleet
+#   binary (`fleet search backup`) instead of the vendored script;
+#   the script stays as the rollback path until one nightly cycle
+#   has run on the verb.
 # - cold-store-nightly (daily 03:12): the cold-store reaper's nightly
-#   backup set (D1 exports, Supabase filing, Turso exports) to Google
+#   backup set (D1 exports, Turso exports) to Google
 #   Drive. Migrated from the sandbox 2026-10-28 (code#1723). Script:
 #   ~/tools/cold-store-nightly.sh (wrapper; the job script itself lives
 #   in developing-today/code, pkgs/cold-store-reaper).
@@ -64,10 +78,27 @@
 #   must be complete and fresher than services.laptop-backups.
 #   watchdog.maxAgeHours, and both backup timers must have triggered
 #   within the same threshold; any violation exits non-zero naming
-#   the job/timer. repo-archive-backup is covered via its timer's
+#   the job/timer. laptop-state-backup is covered via its timer's
+#   last-trigger time AND its success marker
+#   (~/backups/restic/.laptop-state-last-success-epoch, written only
+#   after all three backends succeed) — code#10294: its 12-day stall
+#   was silent because the watchdog did not name this job.
+#   repo-archive-backup is covered via its timer's
 #   last-trigger time ONLY: its script (~/tools/repo-archive-
 #   backup.sh) and its restic credentials live outside this repo, so
-#   no run record is required of it.
+#   no run record is required of it. With fleetQueueBackup.enable
+#   (code#16990), the fleet-queue backup export is covered via
+#   its timer, its service's last Result, and its own run record
+#   (~/backups/fleet-queue/.last-run.json, written by
+#   infra/fleet-queue-backup's export wrapper on every exit path).
+#   The units covered are the live D1 -> D1 leg
+#   (fleet-queue-backup-export-d1; the Turso leg retired with
+#   CF-3, code#14943).
+#   With watchdog.meshEnable (code#13463), it also reads the backup
+#   mesh's restore-verification records: one per leg x store pair
+#   under ~/backups/mesh/restore-verification, each successful and no
+#   older than watchdog.meshMaxAgeHours (a quarter), so a stalled
+#   rotation is named by leg and store.
 #
 # Pruning discipline: each job prunes only the dated directories it
 # created itself. The sandbox's backup job writes into its own tree under
@@ -81,11 +112,22 @@
 let
   cfg = config.services.laptop-backups;
   home = config.home.homeDirectory;
+  pmAggregator = pkgs.callPackage ../../pkgs/pm-aggregator/package.nix { };
   dashboardPkg = pkgs.writeShellScriptBin "pm-dashboard-backup" (
     builtins.readFile ./pm-dashboard-backup.sh
   );
   openclawPkg = pkgs.writeShellScriptBin "openclaw-backup" (builtins.readFile ./openclaw-backup.sh);
   atlasPkg = pkgs.writeShellScriptBin "atlas-backup" (builtins.readFile ./atlas-backup.sh);
+  # The same root-flake Fleet output that serves the laptop CLI and
+  # brokers (U3 of #14134). Runtime NixOS switches must not create a
+  # second Fleet derivation from the host's unrelated nixpkgs pin.
+  inherit (cfg) fleetPackage;
+  statePkg = pkgs.writeShellScriptBin "laptop-state-backup" (
+    builtins.readFile ./laptop-state-backup.sh
+  );
+  opencodeDbPkg = pkgs.writeShellScriptBin "opencode-db-backup" (
+    builtins.readFile ./opencode-db-backup.sh
+  );
   watchdogPkg = pkgs.writeShellScriptBin "laptop-backups-watchdog" (
     builtins.readFile ./laptop-backups-watchdog.sh
   );
@@ -95,6 +137,11 @@ let
   watchdogJobs = lib.concatStringsSep "," (
     (lib.optional cfg.dashboard.enable "dashboard")
     ++ (lib.optional cfg.repoArchive.enable "repo-archive")
+    ++ (lib.optional cfg.state.enable "state")
+    ++ (lib.optional cfg.opencodeDb.enable "opencode-db")
+    ++ (lib.optional cfg.coldStoreNightly.enable "cold-store")
+    ++ (lib.optional cfg.fleetQueueBackup.enable "fleet-queue")
+    ++ (lib.optional cfg.watchdog.meshEnable "mesh")
   );
   watchdogWanted = cfg.watchdog.enable && watchdogJobs != "";
   servicePath = lib.makeBinPath [
@@ -111,7 +158,12 @@ let
 in
 {
   options.services.laptop-backups = {
-    enable = lib.mkEnableOption "the laptop backup jobs (dashboard, repo archive, openclaw, supabase, cold-store, atlas)";
+    enable = lib.mkEnableOption "the laptop backup jobs (dashboard, repo archive, openclaw, cold-store, atlas)";
+    fleetPackage = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ../../pkgs/fleet { doCheck = false; };
+      description = "Root flake Fleet package used by Fleet-backed backup jobs.";
+    };
 
     dashboard = {
       enable = lib.mkOption {
@@ -157,27 +209,6 @@ in
       };
     };
 
-    supabase = {
-      enable = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Twice-daily pg_dump backup of the muse-dev Supabase project to R2 (code#1723).";
-      };
-      onCalendar = lib.mkOption {
-        type = lib.types.listOf lib.types.str;
-        default = [
-          "04:42"
-          "16:42"
-        ];
-        description = "Daily run times (local) for the Supabase backup.";
-      };
-      script = lib.mkOption {
-        type = lib.types.str;
-        default = "${home}/tools/supabase-backup.sh";
-        description = "Path of the Supabase backup wrapper script to run.";
-      };
-    };
-
     atlas = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -188,6 +219,32 @@ in
         type = lib.types.str;
         default = "04:47";
         description = "Daily run time (local) for the atlas backup.";
+      };
+    };
+
+    state = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Daily restic backup of the small irreplaceable laptop state (opencode state, secrets, ssh) to local + R2 + Drive (code#1849).";
+      };
+      onCalendar = lib.mkOption {
+        type = lib.types.str;
+        default = "05:40";
+        description = "Daily run time (local) for the laptop-state backup.";
+      };
+    };
+
+    opencodeDb = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Daily restic backup of the OpenCode session database (sqlite VACUUM INTO snapshot, local + R2 + Drive) (code#10297).";
+      };
+      onCalendar = lib.mkOption {
+        type = lib.types.str;
+        default = "06:05";
+        description = "Daily run time (local) for the opencode-db backup.";
       };
     };
 
@@ -227,6 +284,22 @@ in
       };
     };
 
+    # The fleet-queue backup export is not managed by this
+    # module: its units are installed from infra/fleet-queue-backup
+    # (code#8584). This flag only tells the watchdog the export runs
+    # on this host, so its freshness is checked (code#16990); a host
+    # without the export leaves it off and is not failed for the
+    # missing record. The export as it runs today is the D1 -> D1
+    # leg (fleet-queue-backup-export-d1, since CF-3 code#14943);
+    # the Turso leg is retired.
+    fleetQueueBackup = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "The fleet-queue backup export (infra/fleet-queue-backup, code#8584; the live D1 -> D1 leg, fleet-queue-backup-export-d1, since CF-3 code#14943) runs on this host; adds the fleet-queue job to the watchdog (code#16990).";
+      };
+    };
+
     watchdog = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -243,6 +316,16 @@ in
         default = "*-*-* 06,12,18:30:00";
         description = "Times of day the watchdog runs (systemd calendar).";
       };
+      meshEnable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Also report the backup mesh's restore-verification rotation records (code#13463): every leg x store pair under ~/backups/mesh/restore-verification must have a successful record no older than a quarter. Off until the rotation runners exist; enabling it before then fails naming every unverified pair, which is the intended reading.";
+      };
+      meshMaxAgeHours = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 2200;
+        description = "Maximum age (hours) of a leg x store restore-verification record before the watchdog names it (default 2200h, a little over a quarter).";
+      };
     };
   };
 
@@ -254,7 +337,11 @@ in
           Service = {
             Type = "oneshot";
             ExecStart = "${dashboardPkg}/bin/pm-dashboard-backup";
-            Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
+            Environment = [
+              "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
+              "PM_AGG_STORE_BACKEND=turso"
+              "PM_AGG_TURSO_EXPORT_BIN=${pmAggregator}/bin/pm-aggregator-export-turso-stores"
+            ];
           };
         };
       })
@@ -277,38 +364,68 @@ in
           };
         };
       })
-      (lib.mkIf cfg.supabase.enable {
-        supabase-backup = {
-          Unit.Description = "Twice-daily Supabase muse-dev pg_dump backup to R2 (code#1723)";
-          Service = {
-            Type = "oneshot";
-            ExecStart = cfg.supabase.script;
-            TimeoutStartSec = "30m";
-          };
-        };
-      })
       (lib.mkIf cfg.atlas.enable {
         atlas-backup = {
           Unit.Description = "Daily atlas.db backup - local + R2 + Drive (code#1515)";
           Service = {
             Type = "oneshot";
-            ExecStart = "${atlasPkg}/bin/atlas-backup";
+            # code#14129: run the fleet binary's port of the shell
+            # original (`fleet search backup`, pkgs/fleet/crates/
+            # fleet-search/src/backup.rs) — same destinations, sha256
+            # verification, dedupe, rotation, verdict lines and exit
+            # codes, so the watchdog and the backup log see the same
+            # contract. The vendored shell package (atlasPkg, above)
+            # stays in the tree as the rollback path until one nightly
+            # cycle has run on the verb; the verb reads its Bitwarden
+            # token from ~/.config/bws/access-token itself and finds
+            # bws via ~/tools/bin in the PATH below, exactly as the
+            # shell original did.
+            ExecStart = "${fleetPackage}/bin/fleet search backup";
             Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
             TimeoutStartSec = "90m";
           };
         };
       })
+      (lib.mkIf cfg.state.enable {
+        laptop-state-backup = {
+          Unit.Description = "Daily small-state restic backup - local + R2 + Drive (code#1849)";
+          Service = {
+            Type = "oneshot";
+            ExecStart = "${statePkg}/bin/laptop-state-backup";
+            Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
+            TimeoutStartSec = "90m";
+          };
+        };
+      })
+      (lib.mkIf cfg.opencodeDb.enable {
+        opencode-db-backup = {
+          Unit.Description = "Daily OpenCode session DB backup - sqlite snapshot + restic local + R2 + Drive (code#10297)";
+          Service = {
+            Type = "oneshot";
+            ExecStart = "${opencodeDbPkg}/bin/opencode-db-backup";
+            Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
+            # 240m: the snapshot alone copies ~25G, then integrity_check
+            # plus three restic legs each run backup + check + prune.
+            TimeoutStartSec = "240m";
+          };
+        };
+      })
       (lib.mkIf cfg.coldStoreNightly.enable {
         cold-store-nightly = {
-          Unit.Description = "Cold-store nightly backup set (D1 + Supabase + Turso exports to Drive) (code#1723)";
+          Unit.Description = "Cold-store nightly backup set (D1 + Turso exports to Drive) (code#1723)";
           Service = {
             Type = "oneshot";
             ExecStart = cfg.coldStoreNightly.script;
-            # 120m, not 30m: the Turso export leg alone ran past
-            # 30m on 2026-11-08/09/10, and systemd's timeout kill
-            # leaked its scratch directory each night
+            # 360m, not 120m: on 2026-11-20 the atlas Turso dump
+            # (past 10 GB) was still downloading when the 120m
+            # timeout killed the run, and nothing after it was
+            # filed. export-turso.sh now keeps itself inside a 3h
+            # budget (TURSO_EXPORT_DEADLINE_SECONDS) and exports
+            # atlas last; this leaves room for that plus the D1
+            # backup, prune, manifest sync and status steps.
+            # Earlier: 30m -> 120m after 2026-11-08/09/10
             # (darwin-nix#373).
-            TimeoutStartSec = "120m";
+            TimeoutStartSec = "360m";
           };
         };
       })
@@ -334,6 +451,7 @@ in
             Environment = [
               "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
               "LAPTOP_BACKUPS_OFFSITE_CHECK=1"
+              "LAPTOP_BACKUPS_MESH_MAX_AGE_HOURS=${toString cfg.watchdog.meshMaxAgeHours}"
             ];
           };
         };
@@ -374,22 +492,33 @@ in
           Install.WantedBy = [ "timers.target" ];
         };
       })
-      (lib.mkIf cfg.supabase.enable {
-        supabase-backup = {
-          Unit.Description = "Run the Supabase muse-dev backup twice daily";
+      (lib.mkIf cfg.atlas.enable {
+        atlas-backup = {
+          Unit.Description = "Run the atlas backup daily (code#1515)";
           Timer = {
-            OnCalendar = cfg.supabase.onCalendar;
+            OnCalendar = cfg.atlas.onCalendar;
             Persistent = true;
             RandomizedDelaySec = "15m";
           };
           Install.WantedBy = [ "timers.target" ];
         };
       })
-      (lib.mkIf cfg.atlas.enable {
-        atlas-backup = {
-          Unit.Description = "Run the atlas backup daily (code#1515)";
+      (lib.mkIf cfg.state.enable {
+        laptop-state-backup = {
+          Unit.Description = "Run the laptop-state backup daily (code#1849)";
           Timer = {
-            OnCalendar = cfg.atlas.onCalendar;
+            OnCalendar = cfg.state.onCalendar;
+            Persistent = true;
+            RandomizedDelaySec = "15m";
+          };
+          Install.WantedBy = [ "timers.target" ];
+        };
+      })
+      (lib.mkIf cfg.opencodeDb.enable {
+        opencode-db-backup = {
+          Unit.Description = "Run the OpenCode session DB backup daily (code#10297)";
+          Timer = {
+            OnCalendar = cfg.opencodeDb.onCalendar;
             Persistent = true;
             RandomizedDelaySec = "15m";
           };

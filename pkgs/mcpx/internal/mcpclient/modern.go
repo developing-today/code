@@ -75,6 +75,14 @@ type Options struct {
 	// handed to each of them. Nil means the client builds its own,
 	// which bounds it at per-session strength.
 	ServerLimiter *ServerRequestLimiter
+	// TraceCapture opts the session into recording every frame the
+	// transport carries as a CallTrace (capture.go). Off by default:
+	// the zero value leaves the transport exactly as handed in, and
+	// only an explicitly enabled capture wraps it in a
+	// RecordTransport. The recorded trace always carries credential
+	// content verbatim, so persistence must go through the redacted
+	// form (CallTrace.Redacted / MarshalRedacted), never the raw one.
+	TraceCapture bool
 }
 
 // NewWithOptions connects with everything known up front.
@@ -226,6 +234,19 @@ func (c *Client) withMeta(ctx context.Context, params json.RawMessage, version s
 	if level != "" {
 		set(MetaLogLevel, level)
 	}
+	// Fleet context (build 4/5, #14190): the originating queue task id
+	// rides every modern request's _meta, set-if-absent so a caller's
+	// deliberate value is never overwritten. Absent context stamps
+	// nothing (partial record, not an error). Env is the fallback when
+	// ctx carries none (stdio/no-header path, #14188 contract).
+	for k, v := range fleetMetaOf(fleetCtxOf(ctx)) {
+		if _, ok := meta[k]; !ok {
+			var rv any
+			if json.Unmarshal(v, &rv) == nil {
+				meta[k] = rv
+			}
+		}
+	}
 	b, err := json.Marshal(meta)
 	if err != nil {
 		return nil, err
@@ -280,6 +301,28 @@ func CallerVersionFrom(ctx context.Context) string {
 		return ""
 	}
 	v, _ := ctx.Value(callerVersionKey{}).(string)
+	return v
+}
+
+type taskExecutionKey struct{}
+
+// WithTaskExecution marks ctx as carrying a call that runs as the inner
+// call of a protocol task (SEP-2663): the MCP server turns a task-augmented
+// tools/call into a task and runs the call under the task's own context.
+// The daemon's write ledger reads the mark (restored from
+// daemon.TaskExecutionHeader on /v1/call and /v1/ask) to tell a task
+// cancellation -- the write was abandoned by the client and its outcome is
+// moot -- from a call whose outcome is genuinely unknown (#8922).
+func WithTaskExecution(ctx context.Context) context.Context {
+	return context.WithValue(ctx, taskExecutionKey{}, true)
+}
+
+// TaskExecutionFrom reports whether ctx was marked by WithTaskExecution.
+func TaskExecutionFrom(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(taskExecutionKey{}).(bool)
 	return v
 }
 
@@ -602,7 +645,7 @@ func (c *Client) cancelled(method string, id int64, cause error) {
 	if method == "initialize" {
 		return
 	}
-	if _, isHTTP := c.t.(*HTTPTransport); isHTTP && c.metaVersion != "" {
+	if _, isHTTP := c.bareTransport().(*HTTPTransport); isHTTP && c.metaVersion != "" {
 		return
 	}
 	cp, _ := json.Marshal(map[string]any{"requestId": id, "reason": cancelReason(cause)})
@@ -619,7 +662,7 @@ func (c *Client) cancelled(method string, id int64, cause error) {
 // caller's goroutine while a concurrent call's recovery (finishLegacy)
 // may be writing Era. That pair is the data race #2842 reproduced.
 func (c *Client) mirrorsHeaders() bool {
-	_, isHTTP := c.t.(*HTTPTransport)
+	_, isHTTP := c.bareTransport().(*HTTPTransport)
 	return isHTTP && c.modern.Load()
 }
 

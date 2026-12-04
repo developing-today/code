@@ -1,0 +1,19 @@
+[Unit]
+Description=turso-mesh: restic backup of one class-A Turso database (%i) to restic-turso-mesh (mesh class A, #14247)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+# One database's export + snapshot; the bound leaves headroom for the
+# largest class-A database (atlas) at its measured dump size.
+TimeoutStartSec=3h
+# Configuration by name only: TURSO_MESH_RESTIC_REPOSITORY (restic
+# repository URL) and the restic password variable named by
+# TURSO_MESH_RESTIC_PASSWORD_ENV are materialized from Bitwarden into
+# the unit environment by the install step; no value lives in the repo.
+EnvironmentFile=%h/.config/turso-mesh-backup/environment
+# __REPO_DIR__ is substituted at installation. The strict adapter selects
+# exactly %i, then uses export-turso.sh's repaired dump and integrity check.
+ExecStart=/usr/bin/env python3 __REPO_DIR__/pkgs/cold-store-reaper/scripts/turso-mesh-restic-runner.py run --db %i --repo ${TURSO_MESH_RESTIC_REPOSITORY} --export-cmd "__REPO_DIR__/pkgs/cold-store-reaper/scripts/turso-mesh-export-one.sh --db {db} --dump {dump} --sqlite {sqlite}" --password-env ${TURSO_MESH_RESTIC_PASSWORD_ENV}

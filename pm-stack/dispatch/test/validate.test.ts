@@ -1,13 +1,15 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   MIN_PROMPT_SPEC_CHARS,
   ValidationError,
+  parseAgentWakeRequest,
   parseModel,
   parseSessionRequest,
   parseTaskRequest,
+  RATIFIED_BAND_VALUES,
   resolvePriority,
   resolveSessionDirectory,
   titleFromPrompt,
@@ -31,20 +33,38 @@ describe("priority mapping", () => {
     for (const v of [10, 20, 30, 40, 50, 70, 90]) expect(resolvePriority(v)).toBe(v);
   });
 
+  test("resolve_priority_preserves_ratified_15_25_without_snapping", () => {
+    // DST-02 (#9452): ratified expedite=15 and next-up=25 are preserved
+    // losslessly — never aliased to 10/20 or to each other.
+    expect(resolvePriority(15)).toBe(15);
+    expect(resolvePriority(25)).toBe(25);
+    expect(resolvePriority("15")).toBe(15);
+    expect(resolvePriority("25")).toBe(25);
+    expect(RATIFIED_BAND_VALUES).toContain(15);
+    expect(RATIFIED_BAND_VALUES).toContain(25);
+  });
+
   test("decimal integer strings follow the numeric scale and validation", () => {
-    for (let v = 10; v <= 90; v++) expect(resolvePriority(String(v))).toBe(resolvePriority(v));
+    for (const v of [10, 15, 20, 25, 30, 40, 50, 70, 90]) expect(resolvePriority(String(v))).toBe(resolvePriority(v));
     for (const v of ["5", "95", "50.5", "", "0x32", "5e1"]) {
       expect(() => resolvePriority(v)).toThrow(ValidationError);
     }
   });
 
-  test("off-scale integers in range snap to the nearest scale value", () => {
-    expect(resolvePriority(15)).toBe(10); // tie -> down
-    expect(resolvePriority(16)).toBe(20);
-    expect(resolvePriority(45)).toBe(40); // tie -> down
-    expect(resolvePriority(60)).toBe(50); // tie -> down
-    expect(resolvePriority(80)).toBe(70); // tie -> down
-    expect(resolvePriority(89)).toBe(90);
+  test("off-profile integers are rejected, never snapped (fleet.queue v1 shared contract)", () => {
+    // #16859 / #9199: one contract at every producer boundary. The
+    // fleet.queue v1 profile rejects off-profile values
+    // (PriorityError::OffProfile, pkgs/fleet/crates/fleet-queue/src/work/priority.rs)
+    // and the packet validator rejects them identically
+    // (pkgs/fleet/crates/fleet-queue/src/validate.rs). This dispatch
+    // adapter pins the same contract: rejection, never silent snapping.
+    // (16 is the survey case from #16859: it used to snap to 20 here while
+    // both Rust boundaries rejected it.)
+    for (const v of [16, 24, 26, 45, 60, 80, 89]) {
+      expect(() => resolvePriority(v)).toThrow(ValidationError);
+      expect(() => resolvePriority(v)).toThrow(/not on the fleet\.queue v1 profile scale/);
+      expect(() => resolvePriority(String(v))).toThrow(ValidationError);
+    }
   });
 
   test("out-of-range and non-numeric priorities are rejected", () => {
@@ -137,7 +157,8 @@ describe("request validation", () => {
   test("action-shaped priority strings resolve for both request types", () => {
     for (const [priority, expected] of [
       ["10", 10],
-      ["45", 40],
+      ["15", 15],
+      ["25", 25],
       ["50", 50],
       ["90", 90],
       ["high", 20],
@@ -148,6 +169,18 @@ describe("request validation", () => {
       expect(parseTaskRequest(payload).priority).toBe(expected);
       expect(parseSessionRequest(payload).priority).toBe(expected);
     }
+    // The dispatch surface carries the same fleet.queue v1 profile
+    // contract as every other producer boundary (#16948): stored
+    // values are exact, never snapped. An off-profile action string
+    // like "45" is rejected by both request parsers, not resolved
+    // to the 40 step.
+    const offProfile = JSON.parse(
+      JSON.stringify({ repo: "developing-today/code", title: "t", prompt: "p", priority: "45" }),
+    );
+    expect(() => parseTaskRequest(offProfile)).toThrow(ValidationError);
+    expect(() => parseTaskRequest(offProfile)).toThrow(/not on the fleet\.queue v1 profile scale/);
+    expect(() => parseSessionRequest(offProfile)).toThrow(ValidationError);
+    expect(() => parseSessionRequest(offProfile)).toThrow(/not on the fleet\.queue v1 profile scale/);
   });
   test("sessions require repo and prompt; defaults issue+wait on", () => {
     const r = parseSessionRequest({
@@ -348,6 +381,67 @@ describe("session blank title/directory parsing (issue #2664)", () => {
     expect(r.title).toBe("My session");
     expect(r.directory).toBe("/home/user/git/code/pkgs");
   });
+
+  test("padded title and directory are trimmed (issue #10835)", () => {
+    const r = parseSessionRequest({
+      repo: "developing-today/code",
+      prompt: "do the thing",
+      title: "  My session  ",
+      directory: "  /home/user/git/code/pkgs  ",
+    });
+    expect(r.title).toBe("My session");
+    expect(r.directory).toBe("/home/user/git/code/pkgs");
+  });
+});
+
+describe("task blank dedupe_key parsing (issue #10739)", () => {
+  const base = {
+    repo: "developing-today/code",
+    title: "triage the queue",
+    prompt: "look at the backlog",
+  };
+  test("empty and whitespace-only dedupe_key parse as omitted", () => {
+    expect(parseTaskRequest({ ...base, dedupe_key: "" }).dedupeKey).toBeUndefined();
+    expect(parseTaskRequest({ ...base, dedupe_key: " \t " }).dedupeKey).toBeUndefined();
+    // Omitted and null already meant omitted; blanks now join them so a
+    // blank key falls through to the canonical key instead of defeating
+    // it with "" (which deduped unrelated tasks together).
+    expect(parseTaskRequest(base).dedupeKey).toBeUndefined();
+    expect(parseTaskRequest({ ...base, dedupe_key: null }).dedupeKey).toBeUndefined();
+  });
+
+  test("a nonblank dedupe_key is preserved verbatim", () => {
+    const key = "repo-health:v1:fix:developing-today/code:issue:6430";
+    expect(parseTaskRequest({ ...base, dedupe_key: key }).dedupeKey).toBe(key);
+  });
+
+  test("padded dedupe_key is trimmed so mirror padding cannot defeat dedupe (issue #10835)", () => {
+    expect(parseTaskRequest({ ...base, dedupe_key: "  abc  " }).dedupeKey).toBe("abc");
+  });
+
+  test("a non-string dedupe_key is still rejected", () => {
+    expect(() => parseTaskRequest({ ...base, dedupe_key: 42 })).toThrow(/dedupe_key/);
+  });
+});
+
+describe("#3418 required_budget_minutes parsing", () => {
+  const base = {
+    repo: "developing-today/code",
+    title: "long job",
+    prompt: "a job needing a full shift",
+  };
+  test("omitted and null parse as omitted", () => {
+    expect(parseTaskRequest(base).requiredBudgetMinutes).toBeUndefined();
+    expect(parseTaskRequest({ ...base, required_budget_minutes: null }).requiredBudgetMinutes).toBeUndefined();
+  });
+  test("a positive integer is preserved", () => {
+    expect(parseTaskRequest({ ...base, required_budget_minutes: 120 }).requiredBudgetMinutes).toBe(120);
+  });
+  test("non-positive, fractional, and non-numeric values are rejected", () => {
+    for (const bad of [0, -5, 1.5, "120", true]) {
+      expect(() => parseTaskRequest({ ...base, required_budget_minutes: bad })).toThrow(/required_budget_minutes/);
+    }
+  });
 });
 
 describe("session directory symlink confinement (issue #3999)", () => {
@@ -364,6 +458,11 @@ describe("session directory symlink confinement (issue #3999)", () => {
   const inner = join(clone, "inner");
   const outside = join(base, "outside");
   const outsideSub = join(outside, "sub");
+
+  afterAll(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
   mkdirSync(inner, { recursive: true });
   mkdirSync(outsideSub, { recursive: true });
   symlinkSync(outside, join(clone, "worktrees"), "dir");
@@ -436,9 +535,38 @@ describe("session directory symlink confinement (issue #3999)", () => {
     expect(resolveSessionDirectory("oidc", code, alias, repoDirs)).toBe(clone);
     expect(resolveSessionDirectory("oidc", code, join(alias, "inner"), repoDirs)).toBe(inner);
   });
+});
 
-  test("fixture cleanup", () => {
-    rmSync(base, { recursive: true, force: true });
-    expect(true).toBe(true);
+describe("origin_context_id (#16909 R2b)", () => {
+  const prompt = "Fix the parser so trailing whitespace in a mark is rejected";
+
+  test("a session request carries a supplied origin_context_id, trimmed", () => {
+    const r = parseSessionRequest({ repo: "developing-today/code", prompt, origin_context_id: " ctx-1 " });
+    expect(r.originContextId).toBe("ctx-1");
+  });
+
+  test("an absent or blank origin_context_id is undefined (no record is made)", () => {
+    expect(parseSessionRequest({ repo: "developing-today/code", prompt }).originContextId).toBeUndefined();
+    expect(
+      parseSessionRequest({ repo: "developing-today/code", prompt, origin_context_id: "  " }).originContextId,
+    ).toBeUndefined();
+  });
+
+  test("a non-string origin_context_id is a validation error", () => {
+    expect(() => parseSessionRequest({ repo: "developing-today/code", prompt, origin_context_id: 7 })).toThrow(
+      /origin_context_id/,
+    );
+  });
+
+  test("a wake request carries a supplied origin_context_id", () => {
+    const w = parseAgentWakeRequest({
+      event: "message.created",
+      address: "agent:xaltha",
+      message_ids: [1],
+      origin_context_id: "ctx-2",
+    });
+    expect(w.originContextId).toBe("ctx-2");
+    const bare = parseAgentWakeRequest({ event: "message.created", address: "agent:xaltha", message_ids: [1] });
+    expect(bare.originContextId).toBeUndefined();
   });
 });

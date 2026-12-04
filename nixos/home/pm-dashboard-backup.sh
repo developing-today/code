@@ -6,7 +6,7 @@
 # script's archive build, unchanged: a dated tar.zst with a sha256 manifest
 # in ~/backups/dashboard/<date>/, verified against its own manifest, 30-day
 # retention. The offsite legs copy the same archive to Cloudflare R2
-# (supabase-backups bucket, dashboard/<date>/) and to Google Drive
+# (bucket supabase-backups, a legacy R2 bucket name, dashboard/<date>/) and to Google Drive
 # (Cloud/cold-store/db-backups/pm-aggregator/<date>/), each verified by
 # sha256 against the local archive, with the same 30-day retention.
 #
@@ -15,6 +15,16 @@
 # archive it just built and verified before (or just uploaded by) the
 # offsite legs. That date is pruned by a later run, once it is no
 # longer the run date.
+#
+# Monthly tier (#10299, Drew's 2026-11-03 ruling on #1258 Q3/Q6 —
+# daily 30 days PLUS monthly generations kept 12 months off-machine):
+# each offsite leg pins the month's first uploaded archive under
+# <prefix>/monthly/<YYYY-MM>/ and prunes monthly generations older
+# than 12 months (never the run's own month, the #982 rule at month
+# granularity). The daily 30-day prune never touches monthly/: its
+# listing only matches dated day dirs. The #1218 Project #4 export
+# rides inside this archive's aggregator state, so the monthly tier
+# is also its off-machine 1-year home.
 #
 # Every run also writes a durable JSON run record at
 # ~/backups/dashboard/.last-run.json (#1026), read by the
@@ -26,6 +36,10 @@
 # required whenever a projector DB is present at the configured path —
 # while the rest of projector.db (a rebuildable projection) is never
 # archived.
+#
+# The archive also carries a JSON export of the canonical aggregator
+# stores (Turso is the store) as conditionally-required manifest members:
+# required whenever the export ran.
 #
 # Credentials come from Bitwarden Secrets Manager at runtime, referenced
 # by key name only and never logged (the repo-archive-backup pattern):
@@ -324,8 +338,9 @@ mkdir -p "$STAGE/aggregator" "$STAGE/meta-quota-export" "$STAGE/journals" "$OUTD
 # are required (their WARN-for-missing becomes a failed run at verify);
 # retired meta-quota-export files, the snapshots tree and active journal
 # logs are optional; journals keep their tolerated-unavailable
-# placeholder, but are now recorded; db-dumps is CONDITIONALLY required
-# — required when the DB dump step ran (DUMP_RAN=1), optional otherwise.
+# placeholder, but are now recorded; db-dumps and the turso/ table
+# exports are CONDITIONALLY required — required when their step ran
+# (DUMP_RAN=1 / TURSO_RAN=1), optional otherwise.
 EXPECTED_SET="required file aggregator/actions.json
 required file aggregator/comments.json
 required file aggregator/fleet-feed.json
@@ -335,19 +350,54 @@ required file aggregator/quota-gatherer-state.json
 required file aggregator/quota-gatherer-heartbeat.json
 required file aggregator/events.json
 optional file aggregator/events.json.outbox.jsonl
+optional tree aggregator/events.json.segments
 optional tree aggregator/events.json.archive
 optional file aggregator/activity-ingestion.json
 required file aggregator/coverage-snapshot.json
 required file aggregator/aa-last-good.json
 optional file aggregator/views.json
 optional tree aggregator/charge-inputs
+required file aggregator/decisions.json
+required file aggregator/decision-events.jsonl
+optional file aggregator/decision-events-outbox.jsonl.sync-state.json
+optional file aggregator/decision-events-outbox.jsonl
+optional file aggregator/needs-drew.json
+optional file aggregator/needs-user.json
+optional file aggregator/notifications.jsonl
+optional file aggregator/issue_pr_links.json
+optional file aggregator/prefix-program.json
+optional tree aggregator/digests
 optional file meta-quota-export/latest.json
 optional file meta-quota-export/history.jsonl
+conditional file turso/agg_actions.json
+conditional file turso/agg_activity_ingestion.json
+conditional file turso/agg_activity_gaps.json
+conditional file turso/agg_usage_snapshots.json
+conditional file turso/agg_store_documents.json
+conditional file turso/alerts_incidents.json
+conditional file turso/alerts_incident_events.json
+conditional file turso/alerts_push_subscriptions.json
+conditional file turso/alerts_notification_sends.json
+conditional file turso/orch_runs.json
+optional file turso/push_endpoints.json
+optional file turso/push_preferences.json
+optional file turso/push_item_stages.json
+optional file turso/push_item_stage_events.json
+optional file turso/push_registry_meta.json
 conditional tree db-dumps
 conditional file projector/pmp_links.sql
 optional tree aggregator/snapshots
 optional file journals/pm-aggregator.log
 optional file journals/quota-gatherer.log"
+
+# Derived state (#10293): files in the aggregator state directory that
+# are rebuilt from canonical sources on the next refresh, so they are
+# deliberately NOT archived. Named here so the drift check in the
+# manifest step can tell them from a state file nobody classified.
+#   board.json, attention-last-good.json — rendered board/attention caches
+#   stack-health.json, host-health.json  — re-observed health readings
+#   last-good-pages/                     — dashboard fallback copies (#10383)
+AGG_DERIVED="board.json attention-last-good.json stack-health.json host-health.json last-good-pages"
 
 # --- data set (explicit list only; the aggregator .env is deliberately NOT
 # --- included — no config/secret files belong in this archive) ---
@@ -375,6 +425,15 @@ for f in activity-ingestion.json events.json.outbox.jsonl; do
       fail "dataset copy failed: $AGG/$f"
   else echo "pm-dashboard-backup: WARN missing $AGG/$f" >&2; fi
 done
+# Audit event segments (#14958): the hot stream's records live in
+# events.json.segments/ and events.json is its manifest/checkpoint.
+# Copy the segments BEFORE events.json (the same ordering
+# discipline as the outbox above): a generation may hold segment
+# records its manifest checkpoint still lags — the store adopts
+# chained extras on load — but never a checkpoint ahead of its
+# segments, which would restore as missing history.
+if [ -d "$AGG/events.json.segments" ]; then cp -a "$AGG/events.json.segments" "$STAGE/aggregator/events.json.segments" ||
+  fail "dataset copy failed: $AGG/events.json.segments"; fi
 for f in actions.json comments.json fleet-feed.json quota-current.json \
   registry.json quota-gatherer-state.json quota-gatherer-heartbeat.json \
   events.json \
@@ -384,6 +443,28 @@ for f in actions.json comments.json fleet-feed.json quota-current.json \
       fail "dataset copy failed: $AGG/$f"
   else echo "pm-dashboard-backup: WARN missing $AGG/$f" >&2; fi
 done
+# Decisions ledger (#10293): decisions.json is the ledger state and
+# decision-events.jsonl its event journal; both are canonical and
+# REQUIRED (a missing one fails the run at verify). The outbox's sync
+# cursor is copied BEFORE the outbox, so a restored cursor can lag the
+# restored outbox (records re-sent, which the sync dedupes by event id)
+# but never run ahead of it (records skipped). needs-drew.json and
+# needs-user.json hold the question answers during the state-path
+# compatibility window, notifications.jsonl the notification history (its
+# dedupe memory), issue_pr_links.json and prefix-program.json hand-kept
+# state, digests/ the daily digest archive: none can be rebuilt from
+# GitHub or the projector, so all ride the archive. They are optional:
+# each appears only once its feature has written to it.
+for f in decisions.json decision-events.jsonl \
+  decision-events-outbox.jsonl.sync-state.json decision-events-outbox.jsonl \
+  needs-drew.json needs-user.json notifications.jsonl issue_pr_links.json prefix-program.json; do
+  if [ -f "$AGG/$f" ]; then
+    cp -a "$AGG/$f" "$STAGE/aggregator/$f" ||
+      fail "dataset copy failed: $AGG/$f"
+  else echo "pm-dashboard-backup: WARN missing $AGG/$f" >&2; fi
+done
+if [ -d "$AGG/digests" ]; then cp -a "$AGG/digests" "$STAGE/aggregator/digests" ||
+  fail "dataset copy failed: $AGG/digests"; fi
 if [ -d "$AGG/snapshots" ]; then cp -a "$AGG/snapshots" "$STAGE/aggregator/snapshots" ||
   fail "dataset copy failed: $AGG/snapshots"; fi
 if [ -d "$AGG/charge-inputs" ]; then cp -a "$AGG/charge-inputs" "$STAGE/aggregator/charge-inputs" ||
@@ -529,6 +610,52 @@ else
   log "no projector DB at $PMP_DB — pmp_links export not applicable"
 fi
 
+# --- canonical remote stores (Turso is the store) -----------------------
+# While the deployed backend is PM_AGG_STORE_BACKEND=file the stores live
+# in $AGG as files and the copies above are the backup. When it is turso
+# they are canonical there, so export the tables as JSON. Read the backend
+# from the aggregator .env the unit actually loads (LAST assignment wins,
+# same rule as the pmp_links DATABASE_URL read). PM_AGG_STORE_EXPORT=off
+# opts out (tests, deliberate file-only hosts); the default is auto.
+TURSO_RAN=0
+STORE_EXPORT_MODE="${PM_AGG_STORE_EXPORT:-auto}"
+case "$STORE_EXPORT_MODE" in
+auto | off) ;;
+*) fail "PM_AGG_STORE_EXPORT must be auto or off, got '$STORE_EXPORT_MODE'" ;;
+esac
+STORE_BACKEND="${PM_AGG_STORE_BACKEND:-}"
+if [ -z "$STORE_BACKEND" ] && [ -f "$AGG/.env" ]; then
+  STORE_BACKEND="$(grep -E '^[[:space:]]*(export[[:space:]]+)?PM_AGG_STORE_BACKEND[[:space:]]*=' "$AGG/.env" 2>/dev/null |
+    tail -n 1 | sed -E 's/^[[:space:]]*(export[[:space:]]+)?PM_AGG_STORE_BACKEND[[:space:]]*=[[:space:]]*//')"
+  STORE_BACKEND="$(pmp_trim_value "$STORE_BACKEND")"
+fi
+if [ "$STORE_EXPORT_MODE" = "auto" ] && [ "$STORE_BACKEND" = "turso" ]; then
+  TURSO_EXPORT_BIN="${PM_AGG_TURSO_EXPORT_BIN:-pm-aggregator-export-turso-stores}"
+  command -v "$TURSO_EXPORT_BIN" >/dev/null 2>&1 || fail "Turso exporter not found"
+  "$TURSO_EXPORT_BIN" --output-dir "$STAGE/turso" || fail "Turso canonical store export failed"
+  python3 - "$STAGE/turso" <<'PYEOF'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+for name in ('agg_actions','agg_activity_ingestion','agg_activity_gaps','agg_usage_snapshots','agg_store_documents','alerts_incidents','alerts_incident_events','alerts_push_subscriptions','alerts_notification_sends','orch_runs'):
+    rows = json.loads((root / (name + '.json')).read_text())
+    if not isinstance(rows, list): raise SystemExit(name + ': not a JSON array')
+    print(name + '=' + str(len(rows)))
+# The push registry (#14084 S1): optional while an older exporter
+# that predates it may still be the installed one; validated when present.
+for name in ('push_endpoints','push_preferences','push_item_stages','push_item_stage_events','push_registry_meta'):
+    path = root / (name + '.json')
+    if not path.exists(): continue
+    rows = json.loads(path.read_text())
+    if not isinstance(rows, list): raise SystemExit(name + ': not a JSON array')
+    print(name + '=' + str(len(rows)))
+PYEOF
+  [ $? -eq 0 ] || fail "Turso export produced unreadable or missing JSON"
+  TURSO_RAN=1
+  log "canonical aggregator stores exported from Turso"
+else
+  log "aggregator store backend is '${STORE_BACKEND:-file}' — remote store export not applicable"
+fi
+
 # --- journals: window start = min(last successful run, 24h ago) ---
 NOW_EPOCH="$(date +%s)"
 LAST=0
@@ -544,7 +671,9 @@ for svc in pm-aggregator quota-gatherer; do
 done
 
 # --- manifest (files as staged + the expected set's per-member status) ---
-EXPECTED_SET="$EXPECTED_SET" DUMP_RAN="$DUMP_RAN" PMP_RAN="$PMP_RAN" \
+AGG_DIR="$AGG" AGG_DERIVED="$AGG_DERIVED" \
+  EXPECTED_SET="$EXPECTED_SET" DUMP_RAN="$DUMP_RAN" PMP_RAN="$PMP_RAN" \
+  TURSO_RAN="$TURSO_RAN" \
   python3 - "$STAGE" "$DATE" "$CREATED_AT" <<'PYEOF'
 import hashlib, json, os, sys
 stage, date, created = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -571,8 +700,12 @@ for line in os.environ.get("EXPECTED_SET", "").splitlines():
         continue
     cls, kind, rel = parts
     if cls == "conditional":
-        ran = os.environ.get("PMP_RAN") if rel.startswith("projector/") \
-            else os.environ.get("DUMP_RAN")
+        if rel.startswith("turso/"):
+            ran = os.environ.get("TURSO_RAN")
+        elif rel.startswith("projector/"):
+            ran = os.environ.get("PMP_RAN")
+        else:
+            ran = os.environ.get("DUMP_RAN")
         cls = "required" if ran == "1" else "optional"
     member = {"path": rel, "class": cls, "kind": kind}
     if kind == "tree":
@@ -590,10 +723,33 @@ for line in os.environ.get("EXPECTED_SET", "").splitlines():
     else:
         member["status"] = "missing"
     expected.append(member)
+# Drift (#10293): every top-level entry of the live aggregator state
+# directory must be either an expected member or named derived in
+# AGG_DERIVED. Anything else is a state file no backup class covers,
+# the way decisions.json went unbacked for weeks: it is named in the
+# log and recorded in the manifest's "unclassified" list. Write temps
+# (.tmp-), quarantined originals (.corrupt-) and dotfiles are skipped.
+agg = os.environ.get("AGG_DIR", "")
+classified = {m["path"].split("/", 1)[1] for m in expected
+              if m["path"].startswith("aggregator/")}
+derived = set(os.environ.get("AGG_DERIVED", "").split())
+unclassified = []
+if agg and os.path.isdir(agg):
+    for name in sorted(os.listdir(agg)):
+        if name in classified or name in derived or name.startswith("."):
+            continue
+        if ".tmp-" in name or ".corrupt-" in name:
+            continue
+        unclassified.append(name)
+for name in unclassified:
+    print(f"pm-dashboard-backup: WARN unclassified state file {agg}/{name}: "
+          "in no backup class; add it to EXPECTED_SET or AGG_DERIVED (#10293)",
+          file=sys.stderr)
 with open(os.path.join(stage, "manifest.json"), "w") as fh:
     json.dump({"archive": f"dashboard-{date}", "created_at": created,
                "host": os.uname().nodename, "scope": "laptop",
-               "files": files, "expected": expected}, fh, indent=2)
+               "files": files, "expected": expected,
+               "unclassified": unclassified}, fh, indent=2)
 missing_req = [m["path"] for m in expected
                if m["status"] == "missing" and m["class"] == "required"]
 print(f"pm-dashboard-backup: manifest covers {len(files)} files, "
@@ -667,6 +823,39 @@ verify_remote() { # $1 rclone path, $2 label
   [ "$got" = "$ARC_SHA" ] || fail "$2 copy sha256 mismatch (got $got)"
   log "$2 OK sha256 verified ($1)"
 }
+# --- monthly tier (#10299) ---------------------------------------------------
+MONTH="${DATE:0:7}"
+MONTH_CUTOFF="$(date -d "$DATE -12 months" +%Y-%m)"
+pin_monthly() { # $1 rclone dir holding the daily <date> subdirs, $2 label
+  local dest="$1/monthly/$MONTH/dashboard-$DATE.tar.zst" existing
+  # First-of-month pin: a month that already has a generation keeps it.
+  # A listing failure here degrades to a pin attempt, not silence: the
+  # copyto + sha256 verify below fail the run loudly if the remote is
+  # actually broken, so no monthly generation is ever silently lost.
+  existing="$(rclone lsf "$1/monthly/$MONTH/" 2>/dev/null || true)"
+  if [ -n "$existing" ]; then
+    log "monthly $2 $MONTH already pinned, keeping first generation"
+    return 0
+  fi
+  rclone copyto "$ARCHIVE" "$dest" || fail "monthly pin failed on $2 ($MONTH)"
+  verify_remote "$dest" "$2 monthly"
+  log "monthly $2 $MONTH pinned from $DATE"
+}
+prune_monthly() { # $1 rclone dir holding the daily <date> subdirs, $2 label
+  local subs mon
+  # Same #1021 discipline as prune_remote: a failed listing fails the
+  # run. This runs after pin_monthly, so the monthly/ prefix exists.
+  subs="$(rclone lsf --dirs-only "$1/monthly/")" ||
+    fail "monthly prune listing failed on $2 ($1/monthly/)"
+  for mon in $subs; do
+    mon="${mon%/}"
+    if [[ $mon =~ ^20[0-9]{2}-[0-9]{2}$ ]] && [[ $mon != "$MONTH" && $mon < $MONTH_CUTOFF ]]; then
+      rclone purge "$1/monthly/$mon" >/dev/null 2>&1 || fail "monthly prune failed on $2 ($mon)"
+      log "pruned monthly $2 $mon"
+    fi
+  done
+}
+
 prune_remote() { # $1 rclone dir holding <date> subdirs, $2 label
   local subs day
   # A failed listing fails the run, like a failed purge below (#1021):
@@ -694,6 +883,8 @@ R2_DEST="r2bak:$R2_BUCKET/$R2_PREFIX/$DATE/dashboard-$DATE.tar.zst"
 rclone copyto "$ARCHIVE" "$R2_DEST" || fail "R2 upload failed"
 verify_remote "$R2_DEST" "R2"
 prune_remote "r2bak:$R2_BUCKET/$R2_PREFIX" "R2"
+pin_monthly "r2bak:$R2_BUCKET/$R2_PREFIX" "R2"
+prune_monthly "r2bak:$R2_BUCKET/$R2_PREFIX" "R2"
 DEST_R2="ok"
 ledger_set r2-upload ok
 
@@ -703,6 +894,8 @@ DRIVE_DEST="drive:$DRIVE_DIR/$DATE/dashboard-$DATE.tar.zst"
 rclone copyto "$ARCHIVE" "$DRIVE_DEST" || fail "Drive upload failed"
 verify_remote "$DRIVE_DEST" "Drive"
 prune_remote "drive:$DRIVE_DIR" "Drive"
+pin_monthly "drive:$DRIVE_DIR" "Drive"
+prune_monthly "drive:$DRIVE_DIR" "Drive"
 DEST_DRIVE="ok"
 ledger_set drive-upload ok
 STEP="complete"

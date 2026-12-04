@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,12 +57,18 @@ type ConsumerPolicy struct {
 	ModelProviders      string
 	ModelProfiles       string
 	ModelDefault        string
+	PromptModel         string
+	RepairModel         string
 	ModelBudget         int
 	ModelTimeout        time.Duration
 
 	// SamplingAnswerLocally is sampling.answerLocally: answer upstream
 	// sampling requests from the configured model layer (#1925 slice 3).
 	SamplingAnswerLocally bool
+
+	// ElicitationAnswerLocally is elicitation.answerLocally: answer safe
+	// upstream form elicitations from the configured model layer (#1925).
+	ElicitationAnswerLocally bool
 }
 
 // consumerState is everything the consumer routes need that the daemon did
@@ -165,9 +172,12 @@ func consumerPolicyFrom(set *settings.Set) ConsumerPolicy {
 	p.ModelProviders = set.String("model.providers")
 	p.ModelProfiles = set.String("model.profiles")
 	p.ModelDefault = set.String("model.default")
+	p.PromptModel = set.String("prompt.model")
+	p.RepairModel = set.String("repair.model")
 	p.ModelBudget = set.Int("model.budget")
 	p.ModelTimeout = set.Duration("model.timeout")
 	p.SamplingAnswerLocally = set.Bool("sampling.answerLocally")
+	p.ElicitationAnswerLocally = set.Bool("elicitation.answerLocally")
 	return p
 }
 
@@ -431,6 +441,12 @@ func describeInstance(in pool.InstanceStatus) string {
 type ErrNotConfirmed struct {
 	Tool   string
 	Reason string
+	// Code is the structured refusal reason (#1927 item 6), defined
+	// once in internal/elicit and surfaced by callErrorBody, so a
+	// caller can branch on why the gate refused -- unanswered,
+	// declined, unavailable -- without parsing Reason's prose. Empty
+	// only for a refusal constructed outside the gate paths.
+	Code elicit.RefusalCode
 }
 
 func (e ErrNotConfirmed) Error() string {
@@ -491,7 +507,7 @@ func (r *Registry) confirmDestructiveFor(ctx context.Context, p *pool.Pool, serv
 	if script != nil {
 		found = &mcpclient.Tool{Name: tool, Annotations: ScriptAnnotations(*script)}
 	} else {
-		all, _, at := p.CachedSchemas()
+		all, at, _ := policySchemas(ctx, p)
 		if at.IsZero() {
 			// Never read, or invalidated by a list_changed. Deciding from an
 			// empty or stale list would let the call through unasked -- which
@@ -501,7 +517,8 @@ func (r *Registry) confirmDestructiveFor(ctx context.Context, p *pool.Pool, serv
 			fresh, _, err := p.RefreshSchemasFor(ctx, r.resolvedFor(p, cc))
 			if err != nil {
 				return ErrNotConfirmed{Tool: p.Namespace() + "." + tool,
-					Reason: "its annotations could not be read: " + err.Error()}
+					Reason: "its annotations could not be read: " + err.Error(),
+					Code:   elicit.RefusalAnnotationsUnreadable}
 			}
 			all = fresh
 			// This refresh is a genuine catalog observation: discharge
@@ -538,13 +555,32 @@ func (r *Registry) confirmDestructiveFor(ctx context.Context, p *pool.Pool, serv
 	defer cancel()
 	ans, aerr := r.broker.Await(actx, opened.ID)
 	if aerr != nil {
-		return ErrNotConfirmed{Tool: path,
-			Reason: "nobody answered within " + r.consumer.AskTimeout.String()}
+		if errors.Is(aerr, context.DeadlineExceeded) {
+			return ErrNotConfirmed{Tool: path,
+				Reason: "nobody answered within " + r.consumer.AskTimeout.String(),
+				Code:   elicit.RefusalUnanswered}
+		}
+		// A broker failure is not a refusal: surface it as itself so
+		// callers can tell a broken broker from an unanswered question.
+		return fmt.Errorf("awaiting confirmation for %s: %w", path, aerr)
 	}
 	if v, _ := elicit.Resolve(ans, elicit.FieldConfirm, "false"); v != "true" {
-		return ErrNotConfirmed{Tool: path, Reason: "the answer was " + string(ans.Action)}
+		return ErrNotConfirmed{Tool: path, Reason: refusalReason(ans, r.consumer.AskTimeout),
+			Code: elicit.RefusalCodeForAnswer(ans)}
 	}
 	return nil
+}
+
+// refusalReason says why a confirmation was not granted. A question the
+// broker expired was answered Cancel on the asker's behalf, but nobody
+// cancelled it: the question and the wait share one deadline, and when the
+// broker's expiry wins that race the refusal must still read as silence,
+// not as a person's cancel.
+func refusalReason(ans elicit.Answer, timeout time.Duration) string {
+	if ans.By == "expiry" {
+		return "nobody answered within " + timeout.String()
+	}
+	return "the answer was " + string(ans.Action)
 }
 
 // ErrWriteDenied is returned when the write policy refuses a call.
@@ -632,8 +668,8 @@ func (r *Registry) applyWritePolicyFor(ctx context.Context, p *pool.Pool, server
 			// (Codex P2 on PR #8317).
 			return policy.Decision{}, false
 		}
-		tools, _, at := p.CachedSchemas()
-		if at.IsZero() || p.SchemaExpired() {
+		tools, at, expired := policySchemas(ctx, p)
+		if at.IsZero() || expired {
 			fresh, _, err := p.RefreshSchemasFor(ctx, r.resolvedFor(p, cc))
 			if err != nil {
 				ledgerRefusal = ErrUnknownOutcome{Record: record,
@@ -720,12 +756,13 @@ func (r *Registry) applyWritePolicyFor(ctx context.Context, p *pool.Pool, server
 	if script != nil {
 		class = policy.Classify(ScriptAnnotations(*script))
 	} else {
-		all, _, at := p.CachedSchemas()
-		if at.IsZero() || p.SchemaExpired() {
+		all, at, expired := policySchemas(ctx, p)
+		if at.IsZero() || expired {
 			fresh, _, err := p.RefreshSchemasFor(ctx, r.resolvedFor(p, cc))
 			if err != nil {
 				return false, ErrNotConfirmed{Tool: p.Namespace() + "." + tool,
-					Reason: "write policy: its annotations could not be read: " + err.Error()}
+					Reason: "write policy: its annotations could not be read: " + err.Error(),
+					Code:   elicit.RefusalAnnotationsUnreadable}
 			}
 			all = fresh
 			// This refresh is a genuine catalog observation: discharge
@@ -770,7 +807,8 @@ func (r *Registry) applyWritePolicyFor(ctx context.Context, p *pool.Pool, server
 		if r.broker == nil {
 			return false, ErrNotConfirmed{Tool: path,
 				Reason: "write policy is ask but there is no question broker to answer it; " +
-					"set policy.write to allow or deny, or run a caller that can answer questions"}
+					"set policy.write to allow or deny, or run a caller that can answer questions",
+				Code: elicit.RefusalUnavailable}
 		}
 		req := elicit.Confirmation(elicit.Ask{
 			Server:  p.Name(),
@@ -791,11 +829,19 @@ func (r *Registry) applyWritePolicyFor(ctx context.Context, p *pool.Pool, server
 		defer cancel()
 		ans, aerr := r.broker.Await(actx, opened.ID)
 		if aerr != nil {
-			return false, ErrNotConfirmed{Tool: path,
-				Reason: "nobody answered within " + r.consumer.AskTimeout.String()}
+			if errors.Is(aerr, context.DeadlineExceeded) {
+				return false, ErrNotConfirmed{Tool: path,
+					Reason: "nobody answered within " + r.consumer.AskTimeout.String(),
+					Code:   elicit.RefusalUnanswered}
+			}
+			// A broker failure is not a refusal: surface it as itself
+			// so callers can tell a broken broker from an unanswered
+			// question.
+			return false, fmt.Errorf("awaiting confirmation for %s: %w", path, aerr)
 		}
 		if v, _ := elicit.Resolve(ans, elicit.FieldConfirm, "false"); v != "true" {
-			return false, ErrNotConfirmed{Tool: path, Reason: "the answer was " + string(ans.Action)}
+			return false, ErrNotConfirmed{Tool: path, Reason: refusalReason(ans, r.consumer.AskTimeout),
+				Code: elicit.RefusalCodeForAnswer(ans)}
 		}
 		return true, nil
 	default:
@@ -851,6 +897,29 @@ func destructiveHint(raw json.RawMessage) bool {
 // than something anybody would run.
 func clientFileNames() map[string]bool {
 	return map[string]bool{runner.ClientFileName: true, runner.GlobalsFileName: true}
+}
+
+// recipeMetas renders the loaded recipes as codegen search data
+// (CODE-36): name, summary, placeholder names. A recipe that opted
+// out of tool exposure (@tool false) is not offered in search
+// either -- one notion of hidden for both surfaces.
+func (s *Server) recipeMetas() []codegen.RecipeMeta {
+	all := s.loadRecipes()
+	out := make([]codegen.RecipeMeta, 0, len(all))
+	for _, r := range all {
+		if r.OptOut || r.Name == "" {
+			continue
+		}
+		m := codegen.RecipeMeta{Name: r.Name, Description: r.Summary}
+		for _, p := range r.Placeholders {
+			m.Params = append(m.Params, p.Name)
+			if p.Required {
+				m.Required = append(m.Required, p.Name)
+			}
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func (s *Server) loadRecipes() []recipes.Recipe {
@@ -960,12 +1029,15 @@ func (s *Server) execScript(ctx context.Context, source, session string) (*ExecR
 	res, rerr := runner.Run(rctx, runner.Options{
 		Source:        source,
 		Prelude:       prelude(nss),
-		ClientSource:  codegen.Module(nss, s.endpoint, session),
+		ClientSource:  codegen.ModuleWithRecipes(nss, s.endpoint, session, s.recipeMetas()),
 		GlobalsSource: codegen.GlobalDeclarations(nss),
 		// A Python one-shot lands here with a Python prelude when the
 		// source chose it (#1917 Phase 2); the same options the runner
 		// itself would derive reach one from daemon callers.
 		Clients: map[string]runner.Client{
+			codegen.Roc.Name: {
+				Module: codegen.RocModule(nss, s.endpoint, session),
+			},
 			codegen.Python.Name: {
 				Module:  codegen.PythonModule(nss, s.endpoint, session),
 				Globals: codegen.PythonGlobals(nss),
@@ -1149,6 +1221,17 @@ func (s *Server) generate(ctx context.Context, prompt string, prov scripting.Pro
 // (sampling is deprecated in MCP 2026-07-28; #1961).
 var errNoModel = fmt.Errorf("no model provider answered")
 
+// providerPaymentRequired reports whether a generation error is a
+// provider's HTTP 402. generateViaModel keeps the typed error rather than
+// collapsing it to errNoModel, and the intent route calls this to answer
+// with the payment refusal instead of the generic no-answer message
+// (#13610). It lives here because routes_consumer's local `model` variable
+// shadows the package name.
+func providerPaymentRequired(err error) bool {
+	var paymentRequired *model.PaymentRequiredError
+	return errors.As(err, &paymentRequired)
+}
+
 // modelLayer resolves the #1925 provider layer for this request from the
 // request's own policy. (nil, nil) means no layer applies -- model.provider
 // none or unset, or auto with nothing configured -- and the caller keeps
@@ -1184,11 +1267,35 @@ func (s *Server) modelLayer(ctx context.Context, session string) (model.Provider
 	})
 }
 
+// promptModel is the model an intent generation asks for when the request
+// names none: prompt.model, the per-operation override (#1925), then
+// model.default.
+func (pol ConsumerPolicy) promptModel() string {
+	if m := strings.TrimSpace(pol.PromptModel); m != "" {
+		return m
+	}
+	return pol.ModelDefault
+}
+
+// repairModel is the per-operation model selection for script repair.
+// The explicit repair override wins; otherwise repair stays on the model
+// that wrote the script, and the prompt/default selection is the final
+// fallback when that generation did not name one.
+func (pol ConsumerPolicy) repairModel(generatedModel string) string {
+	if m := strings.TrimSpace(pol.RepairModel); m != "" {
+		return m
+	}
+	if m := strings.TrimSpace(generatedModel); m != "" {
+		return m
+	}
+	return pol.promptModel()
+}
+
 func modelLayerConfigured(pol ConsumerPolicy) bool {
 	if pol.ModelProvider != "" && pol.ModelProvider != "none" {
 		return true
 	}
-	if strings.TrimSpace(pol.ModelDefault) != "" {
+	if strings.TrimSpace(pol.ModelDefault) != "" || strings.TrimSpace(pol.PromptModel) != "" {
 		return true
 	}
 	for _, raw := range []string{pol.ModelProviders, pol.ModelProfiles} {
@@ -1202,12 +1309,12 @@ func modelLayerConfigured(pol ConsumerPolicy) bool {
 
 // generateViaModel is generate's model-layer path: the same system prompt
 // and catalog slice, one Generate call, the layer's bounds applied --
-// model.budget caps the tokens asked for, model.default supplies the
-// model id when the caller named none.
+// model.budget caps the tokens asked for, prompt.model then model.default
+// supply the model id when the caller named none.
 func (s *Server) generateViaModel(ctx context.Context, prov model.Provider, system, prompt, modelID string) (string, string, error) {
 	pol := s.policyFor(ctx)
 	if modelID == "" {
-		modelID = pol.ModelDefault
+		modelID = pol.promptModel()
 	}
 	maxTokens := modelMaxTokens(pol.PromptMaxTokens, pol.ModelBudget)
 	resp, err := prov.Generate(ctx, model.Request{
@@ -1216,6 +1323,14 @@ func (s *Server) generateViaModel(ctx context.Context, prov model.Provider, syst
 		MaxTokens: maxTokens,
 	})
 	if err != nil || strings.TrimSpace(resp.Text) == "" {
+		// A provider's HTTP 402 is not "no provider answered": the
+		// provider was reached and refused for payment. Keep the typed
+		// error so the intent route can say that instead of the generic
+		// no-answer message (#13610).
+		var paymentRequired *model.PaymentRequiredError
+		if errors.As(err, &paymentRequired) {
+			return "", "", paymentRequired
+		}
 		return "", "", errNoModel
 	}
 	providerName := resp.Provider
@@ -1251,13 +1366,10 @@ func modelMaxTokens(perCall, budget int) int {
 }
 
 // modelRepairProvider adapts the resolved model-layer backend to the
-// scripting.Provider shape Repair speaks, so a script the model layer
-// generated is repaired by the SAME backend -- under the layer's budget
-// -- and never by an independently resolved legacy provider the user
-// did not select for this generation: with prompt.sample=never and a
-// local model.baseURL, the old code sent the generated script and the
-// catalog to an auto-discovered provider on validation failure (Codex
-// review, PR #2592).
+// scripting.Provider shape Repair speaks. A repair.model profile/id can
+// select a repair-specific model; otherwise repair stays on the model
+// that generated the script. Both use the same backend and model-layer
+// budget, never an independently resolved legacy provider.
 type modelRepairProvider struct {
 	s       *Server
 	mp      model.Provider
@@ -1268,10 +1380,7 @@ func (p modelRepairProvider) Name() string { return p.mp.Name() }
 
 func (p modelRepairProvider) Complete(ctx context.Context, req scripting.CompletionRequest) (string, error) {
 	pol := p.s.policyFor(ctx)
-	modelID := p.modelID
-	if modelID == "" {
-		modelID = pol.ModelDefault
-	}
+	modelID := pol.repairModel(p.modelID)
 	resp, err := p.mp.Generate(ctx, model.Request{
 		Model: modelID,
 		Messages: []model.Message{
@@ -1314,7 +1423,14 @@ func (s *Server) brokerSamplerFor(session string, provider string) model.SampleF
 		if err != nil {
 			return model.Response{}, err
 		}
-		ttl := s.policyFor(ctx).ModelTimeout
+		// model.timeout bounds the question; with it unset (0) the
+		// question falls back to prompt.sampleTimeout, the setting that
+		// names how long a generation waits on a sampling answerer.
+		pol := s.policyFor(ctx)
+		ttl := pol.ModelTimeout
+		if ttl <= 0 {
+			ttl = pol.PromptSampleTimeout
+		}
 		if ttl <= 0 {
 			ttl = defaults.PromptSampleTimeout
 		}
@@ -1330,6 +1446,14 @@ func (s *Server) brokerSamplerFor(session string, provider string) model.SampleF
 		if err != nil {
 			return model.Response{}, err
 		}
+		// When this request runs inside an interruptible ask call (a
+		// prompt hook during /v1/ask kind: exec), record the question
+		// on that call too: the host driving the call answers through
+		// its ask poll, which only exposes questions the call carries,
+		// so unattached the hook waited out its timeout unanswered
+		// (Codex review, PR #9021). Outside an ask call this is a
+		// no-op; the broker's own answerers remain the route, as before.
+		s.reg.attachSample(ctx, question, params)
 		// Publish the lifecycle before waiting, as the upstream
 		// sampling path does (hooks.go): a sample.opened hook is how
 		// an event-driven answerer learns there is a question to
@@ -1486,7 +1610,17 @@ func (s *Server) policyFor(ctx context.Context) ConsumerPolicy {
 // not. "No server has any" rather than "some server has none", as the CLI's
 // ensureAnySchemas does it, so one server that cannot start does not put its
 // start timeout on every request.
+//
+// daemon.warm=false opts out of this too: the setting is the operator's
+// explicit choice that servers stay unread until a namespace is genuinely
+// used (a call awaits that namespace's own read; an explicit refresh reads
+// all). Without the gate the first enumeration request -- `mcpx ls`, which
+// is documented as answered from the cache alone -- warmed every server
+// anyway, and the setting changed nothing observable (#13481).
 func (s *Server) warmIfCold(ctx context.Context) {
+	if s.set != nil && !s.set.Bool("daemon.warm") {
+		return
+	}
 	s.reg.mu.RLock()
 	cold := len(s.reg.pools) > 0
 	for _, p := range s.reg.pools {

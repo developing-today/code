@@ -10,6 +10,7 @@ rec {
         hosts = import ./nixos/hosts inputs; # inputs.host?
         configurations = lib.make-nixos-configurations hosts;
         vm-configurations = lib.make-vm-configurations hosts;
+        vmGuests = import ./nixos/vm-guests; # #5772 guest registry + carve-out list
         unattended-installer-configurations = lib.make-unattended-installer-configurations configurations;
         nixosConfigurations = lib.merge [
           configurations
@@ -24,18 +25,12 @@ rec {
       lib.make-mcpx-overlay
       lib.make-mcpx-modules
       lib.make-pm-stack
+      lib.make-archer-slack
       lib.make-laptop-backups-checks
       lib.make-fleet
       lib.make-deploy
     ];
   inputs = {
-    nixgl = {
-      url = "github:nix-community/nixGL";
-      # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
-      # inputs.nixpkgs.follows = "nixpkgs";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
-      inputs.flake-utils.follows = "flake-utils";
-    };
     roc = {
       # old flake.nix was removed from roc-lang/roc main; official flake moved to roc-overlay
       url = "github:roc-lang/roc-overlay"; # ?shallow=1";
@@ -76,7 +71,19 @@ rec {
     esp-dev.url = "github:mirrexagon/nixpkgs-esp-dev/5287d6e1ca9e15ebd5113c41b9590c468e1e001b";
     # ESP-IDF 6.0.1 packaging candidate; kept separate from the supported 5.5 toolchain.
     esp-dev-6.url = "github:dvdvgt/nixpkgs-esp-dev/f9b1e211262a4cc9c1a265b227def56ef01c2d56";
-    nix-flatpak.url = "github:gmodena/nix-flatpak"; # ?shallow=1";
+    # Antigravity CLI (agy), newest-upstream tracking (2026-11-16):
+    # nixpkgs' antigravity-cli lags Google (fleet pin carries 1.4.8,
+    # upstream is 1.5.20 (2026-11-29). selfhost-it's
+    # flake repackages the official binary and auto-tracks Google's
+    # auto-updater manifest (deterministic update.sh, daily PRs), so
+    # its pin is the newest release. Consumed as an overlay in
+    # nixos/environment (nixpkgs.overlays). To move the pin:
+    # nix flake update antigravity-cli-nix.
+    antigravity-cli-nix = {
+      url = "github:selfhost-it/antigravity-cli-nix";
+      inputs.nixpkgs.follows = "nixpkgs-unstable";
+      inputs.flake-utils.follows = "flake-utils";
+    };
     # determinate.url = "https://flakehub.com/f/DeterminateSystems/determinate/0.1"; # "; #?shallow=1
     ssh-to-age.url = "github:Mic92/ssh-to-age"; # ?shallow=1";
     impermanence.url = "github:Nix-community/impermanence"; # ?shallow=1";
@@ -146,23 +153,12 @@ rec {
       # package flake pins the same rev.
       url = "github:ipetkov/crane/01bc1d404a51a0a07e9d8759cd50a7903e218c82";
     };
-    waybar = {
-      # TODO: use this?
-      url = "github:Alexays/Waybar"; # ?shallow=1";
-    };
     flake-parts = {
       # TODO: use this?
       url = "github:hercules-ci/flake-parts"; # ?shallow=1";
       # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
       # inputs.nixpkgs-lib.follows = "nixpkgs";
       inputs.nixpkgs-lib.follows = "nixpkgs-unstable";
-    };
-    hercules-ci-effects = {
-      url = "github:hercules-ci/hercules-ci-effects"; # ?shallow=1";
-      inputs.flake-parts.follows = "flake-parts";
-      # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
-      #inputs.nixpkgs.follows = "nixpkgs";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
     };
     neovim-src = {
       url = "github:neovim/neovim"; # ?shallow=1";
@@ -176,21 +172,6 @@ rec {
       inputs.flake-parts.follows = "flake-parts";
       inputs.neovim-src.follows = "neovim-src";
     };
-    git-hooks = {
-      url = "github:cachix/git-hooks.nix"; # ?shallow=1";
-      # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
-      #inputs.nixpkgs.follows = "nixpkgs";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
-      inputs.flake-compat.follows = "flake-compat";
-    };
-    zig-overlay = {
-      url = "github:mitchellh/zig-overlay"; # ?shallow=1";
-      # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
-      #inputs.nixpkgs.follows = "nixpkgs";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
-      inputs.flake-compat.follows = "flake-compat";
-      inputs.flake-utils.follows = "flake-utils";
-    };
     nixvim = {
       # url = "github:nix-community/nixvim"; # ?shallow=1";
       url = "github:nix-community/nixvim/main"; # ?shallow=1";
@@ -199,36 +180,6 @@ rec {
       # inputs.nixpkgs.follows = "nixpkgs";
       inputs.nixpkgs.follows = "nixpkgs-unstable";
       inputs.flake-parts.follows = "flake-parts";
-    };
-    nix-darwin = {
-      # TODO: use this?
-      url = "github:lnl7/nix-darwin"; # ?shallow=1";
-      # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
-      #inputs.nixpkgs.follows = "nixpkgs";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
-    };
-    treefmt-nix = {
-      # TODO: use this?
-      url = "github:numtide/treefmt-nix"; # ?shallow=1";
-      # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
-      #inputs.nixpkgs.follows = "nixpkgs";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
-    };
-    nix-topology = {
-      url = "github:oddlama/nix-topology"; # ?shallow=1";
-      # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
-      #inputs.nixpkgs.follows = "nixpkgs";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
-      inputs.flake-utils.follows = "flake-utils";
-      inputs.pre-commit-hooks.follows = "pre-commit-hooks";
-    };
-    pre-commit-hooks = {
-      # TODO: use this?
-      url = "github:cachix/pre-commit-hooks.nix"; # ?shallow=1";
-      # TODO: revert to nixpkgs, relates to 26 breaking changings, either impermanence/nix-sops conflict with systemd-mounts change or the breaking wireless hardening changes
-      #inputs.nixpkgs.follows = "nixpkgs";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
-      inputs.flake-compat.follows = "flake-compat";
     };
     # hyprlang = {
     #   url = "github:hyprwm/hyprlang";
@@ -243,7 +194,6 @@ rec {
       # inputs.flake-utils.follows = "flake-utils";
       # inputs.rust-overlay.follows = "rust-overlay";
     };
-    omnix.url = "github:juspay/omnix"; # ?shallow=1"; # TODO: use this?
     # switch to flakes for hyprland, use module https://wiki.hypr.land/nix/installing-hyprland-on-nixos/
     # hypr-dynamic-cursors = {
     #   url = "github:VirtCode/hypr-dynamic-cursors"; #?shallow=1";
@@ -276,8 +226,21 @@ rec {
     # };
     nixos-hardware.url = "github:nixos/nixos-hardware"; # ?shallow=1";
     # OpenCode 2.x line: developing-today's fork, carrying the model-routing work; the default branch tracks it.
+    # Its mcpx-src input follows THIS flake (`""` is the root flake):
+    # this repo is mcpx's canonical home (pkgs/mcpx), so there is ONE
+    # mcpx source in this flake graph, the same rule the openchamber
+    # follow below states for opencode. Left to the fork's own lock,
+    # the opencode-bundled mcpx was built from whatever code rev that
+    # lock last pinned (d3a0db81), so a fix landed here never reached
+    # amd until someone re-locked the fork: amd's rebuild failed on a
+    # pool test (TestDefaultConfigStdioRunsSupervised) that main had
+    # already fixed. Following the root also makes the bundled mcpx
+    # the same derivation as packages.<system>.mcpx (same pkgs/mcpx
+    # tree, same fleet nixpkgs), so a rebuild builds and tests mcpx
+    # once instead of twice.
     opencode = {
       url = "github:developing-today-forks/opencode";
+      inputs.mcpx-src.follows = "";
     };
     # OpenChamber. Its opencode input follows this flake's
     # `opencode` above: there is ONE opencode source in this flake
@@ -299,8 +262,13 @@ rec {
     # OpenClaw: declarative packaging for the OpenClaw gateway (peer
     # intelligence source on the laptop). Home Manager module + overlay;
     # consumed by home/openclaw. Pinned by flake.lock like everything else.
+    # developing-today fork (code#2257): carries the sessions_spawn
+    # headless patch (allow-sessions-spawn-headless) in the gateway
+    # build; upstream openclaw/nix-openclaw has no such patch. Keep
+    # the fork rebased on upstream; drop the fork when upstream takes
+    # the patch or the gate changes.
     nix-openclaw = {
-      url = "github:openclaw/nix-openclaw";
+      url = "github:developing-today/nix-openclaw";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
     };
@@ -334,10 +302,6 @@ rec {
     claude-desktop = {
       url = "github:aaddrick/claude-desktop-debian";
     };
-    omasnap = {
-      url = "github:tobi/omasnap";
-      flake = false;
-    };
     # --- BEGIN id sub-flake inputs (synced from pkgs/id/flake.nix) ---
     id-nixpkgs.follows = "nixpkgs-unstable";
     id-systems.follows = "systems";
@@ -352,7 +316,6 @@ rec {
       url = "github:nix-community/bun2nix";
       inputs = {
         flake-parts.follows = "id-flake-parts";
-        import-tree.follows = "id-import-tree";
         nixpkgs.follows = "id-nixpkgs";
         systems.follows = "id-systems";
       };

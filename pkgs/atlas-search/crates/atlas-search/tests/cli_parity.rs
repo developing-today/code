@@ -26,6 +26,80 @@ fn expectations() -> Json {
         .expect("parse expectations")
 }
 
+/// Issue #9973: every executed search mints a UUIDv7 `query_id`
+/// and returns it in the envelope — a post-Python field that can
+/// never equal a recorded value. Strip it before an exact
+/// comparison, asserting it was present and well-formed.
+fn strip_query_id(got: &mut Json) -> String {
+    let id = got
+        .as_object_mut()
+        .expect("envelope is an object")
+        .remove("query_id")
+        .expect("envelope carries query_id (issue #9973)");
+    let id = id.as_str().expect("query_id is a string").to_string();
+    assert_eq!(id.len(), 36, "query_id is a UUID: {id}");
+    assert_eq!(id.as_bytes()[14], b'7', "query_id is UUIDv7: {id}");
+    id
+}
+
+/// The Python oracle predates the query-as-data design (#18607,
+/// section 6.3): every Rust envelope also carries the additive
+/// `versions` short form, which the recorded Python envelopes cannot
+/// contain. Additive keys are invisible to readers, so the parity
+/// diff ignores it, as `atlas-core`'s parity test does.
+fn strip_versions(got: &mut Json) {
+    got.as_object_mut()
+        .expect("envelope is an object")
+        .remove("versions");
+}
+
+/// The Python oracle records per-hit `sensitivity` labels in the legacy
+/// ladder spellings (`shareable`, `personal`, ...). Since #19274 the CLI
+/// emits the canonical rung names (#13506), so the parity diff maps the
+/// recorded labels onto their canonical names. Unknown labels stay as
+/// recorded, as the CLI keeps them.
+fn canonical_label(label: &str) -> Option<&'static str> {
+    atlas_core::filters::Sensitivity::from_published_name(label).map(|rung| rung.canonical_name())
+}
+
+fn canonical_sensitivity(want: &Json) -> Json {
+    match want {
+        Json::Object(map) => Json::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let value = match (key.as_str(), value) {
+                        ("sensitivity", Json::String(label)) => canonical_label(label)
+                            .map_or_else(|| value.clone(), |name| Json::String(name.to_owned())),
+                        _ => canonical_sensitivity(value),
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        Json::Array(items) => Json::Array(items.iter().map(canonical_sensitivity).collect()),
+        other => other.clone(),
+    }
+}
+
+/// The text form's session line (title · client · created · kind ·
+/// topics · sensitivity, indented under a search hit, flush left in
+/// get-chunk) ends in ` · <sensitivity>`; map a recorded legacy label
+/// there the same way.
+fn canonical_text_golden(golden: &str) -> String {
+    let mut out: Vec<String> = golden
+        .lines()
+        .map(|line| match line.rsplit_once(" · ") {
+            Some((head, label)) if line.matches(" · ").count() >= 5 => canonical_label(label)
+                .map_or_else(|| line.to_owned(), |name| format!("{head} · {name}")),
+            _ => line.to_owned(),
+        })
+        .collect();
+    if golden.ends_with('\n') {
+        out.push(String::new());
+    }
+    out.join("\n")
+}
+
 fn fixture_spec() -> Json {
     let p = fixtures_dir().join("fixture_spec.json");
     serde_json::from_str(&std::fs::read_to_string(p).expect("read spec")).expect("parse spec")
@@ -99,7 +173,17 @@ fn run_bin(db: &Path, args: &[&str]) -> std::process::Output {
 fn search_tail(name: &str) -> Vec<&'static str> {
     match name {
         "hybrid_default" => vec![],
-        "hybrid_secret_ceiling" => vec!["--max-sensitivity", "secret-bearing"],
+        // The recorded envelope comes from the local Python
+        // CLI at a spelled-out secret ceiling; the matching
+        // disclosure context is the owner's local surface
+        // (#12404) — the CLI's fleet-internal default would
+        // (correctly) withhold the secret-bearing rows.
+        "hybrid_secret_ceiling" => vec![
+            "--max-sensitivity",
+            "secret-bearing",
+            "--context",
+            "local-owner",
+        ],
         "hybrid_shareable_ceiling" => vec!["--max-sensitivity", "shareable"],
         "fts_default" => vec!["--mode", "fts"],
         "vector_default" => vec!["--mode", "vector"],
@@ -141,14 +225,17 @@ fn cli_search_envelopes_match_python() {
             out.status.code(),
             String::from_utf8_lossy(&out.stderr)
         );
-        let got: Json = serde_json::from_slice(&out.stdout)
+        let mut got: Json = serde_json::from_slice(&out.stdout)
             .unwrap_or_else(|e| panic!("case {name}: stdout not JSON: {e}"));
+        strip_query_id(&mut got);
+        strip_versions(&mut got);
+        let want = canonical_sensitivity(&case["envelope"]);
         assert_eq!(
             got,
-            case["envelope"],
+            want,
             "case {name} envelope mismatch\ncli: {}\npython: {}",
             serde_json::to_string_pretty(&got).unwrap(),
-            serde_json::to_string_pretty(&case["envelope"]).unwrap(),
+            serde_json::to_string_pretty(&want).unwrap(),
         );
     }
 }
@@ -184,8 +271,8 @@ fn cli_rejects_unsupported_query_controls_before_backend_work() {
         .join("missing.db");
     for (flags, expected) in [
         (
-            vec!["--jaccard_depth", "5"],
-            "Jaccard controls are not implemented",
+            vec!["--jaccard_threshold", "1.5"],
+            "jaccard_threshold must be a finite number in [0, 1]",
         ),
         (
             vec!["--planner_enabled"],
@@ -264,8 +351,11 @@ fn raw_mode_does_not_widen_the_sensitivity_ceiling() {
     );
     assert!(normal.status.success());
     assert!(raw.status.success());
-    let normal: Json = serde_json::from_slice(&normal.stdout).unwrap();
-    let raw: Json = serde_json::from_slice(&raw.stdout).unwrap();
+    let mut normal: Json = serde_json::from_slice(&normal.stdout).unwrap();
+    let mut raw: Json = serde_json::from_slice(&raw.stdout).unwrap();
+    // Distinct executions mint distinct query_ids (issue #9973);
+    // everything else must be identical.
+    assert_ne!(strip_query_id(&mut raw), strip_query_id(&mut normal));
     assert_eq!(raw, normal, "raw mode must keep the same filters/ceiling");
 }
 
@@ -298,7 +388,12 @@ fn cli_get_chunk_matches_python() {
             String::from_utf8_lossy(&out.stderr)
         );
         let got: Json = serde_json::from_slice(&out.stdout).expect("stdout JSON");
-        assert_eq!(got, case["envelope"], "case {}", case["name"]);
+        assert_eq!(
+            got,
+            canonical_sensitivity(&case["envelope"]),
+            "case {}",
+            case["name"]
+        );
     }
 }
 
@@ -375,9 +470,24 @@ fn cli_text_goldens_match_python() {
             out.status.code(),
             String::from_utf8_lossy(&out.stderr)
         );
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        let (qid_lines, kept): (Vec<&str>, Vec<&str>) =
+            stdout.lines().partition(|l| l.starts_with("query_id: "));
+        if name == "get_chunk_neighbors" {
+            assert!(qid_lines.is_empty(), "get-chunk mints no query_id");
+        } else {
+            assert_eq!(qid_lines.len(), 1, "the CLI prints the query_id");
+            let id = qid_lines[0].trim_start_matches("query_id: ");
+            assert_eq!(id.len(), 36, "printed query_id is a UUID: {id}");
+            assert_eq!(id.as_bytes()[14], b'7', "printed query_id is UUIDv7: {id}");
+        }
+        let mut kept = kept.join("\n");
+        if stdout.ends_with('\n') {
+            kept.push('\n');
+        }
         assert_eq!(
-            String::from_utf8_lossy(&out.stdout),
-            golden,
+            kept,
+            canonical_text_golden(&golden),
             "golden {file} mismatch"
         );
     }
@@ -496,6 +606,8 @@ fn cli_shard_fanout_matches_python_vector_results() {
             String::from_utf8_lossy(&out.stderr)
         );
         let mut got: Json = serde_json::from_slice(&out.stdout).expect("stdout JSON");
+        strip_query_id(&mut got);
+        strip_versions(&mut got);
         let notes = got
             .as_object_mut()
             .unwrap()
@@ -505,7 +617,7 @@ fn cli_shard_fanout_matches_python_vector_results() {
             notes.to_string().contains("shard fan-out"),
             "case {name}: missing fan-out note in {notes}"
         );
-        let mut want = case["envelope"].clone();
+        let mut want = canonical_sensitivity(&case["envelope"]);
         want.as_object_mut().unwrap().remove("notes");
         assert_eq!(
             got,

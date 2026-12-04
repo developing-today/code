@@ -76,6 +76,12 @@ type Options struct {
 	// Runtime is "auto", a kind (deno, bun, node), a name declared in
 	// Setup.Runtimes, or a path or binary name whose basename is a kind.
 	Runtime string
+	// Language is the explicit script-language selection for this run
+	// (script.language / --language / ExecOptions.language): auto,
+	// typescript, javascript, python or roc. Empty means auto. It decides the
+	// language -- and so which generated client is installed -- when no
+	// shebang or configured interpreter dispatch decides first (#1917).
+	Language string
 	// Setup carries the configured runtimes, auto-detection order and
 	// permission profiles. The zero value means the built-ins.
 	Setup Setup
@@ -99,6 +105,14 @@ type Options struct {
 	CollectLogs func(logging.Record)
 	// OnResult receives values a script streamed with emit().
 	OnResult func(logging.Streamed)
+
+	// OnFinal fires when the generated client reports the snippet's
+	// final top-level expression (CODE-19): Run rewrites an inline
+	// source whose last statement is an expression so the client
+	// captures its value, and the record arrives here kept apart
+	// from stdout and from result()/emit() values. Nil drops it,
+	// like OnResult.
+	OnFinal func(logging.Streamed)
 	// OnArtifact receives files a script registered with artifact().
 	OnArtifact func(logging.Artifacted)
 	// OnWarning receives each non-fatal preflight diagnostic, in order,
@@ -145,12 +159,27 @@ type Options struct {
 	AllowRepeat []string
 	// PlaceholderFiles declare additional @names a launcher may use.
 	PlaceholderFiles []string
-	// TypeCheck resolves and checks the generated program before running it.
+	// TypeCheck checks the program before running it: "syntax" asks the
+	// selected runtime's parser only, "types" and "strict" resolve
+	// imports and check types under Deno.
 	TypeCheck string
 	// TypeCheckOnError selects how a failed checker affects execution.
 	TypeCheckOnError string
 	// TypeCheckOnUnsupported selects what to do when the runtime cannot check.
 	TypeCheckOnUnsupported string
+	// TypeCheckDefaulted says the check is on only because a
+	// per-command default switched it on, not because anybody asked:
+	// the Deno-only notice is suppressed then (#1868 point 4). The
+	// zero value is deliberate -- a caller that names a mode in
+	// Options asked for the check.
+	TypeCheckDefaulted bool
+	// CheckJs suppresses the type check for JavaScript entries when
+	// false (#1911 slice 2). True (the default) checks // @ts-check
+	// regions and their .d.ts declarations in types/strict mode.
+	CheckJs bool
+	// Compile is off, auto or always. Compiled output is stored in the
+	// existing WorkRoot directory for this client/dependency catalogue.
+	Compile string
 	// TypeCheckTimeout bounds that check.
 	TypeCheckTimeout time.Duration
 	// Imports selects the preflight import-graph stage: "off" or "report"
@@ -168,6 +197,11 @@ type Options struct {
 	ImportsNetwork string
 	// ImportsTimeout bounds the graph computation.
 	ImportsTimeout time.Duration
+	// Devshell selects the environment the script process runs inside
+	// (script.devshell): "" or "host" runs the runtime directly, and
+	// "flake:<ref>" wraps the spawn in `nix develop <ref> -c`. The CLI
+	// resolves the registry default into it.
+	Devshell       string
 	Stdout, Stderr interface{ Write([]byte) (int, error) }
 	// Stdin is what the script reads. Nil inherits the caller's, which is
 	// right for a terminal and wrong for a daemon: a script run on somebody
@@ -390,9 +424,57 @@ func (o Options) evidenceFile() string {
 }
 
 // Run generates the client, writes the script and executes it.
+// wrapDevshell applies the script.devshell setting to a spawn: "host"
+// (or empty) is the runtime command unchanged; "flake:<ref>" prefixes
+// `nix develop <ref> -c` so the runtime resolves inside the flake's
+// devshell. The environment the caller built is inherited by nix
+// develop unchanged, so MCPX_* values and script.env survive, with the
+// devshell's PATH taking precedence inside. A missing nix or an
+// unknown value is a loud error naming the setting — never a silent
+// host fallback.
+// devshellIsFlake reports whether the setting selects a flake devshell.
+func devshellIsFlake(devshell string) bool {
+	return strings.HasPrefix(devshell, "flake:")
+}
+
+// devshellSpawnName picks the command a spawn should invoke. Under a
+// flake devshell the shell owns command resolution, so the unresolved
+// invocation name is what must reach `nix develop -c`: handing it the
+// host-resolved absolute path would run the host's runtime version
+// inside the shell, defeating the pin (Codex review, PR #8381). On the
+// host the resolved binary is used exactly as before.
+func devshellSpawnName(devshell, bin, invoke string) string {
+	if devshellIsFlake(devshell) && invoke != "" {
+		return invoke
+	}
+	return bin
+}
+
+func wrapDevshell(devshell, bin string, args []string, lookPath func(string) (string, error)) (string, []string, error) {
+	switch {
+	case devshell == "" || devshell == "host":
+		return bin, args, nil
+	case strings.HasPrefix(devshell, "flake:"):
+		ref := strings.TrimPrefix(devshell, "flake:")
+		if ref == "" {
+			return "", nil, fmt.Errorf("script.devshell %q: the flake reference is empty", devshell)
+		}
+		nix, err := lookPath("nix")
+		if err != nil {
+			return "", nil, fmt.Errorf("script.devshell %q requires nix on PATH: %w", devshell, err)
+		}
+		return nix, append([]string{"develop", ref, "-c", bin}, args...), nil
+	default:
+		return "", nil, fmt.Errorf("script.devshell %q: want \"host\" or \"flake:<ref>\"", devshell)
+	}
+}
+
 func Run(ctx context.Context, opts Options) (*Result, error) {
 	if opts.Source == "" && opts.File == "" {
 		return nil, errors.New("runner: need Source or File")
+	}
+	if _, lerr := NormalizeLanguage(opts.Language); lerr != nil {
+		return nil, lerr
 	}
 	// Dispatch ranks 1-2 (#2167): a shebang or a configured interpreter
 	// runs the script under that interpreter, before any JavaScript
@@ -416,20 +498,32 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		// harness path honours what the raw path preserves.
 		opts.Runtime = js.runtime
 		jsEnv = js
-	} else if ScriptLanguage(opts.evidenceFile(), opts.Source) == codegen.Python.Name {
+	} else if lang := EffectiveScriptLanguage(opts.evidenceFile(), opts.Source, opts.Language); lang == codegen.Python.Name || lang == codegen.Roc.Name {
 		// Rank 3: nothing named an interpreter and the script is Python
 		// by extension, so the run is a Python harness run rather than a
 		// TypeScript one. Installing the client is the difference from a
 		// raw dispatch: `import mcpx_client` works, and the script's own
 		// top-level code is the program.
-		d, derr := pythonDispatch(opts)
+		var d *dispatch
+		var derr error
+		if lang == codegen.Roc.Name {
+			d, derr = rocDispatch(opts)
+		} else {
+			d, derr = pythonDispatch(opts)
+		}
 		if derr != nil {
 			return nil, derr
 		}
 		harnessClient(opts, d)
 		return runDispatched(ctx, opts, d)
 	}
-	rt, err := Resolve(opts.Runtime, opts.Permissions, opts.Setup)
+	var rt *Runtime
+	var err error
+	if opts.Compile == "auto" || opts.Compile == "always" {
+		rt, err = ResolveForCompile(opts.Runtime, opts.Permissions, opts.Setup)
+	} else {
+		rt, err = Resolve(opts.Runtime, opts.Permissions, opts.Setup)
+	}
 	if err != nil {
 		// A JavaScript shebang's runtime is looked up against the PATH
 		// the shebang establishes, below, once the run's directory is
@@ -439,11 +533,25 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		// review). The later block fills in Bin, and reports a runtime
 		// that is missing from both.
 		if jsEnv.runtime == "" {
-			return nil, err
-		}
-		rt, err = ResolveDeferred(jsEnv.runtime, opts.Permissions, opts.Setup)
-		if err != nil {
-			return nil, err
+			// A flake devshell may provide a runtime the host lacks:
+			// defer the lookup to the shell the same way the shebang
+			// case below defers it, so the run reaches the spawn and
+			// the shell's pinned runtime is what executes (Codex
+			// review, PR #8381). Only an explicit kind name can be
+			// deferred; auto order has no single name to hand the
+			// shell, so its error stands.
+			if !devshellIsFlake(opts.Devshell) {
+				return nil, err
+			}
+			rt, err = ResolveDeferred(opts.Runtime, opts.Permissions, opts.Setup)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			rt, err = ResolveDeferred(jsEnv.runtime, opts.Permissions, opts.Setup)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -507,7 +615,27 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		// the same program, the same program run twice reuses the path and
 		// so hits the runtime's type-check cache, and a different program
 		// cannot be mistaken for it.
-		src := opts.Prelude + opts.Source
+		source := opts.Source
+		if opts.Export == "" && strings.TrimSpace(opts.Launcher) != LauncherNone && opts.Log != nil && opts.OnFinal != nil && strings.Contains(opts.ClientSource, "__mcpxFinal") && launcherInstallsCaptureGlobal(opts) {
+			// CODE-19: a snippet's final top-level expression is
+			// its result; rewrite it to report through the client
+			// (whose capture global exists only when the client
+			// carries it). With no launcher shim there are no
+			// globals at all, so bare-runtime runs keep their
+			// source too. The rewrite also requires a consumer:
+			// records are demultiplexed only when a Log writer
+			// is set, and a caller without an OnFinal handler
+			// (saved-recipe and resolve executions, for one)
+			// would leak the record into its stderr and lose
+			// the answer, so those sources run as written. A
+			// selected named export is an entry
+			// point with its own result rule, like the default
+			// export the transform itself abstains on. The
+			// transform abstains on anything it cannot classify,
+			// leaving the source as written.
+			source, _ = rewriteFinalExpression(source)
+		}
+		src := opts.Prelude + source
 		sum := sha256.Sum256([]byte(src))
 		scriptPath = filepath.Join(workDir, "script-"+hex.EncodeToString(sum[:])[:16]+".ts")
 		// Written only when absent or different, so a concurrent run of the
@@ -555,6 +683,11 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	// The dependency set is materialised before the launcher and the
 	// type check, because both resolve the script's imports (#1913).
 	var depsFlags []string
+	// depsFileLinkLocked records that the deps block below took the
+	// script directory's lock for its beside-script link, so the
+	// prepared-environment wiring in the imports block does not try
+	// to take the same single-capacity lock a second time.
+	depsFileLinkLocked := false
 	if opts.Deps != nil {
 		projectDir := depsProjectDir(opts)
 		flags, derr := materialiseDeps(workDir, rt.Kind, opts.Deps, opts.File != "", projectDir)
@@ -573,16 +706,16 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 		if opts.Deps.frozenNPM(rt.Kind) {
 			if cerr := installFrozenNPM(runCtx, workDir, opts.Deps, opts.Env); cerr != nil {
-				return nil, cerr
+				return nil, preflightErr(runCtx, cerr)
 			}
 		}
 		if opts.Deps.frozenBun(rt.Kind) {
 			if cerr := installFrozenBun(runCtx, rt.Bin, workDir, opts.Deps, opts.Env); cerr != nil {
-				return nil, cerr
+				return nil, preflightErr(runCtx, cerr)
 			}
 		} else if rt.Kind == KindBun && (opts.Deps.AutoInstall == "fallback" || opts.Deps.AutoInstall == "always") && (len(opts.Deps.Packages) > 0 || opts.Deps.Manifest != "") {
 			if cerr := installBun(runCtx, rt.Bin, workDir, opts.Deps, opts.Env); cerr != nil {
-				return nil, cerr
+				return nil, preflightErr(runCtx, cerr)
 			}
 		}
 		// A file script resolves bare imports from its own directory
@@ -614,9 +747,10 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			}
 			unlock, lerr2 := lockScriptDirs(runCtx, lockDirs...)
 			if lerr2 != nil {
-				return nil, lerr2
+				return nil, preflightErr(runCtx, lerr2)
 			}
 			defer unlock()
+			depsFileLinkLocked = true
 			// The set must also be visible at the selected
 			// manifest's directory: a module ABOVE the entry
 			// script (a helper the script imports from its
@@ -633,10 +767,16 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 
+	// programPath is the program itself, before a launcher takes its
+	// place as what the runtime is handed: the syntax check parses the
+	// program, not the generated launcher around it (#1911 slice 3).
+	var programPath string
+
 	// A module with a default export is a program with an entry point; one
 	// without is a program that ran on import. Supporting both is what lets a
 	// single file be imported as a library and still invoked directly.
 	{
+		programPath = scriptPath
 		launcher, lerr := writeLauncher(workDir, scriptPath, opts.Export,
 			opts.Phases, opts.CaptureConsole, opts)
 		if lerr != nil {
@@ -681,7 +821,10 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			rt.Bin = abs
 		}
 	}
-	if rt.Kind == KindNode {
+	if opts.Compile == "off" && rt.Kind == KindNode && (!devshellIsFlake(opts.Devshell) || rt.Bin != rt.Invoke) {
+		// A devshell-deferred runtime has no host binary to probe: Bin
+		// is still the bare name the shell will resolve. Probing it
+		// here would fail the run before the shell gets its chance.
 		if err := checkNodeTransformTypes(rt.Bin); err != nil {
 			return nil, err
 		}
@@ -690,7 +833,36 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	// Checked after the launcher is written, because the launcher is what
 	// actually gets run and therefore what has to be valid. Doing it here
 	// also means a broken import is found before a single server starts.
-	if mode := opts.TypeCheck; mode != "" && mode != string(preflight.TypeCheckOff) {
+	// script.checkJs=false suppresses JavaScript checking without
+	// changing TypeScript checking (#1911 slice 2). Key on the user
+	// script, not the generated launcher, which is always TypeScript.
+	checkEntry := opts.File
+	if checkEntry == "" {
+		checkEntry = scriptPath
+	}
+	if opts.TypeCheck == string(preflight.TypeCheckSyntax) {
+		// Syntax only (#1911 slice 3): the selected runtime's own
+		// parser reads the program, with no import resolved and no
+		// type checked. script.checkJs is about type checking
+		// JavaScript, so it does not gate a parse.
+		timeout := opts.TypeCheckTimeout
+		if timeout == 0 {
+			timeout = defaults.TypecheckTimeout
+		}
+		entry := programPath
+		if entry == "" {
+			entry = scriptPath
+		}
+		rep := preflight.SyntaxCheck(ctx, preflight.SyntaxRuntime{Kind: rt.Kind, Bin: rt.Bin}, entry, timeout, opts.Dir,
+			opts.TypeCheckOnError, opts.TypeCheckOnUnsupported, !opts.TypeCheckDefaulted)
+		if err := rep.Err(); err != nil {
+			return nil, err
+		}
+		for _, w := range rep.Warnings() {
+			reportWarning(opts, w)
+		}
+	} else if mode := opts.TypeCheck; mode != "" && mode != string(preflight.TypeCheckOff) &&
+		!preflight.ShouldSkipJSCheck(checkEntry, opts.CheckJs) {
 		timeout := opts.TypeCheckTimeout
 		if timeout == 0 {
 			timeout = defaults.TypecheckTimeout
@@ -704,9 +876,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		// checker the flags its own runtime would carry for this set
 		// (Codex review, PR #6111).
 		checkerFlags := checkerDepsFlags(rt.Kind, opts.TypeCheckOnUnsupported, opts.Deps, depsFlags)
-		rep := preflight.TypeCheckWithPolicy(ctx, rt.Bin, scriptPath, preflight.TypeCheckMode(mode), timeout,
+		rep := preflight.TypeCheckWithPolicyExplicit(ctx, rt.Bin, scriptPath, preflight.TypeCheckMode(mode), timeout,
 			append(append([]string{}, rt.ConfigArgs...), checkerFlags...), opts.Dir,
-			opts.TypeCheckOnError, opts.TypeCheckOnUnsupported)
+			opts.TypeCheckOnError, opts.TypeCheckOnUnsupported, !opts.TypeCheckDefaulted)
 		if err := rep.Err(); err != nil {
 			return nil, err
 		}
@@ -764,19 +936,88 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 				preflight.DynamicImportMode(opts.ImportsOnDynamic), timeout,
 				append(append([]string{}, rt.ConfigArgs...), depsFlags...), execDir, resolveOpts)
 		}
+		if rep.Prepared != nil {
+			defer rep.Prepared.ReleaseWarmLeases()
+		}
 		if err := rep.Err(); err != nil {
 			return nil, err
 		}
 		for _, w := range rep.Warnings() {
 			reportWarning(opts, w)
 		}
+		// Stage 3 of #1915: when the pipeline prepared an environment
+		// for this run's resolved imports, point the run at it; when
+		// it prepared none, clear the link an earlier prepare run
+		// left, so this run does not silently keep importing it. A
+		// text script never prepares (CheckImportsText resolves no
+		// graph), so only file runs reach the wiring.
+		if opts.File != "" {
+			release, pflags, perr := pointRunAtPreparedEnv(runCtx, opts, rt.Kind, rep.Prepared, workDir, depsFileLinkLocked)
+			if perr != nil {
+				return nil, perr
+			}
+			if len(pflags) > 0 {
+				// The Deno form of the wiring speaks in flags
+				// (--import-map), spliced before the script path
+				// exactly as the deps block's flags are.
+				inner := rt.Args
+				rt.Args = func(script string) []string {
+					a := inner(script)
+					out := append([]string{}, a[:len(a)-1]...)
+					out = append(out, pflags...)
+					return append(out, a[len(a)-1])
+				}
+			}
+			if release != nil {
+				defer release()
+			}
+		}
+	}
+
+	// Compile only after checks have run against the source launcher. The
+	// bundle is a content-addressed file inside this run's existing WorkRoot,
+	// so it follows the catalogue/dependency lifecycle rather than creating a
+	// second cache. Keep the normal path byte-for-byte direct when compilation
+	// is off, and let auto use Node's own parser capability before bundling.
+	compiled := false
+	if compile, cerr := preflight.ShouldCompile(runCtx, opts.Compile,
+		preflight.SyntaxRuntime{Kind: string(rt.Kind), Bin: rt.Bin}, scriptPath); cerr != nil {
+		return nil, cerr
+	} else if compile {
+		source, rerr := os.ReadFile(scriptPath)
+		if rerr != nil {
+			return nil, fmt.Errorf("read script before compilation: %w", rerr)
+		}
+		sum := sha256.Sum256(source)
+		compiledPath := filepath.Join(workDir, "compiled-"+hex.EncodeToString(sum[:])[:16]+".mjs")
+		if err := preflight.Compile(runCtx, "", scriptPath, compiledPath); err != nil {
+			return nil, err
+		}
+		scriptPath = compiledPath
+		compiled = true
 	}
 
 	// Every supported runtime passes anything after the script path straight
 	// through to the script, so no "--" separator is needed.
-	args := append(rt.Args(scriptPath), opts.Args...)
+	runtimeArgs := rt.Args(scriptPath)
+	ext := strings.ToLower(filepath.Ext(scriptPath))
+	typescript := ext == ".ts" || ext == ".mts" || ext == ".cts" || ext == ".tsx"
+	if rt.Kind == KindNode && (compiled || (opts.Compile != "" && opts.Compile != "off" && !typescript)) {
+		filtered := runtimeArgs[:0]
+		for _, arg := range runtimeArgs {
+			if arg != "--experimental-transform-types" {
+				filtered = append(filtered, arg)
+			}
+		}
+		runtimeArgs = filtered
+	}
+	args := append(runtimeArgs, opts.Args...)
 
-	cmd := exec.Command(rt.Bin, args...)
+	bin, cmdArgs, werr := wrapDevshell(opts.Devshell, devshellSpawnName(opts.Devshell, rt.Bin, rt.Invoke), args, exec.LookPath)
+	if werr != nil {
+		return nil, werr
+	}
+	cmd := exec.Command(bin, cmdArgs...)
 	// The script.cwd policy decides the working directory. The default,
 	// caller, inherits the caller's directory rather than the script's:
 	// a relative path in a script should mean what it means on the
@@ -827,6 +1068,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 				Collect:     opts.CollectLogs,
 				Result:      opts.OnResult,
 				Artifact:    opts.OnArtifact,
+				Final:       opts.OnFinal,
 			})
 		}()
 		defer func() {
@@ -903,6 +1145,24 @@ var fileScriptLocks sync.Map // map[string]chan struct{}
 // vice versa) cannot deadlock by acquiring in opposite orders
 // (Codex review, PR #2589). The returned function releases every
 // acquired lock.
+// preflightErr preserves the run deadline's signal on a preparation
+// failure. The ctx-bound preflight steps (dependency installs,
+// directory-lock waits) run on the run's timeout context, but an
+// install killed by that context reports only "signal: killed", so
+// without this wrap a pre-execution timeout is indistinguishable
+// from a plain startup failure downstream (Codex review, PR #9205).
+// When the context has fired, its error leads and the step's own
+// error stays in the chain; otherwise the error passes unchanged.
+func preflightErr(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if cerr := ctx.Err(); cerr != nil && !errors.Is(err, cerr) {
+		return fmt.Errorf("%w: %w", cerr, err)
+	}
+	return err
+}
+
 func lockScriptDirs(ctx context.Context, dirs ...string) (func(), error) {
 	cleaned := make([]string, 0, len(dirs))
 	seen := map[string]bool{}
@@ -1064,6 +1324,323 @@ func linkNodeModules(scriptDir, workDir string) error {
 	return nil
 }
 
+// pointRunAtPreparedEnv points a file run at the environment stage
+// 3 of #1915 prepared for its resolved imports, in the form its
+// runtime consumes. Node and Bun take the node_modules form: the
+// prepared entry's node_modules is linked beside the script and at
+// the selected manifest's directory when the two differ -- the same
+// two placements the declared-dependency set gets from
+// linkDepsForFileRun, because a module above the entry script
+// resolves bare imports from the manifest's scope, never from the
+// script's child directory. Deno takes
+// the import-map form (pointDenoRunAtPreparedEnv), rendered from the
+// same entry and passed with --import-map; a map is not
+// directory-scoped, so it needs no second placement. The returned
+// function releases what the wiring holds (the locked directories'
+// locks, unless the deps block already holds them, and the cache
+// lease) and is deferred by Run, so both are held until the process
+// exits; the
+// returned flags, when any, are spliced into the run's arguments by
+// Run the same way the deps block's flags are.
+//
+// When the run prepared no environment -- report mode, an empty
+// resolved set, or no graph to resolve -- the wiring instead removes
+// a prepared link an earlier prepare run left at either placement,
+// so a run that did not ask for a prepared set does not silently
+// keep importing one: the same discipline linkNodeModules applies
+// to a set-less deps run.
+//
+// A prepared entry whose node_modules is gone is an error, not a
+// fall-back: prepare reported success, so running on without the
+// environment would surface the same missing packages as a runtime
+// module error -- the failure shape the pipeline exists to replace.
+func pointRunAtPreparedEnv(ctx context.Context, opts Options, kind string, prepared *preflight.PreparedSet, workDir string, alreadyLocked bool) (func(), []string, error) {
+	if kind == KindDeno {
+		return pointDenoRunAtPreparedEnv(prepared, workDir)
+	}
+	if kind != KindNode && kind != KindBun {
+		return nil, nil, nil
+	}
+	abs, err := filepath.Abs(opts.File)
+	if err != nil {
+		return nil, nil, err
+	}
+	scriptDir := filepath.Dir(abs)
+	manifestDir := preparedManifestScope(opts, scriptDir)
+	if prepared == nil || (prepared.Dir == "" && len(prepared.PreparedSubsets) == 0) {
+		if alreadyLocked {
+			removePreparedLink(scriptDir)
+			if manifestDir != "" {
+				removePreparedLink(manifestDir)
+			}
+			return nil, nil, nil
+		}
+		// The removal is a link change like any other: take the
+		// directories' locks and hold them for the run, so a
+		// concurrent prepare run cannot swap a prepared link in
+		// under this run -- or have its own link removed from
+		// under it.
+		lockDirs := []string{scriptDir}
+		if manifestDir != "" {
+			lockDirs = append(lockDirs, manifestDir)
+		}
+		unlock, lerr := lockScriptDirs(ctx, lockDirs...)
+		if lerr != nil {
+			return nil, nil, preflightErr(ctx, lerr)
+		}
+		removePreparedLink(scriptDir)
+		if manifestDir != "" {
+			removePreparedLink(manifestDir)
+		}
+		return unlock, nil, nil
+	}
+	if prepared.Dir != "" {
+		modules := filepath.Join(prepared.Dir, "node_modules")
+		if st, serr := os.Stat(modules); serr != nil || !st.IsDir() {
+			return nil, nil, fmt.Errorf("imports: the prepared dependency environment at %s has no node_modules to run against", prepared.Dir)
+		}
+	}
+	// Lease the cache entry for the run's lifetime so pruning cannot
+	// delete it from under a live exec (#1908) -- the same lease the
+	// exec workdir takes above.
+	var lease *cache.Lease
+	if prepared.Dir != "" {
+		if l, lerr := cache.Acquire(prepared.Dir); lerr == nil {
+			lease = l
+		}
+	}
+	release := func() {
+		if lease != nil {
+			lease.Release()
+		}
+	}
+	lockDirs := make([]string, 0, 2+len(prepared.PreparedSubsets))
+	lockDirs = append(lockDirs, scriptDir)
+	if manifestDir != "" {
+		lockDirs = append(lockDirs, manifestDir)
+	}
+	for _, subset := range prepared.PreparedSubsets {
+		if subset.ManifestDir != "" {
+			lockDirs = append(lockDirs, subset.ManifestDir)
+		}
+	}
+	if !alreadyLocked {
+		// Acquire every placement in one sorted pass so overlapping
+		// project scopes cannot deadlock between concurrent runs. The
+		// deps block already owns the entry script/manifest locks when
+		// alreadyLocked is true.
+		unlock, lerr := lockScriptDirs(ctx, lockDirs...)
+		if lerr != nil {
+			release()
+			return nil, nil, preflightErr(ctx, lerr)
+		}
+		inner := release
+		release = func() { unlock(); inner() }
+	} else {
+		// The deps block owns only the script and entry-manifest scopes;
+		// acquire foreign scopes together, without re-taking those locks.
+		var foreignDirs []string
+		for _, subset := range prepared.PreparedSubsets {
+			if subset.ManifestDir != "" && filepath.Clean(subset.ManifestDir) != filepath.Clean(scriptDir) && filepath.Clean(subset.ManifestDir) != filepath.Clean(manifestDir) {
+				foreignDirs = append(foreignDirs, subset.ManifestDir)
+			}
+		}
+		if len(foreignDirs) > 0 {
+			unlock, lerr := lockScriptDirs(ctx, foreignDirs...)
+			if lerr != nil {
+				release()
+				return nil, nil, preflightErr(ctx, lerr)
+			}
+			inner := release
+			release = func() { unlock(); inner() }
+		}
+	}
+	if prepared.Dir != "" {
+		if lerr := linkPreparedNodeModules(scriptDir, prepared.Dir, workDir); lerr != nil {
+			release()
+			return nil, nil, fmt.Errorf("imports: link the prepared environment beside the script: %w", lerr)
+		}
+		if manifestDir != "" {
+			if lerr := linkPreparedNodeModules(manifestDir, prepared.Dir, workDir); lerr != nil {
+				release()
+				return nil, nil, fmt.Errorf("imports: link the prepared environment at the manifest's directory: %w", lerr)
+			}
+		}
+	}
+	for _, subset := range prepared.PreparedSubsets {
+		if subset.ManifestDir == "" || subset.Dir == "" {
+			release()
+			return nil, nil, fmt.Errorf("imports: prepared cross-project subset has no manifest scope or cache directory")
+		}
+		subsetModules := filepath.Join(subset.Dir, "node_modules")
+		if st, serr := os.Stat(subsetModules); serr != nil || !st.IsDir() {
+			release()
+			return nil, nil, fmt.Errorf("imports: prepared cross-project environment at %s has no node_modules to run against", subset.Dir)
+		}
+		lease, lerr := cache.Acquire(subset.Dir)
+		if lerr != nil {
+			release()
+			return nil, nil, fmt.Errorf("imports: lease cross-project environment at %s: %w", subset.Dir, lerr)
+		}
+		inner := release
+		release = func() { lease.Release(); inner() }
+		changed, lerr := linkPreparedNodeModulesOwned(subset.ManifestDir, subset.Dir, workDir)
+		if lerr != nil {
+			release()
+			return nil, nil, fmt.Errorf("imports: link the prepared environment for %s: %w", subset.ManifestPath, lerr)
+		}
+		if changed {
+			inner := release
+			release = func() {
+				removePreparedNodeModulesLink(subset.ManifestDir, subset.Dir)
+				inner()
+			}
+		}
+	}
+	return release, nil, nil
+}
+
+// preparedManifestScope returns the directory of the manifest the
+// run's dependency set was selected from, when it names a scope the
+// beside-script link does not already cover: the directory a module
+// above the entry script resolves bare imports from. It is the
+// manifest placement linkDepsForFileRun gives the declared set --
+// the input the prepared pipeline did not have when its wiring
+// first landed (#1915). No manifest, or a manifest in the script's
+// own directory, leaves the beside-script link as the only
+// placement.
+func preparedManifestScope(opts Options, scriptDir string) string {
+	if opts.Deps == nil {
+		return ""
+	}
+	md := opts.Deps.ManifestDir
+	if md == "" || filepath.Clean(md) == filepath.Clean(scriptDir) {
+		return ""
+	}
+	return md
+}
+
+// linkPreparedNodeModules symlinks a prepared environment's
+// node_modules at a placement directory -- beside a file script, or
+// at the selected manifest's directory -- so bare imports resolving
+// from that directory reach the environment stage 3 materialised.
+// What already sits at that path decides, by the same rules as
+// linkNodeModules:
+//   - a real install or directory is the project's own and wins
+//     untouched;
+//   - a symlink to THIS environment is already right;
+//   - a symlink to an earlier prepared environment, or to a runner
+//     workdir's materialised set, is stale the moment the resolved
+//     set changes, so it is refreshed;
+//   - a dangling link is replaced only when one of those mechanisms
+//     left it; any other symlink is left as the project put it.
+func linkPreparedNodeModules(scriptDir, preparedDir, workDir string) error {
+	_, err := linkPreparedNodeModulesOwned(scriptDir, preparedDir, workDir)
+	return err
+}
+
+// linkPreparedNodeModulesOwned has the same ownership rules as
+// linkPreparedNodeModules and reports whether this call created or refreshed
+// the symlink. Subset links are removed at run end only when this call owned
+// the change and the target still matches the prepared cache entry.
+func linkPreparedNodeModulesOwned(scriptDir, preparedDir, workDir string) (bool, error) {
+	modules := filepath.Join(preparedDir, "node_modules")
+	link := filepath.Join(scriptDir, "node_modules")
+	fi, err := os.Lstat(link)
+	if err != nil {
+		if err := os.Symlink(modules, link); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if fi.Mode()&os.ModeSymlink == 0 {
+		return false, nil // a real directory or file: the project's own
+	}
+	target, rerr := os.Readlink(link)
+	if rerr != nil {
+		return false, nil
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(scriptDir, target)
+	}
+	target = filepath.Clean(target)
+	if target == filepath.Clean(modules) {
+		return false, nil // already points at this environment
+	}
+	if _, serr := os.Stat(target); serr != nil {
+		if !preflight.IsPreparedNodeModules(target) && !runnerOwnedLinkTarget(target, workDir) {
+			return false, nil
+		}
+		if err := os.Remove(link); err != nil {
+			return false, err
+		}
+		if err := os.Symlink(modules, link); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if preflight.IsPreparedNodeModules(target) {
+		if err := os.Remove(link); err != nil {
+			return false, err
+		}
+		if err := os.Symlink(modules, link); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if _, serr := os.Stat(filepath.Join(filepath.Dir(target), clientFileName)); serr == nil {
+		if err := os.Remove(link); err != nil {
+			return false, err
+		}
+		if err := os.Symlink(modules, link); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func removePreparedNodeModulesLink(scope, preparedDir string) {
+	link := filepath.Join(scope, "node_modules")
+	fi, err := os.Lstat(link)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return
+	}
+	target, err := os.Readlink(link)
+	if err != nil {
+		return
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(scope, target)
+	}
+	if filepath.Clean(target) == filepath.Clean(filepath.Join(preparedDir, "node_modules")) {
+		_ = os.Remove(link)
+	}
+}
+
+// removePreparedLink removes the node_modules link at a placement
+// directory when it points at a prepared environment, so a run that
+// prepared none does not keep importing an earlier run's set. Links
+// to anything else -- a workdir set, a user target, a real
+// directory -- are left exactly as they are.
+func removePreparedLink(scriptDir string) {
+	link := filepath.Join(scriptDir, "node_modules")
+	fi, err := os.Lstat(link)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return
+	}
+	target, rerr := os.Readlink(link)
+	if rerr != nil {
+		return
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(scriptDir, target)
+	}
+	if preflight.IsPreparedNodeModules(filepath.Clean(target)) {
+		_ = os.Remove(link)
+	}
+}
+
 // writeIfChanged avoids touching mtime when content is identical, which keeps
 // the runtime's compile cache warm across runs.
 func writeIfChanged(path, content string) error {
@@ -1112,6 +1689,30 @@ func textScanSource(opts Options, scriptPath string) string {
 		scan += "\n" + string(b)
 	}
 	return scan
+}
+
+// launcherInstallsCaptureGlobal reports whether the selected
+// launcher actually installs the globals (installGlobals), which is
+// what defines __mcpxFinal at run time. The built-in launcher always
+// does. A custom template does only when it reaches the globals --
+// through the @globals placeholder or by calling installGlobals
+// itself; a template that references @import or @entry but never
+// @globals leaves __mcpxFinal undefined, so the CODE-19 rewrite must
+// not run for it (CODE-19 review, PR #9344).
+func launcherInstallsCaptureGlobal(opts Options) bool {
+	custom := strings.TrimSpace(opts.Launcher)
+	if custom == "" {
+		return true
+	}
+	if strings.Contains(custom, "installGlobals(") {
+		return true
+	}
+	for _, p := range launcher.Used(launcher.Template{Text: custom}) {
+		if p == launcher.Globals {
+			return true
+		}
+	}
+	return false
 }
 
 // LauncherNone given as the launcher means no shim at all: the script is
@@ -1280,17 +1881,25 @@ func expandCustom(text string, opts Options, scriptPath, base, export string,
 	// Braced, so that a template naming @entry twice produces two runs rather
 	// than a redeclaration error. Allowing a repeat and then emitting code
 	// that cannot compile would be a worse answer than refusing it outright.
+	// The export is known here, so the selection is made in Go rather
+	// than emitted as a ternary on a string literal: a constant condition
+	// is TS2872/TS2873 under deno check, and run checks by default
+	// (#1868 point 4), so the generated launcher must itself type check.
+	pick, call := "(mod as any).default", "await entry(argv)"
+	if export != "" {
+		pick, call = "(mod as any)["+jsonString(export)+"]", "await entry(...argv)"
+	}
 	entryBlock := fmt.Sprintf(`{
   %s
-  const entry = %s ? (mod as any)[%s] : (mod as any).default;
+  const entry = %s;
   if (typeof entry === "function") {
-    const __v = %s ? await entry(...argv) : await entry(argv);
+    const __v = %s;
     result.value = __v;
     if (__v !== undefined) {
       console.log(typeof __v === "string" ? __v : JSON.stringify(__v, null, 2));
     }
   }
-}`, importLine, jsonString(export), jsonString(export), jsonString(export))
+}`, importLine, pick, call)
 
 	fill := launcher.Fill{
 		launcher.Header:    launcherHeader(scriptPath, base, export),
@@ -1337,7 +1946,16 @@ func expandCustom(text string, opts Options, scriptPath, base, export string,
 		fmt.Fprintf(os.Stderr,
 			"mcpx: %s refers to neither @entry nor @import, so the script will not run\n", name)
 	}
-	return launcher.Expand(tpl, fill, launcher.Options{AllowRepeat: allow, Defs: defs})
+	out, err := launcher.Expand(tpl, fill, launcher.Options{AllowRepeat: allow, Defs: defs})
+	if err != nil {
+		return "", err
+	}
+	// The same ambient reference the built-in launcher carries: without
+	// it a checked run (the default for run, #1868 point 4) reports
+	// "Cannot find name 'log'" for every script that uses a global. A
+	// triple-slash directive only counts at the top of the file, so it
+	// goes first whatever the template puts there.
+	return "/// <reference path=\"./" + GlobalsFileName + "\" />\n" + out, nil
 }
 
 func referencesEntry(t launcher.Template) bool {

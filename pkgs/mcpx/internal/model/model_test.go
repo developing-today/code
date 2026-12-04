@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -351,6 +352,40 @@ func TestProfileFallbackUsesProviderKeyedSettingsInOrder(t *testing.T) {
 	}
 }
 
+func TestProfileStopsOnPaymentRequired(t *testing.T) {
+	var firstHits, secondHits atomic.Int32
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		firstHits.Add(1)
+		http.Error(w, "synthetic billing response", http.StatusPaymentRequired)
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		secondHits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer second.Close()
+
+	provider, err := Resolve(Config{
+		DefaultModel:         "ordered",
+		ProviderSettingsJSON: `{"first":{"baseURL":"` + first.URL + `"},"second":{"baseURL":"` + second.URL + `"}}`,
+		ProfilesJSON:         `{"ordered":{"models":["first/test","second/test"]}}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = provider.Generate(context.Background(), Request{Messages: []Message{{Role: "user", Content: "test"}}})
+	var paymentRequired *PaymentRequiredError
+	if !errors.As(err, &paymentRequired) || paymentRequired.Provider != "first" {
+		t.Fatalf("want payment-required error for first provider, got %v", err)
+	}
+	if firstHits.Load() != 1 || secondHits.Load() != 0 {
+		t.Fatalf("attempts first=%d second=%d, want 1 and 0", firstHits.Load(), secondHits.Load())
+	}
+	if strings.Contains(err.Error(), "synthetic billing response") {
+		t.Fatal("provider billing response appeared in the model error")
+	}
+}
+
 func TestProfileSkipsProviderWithUnsetExplicitKeyVariable(t *testing.T) {
 	var calls []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -418,5 +453,113 @@ func TestProfileSettingsRejectInvalidJSON(t *testing.T) {
 		if _, err := Resolve(cfg); err == nil {
 			t.Errorf("Resolve(%+v) succeeded with invalid JSON", cfg)
 		}
+	}
+}
+
+// Oracle for the routing guarantee (script-generate contract section
+// 3): a provider-qualified id naming a different provider is refused
+// before any request is sent -- the fake server must see no hit --
+// while a matching prefix and a bare id are served as before.
+func TestOpenAIProviderRefusesMismatchedProviderPrefix(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"gpt-test","choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	p := NewOpenAIProvider("openai", srv.URL, "", time.Second)
+	if _, err := p.Generate(context.Background(), Request{Model: "anthropic/claude-test"}); !errors.Is(err, ErrWrongProvider) {
+		t.Fatalf("mismatched prefix: err = %v, want ErrWrongProvider", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("mismatched prefix reached the endpoint: %d hits, want 0", hits.Load())
+	}
+	for _, id := range []string{"openai/gpt-test", "gpt-test", "OpenAI/gpt-test"} {
+		if _, err := p.Generate(context.Background(), Request{Model: id}); err != nil {
+			t.Fatalf("model %q: err = %v, want served", id, err)
+		}
+	}
+	if hits.Load() != 3 {
+		t.Fatalf("matching/bare ids: %d hits, want 3", hits.Load())
+	}
+}
+
+// A model.default naming another provider is not stripped into this
+// provider's default: a call naming no model reports unavailable
+// instead of sending the other provider's model to this endpoint.
+func TestResolveMismatchedDefaultModelIsNotStripped(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"x","choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	defer srv.Close()
+	p, err := Resolve(Config{Provider: "openai", BaseURL: srv.URL, DefaultModel: "anthropic/claude-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Generate(context.Background(), Request{}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable (no model named for this provider)", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("mismatched default reached the endpoint: %d hits, want 0", hits.Load())
+	}
+}
+
+// Oracle for typed profile exhaustion (contract section 6): a chain
+// that reached a provider and failed reports that provider's failure,
+// not ErrUnavailable.
+func TestProfileExhaustionPreservesProviderFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, "boom")
+	}))
+	defer srv.Close()
+	p, err := Resolve(Config{
+		ProviderSettingsJSON: `{"openai":{"baseURL":"` + srv.URL + `"}}`,
+		ProfilesJSON:         `{"p":{"models":["openai/gpt-test"]}}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.Generate(context.Background(), Request{Model: "p"})
+	if err == nil {
+		t.Fatal("err = nil, want the provider failure")
+	}
+	if errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, must not classify an attempted provider failure as ErrUnavailable", err)
+	}
+	if !strings.Contains(err.Error(), "HTTP 500") {
+		t.Fatalf("err = %v, want the last provider failure (HTTP 500) preserved", err)
+	}
+}
+
+// On exhaustion an expired overall deadline classifies as a timeout:
+// the returned error wraps the context deadline error, not
+// ErrUnavailable and not the per-attempt failure text.
+func TestProfileExhaustionDeadlineIsTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Answer far slower than the caller's deadline: the call
+		// must give up on the deadline, not on this answer.
+		time.Sleep(2 * time.Second)
+	}))
+	defer srv.Close()
+	p, err := Resolve(Config{
+		ProviderSettingsJSON: `{"openai":{"baseURL":"` + srv.URL + `"}}`,
+		ProfilesJSON:         `{"p":{"models":["openai/gpt-test"]}}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err = p.Generate(ctx, Request{Model: "p"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	if errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, must not classify a deadline exhaustion as ErrUnavailable", err)
 	}
 }

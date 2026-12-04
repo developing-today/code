@@ -44,6 +44,7 @@ excluded=(
   default
   test-e2e
   nixos-serve
+  nixos-world-host
   nixos-e2e
   nixos-playwright-e2e
   nixos-integration
@@ -51,6 +52,7 @@ excluded=(
   test-web
   test-int
   crash-gate
+  planted-bug-check
 )
 
 # normalise_names: read names on stdin, print one clean name per line —
