@@ -898,6 +898,13 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain("/api/aa.json");
   });
 
+  test("Site 2 renders an empty six-model comparison tray and catalog controls", () => {
+    const html = renderAa(FIXTURE_AA, PROV);
+    expect(html).toContain('id="xpl-compare-tray"');
+    expect(html).toContain("Compare up to six catalog models side by side");
+    expect(html).toContain("data-compare-model");
+  });
+
   test("null and absent sections render honest banners, no tables", () => {
     const missing = renderAa(null, PROV);
     expect(missing).toContain("has not reached the dashboard yet");
