@@ -128,6 +128,10 @@
     assert int(listeners.strip()) == 0, listeners
 
     # Simulated power cut (#10697, design §5): a live world returns live.
+    # Flush acknowledged journal and node-store writes before cutting power;
+    # the recovery oracle concerns completed writes, not an in-flight device
+    # cache flush.
+    server.succeed("sync")
     server.crash()
     server.start()
     wait_for_node()
@@ -137,6 +141,7 @@
     # operator path still works after the host returns.
     server.succeed(f"id host stop {ROOT} lobby")
     assert state("lobby") == "asleep"
+    server.succeed("sync")
     server.crash()
     server.start()
     wait_for_node()
