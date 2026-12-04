@@ -33,11 +33,14 @@ Mastermind := {}.{
     ## The permitted text command is exactly four ASCII digits 1 through 6.
     guess_text : State, Str -> Try(State, Failure)
     guess_text = |state, command| {
-        bytes = Str.to_utf8(command)
-        if List.len(bytes) == 4 and List.all(bytes, |byte| byte >= 49 and byte <= 54) {
-            guess(state, List.map(bytes, |byte| (byte - 48).to_u64()))
-        } else {
-            Err(Failure.BadGuess)
+        if Str.count_utf8_bytes(command) != 4 { Err(Failure.BadGuess) }
+        else {
+            bytes = Str.to_utf8(command)
+            if List.all(bytes, |byte| byte >= 49 and byte <= 54) {
+                guess(state, List.map(bytes, |byte| (byte - 48).to_u64()))
+            } else {
+                Err(Failure.BadGuess)
+            }
         }
     }
 
