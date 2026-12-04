@@ -213,3 +213,25 @@ fn completeness_claim_matches_row_statuses() {
         );
     }
 }
+
+#[test]
+fn bridge_retained_batches_are_gated_before_the_store_commit() {
+    let rows = parse_rows(&inventory_text());
+    let bridge = rows
+        .iter()
+        .find(|row| row.id == "P-WR-02")
+        .expect("the retained-event store path must remain in the inventory");
+
+    assert_eq!(
+        bridge.status, "gated",
+        "Bridge batch receives still bypass signed-carrier admission before EventStore commit"
+    );
+    assert!(
+        bridge.gate.contains("Bridge") && bridge.gate.contains("EventsAdmission"),
+        "P-WR-02 must name the Bridge receive path and the signed-carrier admission gate"
+    );
+    assert_ne!(
+        bridge.bypass, "MISSING",
+        "the Bridge receive path needs a test proving refused carriers leave the store unchanged"
+    );
+}
