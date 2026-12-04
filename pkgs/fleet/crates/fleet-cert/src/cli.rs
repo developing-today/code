@@ -42,7 +42,7 @@ Groups and verbs (spec §6.1 tree; status as built):
   bundle   inspect
   format   convert | verify
   inventory list | show | search | audit
-  key      generate | inspect | import | export | rotate
+  key      generate | inspect | import | export | escrow | restore | rotate
   publish  plan | apply --bundle <dir> --staging-dir <dir> | verify (status deferred, production-gated)
   dns      plan | render | verify (offline CAA + TLSA/DANE change-sets)
   batch    validate | plan | apply | status (reviewed, all-or-nothing)
@@ -499,10 +499,45 @@ fn key_cmd(args: &[String], json_out: bool) -> Result<i32> {
             ))
         }
         "export" => {
-            let p = parse_args(rest, &["algorithm", "in", "out", "format"], &["json"])?;
+            let p = parse_args(
+                rest,
+                &["algorithm", "in", "out", "format", "recipient"],
+                &["json", "private"],
+            )?;
             let algorithm = parse_key_algorithm(&p)?;
             let input = PathBuf::from(p.require("in", "key export")?);
             let out = PathBuf::from(p.require("out", "key export")?);
+            if p.has("private") {
+                if p.get("format").is_some_and(|format| format != "age") {
+                    return Err(CertError::usage(
+                        "private-key export only supports the encrypted age format",
+                    ));
+                }
+                let recipient = p.require("recipient", "private key export")?;
+                let fingerprint = encrypt_private_key(&algorithm, &input, &out, &recipient)?;
+                return Ok(emit(
+                    json_out,
+                    format!(
+                        "Exported encrypted {} private key to {} (age v1)\n  public-key SHA-256: {fingerprint}\n  plaintext private material: not written\n",
+                        algorithm.info().name,
+                        out.display()
+                    ),
+                    json!({
+                        "algorithm": algorithm.info().name,
+                        "private_key": input.display().to_string(),
+                        "encrypted_private_key": out.display().to_string(),
+                        "encoding": "age-encryption.org/v1",
+                        "public_key_fingerprint_sha256": fingerprint,
+                        "private_material_encrypted": true,
+                        "plaintext_private_material_written": false,
+                    }),
+                ));
+            }
+            if p.has("recipient") {
+                return Err(CertError::usage(
+                    "--recipient is only valid with private-key export",
+                ));
+            }
             let pem = match p.get("format").unwrap_or("pem") {
                 "pem" => true,
                 "der" => false,
@@ -515,9 +550,8 @@ fn key_cmd(args: &[String], json_out: bool) -> Result<i32> {
             let pkcs8 = std::fs::read(&input).map_err(|e| {
                 CertError::policy(format!("cannot read private key {}: {e}", input.display()))
             })?;
-            // Export is the public half only (SubjectPublicKeyInfo).
-            // Private-key export and escrow stay behind the custody
-            // gates of #9155; nothing here writes private material.
+            // Without --private, export is the public half only
+            // (SubjectPublicKeyInfo).
             let public = engine::inspect_key(algorithm, &pkcs8)?;
             let spki = engine::public_key_spki_der(algorithm, &public);
             let fingerprint = crate::bundle::sha256_hex(&public);
@@ -548,6 +582,88 @@ fn key_cmd(args: &[String], json_out: bool) -> Result<i32> {
                     out.display()
                 ),
                 value,
+            ))
+        }
+        "escrow" => {
+            let p = parse_args(rest, &["algorithm", "in", "out", "recipient"], &["json"])?;
+            let algorithm = parse_key_algorithm(&p)?;
+            let input = PathBuf::from(p.require("in", "key escrow")?);
+            let out = PathBuf::from(p.require("out", "key escrow")?);
+            let recipient = p.require("recipient", "key escrow")?;
+            let fingerprint = encrypt_private_key(&algorithm, &input, &out, &recipient)?;
+            Ok(emit(
+                json_out,
+                format!(
+                    "Escrowed {} private key to {} (age v1)\n  public-key SHA-256: {fingerprint}\n  plaintext private material: not written\n",
+                    algorithm.info().name,
+                    out.display()
+                ),
+                json!({
+                    "algorithm": algorithm.info().name,
+                    "private_key": input.display().to_string(),
+                    "escrow_file": out.display().to_string(),
+                    "encoding": "age-encryption.org/v1",
+                    "public_key_fingerprint_sha256": fingerprint,
+                    "private_material_encrypted": true,
+                    "plaintext_private_material_written": false,
+                }),
+            ))
+        }
+        "restore" => {
+            let p = parse_args(
+                rest,
+                &["algorithm", "in", "identity-file", "out"],
+                &["json"],
+            )?;
+            let algorithm = parse_key_algorithm(&p)?;
+            let input = PathBuf::from(p.require("in", "key restore")?);
+            let identity_file = PathBuf::from(p.require("identity-file", "key restore")?);
+            let out = PathBuf::from(p.require("out", "key restore")?);
+            let identity_text = std::fs::read_to_string(&identity_file).map_err(|e| {
+                CertError::policy(format!(
+                    "cannot read age identity file {}: {e}",
+                    identity_file.display()
+                ))
+            })?;
+            let identity_text = age::secrecy::SecretString::from(identity_text);
+            let identity_line = identity_text
+                .expose_secret()
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty() && !line.starts_with('#'))
+                .ok_or_else(|| CertError::policy("age identity file contains no identity"))?;
+            let identity: age::pq::Identity = identity_line
+                .parse()
+                .map_err(|_| CertError::policy("age identity file has an invalid PQ identity"))?;
+            drop(identity_text);
+            let encrypted = std::fs::read(&input).map_err(|e| {
+                CertError::policy(format!(
+                    "cannot read age escrow file {}: {e}",
+                    input.display()
+                ))
+            })?;
+            let pkcs8 = zeroize::Zeroizing::new(
+                age::decrypt(&identity, &encrypted)
+                    .map_err(|_| CertError::policy("could not decrypt age escrow file"))?,
+            );
+            let public = engine::inspect_key(algorithm, pkcs8.as_slice())?;
+            let fingerprint = crate::bundle::sha256_hex(&public);
+            write_new_file(&out, pkcs8.as_slice(), true, "restored private key")?;
+            Ok(emit(
+                json_out,
+                format!(
+                    "Restored {} private key to {} (PKCS#8 DER)\n  public-key SHA-256: {fingerprint}\n",
+                    algorithm.info().name,
+                    out.display()
+                ),
+                json!({
+                    "algorithm": algorithm.info().name,
+                    "escrow_file": input.display().to_string(),
+                    "private_key": out.display().to_string(),
+                    "encoding": "PKCS#8 DER",
+                    "public_key_fingerprint_sha256": fingerprint,
+                    "private_material_emitted": false,
+                }),
             ))
         }
         "rotate" => {
@@ -600,9 +716,29 @@ fn key_cmd(args: &[String], json_out: bool) -> Result<i32> {
             ))
         }
         other => Err(CertError::usage(format!(
-            "unknown key verb '{other}' (generate | inspect | import | export | rotate)"
+            "unknown key verb '{other}' (generate | inspect | import | export | escrow | restore | rotate)"
         ))),
     }
+}
+
+fn encrypt_private_key(
+    algorithm: &AlgorithmId,
+    input: &Path,
+    out: &Path,
+    recipient_text: &str,
+) -> Result<String> {
+    let pkcs8 = zeroize::Zeroizing::new(std::fs::read(input).map_err(|e| {
+        CertError::policy(format!("cannot read private key {}: {e}", input.display()))
+    })?);
+    let public = engine::inspect_key(*algorithm, pkcs8.as_slice())?;
+    let recipient: age::pq::Recipient = recipient_text
+        .trim()
+        .parse()
+        .map_err(|_| CertError::usage("--recipient must be an age post-quantum recipient"))?;
+    let encrypted = age::encrypt(&recipient, pkcs8.as_slice())
+        .map_err(|_| CertError::engine("could not encrypt private key for age recipient"))?;
+    write_new_file(out, &encrypted, true, "age-encrypted private key")?;
+    Ok(crate::bundle::sha256_hex(&public))
 }
 
 /// Write `bytes` to a new file at `path`, refusing to replace anything
@@ -3306,8 +3442,69 @@ mod key_ceremony_tests {
         assert!(escrowed.is_ok(), "escrow failed: {escrowed:?}");
 
         let encrypted = std::fs::read(&escrow_path).expect("age escrow file");
+        assert!(encrypted.starts_with(b"age-encryption.org/v1"));
         assert_ne!(encrypted, original);
-        assert!(!encrypted.windows(original.len()).any(|w| w == original));
+        assert!(
+            !encrypted
+                .windows(original.len())
+                .any(|w| w == original.as_slice())
+        );
+        let no_overwrite_escrow = key_cmd(
+            &args(&[
+                "escrow",
+                "--algorithm",
+                "p256",
+                "--in",
+                &key_path.to_string_lossy(),
+                "--out",
+                &escrow_path.to_string_lossy(),
+                "--recipient",
+                &recipient,
+            ]),
+            true,
+        );
+        assert!(no_overwrite_escrow.is_err());
+        assert_eq!(std::fs::read(&escrow_path).unwrap(), encrypted);
+
+        let export_path = dir.join("private-export.age");
+        let private_export = key_cmd(
+            &args(&[
+                "export",
+                "--private",
+                "--algorithm",
+                "p256",
+                "--in",
+                &key_path.to_string_lossy(),
+                "--out",
+                &export_path.to_string_lossy(),
+                "--format",
+                "age",
+                "--recipient",
+                &recipient,
+            ]),
+            true,
+        );
+        assert!(
+            private_export.is_ok(),
+            "private export failed: {private_export:?}"
+        );
+        let private_exported = std::fs::read(&export_path).expect("encrypted private export");
+        assert_eq!(
+            age::decrypt(&identity, &private_exported).expect("decrypt private export"),
+            original
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&export_path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
 
         let restored_path = dir.join("restored.pk8");
         let restored = key_cmd(
@@ -3331,6 +3528,71 @@ mod key_ceremony_tests {
             engine::inspect_key(AlgorithmId::P256, &recovered).unwrap(),
             engine::inspect_key(AlgorithmId::P256, &original).unwrap()
         );
+
+        // Wrong algorithms and wrong identities fail before a private
+        // output file is created; restores also never replace a file.
+        let wrong_algorithm_path = dir.join("wrong-algorithm.pk8");
+        let wrong_algorithm = key_cmd(
+            &args(&[
+                "restore",
+                "--algorithm",
+                "ed25519",
+                "--in",
+                &escrow_path.to_string_lossy(),
+                "--identity-file",
+                &identity_path.to_string_lossy(),
+                "--out",
+                &wrong_algorithm_path.to_string_lossy(),
+            ]),
+            true,
+        );
+        assert!(wrong_algorithm.is_err());
+        assert!(!wrong_algorithm_path.exists());
+
+        let other_identity = age::pq::Identity::generate();
+        let other_identity_text = other_identity.to_string();
+        let other_identity_path = dir.join("other.identity");
+        write_new_file(
+            &other_identity_path,
+            other_identity_text.expose_secret().as_bytes(),
+            true,
+            "other test escrow identity",
+        )
+        .unwrap();
+        let wrong_identity_path = dir.join("wrong-identity.pk8");
+        let wrong_identity = key_cmd(
+            &args(&[
+                "restore",
+                "--algorithm",
+                "p256",
+                "--in",
+                &escrow_path.to_string_lossy(),
+                "--identity-file",
+                &other_identity_path.to_string_lossy(),
+                "--out",
+                &wrong_identity_path.to_string_lossy(),
+            ]),
+            true,
+        );
+        assert!(wrong_identity.is_err());
+        assert!(!wrong_identity_path.exists());
+
+        let no_overwrite = key_cmd(
+            &args(&[
+                "restore",
+                "--algorithm",
+                "p256",
+                "--in",
+                &escrow_path.to_string_lossy(),
+                "--identity-file",
+                &identity_path.to_string_lossy(),
+                "--out",
+                &restored_path.to_string_lossy(),
+            ]),
+            true,
+        );
+        assert!(no_overwrite.is_err());
+        assert_eq!(std::fs::read(&restored_path).unwrap(), original);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

@@ -1547,6 +1547,7 @@ dependencies = [
  "sha2",
  "time",
  "x509-parser",
+ "zeroize",
 ]
 
 [[package]]
