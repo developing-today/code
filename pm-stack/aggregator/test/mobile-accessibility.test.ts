@@ -126,7 +126,7 @@ describe("MOB-04 shared accessible interaction components", () => {
     expect(card.indexOf('<h2><a ')).toBeGreaterThanOrEqual(0);
     expect(card.indexOf('<h2><a ')).toBeLessThan(card.indexOf("Owner: operations"));
     expect(card).toContain('href="/work/item-1"');
-    expect(filter).toContain('<form method="get"');
+    expect(filter).toMatch(/<form[^>]*method="get"/);
     expect(filter).toContain('<label for="work-filter">Work view</label>');
     expect(filter).toContain('<select id="work-filter" name="view"');
     expect(filter).toContain('<option value="ready" selected>Ready</option>');
