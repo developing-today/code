@@ -23,7 +23,7 @@
 // the Rust proof of concept pins.
 
 import { bytesToHex } from "./ed25519.ts";
-import { parseEvent, type SignedEvent } from "./event.ts";
+import { decodeEvent, parseEvent, type SignedEvent } from "./event.ts";
 import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
 
 function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
@@ -391,23 +391,24 @@ export class BridgeStore {
 
   /** Production Bridge ingress: require authenticated receipt evidence
    * for this binding, topic, and exact wire batch before any mutation. */
-  ingestVerifiedBatch(
-    entries: (SignedEvent | { malformed: string })[],
+  async ingestVerifiedBatch(
     receipt: VerifiedBridgeBatch,
     bindingId: string,
     topic: "push" | "ws",
     wireBatch: Uint8Array,
     rawEvents: Uint8Array[],
     nowMs: number,
-  ): IngestOutcome[] {
+  ): Promise<IngestOutcome[]> {
     assertVerifiedBridgeBatch(receipt, bindingId, topic, wireBatch);
-    if (!sameBytes(encodeWireBatch(rawEvents), wireBatch) || entries.length !== rawEvents.length) {
-      throw new Error("Bridge entries do not match the receipted batch");
+    if (!sameBytes(encodeWireBatch(rawEvents), wireBatch)) {
+      throw new Error("Bridge events do not match the receipted batch");
     }
-    for (let index = 0; index < entries.length; index++) {
-      const entry = entries[index];
-      if (entry && !("malformed" in entry) && !sameBytes(entry.bytes, rawEvents[index])) {
-        throw new Error("Bridge event bytes do not match the receipted batch");
+    const entries: (SignedEvent | { malformed: string })[] = [];
+    for (const bytes of rawEvents) {
+      try {
+        entries.push(await decodeEvent(bytes));
+      } catch (error) {
+        entries.push({ malformed: error instanceof Error ? error.message : String(error) });
       }
     }
     return this.ingestBatch(entries, nowMs);

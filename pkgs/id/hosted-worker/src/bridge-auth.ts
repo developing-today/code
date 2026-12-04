@@ -63,18 +63,29 @@ function mintVerifiedBridgePeer(
 
 /** Restores a capability persisted after successful WebSocket AUTH.
  * The random receipt ID must already exist in the authenticated store. */
-export function restoreVerifiedBridgePeer(
+export async function restoreVerifiedBridgePeer(
   store: BridgeStore,
   receiptId: string,
   bindingId: string,
   peerId: string,
   topic: AuthContext,
-): VerifiedBridgePeer | null {
+): Promise<VerifiedBridgePeer | null> {
   const raw = store.metaGet(`bridge:verified-peer:${receiptId}`);
   if (!raw) return null;
   try {
-    const persisted = JSON.parse(raw) as { bindingId: string; peerId: string; topic: AuthContext };
+    const persisted = JSON.parse(raw) as {
+      bindingId: string;
+      peerId: string;
+      topic: AuthContext;
+      nonce: string;
+      signatureHex: string;
+    };
     if (persisted.bindingId !== bindingId || persisted.peerId !== peerId || persisted.topic !== topic) return null;
+    const key = hexToBytes(peerId);
+    const signature = hexToBytes(persisted.signatureHex);
+    if (key.length !== 32 || signature.length !== 64) return null;
+    const transcript = authTranscript(bindingId, persisted.nonce, topic, bodyHashHex(new Uint8Array(0)));
+    if (!(await verifyEd25519(key, signature, transcript))) return null;
     return mintVerifiedBridgePeer(bindingId, peerId, topic, receiptId);
   } catch {
     return null;
@@ -179,7 +190,13 @@ export async function verifyProof(
   if (receiptId) {
     store.metaSet(
       `bridge:verified-peer:${receiptId}`,
-      JSON.stringify({ bindingId: args.bindingId, peerId: args.irohHex, topic: args.context }),
+      JSON.stringify({
+        bindingId: args.bindingId,
+        peerId: args.irohHex,
+        topic: args.context,
+        nonce: args.nonce,
+        signatureHex: args.signatureHex,
+      }),
     );
   }
   return mintVerifiedBridgePeer(args.bindingId, args.irohHex, args.context, receiptId);

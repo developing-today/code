@@ -1711,7 +1711,6 @@ export class UserDO {
         this.commitPoint();
         const receipt = mintVerifiedBridgeBatch(peer, body);
         const outcomes = await store.ingestVerifiedBatch(
-          entries,
           receipt,
           bindingId,
           "push",

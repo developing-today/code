@@ -57,7 +57,7 @@ function captureBatchReceipts(store: BridgeStore): unknown[] {
   const mutable = store as unknown as { ingestVerifiedBatch: (...args: unknown[]) => unknown };
   const original = mutable.ingestVerifiedBatch.bind(store);
   mutable.ingestVerifiedBatch = (...args) => {
-    receipts.push(args[1]);
+    receipts.push(args[0]);
     return original(...args);
   };
   return receipts;
@@ -213,7 +213,7 @@ test("authenticated WebSocket BATCH passes its verified receipt to the store", a
   }
 });
 
-test("a verified receipt cannot be paired with event entries from different bytes", async () => {
+test("a verified receipt cannot be paired with event bytes from another batch", async () => {
   const bound = await importIdKey(new Uint8Array(32).fill(51));
   const alice = await importIdKey(new Uint8Array(32).fill(62));
   const mallory = await importIdKey(new Uint8Array(32).fill(63));
@@ -225,10 +225,10 @@ test("a verified receipt cannot be paired with event entries from different byte
     ingestVerifiedBatch: (...args: unknown[]) => unknown;
   };
   const original = mutable.ingestVerifiedBatch.bind(serverStore);
-  mutable.ingestVerifiedBatch = (entries, ...rest) => {
-    const altered = [...(entries as (SignedEvent | { malformed: string })[])];
-    altered[0] = substitute;
-    return original(altered, ...rest);
+  mutable.ingestVerifiedBatch = (receipt, bindingId, topic, wireBatch, rawEvents, nowMs) => {
+    const altered = [...(rawEvents as Uint8Array[])];
+    altered[0] = substitute.bytes;
+    return original(receipt, bindingId, topic, wireBatch, altered, nowMs);
   };
 
   await assert.rejects(runSession(clientStore, serverStore, bound, bound), /do not match the receipted batch/);

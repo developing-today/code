@@ -392,7 +392,6 @@ export interface SyncEventStore {
   heldEvent(id: string): Awaitable<HeldEvent | null>;
   ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Awaitable<IngestOutcome[]>;
   ingestVerifiedBatch(
-    entries: (SignedEvent | { malformed: string })[],
     receipt: import("./bridge-auth.ts").VerifiedBridgeBatch,
     bindingId: string,
     topic: "push" | "ws",
@@ -490,6 +489,7 @@ export class BridgeSessionServer {
   private spent = 0;
   private closed = false;
   private tokenIssued = false;
+  private resumePeerPending: Promise<VerifiedBridgePeer | null> | null = null;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(private opts: ServerSessionOptions) {
@@ -499,6 +499,13 @@ export class BridgeSessionServer {
     // settles once this message is handled and its snapshot taken.
     this.opts.transport.onMessage((data) => {
       this.queue = this.queue.then(async () => {
+        if (this.resumePeerPending) {
+          const peer = await this.resumePeerPending;
+          this.resumePeerPending = null;
+          if (!peer) return this.fail("auth_resume_failed", "the stored WebSocket peer proof is invalid");
+          this.verifiedPeer = peer;
+          this.authed = true;
+        }
         await this.onMessage(data);
         if (!this.opts.onSettled) return;
         try {
@@ -516,21 +523,14 @@ export class BridgeSessionServer {
     });
     const resume = this.opts.resume;
     if (resume) {
-      this.authed = resume.authed;
-      if (resume.authed && resume.peerReceiptId) {
-        this.verifiedPeer = restoreVerifiedBridgePeer(
+      if (resume.authed) {
+        this.resumePeerPending = restoreVerifiedBridgePeer(
           this.opts.store,
-          resume.peerReceiptId,
+          resume.peerReceiptId ?? "",
           this.opts.bindingId,
           this.opts.irohHex,
           "ws",
         );
-      }
-      if (resume.authed && !this.verifiedPeer) {
-        this.authed = false;
-        this.closed = true;
-        this.opts.transport.close();
-        return;
       }
       this.announced = resume.announced;
       this.learned = new Set(resume.learned);
@@ -740,7 +740,6 @@ export class BridgeSessionServer {
     }
     const receipt = mintVerifiedBridgeBatch(this.verifiedPeer, payload);
     const outcomes = await this.events.ingestVerifiedBatch(
-      entries,
       receipt,
       this.opts.bindingId,
       "ws",
