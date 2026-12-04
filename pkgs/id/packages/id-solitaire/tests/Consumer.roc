@@ -1,3 +1,4 @@
+import sol.Archive
 import sol.Checkpoint
 import sol.Command
 import sol.Deal
@@ -67,5 +68,13 @@ open_session = |deal| Session.start(deal)
 
 expect match open_session(["CA"]) {
     Err(Deal.Failure.BadSize(1)) => Bool.True
+    _ => Bool.False
+}
+
+read_local_archive : Str -> Try(Checkpoint.Record, Archive.Failure)
+read_local_archive = |text| Archive.decode(text)
+
+expect match read_local_archive("not an archive") {
+    Err(Archive.Failure.BadFrame) => Bool.True
     _ => Bool.False
 }
