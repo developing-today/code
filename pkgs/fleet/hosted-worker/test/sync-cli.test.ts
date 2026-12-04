@@ -77,6 +77,38 @@ test("--add-status names the initial status every add carries", () => {
   if (first.op === "add-issue") assert.equal(first.status, "In Progress");
 });
 
+test("sync project --set-field carries the script's non-Status fields", () => {
+  const request = parseProjectSyncCliArgs([
+    "--owner",
+    "developing-today",
+    "--project",
+    "4",
+    "--set-field",
+    "developing-today/code#42=Kind=Epic",
+    "--set-item-field",
+    "PVTI_fixture_9=Horizon=In Progress",
+  ]);
+  assert.deepEqual(request, {
+    project: { owner: "developing-today", number: 4 },
+    ops: [
+      {
+        op: "set-status",
+        itemId: null,
+        issue: { repo: "developing-today/code", number: 42 },
+        field: "Kind",
+        to: "Epic",
+      },
+      {
+        op: "set-status",
+        itemId: "PVTI_fixture_9",
+        issue: null,
+        field: "Horizon",
+        to: "In Progress",
+      },
+    ],
+  });
+});
+
 test("sync project arg refusals are named 400s", () => {
   assert.equal(refusal(() => parseProjectSyncCliArgs(["--owner", "o"])).code, "invalid_sync");
   assert.equal(refusal(() => parseProjectSyncCliArgs(["--owner", "o", "--project", "1"])).code, "invalid_sync");
