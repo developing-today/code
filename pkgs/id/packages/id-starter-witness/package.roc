@@ -7,4 +7,7 @@ package [Witness] {
     snake: "../id-snake/package.roc",
     pong: "../id-pong/package.roc",
     dice: "../id-dice-scorecard/package.roc",
+    cal: "../id-calendar-recurrence/package.roc",
+    pig: "../id-pig/package.roc",
+    brick: "../id-brick-breaker/package.roc",
 }
