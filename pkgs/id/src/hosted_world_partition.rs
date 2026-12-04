@@ -14,8 +14,8 @@
 //!   `hosted_migration` (`[a-z0-9-]`, at most 63 bytes); the name rule
 //!   mirrors [`validate_world_name`] in `id-worlds`
 //!   (`crates/id-worlds/src/world_hub.rs`).
-//! - [`resolve_world`]: partition lookup over a `name -> jurisdiction`
-//!   map. Wrong partition and absent name both yield
+//! - [`resolve_world`]: partition lookup over a `jurisdiction/name ->
+//!   jurisdiction` catalog. Wrong partition and absent name both yield
 //!   [`WorldRefusal::NotFound`], so a same-name world in another
 //!   partition is indistinguishable from nonexistent (criterion 1).
 //! - [`GuestPolicy::Disabled`] with [`check_guest`]: the explicit
@@ -87,6 +87,12 @@ impl WorldPartitionKey {
     pub fn name(&self) -> &str {
         &self.name
     }
+
+    /// The logical catalog key. Both components exclude `/`, so the
+    /// delimiter cannot alias two different `(jurisdiction, name)` pairs.
+    pub fn catalog_key(&self) -> String {
+        format!("{}/{}", self.jurisdiction, self.name)
+    }
 }
 
 fn valid_partition_jurisdiction(label: &str) -> bool {
@@ -127,8 +133,8 @@ pub enum WorldRefusal {
     PartitionMismatch,
 }
 
-/// Resolve `key` against the stored `name -> jurisdiction` map for a
-/// caller whose home jurisdiction is `caller_home`.
+/// Resolve `key` against the stored `jurisdiction/name -> jurisdiction`
+/// catalog for a caller whose home jurisdiction is `caller_home`.
 ///
 /// - Absent name → [`WorldRefusal::NotFound`].
 /// - Present name in a different partition than `key` → `NotFound`
@@ -141,7 +147,7 @@ pub fn resolve_world(
     stored: &BTreeMap<String, String>,
     caller_home: &str,
 ) -> Result<(), WorldRefusal> {
-    match stored.get(key.name()) {
+    match stored.get(&key.catalog_key()) {
         Some(stored_jurisdiction) if stored_jurisdiction == key.jurisdiction() => {}
         _ => return Err(WorldRefusal::NotFound),
     }
@@ -203,7 +209,8 @@ mod tests {
     use proptest::prelude::*;
 
     fn stored_pair(world_jurisdiction: &str) -> BTreeMap<String, String> {
-        BTreeMap::from([("arena".to_string(), world_jurisdiction.to_string())])
+        let key = WorldPartitionKey::parse(world_jurisdiction, "arena").unwrap();
+        BTreeMap::from([(key.catalog_key(), world_jurisdiction.to_string())])
     }
 
     #[test]
@@ -235,14 +242,8 @@ mod tests {
         let us = WorldPartitionKey::parse("us", "arena").unwrap();
         let eu = WorldPartitionKey::parse("eu", "arena").unwrap();
         let stored = BTreeMap::from([
-            (
-                format!("{}/{}", us.jurisdiction(), us.name()),
-                "us".to_owned(),
-            ),
-            (
-                format!("{}/{}", eu.jurisdiction(), eu.name()),
-                "eu".to_owned(),
-            ),
+            (us.catalog_key(), "us".to_owned()),
+            (eu.catalog_key(), "eu".to_owned()),
         ]);
 
         // The catalog holds both same-name worlds under their full partition
@@ -252,10 +253,7 @@ mod tests {
 
         // A name present only in another partition is observationally the
         // same as a name absent from the catalog.
-        let other_partition = BTreeMap::from([(
-            format!("{}/{}", eu.jurisdiction(), eu.name()),
-            "eu".to_owned(),
-        )]);
+        let other_partition = BTreeMap::from([(eu.catalog_key(), "eu".to_owned())]);
         let missing = WorldPartitionKey::parse("us", "missing").unwrap();
         assert_eq!(
             resolve_world(&us, &other_partition, "us"),
