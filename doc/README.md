@@ -42,6 +42,8 @@ When migrating or filing material, ask which kind it is before choosing a home: 
 
 ## Research packages
 
+- `2026-12-04T17-00-52Z_verification_cloudflare-first-frontier-14866-after-19409/` — #19716 slice of #14866: live frontier re-verification after the #19409 record — tracker unchanged, five children moved on their own records: CF-9 #14949's 2026-12-04 recheck (timer fired 05:04:11 CST, deferred a second time on the active-session guard; health still on version 7d3dcebe, edition absent; next timer 2026-12-05 05:04:03 CST) and #16850's recheck (in-window activation deferred by the same guard; task 26555 parked), plus #14946/#14951/#14950 roster movement. Roster 18 children with this slice (4 closed / 14 open). Author: Archer lane 1037-J.
+
 - `2026-12-04T15-53-21Z_verification_sso-h-roster-9086-linkage/` — #19658 slice of #9086: H1–H7 are now all native sub-issues of #9086 (H1–H4 linked by 0822-O, H5 #14263 / H6 #14264 / H7 #14265 linked by 0922-J after read-back showed only four linked); roster states H1/H2/H5/H7 closed, H3/H4/H6 open. Author: Archer lane 0922-J (takeover of 0822-O).
 
 - `2026-12-04T16-49-34Z_verification_hosted-editions-frontier-9078/` — #19659 slice of #9078: open frontier is exactly #9079 (PM service Workers edition) and #9086 (SSO relying-party); all other components A-H + self-hosted tier closed, plus later slices #19340/#19431 closed. Author: Archer lane 0922-J (takeover of 0822-O); record PR completed by lane 1037-I discharging WAKE-0922J-RECORDPRS.
