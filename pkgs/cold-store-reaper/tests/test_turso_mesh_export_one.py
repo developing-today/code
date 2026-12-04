@@ -7,8 +7,8 @@ Oracles:
   match the export-turso mesh-output contract.
 - The closed class-A name set is exhaustive: every member is rejected in
   class-B mode before the fake network is invoked.
-- The existing ``test_export_turso`` class-A wrapper cases remain part of
-  the same suite and guard the default invocation.
+- The class-A default still exports a class-A name, while path-safety and
+  injected dump failures produce the expected result before any R2 write.
 """
 
 import sqlite3
@@ -87,6 +87,78 @@ class TestTursoMeshExportOne(unittest.TestCase):
         self.assertIn("dump.test/general-5/dump", argv_logs[2])
         self.assertFalse(any("/databases/atlas/" in log for log in argv_logs))
         self.assertFalse(any("/databases/fleet-queue/" in log for log in argv_logs))
+
+    def test_class_a_default_mode_still_exports_class_a_database(self):
+        root = self.fixture.capture.parent
+        dump_out = root / "class-a.sql"
+        sqlite_out = root / "class-a.db"
+        result = self.run_wrapper(
+            [
+                "--db",
+                "fleet-queue",
+                "--dump",
+                str(dump_out),
+                "--sqlite",
+                str(sqlite_out),
+            ],
+            extra_env={
+                "STUB_DB_LIST": (
+                    '{"databases":[{"Name":"fleet-queue",'
+                    '"Hostname":"fleet-queue.example.test"}]}'
+                )
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(dump_out.is_file())
+        self.assertTrue(sqlite_out.is_file())
+        self.assertFalse((self.fixture.capture / "cold-store.log").exists())
+
+    def test_output_overwrite_is_rejected_before_network(self):
+        root = self.fixture.capture.parent
+        dump_out = root / "already-exists.sql"
+        dump_out.write_text("keep", encoding="utf-8")
+        sqlite_out = root / "mesh.db"
+        result = self.run_wrapper(
+            [
+                "--class",
+                "b",
+                "--db",
+                "general-5",
+                "--dump",
+                str(dump_out),
+                "--sqlite",
+                str(sqlite_out),
+            ]
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("refusing to overwrite", result.stderr)
+        self.assertFalse((self.fixture.capture / "count").exists())
+        self.assertEqual(dump_out.read_text(encoding="utf-8"), "keep")
+
+    def test_class_b_dump_failure_is_reported_without_live_repository_writes(self):
+        root = self.fixture.capture.parent
+        dump_out = root / "failed.sql"
+        sqlite_out = root / "failed.db"
+        source = root / "truncated-dump.sql"
+        source.write_text("BEGIN TRANSACTION;\nCREATE TABLE t (x INTEGER);\n")
+        result = self.run_wrapper(
+            [
+                "--class",
+                "b",
+                "--db",
+                "general-5",
+                "--dump",
+                str(dump_out),
+                "--sqlite",
+                str(sqlite_out),
+            ],
+            extra_env={"STUB_DUMP_BODY_FILE": str(source)},
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("general-5", result.stderr)
+        self.assertFalse(dump_out.exists())
+        self.assertFalse(sqlite_out.exists())
+        self.assertFalse((self.fixture.capture / "cold-store.log").exists())
 
     def test_every_class_a_name_is_rejected_in_class_b_mode_before_network(self):
         for db in ("atlas", "fleet-platform", "fleet-queue"):
