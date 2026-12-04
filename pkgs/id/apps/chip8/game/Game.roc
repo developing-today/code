@@ -125,6 +125,8 @@ apply_json = |model, cmd| {
         raw_count = u64_field(cmd, "count", 1)
         count = if raw_count > 10000 { 10000 } else { raw_count }
         step_n(model, count)
+    } else if kind == "Tick" {
+        tick_timers(model, u64_field(cmd, "count", 1))
     } else if kind == "KeyDown" {
         k = u64_field(cmd, "key", 16)
         if k < 16 { { ..model, keys: set_u8(model.keys, k, 1) } } else { model }
@@ -143,6 +145,8 @@ apply_text = |model, ev| {
     trimmed = trim_ascii(ev)
     if trimmed == "step" {
         step_one(model)
+    } else if trimmed == "tick" {
+        tick_timers(model, 1)
     } else if trimmed == "reset" {
         init(model.rng)
     } else if trimmed == "load" {
@@ -154,6 +158,15 @@ apply_text = |model, ev| {
         model
     }
 }
+
+# Timer ticks are explicit so world, web and stdio replay have the same clock.
+tick_timers : Model, U64 -> Model
+tick_timers = |model, elapsed|
+    { ..model, dt: countdown(model.dt, elapsed), st: countdown(model.st, elapsed) }
+
+countdown : U8, U64 -> U8
+countdown = |remaining, elapsed|
+    if elapsed >= remaining.to_u64() { 0 } else { remaining - elapsed.to_u8_wrap() }
 
 load_hex_rom : Model, Str -> Model
 load_hex_rom = |model, text|
@@ -811,4 +824,22 @@ expect {
     and reloaded.error == ""
     and reloaded.pc == rom_base
     and get_u8(update(reloaded, 1, "step").v, 0) == 3
+}
+
+expect {
+    loaded = update(init(1), 1, "load 6003F0156001F018F107")
+    armed = update(loaded, 1, "{\"kind\":\"Step\",\"count\":4}")
+    unchanged = update(armed, 1, "{\"kind\":\"Tick\",\"count\":0}")
+    ticked = update(unchanged, 1, "tick")
+    resumed = restore(snapshot(ticked))
+    read_delay = update(resumed, 1, "step")
+    expired = update(read_delay, 1, "{\"kind\":\"Tick\",\"count\":300}")
+    default_tick = update(armed, 1, "{\"kind\":\"Tick\"}")
+    armed.dt == 3 and armed.st == 1
+    and unchanged == armed
+    and ticked == { ..armed, dt: 2, st: 0 }
+    and default_tick == ticked
+    and resumed == ticked
+    and get_u8(read_delay.v, 1) == 2
+    and expired == { ..read_delay, dt: 0, st: 0 }
 }
