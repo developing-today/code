@@ -8,12 +8,11 @@
  *
  * Configuration is by name only, from the Worker's environment:
  * - VERSION — plain var, set by the deploy workflow per deploy.
- * - PM_TENANT_DB_URL / PM_TENANT_DB_TOKEN — Worker secrets for the
- *   tenant plane's Turso DB (set with `wrangler secret put`; the
- *   values never appear in this repo). Until they are set the API
- *   routes answer a structured 503 — an unconfigured store is an
- *   honest state, never invented data (#14065) — while /health
- *   keeps answering so the deploy gate can still verify the build.
+ * - TENANCY_DB — central identity/role/tenant-registry D1 binding.
+ * - PM_TENANT_{US,EU,FEDRAMP}_D1 — tenant-store bindings selected
+ *   only from the active principal's central jurisdiction mapping.
+ *   Missing configuration fails closed; a single global store is
+ *   never used as a fallback.
  *
  * The dashboard pages (dashboard/dashboard.ts, #12829) are served
  * first; any path they do not own falls through to the JSON API.
@@ -60,16 +59,25 @@
 import { createDashboardHandler } from "./dashboard/dashboard.ts";
 import { createAsyncReadApiHandler } from "./read-api/async-api.ts";
 import { d1AsyncDb, type D1DatabaseLike } from "./tenant-store/d1.ts";
-import { libsqlHttpDb } from "./tenant-store/libsql-http.ts";
-import { BoardDO } from "./board-do.ts";
+import { BoardDO, boardDoName } from "./board-do.ts";
 import { completeBrowserLogin, startBrowserLogin, type BrowserOAuthDeps } from "./oauth-pkce.ts";
-import { authenticateBrowserSession, logoutBrowserSession } from "./session.ts";
+import { authenticateBrowserSession, logoutBrowserSession, type AuthenticateResult } from "./session.ts";
 import { createSurfaceCHandler, type SurfaceCDeps } from "./surface-c-api.ts";
 import { createAgentCredentialsUiHandler } from "./agent-credentials-ui.ts";
 import type { AgentCredentialStore } from "./agent-credential-store.ts";
 import type { AgentFrontDoorDeps } from "./agent-front-door.ts";
 import type { AccessTokenClaims, AgentCredentialDeps } from "./agent-credentials.ts";
 import type { ResolvedPrincipal } from "./front-door.ts";
+import {
+  createBrowserOAuthComposition,
+  type BrowserOAuthCompositionOptions,
+  type BrowserOAuthEnvironment,
+} from "./browser-oauth-composition.ts";
+import {
+  createD1TenantJurisdictionResolver,
+  routeTenantStore,
+  type TenantStoreRoute,
+} from "./tenant-routing.ts";
 
 export { BoardDO };
 
@@ -92,12 +100,12 @@ export interface SurfaceCComposition {
   generateSecret?: SurfaceCDeps["generateSecret"];
 }
 
-export interface PmServiceEnv {
+export interface PmServiceEnv extends BrowserOAuthEnvironment {
   VERSION?: string;
   DEPLOYED_AT?: string;
-  PM_TENANT_D1?: D1DatabaseLike;
-  PM_TENANT_DB_URL?: string;
-  PM_TENANT_DB_TOKEN?: string;
+  PM_TENANT_US_D1?: D1DatabaseLike;
+  PM_TENANT_EU_D1?: D1DatabaseLike;
+  PM_TENANT_FEDRAMP_D1?: D1DatabaseLike;
   BOARD_DO?: DurableObjectNamespace;
   /** OAuth/session adapters are supplied by the deployment composition. */
   BROWSER_OAUTH?: BrowserOAuthDeps;
@@ -116,7 +124,11 @@ const json = (body: unknown, status = 200): Response =>
 
 const isWorkersDevHost = (hostname: string): boolean => hostname.endsWith(".workers.dev");
 
-export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Promise<Response> {
+export async function handlePmServiceFetch(
+  req: Request,
+  env: PmServiceEnv,
+  oauthOptions: BrowserOAuthCompositionOptions = {},
+): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
   // Health-only on the public workers.dev host (#19525): reject every
@@ -132,19 +144,25 @@ export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Pro
     const ageSeconds = deployedAt === null ? null : Math.floor((nowMs - deployedAtMs) / 1_000);
     return json({ ok: true, service: "pm-service", version: env.VERSION ?? "unknown", deployedAt, ageSeconds });
   }
+  let browserOAuth: BrowserOAuthDeps | null;
+  try {
+    browserOAuth = env.BROWSER_OAUTH ?? (await createBrowserOAuthComposition(env, oauthOptions));
+  } catch {
+    return json({ error: "browser login is not configured" }, 503);
+  }
   if (path === "/login" && req.method === "GET") {
-    if (!env.BROWSER_OAUTH) return json({ error: "browser login is not configured" }, 503);
-    return startBrowserLogin(env.BROWSER_OAUTH);
+    if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
+    return startBrowserLogin(browserOAuth);
   }
   if (path === "/oauth/callback" && req.method === "GET") {
-    if (!env.BROWSER_OAUTH) return json({ error: "browser login is not configured" }, 503);
-    return completeBrowserLogin(req, env.BROWSER_OAUTH);
+    if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
+    return completeBrowserLogin(req, browserOAuth);
   }
   if (path === "/logout" && req.method === "POST") {
-    if (!env.BROWSER_OAUTH) return json({ error: "browser login is not configured" }, 503);
+    if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
     const cookie = await logoutBrowserSession(req, {
-      store: env.BROWSER_OAUTH.sessions,
-      audit: env.BROWSER_OAUTH.audit,
+      store: browserOAuth.sessions,
+      audit: browserOAuth.audit,
     });
     return new Response(null, {
       status: 303,
@@ -153,18 +171,23 @@ export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Pro
   }
   if (isSurfaceCPath(path)) {
     if (!env.SURFACE_C) return json({ error: "surface C is not configured" }, 503);
+    if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
     const composition = env.SURFACE_C;
     // H4's injected owner-session resolver, wired to the H3 core:
     // the browser session cookie, re-resolved against live roles on
     // every mint/revoke, exactly as the session gate below does.
     const resolveOwnerSession = async (request: Request): Promise<ResolvedPrincipal | null> => {
-      if (!env.BROWSER_OAUTH) return null;
-      const auth = await authenticateBrowserSession(request, {
-        store: env.BROWSER_OAUTH.sessions,
-        resolveLivePrincipal: env.BROWSER_OAUTH.resolveLivePrincipal,
-        now: env.BROWSER_OAUTH.now,
-      });
-      return auth.ok ? auth.principal : null;
+      if (!browserOAuth) return null;
+      try {
+        const auth = await authenticateBrowserSession(request, {
+          store: browserOAuth.sessions,
+          resolveLivePrincipal: browserOAuth.resolveLivePrincipal,
+          now: browserOAuth.now,
+        });
+        return auth.ok ? auth.principal : null;
+      } catch {
+        return null;
+      }
     };
     return createSurfaceCHandler({
       store: composition.store,
@@ -178,24 +201,26 @@ export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Pro
     })(req);
   }
   let sessionSetCookie: string | null = null;
-  if (env.BROWSER_OAUTH && path !== "/login" && path !== "/oauth/callback") {
-    const auth = await authenticateBrowserSession(req, {
-      store: env.BROWSER_OAUTH.sessions,
-      resolveLivePrincipal: env.BROWSER_OAUTH.resolveLivePrincipal,
-      now: env.BROWSER_OAUTH.now,
-      audit: env.BROWSER_OAUTH.audit,
+  if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
+  let auth: AuthenticateResult;
+  try {
+    auth = await authenticateBrowserSession(req, {
+      store: browserOAuth.sessions,
+      resolveLivePrincipal: browserOAuth.resolveLivePrincipal,
+      now: browserOAuth.now,
+      audit: browserOAuth.audit,
     });
-    if (!auth.ok) return json({ error: "unauthenticated" }, 401);
-    // Fail closed on the resolved principal (#12832): a session that
-    // resolves to no binding, or to a binding with no live role
-    // grants, opens nothing below — not the UI page, not BoardDO,
-    // not the tenant store. The denial is returned before any
-    // handler runs, so no PM data is produced for it.
-    if (auth.principal.bindingId === "" || auth.principal.roles.length === 0) {
-      return json({ error: "forbidden" }, 403);
-    }
-    sessionSetCookie = auth.setCookie;
+  } catch {
+    return json({ error: "browser authentication is unavailable" }, 503);
   }
+  if (!auth.ok) return json({ error: "unauthenticated" }, 401);
+  // Fail closed on the resolved principal (#12832): a session that
+  // resolves to no binding, or to no live roles, reaches no PM handler.
+  if (auth.principal.bindingId === "" || auth.principal.roles.length === 0) {
+    return json({ error: "forbidden" }, 403);
+  }
+  const principal: ResolvedPrincipal = auth.principal;
+  sessionSetCookie = auth.setCookie;
   // Refresh the sliding cookie expiry on gated responses. Routes
   // below own their responses, so the shared dispatcher wraps the
   // final response here. A WebSocket upgrade response (the BoardDO
@@ -204,7 +229,7 @@ export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Pro
   // already refreshed by authenticateBrowserSession.
   const withSessionCookie = (response: Response): Response => {
     if (sessionSetCookie === null) return response;
-    if (response.status === 101 || "webSocket" in response) return response;
+    if (response.status === 101 || Object.hasOwn(response, "webSocket")) return response;
     const headers = new Headers(response.headers);
     headers.append("set-cookie", sessionSetCookie);
     return new Response(response.body, {
@@ -215,6 +240,27 @@ export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Pro
   };
   const uiPage = createAgentCredentialsUiHandler()(req);
   if (uiPage) return withSessionCookie(uiPage);
+  if (!env.TENANCY_DB) {
+    return withSessionCookie(json({ error: "pm-service tenant routing is not configured" }, 503));
+  }
+  let tenantRoute: TenantStoreRoute;
+  try {
+    tenantRoute = await routeTenantStore(
+      principal.bindingId,
+      createD1TenantJurisdictionResolver(env.TENANCY_DB),
+      {
+        us: env.PM_TENANT_US_D1 ? d1AsyncDb(env.PM_TENANT_US_D1) : undefined,
+        eu: env.PM_TENANT_EU_D1 ? d1AsyncDb(env.PM_TENANT_EU_D1) : undefined,
+        fedramp: env.PM_TENANT_FEDRAMP_D1 ? d1AsyncDb(env.PM_TENANT_FEDRAMP_D1) : undefined,
+      },
+    );
+  } catch {
+    return withSessionCookie(json({ error: "pm-service tenant routing is unavailable" }, 503));
+  }
+  if (!tenantRoute.ok) {
+    const status = tenantRoute.reason === "tenant_unresolved" ? 403 : 503;
+    return withSessionCookie(json({ error: "pm-service tenant store is unavailable" }, status));
+  }
   const boardMatch = /^\/api\/boards\/([^/]+)\/subscribe$/.exec(path);
   if (boardMatch && req.method === "GET") {
     if (!env.BOARD_DO) return json({ error: "BoardDO is not configured" }, 503);
@@ -225,19 +271,20 @@ export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Pro
       return json({ error: "malformed board id" }, 400);
     }
     return withSessionCookie(
-      await env.BOARD_DO.get(env.BOARD_DO.idFromName(boardId)).fetch(
+      await env.BOARD_DO.get(
+        env.BOARD_DO.idFromName(
+          boardDoName({
+            bindingId: principal.bindingId,
+            jurisdiction: tenantRoute.jurisdiction,
+            boardId,
+          }),
+        ),
+      ).fetch(
         new Request(`https://board-do/subscribe${new URL(req.url).search}`, req),
       ),
     );
   }
-  const db = env.PM_TENANT_D1
-    ? d1AsyncDb(env.PM_TENANT_D1)
-    : env.PM_TENANT_DB_URL
-      ? libsqlHttpDb({ url: env.PM_TENANT_DB_URL, token: env.PM_TENANT_DB_TOKEN })
-      : null;
-  if (!db) {
-    return withSessionCookie(json({ error: "pm-service tenant store is not configured" }, 503));
-  }
+  const db = tenantRoute.store;
   const page = await createDashboardHandler({ db })(req);
   if (page) return withSessionCookie(page);
   return withSessionCookie(await createAsyncReadApiHandler({ db })(req));
