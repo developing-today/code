@@ -100,10 +100,16 @@ through `block_in_place`. Waking only the entitled waiter
 (#19336) removed the cliff: 300 and 400 active worlds now finish
 on time with p99 near 2.4–2.6 ms
 ([re-run](../../benches/results/2026-12-03T19-16Z-many-worlds-cliff6-after-burn-wake.md)).
-At 1,000 active worlds the run completes but sustains only about
-820 inputs/s, so a smaller superlinear cost remains between 400
-and 1,000 worlds. These numbers establish the curve's shape on
-this host class, not a product limit.
+At 1,000 active worlds the run completed but sustained only about
+820 inputs/s. That second cliff (#19350) was load-driven: the
+burn budget still ran its grant scan over every queued call under
+its lock, so each grant slowed as the queue grew. Keeping the
+queue in grant order (#19452) holds throughput at about 6,700 to
+7,000 inputs/s from 400 to 1,000 active worlds, where it had
+fallen to 800 to 1,600
+([results](../../benches/results/2026-12-04T00-35Z-many-worlds-second-cliff-sorted-burn-queue.md)).
+These numbers establish the curve's shape on this host class, not
+a product limit.
 
 ## What can move on the scale chain
 
