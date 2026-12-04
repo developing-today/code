@@ -982,6 +982,9 @@
 
                   # Build the binary with web feature
                   cargo build --features web
+                  cargo build --locked -p id-web --example signed_world_e2e
+                  export ID_SIGNED_WORLD_E2E_BIN="$(realpath "''${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/signed_world_e2e")"
+                  test -x "$ID_SIGNED_WORLD_E2E_BIN"
 
                   # Install e2e deps from pre-fetched cache (separate from web deps)
                   E2E_CACHE_DIR=$(mktemp -d)
@@ -1018,6 +1021,17 @@
                     for spec in tests/*.spec.ts; do
                       echo "=== test-e2e isolated per-spec run: $spec ==="
                       node node_modules/@playwright/test/cli.js test "$spec" || e2e_status=1
+                    done
+                    # Reuse the same scheduled build and browsers. A separate
+                    # invocation per spec and browser starts a fresh signed
+                    # loopback server; neither the unsigned default project nor
+                    # the remote-VM fixture is reused (VM parity: #19744).
+                    for project in chromium firefox; do
+                      for spec in signed-world/*.spec.ts; do
+                        echo "=== test-e2e signed $project: $spec ==="
+                        node node_modules/@playwright/test/cli.js test \
+                          --config=signed-world.config.ts --project="$project" "$spec" || e2e_status=1
+                      done
                     done
                     exit $e2e_status
                   )
