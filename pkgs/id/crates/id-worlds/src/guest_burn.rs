@@ -19,7 +19,7 @@
 //!
 //! Permits are granted fairly, not FIFO: the waiting call whose
 //! charge key has the least attained service (settled fuel, decayed
-//! with a one-second half-life) goes first. A world that just burned
+//! with a 100 ms half-life) goes first. A world that just burned
 //! a full fuel budget queues behind a world that has burned almost
 //! nothing, so a light world's wait is about one permit turnover
 //! rather than a rotation through every heavy world.
@@ -80,11 +80,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Half-life of attained service for grant ordering: a key's settled
-/// fuel counts half as much after this long. One second forgives a
-/// burn burst quickly enough that a world which behaved for a few
-/// seconds competes as fresh, while within a burst the heavy keys
-/// stay ordered behind the light ones.
-const ATTAINED_HALF_LIFE: Duration = Duration::from_secs(1);
+/// fuel counts half as much after this long. The shorter window lets
+/// an account that has been quiet regain priority while recent heavy
+/// callers remain ordered behind newly active light callers.
+const ATTAINED_HALF_LIFE: Duration = Duration::from_millis(100);
 
 /// Guest updates below this spend have completed as short calls in
 /// the reference workload (about 2.3M fuel); once a key exceeds it,
@@ -705,6 +704,17 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         panic!("condition not met within the polling bound");
+    }
+
+    #[test]
+    fn guest_burn_attained_service_halves_after_one_half_life() {
+        let now = Instant::now();
+        let charge = KeyCharge {
+            attained: 8.0,
+            attained_at: Some(now - ATTAINED_HALF_LIFE),
+            ..KeyCharge::default()
+        };
+        assert!((charge.attained_at(now) - 4.0).abs() < 1e-9);
     }
 
     /// Oracle: for any logical CPU count above the small-host floor,
