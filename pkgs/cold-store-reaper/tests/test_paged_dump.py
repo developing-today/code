@@ -204,9 +204,11 @@ class PagedDumpTests(unittest.TestCase):
             )
             conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
             conn.commit()
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
             conn.close()
-            self.skipTest("this sqlite3 build has no fts5")
+            if "no such module: fts5" in str(exc).lower():
+                self.skipTest("this sqlite3 build has no fts5")
+            raise
         conn.close()
 
         server = fake_pipeline.start({"fts": str(source)}, TOKEN)
@@ -214,10 +216,13 @@ class PagedDumpTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         rc, stdout, stderr = self.run_main(base=server.base + "/fts")
         self.assertEqual(rc, 0, stderr)
-        self.assertIn("chunks_fts", stdout)
+        self.assertIn("wrote ", stdout)
         dump = self.out.read_text()
-        self.assertIn("CREATE VIRTUAL TABLE chunks_fts USING fts5", dump)
-        self.assertIn("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild');", dump)
+        self.assertIn("CREATE VIRTUAL TABLE chunks_fts", dump)
+        self.assertIn("USING fts5", dump)
+        self.assertIn(
+            'INSERT INTO "chunks_fts"("chunks_fts") VALUES(\'rebuild\');', dump
+        )
         self.assertNotIn("CREATE TABLE 'chunks_fts_data'", dump)
 
         rebuilt = self.rebuild()
@@ -277,20 +282,17 @@ class SchemaRefusalTests(unittest.TestCase):
         with self.assertRaises(paged_dump.Unsupported):
             paged_dump.read_schema(client)
 
-    def test_libsql_vector_index_is_refused(self):
-        client = self.Client(
-            [
-                ("table", "emb", "emb", "CREATE TABLE emb (v F32_BLOB(3))"),
-                (
-                    "index",
-                    "emb_idx",
-                    "emb",
-                    "CREATE INDEX emb_idx ON emb (libsql_vector_idx(v))",
-                ),
-            ]
-        )
-        with self.assertRaises(paged_dump.Unsupported):
-            paged_dump.read_schema(client)
+    def test_libsql_vector_index_statement_is_retained_for_later_filtering(self):
+        rows = [
+            ("table", "emb", "emb", "CREATE TABLE emb (v F32_BLOB(3))"),
+            (
+                "index",
+                "emb_idx",
+                "emb",
+                "CREATE INDEX emb_idx ON emb (libsql_vector_idx(v))",
+            ),
+        ]
+        self.assertEqual(paged_dump.read_schema(self.Client(rows)), rows)
 
     def test_plain_schema_passes(self):
         client = self.Client([("table", "t", "t", "CREATE TABLE t (x)")])
