@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as render from "../src/render.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const CSS = readFileSync(join(ROOT, "src/ui.css"), "utf8");
-const DOCS = readFileSync(join(ROOT, "docs/mobile-accessibility.md"), "utf8");
+const DOCS_PATH = join(ROOT, "docs/mobile-accessibility.md");
+const DOCS = existsSync(DOCS_PATH) ? readFileSync(DOCS_PATH, "utf8") : "";
 const UI = render as unknown as Record<string, unknown>;
 type UiHelper = (options?: Record<string, unknown>) => string;
 
