@@ -3426,11 +3426,11 @@ mod tests {
         let agent = principal("principal:agent");
 
         // A confident one-step automatic move with no history passes.
-        let step = proposed("700", 40, 30, MoveOrigin::Automatic, 80);
+        let step = proposed("700", 40, 39, MoveOrigin::Automatic, 80);
         assert_eq!(decide(&step, &[], None).unwrap(), allow);
 
         // Low confidence is held for one cooldown.
-        let weak = proposed("700", 40, 30, MoveOrigin::Automatic, 50);
+        let weak = proposed("700", 40, 39, MoveOrigin::Automatic, 50);
         assert_eq!(
             hold_of(decide(&weak, &[], None).unwrap()),
             (HysteresisHold::LowConfidence, NOW + DAY)
@@ -3926,9 +3926,13 @@ mod tests {
         assert_eq!(untriaged.intrinsic, None);
         assert_eq!(untriaged.effective, None);
 
-        // An off-profile stored value is an error, never snapped.
+        // A non-anchor queue value is accepted and preserved exactly.
+        let free_integer = explain("702", Some(16), None, None, &[], pinned()).unwrap();
+        assert_eq!(free_integer.intrinsic.as_ref().unwrap().value, 16);
+
+        // An out-of-range stored value remains an error.
         assert_eq!(
-            explain("702", Some(16), None, None, &[], pinned())
+            explain("702", Some(1000), None, None, &[], pinned())
                 .unwrap_err()
                 .code(),
             "off_profile_value"

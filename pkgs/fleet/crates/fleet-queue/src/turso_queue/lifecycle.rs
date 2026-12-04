@@ -2772,7 +2772,7 @@ mod reprioritize_tests {
         let detail: Value = serde_json::from_str(evs[0]["detail"].as_str().unwrap()).unwrap();
         assert_eq!(detail["from"], 9);
         assert_eq!(detail["to"], 2);
-        assert_eq!(detail["category"], "high");
+        assert_eq!(detail["category"], "critical");
         assert_eq!(detail["actor"], "conductor");
         assert_eq!(detail["reason"], "hot");
         assert_eq!(detail["task_id"], id);
