@@ -14,7 +14,7 @@ import { parsePort } from "../../projector/src/config.ts";
 export async function startPmCoreProjectorListener(
   env: Record<string, string | undefined>,
   reservedPorts: readonly number[],
-): Promise<Bun.Server | null> {
+): Promise<Bun.Server<unknown> | null> {
   const rawPort = env.PM_CORE_PROJECTOR_PORT;
   if (rawPort === undefined) return null;
 
