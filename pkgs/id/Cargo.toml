@@ -94,6 +94,7 @@ world-state = [
   "id-worlds/world-state",
   "id-cli/world-state",
   "dep:num-bigint",
+  "dep:rusqlite",
 ]
 sandbox-exec = [
   "world-state",
@@ -116,6 +117,9 @@ currency-poc-tb = ["dep:tigerbeetle"]
 
 [dependencies]
 num-bigint = { version = "0.5.1", optional = true }
+# SQLite is the transactional sink for durable signed board receipts
+# (`boards::receipts`, #19709), which are part of world state.
+rusqlite = { version = "0.43", features = ["bundled"], optional = true }
 # Foundation leaf modules extracted in Phase 1 of the crate split (#3447).
 # Features are forwarded explicitly (see [features]); the crate's modules
 # are re-exported at their historical crate:: paths in src/lib.rs.
@@ -272,8 +276,6 @@ id-config = { path = "crates/id-config" }
 id-sync = { path = "crates/id-sync", default-features = false, features = [
   "test-utils",
 ] }
-# SQLite for the bridge PoC's DO-shaped hosted store (#2276). Bundled, so no system SQLite is needed.
-rusqlite = { version = "0.43", features = ["bundled"] }
 wat = "=1.263.0"
 # Self-signed broker certificates for the serve-proxy leg TLS tests
 # (#14918 slice 1). Dev only; already in the lock via quinn/iroh.
@@ -328,6 +330,12 @@ udp-addr-index = "0.2"
 [[test]]
 name = "dht_testnet"
 required-features = ["dht"]
+
+# The bridge PoC integration fixture uses the root package's optional SQLite
+# edge; keep it out of no-world-state builds.
+[[test]]
+name = "bridge_poc"
+required-features = ["world-state"]
 
 # The world-discovery registry test (#18519) needs the `dht` feature.
 [[test]]
