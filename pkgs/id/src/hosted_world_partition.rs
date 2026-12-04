@@ -231,6 +231,39 @@ mod tests {
     }
 
     #[test]
+    fn same_name_worlds_resolve_independently_across_partitions() {
+        let us = WorldPartitionKey::parse("us", "arena").unwrap();
+        let eu = WorldPartitionKey::parse("eu", "arena").unwrap();
+        let stored = BTreeMap::from([
+            (
+                format!("{}/{}", us.jurisdiction(), us.name()),
+                "us".to_owned(),
+            ),
+            (
+                format!("{}/{}", eu.jurisdiction(), eu.name()),
+                "eu".to_owned(),
+            ),
+        ]);
+
+        // The catalog holds both same-name worlds under their full partition
+        // keys, and each home partition resolves only its own world.
+        assert_eq!(resolve_world(&us, &stored, "us"), Ok(()));
+        assert_eq!(resolve_world(&eu, &stored, "eu"), Ok(()));
+
+        // A name present only in another partition is observationally the
+        // same as a name absent from the catalog.
+        let other_partition = BTreeMap::from([(
+            format!("{}/{}", eu.jurisdiction(), eu.name()),
+            "eu".to_owned(),
+        )]);
+        let missing = WorldPartitionKey::parse("us", "missing").unwrap();
+        assert_eq!(
+            resolve_world(&us, &other_partition, "us"),
+            resolve_world(&missing, &other_partition, "us"),
+        );
+    }
+
+    #[test]
     fn foreign_caller_learns_nothing() {
         let stored = stored_pair("us");
         let key = WorldPartitionKey::parse("us", "arena").unwrap();
