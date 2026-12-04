@@ -1088,10 +1088,7 @@ impl WorldActor {
             });
             if self.deliver(event.to_string()).await.delivered() {
                 #[cfg(feature = "sandbox")]
-                {
-                    let tick_id = self.core.since_checkpoint;
-                    self.fire_function_tick(tick_id).await;
-                }
+                self.fire_function_tick().await;
             }
         }
     }
