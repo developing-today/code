@@ -44,8 +44,8 @@ just serve
 ### With Cargo
 
 ```bash
-# Lib variant (no web UI): the default features (sandbox and world included)
-# (--no-default-features is not the variant switch: it would also remove sandbox and world)
+# Lib variant (no web UI): world state and sandbox execution are defaults
+# (--no-default-features also removes those capabilities; it is not the web switch)
 cargo build
 cargo run -- serve
 
@@ -55,9 +55,10 @@ cargo build --features web
 cargo run --features web -- serve --web
 ```
 
-The lib/web split is the `web` feature. `--no-default-features` is not that
-switch: it turns off the default `sandbox` and `world` features and leaves
-the web feature off, so it builds neither variant.
+The lib/web split is the `web` feature. The default build enables
+`world-state` and `sandbox-exec`; the former carries journal/replay/rendering,
+and the latter adds program compilation and execution. `--no-default-features`
+turns both off (the legacy `world` and `sandbox` feature names remain aliases).
 
 ## Five-minute path
 
@@ -78,7 +79,7 @@ The steps, one command each (the script runs exactly these):
 
 ```bash
 git clone --depth 1 https://github.com/developing-today/code.git five-minute-path
-cargo build --profile bootstrap -p id   # in five-minute-path/pkgs/id (disposable, unoptimized CLI; default features keep `world` enabled)
+cargo build --profile bootstrap -p id   # in five-minute-path/pkgs/id (disposable, unoptimized CLI; defaults keep `world-state` and `sandbox-exec` enabled)
 id serve --world --world-name five-minute --data-dir host --iroh-port 17001 --no-relay --no-gossip --no-mdns
 id --data-dir host id                                # the host's node id
 id world invite <node> --name friend --world five-minute --addr 127.0.0.1:17001 --no-relay
