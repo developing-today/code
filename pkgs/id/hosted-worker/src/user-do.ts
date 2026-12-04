@@ -1709,7 +1709,7 @@ export class UserDO {
         const store: SyncEventStore = this.eventLog().store;
         const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
         const receipt = mintVerifiedBridgeBatch(peer, body);
-        const outcomes = await admitHostedBridgeBatch({
+        const admission = await admitHostedBridgeBatch({
           journal: this.bridgeStore(),
           eventStore: store,
           receipt,
@@ -1741,6 +1741,7 @@ export class UserDO {
             }
           },
         });
+        const outcomes = admission.outcomes;
         // Fork proofs remain stored as evidence and are returned as
         // durable conflict reports; this path never selects a branch.
         return json({

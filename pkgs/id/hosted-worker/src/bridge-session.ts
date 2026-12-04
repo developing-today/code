@@ -736,7 +736,7 @@ export class BridgeSessionServer {
     if (!this.verifiedPeer) return this.fail("auth_required", "the session has no verified peer receipt");
     const rawEvents = decodeBatch(payload, this.limits);
     const receipt = mintVerifiedBridgeBatch(this.verifiedPeer, payload);
-    const outcomes = await admitHostedBridgeBatch({
+    const admission = await admitHostedBridgeBatch({
       journal: this.opts.store,
       eventStore: this.events,
       receipt,
@@ -764,6 +764,7 @@ export class BridgeSessionServer {
       beforeCommit: this.opts.beforeBatchCommit,
       afterCommit: this.opts.afterBatchCommit,
     });
+    const outcomes = admission.outcomes;
     this.send(
       jsonFrame(TAG.ack, {
         ...summarizeOutcomes(outcomes),
