@@ -18,13 +18,14 @@ const retiredV1Paths = [
   resolve(opencodeDir, "plugin/mcpx-session.ts"),
   resolve(opencodeDir, "plugin/mcpx-tui.tsx"),
   resolve(opencodeDir, "plugin/mcpx"),
+  resolve(opencodeDir, "plugin/core"),
   resolve(repoRoot, "pkgs/mcpx/plugin/opencode/mcpx-session.ts"),
   resolve(repoRoot, "pkgs/mcpx/plugin/opencode/mcpx-tui.tsx"),
   resolve(repoRoot, "pkgs/mcpx/plugin/opencode/mcpx"),
 ];
 
-test("pins the v2 plugin SDK directly", () => {
-  assert.equal(packageJson.dependencies?.["@opencode/plugin"], "2.1.4");
+test("pins the repository's V2 plugin SDK directly", () => {
+  assert.equal(packageJson.dependencies?.["@opencode/plugin"], "2.4.3");
 });
 
 test("the isolated v2 profile selects the v2 mcpx adapter directory", () => {
