@@ -97,10 +97,18 @@ impl WorldService {
             )
             .into());
         }
+        if let (Some(outbox), Some(gate)) = (&self.outbox, &self.envelope_boundary_gate) {
+            outbox.lock().await.set_boundary_gate(Arc::clone(gate));
+        }
         // The actor refuses an outbox-less server only when the change would queue for another server.
         let mut outcome = self
             .world
-            .directory(caller.clone(), action, self.outbox.is_some())
+            .directory_with_boundary_gate(
+                caller.clone(),
+                action,
+                self.outbox.is_some(),
+                self.envelope_boundary_gate.clone(),
+            )
             .await?;
         if let (Some(sink), Some(mail)) = (&self.mail, outcome.mail.take()) {
             let sink = Arc::clone(sink);
@@ -155,7 +163,12 @@ impl WorldService {
     /// Fails when the outbox file cannot be written.
     pub async fn flush_outbox(&self, endpoint: &iroh::Endpoint, now: u64) -> anyhow::Result<usize> {
         match &self.outbox {
-            Some(outbox) => crate::envelope_outbox::flush(outbox, endpoint, now).await,
+            Some(outbox) => {
+                if let Some(gate) = &self.envelope_boundary_gate {
+                    outbox.lock().await.set_boundary_gate(Arc::clone(gate));
+                }
+                crate::envelope_outbox::flush(outbox, endpoint, now).await
+            }
             None => Ok(0),
         }
     }
@@ -181,6 +194,7 @@ impl WorldService {
             runtime: crate::world_limits::RuntimeLimits::default(),
             mail: None,
             outbox: None,
+            envelope_boundary_gate: None,
             profile_operation: Arc::new(Mutex::new(())),
             next_session_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             resume_baselines: Arc::new(Mutex::new(super::resume::BaselineCache::default())),
@@ -472,7 +486,21 @@ impl WorldService {
     /// friend actions are refused.
     #[must_use]
     pub fn with_outbox(mut self, outbox: crate::envelope_outbox::Outbox) -> Self {
+        let mut outbox = outbox;
+        if let Some(gate) = &self.envelope_boundary_gate {
+            outbox.set_boundary_gate(Arc::clone(gate));
+        }
         self.outbox = Some(Arc::new(Mutex::new(outbox)));
+        self
+    }
+
+    /// Gate direct envelope egress before outbox enqueue and on every retry.
+    #[must_use]
+    pub fn with_envelope_boundary_gate(
+        mut self,
+        gate: Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>,
+    ) -> Self {
+        self.envelope_boundary_gate = Some(gate);
         self
     }
 

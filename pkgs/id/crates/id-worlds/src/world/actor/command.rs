@@ -7,6 +7,7 @@ use super::*;
 
 use anyhow::Result;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use tokio::sync::{broadcast, oneshot};
 
 use crate::world_caps::CapsReport;
@@ -119,6 +120,9 @@ pub(crate) enum WorldCommand {
         action: crate::directory_view::DirectoryAction,
         /// Whether this server has an outbox to queue what the action sends.
         outbox: bool,
+        /// The shared bridge/federation policy to check before an action
+        /// changes directory state for an outbound delivery.
+        envelope_boundary_gate: Option<Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>>,
         reply: oneshot::Sender<Result<crate::directory_view::DirectoryOutcome>>,
     },
     ApplyDirectory {
