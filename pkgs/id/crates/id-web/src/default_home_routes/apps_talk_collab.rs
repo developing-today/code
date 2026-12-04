@@ -32,7 +32,7 @@ use super::apps_common::{
     blake3_hex, canonical_json, hex_decode, hex_encode, json_nosniff, parse_ed25519_pubkey,
     sha256_hex, unix_now_ms, verify_ed25519_canonical,
 };
-use super::apps_knowledge::{D5FocusAccess, extract_wikilinks};
+use super::apps_knowledge::{CORE_GRAPH_LINK_VERBS, D5FocusAccess, extract_wikilinks};
 use super::viewers_media::{pack_idbundle_v1, verify_idbundle_v1};
 
 #[derive(Debug, Clone)]
@@ -192,6 +192,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/apps/graph", get(d5_graph_page))
         .route("/apps/graph/renderer.js", get(d5_graph_renderer_js))
         .route("/apps/graph/boot.js", get(d5_graph_boot_js))
+        .route("/apps/graph/organise.js", get(d5_graph_organise_js))
 }
 
 // =============================================================================
@@ -1619,6 +1620,7 @@ async fn api_d5_import(State(state): State<AppState>, Json(req): Json<D5ImportRe
 
 const D5_GRAPH_RENDERER_JS: &str = include_str!("d5_graph_renderer.js");
 const D5_GRAPH_BOOT_JS: &str = include_str!("d5_graph_boot.js");
+const D5_GRAPH_ORGANISE_JS: &str = include_str!("d5_graph_organise.js");
 const D5_GRAPH_PAGE_CSP: &str = "default-src 'none'; script-src 'self'; connect-src 'self'; \
                                  style-src 'unsafe-inline'; frame-ancestors 'none'; \
                                  base-uri 'none'; form-action 'none'";
@@ -1631,9 +1633,38 @@ struct D5GraphPageQuery {
     viewer: Option<String>,
 }
 
+/// The organising and discovery panel under the graph (#14037): what the
+/// selection links from, the collection and link controls, and the change
+/// list. It is static markup; `organise.js` binds it to the core-graph API.
+/// There is no `<form>`, because the page's CSP posts no forms: every
+/// control is a `type="button"` the script handles.
+fn d5_graph_organise_panel() -> String {
+    let verbs: String = CORE_GRAPH_LINK_VERBS
+        .iter()
+        .map(|verb| format!("<option value=\"{verb}\">{verb}</option>"))
+        .collect();
+    format!(
+        "<section id=\"organise\" aria-label=\"organise\">\
+         <h2>Selected</h2><p id=\"selected\">Nothing selected.</p>\
+         <h2>What links here</h2><ul id=\"backlinks\"></ul>\
+         <h2>Organise</h2>\
+         <p><label>Collection <input id=\"collection-id\" autocomplete=\"off\"></label> \
+         <button type=\"button\" id=\"collect\">Add to collection</button> \
+         <button type=\"button\" id=\"new-collection\">Start collection</button></p>\
+         <p><label>Link as <select id=\"link-verb\">{verbs}</select></label> \
+         <label>to <input id=\"link-target\" autocomplete=\"off\"></label> \
+         <button type=\"button\" id=\"link\">Link</button></p>\
+         <p id=\"organise-status\" role=\"status\" aria-live=\"polite\"></p>\
+         <h2>What changed</h2>\
+         <p><button type=\"button\" id=\"changes-more\">Check for changes</button></p>\
+         <ol id=\"changes\"></ol></section>"
+    )
+}
+
 /// The core graph app: the shared D5 renderer over frames from
-/// `/api/d5/frame`. The page itself carries only the focus and viewer; its
-/// scripts are same-origin files, so the CSP allows no inline script.
+/// `/api/d5/frame`, with the organising panel under it. The page itself
+/// carries only the focus and viewer; its scripts are same-origin files,
+/// so the CSP allows no inline script.
 async fn d5_graph_page(Query(query): Query<D5GraphPageQuery>) -> Response {
     let data = json!({
         "focus": query.focus.unwrap_or_else(|| "pub-focus".to_owned()),
@@ -1642,6 +1673,7 @@ async fn d5_graph_page(Query(query): Query<D5GraphPageQuery>) -> Response {
         "height": D5_GRAPH_HEIGHT,
     });
     let data = escape_json_for_script(&data.to_string());
+    let panel = d5_graph_organise_panel();
     let html = format!(
         "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
          <title>Graph</title>\
@@ -1652,8 +1684,10 @@ async fn d5_graph_page(Query(query): Query<D5GraphPageQuery>) -> Response {
          role=\"application\" aria-label=\"graph: arrow keys move, Enter opens, f focuses\" \
          aria-describedby=\"floor\"></svg>\
          <p id=\"status\" role=\"status\" aria-live=\"polite\"></p><pre id=\"floor\"></pre>\
+         {panel}\
          <script id=\"graph-data\" type=\"application/json\">{data}</script>\
          <script src=\"/apps/graph/renderer.js\"></script>\
+         <script src=\"/apps/graph/organise.js\"></script>\
          <script src=\"/apps/graph/boot.js\"></script></body></html>\n"
     );
     (
@@ -1686,4 +1720,8 @@ async fn d5_graph_renderer_js() -> Response {
 
 async fn d5_graph_boot_js() -> Response {
     d5_graph_script(D5_GRAPH_BOOT_JS)
+}
+
+async fn d5_graph_organise_js() -> Response {
+    d5_graph_script(D5_GRAPH_ORGANISE_JS)
 }

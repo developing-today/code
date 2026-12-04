@@ -108,7 +108,8 @@ struct CoreGraphLink {
 /// The D3 verbs the core graph keeps as links of their own. `embed` and
 /// `nest` have their own homes (an object's inner embeds, a collection's
 /// members), so they are not taken here.
-const CORE_GRAPH_LINK_VERBS: [&str; 5] = ["reply", "quote", "mention", "attach", "supersede"];
+pub(crate) const CORE_GRAPH_LINK_VERBS: [&str; 5] =
+    ["reply", "quote", "mention", "attach", "supersede"];
 
 /// What a change touched, so a reader of the journal sees only changes to
 /// what they may read now.
@@ -1631,6 +1632,11 @@ struct CoreGraphColReq {
     /// Who is asking. Replacing a collection that already exists needs its
     /// owner or one of its managers; a missing actor is an outsider.
     actor: Option<String>,
+    /// Only start a new collection: an id already taken by a collection,
+    /// an object or a link is refused with `id_taken` instead of being
+    /// replaced, so a page's "start a collection" can never empty one.
+    #[serde(default)]
+    create_only: bool,
 }
 
 /// Whether `actor` may organise `col`: change its members or replace it.
@@ -1660,6 +1666,20 @@ async fn api_core_graph_collection(
         .write()
         .unwrap_or_else(PoisonError::into_inner);
     let replacing = cg.collections.get(&req.id).is_some();
+    if req.create_only && req.id.trim().is_empty() {
+        return json_nosniff(
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "error": "field_required" }),
+        );
+    }
+    if req.create_only
+        && (replacing || cg.objects.contains_key(&req.id) || cg.links.contains_key(&req.id))
+    {
+        return json_nosniff(
+            StatusCode::CONFLICT,
+            json!({ "ok": false, "error": "id_taken" }),
+        );
+    }
     if let Some(existing) = cg.collections.get(&req.id) {
         let actor = req.actor.as_deref().unwrap_or("outsider");
         if !can_organise_cg_collection(existing, actor) {
