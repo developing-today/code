@@ -509,6 +509,7 @@ function makeHibernatingDO(opts: { evict?: boolean } = {}) {
     },
   };
   let current = new UserDO(state as never, { BLOBS_US: bucket } as never);
+  new BridgeRevocationRegistry(new BridgeStore(sql as never)).synchronize([]);
   return { doA: () => current, sql, hibernated, evictions: () => evictions };
 }
 
