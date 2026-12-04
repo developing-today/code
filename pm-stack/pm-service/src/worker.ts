@@ -34,6 +34,19 @@
  * it renders while the tenant store is unconfigured and its
  * surface C calls fail honestly until SURFACE_C is supplied.
  *
+ * Identity wiring (component A slice 7a, #12832): when the
+ * deployment supplies BROWSER_OAUTH, the browser-session gate
+ * below is the front door for every data route — the dashboard,
+ * the read API, the BoardDO subscribe route, and the
+ * agent-credentials UI. The gate's resolved principal is wired
+ * through, not discarded: a principal with no binding or no live
+ * roles is denied (403) before any handler or store is reached,
+ * and the session's sliding-expiry Set-Cookie refresh is applied
+ * to the gated response. Routes fail closed individually: no
+ * binding, no role, no data — including for read routes. The
+ * production composition that supplies BROWSER_OAUTH and the
+ * jurisdiction-selected tenant routing are #19542.
+ *
  * The workers.dev host is health-only (#19525): wrangler.toml keeps
  * workers_dev = true so the deploy workflow can verify the deployed
  * version at pm-service.developing-today.workers.dev/health, but the
@@ -164,19 +177,44 @@ export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Pro
       generateSecret: composition.generateSecret,
     })(req);
   }
+  let sessionSetCookie: string | null = null;
   if (env.BROWSER_OAUTH && path !== "/login" && path !== "/oauth/callback") {
     const auth = await authenticateBrowserSession(req, {
       store: env.BROWSER_OAUTH.sessions,
       resolveLivePrincipal: env.BROWSER_OAUTH.resolveLivePrincipal,
+      now: env.BROWSER_OAUTH.now,
+      audit: env.BROWSER_OAUTH.audit,
     });
     if (!auth.ok) return json({ error: "unauthenticated" }, 401);
-    // Refresh the sliding cookie expiry on all authenticated responses.
-    // Routes below own their responses, so the shared dispatcher applies it
-    // by wrapping the final response at the end of this function.
-    req = new Request(req, { headers: new Headers(req.headers) });
+    // Fail closed on the resolved principal (#12832): a session that
+    // resolves to no binding, or to a binding with no live role
+    // grants, opens nothing below — not the UI page, not BoardDO,
+    // not the tenant store. The denial is returned before any
+    // handler runs, so no PM data is produced for it.
+    if (auth.principal.bindingId === "" || auth.principal.roles.length === 0) {
+      return json({ error: "forbidden" }, 403);
+    }
+    sessionSetCookie = auth.setCookie;
   }
+  // Refresh the sliding cookie expiry on gated responses. Routes
+  // below own their responses, so the shared dispatcher wraps the
+  // final response here. A WebSocket upgrade response (the BoardDO
+  // subscribe route) is returned untouched: rebuilding it would
+  // drop the upgrade, and the session's server-side idle clock was
+  // already refreshed by authenticateBrowserSession.
+  const withSessionCookie = (response: Response): Response => {
+    if (sessionSetCookie === null) return response;
+    if (response.status === 101 || "webSocket" in response) return response;
+    const headers = new Headers(response.headers);
+    headers.append("set-cookie", sessionSetCookie);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  };
   const uiPage = createAgentCredentialsUiHandler()(req);
-  if (uiPage) return uiPage;
+  if (uiPage) return withSessionCookie(uiPage);
   const boardMatch = /^\/api\/boards\/([^/]+)\/subscribe$/.exec(path);
   if (boardMatch && req.method === "GET") {
     if (!env.BOARD_DO) return json({ error: "BoardDO is not configured" }, 503);
@@ -186,8 +224,10 @@ export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Pro
     } catch {
       return json({ error: "malformed board id" }, 400);
     }
-    return env.BOARD_DO.get(env.BOARD_DO.idFromName(boardId)).fetch(
-      new Request(`https://board-do/subscribe${new URL(req.url).search}`, req),
+    return withSessionCookie(
+      await env.BOARD_DO.get(env.BOARD_DO.idFromName(boardId)).fetch(
+        new Request(`https://board-do/subscribe${new URL(req.url).search}`, req),
+      ),
     );
   }
   const db = env.PM_TENANT_D1
@@ -196,11 +236,11 @@ export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Pro
       ? libsqlHttpDb({ url: env.PM_TENANT_DB_URL, token: env.PM_TENANT_DB_TOKEN })
       : null;
   if (!db) {
-    return json({ error: "pm-service tenant store is not configured" }, 503);
+    return withSessionCookie(json({ error: "pm-service tenant store is not configured" }, 503));
   }
   const page = await createDashboardHandler({ db })(req);
-  if (page) return page;
-  return createAsyncReadApiHandler({ db })(req);
+  if (page) return withSessionCookie(page);
+  return withSessionCookie(await createAsyncReadApiHandler({ db })(req));
 }
 
 export default {
