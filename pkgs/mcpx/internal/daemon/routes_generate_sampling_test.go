@@ -259,6 +259,41 @@ func TestScriptGeneratePluginRequestDeadlineSettlesQuestion(t *testing.T) {
 	}
 }
 
+func TestScriptGeneratePluginModelTimeoutSettlesQuestion(t *testing.T) {
+	s, broker := samplingGenerateServer(t)
+	pol := pluginGeneratePolicy()
+	pol.ModelTimeout = 2 * time.Second
+	ctx := withPolicy(context.Background(), pol)
+	resultc := make(chan generateHTTPResult, 1)
+	go func() {
+		result, status, err := generateViaHTTP(s, ctx, `{"prompt":"hello"}`, "plugin-session-model-timeout", "plugin-run-model-timeout")
+		resultc <- generateHTTPResult{result: result, status: status, err: err}
+	}()
+	q := awaitPending(t, broker, "plugin-session-model-timeout")
+
+	select {
+	case res := <-resultc:
+		if res.err != nil || res.status != http.StatusOK {
+			t.Fatalf("generate transport = status %d, err %v; want HTTP 200 result", res.status, res.err)
+		}
+		if res.result.OK || res.result.ErrorKind != "timeout" {
+			t.Fatalf("generate result = %+v, want timeout when model.timeout expires", res.result)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("scriptGenerate did not return at model.timeout")
+	}
+	if pending, err := broker.Pending(elicit.Filter{}); err != nil || len(pending) != 0 {
+		t.Fatalf("pending after model timeout = %d (err %v), want none", len(pending), err)
+	}
+	ans, ok, err := broker.Lookup(q.ID)
+	if err != nil || !ok {
+		t.Fatalf("lookup = %+v, %v, %v; want settled model-timeout cancellation", ans, ok, err)
+	}
+	if ans.Action != elicit.Cancel {
+		t.Fatalf("settled action = %v, want cancel", ans.Action)
+	}
+}
+
 func TestScriptGeneratePluginLoopGuard(t *testing.T) {
 	s, broker := samplingGenerateServer(t)
 	fn := s.scriptPluginSampler("plugin-session-loop")
