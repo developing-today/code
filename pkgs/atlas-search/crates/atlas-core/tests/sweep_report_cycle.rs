@@ -157,10 +157,20 @@ fn a_report_is_searchable_after_one_cycle_and_failed_cycles_leave_the_cursor() {
          BEGIN SELECT RAISE(ABORT, 'fixture staging failure'); END;",
     )
     .expect("failure trigger");
-    assert!(run_once_with_staging(&state_dir, &request("run-fail", &items), &items, &conn, UNIT).is_err());
+    assert!(
+        run_once_with_staging(
+            &state_dir,
+            &request("run-fail", &items),
+            &items,
+            &conn,
+            UNIT
+        )
+        .is_err()
+    );
     assert_eq!(cursor(&load_state(&state_dir).unwrap()), (Vec::new(), 0));
     assert_eq!(staged_counts(&conn), (0, 0));
-    conn.execute_batch("DROP TRIGGER fail_chunk").expect("recover staging");
+    conn.execute_batch("DROP TRIGGER fail_chunk")
+        .expect("recover staging");
 
     // One successful cycle: the finished report lands once, the
     // partial one is held, and the cursor records the landed address.
@@ -175,7 +185,10 @@ fn a_report_is_searchable_after_one_cycle_and_failed_cycles_leave_the_cursor() {
     );
     let after_first = load_state(&state_dir).unwrap();
     let address = blake3::hash(report_text.as_bytes()).to_hex().to_string();
-    assert_eq!(after_first.landed.iter().cloned().collect::<Vec<_>>(), vec![address]);
+    assert_eq!(
+        after_first.landed.iter().cloned().collect::<Vec<_>>(),
+        vec![address]
+    );
     let staged_after_first = staged_counts(&conn);
     assert_eq!(staged_after_first.0, 1);
     assert!(staged_after_first.1 >= 1);
@@ -184,9 +197,13 @@ fn a_report_is_searchable_after_one_cycle_and_failed_cycles_leave_the_cursor() {
     // rejected as duplicate content and nothing new is staged.
     let replay = run_once_with_staging(&state_dir, &request("run-2", &items), &items, &conn, UNIT)
         .expect("replay cycle");
-    assert_eq!(replay.report.as_ref().expect("run report").items_accepted, 0);
+    assert_eq!(
+        replay.report.as_ref().expect("run report").items_accepted,
+        0
+    );
     assert!(replay.records.iter().any(|r| {
-        r.reason_code.as_deref() == Some("duplicate-content") && r.source_ref.ends_with("postmortem.md")
+        r.reason_code.as_deref() == Some("duplicate-content")
+            && r.source_ref.ends_with("postmortem.md")
     }));
     assert_eq!(load_state(&state_dir).unwrap().landed, after_first.landed);
     assert_eq!(staged_counts(&conn), staged_after_first);
@@ -194,8 +211,15 @@ fn a_report_is_searchable_after_one_cycle_and_failed_cycles_leave_the_cursor() {
 
     // Commit: promotion embeds the unit into a core shard, and the
     // fan-out finds the report there.
-    let promoted = embed_unit_into_shard(&registry, UNIT, &shard_dir, "reports", &KeywordEmbedder, NOW)
-        .expect("promote report unit");
+    let promoted = embed_unit_into_shard(
+        &registry,
+        UNIT,
+        &shard_dir,
+        "reports",
+        &KeywordEmbedder,
+        NOW,
+    )
+    .expect("promote report unit");
     assert_eq!(promoted.items, 1);
     assert_eq!(
         registry.lookup(UNIT).unwrap().unwrap().state,
@@ -205,10 +229,19 @@ fn a_report_is_searchable_after_one_cycle_and_failed_cycles_leave_the_cursor() {
     assert!(!hits.is_empty(), "the committed report is searchable");
     let shard = Connection::open(&promoted.shard_path).expect("open promoted shard");
     let top_text: String = shard
-        .query_row("SELECT text FROM chunks WHERE id = ?1", [hits[0].0], |r| r.get(0))
+        .query_row("SELECT text FROM chunks WHERE id = ?1", [hits[0].0], |r| {
+            r.get(0)
+        })
         .expect("top hit text");
-    assert!(top_text.contains("postmortem"), "top hit is the report: {top_text:?}");
-    assert_eq!(hits.len(), promoted.chunks, "every committed report chunk is searchable");
+    assert!(
+        top_text.contains("postmortem"),
+        "top hit is the report: {top_text:?}"
+    );
+    assert_eq!(
+        hits.len(),
+        promoted.chunks,
+        "every committed report chunk is searchable"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
