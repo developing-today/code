@@ -3,6 +3,7 @@ import sol.Checkpoint
 import sol.Command
 import sol.Deal
 import sol.Game
+import sol.Hints
 import sol.Session
 import sol.Text
 import sol.Stock
@@ -91,3 +92,14 @@ expect {
     })
     Str.contains(shown, "1: [2 hidden] HQ") and Str.contains(shown, "Waste: SK (1) | Recycle: available")
 }
+
+legal_lines : Session.State -> List(Str)
+legal_lines = |session| Hints.commands(session)
+
+expect legal_lines({
+    position: {
+        piles: [], supply: { stock: ["H3"], waste: [], may_recycle: Bool.True },
+        foundations: [0, 0, 0, 0], sequence: 0, won: Bool.False,
+    },
+    journal: { version: Checkpoint.rules_version, deal: [], accepted: [] },
+}) == ["draw"]
