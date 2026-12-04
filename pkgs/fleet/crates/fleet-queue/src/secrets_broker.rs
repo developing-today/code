@@ -118,6 +118,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// One cached secret: its value plus when the broker last fetched
@@ -129,11 +130,23 @@ use serde_json::{Value, json};
 /// read-through install (#6275) does not know the id, so it stores
 /// an empty id, which the delta apply retains conservatively — an
 /// unknown id can never prove absence.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 struct CachedSecret {
     id: String,
     value: String,
     fetched_at_unix: u64,
+}
+
+/// One complete cache snapshot, separate from the watermark-only file.
+/// Secret values are sensitive and must only be written to a private
+/// owner-readable state file.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+struct PersistedCache {
+    version: u32,
+    secrets: HashMap<String, CachedSecret>,
+    projects: HashMap<String, String>,
+    last_refresh: Option<u64>,
+    last_refresh_leg: Option<String>,
 }
 
 /// One in-flight refresh's progress (#13081): the unix time it
@@ -208,6 +221,16 @@ struct State {
     projects: RwLock<HashMap<String, String>>,
     // Peer IP + presented version, not an authenticated client identity.
     trust_bundle_clients: Mutex<std::collections::BTreeMap<(std::net::IpAddr, Option<u32>), u64>>,
+}
+
+/// Restore a persisted cache into a fresh broker state. The first
+/// failing-first test defines this contract; the implementation follows
+/// in the next commit.
+fn restore_cache_snapshot(
+    _state: &Arc<State>,
+    _path: &std::path::Path,
+) -> Result<bool, String> {
+    Ok(false)
 }
 
 /// Only authenticated TLS observations enter the inventory. Versions are
@@ -1891,13 +1914,14 @@ fn url_decode(s: &str) -> String {
 mod tests {
     use super::handle_http;
     use super::{
-        CachedSecret, DEFAULT_TTL_S, DeltaOutcome, MIN_TTL_S, PutWriter, State, WATERMARK_SKEW_S,
+        CachedSecret, DEFAULT_TTL_S, DeltaOutcome, MIN_TTL_S, PersistedCache, PutWriter, State,
+        WATERMARK_SKEW_S,
         apply_delta_refresh, apply_list_refresh, begin_refresh_progress, end_refresh_progress,
         entry_revision_unix, fetch_through_with, handle_request, handle_request_with_body,
         hmac_sha256, install_list_refresh, keyed_set_hash, load_watermark, note_refresh_fetch,
         now_unix, parse_delta_entries, parse_list_entries, parse_peer_secrets, parse_rfc3339_unix,
         parse_ttl_s, persist_watermark, pre_body_refusal, resolve_list_id, secrets_list_prefix,
-        secrets_list_project, url_decode,
+        secrets_list_project, restore_cache_snapshot, url_decode,
     };
     use serde_json::{Value, json};
     use std::time::Duration;
@@ -2304,6 +2328,61 @@ mod tests {
             projects: RwLock::new(HashMap::new()),
             trust_bundle_clients: Mutex::new(std::collections::BTreeMap::new()),
         })
+    }
+
+    #[test]
+    fn persisted_cache_restores_full_served_set_before_upstream_refresh() {
+        // Oracle: after restart, health is serving and /secrets returns
+        // the exact persisted set before any upstream refresh is run.
+        let path = std::env::temp_dir().join(format!(
+            "secrets-broker-cache-restore-{}",
+            std::process::id()
+        ));
+        let snapshot = PersistedCache {
+            version: 1,
+            secrets: HashMap::from([
+                (
+                    "alpha".to_string(),
+                    CachedSecret {
+                        id: "id-alpha".to_string(),
+                        value: "alpha-value".to_string(),
+                        fetched_at_unix: 1_700_000_010,
+                    },
+                ),
+                (
+                    "beta".to_string(),
+                    CachedSecret {
+                        id: "id-beta".to_string(),
+                        value: "beta-value".to_string(),
+                        fetched_at_unix: 1_700_000_020,
+                    },
+                ),
+            ]),
+            projects: HashMap::from([
+                ("alpha".to_string(), "project-a".to_string()),
+                ("beta".to_string(), "project-b".to_string()),
+            ]),
+            last_refresh: Some(1_700_000_000),
+            last_refresh_leg: Some("upstream-full".to_string()),
+        };
+        std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        let state = empty_state();
+
+        let restored = restore_cache_snapshot(&state, &path).expect("cache file is valid");
+        assert!(restored, "a valid last-good cache must restore at startup");
+        assert_eq!(*state.secrets.read().unwrap(), snapshot.secrets);
+        assert_eq!(*state.projects.read().unwrap(), snapshot.projects);
+        assert_eq!(*state.last_refresh.read().unwrap(), snapshot.last_refresh);
+        assert_eq!(*state.last_refresh_leg.read().unwrap(), snapshot.last_refresh_leg);
+
+        let (_, health) = handle_request(&state, "tok", "GET", "/health", Some("tok"));
+        assert_eq!(health["serving"], true);
+        let (_, listing) = handle_request(&state, "tok", "GET", "/secrets", Some("tok"));
+        assert_eq!(listing["names"].as_array().unwrap().len(), 2);
+        assert!(listing["names"].as_array().unwrap().contains(&json!("alpha")));
+        assert!(listing["names"].as_array().unwrap().contains(&json!("beta")));
+
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
