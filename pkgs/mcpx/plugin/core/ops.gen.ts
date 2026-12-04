@@ -20,7 +20,7 @@ type OpSpec = {
   response: "json" | "response"
 }
 
-export const OPERATION_FINGERPRINT = "9da2562b7a5534d50a33820d1833bf342fb6c49770e17e511dbde37a46dcb91d"
+export const OPERATION_FINGERPRINT = "fadd706e9714c00044e41239f8a75c9865f5a4c838d466815c837e7dd9e3f1b1"
 
 /** Every /v1 operation, by name. */
 export const OPS: Record<string, OpSpec> = {

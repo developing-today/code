@@ -160,6 +160,7 @@ export function applyChartLimit<T>(
   spec: { mode?: unknown; value?: unknown } | null | undefined,
 ): T[];
 export function capPointsPerBand<T>(rows: T[], maxPer: unknown, bandOf: (row: T) => string | number): T[];
+export function toggleCompareSelection(selected: string[], modelId: string, limit?: number): string[];
 export type ChartMagnify = "fit" | "150" | "200";
 export function resolveMagnify(mag: unknown): ChartMagnify;
 export function magnifyWidth(mag: unknown): string;

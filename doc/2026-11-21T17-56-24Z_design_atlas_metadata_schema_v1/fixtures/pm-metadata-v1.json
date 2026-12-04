@@ -47,12 +47,15 @@
           "pm_meta": 1,
           "direct_parent": null,
           "links": [],
-          "lineage": {"design": null, "roadmap_item": null, "priority": null},
+          "lineage": { "design": null, "roadmap_item": null, "priority": null },
           "provenance": {},
-          "extras": {"sprint": "2026-W47", "review": {"round": 2, "verdict": "accept"}}
+          "extras": { "sprint": "2026-W47", "review": { "round": 2, "verdict": "accept" } }
         },
-        "extras": {"sprint": "2026-W47", "review": {"round": 2, "verdict": "accept"}},
-        "relocations": [{"path": "sprint", "reason": "unknown-field"}, {"path": "review", "reason": "unknown-field"}]
+        "extras": { "sprint": "2026-W47", "review": { "round": 2, "verdict": "accept" } },
+        "relocations": [
+          { "path": "sprint", "reason": "unknown-field" },
+          { "path": "review", "reason": "unknown-field" }
+        ]
       }
     },
     {
@@ -73,10 +76,10 @@
         "metadata": {
           "pm_meta": 1,
           "links": [],
-          "extras": {"links": {"relation": "parent", "target": {"repo": "developing-today/code", "number": 9060}}}
+          "extras": { "links": { "relation": "parent", "target": { "repo": "developing-today/code", "number": 9060 } } }
         },
-        "extras": {"links": {"relation": "parent", "target": {"repo": "developing-today/code", "number": 9060}}},
-        "relocations": [{"path": "links", "reason": "type-mismatch"}]
+        "extras": { "links": { "relation": "parent", "target": { "repo": "developing-today/code", "number": 9060 } } },
+        "relocations": [{ "path": "links", "reason": "type-mismatch" }]
       }
     },
     {
