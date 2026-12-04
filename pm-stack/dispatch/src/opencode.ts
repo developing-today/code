@@ -173,13 +173,14 @@ export class OpenCodeClient {
 
       for (const session of page.data) yield session;
 
-      // The server emits a cursor for every non-empty page, even a short
-      // terminal page. Its own paged walkers treat a short page as final.
-      if (page.data.length < SESSION_LIST_LIMIT) return;
-
       const next = page.cursor.next;
+      // The server's page contract makes cursor.next authoritative: it
+      // can be present on a short non-empty page too. Only a missing
+      // next cursor on a short page proves this traversal is complete.
+      if (next === undefined && page.data.length < SESSION_LIST_LIMIT) return;
       if (typeof next !== "string" || !next) {
-        throw new OpenCodeError("opencode session list full page has no next cursor; retained");
+        const reason = page.data.length === SESSION_LIST_LIMIT ? "full page has no next cursor" : "invalid next cursor";
+        throw new OpenCodeError(`opencode session list ${reason}; retained`);
       }
       if (seenCursors.has(next) || next === cursor) {
         throw new OpenCodeError("opencode session list cursor repeated; retained");

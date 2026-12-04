@@ -228,15 +228,15 @@ describe("OpenCodeClient.listSessions completeness (#13149)", () => {
     stub.stop(true);
   });
 
-  test("probes at the server's 200 cap and returns a below-cap list as complete", async () => {
+  test("follows cursor.next from a short page to confirm the list is complete", async () => {
     requestedLimits = [];
     requestedCursors = [];
     paginationFailure = "none";
     totalSessions = 60;
     const client = new OpenCodeClient(stubUrl, authFile("ls-complete.json", JSON.stringify({ password: "pw" })));
     const sessions = await collectSessions(client);
-    expect(requestedLimits).toEqual([200]);
-    expect(requestedCursors).toEqual([null]);
+    expect(requestedLimits).toEqual([200, 200]);
+    expect(requestedCursors).toEqual([null, "cursor-60"]);
     expect(sessions).toHaveLength(60);
   });
 
@@ -247,10 +247,22 @@ describe("OpenCodeClient.listSessions completeness (#13149)", () => {
     totalSessions = 250;
     const client = new OpenCodeClient(stubUrl, authFile("ls-full.json", JSON.stringify({ password: "pw" })));
     const sessions = (await collectSessions(client)) as Array<{ id: string; directory: string }>;
-    expect(requestedLimits).toEqual([200, 200]);
-    expect(requestedCursors).toEqual([null, "cursor-200"]);
+    expect(requestedLimits).toEqual([200, 200, 200]);
+    expect(requestedCursors).toEqual([null, "cursor-200", "cursor-250"]);
     expect(sessions).toHaveLength(250);
     expect(sessions[200]).toEqual({ id: "ses-200", directory: "/worktrees/occupied" });
+  });
+
+  test("follows an explicit next cursor even when the current page is short", async () => {
+    requestedLimits = [];
+    requestedCursors = [];
+    paginationFailure = "none";
+    totalSessions = 150;
+    const client = new OpenCodeClient(stubUrl, authFile("ls-short-page-next.json", JSON.stringify({ password: "pw" })));
+    const sessions = await collectSessions(client);
+    expect(requestedLimits).toEqual([200, 200]);
+    expect(requestedCursors).toEqual([null, "cursor-150"]);
+    expect(sessions).toHaveLength(150);
   });
 
   test("fails closed when a full page has no next cursor", async () => {
