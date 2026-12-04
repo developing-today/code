@@ -1,3 +1,8 @@
+import cal.Icalendar
+import pig.Pig
+import pig.PigText
+import brick.Breaker
+import brick.BreakerText
 import calc.TextEntry
 import bits.Radix
 import bits.WordExpr
@@ -114,3 +119,83 @@ dice_scorecard = |commands| match TurnsText.replay(1, commands) {
     Err(_) => Bool.False
 }
 expect dice_scorecard(["roll", "score five-alike", "roll", "score chance"])
+
+icalendar_folded_semantics : Str -> Bool
+icalendar_folded_semantics = |title| {
+    stamp = { date: { year: 2026, month: 12, day: 5 }, hour: 1, minute: 2, second: 3 }
+    event = {
+        uid: "starter+fold@example", title, start: { year: 2028, month: 2, day: 29 },
+        end: Icalendar.End.Exclusive({ year: 2028, month: 3, day: 1 }),
+    }
+    match Icalendar.export(stamp, [event]) {
+        Err(_) => Bool.False
+        Ok(wire) => match Icalendar.parse(wire) {
+            Err(_) => Bool.False
+            Ok(snapshot) => match List.first(snapshot.events) {
+                Err(_) => Bool.False
+                Ok(restored) => match restored.end {
+                    Icalendar.End.Exclusive(boundary) =>
+                        List.len(snapshot.events) == 1 and restored.uid == event.uid and restored.title == title and
+                        restored.start.year == 2028 and restored.start.month == 2 and restored.start.day == 29 and
+                        boundary.year == 2028 and boundary.month == 3 and boundary.day == 1 and
+                        snapshot.stamp.date.year == 2026 and snapshot.stamp.date.month == 12 and snapshot.stamp.date.day == 5 and
+                        snapshot.stamp.hour == 1 and snapshot.stamp.minute == 2 and snapshot.stamp.second == 3 and
+                        Str.contains(wire, "DTSTAMP:20261205T010203Z\r\n") and
+                        Str.contains(wire, "DTEND;VALUE=DATE:20280301\r\n") and
+                        Str.contains(wire, "SUMMARY:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n é")
+                    _ => Bool.False
+                }
+            }
+        }
+    }
+}
+expect icalendar_folded_semantics("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaé, note;")
+
+pig_moves : List(Str)
+pig_moves = [
+    "roll", "roll", "roll", "roll", "roll", "roll", "bank", "roll",
+    "roll", "roll", "roll", "roll", "roll", "roll", "bank", "roll",
+    "roll", "roll", "roll", "roll", "roll", "roll", "roll", "roll",
+    "roll", "bank", "roll", "roll", "roll", "roll", "roll", "roll",
+    "bank", "roll", "roll", "roll", "roll", "bank", "roll", "roll",
+    "roll", "roll", "roll", "bank",
+]
+
+pig_audited_win : List(Str) -> Bool
+pig_audited_win = |commands| match PigText.replay(37, commands) {
+    Err(_) => Bool.False
+    Ok(session) => match (session.state.outcome, List.first(session.accepted), List.last(session.accepted)) {
+        (Pig.Outcome.Won(Pig.Player.Second), Ok(first), Ok(last)) => {
+            audit = PigText.render_audit(session)
+            List.len(session.accepted) == 44 and first.core.ordinal == 1 and last.core.ordinal == 44 and
+                session.state.first_score == 19 and session.state.second_score == 103 and
+                Str.starts_with(audit, "1: First rolled 1 (bust).\n") and
+                Str.ends_with(audit, "\n44: Second banked 20.\nFirst 19 | Second 103 | Held 0 | Actions 44\nSecond wins.")
+        }
+        _ => Bool.False
+    }
+}
+expect pig_audited_win(pig_moves)
+
+pig_terminal_refusal : List(Str) -> Bool
+pig_terminal_refusal = |commands| match PigText.replay(37, commands) {
+    Err(PigText.ReplayFailure.Rejected({ ordinal, reason: PigText.Failure.Refused(Pig.Failure.Finished) })) => ordinal == 45
+    _ => Bool.False
+}
+expect pig_terminal_refusal(List.append(pig_moves, "roll"))
+
+breaker_two_bricks : List(Str) -> Bool
+breaker_two_bricks = |commands| match BreakerText.replay([{ x: 7, y: 2 }, { x: 2, y: 2 }], 2, commands) {
+    Err(_) => Bool.False
+    Ok(session) => match (session.state.status, List.get(session.accepted, 2), List.last(session.accepted)) {
+        (Breaker.Status.Won, Ok(first_hit), Ok(last_hit)) => match (first_hit.event, last_hit.event) {
+            (Breaker.Event.Brick(first_cell), Breaker.Event.Brick(last_cell)) =>
+                first_cell.x == 7 and first_cell.y == 2 and last_cell.x == 2 and last_cell.y == 2 and
+                List.is_empty(session.state.bricks) and session.state.points == 2 and session.state.lives == 2 and
+                Str.ends_with(BreakerText.render_after(last_hit), "Points 2 | Lives 2 | Ticks 10\nWon.\nBrick cleared at 2,2.")
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+expect breaker_two_bricks(List.repeat("right", 10))
