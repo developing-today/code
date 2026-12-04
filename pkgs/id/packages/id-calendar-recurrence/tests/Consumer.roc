@@ -184,7 +184,7 @@ expect match merged_snapshot {
 portable_witness : Journal.Event -> Bool
 portable_witness = |event| match Journal.apply(Journal.empty, Journal.Edit.Add(event)) {
     Err(_) => Bool.False
-    Ok(journal) => match Portable.export({ date: { year: 2026, month: 12, day: 4 }, hour: 9, minute: 31, second: 8 }, journal) {
+    Ok(portable_journal) => match Portable.export({ date: { year: 2026, month: 12, day: 4 }, hour: 9, minute: 31, second: 8 }, portable_journal) {
         Err(_) => Bool.False
         Ok(wire) => match Portable.restore(wire) {
             Err(_) => Bool.False
