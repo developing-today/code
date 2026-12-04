@@ -14,6 +14,41 @@ Go9 := {}.{
     Accepted := { state : State, captured : U64 }.{}
     Rejection := { ordinal : U64, reason : Failure }.{}
 
+    ScoreFailure := [NotReady, InvalidKomi, AnchorOutOfBounds, NoStoneAtAnchor, DuplicateDeadGroup].{}
+    ScoreResult := [Won(Player), Draw].{}
+    Score := {
+        black_stones : U64, white_stones : U64, black_territory : U64, white_territory : U64,
+        neutral : U64, white_komi_half : U64, black_half : U64, white_half : U64, winner : ScoreResult,
+    }.{}
+
+    ## Area count after both sides pass, from explicit agreed dead-group
+    ## anchors (one per dead group). No algorithm judges life and death.
+    ## Komi is an explicit White bonus expressed in half-points, 0..162.
+    score : State, List(Position), U64 -> Try(Score, ScoreFailure)
+    score = |state, anchors, white_komi_half| match state.status {
+        Status.ToMove(_) => Err(ScoreFailure.NotReady)
+        Status.ScoringReady =>
+            if white_komi_half > 162 { Err(ScoreFailure.InvalidKomi) }
+            else { match adjudicate(state.board, anchors) {
+                Err(reason) => Err(reason)
+                Ok(dead) => {
+                    board = paint(state.board, dead, 0)
+                    area = tally(board, 0, [], { black_stones: 0, white_stones: 0, black_territory: 0, white_territory: 0, neutral: 0 })
+                    black_half = (area.black_stones + area.black_territory) * 2
+                    white_half = (area.white_stones + area.white_territory) * 2 + white_komi_half
+                    winner =
+                        if black_half > white_half { ScoreResult.Won(Player.Black) }
+                        else if white_half > black_half { ScoreResult.Won(Player.White) }
+                        else { ScoreResult.Draw }
+                    Ok({
+                        black_stones: area.black_stones, white_stones: area.white_stones,
+                        black_territory: area.black_territory, white_territory: area.white_territory,
+                        neutral: area.neutral, white_komi_half, black_half, white_half, winner,
+                    })
+                }
+            } }
+    }
+
     start : State
     start = { board: List.repeat(0, 81), previous: [], status: Status.ToMove(Player.Black), consecutive_passes: 0, ply: 0 }
 
@@ -269,5 +304,147 @@ expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.
         Go9.Failure.Finished => rejected.ordinal == 3
         _ => Bool.False
     }
+    _ => Bool.False
+}
+
+
+# Resolve every anchor against the same unchanged final board. Two anchors
+# on one group are an error rather than silently counting a group twice.
+adjudicate : List(U64), List(Go9.Position) -> Try(List(U64), Go9.ScoreFailure)
+adjudicate = |board, anchors| List.fold(anchors, Ok([]), |result, anchor| match result {
+    Err(reason) => Err(reason)
+    Ok(dead) =>
+        if anchor.x >= 9 or anchor.y >= 9 {
+            Err(Go9.ScoreFailure.AnchorOutOfBounds)
+        } else {
+            index = index_of(anchor)
+            value = cell(board, index)
+            if value == 0 { Err(Go9.ScoreFailure.NoStoneAtAnchor) }
+            else if listed(dead, index) { Err(Go9.ScoreFailure.DuplicateDeadGroup) }
+            else { Ok(List.concat(dead, (group(board, value, index)).stones)) }
+        }
+})
+
+Area : {
+    black_stones : U64, white_stones : U64, black_territory : U64, white_territory : U64, neutral : U64,
+}
+Region : { spaces : List(U64), touches_black : Bool, touches_white : Bool }
+
+empty_region : List(U64), List(U64), Region -> Region
+empty_region = |board, pending, explored| match List.first(pending) {
+    Err(_) => explored
+    Ok(point) => {
+        rest = List.drop_first(pending, 1)
+        kind = cell(board, point)
+        if kind == 1 {
+            empty_region(board, rest, { ..explored, touches_black: Bool.True })
+        } else if kind == 2 {
+            empty_region(board, rest, { ..explored, touches_white: Bool.True })
+        } else if listed(explored.spaces, point) {
+            empty_region(board, rest, explored)
+        } else {
+            empty_region(
+                board, List.concat(rest, neighbors(point)),
+                { ..explored, spaces: List.append(explored.spaces, point) },
+            )
+        }
+    }
+}
+
+tally : List(U64), U64, List(U64), Area -> Area
+tally = |board, index, visited, area| {
+    if index >= 81 { area }
+    else {
+        value = cell(board, index)
+        if value == 1 {
+            tally(board, index + 1, visited, { ..area, black_stones: area.black_stones + 1 })
+        } else if value == 2 {
+            tally(board, index + 1, visited, { ..area, white_stones: area.white_stones + 1 })
+        } else if listed(visited, index) {
+            tally(board, index + 1, visited, area)
+        } else {
+            region = empty_region(board, [index], { spaces: [], touches_black: Bool.False, touches_white: Bool.False })
+            size = List.len(region.spaces)
+            updated =
+                if region.touches_black and !region.touches_white { { ..area, black_territory: area.black_territory + size } }
+                else if region.touches_white and !region.touches_black { { ..area, white_territory: area.white_territory + size } }
+                else { { ..area, neutral: area.neutral + size } }
+            tally(board, index + 1, List.concat(visited, region.spaces), updated)
+        }
+    }
+}
+
+scoring_state : Go9.State, List(U64) -> Go9.State
+scoring_state = |state, board| { ..state, board, status: Go9.Status.ScoringReady, consecutive_passes: 2 }
+
+area_total : Go9.Score -> U64
+area_total = |score| score.black_stones + score.white_stones + score.black_territory + score.white_territory + score.neutral
+
+expect match Go9.score(Go9.start, [], 15) {
+    Err(Go9.ScoreFailure.NotReady) => Bool.True
+    _ => Bool.False
+}
+
+expect match Go9.score(scoring_state(Go9.start, Go9.start.board), [], 0) {
+    Err(_) => Bool.False
+    Ok(result) => match result.winner {
+        Go9.ScoreResult.Draw => result.neutral == 81 and result.black_half == 0 and result.white_half == 0
+        _ => Bool.False
+    }
+}
+
+expect match Go9.score(scoring_state(Go9.start, Go9.start.board), [], 163) {
+    Err(Go9.ScoreFailure.InvalidKomi) => Bool.True
+    _ => Bool.False
+}
+
+expect match Go9.score(scoring_state(Go9.start, Go9.start.board), [{ x: 0, y: 0 }], 0) {
+    Err(Go9.ScoreFailure.NoStoneAtAnchor) => Bool.True
+    _ => Bool.False
+}
+
+expect match Go9.score(scoring_state(Go9.start, Go9.start.board), [{ x: 0, y: 9 }], 0) {
+    Err(Go9.ScoreFailure.AnchorOutOfBounds) => Bool.True
+    _ => Bool.False
+}
+
+# Each corner eye occupies its own one-point territory despite nearby
+# opponent stones outside the eye boundary.
+eyes_board : List(U64)
+eyes_board = paint(paint(List.repeat(1, 81), [0, 80], 0), [71, 79], 2)
+
+expect match Go9.score(scoring_state(Go9.start, eyes_board), [], 15) {
+    Err(_) => Bool.False
+    Ok(result) => match result.winner {
+        Go9.ScoreResult.Won(Go9.Player.Black) => result.black_stones == 77 and result.white_stones == 2 and
+            result.black_territory == 1 and result.white_territory == 1 and result.neutral == 0 and
+            result.black_half == 156 and result.white_half == 21 and result.white_komi_half == 15 and area_total(result) == 81
+        _ => Bool.False
+    }
+}
+
+# One connected empty region borders both sides and stays neutral.
+mixed_board : Go9.State
+mixed_board = fixture([0], [80])
+
+expect match Go9.score(scoring_state(mixed_board, mixed_board.board), [], 1) {
+    Err(_) => Bool.False
+    Ok(result) => match result.winner {
+        Go9.ScoreResult.Won(Go9.Player.White) => result.neutral == 79 and result.black_territory == 0 and result.white_territory == 0 and
+            result.black_half == 2 and result.white_half == 3 and area_total(result) == 81
+        _ => Bool.False
+    }
+}
+
+dead_fixture : Go9.State
+dead_fixture = fixture([2, 9, 10], [0, 1])
+
+expect match Go9.score(scoring_state(dead_fixture, dead_fixture.board), [{ x: 1, y: 0 }], 0) {
+    Err(_) => Bool.False
+    Ok(result) => result.black_stones == 3 and result.white_stones == 0 and result.black_territory == 78 and area_total(result) == 81
+}
+
+expect match Go9.score(scoring_state(dead_fixture, dead_fixture.board), [{ x: 0, y: 0 }, { x: 1, y: 0 }], 0) {
+    Err(Go9.ScoreFailure.DuplicateDeadGroup) => Bool.True
     _ => Bool.False
 }
