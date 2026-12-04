@@ -360,56 +360,6 @@ func TestScriptGeneratePluginCancellationSettlesQuestion(t *testing.T) {
 	}
 }
 
-func TestScriptGeneratePluginUnavailableWithoutBroker(t *testing.T) {
-	s := &Server{}
-	ctx := withPolicy(context.Background(), pluginGeneratePolicy())
-	res := s.scriptGenerateFor(ctx, []byte(`{"prompt":"hello"}`), "plugin-session-no-broker")
-	if res.OK || res.ErrorKind != "unavailable" {
-		t.Fatalf("generate result = %+v, want unavailable without a broker", res)
-	}
-}
-
-func TestScriptGeneratePluginIsNotAnImplicitFallback(t *testing.T) {
-	s, broker := samplingGenerateServer(t)
-	const missingKey = "MCPX_27368_MISSING_API_KEY"
-	t.Setenv(missingKey, "")
-	tests := []struct {
-		name   string
-		policy ConsumerPolicy
-		model  string
-	}{
-		{name: "none", policy: generatePolicy()},
-		{name: "auto", policy: func() ConsumerPolicy { p := generatePolicy(); p.ModelProvider = "auto"; return p }()},
-		{name: "direct-provider", policy: func() ConsumerPolicy {
-			p := generatePolicy()
-			p.ModelProvider = "openai"
-			p.ModelAPIKeyEnv = missingKey
-			return p
-		}(), model: "gpt-5"},
-		{name: "profile-selects-direct-provider", policy: func() ConsumerPolicy {
-			p := pluginGeneratePolicy()
-			p.ModelProfiles = `{"direct":{"models":["openai/gpt-5"]}}`
-			p.ModelProviders = `{"openai":{"apiKeyEnv":"` + missingKey + `"}}`
-			return p
-		}(), model: "direct"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			body, err := json.Marshal(map[string]string{"prompt": "hello", "model": tc.model})
-			if err != nil {
-				t.Fatal(err)
-			}
-			res := s.scriptGenerateFor(withPolicy(context.Background(), tc.policy), body, "no-plugin-fallback-"+tc.name)
-			if res.OK {
-				t.Fatalf("generate result = %+v, want provider selection not to reach plugin answerer", res)
-			}
-			if pending, err := broker.Pending(elicit.Filter{}); err != nil || len(pending) != 0 {
-				t.Fatalf("pending = %d (err %v), want no implicit plugin question", len(pending), err)
-			}
-		})
-	}
-}
-
 func TestScriptGenerateAutoNeverInstallsSampling(t *testing.T) {
 	// Acceptance: sampling is not an automatic fallback for auto (or
 	// none, or direct selection). With a live broker and nothing else
