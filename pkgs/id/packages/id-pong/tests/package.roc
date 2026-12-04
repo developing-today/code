@@ -1,1 +1,1 @@
-package [Consumer] { pong: "../package.roc" }
+package [Consumer, TextConsumer] { pong: "../package.roc" }
