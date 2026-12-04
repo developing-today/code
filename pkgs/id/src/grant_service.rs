@@ -1046,7 +1046,11 @@ mod tests {
 
     impl Reauthorizer for TestReauthorizer {
         fn policy_epoch(&self) -> u64 {
-            u64::from(self.allowed.load(Ordering::SeqCst))
+            if self.allowed.load(Ordering::SeqCst) {
+                1
+            } else {
+                0
+            }
         }
 
         fn reauthorize(
