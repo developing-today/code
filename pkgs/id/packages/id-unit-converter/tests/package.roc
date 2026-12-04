@@ -1,1 +1,1 @@
-package [Consumer] { units: "../package.roc" }
+package [Consumer, TemperatureConsumer] { units: "../package.roc" }
