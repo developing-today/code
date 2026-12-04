@@ -49,6 +49,7 @@ use id_events::event_store::sync::RangeStore;
 use id_store::event_types::Ingest;
 use id_store::range::{Id, Key};
 
+use crate::admission::BridgeBatchAdmission;
 use crate::hex::{hex_encode, hex_to_array};
 
 /// Message tag: the server's challenge nonce (UTF-8 payload).
@@ -287,6 +288,14 @@ impl VerifiedBridgeBatchReceipt {
             && self.byte_length == wire_batch.len()
             && self.digest == body_hash_hex(wire_batch)
     }
+
+    pub(crate) fn verify_for(&self, binding_id: &str, topic: &str, wire_batch: &[u8]) -> bool {
+        self.verifies(binding_id, topic, wire_batch)
+    }
+
+    pub(crate) fn peer_id(&self) -> &str {
+        &self.peer_id
+    }
 }
 
 /// A protocol failure the session itself named.
@@ -360,10 +369,10 @@ where
 /// Dials the hosted bridge endpoint and returns the WebSocket the
 /// session runs over. The URL is the front door's `wss://…` (or
 /// `ws://…` on a local route) address of `/v1/bridge/ws`.
-pub async fn connect(
-    url: &str,
-) -> Result<ConnectedBridgeWebSocket> {
-    let (scheme, remainder) = url.split_once("://").context("bridge WebSocket URL has no scheme")?;
+pub async fn connect(url: &str) -> Result<ConnectedBridgeWebSocket> {
+    let (scheme, remainder) = url
+        .split_once("://")
+        .context("bridge WebSocket URL has no scheme")?;
     let authority = remainder.split('/').next().unwrap_or_default();
     let peer_id = (scheme == "wss" && !authority.is_empty()).then(|| authority.to_owned());
     let (stream, _response) = tokio_tungstenite::connect_async(url)
@@ -492,6 +501,7 @@ pub struct SessionResult {
 pub struct BridgeDialer {
     binding_id: String,
     key: SigningKey,
+    admission: Option<std::sync::Arc<BridgeBatchAdmission>>,
     params: Params,
     limits: BridgeLimits,
     resume_token: Option<String>,
@@ -518,10 +528,19 @@ impl BridgeDialer {
         Self {
             binding_id: binding_id.into(),
             key,
+            admission: None,
             params: Params::default(),
             limits: BridgeLimits::default(),
             resume_token: None,
         }
+    }
+
+    /// Attaches the fixed admission pipeline required for inbound V2
+    /// batches. A dialer without it fails closed before retaining data.
+    #[must_use]
+    pub fn with_admission(mut self, admission: std::sync::Arc<BridgeBatchAdmission>) -> Self {
+        self.admission = Some(admission);
+        self
     }
 
     /// Sets the range-reconciliation parameters (local policy; K
@@ -622,6 +641,10 @@ impl BridgeDialer {
         transport: &mut T,
         now_ms: u64,
     ) -> Result<SessionResult> {
+        let admission = self
+            .admission
+            .as_ref()
+            .context("native Bridge receive requires a configured admission pipeline")?;
         let peer_id = match transport.authenticated_peer_id() {
             Some(peer_id) if !peer_id.is_empty() => peer_id.to_owned(),
             _ => bail!("Bridge WebSocket peer identity is not authenticated"),
@@ -739,14 +762,9 @@ impl BridgeDialer {
                         "ws",
                         &payload,
                     );
-                    let outcomes = store.bridge_ingest_verified(
-                        &raw_events,
-                        &receipt,
-                        &self.binding_id,
-                        "ws",
-                        &payload,
-                        now_ms,
-                    )?;
+                    let outcomes = admission
+                        .admit(store, &receipt, &self.binding_id, "ws", &payload, now_ms)?
+                        .ingest;
                     acks.push(summarize_outcomes(&outcomes));
                 }
                 TAG_WANT_END => break,
@@ -1015,7 +1033,16 @@ mod tests {
     use p2panda_core::SigningKey as PandaSigningKey;
     use tokio::sync::mpsc;
 
+    use crate::admission::{BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission};
+    use crate::federation::slices::b02_key_revocation::RevocationRegistry;
+    use id_core::admission_gate::{
+        AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
+        ScopeBindingAuthorizer, StaticSignerDirectory,
+    };
     use id_core::waiting::WaitingLimits;
+    use id_store::admission::{
+        AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, Reauthorizer,
+    };
     use id_store::chain::{ChainExt, sign};
 
     const BINDING: &str = "binding-1";
@@ -1076,6 +1103,41 @@ mod tests {
         (dir, store)
     }
 
+    struct AllowReauthorizer;
+
+    impl Reauthorizer for AllowReauthorizer {
+        fn policy_epoch(&self) -> u64 {
+            0
+        }
+
+        fn reauthorize(
+            &self,
+            _receipt: &AdmissionReceipt,
+            _context: &AdmissionContext,
+        ) -> std::result::Result<(), AdmissionRejection> {
+            Ok(())
+        }
+    }
+
+    fn test_bridge_admission(binding: &str) -> std::sync::Arc<BridgeBatchAdmission> {
+        let gate = AdmissionGate::new(
+            GatePolicy::admitting([BRIDGE_ADMISSION_DOMAIN.to_owned()]),
+            StaticSignerDirectory::new(),
+            ScopeBindingAuthorizer,
+        );
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            std::sync::Arc::new(AllowReauthorizer),
+            std::sync::Arc::new(MemoryOperationLedger::new()),
+            std::sync::Arc::new(MemoryOutboxJournal::new()),
+        );
+        std::sync::Arc::new(BridgeBatchAdmission::new(
+            pipeline,
+            binding.to_owned(),
+            std::sync::Arc::new(std::sync::Mutex::new(RevocationRegistry::new())),
+        ))
+    }
+
     #[test]
     fn bridge_receive_refuses_raw_batch_without_a_verified_peer_receipt() {
         let (_dir, mut store) = open_store();
@@ -1090,14 +1152,8 @@ mod tests {
             digest: "00".repeat(32),
             byte_length: wire_batch.len(),
         };
-        let result = store.bridge_ingest_verified(
-            &events,
-            &forged,
-            BINDING,
-            "ws",
-            &wire_batch,
-            NOW_MS,
-        );
+        let result =
+            store.bridge_ingest_verified(&events, &forged, BINDING, "ws", &wire_batch, NOW_MS);
 
         assert!(
             result.is_err(),
@@ -1124,7 +1180,10 @@ mod tests {
             &wire_batch,
             NOW_MS,
         );
-        assert!(result.is_err(), "a receipt cannot authorize a different event batch");
+        assert!(
+            result.is_err(),
+            "a receipt cannot authorize a different event batch"
+        );
         assert_eq!(
             store.bridge_event_bytes(&event_id).unwrap(),
             None,
@@ -1548,7 +1607,8 @@ mod tests {
 
         let (mut client_transport, server_transport) = pair();
         let handle = tokio::spawn(server.run(server_transport));
-        let mut dialer = BridgeDialer::new(BINDING, dalek_key(9));
+        let mut dialer =
+            BridgeDialer::new(BINDING, dalek_key(9)).with_admission(test_bridge_admission(BINDING));
         let result = dialer
             .sync(&mut client_store, &mut client_transport, NOW_MS)
             .await
@@ -1604,7 +1664,8 @@ mod tests {
 
         let (mut client_transport, server_transport) = pair();
         let handle = tokio::spawn(server.run(server_transport));
-        let mut dialer = BridgeDialer::new(BINDING, dalek_key(9));
+        let mut dialer =
+            BridgeDialer::new(BINDING, dalek_key(9)).with_admission(test_bridge_admission(BINDING));
         let result = dialer
             .sync(&mut client_store, &mut client_transport, NOW_MS)
             .await
@@ -1626,7 +1687,8 @@ mod tests {
         let server = TestServer::new(server_store, dalek_key(9).verifying_key(), false);
         let (mut client_transport, server_transport) = pair();
         let handle = tokio::spawn(server.run(server_transport));
-        let mut dialer = BridgeDialer::new(BINDING, dalek_key(7));
+        let mut dialer =
+            BridgeDialer::new(BINDING, dalek_key(7)).with_admission(test_bridge_admission(BINDING));
         let err = dialer
             .sync(&mut client_store, &mut client_transport, NOW_MS)
             .await
@@ -1652,7 +1714,8 @@ mod tests {
             tokio::spawn(server.run(server_transport));
             std::future::ready(Ok(client_transport))
         };
-        let mut dialer = BridgeDialer::new(BINDING, dalek_key(9));
+        let mut dialer =
+            BridgeDialer::new(BINDING, dalek_key(9)).with_admission(test_bridge_admission(BINDING));
         dialer.set_resume_token(Some("stale-token".to_owned()));
         let result = dialer
             .sync_with_retry(&mut client_store, &mut make_transport, 2, 1, NOW_MS)
