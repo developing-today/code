@@ -5,6 +5,7 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendReportRecord, makeReportRecord, readReportRecords } from "../src/report-records.ts";
+import { loadFeed } from "../src/feed.ts";
 import { loadConfig } from "../src/config.ts";
 import { liveSource } from "../src/sources/live.ts";
 import {
@@ -200,6 +201,10 @@ describe("project spaces serving (#12351)", () => {
   });
 
   test("the live source reads the seeded Project #4 pool", async () => {
+    const feed = await loadFeed(feedFile);
+    expect(feed).not.toBeNull();
+    expect(feed?.projects).toHaveLength(6);
+
     const src = liveSource(
       loadConfig({ ...Bun.env, PM_AGG_SOURCE: "live", PM_AGG_FEED_FILE: feedFile, PM_PROJECTOR_URL: "off" }),
     );
