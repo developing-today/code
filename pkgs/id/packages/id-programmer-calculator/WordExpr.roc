@@ -138,3 +138,11 @@ expect match WordExpr.evaluate(Radix.Base.Decimal, Str.join_with(List.repeat(" "
     Err(WordExpr.Failure.TooLong) => Bool.True
     _ => Bool.False
 }
+
+expect match WordExpr.evaluate(Radix.Base.Binary, "1 << 31") {
+    Err(_) => Bool.False
+    Ok(before) => match WordExpr.evaluate(Radix.Base.Binary, before.rendered) {
+        Err(_) => Bool.False
+        Ok(after) => before.word == after.word and before.signed == after.signed and before.rendered == after.rendered
+    }
+}
