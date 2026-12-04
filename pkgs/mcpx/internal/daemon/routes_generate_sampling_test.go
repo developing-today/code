@@ -137,6 +137,141 @@ func TestScriptGenerateSamplingCancellationSettlesQuestion(t *testing.T) {
 	}
 }
 
+func pluginGeneratePolicy() ConsumerPolicy {
+	pol := generatePolicy()
+	pol.ModelProvider = "plugin"
+	return pol
+}
+
+func TestScriptGeneratePluginE2E(t *testing.T) {
+	s, broker := samplingGenerateServer(t)
+	ctx := withRun(withPolicy(context.Background(), pluginGeneratePolicy()), "plugin-run-1")
+	resultc := make(chan generateResult, 1)
+	go func() {
+		resultc <- s.scriptGenerateFor(ctx, []byte(
+			`{"prompt":"summarise these rows","system":"answer in lowercase"}`), "plugin-session-1")
+	}()
+
+	// The broker request is the oracle for the plugin answerer path: it
+	// is labelled plugin, carries the calling session and contains the
+	// original generate request.
+	q := awaitPending(t, broker, "plugin-session-1")
+	if q.Mode != elicit.Sample {
+		t.Fatalf("question mode = %v, want a model-answer question", q.Mode)
+	}
+	if q.Session != "plugin-session-1" {
+		t.Fatalf("question session = %q, want the caller session", q.Session)
+	}
+	if !strings.Contains(q.Message, "model.provider=plugin") {
+		t.Fatalf("question message = %q, want plugin label", q.Message)
+	}
+	if !strings.Contains(string(q.Schema), "summarise these rows") || !strings.Contains(string(q.Schema), "answer in lowercase") {
+		t.Fatalf("question schema = %s, want the call prompt and system message", q.Schema)
+	}
+	if pending, err := broker.Pending(elicit.Filter{Session: "plugin-session-1"}); err != nil || len(pending) != 1 {
+		t.Fatalf("pending before answer = %d (err %v), want exactly one question", len(pending), err)
+	}
+
+	answer := json.RawMessage(
+		`{"role":"assistant","model":"plugin-model","content":{"type":"text","text":"one plugin answer"},"stopReason":"endTurn"}`)
+	if err := broker.Respond(elicit.Answer{ID: q.ID, Action: elicit.Accept, Content: answer, By: "plugin-answerer"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-resultc:
+		if !res.OK || res.Text != "one plugin answer" || res.Model != "plugin-model" || res.Provider != "plugin" {
+			t.Fatalf("generate result = %+v, want plugin answer and provider", res)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("scriptGenerate did not return after the plugin answer")
+	}
+	if pending, err := broker.Pending(elicit.Filter{}); err != nil || len(pending) != 0 {
+		t.Fatalf("pending after plugin answer = %d (err %v), want none", len(pending), err)
+	}
+}
+
+func TestScriptGeneratePluginCancellationSettlesQuestion(t *testing.T) {
+	s, broker := samplingGenerateServer(t)
+	ctx, cancel := context.WithCancel(
+		withRun(withPolicy(context.Background(), pluginGeneratePolicy()), "plugin-run-cancel"))
+	defer cancel()
+	resultc := make(chan generateResult, 1)
+	go func() {
+		resultc <- s.scriptGenerateFor(ctx, []byte(`{"prompt":"hello"}`), "plugin-session-cancel")
+	}()
+
+	q := awaitPending(t, broker, "plugin-session-cancel")
+	cancel()
+	select {
+	case res := <-resultc:
+		if res.OK || res.ErrorKind != "timeout" {
+			t.Fatalf("generate result = %+v, want timeout on caller cancellation", res)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("scriptGenerate did not return after cancellation")
+	}
+	if pending, err := broker.Pending(elicit.Filter{}); err != nil || len(pending) != 0 {
+		t.Fatalf("pending after cancellation = %d (err %v), want none", len(pending), err)
+	}
+	ans, ok, err := broker.Lookup(q.ID)
+	if err != nil || !ok {
+		t.Fatalf("lookup = %+v, %v, %v; want settled cancellation", ans, ok, err)
+	}
+	if ans.Action != elicit.Cancel {
+		t.Fatalf("settled action = %v, want cancel", ans.Action)
+	}
+}
+
+func TestScriptGeneratePluginUnavailableWithoutBroker(t *testing.T) {
+	s := &Server{}
+	ctx := withPolicy(context.Background(), pluginGeneratePolicy())
+	res := s.scriptGenerateFor(ctx, []byte(`{"prompt":"hello"}`), "plugin-session-no-broker")
+	if res.OK || res.ErrorKind != "unavailable" {
+		t.Fatalf("generate result = %+v, want unavailable without a broker", res)
+	}
+}
+
+func TestScriptGeneratePluginIsNotAnImplicitFallback(t *testing.T) {
+	s, broker := samplingGenerateServer(t)
+	const missingKey = "MCPX_27368_MISSING_API_KEY"
+	t.Setenv(missingKey, "")
+	tests := []struct {
+		name   string
+		policy ConsumerPolicy
+		model  string
+	}{
+		{name: "none", policy: generatePolicy()},
+		{name: "auto", policy: func() ConsumerPolicy { p := generatePolicy(); p.ModelProvider = "auto"; return p }()},
+		{name: "direct-provider", policy: func() ConsumerPolicy {
+			p := generatePolicy()
+			p.ModelProvider = "openai"
+			p.ModelAPIKeyEnv = missingKey
+			return p
+		}(), model: "gpt-5"},
+		{name: "profile-selects-direct-provider", policy: func() ConsumerPolicy {
+			p := pluginGeneratePolicy()
+			p.ModelProfiles = `{"direct":{"models":["openai/gpt-5"]}}`
+			p.ModelProviders = `{"openai":{"apiKeyEnv":"` + missingKey + `"}}`
+			return p
+		}(), model: "direct"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{"prompt": "hello", "model": tc.model})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res := s.scriptGenerateFor(withPolicy(context.Background(), tc.policy), body, "no-plugin-fallback-"+tc.name)
+			if res.OK {
+				t.Fatalf("generate result = %+v, want provider selection not to reach plugin answerer", res)
+			}
+			if pending, err := broker.Pending(elicit.Filter{}); err != nil || len(pending) != 0 {
+				t.Fatalf("pending = %d (err %v), want no implicit plugin question", len(pending), err)
+			}
+		})
+	}
+}
+
 func TestScriptGenerateAutoNeverInstallsSampling(t *testing.T) {
 	// Acceptance: sampling is not an automatic fallback for auto (or
 	// none, or direct selection). With a live broker and nothing else
