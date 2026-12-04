@@ -17,12 +17,12 @@ A `chat-thread` node is keyed by the existing channel group ID: the node's navig
 
 ### A2 — Relation mapping (lossless; no flattening)
 
-| Signed anchor relation | Graph representation |
-|---|---|
-| `about` | New edge type **`discusses`**: `chat-thread` → object. The v1 `references` type is note-sourced and `mentions` would erase the distinction between discussing an object and anchoring to a part of it, so neither is reused. |
-| `anchored-to-part` | The v1 **`anchored-to`** edge type, extended by this amendment to a `chat-thread` source. The edge carries the `PartAnchor` verbatim: the pinned revision hash and the exact `pa1` selector string. It is never resolved to, or replaced by, a whole-object reference. |
-| `derived-from` | New edge type **`derived-from`**: `chat-thread` → the addressable chat object the conversation was forked or spun out of. This is not `forked-from`, which is object-to-object lineage under #5833; the two are never interchanged. |
-| `talk-for` | New edge type **`talk-for`**: `chat-thread` → object, emitted only for a canonical (non-disputed) talk-page binding. |
+| Signed anchor relation | Graph representation                                                                                                                                                                                                                                                   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `about`                | New edge type **`discusses`**: `chat-thread` → object. The v1 `references` type is note-sourced and `mentions` would erase the distinction between discussing an object and anchoring to a part of it, so neither is reused.                                           |
+| `anchored-to-part`     | The v1 **`anchored-to`** edge type, extended by this amendment to a `chat-thread` source. The edge carries the `PartAnchor` verbatim: the pinned revision hash and the exact `pa1` selector string. It is never resolved to, or replaced by, a whole-object reference. |
+| `derived-from`         | New edge type **`derived-from`**: `chat-thread` → the addressable chat object the conversation was forked or spun out of. This is not `forked-from`, which is object-to-object lineage under #5833; the two are never interchanged.                                    |
+| `talk-for`             | New edge type **`talk-for`**: `chat-thread` → object, emitted only for a canonical (non-disputed) talk-page binding.                                                                                                                                                   |
 
 No signed anchor relation is dropped, merged into another, or recast as a generic `mentions` edge. The signed-event meanings of #2051/#5870 do not change; this amendment names graph representations only.
 

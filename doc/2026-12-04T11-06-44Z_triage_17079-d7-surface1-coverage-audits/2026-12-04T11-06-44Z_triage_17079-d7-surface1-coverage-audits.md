@@ -44,10 +44,10 @@ work for the pool today (not retire). Keep is a
 disposition, not a change: no job here is altered by this
 record.
 
-| id | title (as recorded) | cadence | state | disposition | reason |
-| --- | --- | --- | --- | --- | --- |
-| `coverage-audit` | Coverage audit — weekly full + daily delta issue-quality pass | `daily@06:12:00` | enabled | keep | Daily delta + weekly full issue-quality pass over the whole pool — an invariant check over accumulated state, run on the calendar; it measures the pool, it does not poll for an event (D8 keep). |
-| `coverage-audit-deep` | Coverage audit — deep review slice (Tue/Thu/Sat) | `weekly@Tue,Thu,Sat-06:12:00` | enabled | keep | The deep review slice of the same audit, on its Tue/Thu/Sat cadence — state review over the pool, not event noticing (D8 keep). |
+| id                    | title (as recorded)                                           | cadence                       | state   | disposition | reason                                                                                                                                                                                            |
+| --------------------- | ------------------------------------------------------------- | ----------------------------- | ------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `coverage-audit`      | Coverage audit — weekly full + daily delta issue-quality pass | `daily@06:12:00`              | enabled | keep        | Daily delta + weekly full issue-quality pass over the whole pool — an invariant check over accumulated state, run on the calendar; it measures the pool, it does not poll for an event (D8 keep). |
+| `coverage-audit-deep` | Coverage audit — deep review slice (Tue/Thu/Sat)              | `weekly@Tue,Thu,Sat-06:12:00` | enabled | keep        | The deep review slice of the same audit, on its Tue/Thu/Sat cadence — state review over the pool, not event noticing (D8 keep).                                                                   |
 
 ## Basis and limits
 

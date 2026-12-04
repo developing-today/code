@@ -120,8 +120,7 @@ async function seededEnv(live: ResolvedPrincipal | null) {
   return { env, d1, boardDo };
 }
 
-const authed = (path: string) =>
-  new Request(`${BASE}${path}`, { headers: { cookie: "__Host-pm_session=sess-1" } });
+const authed = (path: string) => new Request(`${BASE}${path}`, { headers: { cookie: "__Host-pm_session=sess-1" } });
 
 const DATA_PATHS = ["/", "/api/projects.json", "/api/boards/board-1/subscribe", "/agent-credentials"];
 
