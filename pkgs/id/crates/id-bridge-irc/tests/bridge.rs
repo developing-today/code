@@ -536,3 +536,13 @@ fn line_parser_reads_tags_prefix_and_params() {
     assert_eq!(line::parse("@a=1 :x"), Err(LineError::NoCommand));
     assert_eq!(line::fold("Nick[]\\~"), "nick{}|^");
 }
+
+#[test]
+fn checked_in_irc_manifest_declares_a_valid_bridge() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/irc/app.toml");
+    let source = std::fs::read_to_string(path).unwrap();
+    let decl = BridgeDeclaration::from_app_toml(&source).unwrap().unwrap();
+    assert_eq!(decl.namespace.as_str(), "irc/messages");
+    assert!(decl.channels.contains(&Channel::new("#id").unwrap()));
+    assert!(decl.capture_ttl_seconds > 0);
+}

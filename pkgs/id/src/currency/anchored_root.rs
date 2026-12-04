@@ -43,7 +43,9 @@
 //! published over a disagreement. Which key signs it, and when, are the
 //! caller's (open questions routed to #2043).
 //!
-//! **Scope.** Running this from the gateway service is a later slice.
+//! **From the gateway.** `GatewayService::anchored_snapshot` (in
+//! `gateway_service/anchored.rs`) gathers these inputs from the gateway's
+//! own state and calls this module.
 
 use std::collections::BTreeMap;
 

@@ -64,4 +64,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export TURSO_EXPORT_ONLY="$db"
 export TURSO_EXPORT_SQL_OUT="$dump"
 export TURSO_EXPORT_SQLITE_OUT="$sqlite"
+# Class-A exports fall back to the paged pipeline read when the
+# server keeps cutting /dump (#19455); an explicit 0 turns it off.
+export TURSO_PAGED_FALLBACK="${TURSO_PAGED_FALLBACK:-1}"
 exec bash "${script_dir}/export-turso.sh"

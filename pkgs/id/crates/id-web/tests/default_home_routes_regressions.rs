@@ -1456,10 +1456,11 @@ async fn graph_app_page_serves_the_shared_renderer_under_a_strict_csp() {
     assert!(csp.contains("script-src 'self'"), "{csp}");
     let html = String::from_utf8(body).unwrap();
     assert!(html.contains(r#"<script src="/apps/graph/renderer.js"></script>"#));
+    assert!(html.contains(r#"<script src="/apps/graph/organise.js"></script>"#));
     assert!(html.contains(r#"<script src="/apps/graph/boot.js"></script>"#));
     // The focus is data: it never closes the JSON block or opens a script.
     assert!(!html.contains("<script>alert"));
-    assert_eq!(html.matches("</script>").count(), 3);
+    assert_eq!(html.matches("</script>").count(), 4);
     assert!(html.contains(r"</script>"));
 
     let (s, headers, body) = get_req(&router, "/apps/graph/renderer.js").await;
@@ -1475,7 +1476,92 @@ async fn graph_app_page_serves_the_shared_renderer_under_a_strict_csp() {
 
     let (s, _, body) = get_req(&router, "/apps/graph/boot.js").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(String::from_utf8(body).unwrap().contains("/api/d5/frame"));
+    let boot = String::from_utf8(body).unwrap();
+    assert!(boot.contains("/api/d5/frame") && boot.contains("IdGraphOrganise.mount"));
+
+    let (s, headers, body) = get_req(&router, "/apps/graph/organise.js").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    let js = String::from_utf8(body).unwrap();
+    assert!(js.contains("IdGraphOrganise") && js.contains("/api/core-graph/collection/add"));
+}
+
+#[tokio::test]
+async fn graph_app_page_carries_the_organising_panel_without_a_form() {
+    let (router, _dir) = make_router().await;
+    let (s, _, body) = get_req(&router, "/apps/graph?viewer=ana").await;
+    assert_eq!(s, StatusCode::OK);
+    let html = String::from_utf8(body).unwrap();
+    for id in [
+        "organise",
+        "selected",
+        "backlinks",
+        "collection-id",
+        "collect",
+        "new-collection",
+        "link-verb",
+        "link-target",
+        "link",
+        "organise-status",
+        "changes-more",
+        "changes",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "no #{id}");
+    }
+    // The CSP posts no forms, so every control is a plain button.
+    assert!(!html.contains("<form"));
+    assert_eq!(
+        html.matches(r#"<button type="button""#).count(),
+        html.matches("<button").count()
+    );
+    // The link verbs offered are exactly the ones the link route keeps.
+    for verb in ["reply", "quote", "mention", "attach", "supersede"] {
+        assert!(html.contains(&format!(r#"<option value="{verb}">{verb}</option>"#)));
+    }
+    assert!(!html.contains(r#"<option value="nest">"#));
+    assert!(!html.contains(r#"<option value="embed">"#));
+}
+
+#[tokio::test]
+async fn starting_a_collection_never_replaces_one() {
+    let (router, _dir) = make_router().await;
+    let start = |id: &str| {
+        json!({
+            "id": id,
+            "owner": "ana",
+            "members": ["pub-item"],
+            "actor": "ana",
+            "create_only": true
+        })
+    };
+
+    let (s, j, _) = post_json(&router, "/api/core-graph/collection", start("col-ana")).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["members"], json!(["pub-item"]));
+
+    // Ana owns col-ana and could replace it, but a start refuses the id,
+    // and the members stay as they were.
+    let mut again = start("col-ana");
+    again["members"] = json!([]);
+    let (s, j, _) = post_json(&router, "/api/core-graph/collection", again).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(j, json!({ "ok": false, "error": "id_taken" }));
+    let (s, j, _) = post_json(
+        &router,
+        "/api/core-graph/collection/add",
+        json!({ "id": "col-ana", "member_id": "pub-item", "actor": "ana" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(j["members"], json!(["pub-item"]));
+
+    // An id an object already holds is taken too, and an empty id is refused.
+    let (s, j, _) = post_json(&router, "/api/core-graph/collection", start("pub-item")).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(j["error"], "id_taken");
+    let (s, j, _) = post_json(&router, "/api/core-graph/collection", start("  ")).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(j["error"], "field_required");
 }
 
 #[tokio::test]
