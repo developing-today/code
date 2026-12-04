@@ -16,6 +16,11 @@ Oracles:
 - Failure-isolation oracle: an export seam that fails for one named
   database still yields snapshots for the other two, the failing
   database's own report entry, and a non-zero runner exit.
+- Class-B planner oracle: a fake exporter call log and fake Restic argv
+  log are compared with the supplied due-cohort plan; only its names
+  are exported, all snapshots/retention carry the class-B tag, an
+  injected sibling failure is recorded without stopping a successful
+  database, and a class-A name in the plan is rejected before commands.
 
 Run:  python3 -m pytest pkgs/cold-store-reaper/tests/test_turso_mesh_restic_runner.py
 """
@@ -70,6 +75,8 @@ class RunnerFixture(unittest.TestCase):
             "            entry['dump_zst'] = p.read_text()\n"
             "with open(log, 'a') as fh:\n"
             "    fh.write(json.dumps(entry) + '\\n')\n"
+            "if 'backup' in args and os.environ.get('FAKE_RESTIC_FAIL') in args:\n"
+            "    sys.exit(4)\n"
         )
         self.restic.chmod(0o755)
         self.exporter = bin_dir / "export-one.py"
@@ -286,7 +293,7 @@ class RunnerAcceptance(RunnerFixture):
         plan = {
             "date": "2026-12-04",
             "cohort": 1,
-            "databases": ["general-a", "general-b"],
+            "databases": ["general-5", "general-18"],
             "excluded_class_a": ["atlas", "fleet-platform", "fleet-queue"],
             "class_b_total": 2,
             "cohorts": 14,
@@ -296,14 +303,16 @@ class RunnerAcceptance(RunnerFixture):
         record = json.loads(output)
         self.assertEqual(record["date"], "2026-12-04")
         self.assertEqual(record["cohort"], 1)
-        self.assertEqual(record["databases"], ["general-a", "general-b"])
-        self.assertEqual(record["outcomes"], {"general-a": "ok", "general-b": "ok"})
-        self.assertEqual(self.export_calls(), ["general-a", "general-b"])
+        self.assertEqual(record["generated_at"], "2026-12-04T00:00:00Z")
+        self.assertTrue(record["ok"])
+        self.assertEqual(record["databases"], ["general-5", "general-18"])
+        self.assertEqual(record["outcomes"], {"general-5": "ok", "general-18": "ok"})
+        self.assertEqual(self.export_calls(), ["general-5", "general-18"])
         backups = [entry for entry in self.entries() if "backup" in entry["argv"]]
         self.assertEqual(len(backups), 2)
         self.assertEqual(
             {next(arg[3:] for arg in entry["argv"] if arg.startswith("db=")) for entry in backups},
-            {"general-a", "general-b"},
+            {"general-5", "general-18"},
         )
         for entry in backups:
             self.assertIn("class-b", entry["argv"])
@@ -316,22 +325,44 @@ class RunnerAcceptance(RunnerFixture):
         plan = {
             "date": "2026-12-04",
             "cohort": 1,
-            "databases": ["general-a", "general-b"],
+            "databases": ["general-5", "general-18"],
             "excluded_class_a": ["atlas", "fleet-platform", "fleet-queue"],
             "class_b_total": 2,
             "cohorts": 14,
         }
         status, output, _ = self.run_plan(
-            plan, extra_env={"FAKE_EXPORT_FAIL": "general-b"}
+            plan, extra_env={"FAKE_EXPORT_FAIL": "general-18"}
         )
         self.assertEqual(status, 1)
         record = json.loads(output)
-        self.assertEqual(record["outcomes"]["general-a"], "ok")
-        self.assertTrue(record["outcomes"]["general-b"].startswith("failed:"))
-        self.assertEqual(self.export_calls(), ["general-a", "general-b"])
+        self.assertEqual(record["outcomes"]["general-5"], "ok")
+        self.assertTrue(record["outcomes"]["general-18"].startswith("failed:"))
+        self.assertFalse(record["ok"])
+        self.assertEqual(self.export_calls(), ["general-5", "general-18"])
         backups = [entry for entry in self.entries() if "backup" in entry["argv"]]
         self.assertEqual(len(backups), 1)
-        self.assertIn("db=general-a", backups[0]["argv"])
+        self.assertIn("db=general-5", backups[0]["argv"])
+
+    def test_class_b_restic_failure_is_recorded_and_successful_sibling_continues(self):
+        plan = {
+            "date": "2026-12-04",
+            "cohort": 1,
+            "databases": ["general-5", "general-18"],
+            "excluded_class_a": ["atlas", "fleet-platform", "fleet-queue"],
+            "class_b_total": 2,
+            "cohorts": 14,
+        }
+        status, output, _ = self.run_plan(
+            plan, extra_env={"FAKE_RESTIC_FAIL": "db=general-18"}
+        )
+        self.assertEqual(status, 1)
+        record = json.loads(output)
+        self.assertEqual(record["outcomes"]["general-5"], "ok")
+        self.assertTrue(record["outcomes"]["general-18"].startswith("failed:"))
+        self.assertFalse(record["ok"])
+        backups = [entry for entry in self.entries() if "backup" in entry["argv"]]
+        self.assertEqual(len(backups), 2)
+        self.assertEqual(self.export_calls(), ["general-5", "general-18"])
 
     def test_class_a_name_in_class_b_plan_is_rejected_before_external_commands(self):
         plan = {
