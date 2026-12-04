@@ -57,6 +57,9 @@ mod util;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod membership_tests;
+
 pub(crate) use actor::{
     AUDIT_TRACE_TARGET, AuditRecord, WorldActor, WorldCommand, emit_audit_record,
     next_audit_correlation_id,
@@ -88,7 +91,7 @@ pub use journal::{
     JOURNAL_VERSION_CHAT_REFUSAL, JOURNAL_VERSION_CHECKPOINT_PARTS,
     JOURNAL_VERSION_EXECUTION_PROFILE, JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
     JOURNAL_VERSION_HTTP_FETCH_SOURCES, JOURNAL_VERSION_INSTALL_POLICY, JOURNAL_VERSION_JOIN_TIMES,
-    JOURNAL_VERSION_KV, JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MIRROR_RECEIPT,
+    JOURNAL_VERSION_KV, JOURNAL_VERSION_MEMBERSHIP, JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MIRROR_RECEIPT,
     JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE, JOURNAL_VERSION_PORTALS,
     JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
     JOURNAL_VERSION_PROGRAM_UPGRADE, JOURNAL_VERSION_REGION_HANDOFF,
@@ -2149,6 +2152,17 @@ pub struct CapabilityBounds {
     /// Committed chat and input actions the capability may take. Enforced by
     /// the host alone, from its own journal.
     pub uses: Option<u32>,
+}
+
+/// An account the world has expelled (#18842, the governance action
+/// **expel**): who expelled it and when, kept so a checkpoint re-emits the
+/// same [`JournalEntry::Expelled`] the world journaled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Expulsion {
+    /// The signing key that expelled the account; `None` for the admin.
+    pub(crate) by: Option<String>,
+    /// World-clock milliseconds of the expulsion, when recorded.
+    pub(crate) at_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug)]

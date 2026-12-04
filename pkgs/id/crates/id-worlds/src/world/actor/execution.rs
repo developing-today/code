@@ -13,6 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use tokio::sync::oneshot;
 
 mod delivery;
+mod membership;
 mod moderation;
 mod portal;
 

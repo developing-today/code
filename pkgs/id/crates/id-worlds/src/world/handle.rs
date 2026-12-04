@@ -1258,6 +1258,43 @@ impl WorldHandle {
             .context("world actor dropped isolation response")?
     }
 
+    /// Expel an account from the world (#18842, the governance action
+    /// **expel**): its live capabilities are revoked and the world mints it
+    /// none until it is admitted again. `authority` must carry `expel`.
+    /// Returns `false` when the account was already expelled.
+    pub async fn expel(&self, authority: Authority, subject: impl Into<String>) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::Expel {
+                authority,
+                subject: subject.into(),
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped expulsion response")?
+    }
+
+    /// Admit an expelled account again (#18842, the governance action
+    /// **admit**). `authority` must carry `admit`. Returns `false` when the
+    /// account was not expelled.
+    pub async fn admit(&self, authority: Authority, subject: impl Into<String>) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::Admit {
+                authority,
+                subject: subject.into(),
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped admission response")?
+    }
+
     /// The world's isolation.
     ///
     /// # Errors
