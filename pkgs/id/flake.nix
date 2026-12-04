@@ -523,6 +523,45 @@
               platforms = pkgs.lib.platforms.linux;
             };
           };
+
+          # TUI shell (phase-14, #12819 slice 4): a separate terminal
+          # client package. Keep it outside the default id package, just
+          # like the native Bevy shell; its own gate runs test-tui-shell.
+          id-tui-shell = pkgs.rustPlatform.buildRustPackage {
+            pname = "id-tui-shell";
+            version = "0.1.0";
+            src = ./.;
+
+            cargoLock = {
+              lockFile = ./Cargo.lock;
+              outputHashes = {
+                "p2panda-core-0.7.1" = "sha256-9QbbXbjFMwsGKCYV6BIPOnOqLegGFexDvoph79yNpOQ=";
+              };
+            };
+
+            cargoBuildFlags = [
+              "-p"
+              "id-tui-shell"
+            ];
+            doCheck = false;
+            dontUseCmakeConfigure = true;
+            inherit buildInputs;
+            nativeBuildInputs = [
+              pkgs.pkg-config
+              pkgs.cmake
+              rustToolchain
+            ];
+
+            inherit (opensslEnv) OPENSSL_DIR;
+            inherit (opensslEnv) OPENSSL_LIB_DIR;
+            inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
+
+            meta = commonMeta // {
+              description = "Terminal UI reference shell for id, packaged separately from the server";
+              mainProgram = "id-tui-shell";
+              platforms = pkgs.lib.platforms.linux;
+            };
+          };
         };
 
         # ─── Dynamic app generation from justfile ──────────────────────────

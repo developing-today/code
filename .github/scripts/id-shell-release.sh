@@ -23,6 +23,10 @@
 # OUTDIR as a workflow artifact (a snapshot); publishing a release joins
 # release-gate.sh when tag-push releases are re-armed (ci-policy.md).
 #
+# Argument contract: `APP PLATFORM OUTDIR` or `--plan APP PLATFORM`;
+# unknown flags, missing values, and extra positionals fail before any
+# subprocess or filesystem reads.
+#
 # Usage: id-shell-release.sh APP PLATFORM OUTDIR
 #        id-shell-release.sh --plan APP PLATFORM   (print tag/asset names only)
 set -euo pipefail
@@ -36,8 +40,21 @@ plan_only=0
 if [[ ${1:-} == "--plan" ]]; then
   plan_only=1
   shift
+elif [[ ${1:-} == -* ]]; then
+  echo "id-shell-release: unknown argument $1" >&2
+  usage
 fi
-[[ $# -ge 2 ]] || usage
+if [[ $plan_only == 1 ]]; then
+  [[ $# == 2 ]] || usage
+else
+  [[ $# == 3 ]] || usage
+fi
+for arg in "$@"; do
+  if [[ $arg == -* ]]; then
+    echo "id-shell-release: unknown argument $arg" >&2
+    usage
+  fi
+done
 app=$1
 platform=$2
 outdir=${3:-}
@@ -60,6 +77,14 @@ id-native-shell/linux-x86_64)
   system=x86_64-linux
   package=$app
   gate_checks=(test-native-shell)
+  manifest="$idroot/crates/$app/Cargo.toml"
+  run_hint="$app --help"
+  ;;
+id-tui-shell/linux-x86_64)
+  kind=nix
+  system=x86_64-linux
+  package=id-tui-shell
+  gate_checks=(test-tui-shell)
   manifest="$idroot/crates/$app/Cargo.toml"
   run_hint="$app --help"
   ;;
