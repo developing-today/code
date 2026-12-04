@@ -99,7 +99,11 @@ def _hrana_value(value):
         encoded = value.get("base64", value.get("value"))
         if not isinstance(encoded, str):
             raise BenchmarkError("Turso returned an invalid blob value")
-        return base64.b64decode(encoded)
+        encoded += "=" * (-len(encoded) % 4)
+        try:
+            return base64.b64decode(encoded)
+        except Exception:
+            raise BenchmarkError("Turso returned an invalid blob encoding") from None
     if kind == "text":
         return value["value"]
     if kind == "null":
