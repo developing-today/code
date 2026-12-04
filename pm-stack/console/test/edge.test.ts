@@ -1504,6 +1504,22 @@ beforeEach(() => {
 });
 
 describe("before the host's first report", () => {
+  test("the canonical /health path exposes front-door health without signing in", async () => {
+    const w = await setup();
+    const response = await w.browse("/health", { token: null });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      edge: true,
+      version: "test",
+      deployedAt: null,
+      ageSeconds: null,
+      routes: {},
+      host: HOST,
+    });
+  });
+
   test("the edge stays out of the way: the host answers everything, as before", async () => {
     const w = await setup();
     const health = (await (await w.browse("/console/health", { token: null })).json()) as Record<string, unknown>;
