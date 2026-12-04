@@ -1,3 +1,4 @@
+import cal.ImportPreview
 import cal.Portable
 import cal.Agenda
 import cal.AgendaText
@@ -201,3 +202,34 @@ portable_witness = |event| match Journal.apply(Journal.empty, Journal.Edit.Add(e
     }
 }
 expect portable_witness({ id: "demo+stable@example", title: "Demo; café", schedule: Journal.Schedule.OneOff({ year: 2027, month: 1, day: 1 }) })
+
+import_preview_witness : Recurrence.Date -> Bool
+import_preview_witness = |date| match Journal.replay([
+    Journal.Edit.Add({ id: "same", title: "Keep", schedule: Journal.Schedule.OneOff(date) }),
+    Journal.Edit.Add({ id: "mismatch", title: "Old", schedule: Journal.Schedule.OneOff(date) }),
+    Journal.Edit.Add({ id: "absent-from-wire", title: "Never delete", schedule: Journal.Schedule.OneOff(date) }),
+]) {
+    Err(_) => Bool.False
+    Ok(local) => match Icalendar.export({ date, hour: 15, minute: 44, second: 0 }, [
+        { uid: "new", title: "New event", start: date, end: Icalendar.End.NoEnd },
+        { uid: "same", title: "Keep", start: date, end: Icalendar.End.NoEnd },
+        { uid: "mismatch", title: "Changed", start: date, end: Icalendar.End.NoEnd },
+    ]) {
+        Err(_) => Bool.False
+        Ok(wire) => match ImportPreview.preview(local, wire) {
+            Err(_) => Bool.False
+            Ok(plan) => match (List.get(plan.rows, 0), List.get(plan.rows, 1), List.get(plan.rows, 2)) {
+                (Ok(ImportPreview.Row.Addition(new_event)), Ok(ImportPreview.Row.Unchanged("same")), Ok(ImportPreview.Row.Conflicted(change))) =>
+                    match (List.first(plan.proposed_additions), List.last(local.events), change.reason) {
+                        (Ok(Journal.Edit.Add(proposed)), Ok(unchanged_local), ImportPreview.Conflict.DifferentTitle) =>
+                            new_event.id == "new" and proposed.id == "new" and change.id == "mismatch" and
+                            unchanged_local.id == "absent-from-wire" and local.sequence == 3 and
+                            List.len(plan.rows) == 3 and List.len(plan.proposed_additions) == 1
+                        _ => Bool.False
+                    }
+                _ => Bool.False
+            }
+        }
+    }
+}
+expect import_preview_witness({ year: 2026, month: 12, day: 9 })
