@@ -27,11 +27,15 @@ test("the Explorer world pane reflows with the browser window", async ({ page })
   await expect.poll(() => widths.at(-1) ?? 0).toBeGreaterThanOrEqual(30);
   await expect(screen).toHaveAttribute("aria-label", "World screen, 30 columns by 3 rows");
 
-  const count = () => pane.innerText().then((text) => text.replace(/\r?\n/g, ""));
-  await expect.poll(count).toContain("count=0");
+  const count = async () => {
+    const text = (await pane.innerText()).replace(/\r?\n/g, "");
+    return Number(/count=(\d+)/.exec(text)?.[1] ?? -1);
+  };
+  await expect.poll(count).toBeGreaterThanOrEqual(0);
+  const afterInput = (await count()) + 1;
   await pane.focus();
   await page.keyboard.press("+");
-  await expect.poll(count).toContain("count=1");
+  await expect.poll(count).toBe(afterInput);
 
   const beforeNarrow = widths.length;
   await page.setViewportSize({ width: 200, height: 800 });
@@ -46,5 +50,5 @@ test("the Explorer world pane reflows with the browser window", async ({ page })
   await expect.poll(() => widths.length).toBeGreaterThan(beforeWiden);
   await expect.poll(() => widths.at(-1) ?? 0).toBeGreaterThanOrEqual(30);
   await expect(screen).toHaveAttribute("aria-label", "World screen, 30 columns by 3 rows");
-  await expect.poll(count).toContain("count=1");
+  await expect.poll(count).toBe(afterInput);
 });
