@@ -134,4 +134,5 @@
   - [Scale, hosting shapes, and the long horizon](research/research-scale-hosting.md)
   - [Platforms: declarations, translatability, and pre-flight](research/research-platforms.md)
   - [Platforms: components, specializations, and capability composition](research/research-platform-composition.md)
+  - [The research fan-out records: what the nine dated track records add](research/research-fanout-records.md)
   - [Maintaining and publishing the ID book](research/landing.md)
