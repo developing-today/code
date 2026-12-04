@@ -1825,9 +1825,8 @@ mod tests {
             .unwrap();
         assert_eq!(&module_bytes[..], wasm);
 
-        let first_release_identity = release_manifest_identity(
-            build["release_manifest"].as_str().unwrap(),
-        );
+        let first_release_identity =
+            release_manifest_identity(build["release_manifest"].as_str().unwrap());
         let changed_bundle = export_with_capability_release(
             wasm.to_vec(),
             ProgramSpec {
@@ -1857,7 +1856,10 @@ mod tests {
             .update_bundle(Some("admin"), &changed_bundle.to_bytes(), 8, true)
             .await
             .unwrap();
-        assert!(matches!(update_result, id_worlds::program_update::BundleUpdate::Applied { .. }));
+        assert!(matches!(
+            update_result,
+            id_worlds::program_update::BundleUpdate::Applied { .. }
+        ));
 
         // The payload hash did not change, but its signed capability
         // declaration did. Admission must bind both release components.
@@ -1878,7 +1880,10 @@ mod tests {
         assert_eq!(refused["message"], "join denied", "{refused}");
         stale.close(None).await;
         let (participants_after, _) = world.host_view().await.unwrap();
-        assert_eq!(participants_after.participants, participants_before.participants);
+        assert_eq!(
+            participants_after.participants,
+            participants_before.participants
+        );
 
         let mut missing = connect(
             address,
@@ -2938,6 +2943,13 @@ mod tests {
         })
     }
 
+    /// A join bound to the module the test just installed (#19253).
+    fn join_module(capability: &JoinCapability, module_hash: &str) -> serde_json::Value {
+        let mut frame = join(capability, None);
+        frame["expected_module_hash"] = serde_json::json!(module_hash);
+        frame
+    }
+
     use id_worlds::world_session::encode_hex;
 
     #[tokio::test]
@@ -3197,7 +3209,11 @@ mod tests {
             .issue("browser".to_owned(), id_worlds::world::WorldScopes::GUEST)
             .await
             .unwrap();
-        let mut player = connect(addr, join(&capability, None)).await;
+        let mut player = connect(
+            addr,
+            join_module(&capability, installed["module_hash"].as_str().unwrap()),
+        )
+        .await;
         assert_eq!(next_frame(&mut player).await.unwrap()["type"], "snapshot");
         assert_screen_data(&mut player, 0).await;
         player
@@ -3288,7 +3304,11 @@ mod tests {
             .issue("browser".to_owned(), id_worlds::world::WorldScopes::GUEST)
             .await
             .unwrap();
-        let mut player = connect(addr, join(&capability, None)).await;
+        let mut player = connect(
+            addr,
+            join_module(&capability, compiled["module_hash"].as_str().unwrap()),
+        )
+        .await;
         assert_eq!(next_frame(&mut player).await.unwrap()["type"], "snapshot");
         assert_screen_data(&mut player, 0).await;
         player
@@ -3367,7 +3387,11 @@ mod tests {
             .issue("browser".to_owned(), id_worlds::world::WorldScopes::GUEST)
             .await
             .unwrap();
-        let mut player = connect(addr, join(&capability, None)).await;
+        let mut player = connect(
+            addr,
+            join_module(&capability, installed["module_hash"].as_str().unwrap()),
+        )
+        .await;
         assert_eq!(next_frame(&mut player).await.unwrap()["type"], "snapshot");
         assert_text_data(&mut player, 0).await;
         player
@@ -3459,7 +3483,11 @@ mod tests {
             .issue("browser".to_owned(), id_worlds::world::WorldScopes::GUEST)
             .await
             .unwrap();
-        let mut player = connect(addr, join(&capability, None)).await;
+        let mut player = connect(
+            addr,
+            join_module(&capability, compiled["module_hash"].as_str().unwrap()),
+        )
+        .await;
         assert_eq!(next_frame(&mut player).await.unwrap()["type"], "snapshot");
         assert_text_data(&mut player, 0).await;
         player
