@@ -2488,8 +2488,29 @@ mod serve_tests {
             String::from_utf8_lossy(&installed.stderr)
         );
 
+        // Program installation changes the world state; mint the join
+        // capability after that transition so this test exercises the
+        // retained event log with a capability for the installed world.
+        let refreshed_invite = world.output(&[
+            "invite",
+            &world.node,
+            "--admin-token",
+            "adm",
+            "--name",
+            "guest",
+        ]);
+        assert!(
+            refreshed_invite.status.success(),
+            "invite after install failed: {}",
+            String::from_utf8_lossy(&refreshed_invite.stderr)
+        );
+        let capability = String::from_utf8(refreshed_invite.stdout)
+            .unwrap()
+            .trim()
+            .to_owned();
+
         let mut joined = world
-            .command(&["join", &world.node, "--capability", &world.capability])
+            .command(&["join", &world.node, "--capability", &capability])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -2515,7 +2536,7 @@ mod serve_tests {
             "logs",
             &world.node,
             "--capability",
-            &world.capability,
+            &capability,
             "--seconds",
             "1",
         ]);
