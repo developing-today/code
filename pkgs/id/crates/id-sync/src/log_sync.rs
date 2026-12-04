@@ -2843,7 +2843,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_admitted_v2_responder_refuses_unadmitted_range_method() {
+    async fn test_admitted_v2_responder_refuses_range_before_ingest() {
         let topic = group(29);
         let author = key(29);
         let (_dir, target_store) = open();
