@@ -2039,40 +2039,6 @@ impl BoardGraph {
             .collect()
     }
 
-    /// Compose the three-layer view of one board: the board layer
-    /// (signed moderation log + author tombstones + the board's theme),
-    /// the host layer (hashes the serving host will not serve), and the
-    /// personal layer (one viewer's own hides and muted authors).
-    ///
-    /// Transparency rule — hidden is not erased: a hidden object stays
-    /// in the graph, is omitted from [`BoardView::objects`], and is
-    /// reported in [`BoardView::hidden`] with the layer that hid it and,
-    /// for board-layer hides, the moderation action (or tombstone) that
-    /// did it. Every moderation action for the board is listed in
-    /// [`BoardView::moderation_log`] whether or not it currently hides
-    /// anything: the moderation log is public.
-    ///
-    /// Board-layer hide state uses the same order-independent existence
-    /// philosophy as role grants: a target is hidden while its signed
-    /// `Hide` records outnumber its signed `Restore` records, so every
-    /// peer holding the same log composes the same view in any arrival
-    /// order. When several layers hide one object, the reported layer
-    /// is the outermost applicable one: board, then host, then personal.
-    /// Superseded versions are not hidden and not shown — a projection
-    /// shows the replacement; the history stays in the graph.
-    ///
-    /// Two enforcement duties the substrate deliberately delegates to
-    /// this layer (see [`BoardGraph::has_role`]) are discharged here:
-    /// a moderation record has an effect only while its author holds
-    /// authority — the board owner, or a moderator whose grant is on
-    /// the current attestation frontier (a grant superseded by a
-    /// revocation no longer empowers; the frontier follows the signed
-    /// `supersedes` links, not arrival order) — and a superseded
-    /// moderation or tombstone record has no effect. Revoked or
-    /// superseded records stay in the public moderation log either
-    /// way. The board's theme is itself subject to the host and
-    /// personal layers: a suppressed theme is not returned, and the
-    /// suppression is reported in `hidden` like any other.
     /// Return the structural containment links for an already authorized board.
     ///
     /// The caller selects the board and supplies its host and personal layers;
@@ -2126,6 +2092,40 @@ impl BoardGraph {
             .collect())
     }
 
+    /// Compose the three-layer view of one board: the board layer
+    /// (signed moderation log + author tombstones + the board's theme),
+    /// the host layer (hashes the serving host will not serve), and the
+    /// personal layer (one viewer's own hides and muted authors).
+    ///
+    /// Transparency rule — hidden is not erased: a hidden object stays
+    /// in the graph, is omitted from [`BoardView::objects`], and is
+    /// reported in [`BoardView::hidden`] with the layer that hid it and,
+    /// for board-layer hides, the moderation action (or tombstone) that
+    /// did it. Every moderation action for the board is listed in
+    /// [`BoardView::moderation_log`] whether or not it currently hides
+    /// anything: the moderation log is public.
+    ///
+    /// Board-layer hide state uses the same order-independent existence
+    /// philosophy as role grants: a target is hidden while its signed
+    /// `Hide` records outnumber its signed `Restore` records, so every
+    /// peer holding the same log composes the same view in any arrival
+    /// order. When several layers hide one object, the reported layer
+    /// is the outermost applicable one: board, then host, then personal.
+    /// Superseded versions are not hidden and not shown — a projection
+    /// shows the replacement; the history stays in the graph.
+    ///
+    /// Two enforcement duties the substrate deliberately delegates to
+    /// this layer (see [`BoardGraph::has_role`]) are discharged here:
+    /// a moderation record has an effect only while its author holds
+    /// authority — the board owner, or a moderator whose grant is on
+    /// the current attestation frontier (a grant superseded by a
+    /// revocation no longer empowers; the frontier follows the signed
+    /// `supersedes` links, not arrival order) — and a superseded
+    /// moderation or tombstone record has no effect. Revoked or
+    /// superseded records stay in the public moderation log either
+    /// way. The board's theme is itself subject to the host and
+    /// personal layers: a suppressed theme is not returned, and the
+    /// suppression is reported in `hidden` like any other.
     pub fn compose_view(&self, board: &ArtifactHash, layers: &ViewLayers) -> Result<BoardView> {
         let root = self.require_board(board)?;
         let BoardObject::Board(root_body) = &root.object else {
@@ -2672,7 +2672,9 @@ mod tests {
         let key = key(69);
         let mut graph = BoardGraph::default();
         let board = graph.insert(board(&key)).unwrap();
-        let thread = graph.insert(thread(&key, board.clone(), "navigation")).unwrap();
+        let thread = graph
+            .insert(thread(&key, board.clone(), "navigation"))
+            .unwrap();
         let root = graph
             .insert(post(&key, board.clone(), thread.clone(), "root"))
             .unwrap();
@@ -2706,13 +2708,16 @@ mod tests {
         ];
         expected.sort_by(|left, right| left.1.cmp(&right.1));
         assert_eq!(
-            graph.visible_containment(&board, &ViewLayers::default()).unwrap(),
+            graph
+                .visible_containment(&board, &ViewLayers::default())
+                .unwrap(),
             expected
         );
 
         let mut layers = ViewLayers::default();
         layers.host_hidden.insert(parent);
-        assert!(graph.compose_view(&board, &layers).unwrap().objects.contains(&child));
+        let visible = graph.compose_view(&board, &layers).unwrap();
+        assert!(visible.objects.contains(&child));
         assert_eq!(
             graph.visible_containment(&board, &layers).unwrap(),
             vec![(board.clone(), root)]
