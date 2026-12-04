@@ -40,7 +40,16 @@ async function joinWorldAsGuest(page: Page, guestName: string): Promise<void> {
   await expect(page.locator("[data-world-capability]")).not.toHaveValue("", { timeout: 15_000 });
 
   await page.click("[data-world-join]");
-  await expect(page.locator("[data-world-status]")).toHaveText("Connected", { timeout: 15_000 });
+  // A fresh browser context must review the verified release before a
+  // guest socket can connect. Follow the production UI, not a test override.
+  const status = page.locator("[data-world-status]");
+  const acceptOnce = page.locator("[data-world-connect-once]");
+  await expect(status).toHaveText("Review the verified release before connecting", { timeout: 15_000 });
+  await expect(page.locator("[data-world-release-summary]")).toContainText("Verified release");
+  await expect(page.locator("[data-world-view]")).toContainText("Waiting for a world view");
+  await expect(acceptOnce).toBeEnabled();
+  await acceptOnce.click();
+  await expect(status).toHaveText("Connected", { timeout: 15_000 });
 }
 
 /** The current fixture counter as rendered in the screen surface. */
