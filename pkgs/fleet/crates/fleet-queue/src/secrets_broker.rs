@@ -2194,12 +2194,13 @@ mod tests {
     use super::{
         CachedSecret, DEFAULT_TTL_S, DeltaOutcome, MIN_TTL_S, PersistedCache, PutWriter, State,
         WATERMARK_SKEW_S, apply_delta_refresh, apply_list_refresh, begin_refresh_progress,
-        cache_snapshot, end_refresh_progress, entry_revision_unix, fetch_through_with,
-        handle_request, handle_request_with_body, hmac_sha256, install_list_refresh,
-        keyed_set_hash, load_watermark, note_refresh_fetch, now_unix, parse_delta_entries,
-        parse_list_entries, parse_peer_secrets, parse_rfc3339_unix, parse_ttl_s, persist_watermark,
-        pre_body_refusal, refresh_with_upstream, resolve_list_id, restore_cache_snapshot,
-        secrets_list_prefix, secrets_list_project, url_decode, write_cache_snapshot_file,
+        cache_snapshot, do_refresh_from_list, end_refresh_progress, entry_revision_unix,
+        fetch_through_with, handle_request, handle_request_with_body, hmac_sha256,
+        install_list_refresh, keyed_set_hash, load_watermark, note_refresh_fetch, now_unix,
+        parse_delta_entries, parse_list_entries, parse_peer_secrets, parse_rfc3339_unix,
+        parse_ttl_s, persist_watermark, pre_body_refusal, refresh_with_upstream, resolve_list_id,
+        restore_cache_snapshot, secrets_list_prefix, secrets_list_project, url_decode,
+        write_cache_snapshot_file,
     };
     use serde_json::{Value, json};
     use std::time::Duration;
