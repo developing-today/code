@@ -70,15 +70,10 @@ next = { year: 2026, month: 12, day: 6 }
 entry : Str, Str, Recurrence.Date -> Journal.Event
 entry = |id, title, date| { id, title, schedule: Journal.Schedule.OneOff(date) }
 
-fixture : List(Journal.Edit) -> Bool
-fixture = |edits| match Journal.replay(edits) {
+fixture : List(Journal.Edit), List(Icalendar.Event) -> Bool
+fixture = |edits, incoming_events| match Journal.replay(edits) {
     Err(_) => Bool.False
-    Ok(local) => match Icalendar.export(stamp, [
-        { uid: "same", title: "A\nB", start: day, end: Icalendar.End.Exclusive(next) },
-        { uid: "new", title: "Café", start: day, end: Icalendar.End.NoEnd },
-        { uid: "change", title: "New title", start: day, end: Icalendar.End.NoEnd },
-        { uid: "repeat", title: "Repeat", start: day, end: Icalendar.End.NoEnd },
-    ]) {
+    Ok(local) => match Icalendar.export(stamp, incoming_events) {
         Err(_) => Bool.False
         Ok(wire) => match ImportPreview.preview(local, wire) {
             Err(_) => Bool.False
@@ -105,10 +100,15 @@ expect fixture([
     Journal.Edit.Add(entry("change", "Old title", day)),
     Journal.Edit.Add({ id: "repeat", title: "Repeat", schedule: Journal.Schedule.Repeating({ start: day, rule: Recurrence.Rule.Weekly([Recurrence.Weekday.Saturday]) }) }),
     Journal.Edit.Add(entry("local-only", "Keep", day)),
+], [
+    { uid: "same", title: "A\nB", start: day, end: Icalendar.End.Exclusive(next) },
+    { uid: "new", title: "Café", start: day, end: Icalendar.End.NoEnd },
+    { uid: "change", title: "New title", start: day, end: Icalendar.End.NoEnd },
+    { uid: "repeat", title: "Repeat", start: day, end: Icalendar.End.NoEnd },
 ])
 
-date_conflict : Str, ImportPreview.Conflict -> Bool
-date_conflict = |remote_title, expected| match Journal.apply(Journal.empty, Journal.Edit.Add(entry("id", "same", day))) {
+date_conflict : Recurrence.Date, Str, ImportPreview.Conflict -> Bool
+date_conflict = |local_date, remote_title, expected| match Journal.apply(Journal.empty, Journal.Edit.Add(entry("id", "same", local_date))) {
     Err(_) => Bool.False
     Ok(local) => match Icalendar.export(stamp, [{ uid: "id", title: remote_title, start: next, end: Icalendar.End.NoEnd }]) {
         Err(_) => Bool.False
@@ -126,7 +126,7 @@ date_conflict = |remote_title, expected| match Journal.apply(Journal.empty, Jour
         }
     }
 }
-expect date_conflict("same", ImportPreview.Conflict.DifferentDate)
+expect date_conflict(day, "same", ImportPreview.Conflict.DifferentDate)
 expect date_conflict("changed", ImportPreview.Conflict.DifferentTitleAndDate)
 
 expect match ImportPreview.preview(Journal.empty, "bad frame") {
