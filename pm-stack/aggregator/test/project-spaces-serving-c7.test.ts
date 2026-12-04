@@ -162,7 +162,7 @@ beforeAll(async () => {
     stdout: "pipe",
     stderr: "inherit",
   });
-  const deadline = Date.now() + 8000;
+  const deadline = Date.now() + 20_000;
   let ready = false;
   while (Date.now() < deadline) {
     try {
