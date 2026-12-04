@@ -462,7 +462,7 @@ states on the primary seat are unverified, and this registry does
 not carry guesses. Full reconciliation:
 `doc/2026-11-26T07-50-00Z_reconciliation_repo-queue-shift-roster/`.
 
-### 2b. Laptop systemd user timers (100 listed: 83 enabled; 1 installed-but-disabled; 15 pending or retired; 1 continuous service, no timer)
+### 2b. Laptop systemd user timers (101 listed: 83 enabled; 1 installed-but-disabled; 16 pending or retired; 1 continuous service, no timer)
 
 The OS-timer half of surface 2. Cadence is the unit's own `OnCalendar`/`OnUnitActiveUSec` spec, read live from `systemctl --user show`. Specs are recorded **complete** — the full effective calendar expression, date **and** time components (e.g. `*-*-* *:*:00`); never truncate a spec to a date-only prefix, because a bare `*-*-*` normalizes to daily at midnight and misstates the cadence (issue #5313). Prompt/brief pointer is the unit file in `~/.config/systemd/user/` (or its Nix store target for linked units). Installed-but-disabled timer units ARE listed in this table and marked `(disabled)` after the unit name: the registry inventories what is installed on the laptop, not only what is currently scheduled, so a disabled unit stays visible until it is uninstalled (reconciled 2026-11-04, issue #5661).
 
@@ -480,6 +480,7 @@ The OS-timer half of surface 2. Cadence is the unit's own `OnCalendar`/`OnUnitAc
 | `cold-store-drill.timer` | `OnCalendar=*-*-01 05:12:00` | `cold-store-drill.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
 | `cold-store-nightly.timer` | `OnCalendar=*-*-* 03:12:00` | `cold-store-nightly.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
 | `dashboard-backup.timer` | `OnCalendar=*-*-* 04:30:00` | `dashboard-backup.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
+| `design-register-audit.timer` (Nix-configured; pending deployment) | `OnCalendar=Sun *-*-* 03:45:00` + `RandomizedDelaySec=10min` | `design-register-audit.service` | laptop (user systemd; `nixos/services/pm-stack`, issue #8986; read-only audit reports under `~/.local/state/pm-aggregator/design-register-audits/`) | not recorded | On `incomplete`, keep the dated report and failed unit; repair feed/board/token inputs and rerun. Never treat incomplete as clean or write back to GitHub/Project #4. | 2026-12-04 | 2026-12-04 |
 | `fleet-feed-collector.timer` (retired; absent, verified 2026-12-04) | `OnUnitActiveUSec=5min,OnBootUSec=2min` | `fleet-feed-collector.service` | laptop (user systemd; retired by #8570 after the in-process feed schedule was deployed; `systemctl --user is-enabled` returns `not-found`) | not recorded | Do not reinstall while the aggregator's in-process feed scheduler is active | 2026-11-24 | 2026-12-04 |
 | `git-maintenance@daily.timer` | `OnCalendar=Tue..Sun *-*-* 00:56:00` | `git-maintenance@daily.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
 | `git-maintenance@hourly.timer` | `OnCalendar=*-*-* 01..23:56:00` | `git-maintenance@hourly.service` | laptop (user systemd) | not recorded | not recorded | not recorded | 2026-11-04 |
