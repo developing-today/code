@@ -1164,7 +1164,13 @@
                   import ./nix/tests/serve-test.nix { idPackage = self.packages.${system}.id-web; }
                 );
                 nixos-world-host = pkgs.testers.runNixOSTest (
-                  import ./nix/tests/world-host-test.nix { idPackage = self.packages.${system}.id-web; }
+                  # The VM oracle is the test itself; don't rerun the package's
+                  # full Cargo suite as a prerequisite. Named Cargo checks cover
+                  # that suite independently, and a failing unrelated test must
+                  # not prevent this deployment scenario from executing.
+                  import ./nix/tests/world-host-test.nix {
+                    idPackage = self.packages.${system}.id-web.overrideAttrs (_: { doCheck = false; });
+                  }
                 );
                 nixos-e2e = pkgs.testers.runNixOSTest (
                   import ./nix/tests/e2e-test.nix { idPackage = self.packages.${system}.id-web; }
