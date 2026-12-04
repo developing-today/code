@@ -95,6 +95,14 @@ class ReferenceHydrationTest(unittest.TestCase):
             LIVE.parse_args(["--sample-size", "1", "--unknwon"])
         self.assertEqual(raised.exception.code, 2)
 
+    def test_live_hrana_decodes_blob_base64_without_exposing_bytes(self):
+        encoded = __import__("base64").b64encode(b"SYNTHETIC_BENCH_BODY").decode()
+        self.assertEqual(
+            LIVE._hrana_value({"type": "blob", "base64": encoded}),
+            b"SYNTHETIC_BENCH_BODY",
+        )
+        self.assertEqual(LIVE._hrana_value({"type": "text", "value": "sample"}), "sample")
+
 
 if __name__ == "__main__":
     unittest.main()

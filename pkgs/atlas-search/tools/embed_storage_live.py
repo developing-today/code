@@ -96,7 +96,10 @@ def _hrana_value(value):
     if kind == "integer":
         return int(value["value"])
     if kind == "blob":
-        return base64.b64decode(value["value"])
+        encoded = value.get("base64", value.get("value"))
+        if not isinstance(encoded, str):
+            raise BenchmarkError("Turso returned an invalid blob value")
+        return base64.b64decode(encoded)
     if kind == "text":
         return value["value"]
     if kind == "null":
