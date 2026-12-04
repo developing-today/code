@@ -38,9 +38,13 @@ jobs:
     name: "basic: go build (${{ matrix.tags }})"
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CHARM_LIBSQL_TEST_URL: http://127.0.0.1:8080
     services:
       libsql:
         image: ghcr.io/tursodatabase/libsql-server:v0.24.32
+        env:
+          SQLD_NODE: primary
         ports:
           - 8080:8080
     strategy:
@@ -115,6 +119,16 @@ jobs:
       - name: Test identity-local Charm server
         working-directory: pkgs/identity/charm
         run: |
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error -H 'content-type: application/json' -d '{"statements":["SELECT 1"]}' "$CHARM_LIBSQL_TEST_URL" >/dev/null; then
+              break
+            fi
+            if [[ "$attempt" == 30 ]]; then
+              echo "local libSQL server did not become ready"
+              exit 1
+            fi
+            sleep 1
+          done
           for f in server/auth_test.go server/http_test.go server/ssh_jwt_test.go; do
             if [[ ! -f "$f" ]]; then
               echo "pkgs/identity/charm/$f is missing; refusing to report a test pass with no tests."

@@ -3,13 +3,10 @@
 
 package testserver
 
-import (
-	"testing"
+import "github.com/charmbracelet/charm/server"
 
-	"github.com/charmbracelet/charm/server"
-)
-
-func configureTestDatabase(_ testing.TB, cfg *server.Config, _ string) {
+func configureTestDatabase(cfg *server.Config) error {
 	cfg.DbDriver = "sqlite"
 	cfg.DbDataSource = server.GetDBDataSource(cfg)
+	return nil
 }
