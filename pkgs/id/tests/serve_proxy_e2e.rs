@@ -18,7 +18,9 @@
 
 use chacha20poly1305::aead::Aead;
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
+use ed25519_dalek::SigningKey;
 use id::serve_proxy::{Frame, FrameType, MAX_DATA_PAYLOAD};
+use id::serve_proxy_broker::{ResumeOutcome, handle_authenticated_resume};
 use id::serve_proxy_leg::{
     ByteStreamLeg, PairedLegSide, ServeProxyTransport, WebSocketLeg, establish_websocket_leg_over,
     flush_live_leg, receive_typed_frame, route_paired_frame,
@@ -26,6 +28,7 @@ use id::serve_proxy_leg::{
 use id::serve_proxy_mux::StreamIdMap;
 use id::serve_proxy_route::LiveLeg;
 use id::serve_proxy_scheduler::StreamPriority;
+use id::serve_proxy_session::{ResumeRequest, SessionRegistry, SessionToken};
 use tokio::net::{TcpListener, TcpStream};
 
 /// Client-leg stream; the broker maps it to `SERVER_STREAM`.
@@ -345,4 +348,121 @@ fn serve_proxy_e2e_ciphertext_is_bound_to_direction_and_sequence() {
     // back the other way cannot get it accepted.
     assert_eq!(open(Direction::ClientToServer, 2, &sealed), None);
     assert_eq!(open(Direction::ServerToClient, 1, &sealed), None);
+}
+
+#[tokio::test]
+async fn serve_proxy_e2e_live_resume_validates_identity_then_replays_exact_tail() {
+    let owner = SigningKey::from_bytes(&[0x31; 32]);
+    let intruder = SigningKey::from_bytes(&[0x72; 32]);
+    let token = SessionToken::from_bytes([0xa5; 32]);
+    let mut sessions = SessionRegistry::new();
+    sessions.issue(owner.verifying_key(), token).unwrap();
+    let replay = sessions.replay_mut(&token).unwrap();
+    assert!(replay.open_stream(3));
+    assert!(replay.open_stream(5));
+    for (stream_id, seq, payload) in [
+        (3, 1, b"interactive-1".as_slice()),
+        (3, 2, b"interactive-2".as_slice()),
+        (5, 1, b"bulk-1".as_slice()),
+        (5, 2, b"bulk-2".as_slice()),
+    ] {
+        replay
+            .record_sent(Frame::data(stream_id, seq, payload.to_vec()).unwrap())
+            .unwrap();
+    }
+    assert!(sessions.mark_dead(&token, Duration::from_secs(10)));
+
+    let (endpoint_io, broker_io) = tokio::io::duplex(64 * 1024);
+    let mut endpoint = ByteStreamLeg::new(endpoint_io);
+    let mut broker = ByteStreamLeg::new(broker_io);
+    let mut live_leg = LiveLeg::new();
+    assert!(live_leg.open_stream(3, StreamPriority::Interactive));
+    assert!(live_leg.open_stream(5, StreamPriority::Bulk));
+
+    // The authenticated identity is supplied by the accepted leg's auth
+    // context. A client cannot choose it in the RESUME payload.
+    let stolen = ResumeRequest::sign(token, vec![(3, 1), (5, 0)], &intruder)
+        .unwrap()
+        .to_frame()
+        .unwrap();
+    endpoint.send_typed_frame(&stolen).await.unwrap();
+    assert_eq!(
+        handle_authenticated_resume(
+            &mut broker,
+            &mut live_leg,
+            &mut sessions,
+            &intruder.verifying_key(),
+            Duration::from_secs(20),
+        )
+        .await
+        .unwrap(),
+        ResumeOutcome::Rejected
+    );
+    assert_eq!(
+        endpoint.recv_typed_frame().await.unwrap().unwrap().ty,
+        FrameType::Error
+    );
+
+    let mut bad_signature = ResumeRequest::sign(token, vec![(3, 1), (5, 0)], &owner)
+        .unwrap()
+        .encode();
+    *bad_signature.last_mut().unwrap() ^= 1;
+    endpoint
+        .send_typed_frame(&Frame::new(FrameType::Resume, 0, 0, bad_signature).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        handle_authenticated_resume(
+            &mut broker,
+            &mut live_leg,
+            &mut sessions,
+            &owner.verifying_key(),
+            Duration::from_secs(20),
+        )
+        .await
+        .unwrap(),
+        ResumeOutcome::Rejected
+    );
+    assert_eq!(
+        endpoint.recv_typed_frame().await.unwrap().unwrap().ty,
+        FrameType::Error
+    );
+
+    let valid = ResumeRequest::sign(token, vec![(3, 1), (5, 0)], &owner)
+        .unwrap()
+        .to_frame()
+        .unwrap();
+    endpoint.send_typed_frame(&valid).await.unwrap();
+    assert_eq!(
+        handle_authenticated_resume(
+            &mut broker,
+            &mut live_leg,
+            &mut sessions,
+            &owner.verifying_key(),
+            Duration::from_secs(20),
+        )
+        .await
+        .unwrap(),
+        ResumeOutcome::Replayed { frames: 3 }
+    );
+
+    let ack = endpoint.recv_typed_frame().await.unwrap().unwrap();
+    assert_eq!(ack.ty, FrameType::ResumeAck);
+    assert!(ack.payload.is_empty());
+    let replayed = [
+        endpoint.recv_typed_frame().await.unwrap().unwrap(),
+        endpoint.recv_typed_frame().await.unwrap().unwrap(),
+        endpoint.recv_typed_frame().await.unwrap().unwrap(),
+    ];
+    assert_eq!(
+        replayed
+            .iter()
+            .map(|frame| (frame.stream_id, frame.seq, frame.payload.as_slice()))
+            .collect::<Vec<_>>(),
+        vec![
+            (3, 2, b"interactive-2".as_slice()),
+            (5, 1, b"bulk-1".as_slice()),
+            (5, 2, b"bulk-2".as_slice()),
+        ]
+    );
 }
