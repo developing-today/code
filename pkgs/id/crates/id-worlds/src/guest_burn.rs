@@ -17,12 +17,11 @@
 //! call is fuel-bounded, so every permit returns within one fuel
 //! budget of work.
 //!
-//! Permits are granted fairly, not FIFO: the waiting call whose
-//! charge key has the least attained service (settled fuel, decayed
-//! with a 100 ms half-life) goes first. A world that just burned
-//! a full fuel budget queues behind a world that has burned almost
-//! nothing, so a light world's wait is about one permit turnover
-//! rather than a rotation through every heavy world.
+//! Permits are granted by call class and attained service. A short
+//! update goes before a long burn; within a class the waiting key
+//! with the least settled fuel (decayed with a 100 ms half-life)
+//! goes first. A waiter aged 100 ms is promoted ahead of younger
+//! calls, so sustained short work cannot starve long work.
 //!
 //! The bound on a light call's wait is one full permit turnover:
 //! every admitted call is fuel-bounded, so every in-flight permit
@@ -84,6 +83,7 @@ use std::time::{Duration, Instant};
 /// an account that has been quiet regain priority while recent heavy
 /// callers remain ordered behind newly active light callers.
 const ATTAINED_HALF_LIFE: Duration = Duration::from_millis(100);
+const MAX_FAIR_WAIT_AGE: Duration = Duration::from_millis(100);
 
 /// Guest updates below this spend have completed as short calls in
 /// the reference workload (about 2.3M fuel); once a key exceeds it,
@@ -96,6 +96,16 @@ enum CallClass {
     Unknown,
     Short,
     Long,
+}
+
+impl CallClass {
+    fn priority(self) -> u8 {
+        match self {
+            Self::Short => 0,
+            Self::Unknown => 1,
+            Self::Long => 2,
+        }
+    }
 }
 
 /// Default concurrency bound for the shared budget. Use one quarter of
@@ -194,6 +204,7 @@ struct Waiter {
     key: String,
     account: String,
     thread: std::thread::Thread,
+    enqueued_at: Instant,
 }
 
 #[derive(Default)]
@@ -227,23 +238,42 @@ impl BudgetState {
         })
     }
 
-    /// The ticket entitled to the next permit: among waiters whose
-    /// account has room under the per-account bound, least attained
-    /// service first — by account, then by key — with arrival order
-    /// breaking ties. A waiter whose account is at its bound is
-    /// skipped, never granted and never blocking the others.
+    /// The ticket entitled to the next permit: eligible short calls
+    /// precede long calls; within a class, least attained service wins
+    /// by account and then key. A waiter aged past the bound is promoted
+    /// oldest first. Accounts at their concurrency bound are skipped.
     fn next_grant(&self, now: Instant) -> Option<u64> {
         self.waiters
             .iter()
             .filter(|waiter| self.account_has_room(&waiter.account))
             .min_by(|a, b| {
+                let age_a = now.saturating_duration_since(a.enqueued_at);
+                let age_b = now.saturating_duration_since(b.enqueued_at);
+                let aged_a = age_a >= MAX_FAIR_WAIT_AGE;
+                let aged_b = age_b >= MAX_FAIR_WAIT_AGE;
+                let call_class = |key: &str| {
+                    self.keys
+                        .get(key)
+                        .map_or(CallClass::Unknown, |charge| charge.call_class)
+                };
+                let priority = match (aged_a, aged_b) {
+                    (true, false) => std::cmp::Ordering::Less,
+                    (false, true) => std::cmp::Ordering::Greater,
+                    (true, true) => age_b.cmp(&age_a),
+                    (false, false) => call_class(&a.key)
+                        .priority()
+                        .cmp(&call_class(&b.key).priority()),
+                };
                 let attained = |charges: &BTreeMap<String, KeyCharge>, name: &str| {
                     charges
                         .get(name)
                         .map_or(0.0, |charge| charge.attained_at(now))
                 };
-                attained(&self.accounts, &a.account)
-                    .total_cmp(&attained(&self.accounts, &b.account))
+                priority
+                    .then(
+                        attained(&self.accounts, &a.account)
+                            .total_cmp(&attained(&self.accounts, &b.account)),
+                    )
                     .then(attained(&self.keys, &a.key).total_cmp(&attained(&self.keys, &b.key)))
                     .then(a.ticket.cmp(&b.ticket))
             })
@@ -436,6 +466,7 @@ impl GuestBurnBudget {
             key: key.to_owned(),
             account: account.to_owned(),
             thread,
+            enqueued_at: Instant::now(),
         });
         ticket
     }
@@ -704,6 +735,53 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         panic!("condition not met within the polling bound");
+    }
+
+    #[test]
+    fn short_guest_waiters_preempt_long_calls_and_aging_preserves_fairness() {
+        let now = Instant::now();
+        let mut state = BudgetState::default();
+        state.keys.insert(
+            "long".to_owned(),
+            KeyCharge {
+                call_class: CallClass::Long,
+                attained: 0.0,
+                attained_at: Some(now),
+                ..KeyCharge::default()
+            },
+        );
+        state.keys.insert(
+            "short".to_owned(),
+            KeyCharge {
+                call_class: CallClass::Short,
+                attained: 100.0,
+                attained_at: Some(now),
+                ..KeyCharge::default()
+            },
+        );
+        let thread = std::thread::current();
+        state.waiters.push_back(Waiter {
+            ticket: 1,
+            key: "long".to_owned(),
+            account: "account-long".to_owned(),
+            thread: thread.clone(),
+            enqueued_at: now,
+        });
+        state.waiters.push_back(Waiter {
+            ticket: 2,
+            key: "short".to_owned(),
+            account: "account-short".to_owned(),
+            thread,
+            enqueued_at: now,
+        });
+
+        assert_eq!(
+            state.next_grant(now),
+            Some(2),
+            "short call outranks attained debt"
+        );
+        state.waiters[0].enqueued_at = now - MAX_FAIR_WAIT_AGE;
+        assert_eq!(state.next_grant(now), Some(1), "aged long call gets a turn");
     }
 
     #[test]
