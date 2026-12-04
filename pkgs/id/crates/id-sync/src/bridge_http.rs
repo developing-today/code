@@ -1057,7 +1057,7 @@ mod tests {
                     };
                     let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
                         BINDING,
-                        &hex_encode(&self.key.verifying_key().to_bytes()),
+                        &hex_encode(&self.bound_key.to_bytes()),
                         "http/push",
                         &request.body,
                     );

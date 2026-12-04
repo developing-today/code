@@ -1324,7 +1324,7 @@ mod tests {
                     }
                     TAG_BATCH => {
                         let events = decode_batch(&payload, &BridgeLimits::default())?;
-                        let wire_batch = encode_batch(&events, &BridgeLimits::default())?;
+                        let wire_batch = encode_batch(&events);
                         let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
                             BINDING,
                             BINDING,
