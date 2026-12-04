@@ -902,7 +902,8 @@ mod tests {
                 for thread in threads {
                     thread.join().unwrap();
                 }
-                let rate = (after - before) as f64 / window.as_secs_f64();
+                let counted = u32::try_from(after - before).unwrap_or(u32::MAX);
+                let rate = f64::from(counted) / window.as_secs_f64();
                 println!(
                     "burn_grant_rate shared_account={shared_account} waiters={waiters} grants_per_sec={rate:.0}"
                 );
