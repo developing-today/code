@@ -27,6 +27,8 @@ Fail-closed rules:
 - External-content FTS5 tables are emitted without their module-owned
   shadow tables, then rebuilt from the exported content table. The later
   vector-index filter records libsql vector-index statements for restore.
+- libsql vector-index shadow tables and their metadata are omitted; the
+  vectors remain, and the recorded index statement rebuilds this derived data.
 - A virtual-table module this layout cannot rebuild (including contentless
   FTS5) is refused with exit 3 instead of being written half-right. Those
   databases keep the `/dump` path.
@@ -206,6 +208,22 @@ def fts5_shadow_tables(schema):
     return names
 
 
+def is_libsql_vector_index(sql):
+    return "LIBSQL_VECTOR_IDX" in "".join((sql or "").upper().split())
+
+
+def vector_index_shadow_tables(schema):
+    """Libsql vector shadows are derived from the base vectors and index SQL."""
+    index_names = {
+        name
+        for kind, name, _table, sql in schema
+        if kind == "index" and is_libsql_vector_index(sql)
+    }
+    if not index_names:
+        return set(), set()
+    return {f"{name}_shadow" for name in index_names}, {"libsql_vector_meta_shadow"}
+
+
 def read_schema(client):
     _cols, rows = client.execute(
         "SELECT type, name, tbl_name, sql FROM sqlite_schema "
@@ -307,17 +325,22 @@ def write_dump(client, out):
         if kind == "table" and is_external_fts5(sql)
     ]
     fts5_shadows = fts5_shadow_tables(schema)
+    vector_shadows, vector_metadata = vector_index_shadow_tables(schema)
     out.write("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n")
     has_sequence = False
     for kind, name, _tbl, _sql in schema:
         if kind != "table":
             continue
-        if name in fts5_shadows or any(
-            name == fts_name for fts_name, _sql in fts5_tables
+        if (
+            name in fts5_shadows
+            or any(name == fts_name for fts_name, _sql in fts5_tables)
+            or name in vector_shadows
+            or name in vector_metadata
         ):
             # FTS5 creates its shadow tables from the virtual-table DDL.
             # External-content indexes are rebuilt from their content table
-            # after all ordinary table rows have been restored.
+            # after all ordinary table rows have been restored. Vector index
+            # shadows are derived data; the later filter records index SQL.
             continue
         if name.lower() == "sqlite_sequence":
             has_sequence = True
@@ -345,6 +368,8 @@ def write_dump(client, out):
         out.write(f"INSERT INTO {quoted}({quoted}) VALUES('rebuild');\n")
     for kind, name, _tbl, sql in schema:
         if kind in ("index", "view", "trigger") and not is_internal(name):
+            if _tbl in vector_shadows:
+                continue
             out.write(sql.rstrip().rstrip(";") + ";\n")
     out.write("COMMIT;\n")
     return counts
