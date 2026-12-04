@@ -82,6 +82,7 @@ pub mod latency;
 pub mod local;
 pub mod manifest;
 pub mod memory;
+pub mod metadata_identity;
 pub mod muse;
 pub mod notes;
 pub mod occurrences;
