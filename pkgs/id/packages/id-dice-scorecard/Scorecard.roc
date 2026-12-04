@@ -111,24 +111,30 @@ all_categories = [
     Scorecard.Category.SmallStraight, Scorecard.Category.LargeStraight, Scorecard.Category.FiveAlike, Scorecard.Category.Chance,
 ]
 
-expect List.map(List.take_first(all_categories, 6), |category|
-    Scorecard.score(category, [1, 1, 2, 4, 6])) == [Ok(2), Ok(2), Ok(0), Ok(4), Ok(0), Ok(6)]
+points_are : Try(U64, Scorecard.Failure), U64 -> Bool
+points_are = |result, expected| match result {
+    Ok(points) => points == expected
+    Err(_) => Bool.False
+}
 
-expect Scorecard.score(Scorecard.Category.ThreeKind, [3, 3, 3, 2, 6]) == Ok(17)
-expect Scorecard.score(Scorecard.Category.ThreeKind, [3, 3, 4, 4, 6]) == Ok(0)
-expect Scorecard.score(Scorecard.Category.FourKind, [4, 4, 4, 4, 5]) == Ok(21)
-expect Scorecard.score(Scorecard.Category.FourKind, [4, 4, 4, 3, 3]) == Ok(0)
-expect Scorecard.score(Scorecard.Category.FullHouse, [3, 5, 3, 5, 3]) == Ok(25)
-expect Scorecard.score(Scorecard.Category.FullHouse, [3, 3, 3, 3, 3]) == Ok(0)
-expect Scorecard.score(Scorecard.Category.FullHouse, [3, 3, 3, 3, 5]) == Ok(0)
-expect Scorecard.score(Scorecard.Category.SmallStraight, [5, 2, 4, 3, 3]) == Ok(30)
-expect Scorecard.score(Scorecard.Category.SmallStraight, [1, 3, 4, 5, 5]) == Ok(0)
-expect Scorecard.score(Scorecard.Category.LargeStraight, [1, 3, 5, 2, 4]) == Ok(40)
-expect Scorecard.score(Scorecard.Category.LargeStraight, [6, 3, 5, 2, 4]) == Ok(40)
-expect Scorecard.score(Scorecard.Category.LargeStraight, [2, 3, 3, 5, 6]) == Ok(0)
-expect Scorecard.score(Scorecard.Category.FiveAlike, [6, 6, 6, 6, 6]) == Ok(50)
-expect Scorecard.score(Scorecard.Category.FiveAlike, [6, 6, 6, 6, 5]) == Ok(0)
-expect Scorecard.score(Scorecard.Category.Chance, [1, 2, 3, 5, 6]) == Ok(17)
+expect List.map(List.take_first(all_categories, 6), |category|
+    Scorecard.score(category, [1, 1, 2, 4, 6]) ?? 999) == [2, 2, 0, 4, 0, 6]
+
+expect points_are(Scorecard.score(Scorecard.Category.ThreeKind, [3, 3, 3, 2, 6]), 17)
+expect points_are(Scorecard.score(Scorecard.Category.ThreeKind, [3, 3, 4, 4, 6]), 0)
+expect points_are(Scorecard.score(Scorecard.Category.FourKind, [4, 4, 4, 4, 5]), 21)
+expect points_are(Scorecard.score(Scorecard.Category.FourKind, [4, 4, 4, 3, 3]), 0)
+expect points_are(Scorecard.score(Scorecard.Category.FullHouse, [3, 5, 3, 5, 3]), 25)
+expect points_are(Scorecard.score(Scorecard.Category.FullHouse, [3, 3, 3, 3, 3]), 0)
+expect points_are(Scorecard.score(Scorecard.Category.FullHouse, [3, 3, 3, 3, 5]), 0)
+expect points_are(Scorecard.score(Scorecard.Category.SmallStraight, [5, 2, 4, 3, 3]), 30)
+expect points_are(Scorecard.score(Scorecard.Category.SmallStraight, [1, 3, 4, 5, 5]), 0)
+expect points_are(Scorecard.score(Scorecard.Category.LargeStraight, [1, 3, 5, 2, 4]), 40)
+expect points_are(Scorecard.score(Scorecard.Category.LargeStraight, [6, 3, 5, 2, 4]), 40)
+expect points_are(Scorecard.score(Scorecard.Category.LargeStraight, [2, 3, 3, 5, 6]), 0)
+expect points_are(Scorecard.score(Scorecard.Category.FiveAlike, [6, 6, 6, 6, 6]), 50)
+expect points_are(Scorecard.score(Scorecard.Category.FiveAlike, [6, 6, 6, 6, 5]), 0)
+expect points_are(Scorecard.score(Scorecard.Category.Chance, [1, 2, 3, 5, 6]), 17)
 
 expect match Scorecard.score(Scorecard.Category.Chance, [1, 2, 3, 4]) {
     Err(Scorecard.Failure.InvalidHand) => Bool.True
