@@ -4873,6 +4873,7 @@ mod tests {
         live.install_function_tick_runtime(driver(), IntentResolver::new(1))
             .await
             .unwrap();
+        live.presence(1, true).await;
         wait_for_tick_count(&intent_ticks, 2).await;
         assert_eq!(views.load(Ordering::SeqCst), 2);
         assert_eq!(*intent_ticks.lock().unwrap(), [1, 2]);
@@ -4890,6 +4891,7 @@ mod tests {
             Some(Box::new(journal)),
             None,
         );
+        reopened.presence(1, true).await;
         wait_for_tick_count(&intent_ticks, 3).await;
         assert_eq!(
             *intent_ticks.lock().unwrap(),
