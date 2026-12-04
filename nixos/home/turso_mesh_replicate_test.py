@@ -55,12 +55,16 @@ class FakeRestic:
                 (),
                 {
                     "returncode": 0,
-                    "stdout": json.dumps([{"id": snapshot_id} for snapshot_id in sorted(ids)]),
+                    "stdout": json.dumps(
+                        [{"id": snapshot_id} for snapshot_id in sorted(ids)]
+                    ),
                     "stderr": "",
                 },
             )()
         return type(
-            "Result", (), {"returncode": 2, "stdout": "", "stderr": "unexpected command"}
+            "Result",
+            (),
+            {"returncode": 2, "stdout": "", "stderr": "unexpected command"},
         )()
 
 
@@ -94,7 +98,9 @@ class ReplicationTests(unittest.TestCase):
             {"status": "copied", "source": "r2", "target": "laptop", "snapshots": 2},
         )
         copy_argv = fake.calls[1][0]
-        self.assertEqual(copy_argv[1:], ["copy", "--from-repo", "r2", "--repo", "laptop"])
+        self.assertEqual(
+            copy_argv[1:], ["copy", "--from-repo", "r2", "--repo", "laptop"]
+        )
         self.assertEqual(fake.source, {"a", "b"})
         self.assertEqual(fake.laptop, fake.source)
         for _argv, kwargs in fake.calls:
@@ -113,7 +119,9 @@ class ReplicationTests(unittest.TestCase):
         self.assertEqual(output, "")
         self.assertIn("laptop", error)
         self.assertEqual(fake.source, original_source)
-        self.assertEqual([argv[1] for argv, _kwargs in fake.calls], ["snapshots", "copy"])
+        self.assertEqual(
+            [argv[1] for argv, _kwargs in fake.calls], ["snapshots", "copy"]
+        )
         assert_no_maintenance(self, fake)
 
     def test_copy_does_not_prune_extra_target_ids(self):
@@ -149,7 +157,9 @@ class ReplicationTests(unittest.TestCase):
         fake = FakeRestic()
         invalid = dict(ENV)
         invalid.pop("TURSO_MESH_LAPTOP_REPOSITORY")
-        with patch.object(MODULE.shutil, "which", side_effect=AssertionError("restic lookup")):
+        with patch.object(
+            MODULE.shutil, "which", side_effect=AssertionError("restic lookup")
+        ):
             out = io.StringIO()
             err = io.StringIO()
             result = MODULE.main(

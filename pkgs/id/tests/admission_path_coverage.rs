@@ -213,3 +213,26 @@ fn completeness_claim_matches_row_statuses() {
         );
     }
 }
+
+#[test]
+fn bridge_v2_receivers_require_the_verified_batch_adapter() {
+    let root = manifest_dir();
+    for (path, symbol) in [
+        ("crates/id-sync/src/bridge.rs", "bridge_ingest_verified"),
+        ("crates/id-sync/src/bridge_http.rs", "bridge_ingest_verified"),
+        ("hosted-worker/src/bridge-session.ts", "ingestVerifiedBatch"),
+        ("hosted-worker/src/user-do.ts", "ingestVerifiedBatch"),
+    ] {
+        let source_path = root.join(path);
+        let source = fs::read_to_string(&source_path)
+            .unwrap_or_else(|e| panic!("Bridge receiver source {} must exist: {e}", source_path.display()));
+        assert!(source.contains(symbol), "Bridge receiver {path} must use {symbol}");
+    }
+
+    let row = parse_rows(&inventory_text())
+        .into_iter()
+        .find(|row| row.id == "P-WR-02")
+        .expect("P-WR-02 remains in the canonical inventory");
+    assert_eq!(row.status, "partial", "Bridge receipt checks do not complete the full lifecycle");
+    assert!(row.gate.contains("Bridge V2 batch receivers"));
+}

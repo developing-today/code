@@ -7,10 +7,10 @@ lane 0822-O; taken over and completed by lane 0922-J under the
 
 ## Evidence (verified firsthand via GraphQL, 2026-12-04)
 
-| Member | State | Carries `epic/mcpx` |
-|--------|-------|---------------------|
-| #8822 | CLOSED | yes |
-| #8809 | OPEN | yes |
+| Member | State  | Carries `epic/mcpx` |
+| ------ | ------ | ------------------- |
+| #8822  | CLOSED | yes                 |
+| #8809  | OPEN   | yes                 |
 
 Both members carry the `epic/mcpx` label, matching the epic checklist
 (#8822 checked, #8809 unchecked). Both are natively parented under

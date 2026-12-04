@@ -42,7 +42,7 @@ use id_core::waiting::WaitingLimits;
 use id_events::event_store::EventStore;
 use id_store::chain::{ChainExt, decode, sign};
 use id_store::range::Id;
-use id_sync::bridge::{BridgeDialer, BridgeStore, connect};
+use id_sync::bridge::{BridgeDialer, BridgeStore, BridgeTransport, connect};
 use id_sync::bridge_http::{BridgeHttpClient, PushOutcome, ReqwestHttp};
 
 const NOW_MS_FALLBACK: u64 = 0;
@@ -50,6 +50,25 @@ const READY_TIMEOUT_SECS: u64 = 120;
 const SESSION_TIMEOUT_SECS: u64 = 120;
 const AUTHOR_A_SEED: u8 = 7;
 const AUTHOR_B_SEED: u8 = 8;
+
+/// The gated Wrangler integration test talks only to its child process
+/// over loopback HTTP. Give that local harness an explicit test identity;
+/// production peer identity comes from the `wss://` TLS endpoint.
+struct LocalWranglerTransport<T>(T);
+
+impl<T: BridgeTransport + Send> BridgeTransport for LocalWranglerTransport<T> {
+    async fn send(&mut self, data: Vec<u8>) -> anyhow::Result<()> {
+        BridgeTransport::send(&mut self.0, data).await
+    }
+
+    async fn recv(&mut self) -> anyhow::Result<Option<Vec<u8>>> {
+        BridgeTransport::recv(&mut self.0).await
+    }
+
+    fn authenticated_peer_id(&self) -> Option<&str> {
+        Some("local-wrangler-test")
+    }
+}
 
 fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -381,7 +400,7 @@ async fn live_native_against_hosted_bridge_converges_both_directions() {
     // refusal (the harness or the DO answering 4xx) reads very
     // differently from a dropped connection, and the next failure
     // needs that distinction.
-    let mut transport =
+    let transport =
         match tokio::time::timeout(Duration::from_secs(SESSION_TIMEOUT_SECS), connect(&ws_url))
             .await
         {
@@ -389,6 +408,7 @@ async fn live_native_against_hosted_bridge_converges_both_directions() {
             Ok(Err(err)) => panic!("live bridge ws connect failed: {err:#}"),
             Err(_) => panic!("live bridge ws connect timed out after {SESSION_TIMEOUT_SECS}s"),
         };
+    let mut transport = LocalWranglerTransport(transport);
     let result = tokio::time::timeout(
         Duration::from_secs(SESSION_TIMEOUT_SECS),
         dialer.sync(&mut store_a, &mut transport, now),
