@@ -505,6 +505,34 @@ pub struct RestoreReceipt {
 /// record shape. Bound-device registrations and restore-notification
 /// state are server registry data, NOT part of a backup record's
 /// stored field set.
+///
+/// Production writes must enter through [`BackupAdmission`] so the
+/// fixed gate, replay ledger, hooks, and commit-time reauthorization
+/// run before the store changes. The raw mutation methods are private
+/// to this module; tests in this module may still exercise the store
+/// primitive directly.
+///
+/// External callers cannot bypass the admission boundary with a raw
+/// upload:
+///
+/// ```compile_fail
+/// use id::backup::BackupStore;
+///
+/// fn bypass(store: &mut BackupStore, key: &[u8; 32], envelope: &[u8], signature: &[u8; 64]) {
+///     let _ = store.upload(key, envelope, 1, signature, 0);
+/// }
+/// ```
+///
+/// External callers cannot bypass the admission boundary with a raw
+/// delete either:
+///
+/// ```compile_fail
+/// use id::backup::BackupStore;
+///
+/// fn bypass(store: &mut BackupStore, key: &[u8; 32], signature: &[u8; 64]) {
+///     let _ = store.delete(key, signature);
+/// }
+/// ```
 #[derive(Default)]
 pub struct BackupStore {
     entries: HashMap<[u8; 32], BackupEntry>,
