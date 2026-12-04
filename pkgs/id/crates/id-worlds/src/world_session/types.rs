@@ -99,6 +99,12 @@ pub trait SessionIo: Send {
     fn authenticated_caller_account(&self) -> Option<&str> {
         None
     }
+
+    /// Identity-free outbound send counters for this connection, when the
+    /// session runner provides them.
+    fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {
+        None
+    }
 }
 
 /// Tunables for [`run_session_with`].

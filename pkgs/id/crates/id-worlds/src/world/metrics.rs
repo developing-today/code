@@ -84,16 +84,32 @@ pub struct HistogramSnapshot {
 }
 
 impl HistogramSnapshot {
+    /// Approximate p50 latency in microseconds. `None` when empty.
+    #[must_use]
+    pub fn p50_us(&self) -> Option<u64> {
+        self.quantile_us(50)
+    }
+
     /// Approximate p95 latency in microseconds: the upper bound of the
     /// first bucket holding the 95th-percentile observation. The
     /// overflow bucket reports `u64::MAX` (past every bound). `None`
     /// when nothing was observed.
     #[must_use]
     pub fn p95_us(&self) -> Option<u64> {
+        self.quantile_us(95)
+    }
+
+    /// Approximate p99 latency in microseconds. `None` when empty.
+    #[must_use]
+    pub fn p99_us(&self) -> Option<u64> {
+        self.quantile_us(99)
+    }
+
+    fn quantile_us(&self, percentile: u64) -> Option<u64> {
         if self.count == 0 {
             return None;
         }
-        let target = self.count * 95 / 100 + 1;
+        let target = self.count * percentile / 100 + 1;
         let mut cumulative = 0_u64;
         for (index, bucket) in self.buckets.iter().enumerate() {
             cumulative += bucket;
@@ -203,11 +219,175 @@ pub struct MetricsSnapshot {
     /// (0) in snapshots from binaries before #11775.
     #[serde(default)]
     pub participants: u64,
+    /// Outbound sends currently in flight and their terminal outcomes.
+    /// Counts are per world and contain no connection identifiers or payloads.
+    #[serde(default)]
+    pub outbound: OutboundSnapshot,
     /// Write locality (#2275): per-region journal write counts.
     pub write_locality: WriteLocalitySnapshot,
     /// Sustained hotness over the retained snapshot window (#2275),
     /// evaluated by [`super::hotness`] at snapshot time.
     pub hotness: super::hotness::HotnessReport,
+}
+
+/// Aggregate outbound-send accounting for one world. The live queue is the
+/// set of sends currently awaiting the transport; successful send completion
+/// is the delivery oracle for the synchronous [`crate::world_session::SessionIo`]
+/// contract.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutboundSnapshot {
+    /// Frames accepted for sending, including those still in flight.
+    pub queued_frames: u64,
+    /// Bytes accepted for sending, including those still in flight.
+    pub queued_bytes: u64,
+    /// Largest simultaneous in-flight byte count observed.
+    pub max_queued_bytes: u64,
+    /// Frames whose transport send completed successfully.
+    pub delivered_frames: u64,
+    /// Bytes whose transport send completed successfully.
+    pub delivered_bytes: u64,
+    /// Frames coalesced before transport delivery.
+    pub coalesced_frames: u64,
+    /// Frames rejected before transport delivery.
+    pub refused_frames: u64,
+    /// Approximate p50/p95/p99 send completion latency in microseconds.
+    pub send_latency: HistogramSnapshot,
+}
+
+/// Per-session, identity-free in-flight send accounting. Each ticket has one
+/// terminal outcome and can be completed only once by ownership.
+#[derive(Debug, Default)]
+pub struct SessionQueueMetrics {
+    queued_frames: AtomicU64,
+    queued_bytes: AtomicU64,
+    max_queued_bytes: AtomicU64,
+    delivered_frames: AtomicU64,
+    delivered_bytes: AtomicU64,
+    coalesced_frames: AtomicU64,
+    refused_frames: AtomicU64,
+    latency: Histogram,
+}
+
+/// An in-flight send, containing only its byte size and enqueue instant.
+#[derive(Debug)]
+pub struct SendTicket {
+    bytes: u64,
+    started: std::time::Instant,
+}
+
+impl SessionQueueMetrics {
+    /// Begin tracking one frame before passing it to a transport.
+    pub fn enqueue(&self, bytes: u64) -> SendTicket {
+        self.queued_frames.fetch_add(1, Ordering::Relaxed);
+        let current = self.queued_bytes.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        self.max_queued_bytes.fetch_max(current, Ordering::Relaxed);
+        SendTicket {
+            bytes,
+            started: std::time::Instant::now(),
+        }
+    }
+
+    /// Record a successful transport send. A refused send must use
+    /// [`Self::refuse`] so it can never be counted as delivered.
+    pub fn deliver(&self, ticket: SendTicket) {
+        self.queued_frames.fetch_sub(1, Ordering::Relaxed);
+        self.queued_bytes.fetch_sub(ticket.bytes, Ordering::Relaxed);
+        self.delivered_frames.fetch_add(1, Ordering::Relaxed);
+        self.delivered_bytes
+            .fetch_add(ticket.bytes, Ordering::Relaxed);
+        self.latency.observe(ticket.started.elapsed());
+    }
+
+    /// Record transport refusal or failure, releasing the in-flight bytes.
+    pub fn refuse(&self, ticket: SendTicket) {
+        self.queued_frames.fetch_sub(1, Ordering::Relaxed);
+        self.queued_bytes.fetch_sub(ticket.bytes, Ordering::Relaxed);
+        self.refused_frames.fetch_add(1, Ordering::Relaxed);
+        self.latency.observe(ticket.started.elapsed());
+    }
+
+    /// Record a replaceable frame removed before it reaches the transport.
+    pub fn coalesce(&self, ticket: SendTicket) {
+        self.queued_frames.fetch_sub(1, Ordering::Relaxed);
+        self.queued_bytes.fetch_sub(ticket.bytes, Ordering::Relaxed);
+        self.coalesced_frames.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Snapshot this session's bounded counters.
+    #[must_use]
+    pub fn snapshot(&self) -> OutboundSnapshot {
+        OutboundSnapshot {
+            queued_frames: self.queued_frames.load(Ordering::Relaxed),
+            queued_bytes: self.queued_bytes.load(Ordering::Relaxed),
+            max_queued_bytes: self.max_queued_bytes.load(Ordering::Relaxed),
+            delivered_frames: self.delivered_frames.load(Ordering::Relaxed),
+            delivered_bytes: self.delivered_bytes.load(Ordering::Relaxed),
+            coalesced_frames: self.coalesced_frames.load(Ordering::Relaxed),
+            refused_frames: self.refused_frames.load(Ordering::Relaxed),
+            send_latency: self.latency.snapshot(),
+        }
+    }
+}
+
+/// Host-wide totals derived from one consistent set of world snapshots.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostCapacitySnapshot {
+    /// Number of world contributors in the sampled set.
+    pub active_worlds: u64,
+    /// Durable journal appends across the sampled worlds.
+    pub durable_appends_total: u64,
+    /// Aggregate append latency distribution, retaining the source bucket bounds.
+    pub durable_append_latency: HistogramSnapshot,
+    /// Live sessions across the sampled worlds.
+    pub sessions: u64,
+    /// Delivered frame bytes across the sampled worlds.
+    pub delivered_frame_bytes: u64,
+    /// Outbound frame counts across the sampled worlds.
+    pub outbound: OutboundSnapshot,
+}
+
+impl HostCapacitySnapshot {
+    /// Sum each active world's snapshot once. Callers form the contributor
+    /// set from active world services, so reconnects do not add contributors.
+    #[must_use]
+    pub fn aggregate(worlds: &[MetricsSnapshot]) -> Self {
+        let mut host = Self {
+            active_worlds: worlds.len() as u64,
+            ..Self::default()
+        };
+        for world in worlds {
+            host.durable_appends_total += world.journal_appends_total;
+            host.durable_append_latency.count += world.journal_append_latency.count;
+            host.durable_append_latency.sum_us += world.journal_append_latency.sum_us;
+            if host.durable_append_latency.bucket_bounds_us.is_empty() {
+                host.durable_append_latency.bucket_bounds_us =
+                    world.journal_append_latency.bucket_bounds_us.clone();
+                host.durable_append_latency.buckets =
+                    vec![0; world.journal_append_latency.buckets.len()];
+            }
+            for (total, part) in host
+                .durable_append_latency
+                .buckets
+                .iter_mut()
+                .zip(&world.journal_append_latency.buckets)
+            {
+                *total += part;
+            }
+            host.sessions += world.sessions;
+            host.delivered_frame_bytes += world.frame_bytes_total;
+            host.outbound.queued_frames += world.outbound.queued_frames;
+            host.outbound.queued_bytes += world.outbound.queued_bytes;
+            host.outbound.max_queued_bytes = host
+                .outbound
+                .max_queued_bytes
+                .max(world.outbound.max_queued_bytes);
+            host.outbound.delivered_frames += world.outbound.delivered_frames;
+            host.outbound.delivered_bytes += world.outbound.delivered_bytes;
+            host.outbound.coalesced_frames += world.outbound.coalesced_frames;
+            host.outbound.refused_frames += world.outbound.refused_frames;
+        }
+        host
+    }
 }
 
 #[derive(Debug)]
@@ -226,6 +406,7 @@ struct Inner {
     write_locality_total: AtomicU64,
     hotness_window: [RetainedSample; HOTNESS_WINDOW],
     hotness_seq: AtomicU64,
+    outbound: Arc<SessionQueueMetrics>,
 }
 
 impl Default for Inner {
@@ -245,6 +426,7 @@ impl Default for Inner {
             write_locality_total: AtomicU64::new(0),
             hotness_window: std::array::from_fn(|_| RetainedSample::default()),
             hotness_seq: AtomicU64::new(0),
+            outbound: Arc::new(SessionQueueMetrics::default()),
         }
     }
 }
@@ -257,6 +439,13 @@ pub struct WorldMetrics {
 }
 
 impl WorldMetrics {
+    /// Shared world-level outbound aggregate. Session runners keep their own
+    /// tracker as well; these counters are the `id world stats` rollup.
+    #[must_use]
+    pub fn outbound_metrics(&self) -> Arc<SessionQueueMetrics> {
+        self.inner.outbound.clone()
+    }
+
     /// Record one handled actor command.
     pub fn record_command(&self, latency: Duration) {
         self.inner.commands_total.fetch_add(1, Ordering::Relaxed);
@@ -373,6 +562,7 @@ impl WorldMetrics {
             actor_queue_depth_max: self.inner.actor_queue_depth_max.load(Ordering::Relaxed),
             sessions,
             participants,
+            outbound: self.inner.outbound.snapshot(),
             write_locality: self.write_locality_snapshot(),
             hotness: super::hotness::HotnessReport::default(),
         };
@@ -484,6 +674,52 @@ mod tests {
         let json = serde_json::to_value(&snapshot).unwrap();
         assert_eq!(json["commands_total"], 3);
         assert_eq!(json["frame_bytes_total"], 42);
+    }
+
+    #[test]
+    fn capacity_metrics_match_deterministic_world_and_session_totals() {
+        let first = WorldMetrics::default();
+        first.record_journal_append(Duration::from_millis(2));
+        first.record_journal_append(Duration::from_millis(4));
+        first.add_frame_bytes(9);
+        let first_world = first.snapshot(2);
+
+        let second = WorldMetrics::default();
+        second.record_journal_append(Duration::from_millis(1));
+        second.add_frame_bytes(7);
+        let second_world = second.snapshot(1);
+
+        let host = HostCapacitySnapshot::aggregate(&[first_world, second_world]);
+        assert_eq!(host.active_worlds, 2);
+        assert_eq!(host.durable_appends_total, 3);
+        assert_eq!(host.sessions, 3);
+        assert_eq!(host.delivered_frame_bytes, 16);
+
+        let session = SessionQueueMetrics::default();
+        let delivered = session.enqueue(11);
+        assert_eq!(session.snapshot().queued_bytes, 11);
+        session.deliver(delivered);
+        let refused = session.enqueue(13);
+        session.refuse(refused);
+        let coalesced = session.enqueue(17);
+        session.coalesce(coalesced);
+
+        let outbound = session.snapshot();
+        assert_eq!(outbound.queued_frames, 0);
+        assert_eq!(outbound.queued_bytes, 0);
+        assert_eq!(outbound.max_queued_bytes, 17);
+        assert_eq!(outbound.delivered_frames, 1);
+        assert_eq!(outbound.delivered_bytes, 11);
+        assert_eq!(outbound.refused_frames, 1);
+        assert_eq!(outbound.coalesced_frames, 1);
+        assert_eq!(outbound.send_latency.count, 2);
+        assert_eq!(outbound.send_latency.p50_us().is_some(), true);
+        assert_eq!(outbound.send_latency.p95_us().is_some(), true);
+        assert_eq!(outbound.send_latency.p99_us().is_some(), true);
+        assert_eq!(
+            outbound.delivered_frames, 1,
+            "refused frames are never delivered"
+        );
     }
 
     #[test]
