@@ -130,6 +130,9 @@ pub struct GuestBurnKeySnapshot {
     /// Times a call of this key gave its permit to a waiter at a
     /// quantum boundary and queued to finish ([`GuestBurnPermit::yield_turn`]).
     pub yields: u64,
+    /// This key has completed an update that crossed the long-call
+    /// fuel threshold and will keep using short scheduler turns.
+    pub long_call: bool,
 }
 
 /// A point-in-time read of one budget's counters.
@@ -560,6 +563,7 @@ impl GuestBurnBudget {
                             waits: charge.waits,
                             settled_fuel: charge.settled_fuel,
                             yields: charge.yields,
+                            long_call: charge.call_class == CallClass::Long,
                         },
                     )
                 })
