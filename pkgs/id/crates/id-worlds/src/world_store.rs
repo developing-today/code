@@ -4865,7 +4865,7 @@ mod tests {
             min_tick_ms: 20,
             ..WorldLimits::default()
         };
-        let mut core = WorldCore::new(WORLD_ID, limits).unwrap();
+        let mut core = WorldCore::new(WORLD_ID, limits.clone()).unwrap();
         core.ledger
             .set_granted(std::collections::BTreeSet::from(["time.tick".to_owned()]));
         let (journal, _) = FileJournal::open(&journal_path, WORLD_ID).unwrap();
