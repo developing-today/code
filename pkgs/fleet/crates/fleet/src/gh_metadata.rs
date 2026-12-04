@@ -954,7 +954,7 @@ fn canonical_int_string(text: &str) -> Option<i64> {
     // Canonical decimal only: the string must re-encode to itself, so
     // "01", "+1", " 1", and integers beyond the safe range never convert.
     let parsed: i64 = text.parse().ok()?;
-    if parsed.to_string() != text || parsed.abs() > PM_SAFE_INT_MAX {
+    if parsed.to_string() != text || parsed > PM_SAFE_INT_MAX || parsed < -PM_SAFE_INT_MAX {
         return None;
     }
     Some(parsed)
@@ -965,7 +965,7 @@ fn ints_to_strings(value: &Value) -> Option<Value> {
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let int = projection_json_int(item)?;
-        if int.abs() > PM_SAFE_INT_MAX {
+        if int > PM_SAFE_INT_MAX || int < -PM_SAFE_INT_MAX {
             return None;
         }
         out.push(Value::String(int.to_string()));
