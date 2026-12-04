@@ -1,0 +1,167 @@
+{
+  "C-META-01": {
+    "issue": 19497,
+    "database_id": 6785711975,
+    "title": "[C-META-01] design(atlas): freeze the Atlas corpus metadata v1 field registry",
+    "url": "https://github.com/developing-today/code/issues/19497",
+    "created_at": "2026-12-04T05:46:21.670129+00:00",
+    "queue_task": 27335,
+    "queue_status": "queued",
+    "attached": true,
+    "verified_at": "2026-12-04T06:04:09.186799+00:00",
+    "verified_labels": [
+      "app/atlas-search",
+      "effort/m",
+      "epic/atlas-program",
+      "kind/design",
+      "priority/normal",
+      "status/queued",
+      "task/feature-slice"
+    ],
+    "verified_blocked_by": [],
+    "queue_dependencies_verified": true,
+    "scope_correction_note": 27
+  },
+  "C-META-04": {
+    "issue": 19502,
+    "database_id": 6785815981,
+    "title": "[C-META-04] impl(atlas): exact-byte metadata artifact identity (slice 2/6)",
+    "url": "https://github.com/developing-today/code/issues/19502",
+    "created_at": "2026-12-04T05:54:35.445133+00:00",
+    "queue_task": 27336,
+    "queue_status": "queued",
+    "attached": true,
+    "blocked_by": [
+      "C-META-01"
+    ],
+    "prerequisite_queue_task": 27335,
+    "queue_dependency": "native GitHub blocked_by; not lifecycle-blocked",
+    "verified_at": "2026-12-04T06:04:10.879784+00:00",
+    "verified_labels": [
+      "app/atlas-search",
+      "effort/s",
+      "epic/atlas-program",
+      "kind/feature",
+      "priority/normal",
+      "status/waiting-dependency",
+      "task/feature-slice"
+    ],
+    "verified_blocked_by": [
+      19497
+    ],
+    "queue_dependencies_verified": false,
+    "queue_gate_status": "UNSAFE pending workhorse queue-dependency repair; queued blocked_deps null on latest readback"
+  },
+  "C-META-02": {
+    "issue": 19503,
+    "database_id": 6785868253,
+    "title": "[C-META-02] impl(atlas): Atlas corpus metadata envelope reader (slice 2)",
+    "url": "https://github.com/developing-today/code/issues/19503",
+    "created_at": "2026-12-04T05:58:32.388627+00:00",
+    "queue_task": 27338,
+    "queue_status": "queued",
+    "attached": true,
+    "blocked_by": [
+      "C-META-01",
+      "C-META-04"
+    ],
+    "prerequisite_queue_task": 27336,
+    "queue_dependency": "native GitHub blocked_by; not lifecycle-blocked",
+    "verified_at": "2026-12-04T06:04:08.282614+00:00",
+    "verified_labels": [
+      "app/atlas-search",
+      "effort/l",
+      "epic/atlas-program",
+      "kind/feature",
+      "priority/normal",
+      "status/waiting-dependency",
+      "task/feature-slice"
+    ],
+    "verified_blocked_by": [
+      19497,
+      19502
+    ],
+    "queue_dependencies_verified": false,
+    "queue_gate_status": "UNSAFE pending workhorse queue-dependency repair; queued blocked_deps null on latest readback"
+  },
+  "C-META-03": {
+    "issue": 19505,
+    "database_id": 6785873688,
+    "title": "[C-META-03] test(atlas): assert all conformance cases and guard the vendored fixture",
+    "url": "https://github.com/developing-today/code/issues/19505",
+    "created_at": "2026-12-04T05:58:56.235670+00:00",
+    "queue_task": 27339,
+    "queue_status": "queued",
+    "attached": true,
+    "blocked_by": [
+      "C-META-02",
+      "C-META-04"
+    ],
+    "prerequisite_queue_task": 27338,
+    "queue_dependency": "native GitHub blocked_by; not lifecycle-blocked",
+    "verified_at": "2026-12-04T06:04:10.081868+00:00",
+    "verified_labels": [
+      "app/atlas-search",
+      "effort/s",
+      "epic/atlas-program",
+      "kind/test",
+      "priority/normal",
+      "status/waiting-dependency",
+      "task/feature-slice"
+    ],
+    "verified_blocked_by": [
+      19503,
+      19502
+    ],
+    "queue_dependencies_verified": false,
+    "queue_gate_status": "UNSAFE pending workhorse queue-dependency repair; queued blocked_deps null on latest readback",
+    "done_check_correction_note": 30
+  },
+  "C-META-05": {
+    "issue": 19506,
+    "database_id": 6785878079,
+    "title": "[C-META-05] impl(atlas): producers write the v1 envelope via one shared writer",
+    "url": "https://github.com/developing-today/code/issues/19506",
+    "created_at": "2026-12-04T05:59:18.594818+00:00",
+    "queue_task": 27340,
+    "queue_status": "queued",
+    "attached": true,
+    "blocked_by": [
+      "C-META-01",
+      "C-META-02"
+    ],
+    "prerequisite_queue_task": 27338,
+    "queue_dependency": "native GitHub blocked_by; not lifecycle-blocked",
+    "verified_at": "2026-12-04T06:04:12.026618+00:00",
+    "verified_labels": [
+      "app/atlas-search",
+      "effort/l",
+      "epic/atlas-program",
+      "kind/feature",
+      "priority/normal",
+      "status/waiting-dependency",
+      "task/feature-slice"
+    ],
+    "verified_blocked_by": [
+      19497,
+      19503
+    ],
+    "queue_dependencies_verified": false,
+    "queue_gate_status": "UNSAFE pending workhorse queue-dependency repair; queued blocked_deps null on latest readback",
+    "mutable_adapter_correction_note": 29
+  },
+  "C-META-06": {
+    "issue": 19510,
+    "database_id": 6786061701,
+    "title": "[C-META-06] impl(pm-stack): complete PM Metadata projection and registered coercion",
+    "url": "https://github.com/developing-today/code/issues/19510",
+    "created_at": "2026-12-04T06:12:59.246476+00:00",
+    "queue_task": 27342,
+    "queue_status": "queued",
+    "attached": true,
+    "queue_dependencies_verified": true,
+    "verified_at": "2026-12-04T06:15:01.717033+00:00",
+    "verified_parent": 9095,
+    "verified_blocked_by": []
+  }
+}
