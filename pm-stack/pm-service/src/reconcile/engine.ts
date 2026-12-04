@@ -45,12 +45,19 @@
  * writer and epoch it would be written under, and the check that
  * produced it.
  *
- * Verify-only: this slice computes and reports. `applied` is always 0.
- * It reads no lease and writes nothing. Lease wiring and epoch re-checks
- * are the sibling slice #19428.
+ * - **Non-record writers (design §5 "stated limitation", #19428).**
+ *   - When the caller passes the board's current lease, a block whose
+ *     provenance names the current epoch under another writer, or a
+ *     later epoch, is reported.
+ *   - GitHub cannot fence a writer that ignores the lease, so this
+ *     finding is the enforcement surface.
+ *
+ * Verify-only: `reconcileBoard` computes and reports, and its `applied`
+ * is always 0. Applying a plan under the lease, with its epoch
+ * re-checks, is `applyReconcilePlan` in ./apply.ts.
  */
 import type { ProjectPoolItem, RefKey } from "../collector/pool.ts";
-import { validateMetadataBlock, type WriterKind } from "../tenant-store/schema.ts";
+import { validateMetadataBlock, type WriterKind, type WriterLease } from "../tenant-store/schema.ts";
 
 export const RECONCILE_ENGINE = "pm-service/reconcile-engine/v1";
 
@@ -72,6 +79,9 @@ export interface ReconcileInput {
   /** ISO timestamp of the run, recorded in generated provenance. */
   now: string;
   items: readonly ReconcileItem[];
+  /** The board's writer-of-record lease as read for this run, when the
+   * caller has it. Enables the non-record-writer check. */
+  lease?: WriterLease | null;
 }
 
 export type FindingKind =
@@ -81,7 +91,9 @@ export type FindingKind =
   | "metadata-needs-triage"
   | "metadata-native-divergence"
   | "label-mirror-needs-removal"
-  | "closure-gate-skipped";
+  | "closure-gate-skipped"
+  | "non-record-writer"
+  | "lease-abort";
 
 export interface ReconcileFinding {
   kind: FindingKind;
@@ -331,7 +343,29 @@ export function reconcileBoard(input: ReconcileInput): ReconcileReport {
       continue;
     }
 
-    const block = metadata as { direct_parent: { repo: string; number: number; kind: string } | null };
+    const block = metadata as {
+      direct_parent: { repo: string; number: number; kind: string } | null;
+      provenance: Record<string, unknown>;
+    };
+    const stamped = block.provenance;
+    if (
+      input.lease &&
+      (stamped.writer === "laptop" || stamped.writer === "hosted") &&
+      Number.isInteger(stamped.epoch) &&
+      ((stamped.epoch as number) > input.lease.epoch ||
+        (stamped.epoch === input.lease.epoch && stamped.writer !== input.lease.writer))
+    ) {
+      findings.push({
+        kind: "non-record-writer",
+        severity: "error",
+        subjectRef: item.ref,
+        summary: `Metadata was written by ${stamped.writer} at epoch ${stamped.epoch}, but the writer of record is ${input.lease.writer} at epoch ${input.lease.epoch}`,
+        detail: {
+          stamped: { writer: stamped.writer, epoch: stamped.epoch },
+          lease: { writer: input.lease.writer, epoch: input.lease.epoch },
+        },
+      });
+    }
     const blockParent = block.direct_parent ? refOf(block.direct_parent) : null;
     if (item.parentRef && blockParent && !sameRef(blockParent, item.parentRef)) {
       findings.push({

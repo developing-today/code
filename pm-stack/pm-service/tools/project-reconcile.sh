@@ -111,6 +111,26 @@
 #     personal access token", 49 updates stranded, code#1408); the
 #     rotation's identities all carry the repository + Projects scopes
 #     the pass needs, and a refusal under one fails over to the next.
+#
+# Writer-of-record lease guard (2026-12-03, code#19441, parent #12831):
+# at startup the script reads the board's writer-of-record lease (the
+# `currentWriterLease` primitive from PR #18880, in
+# pm-stack/pm-service/src/tenant-store/d1.ts; flip procedure in
+# pm-stack/pm-service/WRITER-LEASE-FLIP-RUNBOOK.md). When the lease
+# names the hosted writer, the script starts in read-only verifier
+# mode: it computes and reports drift exactly as a dry run does, but
+# performs no Project writes — even when invoked with --apply. When the
+# lease names the laptop incumbent, or no lease has ever been acquired
+# for the board, behavior is unchanged. The lease read fails closed:
+# a configured lease source that is unreadable or malformed leaves the
+# script in verifier mode, never in apply mode. Lease source:
+# $PROJECT_RECONCILE_WRITER_LEASE_FILE when set, else writer-lease.json
+# beside this script when present — a JSON file holding the lease
+# object exactly as currentWriterLease returns it
+# ({"boardId":"devtoday-main","writer":"hosted","epoch":2,
+# "heartbeatAt":"..."}), exported by the flip operator. The mode taken
+# and the lease value read are printed in the run's header output.
+# Fixture tests: project-reconcile.test.sh beside this script.
 set -uo pipefail
 
 ORG="developing-today"
@@ -178,6 +198,46 @@ if ! project4_valid_proposal_date "$PROPOSAL_DATE"; then
 fi
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+
+# ------------------------------------------- writer-of-record lease guard
+# (code#19441; see the header note. Runs before any Project call: when it
+# engages verifier mode it rewrites MODE to dry-run, and every write path
+# in this script is gated on MODE=apply, so a guarded run computes and
+# reports drift but performs zero Project writes.)
+BOARD_ID="devtoday-main"
+LEASE_SOURCE_EXPECTED=0
+if [[ -n "${PROJECT_RECONCILE_WRITER_LEASE_FILE:-}" ]]; then
+  WRITER_LEASE_FILE="$PROJECT_RECONCILE_WRITER_LEASE_FILE"
+  LEASE_SOURCE_EXPECTED=1
+else
+  WRITER_LEASE_FILE="$SCRIPT_DIR/writer-lease.json"
+  [[ -e "$WRITER_LEASE_FILE" ]] && LEASE_SOURCE_EXPECTED=1
+fi
+GUARD_MODE="apply"
+LEASE_DESC="none (no lease source present; no lease has been acquired for this board)"
+if [[ "$LEASE_SOURCE_EXPECTED" == 1 ]]; then
+  _lease_json="$(cat "$WRITER_LEASE_FILE" 2>/dev/null || true)"
+  _lease_board="$(jq -r '.boardId // empty' <<<"$_lease_json" 2>/dev/null || true)"
+  _lease_writer="$(jq -r '.writer // empty' <<<"$_lease_json" 2>/dev/null || true)"
+  _lease_epoch="$(jq -r '.epoch // empty' <<<"$_lease_json" 2>/dev/null || true)"
+  if [[ "$_lease_board" == "$BOARD_ID" && "$_lease_writer" == "hosted" \
+        && "$_lease_epoch" =~ ^[0-9]+$ && "$_lease_epoch" -ge 1 ]]; then
+    GUARD_MODE="verifier"
+    LEASE_DESC="writer=hosted epoch=$_lease_epoch board=$BOARD_ID (source: $WRITER_LEASE_FILE)"
+  elif [[ "$_lease_board" == "$BOARD_ID" && "$_lease_writer" == "laptop" \
+        && "$_lease_epoch" =~ ^[0-9]+$ && "$_lease_epoch" -ge 1 ]]; then
+    LEASE_DESC="writer=laptop epoch=$_lease_epoch board=$BOARD_ID (source: $WRITER_LEASE_FILE)"
+  else
+    # Unreadable or malformed lease (bad JSON, wrong board, unknown
+    # writer, missing/invalid epoch): fail closed to verifier mode.
+    GUARD_MODE="verifier"
+    LEASE_DESC="UNREADABLE/MALFORMED lease at $WRITER_LEASE_FILE — failing closed to verifier mode"
+  fi
+fi
+if [[ "$GUARD_MODE" == "verifier" ]]; then
+  MODE="dry-run"
+fi
+log "writer-lease guard: guard=$GUARD_MODE lease=[$LEASE_DESC] effective mode=$MODE"
 
 # ---------------------------------------------------------------- credentials
 # Project calls run through `fleet gh` (code#8887): the fleet binary's
