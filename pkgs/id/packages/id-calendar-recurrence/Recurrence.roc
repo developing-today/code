@@ -24,9 +24,15 @@ Recurrence := {}.{
                     monthly.anchor > 0 and monthly.anchor <= 31 and
                     date.day == monthly_day(date.year, date.month, monthly.anchor, monthly.month_end)
                 Rule.Weekly(days) =>
-                    List.any(days, |day| weekday_number(day) == civil_weekday(date))
+                    List.any(days, |day| weekday_index(day) == civil_weekday(date))
             }
         }
+    }
+
+    ## Zero-based civil day ordinal, with 0001-01-01 at zero.
+    day_index : Date -> Try(U64, Failure)
+    day_index = |date| {
+        if valid_date(date) { Ok(civil_day_index(date)) } else { Err(Failure.InvalidDate) }
     }
 
     next_monthly : Date, U64, MonthEnd -> Try(Date, Failure)
@@ -48,7 +54,7 @@ Recurrence := {}.{
         } else if List.is_empty(days) {
             Err(WeeklyFailure.NoWeekdays)
         } else {
-            selected = List.map(days, weekday_number)
+            selected = List.map(days, weekday_index)
             seek_week(after, civil_weekday(after), selected, 7)
         }
     }
@@ -135,8 +141,8 @@ expect match Recurrence.next_monthly({ year: 9999, month: 12, day: 31 }, 31, Rec
     _ => Bool.False
 }
 
-weekday_number : Recurrence.Weekday -> U64
-weekday_number = |day| match day {
+weekday_index : Recurrence.Weekday -> U64
+weekday_index = |day| match day {
     Recurrence.Weekday.Monday => 0
     Recurrence.Weekday.Tuesday => 1
     Recurrence.Weekday.Wednesday => 2
@@ -149,12 +155,15 @@ weekday_number = |day| match day {
 # Proleptic Gregorian 0001-01-01 was Monday. Count completed years,
 # completed months, and zero-based days of this month.
 civil_weekday : Recurrence.Date -> U64
-civil_weekday = |date| {
+civil_weekday = |date| civil_day_index(date) % 7
+
+civil_day_index : Recurrence.Date -> U64
+civil_day_index = |date| {
     years = date.year - 1
     year_days = 365 * years + years / 4 - years / 100 + years / 400
     earlier_months = List.take_first([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], date.month - 1)
     month_offset = List.fold(earlier_months, 0, |sum, month| sum + month_days(date.year, month))
-    (year_days + month_offset + date.day - 1) % 7
+    year_days + month_offset + date.day - 1
 }
 
 tomorrow : Recurrence.Date -> Try(Recurrence.Date, Recurrence.WeeklyFailure)

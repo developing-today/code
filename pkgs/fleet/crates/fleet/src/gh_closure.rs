@@ -718,7 +718,10 @@ mod tests {
             ..Binding::default()
         };
         let r = i.record(&b, 1700000000);
-        assert_eq!(r["binding"]["run_id"], "fp_9ad77d55fe2cc367455b14d89e57b4e9");
+        assert_eq!(
+            r["binding"]["run_id"],
+            "fp_9ad77d55fe2cc367455b14d89e57b4e9"
+        );
         assert_eq!(
             resolve_run_id(Some("  fp_x  "), 1700000000),
             "fp_x",

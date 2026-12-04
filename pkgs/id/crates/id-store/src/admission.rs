@@ -59,7 +59,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -862,6 +864,178 @@ impl AdmissionPipeline {
         self.outbox_hooks.push(hook);
         self.outbox_hooks
             .sort_by(|a, b| (a.priority(), a.id()).cmp(&(b.priority(), b.id())));
+    }
+
+    /// Runs one operation through the full lifecycle with an
+    /// asynchronous commit step. The commit future is created only
+    /// after the fixed gate, prepare hooks, and commit-time
+    /// reauthorization have succeeded.
+    ///
+    /// A failed commit leaves the ledger entry `Admitted`, so a
+    /// retry resumes at the recorded prepare cursor and reauthorizes
+    /// before creating the next commit future.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleRejection`] naming the stage that refused:
+    /// gate, replay/reentrancy, prepare (veto or contract),
+    /// reauthorization, or the commit step itself.
+    pub async fn run_async<F>(
+        &self,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        context: &AdmissionContext,
+        commit: F,
+    ) -> Result<PipelineOutcome, LifecycleRejection>
+    where
+        F: for<'a> FnOnce(
+            &'a CommitInput<'a>,
+        ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>,
+    {
+        {
+            let mut in_flight = self
+                .in_flight
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !in_flight.insert(operation_id.clone()) {
+                return Err(LifecycleRejection::ReentrantOperation { operation_id });
+            }
+        }
+        let _guard = InFlightGuard {
+            set: &self.in_flight,
+            operation_id: operation_id.clone(),
+        };
+
+        // Stage 1 — the fixed gate. Nothing below runs for an
+        // envelope the gate refused.
+        let receipt = self
+            .gate
+            .admit(envelope, context)
+            .map_err(LifecycleRejection::Gate)?;
+
+        // Stage 2 — replay / idempotency against the ledger.
+        let mut entry = match self.ledger.entry(&operation_id) {
+            Some(entry) => {
+                if entry.envelope_id != *receipt.envelope_id() {
+                    return Err(LifecycleRejection::Replay {
+                        operation_id,
+                        problem: "operation ID is already bound to a different envelope".to_owned(),
+                    });
+                }
+                match entry.state {
+                    OpState::Committed => {
+                        return Ok(PipelineOutcome::AlreadyCommitted {
+                            receipt: entry.receipt,
+                        });
+                    }
+                    OpState::Admitted => entry,
+                    OpState::Rejected => LedgerEntry {
+                        envelope_id: receipt.envelope_id().clone(),
+                        receipt: receipt.clone(),
+                        annotations: Vec::new(),
+                        prepare_cursor: 0,
+                        follow_ups: Vec::new(),
+                        state: OpState::Admitted,
+                    },
+                }
+            }
+            None => LedgerEntry {
+                envelope_id: receipt.envelope_id().clone(),
+                receipt: receipt.clone(),
+                annotations: Vec::new(),
+                prepare_cursor: 0,
+                follow_ups: Vec::new(),
+                state: OpState::Admitted,
+            },
+        };
+        self.ledger.record(operation_id.clone(), entry.clone());
+
+        // Stage 3 — prepare hooks, in deterministic order,
+        // resuming at the recorded cursor.
+        let follow_ups = FollowUpSink::from_queued(entry.follow_ups.clone());
+        while entry.prepare_cursor < self.prepare_hooks.len() {
+            let hook = &self.prepare_hooks[entry.prepare_cursor];
+            let input = PrepareInput {
+                operation_id: &operation_id,
+                receipt: &receipt,
+                envelope,
+                context,
+                annotations: &entry.annotations,
+                follow_ups: &follow_ups,
+            };
+            match hook.prepare(&input) {
+                PrepareDecision::Proceed => {}
+                PrepareDecision::Annotate(annotations) => {
+                    self.check_annotations(hook, &annotations, entry.annotations.len())?;
+                    entry.annotations.extend(annotations);
+                }
+                PrepareDecision::Veto { reason } => {
+                    entry.state = OpState::Rejected;
+                    self.ledger.record(operation_id.clone(), entry);
+                    return Err(LifecycleRejection::Vetoed {
+                        hook: hook.id().clone(),
+                        reason,
+                    });
+                }
+            }
+            entry.prepare_cursor += 1;
+            entry.follow_ups = follow_ups.snapshot();
+            self.ledger.record(operation_id.clone(), entry.clone());
+        }
+
+        // Stage 4 — commit-time reauthorization against current
+        // policy, immediately before the async commit is created.
+        if let Err(rejection) = self.reauthorizer.reauthorize(&receipt, context) {
+            entry.state = OpState::Rejected;
+            self.ledger.record(operation_id.clone(), entry);
+            return Err(LifecycleRejection::Reauthorization(rejection));
+        }
+        let policy_epoch = self.reauthorizer.policy_epoch();
+
+        // Stage 5 — await the caller's state transition. A failure
+        // keeps the entry Admitted: outcome unknown and resumable.
+        let commit_input = CommitInput {
+            operation_id: &operation_id,
+            receipt: &receipt,
+            context,
+            annotations: &entry.annotations,
+        };
+        if let Err(problem) = commit(&commit_input).await {
+            return Err(LifecycleRejection::CommitFailed { problem });
+        }
+        entry.state = OpState::Committed;
+        self.ledger.record(operation_id.clone(), entry.clone());
+
+        // Stage 6 — outbox delivery, at least once; delivery failure
+        // is recorded pending and never undoes the commit.
+        let mut pending_outbox = Vec::new();
+        for hook in &self.outbox_hooks {
+            let event = OutboxEvent {
+                event_id: event_id_for(receipt.envelope_id(), hook.id()),
+                operation_id: operation_id.clone(),
+                envelope_id: receipt.envelope_id().clone(),
+                receipt: receipt.clone(),
+                annotations: entry.annotations.clone(),
+            };
+            if let Err(reason) = hook.deliver(&event) {
+                self.journal.record_pending(PendingDelivery {
+                    event_id: event.event_id.clone(),
+                    hook_id: hook.id().clone(),
+                    event,
+                    last_error: reason,
+                    attempts: 1,
+                });
+                pending_outbox.push(hook.id().clone());
+            }
+        }
+
+        Ok(PipelineOutcome::Committed {
+            receipt,
+            annotations: entry.annotations,
+            pending_outbox,
+            follow_ups: follow_ups.drain(),
+            policy_epoch,
+        })
     }
 
     /// Runs one operation through the full lifecycle.
@@ -2267,6 +2441,23 @@ mod tests {
         }
     }
 
+    struct TracingReauthorizer(Arc<Mutex<Vec<&'static str>>>);
+
+    impl Reauthorizer for TracingReauthorizer {
+        fn policy_epoch(&self) -> u64 {
+            9
+        }
+
+        fn reauthorize(
+            &self,
+            _receipt: &AdmissionReceipt,
+            _context: &AdmissionContext,
+        ) -> Result<(), AdmissionRejection> {
+            self.0.lock().unwrap().push("reauthorize");
+            Ok(())
+        }
+    }
+
     struct FnPrepareHook {
         id: HookId,
         priority: i32,
@@ -2356,6 +2547,83 @@ mod tests {
 
     fn ok_commit(_: &CommitInput<'_>) -> Result<(), String> {
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn async_commit_follows_reauthorization_and_resumes_after_failure() {
+        // Oracle: the ordered lifecycle trace is prepare -> current
+        // policy reauthorization -> async commit. A failed commit
+        // remains admitted; retry reauthorizes but does not rerun a
+        // completed prepare hook.
+        let trace = Arc::new(Mutex::new(Vec::new()));
+        let ledger = Arc::new(MemoryOperationLedger::new());
+        let pipeline = AdmissionPipeline::new(
+            gate(),
+            Arc::new(TracingReauthorizer(trace.clone())),
+            ledger.clone(),
+            Arc::new(MemoryOutboxJournal::new()),
+        );
+        let mut pipeline = pipeline;
+        let prepare_trace = trace.clone();
+        pipeline.register_prepare(prepare_hook("ordered", 0, move |_| {
+            prepare_trace.lock().unwrap().push("prepare");
+            PrepareDecision::Proceed
+        }));
+
+        let first_trace = trace.clone();
+        let error = pipeline
+            .run_async(
+                op("async-resume"),
+                &envelope(vec![9; 8]),
+                &context(),
+                move |_| {
+                    Box::pin(async move {
+                        tokio::task::yield_now().await;
+                        first_trace.lock().unwrap().push("commit");
+                        Err("temporary store failure".to_owned())
+                    })
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.stage(), "commit");
+        assert_eq!(
+            ledger.entry(&op("async-resume")).unwrap().state,
+            OpState::Admitted
+        );
+
+        let retry_trace = trace.clone();
+        let outcome = pipeline
+            .run_async(
+                op("async-resume"),
+                &envelope(vec![9; 8]),
+                &context(),
+                move |_| {
+                    Box::pin(async move {
+                        tokio::task::yield_now().await;
+                        retry_trace.lock().unwrap().push("commit");
+                        Ok(())
+                    })
+                },
+            )
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            outcome,
+            PipelineOutcome::Committed {
+                policy_epoch: 9,
+                ..
+            }
+        ));
+        assert_eq!(
+            ledger.entry(&op("async-resume")).unwrap().state,
+            OpState::Committed
+        );
+        assert_eq!(
+            *trace.lock().unwrap(),
+            ["prepare", "reauthorize", "commit", "reauthorize", "commit"]
+        );
     }
 
     #[test]

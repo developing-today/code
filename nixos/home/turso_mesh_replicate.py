@@ -45,9 +45,7 @@ def repositories_from_environment(environ):
     if source == target:
         raise ReplicationError("R2 and laptop repositories must be distinct")
 
-    password_variable = environ.get(
-        "TURSO_MESH_RESTIC_PASSWORD_ENV", "RESTIC_PASSWORD"
-    )
+    password_variable = environ.get("TURSO_MESH_RESTIC_PASSWORD_ENV", "RESTIC_PASSWORD")
     if not password_variable:
         raise ReplicationError(
             "required environment variable TURSO_MESH_RESTIC_PASSWORD_ENV is empty"
@@ -67,9 +65,7 @@ def repositories_from_environment(environ):
 def snapshot_id_reader():
     """Load the verifier's existing Restic snapshot-listing helper."""
     path = Path(__file__).with_name("turso_mesh_verify_snapshots.py")
-    spec = importlib.util.spec_from_file_location(
-        "turso_mesh_verify_snapshots", path
-    )
+    spec = importlib.util.spec_from_file_location("turso_mesh_verify_snapshots", path)
     if spec is None or spec.loader is None:
         raise ReplicationError("existing mesh snapshot verifier is unavailable")
     module = importlib.util.module_from_spec(spec)

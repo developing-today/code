@@ -61,10 +61,14 @@ class RuntimeExportD1GatewayTests(unittest.TestCase):
                 {"type": "ok", "response": {"type": "close"}},
             ],
         }
-        with patch.dict(os.environ, {"RDE_D1GW_URL": D1_GATEWAY_URL, "RDE_TURSO_URL": ""}):
+        with patch.dict(
+            os.environ, {"RDE_D1GW_URL": D1_GATEWAY_URL, "RDE_TURSO_URL": ""}
+        ):
             client = turso_client.Turso()
         client._token = "test-token"
-        with patch("turso_client.urllib.request.urlopen", return_value=FakeResponse(body)) as open_url:
+        with patch(
+            "turso_client.urllib.request.urlopen", return_value=FakeResponse(body)
+        ) as open_url:
             result = client.execute(
                 [
                     ("INSERT INTO mirror_test (id) VALUES (?)", ["one"]),
@@ -105,9 +109,11 @@ class RuntimeExportD1GatewayTests(unittest.TestCase):
                 for i in range(150)
             ],
         }
-        with patch("load_rows.turso_client.ensure_tables_sql", return_value=[]), patch(
-            "load_rows.turso_client.client", return_value=recorder
-        ), patch("sys.stdin", io.StringIO(json.dumps(spec))):
+        with (
+            patch("load_rows.turso_client.ensure_tables_sql", return_value=[]),
+            patch("load_rows.turso_client.client", return_value=recorder),
+            patch("sys.stdin", io.StringIO(json.dumps(spec))),
+        ):
             load_rows.main([])
 
         staging = [
@@ -121,7 +127,9 @@ class RuntimeExportD1GatewayTests(unittest.TestCase):
         # 150 rows x (conflict key + payload_hash), plus the trailing
         # valid_to placeholder in the archive SELECT.
         self.assertEqual(len(staging[0][1]), 150 * 2 + 1)
-        self.assertFalse(any("TEMP" in sql.upper() for sql, _args in recorder.statements))
+        self.assertFalse(
+            any("TEMP" in sql.upper() for sql, _args in recorder.statements)
+        )
         self.assertLess(len(recorder.statements), 20)
 
     def test_history_cte_preserves_old_payload_and_updates_current_row(self):

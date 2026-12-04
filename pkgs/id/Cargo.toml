@@ -213,8 +213,8 @@ base64 = "0.23"
 blake3 = "1"
 # Turso/libsql HTTP adapter v1 (#7577, decision record #5806): raw HTTP
 # pipeline client in src/foreign_libsql.rs. rustls, tokio-rustls and
-# webpki-roots are already in Cargo.lock via iroh/quinn; no SQLite-family
-# dependency is added (the store_traits guard test stays green).
+# webpki-roots are already in Cargo.lock via iroh/quinn; the HTTP adapter
+# does not use SQLite (the store_traits guard test stays green).
 rustls = { version = "0.23", default-features = false, features = [
   "ring",
   "std",
@@ -234,6 +234,8 @@ webpki-roots = "1"
 # SHA-256 for the hosted binding ceremony's service attestation (slice 1,
 # #3808): required in every build variant, not only `world`/`web`.
 sha2 = "0.11"
+# Durable board receipt adapter in src/boards/receipts.rs.
+rusqlite = { version = "0.43", features = ["bundled"] }
 # HMAC-SHA512 for the Seitan V2 invite ID and Ed25519 seed (P6.1, src/seitan/derive.rs). Already in the lock.
 # scrypt for the Seitan V2 stretch (P6.1). Already in the lock as a transitive dependency.
 # wasmtime moved to id-worlds in step 5b of the crate split (#4408):
@@ -264,8 +266,6 @@ id-config = { path = "crates/id-config" }
 id-sync = { path = "crates/id-sync", default-features = false, features = [
   "test-utils",
 ] }
-# SQLite for the bridge PoC's DO-shaped hosted store (#2276). Bundled, so no system SQLite is needed.
-rusqlite = { version = "0.43", features = ["bundled"] }
 wat = "=1.263.0"
 # Self-signed broker certificates for the serve-proxy leg TLS tests
 # (#14918 slice 1). Dev only; already in the lock via quinn/iroh.
