@@ -2290,7 +2290,7 @@ mod tests {
                 .unwrap()
                 .push(args.iter().map(|arg| (*arg).to_string()).collect());
             match args {
-                ["secret", "list", project, "-o", "json"] if project == "project-fixture" => {
+                ["secret", "list", project, "-o", "json"] if *project == "project-fixture" => {
                     self.project_listing.clone()
                 }
                 ["secret", "list", "-o", "json"] => self.full_listing.clone(),
