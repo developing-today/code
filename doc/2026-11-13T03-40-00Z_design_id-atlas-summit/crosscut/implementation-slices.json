@@ -1086,12 +1086,12 @@
       "owned_files": [
         {
           "path": "pkgs/id/crates/id-config/src/planes.rs",
-          "status": "new",
+          "status": "delivered",
           "owner": "9111-03"
         },
         {
           "path": "pkgs/id/tests/config_planes.rs",
-          "status": "new",
+          "status": "delivered",
           "owner": "9111-03"
         }
       ],
@@ -1130,7 +1130,20 @@
       "research_evidence": [
         "doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-b/versioned-design.md",
         "doc/2026-11-13T03-40-00Z_design_id-atlas-summit/baseline/seam-map.md"
-      ]
+      ],
+      "delivery": {
+        "state": "delivered",
+        "evidence": [
+          {
+            "path": "pkgs/id/crates/id-config/src/planes.rs",
+            "commit": "50e6d46923838cc6959940534c53b07728db38c5"
+          },
+          {
+            "path": "pkgs/id/tests/config_planes.rs",
+            "commit": "50e6d46923838cc6959940534c53b07728db38c5"
+          }
+        ]
+      }
     },
     {
       "id": "9111-04",
