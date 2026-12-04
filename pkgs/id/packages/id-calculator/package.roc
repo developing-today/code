@@ -1,1 +1,1 @@
-package [Arithmetic] {}
+package [Arithmetic, Input] {}
