@@ -3,18 +3,17 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/config"
 	"github.com/developing-today/code/pkgs/mcpx/internal/mcpserver"
+	"github.com/developing-today/code/pkgs/mcpx/internal/pool"
 )
 
 type pilotPolicy struct {
@@ -22,9 +21,9 @@ type pilotPolicy struct {
 }
 
 type backend struct {
-	upstreams map[string]string
-	clients   map[string]map[string]bool
-	http      *http.Client
+	pools   map[string]*pool.Pool
+	scopes  map[string]config.ResolvedScope
+	clients map[string]map[string]bool
 }
 
 func main() {
@@ -50,15 +49,25 @@ func main() {
 	if err := json.Unmarshal(data, &policy); err != nil {
 		fatal(err)
 	}
-	upstreams := map[string]string{}
+	pool.Version = "rust-pilot"
+	workingDir, _ := os.Getwd()
+	upstreams := map[string]*pool.Pool{}
+	scopes := map[string]config.ResolvedScope{}
 	for _, name := range []string{"stub", "alpha", "beta"} {
-		server := cfg.MCPServers[name]
-		if server == nil || server.URL == "" {
+		if cfg.MCPServers[name] == nil || cfg.MCPServers[name].URL == "" {
 			fatal(fmt.Errorf("pilot config is missing mcpServers.%s.url", name))
 		}
-		upstreams[name] = server.URL
+		resolved, err := cfg.Resolve(name)
+		if err != nil {
+			fatal(err)
+		}
+		upstreams[name] = pool.New(resolved)
+		scopes[name] = resolved.Scope.Resolve(config.CallContext{Cwd: workingDir, PID: os.Getpid(), CallID: "rust-pilot"})
 	}
-	b := &backend{upstreams: upstreams, clients: map[string]map[string]bool{}, http: &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{MaxIdleConns: 64, MaxIdleConnsPerHost: 64, MaxConnsPerHost: 64}}}
+	b := &backend{pools: upstreams, scopes: scopes, clients: map[string]map[string]bool{}}
+	for _, upstream := range b.pools {
+		defer upstream.Close()
+	}
 	for client, names := range policy.Pilot.Clients {
 		b.clients[client] = map[string]bool{}
 		for _, name := range names {
@@ -122,44 +131,23 @@ func (b *backend) allowedClient(client, operation string) bool {
 	return b.clients[client][operation]
 }
 
-func (b *backend) request(ctx context.Context, upstream, method string, params any) (json.RawMessage, error) {
-	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-	if err != nil {
-		return nil, err
-	}
-	url := b.upstreams[upstream]
-	if url == "" {
+func (b *backend) upstreamCall(ctx context.Context, upstream, method string, params map[string]any) (json.RawMessage, error) {
+	p := b.pools[upstream]
+	if p == nil {
 		return nil, errors.New("unknown stub upstream")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
+	rs := b.scopes[upstream]
+	switch method {
+	case "tools/call":
+		return p.Call(ctx, rs, params["name"].(string), params["arguments"])
+	case "resources/read":
+		return p.ReadResource(ctx, rs, params["uri"].(string))
+	case "prompts/get":
+		arguments, _ := params["arguments"].(map[string]string)
+		return p.GetPrompt(ctx, rs, params["name"].(string), arguments)
+	default:
+		return nil, errors.New("unsupported pilot upstream request")
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	resp, err := b.http.Do(req)
-	if err != nil {
-		return nil, errors.New("stub upstream request failed")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("stub upstream status %d", resp.StatusCode)
-	}
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, errors.New("stub upstream response failed")
-	}
-	var envelope struct {
-		Result json.RawMessage `json:"result"`
-		Error  json.RawMessage `json:"error"`
-	}
-	if err := json.Unmarshal(data, &envelope); err != nil {
-		return nil, errors.New("invalid stub JSON-RPC")
-	}
-	if len(envelope.Error) > 0 {
-		return nil, errors.New("stub upstream RPC error")
-	}
-	return envelope.Result, nil
 }
 
 func (b *backend) callExtra(ctx context.Context, raw json.RawMessage) (string, error) {
@@ -181,18 +169,26 @@ func (b *backend) callExtra(ctx context.Context, raw json.RawMessage) (string, e
 		args.Arguments = json.RawMessage(`{}`)
 	}
 	if args.Tool != "fanout" {
-		result, err := b.request(ctx, "stub", "tools/call", map[string]any{"name": args.Tool, "arguments": json.RawMessage(args.Arguments)})
+		var arguments map[string]any
+		if err := json.Unmarshal(args.Arguments, &arguments); err != nil {
+			return "", err
+		}
+		result, err := b.upstreamCall(ctx, "stub", "tools/call", map[string]any{"name": args.Tool, "arguments": arguments})
 		return string(result), err
 	}
 	var left, right json.RawMessage
 	var leftErr, rightErr error
 	done := make(chan struct{}, 2)
+	var arguments map[string]any
+	if err := json.Unmarshal(args.Arguments, &arguments); err != nil {
+		return "", err
+	}
 	go func() {
-		left, leftErr = b.request(ctx, "alpha", "tools/call", map[string]any{"name": "alpha", "arguments": json.RawMessage(args.Arguments)})
+		left, leftErr = b.upstreamCall(ctx, "alpha", "tools/call", map[string]any{"name": "alpha", "arguments": arguments})
 		done <- struct{}{}
 	}()
 	go func() {
-		right, rightErr = b.request(ctx, "beta", "tools/call", map[string]any{"name": "beta", "arguments": json.RawMessage(args.Arguments)})
+		right, rightErr = b.upstreamCall(ctx, "beta", "tools/call", map[string]any{"name": "beta", "arguments": arguments})
 		done <- struct{}{}
 	}()
 	<-done
@@ -231,7 +227,7 @@ func (b *backend) ReadResource(ctx context.Context, uri string) ([]mcpserver.Res
 	if !b.allowed(ctx, "resource") {
 		return nil, errors.New("policy denied resource")
 	}
-	result, err := b.request(ctx, "stub", "resources/read", map[string]any{"uri": uri})
+	result, err := b.upstreamCall(ctx, "stub", "resources/read", map[string]any{"uri": uri})
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +243,7 @@ func (b *backend) GetPrompt(ctx context.Context, name string, args map[string]st
 	if !b.allowed(ctx, "prompt") {
 		return "", errors.New("policy denied prompt")
 	}
-	result, err := b.request(ctx, "stub", "prompts/get", map[string]any{"name": name, "arguments": args})
+	result, err := b.upstreamCall(ctx, "stub", "prompts/get", map[string]any{"name": name, "arguments": args})
 	if err != nil {
 		return "", err
 	}

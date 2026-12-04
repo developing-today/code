@@ -43,6 +43,11 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+            if "id" not in request:
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             method = request.get("method")
             params = request.get("params") or {}
             result = self.answer(method, params)
@@ -339,7 +344,7 @@ def main(argv=None):
         root = Path(temp)
         config_path = root / "config.json"
         config_path.write_text(json.dumps({
-            "mcpServers": {name: {"url": url} for name, url in upstreams.items()},
+            "mcpServers": {name: {"url": url, "protocol": "force-initialize"} for name, url in upstreams.items()},
             "pilot": {"clients": policy},
         }, sort_keys=True))
         processes = []

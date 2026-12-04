@@ -1,4 +1,9 @@
-use std::{collections::HashMap, env, fs, net::SocketAddr, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    env, fs,
+    net::SocketAddr,
+    sync::Arc,
+};
 
 use axum::{
     Json, Router,
@@ -10,6 +15,7 @@ use axum::{
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use tokio::sync::Mutex;
 
 #[derive(Clone, Deserialize)]
 struct PilotConfig {
@@ -33,6 +39,7 @@ struct AppState {
     config: Arc<PilotConfig>,
     contract: Arc<Value>,
     client: Client,
+    initialized: Arc<Mutex<HashSet<String>>>,
 }
 
 #[tokio::main]
@@ -57,6 +64,7 @@ async fn main() {
             .pool_max_idle_per_host(64)
             .build()
             .expect("build HTTP client"),
+        initialized: Arc::new(Mutex::new(HashSet::new())),
     };
     let app = Router::new()
         .route("/_pilot/health", get(|| async { StatusCode::NO_CONTENT }))
@@ -266,6 +274,7 @@ async fn upstream(
     method: &str,
     params: Value,
 ) -> Result<Value, reqwest::Error> {
+    ensure_upstream(state, upstream).await?;
     let response = state
         .client
         .post(
@@ -277,12 +286,42 @@ async fn upstream(
                 .url,
         )
         .header("accept", "application/json, text/event-stream")
+        .header("MCP-Protocol-Version", "2026-07-28")
         .json(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
         .send()
         .await?
         .error_for_status()?;
     let envelope: Value = response.json().await?;
     Ok(envelope.get("result").cloned().unwrap_or_else(|| json!({})))
+}
+
+async fn ensure_upstream(state: &AppState, name: &str) -> Result<(), reqwest::Error> {
+    let mut initialized = state.initialized.lock().await;
+    if initialized.contains(name) {
+        return Ok(());
+    }
+    let url = &state
+        .config
+        .mcp_servers
+        .get(name)
+        .expect("known pilot upstream")
+        .url;
+    let init = state.client.post(url)
+        .header("accept", "application/json, text/event-stream")
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"mcpx","version":"rust-pilot"}}}))
+        .send().await?.error_for_status()?;
+    let _: Value = init.json().await?;
+    let _ = state
+        .client
+        .post(url)
+        .header("accept", "application/json, text/event-stream")
+        .header("MCP-Protocol-Version", "2026-07-28")
+        .json(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+        .send()
+        .await?
+        .error_for_status()?;
+    initialized.insert(name.to_string());
+    Ok(())
 }
 
 #[cfg(test)]
@@ -331,6 +370,7 @@ mod tests {
             }),
             contract: Arc::new(json!({})),
             client: Client::new(),
+            initialized: Arc::new(Mutex::new(HashSet::new())),
         };
         let full = json!({"_meta":{"dev.mcpx/session":"full"}});
         let limited = json!({"_meta":{"dev.mcpx/session":"limited"}});
