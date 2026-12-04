@@ -1022,16 +1022,13 @@
                       echo "=== test-e2e isolated per-spec run: $spec ==="
                       node node_modules/@playwright/test/cli.js test "$spec" || e2e_status=1
                     done
-                    # Reuse the same scheduled build and browsers. A separate
-                    # invocation per spec and browser starts a fresh signed
-                    # loopback server; neither the unsigned default project nor
-                    # the remote-VM fixture is reused (VM parity: #19744).
-                    for project in chromium firefox; do
-                      for spec in signed-world/*.spec.ts; do
-                        echo "=== test-e2e signed $project: $spec ==="
-                        node node_modules/@playwright/test/cli.js test \
-                          --config=signed-world.config.ts --project="$project" "$spec" || e2e_status=1
-                      done
+                    # Use the existing scheduled build and Firefox, just as
+                    # the default Nix suite does. Each signed spec has its
+                    # own loopback fixture (Chromium and VM gaps: #19744).
+                    for spec in signed-world/*.spec.ts; do
+                      echo "=== test-e2e signed firefox: $spec ==="
+                      node node_modules/@playwright/test/cli.js test \
+                        --config=signed-world.config.ts --project=firefox "$spec" || e2e_status=1
                     done
                     exit $e2e_status
                   )
