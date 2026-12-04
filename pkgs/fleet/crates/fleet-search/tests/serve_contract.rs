@@ -374,8 +374,9 @@ fn the_server_clamps_the_requested_ceiling_to_the_clients_cap() {
         Some(&jt),
         None,
     );
+    // The canonical wire spelling for the personal rung is "internal" (#13506).
     assert_eq!(
-        status.body["effective_ceiling"], "personal",
+        status.body["effective_ceiling"], "internal",
         "{}",
         status.body
     );

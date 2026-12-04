@@ -24,9 +24,12 @@ Fail-closed rules:
 - `COMMIT;` is written only after every table was read to its end.
   Any failure deletes the partial output and exits non-zero, so the
   caller's truncation guard and rebuild never see a short file.
-- A schema this layout cannot rebuild with stock sqlite3 (a virtual
-  table, or a libsql vector index) is refused with exit 3 instead of
-  being written half-right. Those databases keep the `/dump` path.
+- External-content FTS5 tables are emitted without their module-owned
+  shadow tables, then rebuilt from the exported content table. The later
+  vector-index filter records libsql vector-index statements for restore.
+- A virtual-table module this layout cannot rebuild (including contentless
+  FTS5) is refused with exit 3 instead of being written half-right. Those
+  databases keep the `/dump` path.
 
 What it is not: one snapshot. Each page is its own read, so on a
 database that is written during the export, tables are read at
@@ -44,6 +47,7 @@ Exit: 0 written; 1 failed (network, server or write error); 2 usage;
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -164,6 +168,26 @@ def quote_ident(name):
     return '"' + name.replace('"', '""') + '"'
 
 
+def is_external_fts5(sql):
+    """Return whether this is FTS5 with a non-empty external content table."""
+    text = sql or ""
+    return bool(
+        re.search(r"\bCREATE\s+VIRTUAL\s+TABLE\b", text, re.IGNORECASE)
+        and re.search(r"\bUSING\s+fts5\s*\(", text, re.IGNORECASE)
+        and re.search(r"\bcontent\s*=\s*(['\"])[^'\"]+\1", text, re.IGNORECASE)
+    )
+
+
+def fts5_shadow_tables(schema):
+    """Names of FTS5 implementation tables rebuilt by the module itself."""
+    suffixes = ("config", "content", "data", "docsize", "idx", "stat")
+    names = set()
+    for kind, name, _table, sql in schema:
+        if kind == "table" and is_external_fts5(sql):
+            names.update(f"{name}_{suffix}" for suffix in suffixes)
+    return names
+
+
 def read_schema(client):
     _cols, rows = client.execute(
         "SELECT type, name, tbl_name, sql FROM sqlite_schema "
@@ -172,9 +196,11 @@ def read_schema(client):
     for kind, name, _tbl, sql in rows:
         text = (sql or "").lstrip().upper()
         if kind == "table" and text.startswith("CREATE VIRTUAL TABLE"):
-            raise Unsupported(f"virtual table {name!r}")
-        if kind == "index" and "LIBSQL_VECTOR_IDX" in text.replace(" ", ""):
-            raise Unsupported(f"libsql vector index {name!r}")
+            if not is_external_fts5(sql):
+                raise Unsupported(f"virtual table {name!r}")
+        # The downstream vector_index_dump.py filter records the exact
+        # CREATE INDEX statement and the module's ordinary shadow tables
+        # are exported like the rest of the schema.
     return rows
 
 
@@ -237,10 +263,23 @@ def write_dump(client, out):
     """Write the whole dump to `out` (a text file); returns row counts."""
     schema = read_schema(client)
     counts = {}
+    fts5_tables = [
+        (name, sql)
+        for kind, name, _table, sql in schema
+        if kind == "table" and is_external_fts5(sql)
+    ]
+    fts5_shadows = fts5_shadow_tables(schema)
     out.write("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n")
     has_sequence = False
     for kind, name, _tbl, _sql in schema:
         if kind != "table":
+            continue
+        if name in fts5_shadows or any(
+            name == fts_name for fts_name, _sql in fts5_tables
+        ):
+            # FTS5 creates its shadow tables from the virtual-table DDL.
+            # External-content indexes are rebuilt from their content table
+            # after all ordinary table rows have been restored.
             continue
         if name.lower() == "sqlite_sequence":
             has_sequence = True
@@ -262,6 +301,10 @@ def write_dump(client, out):
         out.write("DELETE FROM sqlite_sequence;\n")
         for seq_name, seq in rows:
             out.write(f"INSERT INTO sqlite_sequence VALUES({seq_name},{seq});\n")
+    for name, sql in fts5_tables:
+        out.write(sql.rstrip().rstrip(";") + ";\n")
+        quoted = quote_ident(name)
+        out.write(f"INSERT INTO {quoted}({quoted}) VALUES('rebuild');\n")
     for kind, name, _tbl, sql in schema:
         if kind in ("index", "view", "trigger") and not is_internal(name):
             out.write(sql.rstrip().rstrip(";") + ";\n")
