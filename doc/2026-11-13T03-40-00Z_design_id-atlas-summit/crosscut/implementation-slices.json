@@ -446,7 +446,7 @@
         },
         {
           "path": "pkgs/id/crates/id-events/src/admission.rs",
-          "status": "new",
+          "status": "delivered",
           "owner": "9110-06"
         },
         {
@@ -503,6 +503,10 @@
           {
             "path": "pkgs/id/crates/id-store/src/admission.rs",
             "commit": "f000d4f569c658be69c6d48cd62920f450a93bd5"
+          },
+          {
+            "path": "pkgs/id/crates/id-events/src/admission.rs",
+            "commit": "70b7874fd28a261060704f6554aa0749e4f94732"
           },
           {
             "path": "pkgs/id/crates/id-sync/src/admission.rs",
