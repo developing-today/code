@@ -307,6 +307,10 @@ describe("D4 trial registration and safe assignment", () => {
       },
     });
     expect(root.assignment.armId).toBe(child.assignment.armId);
+    expect(child.assignment.position).toEqual(root.assignment.position);
+    expect(root.assignment.safeSetEvidence.d1ConfigHash).toBe(catalog.configHash);
+    expect(root.assignment.safeSetEvidence.byArm.control.providerHealth).toBe("healthy");
+    expect(child.assignment.safeSetEvidence.checkedAt).toBe("2026-12-04T19:01:00.000Z");
     expect(child.assignment.decisionSource).toBe("root_inheritance");
     expect(durableEventsAtDispatch).toBe(2);
   });

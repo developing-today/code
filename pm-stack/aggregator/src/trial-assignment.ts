@@ -41,6 +41,20 @@ export interface TrialAssignmentRequest {
   stratum: TrialStratum;
 }
 
+export interface SafeSetEvidence {
+  checkedAt: string;
+  d1ConfigHash: string;
+  byArm: Record<string, ArmEligibility>;
+  trialSpendUsd: number;
+  trialRequestsLastMinute: number;
+}
+
+export interface AssignmentPosition {
+  stratumAssignment: number;
+  block: number;
+  slot: number;
+}
+
 export interface TrialAssignment {
   assignmentId: string;
   trialId: string;
@@ -51,6 +65,8 @@ export interface TrialAssignment {
   stratum: TrialStratum;
   assignedAt: string;
   decisionSource: "permuted_block" | "root_inheritance";
+  position: AssignmentPosition;
+  safeSetEvidence: SafeSetEvidence;
 }
 
 interface AssignmentEvent extends TrialAssignment {
@@ -258,6 +274,20 @@ function assignmentId(registration: TrialRegistration, rootTaskId: string): stri
     .digest("hex");
 }
 
+function safeSetEvidence(eligibility: TrialEligibility, catalog: D1ArmCatalog, arms: TrialArm[]): SafeSetEvidence {
+  const byArm = Object.fromEntries(arms.map((arm) => [arm.id, { ...eligibility.byArm[arm.id]! }])) as Record<
+    string,
+    ArmEligibility
+  >;
+  return {
+    checkedAt: eligibility.checkedAt,
+    d1ConfigHash: catalog.configHash,
+    byArm,
+    trialSpendUsd: eligibility.trialSpendUsd,
+    trialRequestsLastMinute: eligibility.trialRequestsLastMinute,
+  };
+}
+
 function sameStratum(registration: TrialRegistration, left: TrialStratum, right: TrialStratum): boolean {
   return stratumKey(registration, left) === stratumKey(registration, right);
 }
@@ -325,6 +355,7 @@ function appendAssignment(input: {
       sessionId: request.sessionId,
       assignedAt: eligibility.checkedAt,
       decisionSource: "root_inheritance",
+      safeSetEvidence: safeSetEvidence(eligibility, catalog, [arm]),
     };
     appendEvent(file, inherited);
     return inherited;
@@ -385,6 +416,8 @@ function appendAssignment(input: {
     stratum: request.stratum,
     assignedAt: eligibility.checkedAt,
     decisionSource: "permuted_block",
+    position: { stratumAssignment: stratumCount + 1, block: blockNumber + 1, slot: slot + 1 },
+    safeSetEvidence: safeSetEvidence(eligibility, catalog, registration.arms),
   };
   appendEvent(file, assigned);
   return assigned;
