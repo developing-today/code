@@ -9,6 +9,10 @@ Recurrence := {}.{
     WeeklyFailure := [InvalidDate, NoWeekdays, NoLaterDate].{}
     Failure := [InvalidDate, InvalidAnchor, NoLaterDate].{}
 
+    ## Validate a civil date without selecting a recurrence rule.
+    is_valid_date : Date -> Bool
+    is_valid_date = |date| valid_date(date)
+
     next_monthly : Date, U64, MonthEnd -> Try(Date, Failure)
     next_monthly = |after, anchor, policy| {
         if !valid_date(after) {
