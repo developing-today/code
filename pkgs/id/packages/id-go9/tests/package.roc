@@ -1,1 +1,1 @@
-package [Consumer] { game: "../package.roc" }
+package [Consumer, TextConsumer] { game: "../package.roc" }
