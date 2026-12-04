@@ -499,8 +499,13 @@ export class Ops {
    */
   async setTaskPriority(task: unknown, priority: unknown) {
     const t = id(task, "task");
-    if (!PRIORITY_SCALE.includes(priority as (typeof PRIORITY_SCALE)[number])) {
-      throw new OpError(400, `priority: one of ${PRIORITY_SCALE.join(", ")}`);
+    if (
+      typeof priority !== "number" ||
+      !Number.isSafeInteger(priority) ||
+      priority < PRIORITY_MIN ||
+      priority > PRIORITY_MAX
+    ) {
+      throw new OpError(400, `priority: an integer from ${PRIORITY_MIN} through ${PRIORITY_MAX}`);
     }
     const [result] = await this.pipeline([
       {
