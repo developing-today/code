@@ -283,11 +283,7 @@ fn bridge_v2_receivers_route_receipts_through_the_fixed_lifecycle() {
         .into_iter()
         .find(|row| row.id == "P-WR-02")
         .expect("P-WR-02 remains in the retained-write inventory");
-    assert!(
-        write_path
-            .gate
-            .contains("Bridge receipts run through the fixed pipeline")
-    );
+    assert!(write_path.gate.contains("Native Bridge V2 batch receivers"));
     assert_eq!(
         write_path.status, "partial",
         "hosted and compatibility paths still remain"
