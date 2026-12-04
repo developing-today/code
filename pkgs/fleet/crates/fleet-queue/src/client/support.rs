@@ -276,7 +276,7 @@ pub(crate) fn usage(verb: &str) -> &'static str {
             "usage: repo-queue checkpoint <task-id> [--worker <id>] [--lane <id>] --stage <s> [--progress <p>] [--progress-file <f>]\n\nRecords a progress checkpoint."
         }
         "reprioritize" => {
-            "usage: repo-queue reprioritize <task-id> <priority> [--worker <id>] [--reason <text>]\n\nChanges a live task priority (an integer 1-9, #19177) and synchronizes its linked issue category."
+            "usage: repo-queue reprioritize <task-id> <priority> [--worker <id>] [--reason <text>]\n\nChanges a live task priority (an integer 1-999, #19177) and synchronizes its linked issue category."
         }
         "resume-update" => {
             "usage: repo-queue resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]\n\nSets, replaces, or clears a live task's resume hint (resume_session_id, #9178 §1). Only the task creator, its bound worker/session, or an operator action with a reason may change it; every change is audit-logged."

@@ -479,7 +479,7 @@ export class Ops {
   }
 
   /**
-   * Move a queued task along the priority scale. The one write this
+   * Set a queued task's priority integer. The one write this
    * service makes to the queue store, because the queue has no verb for
    * it: one column, on one row, and only while the task is still queued.
    */

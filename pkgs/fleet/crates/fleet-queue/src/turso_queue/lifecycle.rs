@@ -2517,7 +2517,7 @@ mod reprioritize_tests {
 
     /// T6b: values outside 1..=999 are refused with the profile error.
     #[test]
-    fn off_scale_targets_are_refused() {
+    fn out_of_range_priority_targets_are_refused() {
         let (t, _) = fake_backend();
         let id = seed_task(&t, "queued", 9, json!({}), None);
         for bad in [json!(0), json!(1000), json!("high")] {
@@ -2528,7 +2528,7 @@ mod reprioritize_tests {
                 out["error"]
                     .as_str()
                     .unwrap_or("")
-                    .contains("fleet.queue v2 profile"),
+                    .contains("priority"),
                 "{bad}: {out}"
             );
         }
