@@ -294,3 +294,15 @@ test("rerunning the same input is idempotent with stable keys", () => {
   expect(b).toEqual(a);
   expect(new Set(a.findings.map((f) => f.key)).size).toBe(a.findings.length);
 });
+
+test("cli_exit_nonzero_on_incomplete_audit", async () => {
+  // Oracle: an incomplete audit is not a successful scheduled run, even
+  // though its dated report is still written for recovery inspection.
+  const report = auditDesignRegister(input([candidate(8843)], { board: null }));
+  expect(report.status).toBe("incomplete");
+
+  const cli = (await import(new URL("../src/design-register-audit-cli.ts", import.meta.url).href).catch(
+    () => null,
+  )) as { exitCodeForAuditStatus?: (status: string) => number } | null;
+  expect(cli?.exitCodeForAuditStatus?.(report.status) ?? 0).toBeGreaterThan(0);
+});
