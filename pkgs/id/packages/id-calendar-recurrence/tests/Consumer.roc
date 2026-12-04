@@ -1,0 +1,144 @@
+import cal.Agenda
+import cal.AgendaText
+import cal.Anniversary
+import cal.EditText
+import cal.Icalendar
+import cal.Journal
+import cal.Recurrence
+
+Consumer := {}.{}
+
+next : Try(Recurrence.Date, Recurrence.Failure)
+next = Recurrence.next_monthly({ year: 2026, month: 4, day: 30 }, 31, Recurrence.MonthEnd.LastDay)
+
+expect match next {
+    Ok(date) => date.year == 2026 and date.month == 5 and date.day == 31
+    Err(_) => Bool.False
+}
+
+weekdays : List(Recurrence.Weekday)
+weekdays = [Recurrence.Weekday.Monday, Recurrence.Weekday.Friday]
+
+weekly_next : Try(Recurrence.Date, Recurrence.WeeklyFailure)
+weekly_next = Recurrence.next_weekly({ year: 2026, month: 1, day: 9 }, weekdays)
+
+expect match weekly_next {
+    Ok(date) => date.year == 2026 and date.month == 1 and date.day == 12
+    Err(_) => Bool.False
+}
+
+preview_rule : Recurrence.Rule
+preview_rule = Recurrence.Rule.Weekly([Recurrence.Weekday.Monday, Recurrence.Weekday.Friday])
+
+preview_page : Try(Recurrence.Preview, Recurrence.PreviewFailure)
+preview_page = Recurrence.preview({ year: 2026, month: 1, day: 9 }, { year: 2026, month: 1, day: 16 }, preview_rule, 1)
+
+expect match preview_page {
+    Ok(page) =>
+        List.map(page.dates, |date| { year: date.year, month: date.month, day: date.day }) ==
+            [{ year: 2026, month: 1, day: 12 }] and page.truncated
+    Err(_) => Bool.False
+}
+
+journal_edit : Journal.Edit
+journal_edit = Journal.Edit.Add({
+    id: "renewal",
+    title: "Renewal",
+    schedule: Journal.Schedule.OneOff({ year: 2027, month: 1, day: 2 }),
+})
+
+journal : Try(Journal.State, Journal.ReplayFailure)
+journal = Journal.replay([journal_edit])
+
+expect match journal {
+    Ok(state) => state.sequence == 1 and List.map(state.events, |event| event.title) == ["Renewal"]
+    Err(_) => Bool.False
+}
+
+read_agenda : Journal.State -> Try(Agenda.Page, Agenda.Failure)
+read_agenda = |state| Agenda.between(state, { year: 2027, month: 1, day: 1 }, { year: 2027, month: 1, day: 2 }, 1)
+
+expect match journal {
+    Err(_) => Bool.False
+    Ok(state) => match read_agenda(state) {
+        Err(_) => Bool.False
+        Ok(page) =>
+            !page.truncated and List.map(page.entries, |entry| { id: entry.event_id, day: entry.date.day }) ==
+                [{ id: "renewal", day: 2 }]
+    }
+}
+
+agenda_text : Journal.State -> Try(Str, Agenda.Failure)
+agenda_text = |state| match read_agenda(state) {
+    Err(problem) => Err(problem)
+    Ok(page) => Ok(AgendaText.render(page))
+}
+
+expect match journal {
+    Err(_) => Bool.False
+    Ok(state) => match agenda_text(state) {
+        Err(_) => Bool.False
+        Ok(result) => result == "2027-01-02\n- Renewal"
+    }
+}
+
+add_from_text : Journal.State -> Try(Journal.State, EditText.Failure)
+add_from_text = |state| EditText.apply(state, "add|external|once|2027-01-02|External")
+
+expect match add_from_text(Journal.empty) {
+    Err(_) => Bool.False
+    Ok(state) => match agenda_text(state) {
+        Err(_) => Bool.False
+        Ok(result) => state.sequence == 1 and result == "2027-01-02\n- External"
+    }
+}
+
+annual : Anniversary.Annual
+annual = { month: 2, day: 29, feb29: Anniversary.Feb29Policy.Mar1 }
+
+countdown : Try(Anniversary.Countdown, Anniversary.Failure)
+countdown = Anniversary.next({ year: 2100, month: 2, day: 27 }, annual)
+
+expect match countdown {
+    Err(_) => Bool.False
+    Ok(answer) =>
+        answer.occurrence.year == 2100 and answer.occurrence.month == 3 and
+        answer.occurrence.day == 1 and answer.days == 2
+}
+
+external_event : Icalendar.Event
+external_event = {
+    uid: "renewal-2027", title: "Renewal",
+    start: { year: 2027, month: 1, day: 2 },
+    end: Icalendar.End.Exclusive({ year: 2027, month: 1, day: 4 }),
+}
+
+calendar_file : Try(Str, Icalendar.Failure)
+calendar_file = Icalendar.export({ date: { year: 2027, month: 1, day: 1 }, hour: 0, minute: 0, second: 0 }, [external_event])
+
+expect match calendar_file {
+    Err(_) => Bool.False
+    Ok(result) =>
+        Str.starts_with(result, "BEGIN:VCALENDAR\r\n") and
+        Str.contains(result, "DTSTAMP:20270101T000000Z\r\nDTSTART;VALUE=DATE:20270102\r\nDTEND;VALUE=DATE:20270104\r\n") and
+        Str.ends_with(result, "END:VCALENDAR\r\n")
+}
+
+read_calendar : Str -> Try(Icalendar.Imported, Icalendar.ImportFailure)
+read_calendar = |text| Icalendar.parse(text)
+
+expect match calendar_file {
+    Err(_) => Bool.False
+    Ok(text) => match read_calendar(text) {
+        Err(_) => Bool.False
+        Ok(parsed) => match List.first(parsed.events) {
+            Err(_) => Bool.False
+            Ok(event) => match event.end {
+                Icalendar.End.NoEnd => Bool.False
+                Icalendar.End.Exclusive(ending) =>
+                    List.len(parsed.events) == 1 and event.uid == "renewal-2027" and event.title == "Renewal" and
+                    event.start.day == 2 and ending.day == 4 and parsed.stamp.date.year == 2027
+            }
+        }
+    }
+}

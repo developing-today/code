@@ -60,6 +60,7 @@ import { readHostHealthSnapshot } from "./host-health.ts";
 import { startPmCoreSchedulers } from "./pm-core-wiring.ts";
 import { startPmCoreProjectorListener } from "./pm-core-projector-listener.ts";
 import { startNotifyRelay } from "./notify-relay.ts";
+import { defaultReportSchedulerLocation, startDailyReportScheduler } from "./report-scheduler.ts";
 import { applyEdgeAnswer } from "./needs-drew-answer.ts";
 import { alertsIntakeAuthorized } from "./server-alert-routes.ts";
 import { computeEditionDrift, type EditionDrift } from "./edition-drift.ts";
@@ -2393,6 +2394,15 @@ if (cfg.source === "live") {
   void runWatchdog();
   const timer = setInterval(() => void runWatchdog(), WATCHDOG_RUN_INTERVAL_MS);
   timer.unref?.();
+}
+
+// C7 slice 3 (#9575): the daily report publisher (Surface 6) — on
+// startup and a 5-minute tick it ensures the current Chicago-day
+// report exists, refreshing from new stored source evidence before
+// the 08:00 CT soft close and never rewriting after it. Fail-soft
+// inside the scheduler: a failed pass logs and retries next tick.
+if (cfg.source === "live") {
+  startDailyReportScheduler(defaultReportSchedulerLocation());
 }
 
 // The alert throat's engine (#3676): the ~60s delivery/escalation

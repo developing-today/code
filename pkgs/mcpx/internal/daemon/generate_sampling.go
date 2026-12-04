@@ -11,90 +11,101 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/model"
 )
 
-// Script-side generate over sampling (#1925 slice 2, queue task 27206):
+// Script-side generate over broker answerers (#1925 slices 2 and 3):
 // the tested capability, cancellation and loop contract that
-// docs/script-generate.md section 3 asked for before the sampling path
-// could be enabled for script calls.
+// docs/script-generate.md section 3 requires for explicit sampling and
+// plugin selections.
 //
 // The contract, as implemented by scriptSampler below:
 //
-//   - Explicit only. The sampler is installed solely when the daemon's
-//     model.provider is "sampling" outright (scriptModelProvider). It
-//     is never installed for auto, none, a direct provider, or a
-//     profile chain, so sampling is never an automatic fallback.
+//   - Explicit only. An answerer is installed solely when the daemon's
+//     model.provider is "sampling" or "plugin" outright
+//     (scriptModelProvider). It is never installed for auto, none, or
+//     a direct provider, so neither answerer is an automatic fallback.
 //   - Caller-scoped. The question carries the calling script's own
 //     session (the x-mcpx-session header the generated client sends),
 //     so the caller driving that session is the answerer the broker
 //     shows the question to, and one request opens exactly one
 //     question, awaited exactly once: a completed answer ends the
 //     call, nothing samples twice for one generate.
-//   - Loop-proof. At most one sampling question per (session, run) may
-//     be in flight, and a context already inside a script-sampling
-//     answer refuses to open another: the answer path cannot
-//     recursively invoke script-side generate.
+//   - Loop-proof. At most one answer question per (session, run) may
+//     be in flight, and a context already inside a script answer
+//     refuses to open another: the answer path cannot recursively
+//     invoke script-side generate.
 //   - Cancellation settles. The wait honours the call context (the
 //     run deadline, the call timeout and model.timeout, composed by
 //     scriptGenerate) and, when the caller goes away, the open
 //     question is answered cancel on the caller's behalf instead of
 //     being left live in the broker for a later answerer to pick up.
 
-// scriptSamplingKey marks a context as already inside a script-side
-// sampling answer, so a nested generate on that path refuses instead
-// of opening a second question.
-type scriptSamplingKey struct{}
+// scriptGenerateAnswerKey marks a context as already inside a
+// script-side sampling or plugin answer, so a nested generate on that
+// path refuses instead of opening a second question.
+type scriptGenerateAnswerKey struct{}
 
-func inScriptSampling(ctx context.Context) bool {
-	v, _ := ctx.Value(scriptSamplingKey{}).(bool)
+func inScriptGenerateAnswer(ctx context.Context) bool {
+	v, _ := ctx.Value(scriptGenerateAnswerKey{}).(bool)
 	return v
 }
 
-func markScriptSampling(ctx context.Context) context.Context {
-	return context.WithValue(ctx, scriptSamplingKey{}, true)
+func markScriptGenerateAnswer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, scriptGenerateAnswerKey{}, true)
 }
 
-// claimScriptSample takes the single in-flight slot for one caller
+// claimScriptAnswer takes the single in-flight slot for one caller
 // (session + run). False means a question is already open for that
 // caller.
-func (s *Server) claimScriptSample(key string) bool {
-	s.scriptSampleMu.Lock()
-	defer s.scriptSampleMu.Unlock()
-	if s.scriptSampleInFlight == nil {
-		s.scriptSampleInFlight = map[string]struct{}{}
+func (s *Server) claimScriptAnswer(key string) bool {
+	s.scriptAnswerMu.Lock()
+	defer s.scriptAnswerMu.Unlock()
+	if s.scriptAnswerInFlight == nil {
+		s.scriptAnswerInFlight = map[string]struct{}{}
 	}
-	if _, taken := s.scriptSampleInFlight[key]; taken {
+	if _, taken := s.scriptAnswerInFlight[key]; taken {
 		return false
 	}
-	s.scriptSampleInFlight[key] = struct{}{}
+	s.scriptAnswerInFlight[key] = struct{}{}
 	return true
 }
 
-func (s *Server) releaseScriptSample(key string) {
-	s.scriptSampleMu.Lock()
-	defer s.scriptSampleMu.Unlock()
-	delete(s.scriptSampleInFlight, key)
+func (s *Server) releaseScriptAnswer(key string) {
+	s.scriptAnswerMu.Lock()
+	defer s.scriptAnswerMu.Unlock()
+	delete(s.scriptAnswerInFlight, key)
 }
 
 // scriptSampler is the sampling backend for script-side generate: the
-// broker plumbing of brokerSamplerFor, narrowed to the contract
-// above. A nil return means the daemon has no broker, and resolution
-// reports sampling unavailable with that reason named.
+// broker plumbing narrowed to the script-call contract above. A nil
+// return means the daemon has no broker, and resolution reports
+// sampling unavailable with that reason named.
 func (s *Server) scriptSampler(session string) model.SampleFunc {
+	return s.scriptAnswerer(session, "sampling")
+}
+
+// scriptPluginSampler is the plugin backend for script-side generate.
+// It uses the same caller-scoped broker contract as sampling but labels
+// the question so plugin answerers can distinguish the request.
+func (s *Server) scriptPluginSampler(session string) model.SampleFunc {
+	return s.scriptAnswerer(session, "plugin")
+}
+
+func (s *Server) scriptAnswerer(session, provider string) model.SampleFunc {
 	if s.reg == nil || s.reg.broker == nil {
 		return nil
 	}
 	broker := s.reg.broker
 	return func(ctx context.Context, req model.Request) (model.Response, error) {
-		if inScriptSampling(ctx) {
+		if inScriptGenerateAnswer(ctx) {
 			return model.Response{}, fmt.Errorf(
-				"model: sampling: a script-side generate answer cannot itself call generate: %w", model.ErrUnavailable)
+				"model: %s: a script-side generate answer cannot itself call generate: %w", provider, model.ErrUnavailable)
 		}
 		key := session + "\x00" + runFrom(ctx)
-		if !s.claimScriptSample(key) {
+		if !s.claimScriptAnswer(key) {
 			return model.Response{}, fmt.Errorf(
-				"model: sampling: a sampling answer is already in flight for this caller: %w", model.ErrUnavailable)
+				"model: %s: an answer is already in flight for this caller: %w", provider, model.ErrUnavailable)
 		}
-		defer s.releaseScriptSample(key)
-		ctx = markScriptSampling(ctx)
+		defer s.releaseScriptAnswer(key)
+		ctx = markScriptGenerateAnswer(ctx)
 
 		params, err := samplingParams(req)
 		if err != nil {
@@ -113,7 +124,7 @@ func (s *Server) scriptSampler(session string) model.SampleFunc {
 		question, err := broker.OpenRequest(elicit.SampleAsk(elicit.Ask{
 			Server:  "mcpx",
 			Session: session,
-			Message: "mcpx asks for a model completion (script-side generate, model.provider=sampling)",
+			Message: "mcpx asks for a model completion (script-side generate, model.provider=" + provider + ")",
 			TTL:     ttl,
 		}, params))
 		if err != nil {
@@ -148,12 +159,12 @@ func (s *Server) scriptSampler(session string) model.SampleFunc {
 		s.reg.publish(events.Event{Kind: events.SampleAnswered, Server: question.Server,
 			Data: mustJSON(elicitAnsweredSummary(question, ans))})
 		if ans.Action != elicit.Accept {
-			return model.Response{}, fmt.Errorf("model: sampling %s: %w", ans.Action, model.ErrUnavailable)
+			return model.Response{}, fmt.Errorf("model: %s %s: %w", provider, ans.Action, model.ErrUnavailable)
 		}
 		text, answered := parseSampleResult(ans.Content)
 		if strings.TrimSpace(text) == "" {
-			return model.Response{}, fmt.Errorf("model: sampling answered with no text: %w", model.ErrUnavailable)
+			return model.Response{}, fmt.Errorf("model: %s answered with no text: %w", provider, model.ErrUnavailable)
 		}
-		return model.Response{Text: text, Model: answered, Provider: "sampling"}, nil
+		return model.Response{Text: text, Model: answered, Provider: provider}, nil
 	}
 }

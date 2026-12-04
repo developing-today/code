@@ -558,14 +558,21 @@ set_stream_err = |model, err_code| {
 
 parse_webvtt : Str -> { valid : Bool, cues : List(VttCue) }
 parse_webvtt = |raw| {
-    lines = Line.split_newlines_bytes(Str.to_utf8(raw))
+    bytes = Str.to_utf8(raw)
+    # Remove only a file-leading UTF-8 BOM; it is not caption text.
+    body = if bytes_match_prefix(bytes, [239, 187, 191]) { List.drop_first(bytes, 3) } else { bytes }
+    lines = Line.split_newlines_bytes(body)
     first_idx = find_first_nonempty_line(lines, 0, List.len(lines))
     if first_idx >= List.len(lines) {
         { valid: Bool.False, cues: [] }
     } else {
         first_line = trim_ascii_ws(List.get(lines, first_idx) ?? [])
-        # Must start with `WEBVTT`
-        if !bytes_match_prefix(first_line, [87, 69, 66, 86, 84, 84]) {
+        # A header suffix must begin after a space or tab, not be part
+        # of the signature token (W3C WebVTT file structure, §4.1).
+        next = List.get(first_line, 6) ?? 0
+        signature_ok = bytes_match_prefix(first_line, [87, 69, 66, 86, 84, 84])
+            and (List.len(first_line) == 6 or next == 32 or next == 9)
+        if !signature_ok {
             { valid: Bool.False, cues: [] }
         } else {
             rest = List.sublist(lines, { start: first_idx + 1, len: List.len(lines) - first_idx - 1 })
@@ -654,7 +661,7 @@ parse_cue_timing_line = |line| {
             end_tok_len = find_ascii_ws(after_arrow, 0, List.len(after_arrow))
             right = List.sublist(after_arrow, { start: 0, len: end_tok_len })
             match (parse_vtt_timestamp_ms(left), parse_vtt_timestamp_ms(right)) {
-                (Ok(s_ms), Ok(e_ms)) => Ok({ start_ms: s_ms, end_ms: e_ms })
+                (Ok(s_ms), Ok(e_ms)) => if e_ms > s_ms { Ok({ start_ms: s_ms, end_ms: e_ms }) } else { Err(NotTiming) }
                 _ => Err(NotTiming)
             }
         }
@@ -680,17 +687,24 @@ parse_vtt_timestamp_ms = |bytes| {
                     parts = split_char_bytes(hms_part, 58)
                     pcount = List.len(parts)
                     if pcount == 3 {
-                        p0 = parse_digits_strict(List.get(parts, 0) ?? [])
-                        p1 = parse_digits_strict(List.get(parts, 1) ?? [])
-                        p2 = parse_digits_strict(List.get(parts, 2) ?? [])
-                        match (p0, p1, p2) {
-                            (Ok(hh), Ok(mm), Ok(ss)) => Ok(((hh * 3600) + (mm * 60) + ss) * 1000 + ms)
+                        hours = List.get(parts, 0) ?? []
+                        mm_part = List.get(parts, 1) ?? []
+                        ss_part = List.get(parts, 2) ?? []
+                        match (parse_digits_strict(hours), parse_vtt_clock_part(mm_part), parse_vtt_clock_part(ss_part)) {
+                            (Ok(hh), Ok(mm), Ok(ss)) => {
+                                rest = ((mm * 60) + ss) * 1000 + ms
+                                if List.len(hours) >= 2 and hh <= (18446744073709551615.U64 - rest) / 3600000 {
+                                    Ok(hh * 3600000 + rest)
+                                } else {
+                                    Err(BadTime)
+                                }
+                            }
                             _ => Err(BadTime)
                         }
                     } else if pcount == 2 {
-                        p0 = parse_digits_strict(List.get(parts, 0) ?? [])
-                        p1 = parse_digits_strict(List.get(parts, 1) ?? [])
-                        match (p0, p1) {
+                        mm_part = List.get(parts, 0) ?? []
+                        ss_part = List.get(parts, 1) ?? []
+                        match (parse_vtt_clock_part(mm_part), parse_vtt_clock_part(ss_part)) {
                             (Ok(mm), Ok(ss)) => Ok(((mm * 60) + ss) * 1000 + ms)
                             _ => Err(BadTime)
                         }
@@ -702,6 +716,15 @@ parse_vtt_timestamp_ms = |bytes| {
         }
     }
 }
+
+parse_vtt_clock_part : List(U8) -> Try(U64, [BadTime])
+parse_vtt_clock_part = |bytes|
+    if List.len(bytes) != 2 {
+        Err(BadTime)
+    } else match parse_digits_strict(bytes) {
+        Ok(n) => if n <= 59 { Ok(n) } else { Err(BadTime) }
+        Err(_) => Err(BadTime)
+    }
 
 active_cue_at : List(VttCue), U64 -> Str
 active_cue_at = |cues, pos_ms| {
@@ -1381,4 +1404,24 @@ expect {
     and !bad.playing
     and bad.position_ms == 0
     and List.is_empty(bad.artifacts)
+}
+
+expect {
+    imported = update(init(0), 1, "parse_vtt \u(feff)WEBVTT caption export\\n\\n00:01.000 --> 00:03.000\\nBOM caption")
+    rejected = update(imported, 1, "parse_vtt WEBVTTjunk\\n\\n00:01.000 --> 00:03.000\\nWrong track")
+    sought = update(rejected, 1, "seek 2000")
+    List.len(parse_webvtt(imported.webvtt).cues) == 1
+    and rejected.last_msg == "ERROR invalid_vtt"
+    and rejected.webvtt == imported.webvtt
+    and Str.contains(records(sought), "\"active_cue\":\"BOM caption\"")
+}
+
+expect {
+    mixed = update(init(0), 1, "parse_vtt WEBVTT\\n\\n00:60.000 --> 01:02.000\\nBad seconds\\n\\n0:01.000 --> 00:02.000\\nBad width\\n\\n00:03.000 --> 00:02.000\\nBad order\\n\\n00:01.000 --> 00:02.000\\nFirst kept cue\\n\\n01:00:01.000 --> 01:00:03.000\\nHour kept cue")
+    cues = parse_webvtt(mixed.webvtt).cues
+    sought = update(mixed, 1, "seek 1000")
+    List.len(cues) == 2
+    and Str.contains(records(sought), "\"active_cue\":\"First kept cue\"")
+    and active_cue_at(cues, 3602000) == "Hour kept cue"
+    and active_cue_at(cues, 3603000) == ""
 }
