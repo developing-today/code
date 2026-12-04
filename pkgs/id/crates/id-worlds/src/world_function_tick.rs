@@ -448,6 +448,36 @@ mod tests {
     }
 
     #[test]
+    fn function_tick_checkpoint_preserves_binding_state() {
+        // Oracle: design #5964 §3.2 and §4 — a host checkpoint must carry
+        // the mapper's strike/suspension record along with FunctionHost's
+        // active version, so a restart does not re-enable a suspended user
+        // function.
+        let mut driver = driver();
+        driver.set_strike_limit(1);
+        let module = counter(1, Fault::UpdateTraps);
+        deploy(&mut driver, "alice", module.clone());
+        let log = driver.step(0, |_, _| b"tick".to_vec());
+        assert!(log.bindings[0].suspended);
+        let record = driver.record("alice", NAME).unwrap();
+
+        // This is the checkpoint surface available before the slice: it
+        // restores the Wasm host, but reconstructing the driver loses the
+        // separate binding map and its suspension state.
+        let module_hash = crate::world_cache::artifact_hash(&module);
+        let checkpoint = driver.host().checkpoint();
+        let restored_host = FunctionHost::from_checkpoint(
+            SandboxLimits::default(),
+            checkpoint,
+            |hash| (hash == module_hash).then(|| module.clone()),
+        )
+        .unwrap();
+        let mut restored = FunctionTickDriver::new(restored_host);
+        restored.bind("alice", NAME);
+        assert_eq!(restored.record("alice", NAME), Some(record));
+    }
+
+    #[test]
     fn a_new_version_lifts_a_suspension() {
         // Oracle: #5967 §3 — suspension lasts until the user switches or
         // repairs the function; a version that activates is that repair.
