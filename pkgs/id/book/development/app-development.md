@@ -8,11 +8,13 @@ The level is a set of input classes, not a ladder. Add a class when a rerun need
 
 | Input class | What to account for |
 | --- | --- |
-| `declared` | Explicit inputs supplied to the run. |
+| `declared` | Content-addressed inputs declared before the run; the capability scan does not infer this class. |
 | `journal` | Ordered participant input and the recorded host events consumed by the guest. |
-| `graph_snapshot` | The pinned graph state read by the guest, not whatever the graph contains today. |
+| `graph_snapshot` | A pinned graph snapshot, not current state; the existing classifier defines this class but does not yet derive it from a registered capability. |
 | `external_captures` | Recorded answers from outside the world, with their capture constraints. |
 | `phase_records` | Records from earlier phases needed to repeat a later phase. |
+
+An empty derived capability level does not mean there is nothing to record for an interactive replay: the counter has no capability requests, but replaying a session still needs the ordered participant inputs.
 
 Do not reissue a provider request just to replay a historical result. Supply the recorded event through the same update path. Also distinguish a deterministic model from a single-user model: two participants can send the same input against shared state, so a replay must preserve event order and participant identity where the guest uses it.
 
