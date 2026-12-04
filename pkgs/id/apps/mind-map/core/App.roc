@@ -291,19 +291,33 @@ restore = |text| match RocJson.decode(text) {
     Err(_) => initial
     Ok(doc) => {
         root_id = str_field(doc, "root")
-        raw_nodes = arr_field(doc, "nodes")
-        if root_id == "" or List.is_empty(raw_nodes) {
+        nodes = List.map(arr_field(doc, "nodes"), decode_node)
+        if !valid_parent_tree(root_id, nodes) {
             initial
         } else {
             {
                 root: root_id,
-                nodes: List.map(raw_nodes, decode_node),
+                nodes: nodes,
                 links: List.map(arr_field(doc, "cross_links"), decode_link),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY mind-map",
             }
         }
     }
+}
+
+# Restore must honor the same rooted, acyclic topology as live editing.
+# Node identity is the ID, never its display name.
+valid_parent_tree : Str, List(Node) -> Bool
+valid_parent_tree = |root_id, nodes| {
+    root_ok = match find_node(nodes, root_id) {
+        Ok(root_node) => root_id != "" and root_node.parent == ""
+        Err(_) => Bool.False
+    }
+    root_ok and List.all(nodes, |node|
+        node.id != ""
+        and List.count_if(nodes, |other| other.id == node.id) == 1
+        and reaches(nodes, node.id, root_id, List.len(nodes)))
 }
 
 decode_node : RocJson -> Node
@@ -430,4 +444,19 @@ expect {
     m1 = update(init(1), 1, "{\"kind\":\"AddCrossLink\",\"source\":\"U\",\"target\":\"V\"}")
     restored = restore(snapshot(m1))
     List.len(restored.links) == 1 and restore("invalid").root == "R"
+}
+
+expect {
+    linked = update(init(1), 1, "{\"kind\":\"AddCrossLink\",\"source\":\"U\",\"target\":\"V\"}")
+    moved = update(linked, 1, "{\"kind\":\"Reparent\",\"id\":\"U\",\"new_parent\":\"Q\"}")
+    good = restore(snapshot(moved))
+    cycle_nodes = List.map(moved.nodes, |n| if n.id == "Q" { { ..n, parent: "U" } } else { n })
+    orphan_nodes = List.map(moved.nodes, |n| if n.id == "V" { { ..n, parent: "missing" } } else { n })
+    duplicate_nodes = List.concat(moved.nodes, moved.nodes)
+    good.nodes == moved.nodes
+    and good.links == moved.links
+    and restore(snapshot({ ..moved, nodes: cycle_nodes })) == initial
+    and restore(snapshot({ ..moved, nodes: orphan_nodes })) == initial
+    and restore(snapshot({ ..moved, nodes: duplicate_nodes })) == initial
+    and restore(snapshot({ ..moved, root: "missing" })) == initial
 }
