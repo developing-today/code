@@ -2337,7 +2337,10 @@ async fn restore_program(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     use tempfile::TempDir;
 
@@ -4751,6 +4754,160 @@ mod tests {
             svc.world().isolation().await.unwrap(),
             Isolation::Unisolated
         );
+    }
+
+    #[cfg(feature = "sandbox")]
+    #[tokio::test]
+    async fn world_actor_function_runtime_survives_restart() {
+        // Oracle: the function tick state machine's contract from #5964
+        // §3.2/§4. After one successful call and one trap, a strike limit
+        // of one suspends the binding. A durable restart must restore that
+        // suspension and resolver tick position: the next actor tick is 3,
+        // the function view is not called again, and the journal contains
+        // exactly one resolved function tick per delivered time tick.
+        use crate::sandbox::SandboxLimits;
+        use crate::world::{WorldEvent, WorldEventKind};
+        use crate::world_compile::FunctionBinding;
+        use crate::world_function_host::FunctionHost;
+        use crate::world_function_host::tests::{Fault, artifact, counter, named_interface};
+        use crate::world_function_tick::FunctionTickDriver;
+        use crate::world_intent::IntentResolver;
+        use std::time::Duration;
+
+        const WORLD_ID: &str = "function-runtime-restart";
+
+        struct Probe {
+            views: Arc<AtomicUsize>,
+            intent_ticks: Arc<Mutex<Vec<u64>>>,
+        }
+
+        impl WorldProgram for Probe {
+            fn update(&mut self, event: &WorldEvent) -> Result<()> {
+                let WorldEventKind::System { event } = &event.kind else {
+                    return Ok(());
+                };
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(event) else {
+                    return Ok(());
+                };
+                if value["cap"] == "world.intent.tick"
+                    && let Some(tick) = value["intent_tick"]["tick_id"].as_u64()
+                {
+                    self.intent_ticks.lock().unwrap().push(tick);
+                }
+                Ok(())
+            }
+
+            fn wants(&mut self) -> Result<Option<String>> {
+                Ok(Some(
+                    serde_json::json!({"v": 1, "subscribe": ["time.tick:500"]}).to_string(),
+                ))
+            }
+
+            fn function_view(&mut self, user: &str, binding: &str) -> Vec<u8> {
+                assert_eq!((user, binding), ("alice", "counter"));
+                if self.views.fetch_add(1, Ordering::SeqCst) == 1 {
+                    Vec::new()
+                } else {
+                    b"tick".to_vec()
+                }
+            }
+        }
+
+        fn program(
+            views: Arc<AtomicUsize>,
+            intent_ticks: Arc<Mutex<Vec<u64>>>,
+        ) -> Box<dyn WorldProgram> {
+            Box::new(Probe {
+                views,
+                intent_ticks,
+            })
+        }
+
+        fn driver() -> FunctionTickDriver {
+            let interface = named_interface("counter", "counter-u32");
+            let mut driver = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+            driver.set_strike_limit(1);
+            driver
+                .host_mut()
+                .set_expectation("alice", FunctionBinding::expecting(&interface));
+            driver
+                .host_mut()
+                .publish(
+                    "alice",
+                    "counter",
+                    &artifact(interface, counter(1, Fault::UpdateTrapsOnEmpty)),
+                    0,
+                )
+                .unwrap();
+            let _ = driver.host_mut().tick_boundary("alice", "counter");
+            driver.bind("alice", "counter");
+            driver
+        }
+
+        async fn wait_for_tick_count(ticks: &Arc<Mutex<Vec<u64>>>, expected: usize) {
+            tokio::time::timeout(Duration::from_secs(4), async {
+                loop {
+                    if ticks.lock().unwrap().len() >= expected {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("actor delivered the expected function tick");
+        }
+
+        let dir = TempDir::new().unwrap();
+        let journal_path = dir.path().join("journal.jsonl");
+        let views = Arc::new(AtomicUsize::new(0));
+        let intent_ticks = Arc::new(Mutex::new(Vec::new()));
+        let mut core = WorldCore::new(WORLD_ID, WorldLimits::default()).unwrap();
+        core.ledger
+            .set_granted(std::collections::BTreeSet::from(["time.tick".to_owned()]));
+        let (journal, _) = FileJournal::open(&journal_path, WORLD_ID).unwrap();
+        let live = WorldHandle::spawn_durable(
+            core,
+            program(views.clone(), intent_ticks.clone()),
+            Some(Box::new(journal)),
+        );
+        live.install_function_tick_runtime(driver(), IntentResolver::new(1))
+            .await
+            .unwrap();
+        wait_for_tick_count(&intent_ticks, 2).await;
+        assert_eq!(views.load(Ordering::SeqCst), 2);
+        assert_eq!(*intent_ticks.lock().unwrap(), [1, 2]);
+        live.shutdown().await.unwrap();
+
+        let (journal, entries) = FileJournal::open(&journal_path, WORLD_ID).unwrap();
+        let mut restored = WorldCore::restore(WORLD_ID, WorldLimits::default(), entries).unwrap();
+        restored
+            .core
+            .ledger
+            .set_granted(std::collections::BTreeSet::from(["time.tick".to_owned()]));
+        let reopened = WorldHandle::spawn_restored(
+            restored.core,
+            program(views.clone(), intent_ticks.clone()),
+            Some(Box::new(journal)),
+            None,
+        );
+        wait_for_tick_count(&intent_ticks, 3).await;
+        assert_eq!(
+            *intent_ticks.lock().unwrap(),
+            [1, 2, 3],
+            "a restart resumes at the next resolver tick without duplicate delivery"
+        );
+        assert_eq!(
+            views.load(Ordering::SeqCst),
+            2,
+            "the suspended binding's strike record survives restart"
+        );
+        let journal_text = std::fs::read_to_string(&journal_path).unwrap();
+        assert!(journal_text.contains("world.intent.tick"));
+        assert!(
+            !journal_text.contains("function_tick_runtime") && !journal_text.contains("last_good"),
+            "private runtime checkpoints stay out of the participant-visible journal"
+        );
+        reopened.shutdown().await.unwrap();
     }
 
     #[tokio::test]
