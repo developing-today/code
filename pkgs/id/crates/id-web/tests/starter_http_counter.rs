@@ -2,9 +2,8 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use futures::StreamExt;
-use id_caps::world_limits::WorldLimits;
 use id_web::world_ws::{WorldWebState, world_http_routes};
-use id_worlds::world::{WorldCore, WorldHandle, WorldScopes};
+use id_worlds::world::{WorldCore, WorldHandle, WorldLimits, WorldScopes};
 use id_worlds::world_hub::WorldHub;
 use id_worlds::world_session::WorldService;
 use iroh_blobs::Hash;
@@ -56,7 +55,11 @@ async fn frames_through_plain_view(
                     return frames;
                 }
             }
-            let chunk = stream.next().await.expect("held session stream ended").unwrap();
+            let chunk = stream
+                .next()
+                .await
+                .expect("held session stream ended")
+                .unwrap();
             pending.extend_from_slice(&chunk);
         }
     })
