@@ -4,6 +4,7 @@ import cal.Anniversary
 import cal.EditText
 import cal.Icalendar
 import cal.Journal
+import cal.Merge
 import cal.Recurrence
 
 Consumer := {}.{}
@@ -141,4 +142,25 @@ expect match calendar_file {
             }
         }
     }
+}
+
+origin_event : Journal.Event
+origin_event = {
+    id: "external", title: "Original",
+    schedule: Journal.Schedule.OneOff({ year: 2027, month: 1, day: 2 }),
+}
+
+merge_from_caller : Try(Merge.Snapshot, Merge.Conflict)
+merge_from_caller = Merge.reconcile(
+    Merge.Snapshot.Present(origin_event),
+    Merge.Snapshot.Present({ ..origin_event, title: "Updated" }),
+    Merge.Snapshot.Present({ ..origin_event, schedule: Journal.Schedule.OneOff({ year: 2027, month: 1, day: 3 }) }),
+)
+
+expect match merge_from_caller {
+    Ok(Merge.Snapshot.Present(event)) => match event.schedule {
+        Journal.Schedule.OneOff(date) => event.id == "external" and event.title == "Updated" and date.day == 3
+        _ => Bool.False
+    }
+    _ => Bool.False
 }
