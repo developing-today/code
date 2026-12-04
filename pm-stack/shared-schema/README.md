@@ -308,6 +308,25 @@ overwrites a published snapshot. The document's sections ride in the
 their own stores, per migration `20261129_0007`). If the collector is
 still writing the file, stop it for the apply so the import reads a
 stable snapshot.
+
+For the session identity registry, the matching importer is:
+
+```sh
+cd pm-stack/aggregator
+bun run scripts/backfill-identity-registry-to-turso.ts --registry /path/to/registry.json
+bun run scripts/backfill-identity-registry-to-turso.ts --registry /path/to/registry.json --apply
+```
+
+The default is read-only. Apply preserves remote-only sessions,
+inserts only missing `(source, id)` records, and verifies the entire
+source against a fresh database read. A differing row under an
+existing key is a conflict and stops the import before any write —
+registry records merge in place in the live store, so the backfill
+never overwrites a row a live merge may have advanced. A record
+without provenance imports with the load filter's effective value
+(`asserted-legacy`, the provenance migration's default). If the
+registry merge is still writing the file, stop it for the apply so
+the import reads a stable snapshot.
 The migration test proves the paired PostgreSQL DDL and rollback on a
 disposable PostgreSQL 16 instance; it does not connect to any remote
 database.

@@ -30,6 +30,7 @@ import type {
   CoverageSnapshot,
 } from "./coverage-backfill.ts";
 import type { FeedRemote, FeedSnapshotRow } from "./feed-backfill.ts";
+import type { IdentityRegistryRemote, IdentitySessionRow } from "./identity-registry-backfill.ts";
 import { snapshotKey } from "./snapshots.ts";
 import { storeWriterIdentity } from "./store-backend.ts";
 import { sqlJson, sqlStr, type SqlClient } from "./sql-client.ts";
@@ -955,6 +956,116 @@ export function createTursoFeedRemote(getClient: GetClient = getTursoStoreClient
           .join(",\n");
         await db.query(
           `insert into public.agg_feed_snapshots (${FEED_SNAPSHOT_COLUMNS}) values\n${values}\non conflict (generated_at) do nothing`,
+        );
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------
+// registry.json -> public.agg_identity_sessions
+// ---------------------------------------------------------------------
+
+// The session identity registry (migration 20261129_0008). Backfill
+// and the later live writer share this narrow remote contract.
+// Records merge in place under their (source, id) key in the live
+// store and are never deleted, so this remote is insert-only for the
+// backfill: a key already present is never rewritten here.
+const IDENTITY_SESSION_COLUMNS =
+  "source, id, label, agent_id, agent_label, provenance, parent_id, started_at, last_seen_at, " +
+  "status, model, title, directory, tokens_total, task_refs";
+
+const IDENTITY_SOURCES: ReadonlySet<string> = new Set([
+  "opencode-sandbox",
+  "opencode-laptop",
+  "jules",
+  "claude-code",
+  "cron",
+]);
+
+export function identitySessionFromRow(row: Record<string, unknown>): IdentitySessionRow {
+  const source = row.source;
+  if (typeof source !== "string" || !IDENTITY_SOURCES.has(source)) {
+    throw new Error(`agg_identity_sessions row has an invalid source: ${JSON.stringify(source)}`);
+  }
+  const provenance = row.provenance;
+  if (provenance !== null && provenance !== undefined && provenance !== "verified" && provenance !== "asserted-legacy") {
+    throw new Error(
+      `agg_identity_sessions row ${source}/${String(row.id)} has an invalid provenance: ${JSON.stringify(provenance)}`,
+    );
+  }
+  let taskRefs: unknown = row.task_refs;
+  if (typeof taskRefs === "string") {
+    try {
+      taskRefs = JSON.parse(taskRefs);
+    } catch {
+      throw new Error(`agg_identity_sessions row ${source}/${String(row.id)} has an unparseable task_refs`);
+    }
+  }
+  if (!Array.isArray(taskRefs) || !taskRefs.every((ref) => typeof ref === "string")) {
+    throw new Error(`agg_identity_sessions row ${source}/${String(row.id)} has an invalid task_refs`);
+  }
+  return {
+    source,
+    id: String(row.id),
+    label: String(row.label),
+    agentId: String(row.agent_id),
+    agentLabel: String(row.agent_label),
+    // A stored NULL is a pre-migration record: its effective
+    // provenance is the load filter's asserted-legacy default.
+    provenance: provenance === "verified" ? "verified" : "asserted-legacy",
+    parentId: typeof row.parent_id === "string" ? row.parent_id : null,
+    startedAt: isoOrUndefined(row.started_at) ?? null,
+    lastSeenAt: isoOrUndefined(row.last_seen_at) ?? null,
+    status: String(row.status),
+    model: typeof row.model === "string" ? row.model : null,
+    title: typeof row.title === "string" ? row.title : null,
+    directory: typeof row.directory === "string" ? row.directory : null,
+    tokensTotal: numOrNull(row.tokens_total),
+    taskRefs: taskRefs as string[],
+  };
+}
+
+export function createTursoIdentityRegistryRemote(
+  getClient: GetClient = getTursoStoreClient,
+): IdentityRegistryRemote {
+  return {
+    async loadAll(): Promise<IdentitySessionRow[]> {
+      const db = await requireClient(getClient);
+      const rows = await db.query<Record<string, unknown>>(
+        `select ${IDENTITY_SESSION_COLUMNS} from public.agg_identity_sessions order by source asc, id asc`,
+      );
+      return rows.map(identitySessionFromRow);
+    },
+
+    async insertSessions(sessions: readonly IdentitySessionRow[]): Promise<void> {
+      if (sessions.length === 0) return;
+      const db = await requireClient(getClient);
+      for (const chunk of chunks(sessions)) {
+        const values = chunk
+          .map(
+            (session) =>
+              `(${[
+                sqlStr(session.source),
+                sqlStr(session.id),
+                sqlStr(session.label),
+                sqlStr(session.agentId),
+                sqlStr(session.agentLabel),
+                sqlStr(session.provenance),
+                nullableStr(session.parentId),
+                optTs(session.startedAt ?? undefined),
+                optTs(session.lastSeenAt ?? undefined),
+                sqlStr(session.status),
+                nullableStr(session.model),
+                nullableStr(session.title),
+                nullableStr(session.directory),
+                session.tokensTotal === null ? "null" : sqlNum(session.tokensTotal),
+                textArray(session.taskRefs),
+              ].join(", ")})`,
+          )
+          .join(",\n");
+        await db.query(
+          `insert into public.agg_identity_sessions (${IDENTITY_SESSION_COLUMNS}) values\n${values}\non conflict (source, id) do nothing`,
         );
       }
     },
