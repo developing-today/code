@@ -291,7 +291,7 @@ impl GrantStore {
     /// inside the same operation, so a conflict writes nothing —
     /// no registry row, no grant record — and the existing grant is
     /// untouched (§2.2).
-    pub fn insert_presented(
+    fn insert_presented(
         &mut self,
         fingerprints: &[String],
         grant: GrantRecord,
