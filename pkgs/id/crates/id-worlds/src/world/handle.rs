@@ -1567,12 +1567,29 @@ impl WorldHandle {
         action: crate::directory_view::DirectoryAction,
         outbox: bool,
     ) -> Result<crate::directory_view::DirectoryOutcome> {
+        self.directory_with_boundary_gate(caller, action, outbox, None)
+            .await
+    }
+
+    /// Read or change the directory as the caller, with the shared boundary
+    /// evaluator available to the actor before outbound actions can mutate
+    /// the directory.
+    pub(crate) async fn directory_with_boundary_gate(
+        &self,
+        caller: crate::directory_auth::Caller,
+        action: crate::directory_view::DirectoryAction,
+        outbox: bool,
+        envelope_boundary_gate: Option<
+            std::sync::Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>,
+        >,
+    ) -> Result<crate::directory_view::DirectoryOutcome> {
         let (reply, response) = oneshot::channel();
         self.commands
             .send(WorldCommand::Directory {
                 caller,
                 action,
                 outbox,
+                envelope_boundary_gate,
                 reply,
             })
             .await

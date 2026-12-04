@@ -33,6 +33,16 @@
  * store check: it is a session page, not a tenant-DB surface, so
  * it renders while the tenant store is unconfigured and its
  * surface C calls fail honestly until SURFACE_C is supplied.
+ *
+ * The workers.dev host is health-only (#19525): wrangler.toml keeps
+ * workers_dev = true so the deploy workflow can verify the deployed
+ * version at pm-service.developing-today.workers.dev/health, but the
+ * Worker is a backend reached through the console edge's PM_SERVICE
+ * service binding behind the single Access front door — direct
+ * workers.dev API paths must never bypass that door. The gate runs
+ * before browser authentication, D1/tenant-store lookup, and every
+ * other handler: on a *.workers.dev host only GET /health is
+ * served; everything else is a 404 that touches nothing.
  */
 import { createDashboardHandler } from "./dashboard/dashboard.ts";
 import { createAsyncReadApiHandler } from "./read-api/async-api.ts";
@@ -91,8 +101,16 @@ function isSurfaceCPath(path: string): boolean {
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+const isWorkersDevHost = (hostname: string): boolean => hostname.endsWith(".workers.dev");
+
 export async function handlePmServiceFetch(req: Request, env: PmServiceEnv): Promise<Response> {
-  const path = new URL(req.url).pathname;
+  const url = new URL(req.url);
+  const path = url.pathname;
+  // Health-only on the public workers.dev host (#19525): reject every
+  // other method/path before authentication or any store lookup.
+  if (isWorkersDevHost(url.hostname) && !(req.method === "GET" && path === "/health")) {
+    return json({ error: "not found" }, 404);
+  }
   if (req.method === "GET" && path === "/health") {
     const nowMs = Date.now();
     const deployedAtMs = Date.parse(env.DEPLOYED_AT ?? "");
