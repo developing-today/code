@@ -391,7 +391,11 @@ export function projectTask(e, settings, aaPoints, caiPoints) {
   }
   var timing = pjTiming(e, aaPoints, caiPoints);
   var time = null;
-  if (timing && timing.tps) time = turns * ((timing.ttft || 0) + answer / timing.tps + (Number(settings.overheadSec) || 0));
+  if (timing && timing.tps) {
+    var throughputFactor = Number(settings.throughputFactor) || 1;
+    var latencyFactor = Number(settings.latencyFactor) || 1;
+    time = turns * (((timing.ttft || 0) * latencyFactor) + answer / (timing.tps * throughputFactor) + (Number(settings.overheadSec) || 0));
+  }
   return { cost: cost, time: time, band: band };
 }
 

@@ -882,6 +882,11 @@ describe("aa-explorer manifest + render", () => {
     expect(html).toContain('g5, "time", "Time / task (lower is faster)"');
     expect(html).toContain("g6Lanes.push"); // group 6 charts reuse the table's same qualifying choices
     expect(html).toContain('data-pj="inputTokens"'); // task-assumptions projection
+    expect(html).toContain('data-pj="throughputFactor" min="0.5" max="2" step="0.1" value="1"');
+    expect(html).toContain('data-pj="latencyFactor" min="0.5" max="2" step="0.1" value="1"');
+    expect(html).toContain('id="pj-throughput-factor-val">1×</span>');
+    expect(html).toContain('id="pj-latency-factor-val">1×</span>');
+    expect(html).toContain("measured throughput × throughput factor");
     expect(html).toContain('data-pjpreset="repo"');
     expect(html).toContain("Proj. $/task");
     expect(html).toContain('id="xf-ineq-mode"'); // inequality filters with Pareto gaps

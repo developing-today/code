@@ -137,7 +137,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     bandScale: 1,
     rec: { allow: 5, speedPriority: 85, priceAllow: 500, slowAllow: 2, altWindow: 2, diversity: "lab", dominance: "lab", perBand: 3, maxCost: "", maxSec: "" },
     recBand: {},
-    pj: { turns: 3, inputTokens: 20000, answerTokens: 2000, thinkingTokens: 4000, cacheReadPct: 50, writesPct: 0, overheadSec: 10, window: "peak" },
+    pj: { turns: 3, inputTokens: 20000, answerTokens: 2000, thinkingTokens: 4000, cacheReadPct: 50, writesPct: 0, overheadSec: 10, throughputFactor: 1, latencyFactor: 1, window: "peak" },
     ineq: { mode: "off", combine: "and", conds: [{ metric: "score", op: ">=", value: "" }, { metric: "cost", op: "<=", value: "" }, { metric: "time", op: "<=", value: "" }] },
     sortKey: "", sortDir: "desc", dom: { dominated: false, slower: false, dumber: false, pricier: false },
   };
@@ -1731,6 +1731,10 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     });
     var cv = document.getElementById("pj-cacheread-val");
     if (cv) cv.textContent = S.pj.cacheReadPct + "%";
+    var tv = document.getElementById("pj-throughput-factor-val");
+    if (tv) tv.textContent = (Number(S.pj.throughputFactor) || 1) + "×";
+    var lv = document.getElementById("pj-latency-factor-val");
+    if (lv) lv.textContent = (Number(S.pj.latencyFactor) || 1) + "×";
   }
   document.querySelectorAll("[data-pj]").forEach(function (el) {
     var on = function () { S.pj[el.getAttribute("data-pj")] = el.value; syncPjInputs(); if (S.tab === "models") renderModels(); };
@@ -1895,7 +1899,8 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
   function applySetup(st) {
     if (!st || typeof st !== "object") return;
     ["tab", "persp", "xp", "q", "creator", "fam", "bench", "effortAny", "providerAny", "elig", "pooledOnly", "measuredOnly", "hideDisabled", "tasksMode", "baseline", "pfCut", "bandCount", "bandScale", "sortKey", "sortDir"].forEach(function (k) { if (st[k] !== undefined) S[k] = st[k]; });
-    ["efforts", "providers", "off", "hidden", "sizeBy", "labelBy", "overlays", "limitBy", "magBy", "rec", "recBand", "bandFractions", "pj", "ineq", "dom"].forEach(function (k) { if (st[k] !== undefined) S[k] = st[k]; });
+    ["efforts", "providers", "off", "hidden", "sizeBy", "labelBy", "overlays", "limitBy", "magBy", "rec", "recBand", "bandFractions", "ineq", "dom"].forEach(function (k) { if (st[k] !== undefined) S[k] = st[k]; });
+    if (st.pj !== undefined) S.pj = Object.assign({ throughputFactor: 1, latencyFactor: 1 }, st.pj);
     S.bandFractions = st.bandFractions === undefined ? null : normalizeBandFractions(st.bandFractions);
     S.bandTopologyMessage = "";
     // A setup saved before per-band tuning (#1400) carries no recBand:
@@ -1976,7 +1981,7 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
       baseline: "", pfCut: "50", bandCount: 3, bandScale: 1,
       rec: { allow: 5, speedPriority: 85, priceAllow: 500, slowAllow: 2, altWindow: 2, diversity: "lab", dominance: "lab", perBand: 3, maxCost: "", maxSec: "" },
       recBand: {},
-      pj: { turns: 3, inputTokens: 20000, answerTokens: 2000, thinkingTokens: 4000, cacheReadPct: 50, writesPct: 0, overheadSec: 10, window: "peak" },
+      pj: { turns: 3, inputTokens: 20000, answerTokens: 2000, thinkingTokens: 4000, cacheReadPct: 50, writesPct: 0, overheadSec: 10, throughputFactor: 1, latencyFactor: 1, window: "peak" },
       ineq: { mode: "off", combine: "and", conds: [{ metric: "score", op: ">=", value: "" }, { metric: "cost", op: "<=", value: "" }, { metric: "time", op: "<=", value: "" }] },
       sortKey: "", sortDir: "desc", dom: { dominated: false, slower: false, dumber: false, pricier: false },
     });
@@ -2287,6 +2292,9 @@ ${modelCards}
 <label>Cache read share <input type="range" data-pj="cacheReadPct" min="0" max="100" step="5" value="50"> <span id="pj-cacheread-val">50%</span></label>
 <label>Writes / uncached <input type="number" data-pj="writesPct" value="0" min="0" max="100" style="width:4em"> %</label>
 <label>Tool overhead / turn <input type="number" data-pj="overheadSec" value="10" min="0" style="width:4em"> s</label>
+<label>Measured throughput × throughput factor <input type="range" data-pj="throughputFactor" min="0.5" max="2" step="0.1" value="1"> <span id="pj-throughput-factor-val">1×</span></label>
+<label>TTFT × latency factor <input type="range" data-pj="latencyFactor" min="0.5" max="2" step="0.1" value="1"> <span id="pj-latency-factor-val">1×</span></label>
+<span class="muted">Projected time = turns × (TTFT × latency factor + answer tokens ÷ (measured throughput × throughput factor) + tool overhead).</span>
 <label>Rate window <select data-pj="window"><option value="peak" selected>Peak (conservative)</option><option value="offpeak">Off-peak</option></select></label>
 <span class="muted">The window applies to scheduled rates only (DeepSeek halves every token rate off-peak).</span>
 </div>
