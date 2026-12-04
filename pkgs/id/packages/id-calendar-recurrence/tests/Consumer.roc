@@ -1,4 +1,5 @@
 import cal.Agenda
+import cal.AgendaText
 import cal.Journal
 import cal.Recurrence
 
@@ -61,5 +62,19 @@ expect match journal {
         Ok(page) =>
             !page.truncated and List.map(page.entries, |entry| { id: entry.event_id, day: entry.date.day }) ==
                 [{ id: "renewal", day: 2 }]
+    }
+}
+
+agenda_text : Journal.State -> Try(Str, Agenda.Failure)
+agenda_text = |state| match read_agenda(state) {
+    Err(problem) => Err(problem)
+    Ok(page) => Ok(AgendaText.render(page))
+}
+
+expect match journal {
+    Err(_) => Bool.False
+    Ok(state) => match agenda_text(state) {
+        Err(_) => Bool.False
+        Ok(result) => result == "2027-01-02\n- Renewal"
     }
 }
