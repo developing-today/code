@@ -1,6 +1,7 @@
 import calc.Arithmetic
 import calc.Fields
 import calc.Presentation
+import calc.TextEntry
 
 Consumer := {}.{}
 
@@ -46,4 +47,15 @@ expect match field_submission {
         Ok(_) => Bool.False
     }
     Err(_) => Bool.False
+}
+
+submit_text : Str -> Try(Presentation.Response, TextEntry.Failure)
+submit_text = |command| TextEntry.submit(command)
+
+expect match submit_text("subtract 3 5") {
+    Err(_) => Bool.False
+    Ok(response) => match response.outcome {
+        Ok(value) => value == "-2" and response.summary == "Result: -2"
+        Err(_) => Bool.False
+    }
 }

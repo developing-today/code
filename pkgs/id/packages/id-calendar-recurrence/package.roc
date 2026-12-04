@@ -1,1 +1,1 @@
-package [Recurrence, Journal, Agenda] {}
+package [Recurrence, Journal, Agenda, AgendaText, EditText, Anniversary] {}

@@ -43,7 +43,10 @@ import {
   checkResumeToken,
   issueNonce,
   issueResumeToken,
+  mintVerifiedBridgeBatch,
+  restoreVerifiedBridgePeer,
   verifyProof,
+  type VerifiedBridgePeer,
 } from "./bridge-auth.ts";
 import type { BridgeStore, ConflictReport, HeldEvent, IngestOutcome } from "./bridge-store.ts";
 import { bytesToHex, type IdKey } from "./ed25519.ts";
@@ -388,6 +391,14 @@ export interface SyncEventStore {
   syncEntries(): Awaitable<{ author: string; seq: number; id: string }[]>;
   heldEvent(id: string): Awaitable<HeldEvent | null>;
   ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Awaitable<IngestOutcome[]>;
+  ingestVerifiedBatch(
+    receipt: import("./bridge-auth.ts").VerifiedBridgeBatch,
+    bindingId: string,
+    topic: "push" | "ws",
+    wireBatch: Uint8Array,
+    rawEvents: Uint8Array[],
+    nowMs: number,
+  ): Awaitable<IngestOutcome[]>;
   conflictReports(): Awaitable<ConflictReport[]>;
 }
 
@@ -425,6 +436,7 @@ export interface ServerSessionOptions {
 export interface BridgeSessionSnapshot {
   v: 1;
   authed: boolean;
+  peerReceiptId?: string | null;
   announced: Head[];
   learned: string[];
   /** The frames of a range flight still arriving, hex-encoded. */
@@ -450,6 +462,7 @@ export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
     typeof s !== "object" ||
     s.v !== 1 ||
     typeof s.authed !== "boolean" ||
+    (s.peerReceiptId !== undefined && s.peerReceiptId !== null && typeof s.peerReceiptId !== "string") ||
     !Array.isArray(s.announced) ||
     !Array.isArray(s.learned) ||
     !s.learned.every((id) => typeof id === "string") ||
@@ -469,12 +482,14 @@ export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
 
 export class BridgeSessionServer {
   private authed = false;
+  private verifiedPeer: VerifiedBridgePeer | null = null;
   private announced: Head[] = [];
   private learned = new Set<string>();
   private rangeFlight: Uint8Array[] = [];
   private spent = 0;
   private closed = false;
   private tokenIssued = false;
+  private resumePeerPending: Promise<VerifiedBridgePeer | null> | null = null;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(private opts: ServerSessionOptions) {
@@ -484,6 +499,13 @@ export class BridgeSessionServer {
     // settles once this message is handled and its snapshot taken.
     this.opts.transport.onMessage((data) => {
       this.queue = this.queue.then(async () => {
+        if (this.resumePeerPending) {
+          const peer = await this.resumePeerPending;
+          this.resumePeerPending = null;
+          if (!peer) return this.fail("auth_resume_failed", "the stored WebSocket peer proof is invalid");
+          this.verifiedPeer = peer;
+          this.authed = true;
+        }
         await this.onMessage(data);
         if (!this.opts.onSettled) return;
         try {
@@ -501,7 +523,15 @@ export class BridgeSessionServer {
     });
     const resume = this.opts.resume;
     if (resume) {
-      this.authed = resume.authed;
+      if (resume.authed) {
+        this.resumePeerPending = restoreVerifiedBridgePeer(
+          this.opts.store,
+          resume.peerReceiptId ?? "",
+          this.opts.bindingId,
+          this.opts.irohHex,
+          "ws",
+        );
+      }
       this.announced = resume.announced;
       this.learned = new Set(resume.learned);
       this.rangeFlight = resume.rangeFlight.map(hexToBytes);
@@ -519,6 +549,7 @@ export class BridgeSessionServer {
     return {
       v: 1,
       authed: this.authed,
+      peerReceiptId: this.verifiedPeer?.receiptId ?? null,
       announced: this.announced,
       learned: [...this.learned],
       rangeFlight: this.rangeFlight.map((f) => bytesToHex(f)),
@@ -597,7 +628,7 @@ export class BridgeSessionServer {
 
   private async onAuth(payload: Uint8Array): Promise<void> {
     const body = parseJson(payload) as { nonce: string; signature: string };
-    const ok = await verifyProof(this.opts.store, {
+    const peer = await verifyProof(this.opts.store, {
       bindingId: this.opts.bindingId,
       irohHex: this.opts.irohHex,
       context: "ws",
@@ -605,8 +636,10 @@ export class BridgeSessionServer {
       nonce: body.nonce,
       signatureHex: body.signature,
       nowMs: this.now(),
+      persistPeer: true,
     });
-    if (!ok) return this.fail("auth_failed", "the ID-key proof did not verify");
+    if (!peer) return this.fail("auth_failed", "the ID-key proof did not verify");
+    this.verifiedPeer = peer;
     this.authed = true;
   }
 
@@ -687,6 +720,7 @@ export class BridgeSessionServer {
   }
 
   private async onBatch(payload: Uint8Array): Promise<void> {
+    if (!this.verifiedPeer) return this.fail("auth_required", "the session has no verified peer receipt");
     const rawEvents = decodeBatch(payload, this.limits);
     const entries = await decodeEntries(rawEvents);
     if (this.opts.guardBatch) {
@@ -704,7 +738,15 @@ export class BridgeSessionServer {
       }
       if (verdict !== true) return this.fail(verdict.code, verdict.message);
     }
-    const outcomes = await this.events.ingestBatch(entries, this.now());
+    const receipt = mintVerifiedBridgeBatch(this.verifiedPeer, payload);
+    const outcomes = await this.events.ingestVerifiedBatch(
+      receipt,
+      this.opts.bindingId,
+      "ws",
+      payload,
+      rawEvents,
+      this.now(),
+    );
     this.send(
       jsonFrame(TAG.ack, {
         ...summarizeOutcomes(outcomes),

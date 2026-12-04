@@ -1,4 +1,7 @@
 import cal.Agenda
+import cal.AgendaText
+import cal.Anniversary
+import cal.EditText
 import cal.Journal
 import cal.Recurrence
 
@@ -62,4 +65,42 @@ expect match journal {
             !page.truncated and List.map(page.entries, |entry| { id: entry.event_id, day: entry.date.day }) ==
                 [{ id: "renewal", day: 2 }]
     }
+}
+
+agenda_text : Journal.State -> Try(Str, Agenda.Failure)
+agenda_text = |state| match read_agenda(state) {
+    Err(problem) => Err(problem)
+    Ok(page) => Ok(AgendaText.render(page))
+}
+
+expect match journal {
+    Err(_) => Bool.False
+    Ok(state) => match agenda_text(state) {
+        Err(_) => Bool.False
+        Ok(result) => result == "2027-01-02\n- Renewal"
+    }
+}
+
+add_from_text : Journal.State -> Try(Journal.State, EditText.Failure)
+add_from_text = |state| EditText.apply(state, "add|external|once|2027-01-02|External")
+
+expect match add_from_text(Journal.empty) {
+    Err(_) => Bool.False
+    Ok(state) => match agenda_text(state) {
+        Err(_) => Bool.False
+        Ok(result) => state.sequence == 1 and result == "2027-01-02\n- External"
+    }
+}
+
+annual : Anniversary.Annual
+annual = { month: 2, day: 29, feb29: Anniversary.Feb29Policy.Mar1 }
+
+countdown : Try(Anniversary.Countdown, Anniversary.Failure)
+countdown = Anniversary.next({ year: 2100, month: 2, day: 27 }, annual)
+
+expect match countdown {
+    Err(_) => Bool.False
+    Ok(answer) =>
+        answer.occurrence.year == 2100 and answer.occurrence.month == 3 and
+        answer.occurrence.day == 1 and answer.days == 2
 }
