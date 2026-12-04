@@ -144,7 +144,11 @@ test.describe("World surface", () => {
     const result = await pane.evaluate((element) => {
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", "++");
-      const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+      // Firefox's synthetic ClipboardEvent replaces initializer clipboard
+      // data with an empty transfer in this headless runner. Supply the
+      // test input on this event alone; the real app listener and socket run.
+      const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: clipboardData });
       const text = event.clipboardData?.getData("text/plain");
       element.dispatchEvent(event);
       return { text, handled: event.defaultPrevented };
@@ -273,10 +277,16 @@ test.describe("World surface", () => {
     // breakpoints in the surrounding responsive page (tracked in #19763).
     const pane = view;
     await pane.evaluate((element) => {
-      element.style.inlineSize = "190px";
-      element.style.boxSizing = "border-box";
+      // Give the content box ~24 cells: narrow enough to require reflow,
+      // but large enough to fit the fixture's 20-column compact surface.
+      const fontSize = Number.parseFloat(getComputedStyle(element).fontSize) || 16;
+      element.style.boxSizing = "content-box";
+      element.style.inlineSize = `${24.5 * 0.6 * fontSize}px`;
     });
-    await expect.poll(() => widths.at(-1) ?? Infinity).toBeLessThan(30);
+    await expect.poll(() => {
+      const width = widths.at(-1) ?? 0;
+      return width >= 20 && width < 30;
+    }).toBe(true);
     await expect(screen).toHaveAttribute("aria-label", "World screen, 20 columns by 3 rows", {
       timeout: 15_000,
     });
