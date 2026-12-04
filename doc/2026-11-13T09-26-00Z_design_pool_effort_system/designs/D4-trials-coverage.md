@@ -2,7 +2,7 @@
 
 - **Program:** developing-today/code#9399
 - **Themes:** T7 (low-tier extrapolation), T8 (trials and dominated models)
-- **Status:** review proposal; no runtime routing, provider configuration, production trial, or implementation child issue is created by this record.
+- **Status:** settled D4 design contract for implementation planning; D1 and D3 remain source contracts, and no runtime routing, provider configuration, production trial, or implementation child issue is created by this record.
 - **Inputs:** brief §§4–8; program architecture decisions AD1–AD9 in `main.md` at preserved branch `design/pool-effort-system` commit `c258fd7bb5ab82c85fea50f14bce9492a984c0cd`; D1 effort-tier draft PR #19550 head `6d5d3f2b247824040be5bcb2f64f1719dc297ea3`; D3 stats-store draft in the preserved branch; R1 trial methodology §§4.4–4.5; the preserved D4 observation prototype `research/prototypes/d4-measured-14d.json`.
 
 ## 0. Decisions
@@ -194,3 +194,4 @@ The preserved `statement-map.json` has 18 T7 and 21 T8 statements (39 total). Ea
 ## 13. Change log
 
 - 2026-12-04: first D4 trial/coverage design from the source brief, D1/D3 contracts, R1 methodology, and preserved 14-day prototype. No provider values or runtime changes adopted.
+- 2026-12-04: review pass found no actionable PR feedback; the automated PR reviewer skipped the bot-authored PR. Rechecked D1 draft PR #19550 at `6d5d3f2b247824040be5bcb2f64f1719dc297ea3`, D3 at preserved commit `c258fd7bb5ab82c85fea50f14bce9492a984c0cd`, and all 39 source-statement mappings. D4's evidence and safety boundaries are settled; future changes can revise them through a reviewable design PR.
