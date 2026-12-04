@@ -725,7 +725,7 @@ describe("what is in progress and what is next", () => {
     ]);
   });
 
-  test("moving a queued task changes one column on one queued row, along the scale", async () => {
+  test("moving a queued task changes one column by one integer", async () => {
     const run = async (to: string, current: number | null, affected = 1) => {
       const w = world({
         rows: (st) => (st.sql.startsWith("UPDATE") ? { affected } : current === null ? [] : [{ priority: current }]),
@@ -739,21 +739,24 @@ describe("what is in progress and what is next", () => {
         args: [priority, 21016, "repo-health-code-pilot"],
       },
     ];
-    expect(await run("first", 30)).toEqual({ out: { task: 21016, priority: 10 }, writes: update(10) });
-    expect(await run("sooner", 30)).toEqual({ out: { task: 21016, priority: 25 }, writes: update(25) });
-    expect(await run("later", 30)).toEqual({ out: { task: 21016, priority: 40 }, writes: update(40) });
-    expect(await run("later", 50)).toEqual({ out: { task: 21016, priority: 70 }, writes: update(70) });
-    // Band values in the store (25 = next-up) move along the same scale.
-    expect(await run("sooner", 25)).toEqual({ out: { task: 21016, priority: 20 }, writes: update(20) });
-    // Nothing further to move to, a task that is no longer queued, and a bad request: no write.
-    expect(await run("sooner", 10)).toEqual({ out: 409, writes: [] });
-    expect(await run("later", 90)).toEqual({ out: 409, writes: [] });
+    expect(await run("first", 30)).toEqual({ out: { task: 21016, priority: 1 }, writes: update(1) });
+    expect(await run("sooner", 30)).toEqual({ out: { task: 21016, priority: 29 }, writes: update(29) });
+    expect(await run("later", 30)).toEqual({ out: { task: 21016, priority: 31 }, writes: update(31) });
+    expect(await run("later", 50)).toEqual({ out: { task: 21016, priority: 51 }, writes: update(51) });
+    // Anchors and intermediate values remain exact integers when moved.
+    expect(await run("sooner", 25)).toEqual({ out: { task: 21016, priority: 24 }, writes: update(24) });
+    expect(await run("sooner", 16)).toEqual({ out: { task: 21016, priority: 15 }, writes: update(15) });
+    expect(await run("later", 998)).toEqual({ out: { task: 21016, priority: 999 }, writes: update(999) });
+    // Range limits, a task that is no longer queued, and a bad request: no write.
+    expect(await run("sooner", 1)).toEqual({ out: 409, writes: [] });
+    expect(await run("later", 999)).toEqual({ out: 409, writes: [] });
     expect(await run("sooner", null)).toEqual({ out: 409, writes: [] });
     expect((await run("first", 30, 0)).out).toBe(409);
     expect(await run("sideways", 30)).toEqual({ out: 400, writes: [] });
     const w = world({});
     for (const [task, priority] of [
-      [1, 26],
+      [1, 1000],
+      [1, 1.5],
       [1, 0],
       ["1; DROP", 10],
       [-1, 10],

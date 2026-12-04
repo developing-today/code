@@ -8,40 +8,26 @@ export class ValidationError extends Error {
   status = 400;
 }
 
-/** The queue's priority scale (#19177: the dense 1-9 scale Drew
- * ordered 2026-12-03, replacing the sparse trailing-zero scale).
- * Lower claims sooner: 1 critical, 2 high, 4-5 normal, 7-9 low.
- * The ratified band values expedite=1 and next-up=2 coincide with
- * scale values on the dense scale and are preserved losslessly
- * (DST-02, #9452). */
-export const PRIORITY_SCALE = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+/** Named queue-priority anchors; every integer 1..=999 is valid and
+ * passes through unchanged. Lower values claim sooner. */
+export const PRIORITY_SCALE = [10, 15, 20, 25, 30, 40, 50, 70, 90] as const;
 
-/** Ratified priority band values preserved exactly and never aliased to
- * another scale value by snapping (#9452 DST-02); on the #19177 dense
- * scale these are expedite=1 and next-up=2. */
-export const RATIFIED_BAND_VALUES = [1, 2] as const;
+/** Ratified anchors are preserved exactly and never aliased by snapping. */
+export const RATIFIED_BAND_VALUES = [15, 25] as const;
 
 export const PRIORITY_NAMES: Record<string, number> = {
-  critical: 1,
-  high: 2,
-  normal: 4,
-  low: 7,
+  critical: 10,
+  high: 20,
+  normal: 40,
+  low: 70,
 };
 
-const DEFAULT_PRIORITY = 4;
-
-function isRatifiedBandValue(input: number): boolean {
-  return (RATIFIED_BAND_VALUES as readonly number[]).includes(input);
-}
+const DEFAULT_PRIORITY = 40;
 
 /**
- * Resolve a request priority (integer 1-9, its decimal string, a scale name, or absent) to a
- * queue priority value. Scale values and the ratified band values (expedite=1, next-up=2)
- * pass through exactly (lossless, never aliased). Other out-of-range integers are REJECTED
- * with a 400, never snapped: the shared fleet.queue v2 profile contract (#19177, #9199) is
- * identical at every producer boundary — the Rust profile rejects with
- * PriorityError::OffProfile and the packet validator rejects off-scale values, so this
- * dispatch adapter rejects too. Anything else is a 400.
+ * Resolve a request priority (integer 1..=999, its decimal string, a
+ * scale name, or absent) to a queue priority value. Numeric values pass
+ * through exactly; names project onto anchors and never renumber rows.
  */
 export function resolvePriority(input: unknown): number {
   if (input === undefined || input === null) return DEFAULT_PRIORITY;
@@ -59,21 +45,15 @@ export function resolvePriority(input: unknown): number {
     if (/^[+-]?\d+$/.test(key)) return resolvePriority(Number(key));
     if (!Object.hasOwn(PRIORITY_NAMES, key)) {
       throw new ValidationError(
-        `priority: unknown name ${JSON.stringify(input)} (use critical|high|normal|low or a number 1-9)`,
+        `priority: unknown name ${JSON.stringify(input)} (use critical|high|normal|low or an integer 1-999)`,
       );
     }
     return PRIORITY_NAMES[key];
   }
   if (typeof input === "number" && Number.isInteger(input)) {
-    if (isRatifiedBandValue(input)) return input;
-    if ((PRIORITY_SCALE as readonly number[]).includes(input)) return input;
-    if (input >= 1 && input <= 99) {
-      throw new ValidationError(
-        `priority: ${input} is out of range on the fleet.queue v2 profile scale (${PRIORITY_SCALE.join(", ")}); out-of-range values are rejected, never snapped`,
-      );
-    }
+    if (input >= 1 && input <= 999) return input;
   }
-  throw new ValidationError(`priority: must be a name (critical|high|normal|low) or an integer 1-9`);
+  throw new ValidationError(`priority: must be a name (critical|high|normal|low) or an integer 1-999`);
 }
 
 export interface ModelRef {

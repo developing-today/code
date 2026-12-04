@@ -6,7 +6,7 @@
 // decision set through the dashboard's own endpoint, an issue and a
 // queue task, a comment, a label.
 import { type Census, censusOf, type NeedsItem, readCensus } from "./needs.ts";
-import { OpError, type Ops, PRIORITY_SCALE, type Row, type RunResult } from "./ops.ts";
+import { OpError, type Ops, type Row, type RunResult } from "./ops.ts";
 import { timed } from "./timed.ts";
 
 const P = "CASE WHEN json_valid(payload) THEN payload ELSE '{}' END";
@@ -854,26 +854,23 @@ export class Work {
     return { issue, closed: true };
   }
 
-  /** Move a queued task: to the top band, or one step sooner or later. */
+  /** Move a queued task to 1, or one integer sooner or later. */
   async moveTask(args: Record<string, unknown>) {
     const task = Number(args.task);
     if (!Number.isSafeInteger(task) || task <= 0) throw new OpError(400, "task: a positive whole number");
-    if (args.to === "first") return this.ops.setTaskPriority(task, PRIORITY_SCALE[0]);
+    if (args.to === "first") return this.ops.setTaskPriority(task, 1);
     if (args.to !== "sooner" && args.to !== "later") throw new OpError(400, "to: first, sooner or later");
     const [row] = await this.ops.sql("SELECT priority FROM tasks WHERE id = ? AND queue = ? AND status = 'queued'", [
       task,
       this.ops.cfg.queue,
     ]);
     if (!row) throw new OpError(409, `task ${task} is not queued, so its place cannot change`);
-    const scale = PRIORITY_SCALE as readonly number[];
-    const current = Number(row.priority ?? 30);
-    // The nearest step on the scale in the direction asked.
-    const target =
-      args.to === "sooner" ? [...scale].reverse().find((p) => p < current) : scale.find((p) => p > current);
-    if (target === undefined) {
+    const current = Number(row.priority ?? 40);
+    const target = args.to === "sooner" ? current - 1 : current + 1;
+    if (target < 1 || target > 999) {
       throw new OpError(
         409,
-        `task ${task} is already ${args.to === "sooner" ? "in the top band" : "in the last band"}`,
+        `task ${task} is already ${args.to === "sooner" ? "at priority 1" : "at priority 999"}`,
       );
     }
     return this.ops.setTaskPriority(task, target);

@@ -338,10 +338,9 @@ impl PriorityValue {
 }
 
 impl PriorityProfile {
-    /// The current queue/dispatch profile: the stated scale
-    /// `[10, 20, 30, 40, 50, 70, 90]` (names from
-    /// `pm-stack/dispatch/src/validate.ts`) plus #7030's ratified
-    /// `expedite = 15` and `next-up = 25` bands. Default `normal`.
+    /// The current queue/dispatch profile's named anchors plus #7030's
+    /// ratified `expedite = 15` and `next-up = 25` anchors. Every integer
+    /// from 1 through 999 is valid for this profile. Default `normal`.
     pub fn queue_v1() -> PriorityProfile {
         let scale = |value: i64, name: &str| ProfileEntry {
             value,
@@ -462,10 +461,13 @@ impl PriorityProfile {
         self.entries.iter().find(|entry| entry.value == value)
     }
 
-    /// Validate an exact stored or requested value. A member passes
-    /// through unchanged; anything else is
-    /// [`PriorityError::OffProfile`] — never snapped.
+    /// Validate an exact stored or requested value. Every queue value in
+    /// 1..=999 passes through unchanged; custom profiles still require an
+    /// exact member. Values are never snapped.
     pub fn validate_value(&self, value: i64) -> Result<PriorityValue, PriorityError> {
+        if self.profile_id == QUEUE_PROFILE_ID && (1..=999).contains(&value) {
+            return Ok(self.tag(value));
+        }
         match self.entry(value) {
             Some(_) => Ok(self.tag(value)),
             None => Err(PriorityError::OffProfile {
@@ -1642,10 +1644,13 @@ fn scale_index(profile: &PriorityProfile, value: i64) -> Option<usize> {
         .position(|e| e.value == value)
 }
 
-/// Signed scale-step distance (negative raises urgency). A ratified
-/// band sits between its neighbours, so it is measured from the next
-/// less urgent scale value.
+/// Signed scale-step distance (negative raises urgency). Queue priorities
+/// are free integers, so one queue step is one integer. Custom profiles
+/// retain their named scale-step behavior.
 fn scale_steps(profile: &PriorityProfile, from: i64, to: i64) -> i64 {
+    if profile.profile_id == QUEUE_PROFILE_ID {
+        return to - from;
+    }
     let position = |value: i64| -> i64 {
         scale_index(profile, value).map_or_else(
             || {
@@ -2381,13 +2386,28 @@ mod tests {
             assert!(!entry.evidence_refs.is_empty());
         }
 
-        // Off-profile values are typed errors, never snapped.
-        for off in [0, 11, 12, 14, 16, 24, 26, 35, 45, 60, 80, 100] {
+        // Every value in the range is accepted unchanged, including values
+        // that are not named anchors.
+        for value in 1..=999 {
+            assert_eq!(profile.validate_value(value).unwrap().value, value);
+        }
+        for value in [16, 42, 99, 999] {
+            assert_eq!(
+                profile
+                    .resolve_request(Some(&value.to_string()))
+                    .unwrap()
+                    .value,
+                value
+            );
+        }
+
+        // Values outside the free-integer range remain typed errors.
+        for off in [0, 1000, -1] {
             let err = profile.validate_value(off).unwrap_err();
             assert_eq!(err.code(), "off_profile_value", "value {off}");
         }
         assert_eq!(
-            profile.resolve_request(Some("12")).unwrap_err().code(),
+            profile.resolve_request(Some("1000")).unwrap_err().code(),
             "off_profile_value"
         );
 

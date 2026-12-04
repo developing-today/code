@@ -2515,15 +2515,12 @@ mod reprioritize_tests {
         }
     }
 
-    /// T6b: out-of-range targets are refused with the profile error.
-    /// The ratified bands coincide with scale values 1/2 on the
-    /// #19177 dense scale and are covered by
-    /// `ratified_band_targets_round_trip` below.
+    /// T6b: values outside 1..=999 are refused with the profile error.
     #[test]
     fn off_scale_targets_are_refused() {
         let (t, _) = fake_backend();
         let id = seed_task(&t, "queued", 9, json!({}), None);
-        for bad in [json!(0), json!(15), json!(99), json!("high")] {
+        for bad in [json!(0), json!(1000), json!("high")] {
             let out =
                 verb_reprioritize(&t, &json!({"task_id": id, "priority": bad, "worker": "w"}));
             assert_eq!(out["ok"], false, "{bad}: {out}");
@@ -2541,10 +2538,9 @@ mod reprioritize_tests {
         assert!(events_for(&t, id, "reprioritized").is_empty());
     }
 
-    /// #16857 on the #19177 dense scale: the ratified bands are
-    /// settable targets, and the sync intent the verb commits
-    /// projects them faithfully — 1 → the `expedite` label, 2 →
-    /// `next-up`, never `priority/high`. The stored row, the packet
+    /// #16857: the ratified anchors are settable targets, and the sync
+    /// intent the verb commits projects them faithfully — 15 → `expedite`,
+    /// 25 → `next-up`, never `priority/high`. The stored row, the packet
     /// mirror and the outbox label all carry the band the operator
     /// asked for.
     #[test]
@@ -2557,7 +2553,7 @@ mod reprioritize_tests {
             json!({"priority": 4, "repo": "developing-today/code", "issue": {"number": 7030}}),
             None,
         );
-        for (target, label) in [(1, "expedite"), (2, "next-up"), (3, "priority/high")] {
+        for (target, label) in [(15, "expedite"), (25, "next-up"), (20, "priority/high")] {
             let out = verb_reprioritize(
                 &t,
                 &json!({"task_id": id, "priority": target, "worker": "w"}),
@@ -2735,14 +2731,13 @@ mod reprioritize_tests {
         assert_eq!(rows[0]["repo"], "developing-today/code");
         assert_eq!(rows[0]["issue"], 14100);
         assert_eq!(rows[0]["category"], "critical");
-        // #19177: on the dense scale the top value 1 IS the expedite
-        // band, so the band label — not priority/critical — is the
-        // projection of a reprioritize to 1.
+        // #19177: priority 15 projects to the expedite label, rather
+        // than being renumbered or mapped to priority/critical.
         assert_eq!(rows[0]["label"], "expedite");
         assert_eq!(rows[0]["state"], "pending");
         // Queue-only tasks produce no sync row and no pending marker.
         let bare = seed_task(&t, "queued", 9, json!({}), None);
-        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 2, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 25, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let row = get_task(&t, bare).unwrap().unwrap();
         assert!(row["progress"].get("reprioritize_sync_pending").is_none());

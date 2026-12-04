@@ -68,12 +68,8 @@ function fromStore(cell: { type?: string; value?: string | number | null } | und
 export const QUEUE_ASK_MS = 20_000;
 /** How long one store has to answer the Platform screen's asking. */
 export const STORE_ASK_MS = 10_000;
-/** Queue priorities, most urgent first: the steps of the `fleet.queue`
- * v2 profile (`pkgs/fleet/crates/fleet-queue/src/work/priority.rs`) —
- * the dense 1-9 scale of #19177, on which the ratified #7030 bands
- * coincide with scale values (expedite 1, next-up 2). Values are
- * never snapped to a neighbouring scale value (#16858). */
-export const PRIORITY_SCALE = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+/** Named anchors used by queue labels; every integer 1..=999 is valid. */
+export const PRIORITY_SCALE = [10, 15, 20, 25, 30, 40, 50, 70, 90] as const;
 
 export { OpError };
 
@@ -136,23 +132,15 @@ export function parseUnits(text: string): Unit[] {
   return units;
 }
 
-/** Queue priority for owner-filed work: the `fleet.queue` v2 profile
- * value of the rank's band, by name, never by arithmetic
- * (`doc/agents/priority-model.md`; #16858, #19177). The ranks are
- * intake labels, and the vocabulary resolves onto the bands one
- * way: `expedite` is the ratified expedite band (1); `next` files
- * at the ratified next-up band (2) — the label stays `next`, the
- * band it files under is next-up; `now` is an Org Project gate, not
- * a band, and files at high (2), its ladder place under critical;
- * an unranked item (`none`) files at the profile default, normal
- * (4). */
-export const RANK_PRIORITY: Record<Rank, (typeof PRIORITY_SCALE)[number]> = {
-  expedite: 1,
-  "priority/critical": 1,
-  now: 2,
-  "priority/high": 2,
-  next: 2,
-  none: 4,
+/** Rank labels project onto named anchors; stored integer priorities are
+ * preserved and never renumbered (`doc/agents/priority-model.md`). */
+export const RANK_PRIORITY: Record<Rank, number> = {
+  expedite: 15,
+  "priority/critical": 10,
+  now: 20,
+  "priority/high": 20,
+  next: 25,
+  none: 40,
 };
 
 /** The triage task for an issue the owner filed from the console. Same
@@ -497,13 +485,13 @@ export class Ops {
    */
   async setTaskPriority(task: unknown, priority: unknown) {
     const t = id(task, "task");
-    if (!PRIORITY_SCALE.includes(priority as (typeof PRIORITY_SCALE)[number])) {
-      throw new OpError(400, `priority: one of ${PRIORITY_SCALE.join(", ")}`);
+    if (typeof priority !== "number" || !Number.isInteger(priority) || priority < 1 || priority > 999) {
+      throw new OpError(400, "priority: an integer from 1 through 999");
     }
     const [result] = await this.pipeline([
       {
         sql: "UPDATE tasks SET priority = ? WHERE id = ? AND queue = ? AND status = 'queued'",
-        args: [priority as number, t, this.cfg.queue],
+        args: [priority, t, this.cfg.queue],
       },
     ]);
     if (!result.affected_row_count) throw new OpError(409, `task ${t} is not queued, so its place cannot change`);
