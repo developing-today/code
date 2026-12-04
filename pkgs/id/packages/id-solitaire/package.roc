@@ -1,1 +1,1 @@
-package [Deal] {}
+package [Deal, Stock] {}
