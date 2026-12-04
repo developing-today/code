@@ -62,6 +62,22 @@ pub enum LoginCommand {
     /// id login unlock --server https://login.example --opaque alice --client --json
     /// ```
     Unlock(LoginUnlockArgs),
+    /// Run a login authorizer: serve the login routes for one audience over HTTP.
+    ///
+    /// Keeps its binding and OPAQUE account database and its OPAQUE server secrets under
+    /// `--dir`; the secrets file is created owner-only on first start and reused after, so
+    /// passwords registered once keep working across restarts. OIDC login is not configured
+    /// here. The listener speaks plain HTTP: clients accept it only on a loopback address, so
+    /// put an HTTPS proxy in front of any other bind.
+    ///
+    /// # Examples
+    ///
+    /// ```bash
+    /// id login serve --audience id-login
+    /// id login serve --audience id-login --bind 127.0.0.1:8787 --dir /var/lib/id-login
+    /// ```
+    #[cfg(feature = "web")]
+    Serve(LoginServeArgs),
 }
 
 /// The authorizer and account for `id login binding`.
@@ -130,4 +146,21 @@ pub struct LoginUnlockArgs {
     /// Save to the client key file instead of the server key file.
     #[arg(long)]
     pub client: bool,
+}
+
+/// Where and for whom `id login serve` runs.
+#[derive(Args, Debug)]
+pub struct LoginServeArgs {
+    /// The address to listen on.
+    #[arg(long, value_name = "ADDR", default_value = "127.0.0.1:8787")]
+    pub bind: std::net::SocketAddr,
+    /// The relying-party name every challenge names; clients refuse to sign any other.
+    #[arg(long, value_name = "AUDIENCE")]
+    pub audience: String,
+    /// The directory holding the login database and the OPAQUE server secrets.
+    #[arg(long, value_name = "DIR", default_value = ".id-login")]
+    pub dir: std::path::PathBuf,
+    /// Seconds a challenge, a pending login and a login session stay valid.
+    #[arg(long, value_name = "SECONDS", default_value_t = 300)]
+    pub ttl: u64,
 }

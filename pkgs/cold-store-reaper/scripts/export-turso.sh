@@ -101,6 +101,23 @@
 #                             from <TURSO_DUMP_BASE>/<name>/dump
 #                             instead of https://<hostname>/dump.
 #                             Test seam.
+#   TURSO_PAGED_FALLBACK      optional; 1 turns on the paged
+#                             fallback (#19455): when the /dump
+#                             download still fails after its retries,
+#                             scripts/paged_dump.py reads the same
+#                             database a page at a time through its
+#                             libsql pipeline API (POST <base>/v2/
+#                             pipeline) and writes a dump in the same
+#                             layout. Default 0 here;
+#                             turso-mesh-export-one.sh turns it on.
+#                             A virtual table or a libsql vector index
+#                             still needs /dump (the fallback refuses
+#                             them rather than write them half-right).
+#   TURSO_PAGED_BASE          optional; when set, the paged fallback
+#                             reads <TURSO_PAGED_BASE>/<name> instead
+#                             of https://<hostname>. Test seam.
+#   TURSO_DUMP_FORCE_PAGED    optional; 1 treats every /dump download
+#                             as failed. Test seam.
 #   SQLITE3_BIN               optional; the sqlite3 CLI used to
 #                             rebuild and verify each dump (default:
 #                             sqlite3 from PATH). The rebuild streams
@@ -232,6 +249,11 @@ case "${DEADLINE_SECONDS}" in
 esac
 # 10#: a leading zero must not read as octal.
 DEADLINE=$((SECONDS + 10#${DEADLINE_SECONDS}))
+PAGED_FALLBACK="${TURSO_PAGED_FALLBACK:-0}"
+if [[ ${PAGED_FALLBACK} != 0 && ${PAGED_FALLBACK} != 1 ]]; then
+  echo "turso export: ERROR: TURSO_PAGED_FALLBACK must be 0 or 1 (got '${PAGED_FALLBACK}')" >&2
+  exit 1
+fi
 EXPORT_LAST="${TURSO_EXPORT_LAST-atlas}"
 API_BASE="${TURSO_API_BASE:-https://api.turso.tech}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -340,6 +362,45 @@ if [[ ${MESH_OUTPUT_MODE} -eq 0 && -n ${EXPORT_LAST// /} ]]; then
   DB_ROWS=("${ROWS_FIRST[@]}" "${ROWS_LAST[@]}")
 fi
 
+# ------------------------------------------------------------ paged fallback
+# TURSO_DUMP_FORCE_PAGED is a test seam only: it treats every /dump
+# download as failed so the fallback path runs.
+paged_fallback_forced() {
+  [[ ${TURSO_DUMP_FORCE_PAGED:-0} == 1 ]]
+}
+
+paged_dump() {
+  local name="$1" hostname="$2" token="$3" out="$4" base rc=0 remaining
+  if [[ ${PAGED_FALLBACK} != 1 ]]; then
+    return 1
+  fi
+  if [[ -n ${TURSO_PAGED_BASE:-} ]]; then
+    base="${TURSO_PAGED_BASE}/${name}"
+  else
+    base="https://${hostname}"
+  fi
+  remaining=$((DEADLINE - SECONDS))
+  if [[ ${remaining} -lt 60 ]]; then
+    echo "turso export: ERROR: ${name}: no deadline left for the paged fallback" >&2
+    return 1
+  fi
+  # curl -o leaves whatever arrived before the cut; the fallback
+  # writes a fresh file and refuses to overwrite one.
+  rm -f -- "${out}"
+  echo "turso export: ${name}: /dump kept failing, trying the paged export"
+  # The token goes on stdin (printf is a shell builtin), never argv.
+  printf '%s\n' "${token}" |
+    python3 "${SCRIPT_DIR}/paged_dump.py" --base "${base}" --out "${out}" \
+      --deadline-seconds "${remaining}" || rc=$?
+  case "${rc}" in
+  0) return 0 ;;
+  3) echo "turso export: ERROR: ${name}: paged export cannot rebuild this schema; it needs /dump" >&2 ;;
+  *) echo "turso export: ERROR: ${name}: paged export failed too" >&2 ;;
+  esac
+  rm -f -- "${out}"
+  return 1
+}
+
 # ------------------------------------------------------------ one database
 export_one_run() {
   local name="$1" hostname="$2"
@@ -386,16 +447,23 @@ PY
   remaining=$((DEADLINE - SECONDS))
   if [[ ${remaining} -lt 1 ]]; then remaining=1; fi
   if [[ ${remaining} -lt $((10#${dump_max_time})) ]]; then dump_max_time="${remaining}"; fi
-  if ! curl_auth "${jwt}" -fsS --compressed --max-time "${dump_max_time}" \
+  if paged_fallback_forced || ! curl_auth "${jwt}" -fsS --compressed --max-time "${dump_max_time}" \
     --retry 3 --retry-delay "${RETRY_DELAY}" --retry-all-errors \
     --retry-max-time "${remaining}" \
     "${dump_url}" -o "${dump_sql}"; then
     echo "turso export: ERROR: ${name}: dump download failed (${dump_url})" >&2
-    # The one stage a later retry pass can plausibly fix (#13115):
-    # run_pass records it so the deadline-spread passes keep retrying
-    # this database while leaving deterministic failures alone.
-    FAIL_STAGE=download
-    return 1
+    # Paged fallback (#19455): when the server keeps cutting the one
+    # long /dump response, read the same database a page at a time
+    # through its pipeline API instead. paged_dump.py writes COMMIT;
+    # only after every table was read to its end and deletes partial
+    # output, so everything below still sees a whole dump or nothing.
+    if ! paged_dump "${name}" "${hostname}" "${jwt}" "${dump_sql}"; then
+      # The one stage a later retry pass can plausibly fix (#13115):
+      # run_pass records it so the deadline-spread passes keep retrying
+      # this database while leaving deterministic failures alone.
+      FAIL_STAGE=download
+      return 1
+    fi
   fi
   unset jwt
 

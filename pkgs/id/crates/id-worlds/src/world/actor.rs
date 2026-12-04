@@ -8,6 +8,10 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::Instrument;
 
 use crate::world_caps::{CapsReport, Decision, Subscription};
+#[cfg(feature = "sandbox")]
+use crate::world_function_tick::FunctionTickDriver;
+#[cfg(feature = "sandbox")]
+use crate::world_intent::IntentResolver;
 
 mod command;
 mod execution;
@@ -131,6 +135,14 @@ pub(crate) struct WorldActor {
     pub(crate) auth: crate::directory_auth::DirectoryAuth,
     pub(crate) program: Box<dyn WorldProgram>,
     pub(crate) journal: Option<Box<dyn WorldJournal>>,
+    /// The per-user function mapper, installed by the world's host
+    /// composition when user functions are enabled.
+    #[cfg(feature = "sandbox")]
+    pub(crate) function_tick_driver: Option<FunctionTickDriver>,
+    /// The configured per-entity resolver for the tick the function
+    /// mapper is currently collecting.
+    #[cfg(feature = "sandbox")]
+    pub(crate) intent_resolver: Option<IntentResolver>,
     /// Cross-world schedule delivery sink (#1355 part 2), installed by
     /// the composition layer. `None` leaves cross-world schedules
     /// pending: no sink, no delivery.
@@ -888,7 +900,9 @@ impl WorldActor {
                 let result = if require_expected_module {
                     self.check_expected_module_hash(expected_module_hash.as_deref())
                         .and_then(|()| {
-                            self.check_expected_release_identity(expected_release_identity.as_deref())
+                            self.check_expected_release_identity(
+                                expected_release_identity.as_deref(),
+                            )
                         })
                 } else {
                     Ok(())
@@ -1230,7 +1244,9 @@ impl WorldActor {
                 let result = (if require_expected_module {
                     self.check_expected_module_hash(expected_module_hash.as_deref())
                         .and_then(|()| {
-                            self.check_expected_release_identity(expected_release_identity.as_deref())
+                            self.check_expected_release_identity(
+                                expected_release_identity.as_deref(),
+                            )
                         })
                 } else {
                     Ok(())
@@ -1906,6 +1922,19 @@ impl WorldActor {
             WorldCommand::SetScheduleDelivery { delivery, reply } => {
                 self.schedule_delivery = Some(delivery);
                 let _ = reply.send(());
+            }
+            #[cfg(feature = "sandbox")]
+            WorldCommand::InstallFunctionTickRuntime {
+                driver,
+                resolver,
+                reply,
+            } => {
+                let result = self.check_writable();
+                if result.is_ok() {
+                    self.function_tick_driver = Some(driver);
+                    self.intent_resolver = Some(resolver);
+                }
+                let _ = reply.send(result);
             }
             WorldCommand::AdminSetPortalGrant {
                 peer,
@@ -4436,6 +4465,10 @@ impl WorldActor {
             core,
             program,
             journal,
+            #[cfg(feature = "sandbox")]
+            function_tick_driver: None,
+            #[cfg(feature = "sandbox")]
+            intent_resolver: None,
             provider_broker,
             storage_failed: false,
             read_only: false,
