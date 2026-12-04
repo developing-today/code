@@ -2690,6 +2690,62 @@ mod tests {
     }
 
     #[test]
+    fn board_navigation_containment_does_not_reattach_a_superseded_post_reply() {
+        let creator = key(71);
+        let mut graph = BoardGraph::default();
+        let board = graph.insert(board(&creator)).unwrap();
+        let thread = graph
+            .insert(thread(&creator, board.clone(), "supersession"))
+            .unwrap();
+        let original = graph
+            .insert(post(&creator, board.clone(), thread.clone(), "original"))
+            .unwrap();
+        let reply = graph
+            .insert(reply_with_note(
+                &creator,
+                board.clone(),
+                thread.clone(),
+                original.clone(),
+                None,
+                None,
+                "reply to the original",
+            ))
+            .unwrap();
+        let layers = ViewLayers::default();
+        let mut expected = vec![
+            (board.clone(), original.clone()),
+            (original.clone(), reply.clone()),
+        ];
+        expected.sort_by(|left, right| left.1.cmp(&right.1));
+        assert_eq!(graph.visible_containment(&board, &layers).unwrap(), expected);
+
+        let replacement = graph
+            .insert(post(&creator, board.clone(), thread, "replacement"))
+            .unwrap();
+        let supersede = SignedBoardObject::sign(
+            &creator,
+            4,
+            "",
+            BoardObject::Supersede(Supersede {
+                board: board.clone(),
+                previous: original.clone(),
+                replacement: replacement.clone(),
+            }),
+        )
+        .unwrap();
+        graph.insert(supersede).unwrap();
+
+        let view = graph.compose_view(&board, &layers).unwrap();
+        assert!(!view.objects.contains(&original));
+        assert!(view.objects.contains(&reply));
+        assert!(view.objects.contains(&replacement));
+        assert_eq!(
+            graph.visible_containment(&board, &layers).unwrap(),
+            vec![(board, replacement)]
+        );
+    }
+
+    #[test]
     fn board_navigation_containment_reuses_long_ancestry_without_revealing_hidden_nodes() {
         let key = key(70);
         let mut graph = BoardGraph::default();
