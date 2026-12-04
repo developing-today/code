@@ -753,6 +753,6 @@ mod tests {
         )
         .await;
         assert!(matches!(valid_reply, Reply::Applied));
-        assert_eq!(*trace.lock().unwrap(), ["boundary", "host"]);
+        assert_eq!(trace.lock().unwrap().as_slice(), &["boundary", "host"]);
     }
 }
