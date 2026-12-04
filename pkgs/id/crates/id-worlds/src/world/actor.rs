@@ -724,6 +724,7 @@ impl WorldActor {
                 caller,
                 action,
                 outbox,
+                envelope_boundary_gate,
                 reply,
             } => {
                 // Directory facts are replica state: refuse local changes,
@@ -744,16 +745,18 @@ impl WorldActor {
                 let world = self.core.world_id().to_owned();
                 let now = unix_ms();
                 let (directory, petnames) = self.core.directory_and_petnames_mut();
-                // Refused before the directory changes, so a refused change leaves nothing half-applied.
-                let result = if !outbox
-                    && action.queues_for_other_servers(directory, &mut self.auth, &caller, now)
-                {
+                // Determine whether the action needs an outbox before the
+                // directory view runs; egress policy itself is checked inside
+                // that action before any local mutation.
+                let queues_remotely =
+                    action.queues_for_other_servers(directory, &mut self.auth, &caller, now);
+                let result = if queues_remotely && !outbox {
                     Err(crate::directory::Refusal::Forbidden(
                         "this server cannot send to other servers".to_owned(),
                     )
                     .into())
                 } else {
-                    crate::directory_view::run(
+                    crate::directory_view::run_with_envelope_boundary_gate(
                         directory,
                         petnames,
                         &mut self.auth,
@@ -761,6 +764,7 @@ impl WorldActor {
                         &world,
                         now,
                         action,
+                        envelope_boundary_gate.as_deref(),
                     )
                 };
                 let _ = reply.send(result);

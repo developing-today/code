@@ -103,7 +103,12 @@ impl WorldService {
         // The actor refuses an outbox-less server only when the change would queue for another server.
         let mut outcome = self
             .world
-            .directory(caller.clone(), action, self.outbox.is_some())
+            .directory_with_boundary_gate(
+                caller.clone(),
+                action,
+                self.outbox.is_some(),
+                self.envelope_boundary_gate.clone(),
+            )
             .await?;
         if let (Some(sink), Some(mail)) = (&self.mail, outcome.mail.take()) {
             let sink = Arc::clone(sink);
