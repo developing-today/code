@@ -2,7 +2,7 @@
   "schema": "design-implementation-slices/v1",
   "program_issue": "developing-today/code#9399",
   "design": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D4-trials-coverage.md",
-  "status": "proposal; do not file child issues until D4 decisions settle",
+  "status": "issue-ready; implementation-active; child work remains under the #9399 epic guard",
   "version_gates": {
     "V2": "pre-registered fixed-arm trial records and a human-readable technical report; no config promotion",
     "V3": "measured low/high recommendations only after at least 14 days of D3 events and D6 outcome labels",
@@ -86,5 +86,79 @@
       "depends_on": ["D4-S3", "D4-S4"],
       "dependency_reason": "The report consumes the settled trial analysis and coverage inventory; publishing earlier would imply conclusions or coverage that those upstream oracles cannot yet support."
     }
-  ]
+  ],
+  "source_statement_coverage": {
+    "checked_at": "2026-12-04T19:52:33Z",
+    "source_brief": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+    "design_table": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D4-trials-coverage.md#12-source-statement-coverage-t7t8",
+    "expected_t7": 18,
+    "expected_t8": 21,
+    "matched_exact_ids_and_phrases": 39,
+    "missing": 0,
+    "mismatched_phrases": 0,
+    "slice_source_ids": 39,
+    "unreferenced_statements": 0,
+    "invalid_slice_references": 0
+  },
+  "implementation_graph": {
+    "checked_at": "2026-12-04T19:52:33Z",
+    "parent_issue": 9399,
+    "parent_state": "open",
+    "parent_guard": "Keep #9399 open until the broader D1-D6 program is complete.",
+    "children": [
+      {
+        "slice_id": "D4-S1",
+        "issue_number": 19789,
+        "issue_state": "open",
+        "queue_task_id": 27493,
+        "task_status": "claimed",
+        "worker_id": "agent-next-20-local",
+        "blocked_by": []
+      },
+      {
+        "slice_id": "D4-S2",
+        "issue_number": 19791,
+        "issue_state": "open",
+        "queue_task_id": 27495,
+        "task_status": "blocked",
+        "worker_id": null,
+        "blocked_by": [
+          "D4-S1 / #19789 / task 27493"
+        ]
+      },
+      {
+        "slice_id": "D4-S3",
+        "issue_number": 19792,
+        "issue_state": "open",
+        "queue_task_id": 27496,
+        "task_status": "blocked",
+        "worker_id": null,
+        "blocked_by": [
+          "D4-S2 / #19791 / task 27495"
+        ],
+        "quality_gate": "Technical-only until D6 outcome labels are available; no quality equivalence or replacement claim."
+      },
+      {
+        "slice_id": "D4-S4",
+        "issue_number": 19790,
+        "issue_state": "open",
+        "queue_task_id": 27494,
+        "task_status": "claimed",
+        "worker_id": "agent-next-23-local",
+        "blocked_by": []
+      },
+      {
+        "slice_id": "D4-S5",
+        "issue_number": 19793,
+        "issue_state": "open",
+        "queue_task_id": 27497,
+        "task_status": "blocked",
+        "worker_id": null,
+        "blocked_by": [
+          "D4-S3 / #19792 / task 27496",
+          "D4-S4 / #19790 / task 27494"
+        ]
+      }
+    ]
+  }
 }
