@@ -1,1 +1,1 @@
-package [Word32, Radix] {}
+package [Word32, Radix, WordExpr] {}
