@@ -108,8 +108,8 @@ dice_scorecard = |commands| match TurnsText.replay(1, commands) {
     Ok(record) => {
         summary = Scorecard.totals(record.state.card)
         shown = TurnsText.render(record.state)
-        record.state.sequence == 4 and summary.total == 22 and !summary.complete and
-            Str.contains(shown, "\nones: -\n") and Str.contains(shown, "\nfive-alike: 0\nchance: 22\n")
+        record.state.sequence == 4 and summary.total == 16 and !summary.complete and
+            Str.contains(shown, "\nones: -\n") and Str.contains(shown, "\nfive-alike: 0\nchance: 16\n")
     }
     Err(_) => Bool.False
 }
