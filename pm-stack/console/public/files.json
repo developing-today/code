@@ -18,6 +18,11 @@
       "kept": "installed"
     },
     {
+      "path": "ask-options.js",
+      "type": "text/javascript; charset=utf-8",
+      "kept": "installed"
+    },
+    {
       "path": "ui.js",
       "type": "text/javascript; charset=utf-8",
       "kept": "installed"

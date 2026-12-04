@@ -1039,7 +1039,7 @@
                     $(find . \( -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \
                       -o -name '*.css' -o -name '*.json' -o -name '*.graphql' \) \
                       -not -path '*/node_modules/*' -not -path '*/target/*' \
-                      -not -path '*/dist/*')
+                      -not -path '*/dist/*' -not -path './vendor/*')
                 '';
                 installPhase = ''
                   mkdir -p $out
@@ -1164,7 +1164,13 @@
                   import ./nix/tests/serve-test.nix { idPackage = self.packages.${system}.id-web; }
                 );
                 nixos-world-host = pkgs.testers.runNixOSTest (
-                  import ./nix/tests/world-host-test.nix { idPackage = self.packages.${system}.id-web; }
+                  # The VM oracle is the test itself; don't rerun the package's
+                  # full Cargo suite as a prerequisite. Named Cargo checks cover
+                  # that suite independently, and a failing unrelated test must
+                  # not prevent this deployment scenario from executing.
+                  import ./nix/tests/world-host-test.nix {
+                    idPackage = self.packages.${system}.id-web.overrideAttrs (_: { doCheck = false; });
+                  }
                 );
                 nixos-e2e = pkgs.testers.runNixOSTest (
                   import ./nix/tests/e2e-test.nix { idPackage = self.packages.${system}.id-web; }
@@ -1327,6 +1333,18 @@
                   # certificates and panics; rustls-native-certs honours
                   # SSL_CERT_FILE.
                   export SSL_CERT_FILE="${testSslCertFile}"
+
+                  # The D5 graph tests read golden JSON files through
+                  # pkgs/id/doc, which dangles in this package-only source.
+                  # Materialize the canonical fixtures before cargo test.
+                  if [ -L doc ]; then rm doc; fi
+                  mkdir -p doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures
+                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json} \
+                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json
+                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json} \
+                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json
+                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json} \
+                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json
                 '';
 
                 meta = commonMeta // {

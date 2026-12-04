@@ -8,14 +8,14 @@ The first step in developing a platform is to describe its offer. A declaration 
 
 `id-caps::platform_declaration` implements the v1 platform declaration. A declaration names a platform, its signing identity, monotonically increasing epoch, contract version, issue and optional expiry times, the components it provides, and the catalog capabilities it offers. The signed record's digest is its content address.
 
-| Field | What it records | V1 check |
-| --- | --- | --- |
-| `platform`, `identity` | Human platform label and the Ed25519 public-key identity that signs the declaration; the key is authority, the label is not | Name is non-empty; signature verifies against the identity |
-| `epoch`, `version` | Declaration revision and platform contract version | A recorded epoch only moves forward |
-| `issued_at`, `expires_at` | When the declaration becomes current and, optionally, when it expires | An expiry must be later than issue time |
-| `components` | The components the platform can present or implement | Non-empty, unique names |
-| `offered_capabilities` | The world capabilities available through this platform | Non-empty, unique names from the `world_caps` catalogue |
-| `reserved_extensions` | Extension families saved for later format versions | V1 requires `specializations`, `companion-processes`, and `performance-class` |
+| Field                     | What it records                                                                                                             | V1 check                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `platform`, `identity`    | Human platform label and the Ed25519 public-key identity that signs the declaration; the key is authority, the label is not | Name is non-empty; signature verifies against the identity                    |
+| `epoch`, `version`        | Declaration revision and platform contract version                                                                          | A recorded epoch only moves forward                                           |
+| `issued_at`, `expires_at` | When the declaration becomes current and, optionally, when it expires                                                       | An expiry must be later than issue time                                       |
+| `components`              | The components the platform can present or implement                                                                        | Non-empty, unique names                                                       |
+| `offered_capabilities`    | The world capabilities available through this platform                                                                      | Non-empty, unique names from the `world_caps` catalogue                       |
+| `reserved_extensions`     | Extension families saved for later format versions                                                                          | V1 requires `specializations`, `companion-processes`, and `performance-class` |
 
 The Gemini builder is a small existing example. Its declaration names a Gemini TLS server and HTML gateway, then lists the layout capabilities those components can support. A platform developer supplies the platform's own key and the next epoch:
 
@@ -42,6 +42,70 @@ Pre-flight compares three claims:
 
 This is a library function, not yet a command or wired serve-admission step: a caller must gather the three records and invoke it. It is not an authorization grant or a transport negotiation. The host still enforces the world's manifest and capability policy at runtime. Pre-flight tells an author which component or capability is missing before execution, while the host remains the authority that refuses an ungranted effect.
 
+## Surface kinds shared with the web shell
+
+`WorldSurface` is the shared presentation vocabulary in `id-core`; its `kind` tags are the source contract. A platform declaration's `components` list is the platform's offer, not another copy of the wire schema. The web shell currently renders screen grids and trusted forms directly. It presents the deterministic text projection for other surface kinds, so that fallback does not mean the shell has a native presenter for them. The component names below are this example's platform labels; V1 pre-flight compares names and does not enforce a global kind-to-component registry.
+
+| `WorldSurface` kind | Web-shell behavior | Native component in the tiny offer |
+| ------------------- | ------------------ | ---------------------------------- |
+| `screen` | `world-surface.ts` renders the bounded cell grid. | Offered as `screen`. |
+| `text` | `world.ts` shows the line-oriented `frame.data` text projection. | Offered as `text`. |
+| `form` | `world-form.ts` builds trusted controls from validated form data. | Offered as `form`. |
+| `scene` | Uses the deterministic text projection; the web shell has no native scene presenter. | Not offered. |
+| `audio` | Uses the deterministic text projection; the web shell has no native audio presenter. | Not offered. |
+| `widget` | Uses the deterministic text projection; the web shell has no native widget presenter. | Not offered. |
+| `media` | Uses the deterministic text projection; the web shell has no native media presenter. | Not offered. |
+| `semantic` | Uses the deterministic text projection; the web shell has no native semantic presenter. | Not offered. |
+
+The tiny web platform below offers `screen`, `text`, and `form`. An app can still receive a text projection of a scene, but an app that requires a native `scene` component does not pass pre-flight on this platform. The distinction lets the declaration say exactly what the platform can present while keeping the shared surface format forward-compatible.
+
+## Build a tiny platform
+
+This example — the `tiny-notes` fixture in `preflight.rs` — builds a small web platform with three presentation components and two capabilities. It uses only the current V1 fields, signs the declaration with a test/operator-held key, validates it, and runs pre-flight for an app inside the offer and for apps that need an unoffered capability or native surface.
+
+```rust
+let declaration = PlatformDeclaration {
+    format_version: PLATFORM_FORMAT_VERSION,
+    platform: "tiny-notes".to_string(),
+    identity: ProviderIdentity::from_verifying_key(&signing_key.verifying_key()),
+    epoch: 1,
+    version: ContractVersion { major: 1, minor: 0 },
+    issued_at: 1_700_000_000,
+    expires_at: None,
+    components: vec![
+        "screen".to_string(),
+        "text".to_string(),
+        "form".to_string(),
+    ],
+    offered_capabilities: vec!["chat.say".to_string(), "records.read".to_string()],
+    reserved_extensions: RESERVED_EXTENSIONS
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect(),
+};
+let signed = SignedPlatformDeclaration::sign(declaration, &signing_key);
+signed.verify_and_validate(None)?;
+```
+
+Every offered name is a `world_caps` catalogue capability, as the validator requires, and the reserved-extension set is the full V1 set. The fixed key in the fixture only exercises the signing path deterministically; a real platform signs with its own protected operator key.
+
+Pre-flight then takes the offered side from the signed declaration itself — `preflight_against_declaration` copies the declaration's components and offered capabilities, so the check runs against exactly what the platform signed:
+
+```rust
+// Declared and scanned: the app needs `chat.say` on the `screen` and
+// `form` components, and its scan reaches exactly that. This passes.
+let report = preflight_against_declaration(&declared, &scanned, &signed.declaration);
+assert!(report.passes());
+
+// The same app also reaching `time.tick` is refused, and the one
+// blocking disagreement names it: subject `time.tick`, kind
+// `NotOffered`, present on the scanned side.
+let report = preflight_against_declaration(&declared, &scanned_with_tick, &signed.declaration);
+assert!(!report.passes());
+```
+
+The tiny-platform tests also require a native `scene` component and verify that pre-flight reports exactly one `ComponentNotOffered` disagreement. A text projection remains available, but it does not satisfy an app that explicitly requires the native component. The fixture demonstrates the pure declaration/pre-flight API only; it does not register the platform, admit a guest, or grant anything at runtime.
+
 ## Verify the examples
 
 The declaration and pre-flight tests use two oracles: the signed declaration must verify against its public-key identity, and the three-way fixture comparison must name every mismatch while passing the compatible case.
@@ -49,7 +113,10 @@ The declaration and pre-flight tests use two oracles: the signed declaration mus
 ```sh
 cargo test -p id-caps gemini_declaration_validates_and_verifies
 cargo test -p id-caps starter_apps_fixture_acceptance
+cargo test -p id-caps tiny_platform_fixture
 ```
+
+The third command runs the tiny-platform fixtures above: the signed `tiny-notes` declaration validates, the inside-the-offer app passes with no disagreements, the `time.tick` app is refused with one named `NotOffered` disagreement, and an app requiring native `scene` output is refused with one `ComponentNotOffered` disagreement.
 
 The first test pins the Gemini declaration to the format and signature checks. The second scans real starter apps and compares their declared and used capabilities with the existing Roc world platform declaration. The module-level tests also pin the Roc world's component and capability catalogue to `platform.roc` and `ABI.md`.
 
@@ -57,4 +124,4 @@ The first test pins the Gemini declaration to the format and signature checks. T
 
 The broader platform chapter will add component translatability, declared specializations, capability composition, a reusable conformance kit, performance guidance for ECS-style simulations, and the terminal-plus-companion process. V1 reserves extension names for specializations, companion processes, and performance class; this chapter does not describe them as shipped features. The research synthesis and proposals are in [Platforms: declarations, translatability, and pre-flight](../research/research-platforms.md) and [Platform composition](../research/research-platform-composition.md). The first document is a dated snapshot against commit `f85a41c42d`; platform declaration #18876 and pre-flight #18877 landed afterward and are documented here from current code.
 
-The tutorial's next step is to build a tiny platform from this declaration and pre-flight foundation, then grow it against the web shell's shared component contract. The current implementation details are in [`platform_declaration.rs`](../../crates/id-caps/src/platform_declaration.rs), [`preflight.rs`](../../crates/id-caps/src/preflight.rs), and the [shell contract](../../contract/shell-contract.v1.json).
+The current implementation details are in [`platform_declaration.rs`](../../crates/id-caps/src/platform_declaration.rs), [`preflight.rs`](../../crates/id-caps/src/preflight.rs), [`world_presentation.rs`](../../crates/id-core/src/world_presentation.rs), and the [shell contract](../../contract/shell-contract.v1.json).

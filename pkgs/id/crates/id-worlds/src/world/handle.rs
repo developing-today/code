@@ -36,6 +36,10 @@ use anyhow::Result;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::world_caps::{CapsReport, DeviceManifest};
+#[cfg(feature = "sandbox")]
+use crate::world_function_tick::FunctionTickDriver;
+#[cfg(feature = "sandbox")]
+use crate::world_intent::IntentResolver;
 
 impl WorldHandle {
     /// Spawn a world actor on the current Tokio runtime.
@@ -297,6 +301,10 @@ impl WorldHandle {
             core,
             program,
             journal,
+            #[cfg(feature = "sandbox")]
+            function_tick_driver: None,
+            #[cfg(feature = "sandbox")]
+            intent_resolver: None,
             metrics: metrics.clone(),
             audit: audit.clone(),
             provider_broker: provider_broker.clone(),
@@ -779,6 +787,43 @@ impl WorldHandle {
             .context("world actor dropped http fetch sources")
     }
 
+    /// Change how the active bundle install follows later versions
+    /// (#8546), journaled before the reply. Returns whether the policy
+    /// changed; the current policy journals nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no program is installed, the active program is not a
+    /// bundle install, the world is read-only, or storage fails.
+    pub async fn set_install_policy(&self, policy: crate::world::InstallPolicy) -> Result<bool> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::SetInstallPolicy { policy, reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped install policy response")?
+    }
+
+    /// Read the active install as the world journaled it (#8546): the
+    /// active module hash and the provenance its install event recorded.
+    /// Both survive a restart, unlike what a service observed in-process.
+    ///
+    /// # Errors
+    ///
+    /// Fails only when the world actor is closed.
+    pub async fn active_install(&self) -> Result<(Option<String>, Option<ModuleProvenance>)> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::ActiveInstallInfo { reply })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped active install response")
+    }
+
     /// Read this world's currently requested resource profile.
     pub async fn execution_profile(&self) -> Result<crate::world_limits::WorldExecutionProfile> {
         let (reply, response) = oneshot::channel();
@@ -904,6 +949,34 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped delivery-install response")
+    }
+
+    /// Install the host-owned per-user function mapper and its configured
+    /// intent resolver for this live world. The actor runs them after each
+    /// successfully delivered `time.tick` event. The installation is
+    /// in-memory; actor restart persistence is a separate integration step.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the actor is closed or the world is not writable.
+    #[cfg(feature = "sandbox")]
+    pub async fn install_function_tick_runtime(
+        &self,
+        driver: FunctionTickDriver,
+        resolver: IntentResolver,
+    ) -> Result<()> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::InstallFunctionTickRuntime {
+                driver,
+                resolver,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped function-driver install response")?
     }
 
     /// Admin: set this world's F12.14 portal grant for one peer world
@@ -1340,9 +1413,38 @@ impl WorldHandle {
 
     /// Resolve the participant authorized by a join capability.
     pub async fn participant_id(&self, token: JoinCapability) -> Result<u64> {
+        self.participant_id_inner(token, None, None, false).await
+    }
+
+    /// Resolve a join capability while requiring the active module to match
+    /// the identity the client verified before connecting. The actor performs
+    /// the comparison with authorization in one serialized command.
+    pub async fn participant_id_for_module(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+    ) -> Result<u64> {
+        self.participant_id_inner(token, expected_module_hash, expected_release_identity, true)
+            .await
+    }
+
+    async fn participant_id_inner(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
+    ) -> Result<u64> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::ParticipantId { token, reply })
+            .send(WorldCommand::ParticipantId {
+                token,
+                expected_module_hash,
+                expected_release_identity,
+                require_expected_module,
+                reply,
+            })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response
@@ -1465,12 +1567,29 @@ impl WorldHandle {
         action: crate::directory_view::DirectoryAction,
         outbox: bool,
     ) -> Result<crate::directory_view::DirectoryOutcome> {
+        self.directory_with_boundary_gate(caller, action, outbox, None)
+            .await
+    }
+
+    /// Read or change the directory as the caller, with the shared boundary
+    /// evaluator available to the actor before outbound actions can mutate
+    /// the directory.
+    pub(crate) async fn directory_with_boundary_gate(
+        &self,
+        caller: crate::directory_auth::Caller,
+        action: crate::directory_view::DirectoryAction,
+        outbox: bool,
+        envelope_boundary_gate: Option<
+            std::sync::Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>,
+        >,
+    ) -> Result<crate::directory_view::DirectoryOutcome> {
         let (reply, response) = oneshot::channel();
         self.commands
             .send(WorldCommand::Directory {
                 caller,
                 action,
                 outbox,
+                envelope_boundary_gate,
                 reply,
             })
             .await
@@ -1873,9 +1992,38 @@ impl WorldHandle {
 
     /// Read a world snapshot.
     pub async fn snapshot(&self, token: JoinCapability) -> Result<WorldSnapshot> {
+        self.snapshot_inner(token, None, None, false).await
+    }
+
+    /// Take a join snapshot only if the active module still matches the
+    /// identity the client verified before connecting. Comparison and snapshot
+    /// happen in the world's serialized actor command.
+    pub async fn snapshot_for_module(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+    ) -> Result<WorldSnapshot> {
+        self.snapshot_inner(token, expected_module_hash, expected_release_identity, true)
+            .await
+    }
+
+    async fn snapshot_inner(
+        &self,
+        token: JoinCapability,
+        expected_module_hash: Option<String>,
+        expected_release_identity: Option<String>,
+        require_expected_module: bool,
+    ) -> Result<WorldSnapshot> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::Snapshot { token, reply })
+            .send(WorldCommand::Snapshot {
+                token,
+                expected_module_hash,
+                expected_release_identity,
+                require_expected_module,
+                reply,
+            })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response

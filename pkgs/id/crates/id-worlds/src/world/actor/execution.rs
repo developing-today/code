@@ -13,6 +13,8 @@ use std::collections::{BTreeSet, HashMap};
 use tokio::sync::oneshot;
 
 mod delivery;
+#[cfg(feature = "sandbox")]
+mod function_tick;
 mod moderation;
 mod portal;
 
@@ -1084,7 +1086,10 @@ impl WorldActor {
                 // clock drives the payload as well as the deadline.
                 "now": self.core.clock().now_ms(),
             });
-            self.deliver(event.to_string()).await;
+            if self.deliver(event.to_string()).await.delivered() {
+                #[cfg(feature = "sandbox")]
+                self.fire_function_tick().await;
+            }
         }
     }
 

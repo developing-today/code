@@ -68,7 +68,11 @@ function fromStore(cell: { type?: string; value?: string | number | null } | und
 export const QUEUE_ASK_MS = 20_000;
 /** How long one store has to answer the Platform screen's asking. */
 export const STORE_ASK_MS = 10_000;
-/** Named anchors used by queue labels; every integer 1..=999 is valid. */
+/** Queue priorities, most urgent first: the steps of the `fleet.queue`
+ * v1 profile (`pkgs/fleet/crates/fleet-queue/src/work/priority.rs`),
+ * including the ratified #7030 bands 15 (expedite) and 25 (next-up).
+ * The bands are profile steps like any other: they are never snapped
+ * to a neighbouring scale value (#16858). */
 export const PRIORITY_SCALE = [10, 15, 20, 25, 30, 40, 50, 70, 90] as const;
 
 export { OpError };
@@ -132,9 +136,16 @@ export function parseUnits(text: string): Unit[] {
   return units;
 }
 
-/** Rank labels project onto named anchors; stored integer priorities are
- * preserved and never renumbered (`doc/agents/priority-model.md`). */
-export const RANK_PRIORITY: Record<Rank, number> = {
+/** Queue priority for owner-filed work: the `fleet.queue` v1 profile
+ * value of the rank's band, by name, never by arithmetic
+ * (`doc/agents/priority-model.md`; #16858). The ranks are intake
+ * labels, and the vocabulary resolves onto the bands one way:
+ * `expedite` is the ratified expedite band (15); `next` files at the
+ * ratified next-up band (25) — the label stays `next`, the band it
+ * files under is next-up; `now` is an Org Project gate, not a band,
+ * and files at high (20), its ladder place under critical; an
+ * unranked item (`none`) files at the profile default, normal (40). */
+export const RANK_PRIORITY: Record<Rank, (typeof PRIORITY_SCALE)[number]> = {
   expedite: 15,
   "priority/critical": 10,
   now: 20,
@@ -348,7 +359,9 @@ export class Ops {
    * name the dashboard itself resolves; its value is never logged. */
   async alertsIntakeToken(): Promise<string> {
     if (this.alertsIntakeBearer === null) {
-      this.alertsIntakeBearer = (await this.must([this.cfg.fleetBin, "secrets", "get", ALERTS_INTAKE_TOKEN_NAME])).trim();
+      this.alertsIntakeBearer = (
+        await this.must([this.cfg.fleetBin, "secrets", "get", ALERTS_INTAKE_TOKEN_NAME])
+      ).trim();
     }
     return this.alertsIntakeBearer;
   }
@@ -479,23 +492,77 @@ export class Ops {
   }
 
   /**
-   * Set a queued task's priority integer. The one write this
-   * service makes to the queue store, because the queue has no verb for
-   * it: one column, on one row, and only while the task is still queued.
+   * Move a queued task along the priority scale. One of the two writes
+   * this service makes to the queue store (holdFiled is the other),
+   * because the queue has no verb for it: one column, on one row, and
+   * only while the task is still queued.
    */
   async setTaskPriority(task: unknown, priority: unknown) {
     const t = id(task, "task");
-    if (typeof priority !== "number" || !Number.isInteger(priority) || priority < 1 || priority > 999) {
-      throw new OpError(400, "priority: an integer from 1 through 999");
+    if (!PRIORITY_SCALE.includes(priority as (typeof PRIORITY_SCALE)[number])) {
+      throw new OpError(400, `priority: one of ${PRIORITY_SCALE.join(", ")}`);
     }
     const [result] = await this.pipeline([
       {
         sql: "UPDATE tasks SET priority = ? WHERE id = ? AND queue = ? AND status = 'queued'",
-        args: [priority, t, this.cfg.queue],
+        args: [priority as number, t, this.cfg.queue],
       },
     ]);
     if (!result.affected_row_count) throw new OpError(409, `task ${t} is not queued, so its place cannot change`);
     return { task: t, priority };
+  }
+
+  /**
+   * Leave a task that was just filed waiting for others, where the
+   * owner said to. The fleet binary files a task queued and the queue
+   * has no verb that blocks one nobody holds, so this is the second
+   * write this service makes to the queue store: the newest task under
+   * the key, only while it is still queued and nobody has it, left as
+   * the block verb leaves a task (src/filing.ts `waiting`), with its
+   * event. Answers whether it now waits.
+   */
+  async holdFiled(
+    dedupeKey: string,
+    wait: {
+      row: {
+        blocked_deps: unknown;
+        dep_next_recheck_at: string;
+        dep_blocked_until: string;
+        dep_recheck_seconds: number;
+      };
+      mark: Record<string, unknown>;
+      event: Record<string, unknown>;
+      at: string;
+    },
+  ): Promise<boolean> {
+    const newest = "(SELECT max(id) FROM tasks WHERE queue = ? AND dedupe_key = ?)";
+    const mark = JSON.stringify(wait.mark);
+    const [changed] = await this.pipeline([
+      {
+        sql:
+          "UPDATE tasks SET status = 'blocked', " +
+          "progress = json_patch(CASE WHEN json_valid(progress) THEN progress ELSE '{}' END, ?), " +
+          "result = json_patch(CASE WHEN json_valid(result) THEN result ELSE '{}' END, ?), " +
+          "blocked_deps = ?, dep_next_recheck_at = ?, dep_blocked_until = ?, dep_recheck_seconds = ?, updated_at = ? " +
+          `WHERE id = ${newest} AND status = 'queued' AND worker_id IS NULL`,
+        args: [
+          mark,
+          mark,
+          JSON.stringify(wait.row.blocked_deps),
+          wait.row.dep_next_recheck_at,
+          wait.row.dep_blocked_until,
+          wait.row.dep_recheck_seconds,
+          wait.at,
+          this.cfg.queue,
+          dedupeKey,
+        ],
+      },
+      {
+        sql: `INSERT INTO events (worker_id, task_id, kind, detail, created_at) SELECT 'pm-console', ${newest}, 'blocked', ?, ? WHERE changes() = 1`,
+        args: [this.cfg.queue, dedupeKey, JSON.stringify(wait.event), wait.at],
+      },
+    ]);
+    return changed.affected_row_count === 1;
   }
 
   async queueCounts(): Promise<Record<string, number>> {

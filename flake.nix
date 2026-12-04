@@ -139,11 +139,10 @@ rec {
       url = "github:numtide/flake-utils"; # ?shallow=1
       inputs.systems.follows = "systems";
     };
-    flake-compat = {
-      # TODO: use this?
-      url = "github:edolstra/flake-compat"; # ?shallow=1
-      flake = false;
-    };
+    # NOTE: flake-compat input removed 2026-12-04 — nothing in this repo
+    # reads `inputs.flake-compat` and there is no root `default.nix` using
+    # it, so it only pulled a lock node nobody referenced. `shell.nix`
+    # resolves pins straight from flake.lock instead.
     crane = {
       # Splits Rust dependency compilation out of package builds
       # (craneLib.buildDepsOnly -> cargoArtifacts) so a workspace

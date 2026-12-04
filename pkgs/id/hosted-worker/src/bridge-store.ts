@@ -189,6 +189,15 @@ export class BridgeStore {
       });
   }
 
+  /** Waiting event ids in arrival order: the order a replay must
+   * hold them in to rebuild the same pool (#15538 rehome). */
+  waitingByArrival(): string[] {
+    return this.sql
+      .exec("SELECT id FROM bridge_waiting ORDER BY arrival ASC")
+      .toArray()
+      .map((r) => r.id as string);
+  }
+
   /** Events currently in the waiting pool (delivery pending: their
    * dependencies are unmet). Read by the custody surface (#19097). */
   waitingCount(): number {
@@ -737,6 +746,34 @@ export class BridgeStore {
     const next = (rows.length > 0 ? Number(rows[0].value) : 0) + 1;
     this.sql.exec("INSERT OR REPLACE INTO bridge_meta (key, value) VALUES ('arrival', ?)", String(next));
     return next;
+  }
+
+  /** Empty the event-log tables: stored events, chains, fork proofs,
+   * proof headers and the waiting pool with its arrival counter.
+   * Nonce and resume-token rows in bridge_meta stay: they belong to
+   * the session legs, not the log. Only the #15538 drain calls this,
+   * after the log has moved to D1 and one retention interval has
+   * passed (d1-drain.ts holds those checks). */
+  drainEventLog(): { events: number; proofHeaders: number; waiting: number } {
+    const count = (table: string) => Number(this.sql.exec(`SELECT COUNT(*) AS n FROM ${table}`).toArray()[0].n);
+    const report = {
+      events: count("bridge_events"),
+      proofHeaders: count("bridge_proof_headers"),
+      waiting: count("bridge_waiting"),
+    };
+    for (const table of [
+      "bridge_waiting_by_dep",
+      "bridge_waiting",
+      "bridge_proof_headers",
+      "bridge_proof_ids",
+      "bridge_forks",
+      "bridge_chains",
+      "bridge_events",
+    ]) {
+      this.sql.exec(`DELETE FROM ${table}`);
+    }
+    this.sql.exec("DELETE FROM bridge_meta WHERE key = 'arrival'");
+    return report;
   }
 
   /** Nonce and resume-token storage for the authenticated legs. */

@@ -10,29 +10,29 @@ The substrate is real but fragmented, and the fragments disagree about where aut
 
 One capability set, eight named actions. Each action is a capability use: it is held as a grant, presented at use, attenuated only downward, and journaled when exercised. The set is stated here so a later type in `id-caps` can be checked against it name for name.
 
-| # | Action | What it does | State on main |
-| - | ------ | ------------ | ------------- |
-| 1 | **flag** | Raise a safety report against a participant or object | Record exists (`Closure.report_id` is decided against); the raising use is not a named capability |
-| 2 | **hide** | Suppress content from the world's views pending decision | Not implemented as a capability use |
-| 3 | **close-report** | Decide a report: `Actioned`, `NoAction` or `Duplicate` (`ClosureDecision`, `safety_review_queue.rs`) | Record exists as a signed operator log entry (`SignedClosure`); authority is the role model, not a presented grant |
-| 4 | **decide-appeal** | Decide an appeal contesting an earlier action (`TransparencyAction::AppealDecided`) | Record exists (`SignedAppeal`, `AppealLog`); a reversal is a separate action through the role model, never automatic |
-| 5 | **revoke** | Revoke a participant's capability (journal `Revoked`, surfaced as `TransparencyAction::ParticipantRevoked`) | Journaled today; the revoking authority is recorded as `WorldActor` (`Admin` or `Moderator { participant_id }`), not as a grant presentation |
-| 6 | **admit** | Admit a participant to the world | Absent — membership change today is directory/group administration, not a journaled capability use |
-| 7 | **expel** | Remove a participant from the world | Absent — code search finds `expel` only in research chapters and the idea inventory, zero hits in `pkgs/id` crates |
-| 8 | **succeed** | Transfer world succession to a successor holder | Absent — no world-level primitive exists; the nearest analogue is account-level `RecoveryRotation` in `id-directory/src/keyset.rs`, a different layer |
+| #   | Action            | What it does                                                                                                | State on main                                                                                                                                         |
+| --- | ----------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **flag**          | Raise a safety report against a participant or object                                                       | Record exists (`Closure.report_id` is decided against); the raising use is not a named capability                                                     |
+| 2   | **hide**          | Suppress content from the world's views pending decision                                                    | Not implemented as a capability use                                                                                                                   |
+| 3   | **close-report**  | Decide a report: `Actioned`, `NoAction` or `Duplicate` (`ClosureDecision`, `safety_review_queue.rs`)        | Record exists as a signed operator log entry (`SignedClosure`); authority is the role model, not a presented grant                                    |
+| 4   | **decide-appeal** | Decide an appeal contesting an earlier action (`TransparencyAction::AppealDecided`)                         | Record exists (`SignedAppeal`, `AppealLog`); a reversal is a separate action through the role model, never automatic                                  |
+| 5   | **revoke**        | Revoke a participant's capability (journal `Revoked`, surfaced as `TransparencyAction::ParticipantRevoked`) | Journaled today; the revoking authority is recorded as `WorldActor` (`Admin` or `Moderator { participant_id }`), not as a grant presentation          |
+| 6   | **admit**         | Admit a participant to the world                                                                            | Absent — membership change today is directory/group administration, not a journaled capability use                                                    |
+| 7   | **expel**         | Remove a participant from the world                                                                         | Absent — code search finds `expel` only in research chapters and the idea inventory, zero hits in `pkgs/id` crates                                    |
+| 8   | **succeed**       | Transfer world succession to a successor holder                                                             | Absent — no world-level primitive exists; the nearest analogue is account-level `RecoveryRotation` in `id-directory/src/keyset.rs`, a different layer |
 
 ## The mapping: existing facts, authorizing uses
 
 Every governance fact that exists today maps to exactly one action in the set. A fact with no authorizing use is a gap this record names; a use with no fact is future work, filed from this record, not improvised.
 
-| Existing fact | Where it lives | Authorizing capability use |
-| ------------- | -------------- | -------------------------- |
-| `TransparencyAction::ParticipantRevoked { journal_line, participant_id, by, at_ms }` | `id-worlds/src/safety_transparency.rs`, replayed from the world journal by `replay` / `replay_with_appeals` | **revoke** — `by: WorldActor` is the transitional record of the authority; under this contract it becomes the presented grant's holder |
-| `TransparencyAction::ReportClosed { sequence, report_id, moderator, decision, at_ms }` | `safety_transparency.rs`, projected from the closure log | **close-report** — `moderator` is the deciding key; the decision is a `ClosureDecision` |
-| `TransparencyAction::AppealDecided { sequence, appeal_id, contested, moderator, decision, at_ms }` | `safety_transparency.rs` (#14467) | **decide-appeal** — `contested` is the action hash of the action the appeal contests, so an appeal names its target by hash, not by description |
-| `SignedAppeal` / `AppealLog` | `id-worlds/src/safety_appeal.rs` — `SignedAppeal::sign` / `verify`, log loaded from `operator_dir` | The **flag**-side record for appeals: filing an appeal is a participant use; deciding it is **decide-appeal** |
-| `SignedClosure` / `ClosureLog` / `Moderators` | `id-worlds/src/safety_review_queue.rs` | The record **close-report** writes; `Moderators` is the transitional role set the grant set replaces |
-| `WorldScopes::MODERATOR` + `attenuate` | `id-caps/src/world_scopes.rs` | The transitional authority token: a single bit standing in for actions 1–5 until the named set lands as its own type |
+| Existing fact                                                                                      | Where it lives                                                                                              | Authorizing capability use                                                                                                                      |
+| -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TransparencyAction::ParticipantRevoked { journal_line, participant_id, by, at_ms }`               | `id-worlds/src/safety_transparency.rs`, replayed from the world journal by `replay` / `replay_with_appeals` | **revoke** — `by: WorldActor` is the transitional record of the authority; under this contract it becomes the presented grant's holder          |
+| `TransparencyAction::ReportClosed { sequence, report_id, moderator, decision, at_ms }`             | `safety_transparency.rs`, projected from the closure log                                                    | **close-report** — `moderator` is the deciding key; the decision is a `ClosureDecision`                                                         |
+| `TransparencyAction::AppealDecided { sequence, appeal_id, contested, moderator, decision, at_ms }` | `safety_transparency.rs` (#14467)                                                                           | **decide-appeal** — `contested` is the action hash of the action the appeal contests, so an appeal names its target by hash, not by description |
+| `SignedAppeal` / `AppealLog`                                                                       | `id-worlds/src/safety_appeal.rs` — `SignedAppeal::sign` / `verify`, log loaded from `operator_dir`          | The **flag**-side record for appeals: filing an appeal is a participant use; deciding it is **decide-appeal**                                   |
+| `SignedClosure` / `ClosureLog` / `Moderators`                                                      | `id-worlds/src/safety_review_queue.rs`                                                                      | The record **close-report** writes; `Moderators` is the transitional role set the grant set replaces                                            |
+| `WorldScopes::MODERATOR` + `attenuate`                                                             | `id-caps/src/world_scopes.rs`                                                                               | The transitional authority token: a single bit standing in for actions 1–5 until the named set lands as its own type                            |
 
 ## Journal events
 
@@ -53,6 +53,12 @@ The migration the mapping implies, stated as obligations:
 ## Attenuation
 
 Governance grants attenuate like every other capability in `id-caps`: a holder may pass on a subset, never a superset — the rule `WorldScopes::attenuate` already enforces for scope bits (`None` unless the holder includes `DELEGATE` and the requested set is a subset). Applied to the named set: a moderator grant covering **flag** and **close-report** cannot be attenuated into one covering **decide-appeal** or **expel**, and **succeed** is never implied by any combination of the other seven — succession is granted explicitly or not at all.
+
+## Authority mapping
+
+`Authority::governance_scopes` (`id-worlds`, `world/mod.rs`) says which governance actions a request's authority carries. The process admin token carries `Authority::OPERATOR_GOVERNANCE`: every recognized action except **succeed**, because an operator token that silently carried succession would break the rule above. A signed key whose account the directory marks moderator carries the transitional moderator preset (`GovernanceScopes::MODERATION`, actions 1 to 5), and any other key carries nothing. `WorldActor::require_governance` refuses a request whose authority lacks an action and names the missing action in the refusal.
+
+The three world-policy changes that `require_moderation` guards (isolation, cross-world writes, file scope) are policy, not governance actions, so they stay on the whole moderation neighbourhood: `require_moderation` is `require_governance` over `GovernanceScopes::MODERATION`, with the same refusal text as before. The capability path (`WorldScopes::MODERATOR` on a presented token) is unchanged.
 
 ## What this record is not
 

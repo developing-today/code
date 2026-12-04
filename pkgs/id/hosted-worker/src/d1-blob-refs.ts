@@ -144,3 +144,67 @@ export function reconcileServingIndex(record: readonly BlobRef[], index: readonl
   const byHash = (a: BlobRef, b: BlobRef) => (a.hash < b.hash ? -1 : a.hash > b.hash ? 1 : 0);
   return { add: add.sort(byHash), drop: drop.sort(), fix: fix.sort(byHash) };
 }
+
+/** A blob-reference rehome that refused: a conflicting record row,
+ * or a copy that did not verify. Nothing about the bytes is wrong. */
+export class BlobRefRehomeError extends Error {
+  constructor(
+    readonly code: "rehome_blob_ref_conflict" | "rehome_blob_ref_mismatch",
+    message: string,
+  ) {
+    super(message);
+    this.name = "BlobRefRehomeError";
+  }
+}
+
+/** What a blob-reference rehome did. */
+export interface BlobRefRehomeReport {
+  /** References this rehome wrote into the D1 record. */
+  recorded: number;
+  /** References the record already held, identically (written by a
+   * bound UserDO's dual-write, or by an earlier run of this rehome). */
+  present: number;
+}
+
+/** Copy a DO-resident tenant's blob references (its UserDO `blobs`
+ * rows) into its D1 record, then verify (#15538 rehome). The record
+ * becomes authoritative afterwards, so the copy must be exact: every
+ * serving-index row must end up in the record with the same size and
+ * owner. A record row for the same hash with a different size or
+ * owner is a conflict the rehome refuses rather than resolves, before
+ * writing anything. Rows the record holds that the index lacks are
+ * left alone: they are references the index has not caught up with,
+ * and `reconcileServingIndex` adds them. Bytes never move. Running it
+ * again is harmless: rows already present are counted, not rewritten. */
+export async function rehomeBlobRefs(index: readonly BlobRef[], record: D1BlobRefStore): Promise<BlobRefRehomeReport> {
+  for (const ref of index) checkRef(ref);
+  const before = new Map((await record.list()).map((r) => [r.hash, r]));
+  const conflicts = index.filter((r) => {
+    const held = before.get(r.hash);
+    return held !== undefined && (held.size !== r.size || held.owner !== r.owner);
+  });
+  if (conflicts.length > 0) {
+    throw new BlobRefRehomeError(
+      "rehome_blob_ref_conflict",
+      `blob-reference rehome refused: the D1 record holds ${conflicts.length} reference(s) with a different size or owner (first ${conflicts[0].hash})`,
+    );
+  }
+  let recorded = 0;
+  let present = 0;
+  for (const ref of index) {
+    if (before.has(ref.hash)) {
+      present++;
+      continue;
+    }
+    if ((await record.record(ref)).created) recorded++;
+    else present++;
+  }
+  const plan = reconcileServingIndex(await record.list(), index);
+  if (plan.drop.length > 0 || plan.fix.length > 0) {
+    throw new BlobRefRehomeError(
+      "rehome_blob_ref_mismatch",
+      `blob-reference rehome did not verify: ${plan.drop.length} reference(s) missing from the D1 record, ${plan.fix.length} differing`,
+    );
+  }
+  return { recorded, present };
+}

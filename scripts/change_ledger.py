@@ -103,7 +103,9 @@ def build_parser():
     correlate.add_argument(
         "--ledger", required=True, help="path to a Markdown or JSONL ledger"
     )
-    correlate.add_argument("--changes", required=True, help="path to the changes JSON file")
+    correlate.add_argument(
+        "--changes", required=True, help="path to the changes JSON file"
+    )
     return parser
 
 
@@ -127,9 +129,7 @@ def _parse_timestamp(value):
 
 def _event_defects(line_no, event):
     """Defect dicts for one parsed event; [] when the event is complete."""
-    if event.get("format") == "markdown" and not event.get(
-        "match_requires_ref", False
-    ):
+    if event.get("format") == "markdown" and not event.get("match_requires_ref", False):
         # Markdown no-change/process entries do not all use the JSONL schema.
         # They cannot cover a config change, so validate the change-bearing
         # entries against the fields needed for a trustworthy match.
@@ -345,9 +345,7 @@ def correlate(ledger_path, changes_path):
         prior = before[-1]
         following = after[0]
         interval_changes = [
-            entry
-            for at, entry in dated_changes
-            if prior[0] < at < following[0]
+            entry for at, entry in dated_changes if prior[0] < at < following[0]
         ]
         if len(interval_changes) != 1:
             ambiguous.append(

@@ -91,11 +91,7 @@ impl From<&PlatformDeclaration> for OfferedSide {
     /// the mapping by hand.
     fn from(declaration: &PlatformDeclaration) -> Self {
         Self {
-            capabilities: declaration
-                .offered_capabilities
-                .iter()
-                .cloned()
-                .collect(),
+            capabilities: declaration.offered_capabilities.iter().cloned().collect(),
             components: declaration.components.iter().cloned().collect(),
         }
     }
@@ -178,10 +174,25 @@ impl PreflightReport {
 
     /// The blocking disagreements only.
     pub fn blocking(&self) -> impl Iterator<Item = &Disagreement> {
-        self.disagreements
-            .iter()
-            .filter(|d| d.kind.is_blocking())
+        self.disagreements.iter().filter(|d| d.kind.is_blocking())
     }
+}
+
+/// Run pre-flight directly against a filed platform declaration:
+/// the offered side is the declaration's own field copy
+/// ([`OfferedSide::from`]), so a caller that has just verified a
+/// signed declaration (#18876) checks an app against exactly what
+/// the platform signed, never a hand-re-derived offer. Pure — this
+/// registers nothing and grants nothing; it is the tutorial entry
+/// point the Platform Development chapter's tiny-platform example
+/// uses.
+#[must_use]
+pub fn preflight_against_declaration(
+    declared: &DeclaredSide,
+    scanned: &ScannedSide,
+    declaration: &PlatformDeclaration,
+) -> PreflightReport {
+    preflight(declared, scanned, &OfferedSide::from(declaration))
 }
 
 /// Run pre-flight: compare the three sides and report every
@@ -385,11 +396,19 @@ mod tests {
         let offered = OfferedSide::from(&declaration);
         assert_eq!(
             offered.capabilities,
-            declaration.offered_capabilities.iter().cloned().collect::<BTreeSet<_>>()
+            declaration
+                .offered_capabilities
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>()
         );
         assert_eq!(
             offered.components,
-            declaration.components.iter().cloned().collect::<BTreeSet<_>>()
+            declaration
+                .components
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>()
         );
     }
 
@@ -511,11 +530,7 @@ mod tests {
                     );
                     let disagreement = &report.disagreements[0];
                     assert_eq!(disagreement.subject, capability, "{app}");
-                    assert_eq!(
-                        disagreement.kind,
-                        DisagreementKind::NotOffered,
-                        "{app}"
-                    );
+                    assert_eq!(disagreement.kind, DisagreementKind::NotOffered, "{app}");
                     assert_eq!(disagreement.present_on, Some(Side::Scanned), "{app}");
                 }
             }
@@ -572,6 +587,103 @@ mod tests {
                 report.disagreements
             );
         }
+    }
+
+    /// The tiny platform of the Platform Development chapter's
+    /// worked example (#18437 Phase 3 slice 3): three presentation
+    /// components, two catalogue capabilities, signed by a test/operator-held key.
+    /// The fixture demonstrates the pure declaration/pre-flight API
+    /// only — it registers no platform and admits no guest.
+    fn tiny_platform_declaration() -> crate::platform_declaration::PlatformDeclaration {
+        use crate::declaration::{ContractVersion, ProviderIdentity};
+        use crate::platform_declaration::{PLATFORM_FORMAT_VERSION, RESERVED_EXTENSIONS};
+        use ed25519_dalek::SigningKey;
+
+        let key = SigningKey::from_bytes(&[9_u8; 32]);
+        crate::platform_declaration::PlatformDeclaration {
+            format_version: PLATFORM_FORMAT_VERSION,
+            platform: "tiny-notes".to_string(),
+            identity: ProviderIdentity::from_verifying_key(&key.verifying_key()),
+            epoch: 1,
+            version: ContractVersion { major: 1, minor: 0 },
+            issued_at: 1_700_000_000,
+            expires_at: None,
+            components: vec!["screen".to_string(), "text".to_string(), "form".to_string()],
+            offered_capabilities: vec!["chat.say".to_string(), "records.read".to_string()],
+            reserved_extensions: RESERVED_EXTENSIONS
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn tiny_platform_fixture_passes_inside_the_offer() {
+        use crate::platform_declaration::SignedPlatformDeclaration;
+        use ed25519_dalek::SigningKey;
+
+        let key = SigningKey::from_bytes(&[9_u8; 32]);
+        let signed = SignedPlatformDeclaration::sign(tiny_platform_declaration(), &key);
+        assert_eq!(signed.verify_and_validate(None), Ok(()));
+
+        let report = preflight_against_declaration(
+            &declared(&["chat.say"], &["screen", "form"]),
+            &scanned(&["chat.say"], true),
+            &signed.declaration,
+        );
+        assert!(report.passes());
+        assert!(report.disagreements.is_empty());
+    }
+
+    #[test]
+    fn tiny_platform_fixture_names_the_missing_capability() {
+        use crate::platform_declaration::SignedPlatformDeclaration;
+        use ed25519_dalek::SigningKey;
+
+        let key = SigningKey::from_bytes(&[9_u8; 32]);
+        let signed = SignedPlatformDeclaration::sign(tiny_platform_declaration(), &key);
+        assert_eq!(signed.verify_and_validate(None), Ok(()));
+
+        // The app also reaches `time.tick`, which tiny-notes does
+        // not offer: pre-flight refuses and names exactly that
+        // capability, needed on the scanned side.
+        let report = preflight_against_declaration(
+            &declared(&["chat.say", "time.tick"], &["screen", "form"]),
+            &scanned(&["chat.say", "time.tick"], true),
+            &signed.declaration,
+        );
+        assert!(!report.passes());
+        assert_eq!(report.disagreements.len(), 1);
+        let disagreement = &report.disagreements[0];
+        assert_eq!(disagreement.subject, "time.tick");
+        assert_eq!(disagreement.kind, DisagreementKind::NotOffered);
+        assert_eq!(disagreement.present_on, Some(Side::Scanned));
+        assert!(!disagreement.is_component);
+    }
+
+    #[test]
+    fn tiny_platform_fixture_names_the_missing_surface_component() {
+        use crate::platform_declaration::SignedPlatformDeclaration;
+        use ed25519_dalek::SigningKey;
+
+        let key = SigningKey::from_bytes(&[9_u8; 32]);
+        let signed = SignedPlatformDeclaration::sign(tiny_platform_declaration(), &key);
+        assert_eq!(signed.verify_and_validate(None), Ok(()));
+
+        // The browser presenter offers screen, text and form, but not a
+        // native scene presenter. A text projection is not the scene
+        // component an app declared as required.
+        let report = preflight_against_declaration(
+            &declared(&["chat.say"], &["screen", "form", "scene"]),
+            &scanned(&["chat.say"], true),
+            &signed.declaration,
+        );
+        assert!(!report.passes());
+        assert_eq!(report.disagreements.len(), 1);
+        let disagreement = &report.disagreements[0];
+        assert_eq!(disagreement.subject, "scene");
+        assert_eq!(disagreement.kind, DisagreementKind::ComponentNotOffered);
+        assert!(disagreement.is_component);
     }
 
     #[test]

@@ -39,18 +39,17 @@ use atlas_core::shards::{ShardedBackend, TierCeiling, open_from_spec_with_option
 use atlas_core::turso::{TURSO_HOST, resolve_turso_token};
 use atlas_core::{
     AtlasEmbedder, CachingEmbedder, DisclosureContext, Error as CoreError, FeedbackInput,
-    FixedEmbedder, JsonlFeedbackSink, JsonlTraceSink, LocalBackend, QueryEmbedder,
-    QueryEmbedStore, QueryEmbeddingCache, SearchBackend, SearchMode, SearchOptions, TraceContext,
-    TraceDocument, TursoBackend, VectorBackend, Vote, aggregate_traces, feedback_for,
-    ingest_traces, load_feedback_dir, load_feedback_refs, load_feedback_votes,
-    load_query_feedback_votes, load_query_requesters, normalise_records, record_feedback,
-    run_get_chunk_with_context, run_retention, run_search_traced_with_query_embeds, search_traces,
-    valid_civil_date, weekly_report, write_normalised, write_report,
+    FixedEmbedder, JsonlFeedbackSink, JsonlTraceSink, LocalBackend, QueryEmbedStore, QueryEmbedder,
+    QueryEmbeddingCache, SearchBackend, SearchMode, SearchOptions, TraceContext, TraceDocument,
+    TursoBackend, VectorBackend, Vote, aggregate_traces, feedback_for, ingest_traces,
+    load_feedback_dir, load_feedback_refs, load_feedback_votes, load_query_feedback_votes,
+    load_query_requesters, normalise_records, record_feedback, run_get_chunk_with_context,
+    run_retention, run_search_traced_with_query_embeds, search_traces, valid_civil_date,
+    weekly_report, write_normalised, write_report,
 };
 use atlas_proto::{
-    FilterSpec, MAX_POOL_ENTRIES, QueryVariant, SearchMode as ProtoSearchMode,
-    SearchParametersV1, SearchRequest, Sensitivity as ProtoSensitivity,
-    VectorBackend as ProtoVectorBackend,
+    FilterSpec, MAX_POOL_ENTRIES, QueryVariant, SearchMode as ProtoSearchMode, SearchParametersV1,
+    SearchRequest, Sensitivity as ProtoSensitivity, VectorBackend as ProtoVectorBackend,
 };
 use clap::{
     Arg, ArgAction, Args, Command, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum,
@@ -387,8 +386,8 @@ struct SearchArgs {
     /// YYYY-MM-DD, on sessions.created_at (inclusive)
     #[arg(long)]
     until: Option<String>,
-    /// ceiling in shareable<personal<local-only<secret-bearing, or the canonical public<internal<private<sensitive (default personal; the top rung must be spelled out)
-    #[arg(long, default_value = "personal")]
+    /// sensitivity ceiling: public < internal < private < sensitive; legacy aliases: shareable, personal, local-only, secret-bearing (the sensitive top rung must be spelled out)
+    #[arg(long, default_value = "internal")]
     max_sensitivity: String,
     /// disclosure context of the destination surface (#12404): fleet-internal (default; this CLI serves fleet surfaces), hosted-per-user, public-surface, or local-owner. The context ceiling intersects --max-sensitivity; neither widens the other, and excluded content is never served
     #[arg(long, default_value = "fleet-internal")]
@@ -1226,10 +1225,9 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
             true,
         )
         .map_err(map_err)?;
-        let mut sharded = ShardedBackend::new(backend, set)
-            .with_model_embedder(std::sync::Arc::new(MandatedModelEmbedder::new(
-                embedder.clone(),
-            )));
+        let mut sharded = ShardedBackend::new(backend, set).with_model_embedder(
+            std::sync::Arc::new(MandatedModelEmbedder::new(embedder.clone())),
+        );
         if let Some(path) = args.source_registry.as_deref() {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             sharded = sharded.with_source_registry(conn);
@@ -1368,8 +1366,8 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
         // discovery admits a second recorded model, the backend
         // carries the mandated-model embedder, and refresh
         // re-opens with the same opt-in.
-        let set =
-            open_from_spec_with_options(spec, ceiling, &settings.vec_table, true).map_err(map_err)?;
+        let set = open_from_spec_with_options(spec, ceiling, &settings.vec_table, true)
+            .map_err(map_err)?;
         let mut backend = ShardedBackend::new(backend, set)
             .with_model_embedder(std::sync::Arc::new(MandatedModelEmbedder::new(
                 shared.clone(),
@@ -1704,6 +1702,116 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn max_sensitivity_defaults_to_internal_and_help_lists_canonical_rungs() {
+        // Oracle: #13506's four-rung golden order and alias mapping. The
+        // public CLI must display the canonical order, name every accepted
+        // legacy alias, and default to the same effective rung as `personal`.
+        const CANONICAL_ORDER: &str = "public < internal < private < sensitive";
+        const LEGACY_ALIASES: &str =
+            "legacy aliases: shareable, personal, local-only, secret-bearing";
+
+        let mut command = Cli::command();
+        let search = command
+            .find_subcommand_mut("search")
+            .expect("Cli declares the search subcommand");
+        let help = search
+            .render_long_help()
+            .to_string()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            help.contains(CANONICAL_ORDER),
+            "help must show the canonical order: {help}"
+        );
+        assert!(
+            help.contains(LEGACY_ALIASES),
+            "help must identify accepted aliases: {help}"
+        );
+        assert!(
+            help.contains("default: internal"),
+            "help must show the canonical default: {help}"
+        );
+
+        let default = Cli::try_parse_from(["atlas-search", "search", "atlas"]).unwrap();
+        let Cmd::Search(default_args) = default.cmd else {
+            panic!("expected search command")
+        };
+        assert_eq!(default_args.max_sensitivity, "internal");
+        assert_eq!(
+            ProtoSensitivity::from_ceiling_name(&default_args.max_sensitivity)
+                .unwrap()
+                .canonical_name(),
+            "internal"
+        );
+
+        for (legacy, canonical) in [
+            ("shareable", "public"),
+            ("personal", "internal"),
+            ("local-only", "private"),
+            ("secret-bearing", "sensitive"),
+        ] {
+            let legacy_cli = Cli::try_parse_from([
+                "atlas-search",
+                "search",
+                "atlas",
+                "--max-sensitivity",
+                legacy,
+            ])
+            .unwrap();
+            let Cmd::Search(legacy_args) = legacy_cli.cmd else {
+                panic!("expected search command")
+            };
+            let canonical_cli = Cli::try_parse_from([
+                "atlas-search",
+                "search",
+                "atlas",
+                "--max-sensitivity",
+                canonical,
+            ])
+            .unwrap();
+            let Cmd::Search(canonical_args) = canonical_cli.cmd else {
+                panic!("expected search command")
+            };
+
+            assert_eq!(legacy_args.max_sensitivity, legacy);
+            assert_eq!(canonical_args.max_sensitivity, canonical);
+            let legacy_rung = ProtoSensitivity::from_ceiling_name(&legacy_args.max_sensitivity)
+                .expect("legacy spelling remains accepted");
+            let canonical_rung =
+                ProtoSensitivity::from_ceiling_name(&canonical_args.max_sensitivity)
+                    .expect("canonical spelling is accepted");
+            assert_eq!(legacy_rung, canonical_rung, "alias {legacy} -> {canonical}");
+            assert_eq!(legacy_rung.canonical_name(), canonical);
+        }
+
+        let unknown = Cli::try_parse_from([
+            "atlas-search",
+            "search",
+            "atlas",
+            "--max-sensitivity",
+            "unknown",
+        ])
+        .unwrap();
+        let Cmd::Search(unknown_args) = unknown.cmd else {
+            panic!("expected search command")
+        };
+        assert!(
+            Filters::new(
+                split_csv(None),
+                split_csv(None),
+                split_csv(None),
+                split_csv(None),
+                &unknown_args.max_sensitivity,
+                None,
+                None,
+            )
+            .is_err(),
+            "unknown ceiling names remain rejected"
+        );
+    }
 
     #[test]
     fn manifest_cli_filters_round_trip_into_generic_dimensions() {

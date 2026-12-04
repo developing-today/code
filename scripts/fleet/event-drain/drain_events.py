@@ -191,9 +191,15 @@ class TursoStore:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise StoreError("turso pipeline request failed") from exc
         if res.returncode != 0:
-            raise StoreError(f"turso pipeline request failed (curl exit {res.returncode})")
+            raise StoreError(
+                f"turso pipeline request failed (curl exit {res.returncode})"
+            )
         try:
-            stdout = res.stdout.decode("utf-8") if isinstance(res.stdout, bytes) else res.stdout
+            stdout = (
+                res.stdout.decode("utf-8")
+                if isinstance(res.stdout, bytes)
+                else res.stdout
+            )
             out = json.loads(stdout)
         except (UnicodeDecodeError, ValueError) as exc:
             raise StoreError("turso pipeline returned malformed JSON") from exc
@@ -205,7 +211,9 @@ class TursoStore:
         for r in results:
             if isinstance(r, dict) and r.get("type") == "error":
                 error = r.get("error")
-                if not isinstance(error, dict) or not isinstance(error.get("message"), str):
+                if not isinstance(error, dict) or not isinstance(
+                    error.get("message"), str
+                ):
                     raise StoreError("turso pipeline returned a malformed error record")
                 # Gateway diagnostics may echo SQL bindings; keep them out
                 # of the drain report and error stream.

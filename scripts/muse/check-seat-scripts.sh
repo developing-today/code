@@ -11,6 +11,7 @@
 #   (b) broker proxy env invariant leg        — init-ensure.sh BROKER_PROXY_ENV
 #   (c) secrets-broker leg (socket gate)      — init-ensure.sh secrets-broker
 #   (d) gh -> fleet-gh shim repointing leg    — init-ensure.sh gh-shim.sh
+#   (e) secrets-broker heal proxy-env drift    — the focused oracle below
 #
 # Disposition of the other names from the #14127 audit:
 #   felix-ensure.sh, fleet-routes-ensure.sh, fleet-proxy-ensure.sh —
@@ -55,5 +56,107 @@ _marker init.sh '9>&-' 'a: flock fd closed in spawned child'
 _marker init-ensure.sh 'BROKER_PROXY_ENV' 'b: broker proxy env leg'
 _marker init-ensure.sh 'secrets-broker' 'c: secrets-broker leg'
 _marker init-ensure.sh 'gh-shim.sh' 'd: gh -> fleet-gh shim leg'
+
+# Regression oracle for #19390 criterion 3. Exercise the exact helper
+# extracted from init-ensure.sh with a fake heal executable: a healthy
+# broker's proxy variables must override the caller's drift, while an
+# absent broker keeps the normal recovery environment. Also keep the
+# dead-broker startup gate visible in the tracked script.
+_proxy_env_drift_test() {
+  local tmp pid expected
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/seat-scripts-heal.XXXXXX") || return 1
+  _proxy_env_drift_cleanup() {
+    if [ -n "${pid:-}" ]; then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    fi
+    rm -rf "$tmp"
+  }
+
+  sed -n '/^run_laptop_channel_heal() {$/,/^}$/p' "$TRACKED_DIR/init-ensure.sh" >"$tmp/heal-function.sh"
+  if [ ! -s "$tmp/heal-function.sh" ]; then
+    echo "TEST FAIL (#19390): init-ensure.sh lacks run_laptop_channel_heal"
+    _proxy_env_drift_cleanup
+    return 1
+  fi
+  # shellcheck disable=SC1090
+  . "$tmp/heal-function.sh"
+  cat >"$tmp/fake-heal.sh" <<'EOF'
+#!/bin/bash
+env | sort >"$HEAL_CAPTURE"
+EOF
+
+  HTTPS_PROXY='http://broker-proxy:3130' \
+    https_proxy='http://broker-lower:3130' \
+    HTTP_PROXY='http://broker-http:3130' \
+    http_proxy='http://broker-http-lower:3130' \
+    ALL_PROXY='socks5://broker-all:3130' \
+    all_proxy='socks5://broker-all-lower:3130' \
+    NO_PROXY='localhost,127.0.0.1' \
+    no_proxy='localhost,127.0.0.1' \
+    bash -c 'exec sleep 60' &
+  pid=$!
+  sleep 0.05
+
+  HEAL_CAPTURE="$tmp/healthy.env" \
+    HTTPS_PROXY='http://heal-drift:8080' \
+    https_proxy='http://heal-drift-lower:8080' \
+    HTTP_PROXY='http://heal-http-drift:8080' \
+    http_proxy='http://heal-http-drift-lower:8080' \
+    ALL_PROXY='socks5://heal-drift:1080' \
+    all_proxy='socks5://heal-drift-lower:1080' \
+    NO_PROXY='heal-drift.invalid' \
+    no_proxy='heal-drift.invalid' \
+    run_laptop_channel_heal "$tmp/fake-heal.sh" "$pid" || {
+    echo "TEST FAIL (#19390): healthy-broker heal invocation failed"
+    _proxy_env_drift_cleanup
+    return 1
+  }
+
+  for expected in \
+    'HTTPS_PROXY=http://broker-proxy:3130' \
+    'https_proxy=http://broker-lower:3130' \
+    'HTTP_PROXY=http://broker-http:3130' \
+    'http_proxy=http://broker-http-lower:3130' \
+    'ALL_PROXY=socks5://broker-all:3130' \
+    'all_proxy=socks5://broker-all-lower:3130' \
+    'NO_PROXY=localhost,127.0.0.1' \
+    'no_proxy=localhost,127.0.0.1'; do
+    if ! grep -Fxq "$expected" "$tmp/healthy.env"; then
+      echo "TEST FAIL (#19390): healthy-broker heal missed $expected"
+      _proxy_env_drift_cleanup
+      return 1
+    fi
+  done
+  if grep -Eq '^(HTTPS_PROXY|https_proxy|HTTP_PROXY|http_proxy|ALL_PROXY|all_proxy|NO_PROXY|no_proxy)=.*heal-drift' "$tmp/healthy.env"; then
+    echo "TEST FAIL (#19390): heal proxy drift overrode the serving broker environment"
+    _proxy_env_drift_cleanup
+    return 1
+  fi
+
+  HEAL_CAPTURE="$tmp/recovery.env" HTTPS_PROXY='http://heal-drift:8080' \
+    run_laptop_channel_heal "$tmp/fake-heal.sh" "" || {
+    echo "TEST FAIL (#19390): dead-broker recovery heal invocation failed"
+    _proxy_env_drift_cleanup
+    return 1
+  }
+  if ! grep -Fxq 'HTTPS_PROXY=http://heal-drift:8080' "$tmp/recovery.env"; then
+    echo "TEST FAIL (#19390): no-broker heal did not retain its recovery environment"
+    _proxy_env_drift_cleanup
+    return 1
+  fi
+  if ! grep -Fq 'if [ ! -S "$SB_SOCK" ] || ! pgrep -f' "$TRACKED_DIR/init-ensure.sh" ||
+    ! grep -Fq '"$FLEET_BIN_OK" serve secrets-broker' "$TRACKED_DIR/init-ensure.sh" ||
+    ! grep -Fq 'SB_HEALTHY_PID="$SB_PID"' "$TRACKED_DIR/init-ensure.sh" ||
+    ! grep -Fq 'run_laptop_channel_heal "$LAPTOP_CHANNEL_HEAL" "$SB_HEALTHY_PID"' "$TRACKED_DIR/init-ensure.sh"; then
+    echo "TEST FAIL (#19390): healthy-broker heal wiring or dead-broker start gate was removed"
+    _proxy_env_drift_cleanup
+    return 1
+  fi
+  echo "TEST PASS (#19390): serving broker proxy env is preserved; dead-broker recovery remains"
+  _proxy_env_drift_cleanup
+}
+
+if ! _proxy_env_drift_test; then fail=1; fi
 if [ "$fail" -eq 0 ]; then echo "seat-scripts: all tracked copies match installed copies; fix markers present"; fi
 exit "$fail"

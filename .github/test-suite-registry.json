@@ -4481,7 +4481,8 @@
         "pkgs/identity/web/auth_logging_test.go",
         "pkgs/identity/cmd/ssh/layout_test.go",
         "pkgs/identity/cmd/ssh/metrics_test.go",
-        "pkgs/identity/cmd/ssh/ssh_logging_test.go"
+        "pkgs/identity/cmd/ssh/ssh_logging_test.go",
+        "pkgs/identity/cmd/charm/wish_v1_graph_test.go"
       ],
       "invocation": "go test -tags ${{ matrix.tags }} ./... (working-directory pkgs/identity; both tag variants, sqlite and libsql)",
       "venue": {
@@ -4492,7 +4493,25 @@
       },
       "status": "mapped",
       "related_issues": [17783, 18027],
-      "notes": "Boundary-external suite: wired by #17783 in identity-build.yml (nightly + dispatch; the Test step guards on all five suite files existing, then runs go test ./... under each build-tag variant) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18027 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+      "notes": "Boundary-external suite: wired by #17783 in identity-build.yml (nightly + dispatch; the Test step guards on all six suite files existing, then runs go test ./... under each build-tag variant) but never entered in the registry; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Registered by #18027 (boundary-external census, lane 0900-JG). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "identity.charm-server.go",
+      "paths": [
+        "pkgs/identity/charm/server/auth_test.go",
+        "pkgs/identity/charm/server/http_test.go",
+        "pkgs/identity/charm/server/ssh_jwt_test.go"
+      ],
+      "invocation": "go test -tags ${{ matrix.tags }} ./server (working-directory pkgs/identity/charm; both tag variants, sqlite and libsql)",
+      "venue": {
+        "workflow": ".github/workflows/identity-build.yml",
+        "job_step": "build / Test identity-local Charm server",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [19047, 18273],
+      "notes": "Nested identity-local copy of the pinned Charm server; the explicit nested-module test step runs the existing SSH/JWT auth and HTTP access tests under both storage variants after the Wish v2 port."
     },
     {
       "id": "note-submission.rust",
@@ -4715,6 +4734,27 @@
       },
       "status": "mapped",
       "notes": "The test starts pinned @opencode/cli 2.1.4 with OPENCODE_CONFIG_DIR set to .opencode/v2-profile from an isolated temporary project; the mcpx v2 registration suite verifies the registered tool names."
+    },
+    {
+      "id": "opencode.v2-load.repo-tree",
+      "paths": [
+        ".opencode/scripts/opencode-v2-load.test.mjs",
+        ".opencode/opencode.jsonc",
+        ".opencode/agents/**",
+        ".opencode/command/**",
+        ".opencode/commands/**",
+        ".opencode/skills/**"
+      ],
+      "invocation": "node --test .opencode/scripts/opencode-v2-load.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/opencode-config-guard.yml",
+        "job_step": "Load the repo's agents, commands and skills with OpenCode v2",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [730],
+      "notes": "Starts pinned @opencode/cli 2.1.4 in the repository root and polls /api/agent, /api/command and /api/skill until every .opencode agent file, opencode.jsonc agent, command file and skill directory is listed; 2.1.4 discovers them asynchronously after /api/info is ready."
     }
   ],
   "waivers": []

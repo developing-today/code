@@ -1707,7 +1707,10 @@ test("resume-update: refusal is logged and changes nothing; operator without rea
   });
   assert.equal(refused["ok"], false, JSON.stringify(refused));
   assert.equal(refused["exit"], 2);
-  assert.ok(String(refused["error"]).includes("resume hint may only be changed by its creator"), String(refused["error"]));
+  assert.ok(
+    String(refused["error"]).includes("resume hint may only be changed by its creator"),
+    String(refused["error"]),
+  );
   const noReason = await verb(store, hostedEnv(), "resume-update", {
     task_id: id,
     worker: "op",

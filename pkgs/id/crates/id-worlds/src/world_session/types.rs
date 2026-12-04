@@ -244,6 +244,15 @@ pub(crate) const SEMANTIC_EVENT_CLASSES: &[&str] = &[
 pub(crate) enum ClientFrame {
     Join {
         capability: String,
+        /// The module identity verified by the client before opening this
+        /// session. Required whenever the world currently has an active
+        /// module; the actor compares it at the snapshot/admission point.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_module_hash: Option<String>,
+        /// SHA-256 identity of the exact signed release manifest. This binds
+        /// the capability declaration and publisher to the same preflight.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_release_identity: Option<String>,
         after: Option<u64>,
         /// Opt in to revisioned JSON screen patches. Omitted by v1 clients.
         #[serde(default)]
@@ -1003,6 +1012,7 @@ pub struct WorldService {
     pub(crate) runtime: crate::world_limits::RuntimeLimits,
     pub(crate) mail: Option<Arc<dyn crate::directory_mail::MailSink>>,
     pub(crate) outbox: Option<Arc<Mutex<crate::envelope_outbox::Outbox>>>,
+    pub(crate) envelope_boundary_gate: Option<Arc<dyn id_sync::envelope_net::EnvelopeBoundaryGate>>,
     pub(crate) profile_operation: Arc<Mutex<()>>,
     /// The world's host metrics registry (F11.7), shared with the actor:
     /// the session layer records the frame bytes it sends into it.

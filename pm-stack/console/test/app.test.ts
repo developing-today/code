@@ -3,6 +3,7 @@
 // Oracles: the elapsed-time phrases and the device labels are written
 // out here by hand for real inputs (two real browser names).
 import { expect, test } from "bun:test";
+import { away, El, page } from "./dom.ts";
 import { readFileSync } from "node:fs";
 import {
   plainWords,
@@ -11,6 +12,7 @@ import {
   NOW_COUNTS_SOURCE,
   ago,
   askArgs,
+  askChoicesView,
   askKind,
   askSent,
   androidSource,
@@ -1269,10 +1271,88 @@ test("each kind of prompt has its own words, and the platform takes every kind t
   expect(askSent("task", { issue: 7, queued: true })).toBe("Sent as #7; first in the queue");
   expect(askSent("question", { issue: 7, queued: true })).toBe("Asked as #7; first in the queue");
   expect(askSent("directive", { issue: 7, queued: true })).toBe("Set as #7; first in the queue");
+  // Not in the queue: said once, with why.
   expect(askSent("question", { issue: 7, queued: false, note: "filed, not queued: the queue is down" })).toBe(
-    "Filed as #7. filed, not queued: the queue is down",
+    "Asked as #7; not in the queue yet: the queue is down",
   );
-  expect(askSent("task", { issue: 7, queued: false })).toBe("Filed as #7.");
+  expect(askSent("task", { issue: 7, queued: false })).toBe("Sent as #7; not in the queue yet");
+  // Where he chose a place other than the top, it is said.
+  expect(askSent("task", { issue: 7, queued: true, priority: 10 })).toBe("Sent as #7; first in the queue");
+  expect(askSent("question", { issue: 7, queued: true, priority: 40 })).toBe(
+    "Asked as #7; in the queue at priority 40",
+  );
+  // Where he named things to wait for: whether it waits for them.
+  expect(askSent("task", { issue: 7, queued: true, priority: 30, waiting: true })).toBe(
+    "Sent as #7; waiting for what you named, then in the queue at priority 30",
+  );
+  expect(askSent("task", { issue: 7, queued: true, priority: 10, waiting: true })).toBe(
+    "Sent as #7; waiting for what you named, then first in the queue",
+  );
+  expect(askSent("task", { issue: 7, queued: true, priority: 10, waiting: false })).toBe(
+    "Sent as #7; first in the queue, already under way, so not waiting for what you named",
+  );
+  // Its task held for a machine: not said to be in the queue.
+  expect(askSent("task", { issue: 7, queued: true, priority: 10, held: "the queue's store did not answer" })).toBe(
+    "Sent as #7; a machine puts it in the queue when one is back (the queue's store did not answer)",
+  );
+  // His choices go with it, after the words and the kind.
+  expect(askArgs("Why?", "question", { urgency: "today", note: "n" })).toEqual({
+    text: "Why?",
+    intent: "question",
+    urgency: "today",
+    note: "n",
+  });
+});
+
+// Under the box: how soon and how much it matters, in sight and set to
+// the top of the queue; the day it is wanted by; and the rest folded
+// away. The oracle is the stand-in page (test/dom.ts) the composer is
+// drawn on, read back as a person would read it.
+test("the composer's choices are in sight, set to now and critical, with the rest folded away", () => {
+  page();
+  try {
+    const box = new El("textarea") as unknown as HTMLTextAreaElement;
+    const drawn = askChoicesView(box) as unknown as El[];
+    const holder = new El("div");
+    holder.append(...drawn);
+    const groups = holder.all((el) => el.attrs.role === "group");
+    expect(groups.map((g) => g.find("button").map((b) => [b.textContent, b.attrs["aria-pressed"]]))).toEqual([
+      [
+        ["Now", "true"],
+        ["Today", "false"],
+        ["This week", "false"],
+        ["Whenever", "false"],
+      ],
+      [
+        ["Critical", "true"],
+        ["High", "false"],
+        ["Normal", "false"],
+        ["Low", "false"],
+      ],
+    ]);
+    // Each group is named by the words beside it.
+    for (const g of groups) {
+      const named = holder.all((el) => el.attrs.id === g.attrs["aria-labelledby"]);
+      expect(named.map((el) => el.textContent)).toHaveLength(1);
+    }
+    expect(holder.all((el) => el.attrs.type === "date")).toHaveLength(1);
+    const fold = holder.find("details");
+    expect(fold).toHaveLength(1);
+    expect(fold[0].attrs.open).toBeUndefined();
+    expect(fold[0].find("summary")[0].textContent).toBe("More: what it waits for, a note, names");
+    expect(holder.find(".where")[0].textContent).toBe(
+      "Queue priority 10 (critical), picked up next, ahead of everything waiting",
+    );
+    // Typing in the fold keeps what is typed for the send, and says so on the fold.
+    const note = holder.all((el) => el.attrs.id === "ask-note")[0];
+    note.fire("input", { target: { value: "after the docs" } });
+    const again = new El("div");
+    again.append(...(askChoicesView(box) as unknown as El[]));
+    expect(again.find("summary")[0].textContent).toBe("More: what it waits for, a note, names · 1 set");
+    note.fire("input", { target: { value: "" } });
+  } finally {
+    away();
+  }
 });
 
 // An enroll command shared to the phone is read back for the

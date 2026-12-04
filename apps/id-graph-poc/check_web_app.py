@@ -117,7 +117,9 @@ def near_threshold(frame, points, x, y, zoom):
         length = math.hypot(bx - ax, by - ay)
         if length == 0:
             continue
-        t = max(0.0, min(1.0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length**2))
+        t = max(
+            0.0, min(1.0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length**2)
+        )
         d = math.hypot(x - (ax + t * (bx - ax)), y - (ay + t * (by - ay)))
         if abs(d - d5web.EDGE_SLOP) < 1e-6:
             return True
@@ -131,8 +133,14 @@ def vector(frame, width, height, zoom, pan, rand):
         (ax, ay), (bx, by) = points[edge["source"]], points[edge["target"]]
         samples.append([(ax + bx) / 2, (ay + by) / 2])
     samples += [[rand.uniform(0, width), rand.uniform(0, height)] for _ in range(60)]
-    return {"frame": frame, "width": width, "height": height, "zoom": zoom, "pan": pan,
-            "samples": samples}
+    return {
+        "frame": frame,
+        "width": width,
+        "height": height,
+        "zoom": zoom,
+        "pan": pan,
+        "samples": samples,
+    }
 
 
 def build_vectors():
@@ -140,13 +148,18 @@ def build_vectors():
     app = core_app.demo_graph()
     frames = list(web_app.reachable_frames(app, VIEWER, FOCUS).values())
     big = d5web.synthetic(400, 4)
-    frames.append(d5.build_frame(big, "a", {"focus": "s-0", "verbs": ["reply"],
-                                            "radius": d5.MAX_RADIUS}))
+    frames.append(
+        d5.build_frame(
+            big, "a", {"focus": "s-0", "verbs": ["reply"], "radius": d5.MAX_RADIUS}
+        )
+    )
     frames.append(d5.build_frame(big, "a", {"focus": "s-37", "radius": 2}))
     out = []
     for frame in frames:
-        for width, height, zoom, pan in ((640, 480, 1.0, [0.0, 0.0]),
-                                         (390, 844, 1.7, [12.5, -30.0])):
+        for width, height, zoom, pan in (
+            (640, 480, 1.0, [0.0, 0.0]),
+            (390, 844, 1.7, [12.5, -30.0]),
+        ):
             out.append(vector(frame, width, height, zoom, pan, rand))
     return out
 
@@ -163,7 +176,10 @@ def run_node(payload):
         data.write_text(json.dumps(payload), encoding="utf-8")
         done = subprocess.run(
             [node, str(driver), str(web_app.RENDERER), str(data)],
-            capture_output=True, text=True, timeout=120, check=False,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
         )
     if done.returncode != 0:
         FAILURES.append(f"node driver failed:\n{done.stderr}")
@@ -174,7 +190,9 @@ def run_node(payload):
 def check_renderer_against_reference(vectors, results):
     for i, (v, got) in enumerate(zip(vectors, results)):
         frame = v["frame"]
-        want_points = d5web.project(frame, v["width"], v["height"], v["zoom"], tuple(v["pan"]))
+        want_points = d5web.project(
+            frame, v["width"], v["height"], v["zoom"], tuple(v["pan"])
+        )
         worst = max(
             math.hypot(got["points"][k][0] - x, got["points"][k][1] - y)
             for k, (x, y) in want_points.items()
@@ -192,8 +210,9 @@ def check_renderer_against_reference(vectors, results):
 
 def check_page(app):
     page = web_app.interactive_page(app, VIEWER, FOCUS, title=HOSTILE)
-    script = re.search(r'<script id="graph-data" type="application/json">(.*?)</script>',
-                       page, re.S)
+    script = re.search(
+        r'<script id="graph-data" type="application/json">(.*?)</script>', page, re.S
+    )
     if script is None:
         FAILURES.append("page has no data block")
         return
@@ -203,12 +222,18 @@ def check_page(app):
         if bad in body:
             FAILURES.append(f"data block carries a raw {bad!r}")
     data = json.loads(body)
-    expect("data equals page_data", data, json.loads(json.dumps(web_app.page_data(app, VIEWER, FOCUS))))
+    expect(
+        "data equals page_data",
+        data,
+        json.loads(json.dumps(web_app.page_data(app, VIEWER, FOCUS))),
+    )
     if HOSTILE in page or "<img" in page:
         FAILURES.append("hostile title reached the page unescaped")
     # Frames are the app's own, sanitised, for this viewer only.
     for focus, frame in data["frames"].items():
-        want = terminal.clean(app.frame(VIEWER, dict(core_app.THREAD_QUERY, focus=focus)))
+        want = terminal.clean(
+            app.frame(VIEWER, dict(core_app.THREAD_QUERY, focus=focus))
+        )
         expect(f"frame {focus}", frame, json.loads(json.dumps(want)))
     ids = {n["id"] for f in data["frames"].values() for n in f["nodes"]}
     if any("dee" in i for i in ids):
@@ -222,15 +247,28 @@ def check_cap():
 
 def gesture_payload(app):
     """A hostile label in the thread, then a walk through every gesture."""
-    app.reply("m-evil", "chat-message", "bo", "chat", "2026-12-01T11:00:00Z",
-              to=FOCUS, title=HOSTILE)
+    app.reply(
+        "m-evil",
+        "chat-message",
+        "bo",
+        "chat",
+        "2026-12-01T11:00:00Z",
+        to=FOCUS,
+        title=HOSTILE,
+    )
     page = web_app.page_data(app, VIEWER, FOCUS)
     first = page["frames"][FOCUS]
     order = d5web.keyboard_order(first)
     other = next(i for i in order[1:] if i in page["frames"])
-    steps = [["key", "ArrowDown"], ["key", "ArrowDown"], ["key", "ArrowUp"],
-             ["key", "Enter"], ["click", order[2]], ["dblclick", other],
-             ["key", "f"]]
+    steps = [
+        ["key", "ArrowDown"],
+        ["key", "ArrowDown"],
+        ["key", "ArrowUp"],
+        ["key", "Enter"],
+        ["click", order[2]],
+        ["dblclick", other],
+        ["key", "f"],
+    ]
     return page, order, other, steps
 
 
@@ -247,19 +285,31 @@ def check_gestures(page, order, other, log):
         return text
 
     expect("mount floor", log[0]["floor"], "\n".join(d5.tree_lines(first)))
-    expect("mount labels", sorted(log[0]["labels"]), sorted(n["label"] for n in first["nodes"]))
+    expect(
+        "mount labels",
+        sorted(log[0]["labels"]),
+        sorted(n["label"] for n in first["nodes"]),
+    )
     expect("arrow selects first in order", log[1]["selected"], order[0])
     expect("arrow moves on", log[2]["selected"], order[1])
     expect("arrow moves back", log[3]["selected"], order[0])
     expect("arrow announces", log[3]["status"], describe(by_id[order[0]]))
     expect("enter opens", log[4]["status"], "open: " + describe(by_id[order[0]]))
-    expect("click opens the node under the pointer", log[5]["status"],
-           "open: " + describe(by_id[order[2]]))
+    expect(
+        "click opens the node under the pointer",
+        log[5]["status"],
+        "open: " + describe(by_id[order[2]]),
+    )
     expect("double click refocuses", log[6]["focus"], other)
-    expect("refocus floor", log[6]["floor"], "\n".join(d5.tree_lines(page["frames"][other])))
+    expect(
+        "refocus floor",
+        log[6]["floor"],
+        "\n".join(d5.tree_lines(page["frames"][other])),
+    )
     expect("f keeps the focus on the selected node", log[7]["focus"], other)
-    if not any(HOSTILE.replace("\x1b", "�").replace("‮", "�") in s
-               for s in log[0]["labels"]):
+    if not any(
+        HOSTILE.replace("\x1b", "�").replace("‮", "�") in s for s in log[0]["labels"]
+    ):
         FAILURES.append("the hostile label was not drawn as sanitised text")
 
 
@@ -275,7 +325,9 @@ def main():
         check_gestures(page, order, other, out["log"])
     for failure in FAILURES:
         print("FAIL", failure)
-    print(f"{len(vectors)} vectors, {'ok' if not FAILURES else f'{len(FAILURES)} failures'}")
+    print(
+        f"{len(vectors)} vectors, {'ok' if not FAILURES else f'{len(FAILURES)} failures'}"
+    )
     return 1 if FAILURES else 0
 
 

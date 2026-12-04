@@ -18,9 +18,9 @@ This file covers `.github/workflows`, the pm-dispatch automation (formerly Jules
 
 ## Ideas
 
-| Title                         | Status | Intent                                                              | Links |
-| ----------------------------- | ------ | ------------------------------------------------------------------- | ----- |
-| Jules does not repeat a theme | idea   | The Bolt and Palette jobs skip a theme that already has an open PR. | #310  |
+| Title                                | Status | Intent                                                                                                           | Links        |
+| ------------------------------------ | ------ | ---------------------------------------------------------------------------------------------------------------- | ------------ |
+| Prevent repeated Bolt/Palette themes | idea   | The guard belongs in account-managed Jules prompts, outside this repo; carry it into the Bolt/Palette migration. | #310, #15345 |
 
 ## Done
 

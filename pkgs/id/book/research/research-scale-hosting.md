@@ -41,12 +41,12 @@ The 4,549 ms p99 against a 50 ms target is the one cliff already found, and it i
 
 The same world package must run in every shape; what changes is who operates the host, what the backstop is, and which platform obligations matter most.
 
-| Shape | Who runs it | The platform owes it |
-| --- | --- | --- |
-| **Solo server** — a simple server on a user's own machine | the world's owner | Zero-config start; the world directory and journal on local disk; restore drills (#13744) runnable by the owner; an export that is complete without any network (graph + blobs + journal) |
-| **Friend by ticket** — a friend connects by iroh ticket to a home-hosted world | the owner, plus guests | Join by capability-bearing ticket with the pre-join facts of IDEA-0479; presence and chat as platform services (IDEA-0482); honest behaviour when the host sleeps — the world is unavailable, and clients must say so rather than show stale state as live |
-| **Community hub** — a hub hosts many worlds for a community | a community operator | Per-world isolation evidence (Cliff 6), quotas as capabilities (Track I), operator-as-participant tooling (IDEA-0478), host succession (IDEA-0483) so the community can move hubs |
-| **Hosted backstop / central** — the Cloudflare Worker + per-tenant Durable Object plane, up to a big central deployment | the platform operator | The custody vocabulary of research-operations.md (saved / pending / accepted / retained-until) surfaced to apps verbatim; per-tenant D1 state and blob references (#15538's landed slices) as the persistence floor; a world must be able to _leave_ — export to a solo server is a shape change, not a rescue operation |
+| Shape                                                                                                                   | Who runs it            | The platform owes it                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Solo server** — a simple server on a user's own machine                                                               | the world's owner      | Zero-config start; the world directory and journal on local disk; restore drills (#13744) runnable by the owner; an export that is complete without any network (graph + blobs + journal)                                                                                                                                |
+| **Friend by ticket** — a friend connects by iroh ticket to a home-hosted world                                          | the owner, plus guests | Join by capability-bearing ticket with the pre-join facts of IDEA-0479; presence and chat as platform services (IDEA-0482); honest behaviour when the host sleeps — the world is unavailable, and clients must say so rather than show stale state as live                                                               |
+| **Community hub** — a hub hosts many worlds for a community                                                             | a community operator   | Per-world isolation evidence (Cliff 6), quotas as capabilities (Track I), operator-as-participant tooling (IDEA-0478), host succession (IDEA-0483) so the community can move hubs                                                                                                                                        |
+| **Hosted backstop / central** — the Cloudflare Worker + per-tenant Durable Object plane, up to a big central deployment | the platform operator  | The custody vocabulary of research-operations.md (saved / pending / accepted / retained-until) surfaced to apps verbatim; per-tenant D1 state and blob references (#15538's landed slices) as the persistence floor; a world must be able to _leave_ — export to a solo server is a shape change, not a rescue operation |
 
 The invariant across shapes: a world's identity, journal and capability rules do not change when its hosting does. A shape change is an operations event (export, move, restore, re-announce), never an app change. Any feature that only works in one shape is a platform bug by this contract — the historical evidence is Track A's: PLATO communities died with their host, and Furcadia survived by staying small enough to move.
 
@@ -67,16 +67,16 @@ The invariant across shapes: a world's identity, journal and capability rules do
 
 Appended to [`idea-inventory.toml`](idea-inventory.toml) as IDEA-0516 to IDEA-0523. (Renumbered twice at merge time — originally 0492–0499, then 0500–0507: Track B (PR #18824) landed first at 0492–0499 and Track C (PR #18829) at 0500–0505, with 0508–0515 held by an in-flight sibling PR; merged and held assignments stand, so this chapter takes 0516–0523.)
 
-| ID        | Idea                                                                                                                                                  |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ID        | Idea                                                                                                                                                                                        |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | IDEA-0516 | Run the six cliff load tests as one programme, in the pilot style of research-measurement.md: smallest discriminating comparison, cost ceiling, digest oracle, requested/attained recorded. |
-| IDEA-0517 | Measure the hot-world fan-out curve (64/128/256 members, sustained input) before any experiment that raises the 256 participant cap.                  |
-| IDEA-0518 | Set checkpoint cadence from the journal-replay measurements (restore time vs distance from checkpoint at 10⁶–10⁷ entries), not as a constant.          |
-| IDEA-0519 | Prove blob GC safety under partition before throughput: no referenced blob collected while its reference may not have replicated.                    |
-| IDEA-0520 | Publish the hosting-shape contract: one world package, four shapes, shape change as an operations event; a feature that works in only one shape is a platform bug. |
-| IDEA-0521 | Capacity honesty: hosts report distance-to-cap (members, storage, fan-out) from measured curves, surfaced to operators before refusals happen.       |
-| IDEA-0522 | Budget the quiet costs of many small worlds — directory size, backup windows, GC passes — with a stated per-shape budget reviewed at each aggregation pass. |
-| IDEA-0523 | Institutionalise the reflection loop: one "what a routine user would expect next" memo per aggregation pass, folded into the priority order.          |
+| IDEA-0517 | Measure the hot-world fan-out curve (64/128/256 members, sustained input) before any experiment that raises the 256 participant cap.                                                        |
+| IDEA-0518 | Set checkpoint cadence from the journal-replay measurements (restore time vs distance from checkpoint at 10⁶–10⁷ entries), not as a constant.                                               |
+| IDEA-0519 | Prove blob GC safety under partition before throughput: no referenced blob collected while its reference may not have replicated.                                                           |
+| IDEA-0520 | Publish the hosting-shape contract: one world package, four shapes, shape change as an operations event; a feature that works in only one shape is a platform bug.                          |
+| IDEA-0521 | Capacity honesty: hosts report distance-to-cap (members, storage, fan-out) from measured curves, surfaced to operators before refusals happen.                                              |
+| IDEA-0522 | Budget the quiet costs of many small worlds — directory size, backup windows, GC passes — with a stated per-shape budget reviewed at each aggregation pass.                                 |
+| IDEA-0523 | Institutionalise the reflection loop: one "what a routine user would expect next" memo per aggregation pass, folded into the priority order.                                                |
 
 ## Candidate issues
 

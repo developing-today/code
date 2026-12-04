@@ -1164,6 +1164,7 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 0,
             memo: None,
+            agreement: None,
         };
         let event =
             sign_transfer(&fx.alice.account_key, 0, None, &token, vec![]).expect("transfer signs");
@@ -1201,6 +1202,7 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 1,
             memo: None,
+            agreement: None,
         };
         let event = sign_transfer(&fx.alice.account_key, 1, Some(event.id), &token, vec![])
             .expect("overdraft signs");
@@ -1326,6 +1328,7 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 0,
             memo: None,
+            agreement: None,
         };
         let event =
             sign_transfer(&fx.alice.account_key, 0, None, &token, vec![]).expect("transfer signs");
@@ -1351,6 +1354,7 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 1,
             memo: None,
+            agreement: None,
         };
         let event = sign_transfer(&fx.alice.account_key, 1, Some(event.id), &token, vec![])
             .expect("overdraft signs");
@@ -1393,6 +1397,7 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: u64::from(seq),
             memo: None,
+            agreement: None,
         };
         let event = sign_transfer(&fx.alice.account_key, seq, None, &token, vec![])
             .expect("transfer signs");

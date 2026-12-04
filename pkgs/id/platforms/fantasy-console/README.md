@@ -20,10 +20,10 @@ host-attested degenerate case of the format, the same projection
 built-in providers use — so they carry `provenance =
 "host-attested-catalogue"` instead of a runtime filer's signature.
 
-| File          | Platform | Why this one                                                                 |
-| ------------- | -------- | ---------------------------------------------------------------------------- |
-| `wasm4.toml`  | WASM-4   | ID's first fantasy-console platform declaration: fixed components, fixed caps, four-player input, netplay as a declared optional specialization. |
-| `chip8.toml`  | CHIP-8   | The contract the existing `apps/chip8` app runs under — the second declaration, and the first with a real consumer already in the tree. |
+| File         | Platform | Why this one                                                                                                                                     |
+| ------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `wasm4.toml` | WASM-4   | ID's first fantasy-console platform declaration: fixed components, fixed caps, four-player input, netplay as a declared optional specialization. |
+| `chip8.toml` | CHIP-8   | The contract the existing `apps/chip8` app runs under — the second declaration, and the first with a real consumer already in the tree.          |
 
 ## The chip8 audit
 

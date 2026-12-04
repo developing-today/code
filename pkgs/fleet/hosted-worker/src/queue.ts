@@ -5568,10 +5568,7 @@ async function verbStackTransition(store: QueueStore, env: QueueEnv, req: Req): 
   const rawTo = str(req["to_state"]);
   const to = rawTo !== undefined ? parseIntentState(rawTo) : null;
   if (to === null) {
-    fail(
-      2,
-      `stack_transition: unknown to_state ${rawTo === undefined ? "None" : `Some(${JSON.stringify(rawTo)})`}`,
-    );
+    fail(2, `stack_transition: unknown to_state ${rawTo === undefined ? "None" : `Some(${JSON.stringify(rawTo)})`}`);
   }
   const rows = await store.stackIntents(stackId as string);
   const row = rows.find((r) => r.position === position);
@@ -5603,12 +5600,17 @@ async function verbStackTransition(store: QueueStore, env: QueueEnv, req: Req): 
   // state the core has already sealed. With the validated state
   // in the predicate, a lost race affects 0 rows and is refused
   // as a concurrent change.
-  const landed = await store.transitionStackIntent(stackId as string, position as number, (current as MergeIntent).state, {
-    state: to as string,
-    pr_number: prNumber,
-    conflict_detail: conflictDetail,
-    updated_at: nowIso(env),
-  });
+  const landed = await store.transitionStackIntent(
+    stackId as string,
+    position as number,
+    (current as MergeIntent).state,
+    {
+      state: to as string,
+      pr_number: prNumber,
+      conflict_detail: conflictDetail,
+      updated_at: nowIso(env),
+    },
+  );
   if (!landed) {
     fail(
       2,
@@ -5656,18 +5658,12 @@ async function verbStackRestack(store: QueueStore, env: QueueEnv, req: Req): Pro
   const currentIntent = core.find((i) => i.position === position);
   const currentBase = (currentIntent as MergeIntent).base_branch;
   const currentState = (currentIntent as MergeIntent).state;
-  const landed = await store.restackStackIntent(
-    stackId as string,
-    position as number,
-    currentBase,
-    currentState,
-    {
-      base_branch: (planned as MergeIntent).base_branch,
-      head_sha: (planned as MergeIntent).head_sha,
-      base_head_sha: (planned as MergeIntent).base_head_sha,
-      updated_at: nowIso(env),
-    },
-  );
+  const landed = await store.restackStackIntent(stackId as string, position as number, currentBase, currentState, {
+    base_branch: (planned as MergeIntent).base_branch,
+    head_sha: (planned as MergeIntent).head_sha,
+    base_head_sha: (planned as MergeIntent).base_head_sha,
+    updated_at: nowIso(env),
+  });
   if (!landed) {
     fail(
       2,

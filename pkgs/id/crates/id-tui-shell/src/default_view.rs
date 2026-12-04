@@ -42,7 +42,8 @@ pub const REGION_APPS: &str = "[4:Apps/BG]";
 pub const REGION_QOTD: &str = "[5:QOTD]";
 
 /// Canonical refusal message for an unknown `ID_DISPLAY` value.
-pub const UNKNOWN_DISPLAY_MODE_MSG: &str = "ID_DISPLAY must be one of: auto, alternate, primary, text";
+pub const UNKNOWN_DISPLAY_MODE_MSG: &str =
+    "ID_DISPLAY must be one of: auto, alternate, primary, text";
 
 /// One of the 5 switchable default-view pages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -538,12 +539,18 @@ impl DefaultViewState {
 
         let root = SemanticNode::Element(SemanticElement {
             kind: "page".to_owned(),
-            attrs: BTreeMap::from([("title".to_owned(), Value::String("id Default View".to_owned()))]),
+            attrs: BTreeMap::from([(
+                "title".to_owned(),
+                Value::String("id Default View".to_owned()),
+            )]),
             text: None,
             children: vec![
                 SemanticNode::Element(SemanticElement {
                     kind: "status-bar".to_owned(),
-                    attrs: BTreeMap::from([("title".to_owned(), Value::String("Status".to_owned()))]),
+                    attrs: BTreeMap::from([(
+                        "title".to_owned(),
+                        Value::String("Status".to_owned()),
+                    )]),
                     text: Some(escape_free(&status)),
                     children: Vec::new(),
                 }),
@@ -600,11 +607,7 @@ impl DefaultViewState {
             out,
             "{REGION_STREAM} entries={} latest={}",
             self.stream_entries.len(),
-            escape_free(
-                self.stream_entries
-                    .last()
-                    .map_or("", |e| e.body.as_str())
-            )
+            escape_free(self.stream_entries.last().map_or("", |e| e.body.as_str()))
         );
         let _ = writeln!(
             out,
@@ -638,9 +641,10 @@ impl DefaultViewState {
     ) -> Result<String, DisplayModeError> {
         let mode = TuiDisplayMode::parse(display_mode)?;
         match mode {
-            TuiDisplayMode::Text | TuiDisplayMode::Primary | TuiDisplayMode::Auto | TuiDisplayMode::Alternate => {
-                Ok(self.render_text_mode(cols))
-            }
+            TuiDisplayMode::Text
+            | TuiDisplayMode::Primary
+            | TuiDisplayMode::Auto
+            | TuiDisplayMode::Alternate => Ok(self.render_text_mode(cols)),
         }
     }
 }
@@ -704,20 +708,16 @@ pub fn compute_areas(area: Rect, state: &DefaultViewState) -> DefaultViewAreas {
                 let [primary, drawer] =
                     Layout::vertical([Constraint::Percentage(68), Constraint::Fill(1)])
                         .areas(middle);
-                let [stream, explore_graph] = Layout::horizontal([
-                    Constraint::Percentage(34),
-                    Constraint::Fill(1),
-                ])
-                .areas(primary);
+                let [stream, explore_graph] =
+                    Layout::horizontal([Constraint::Percentage(34), Constraint::Fill(1)])
+                        .areas(primary);
                 result.stream = stream;
                 result.explore_graph = explore_graph;
                 result.discover = drawer;
             } else {
-                let [stream, explore_graph] = Layout::horizontal([
-                    Constraint::Percentage(34),
-                    Constraint::Fill(1),
-                ])
-                .areas(middle);
+                let [stream, explore_graph] =
+                    Layout::horizontal([Constraint::Percentage(34), Constraint::Fill(1)])
+                        .areas(middle);
                 result.stream = stream;
                 result.explore_graph = explore_graph;
             }
@@ -950,7 +950,10 @@ mod tests {
         });
 
         let rendered = state.render_display_mode("text", 120).unwrap();
-        assert!(!rendered.as_bytes().contains(&0x1b), "must emit zero ESC bytes");
+        assert!(
+            !rendered.as_bytes().contains(&0x1b),
+            "must emit zero ESC bytes"
+        );
         for region in [
             REGION_EXPLORE_GRAPH,
             REGION_STREAM,
@@ -982,10 +985,12 @@ mod tests {
 
         state.apply_surface(&surface);
         assert!(!state.explorer_lines.is_empty());
-        assert!(state
-            .explorer_lines
-            .iter()
-            .all(|l| !l.as_bytes().contains(&0x1b)));
+        assert!(
+            state
+                .explorer_lines
+                .iter()
+                .all(|l| !l.as_bytes().contains(&0x1b))
+        );
     }
 
     #[test]
@@ -1024,17 +1029,14 @@ mod tests {
             state.select_page(page);
             let sm = compute_areas(Rect::new(0, 0, 48, 20), &state);
             assert_eq!(sm.breakpoint, Some(TuiBreakpoint::Sm));
-            let visible_count = [
-                sm.explore_graph,
-                sm.stream,
-                sm.discover,
-                sm.apps,
-                sm.qotd,
-            ]
-            .iter()
-            .filter(|r| r.width > 0 && r.height > 0)
-            .count();
-            assert_eq!(visible_count, 1, "SM page {page:?} must show exactly 1 region");
+            let visible_count = [sm.explore_graph, sm.stream, sm.discover, sm.apps, sm.qotd]
+                .iter()
+                .filter(|r| r.width > 0 && r.height > 0)
+                .count();
+            assert_eq!(
+                visible_count, 1,
+                "SM page {page:?} must show exactly 1 region"
+            );
         }
     }
 
